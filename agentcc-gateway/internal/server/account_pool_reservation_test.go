@@ -1,11 +1,17 @@
 package server
 
 import (
+	"encoding/json"
+	"math"
 	"net/http"
+	"sync/atomic"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
+	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
 func newAccountPoolQuotaHandlers(t *testing.T) (*Handlers, *accountpool.Manager, *accountpool.Account) {
@@ -24,6 +30,22 @@ func newAccountPoolQuotaHandlers(t *testing.T) (*Handlers, *accountpool.Manager,
 	}
 	acct := &accountpool.Account{ID: "acct-genai", WorkspaceID: "ws-1", Provider: "google", DailyTokenCap: 1000, MonthlyUSDCap: 10}
 	return &Handlers{accountPoolMgr: mgr}, mgr, acct
+}
+
+func newReservationModelDB(model string, maxOutput int, inPerTok, outPerTok float64) (*atomic.Pointer[modeldb.ModelDB], *modeldb.ModelDB) {
+	db := modeldb.New(map[string]*modeldb.ModelInfo{
+		model: {
+			MaxInputTokens:  128000,
+			MaxOutputTokens: maxOutput,
+			Pricing: modeldb.PricingInfo{
+				InputPerToken:  inPerTok,
+				OutputPerToken: outPerTok,
+			},
+		},
+	}, nil)
+	var ptr atomic.Pointer[modeldb.ModelDB]
+	ptr.Store(db)
+	return &ptr, db
 }
 
 func pooledRC(acctID, reservationID string) *models.RequestContext {
@@ -91,5 +113,179 @@ func TestAccountPoolQuota_ReservationEstimateFromRequest(t *testing.T) {
 	}
 	if tokens, usd := h.estimateAccountPoolReservation(&models.RequestContext{}, "x"); tokens != 0 || usd != 0 {
 		t.Fatalf("no request body means a zero estimate, got %d/%v", tokens, usd)
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateGenAIWithMaxOutputTokens(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	dbPtr, db := newReservationModelDB(model, 8192, 1e-6, 4e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	body := []byte(`{
+		"systemInstruction": {"parts": [{"text": "You are concise."}]},
+		"contents": [{"role": "user", "parts": [{"text": "Explain atomic quota reservations in detail."}]}],
+		"generationConfig": {"maxOutputTokens": 512}
+	}`)
+	rc := &models.RequestContext{
+		EndpointType: "genai_generate",
+		PassThrough:  requestview.Gemini(body, model, false),
+	}
+
+	gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+	wantPrompt := tokenizer.EstimateTokens([]models.Message{
+		{Role: "system", Content: json.RawMessage(`"You are concise."`)},
+		{Role: "user", Content: json.RawMessage(`"Explain atomic quota reservations in detail."`)},
+	})
+	wantTokens := int64(wantPrompt + 512)
+	wantUSD, _ := db.CalculateCost(model, wantPrompt, 512, modeldb.CostOptions{})
+
+	if gotTokens != wantTokens {
+		t.Fatalf("GenAI estimate with maxOutputTokens = %d, want %d (prompt=%d, out=512)", gotTokens, wantTokens, wantPrompt)
+	}
+	if gotUSD != wantUSD || gotUSD <= 0 {
+		t.Fatalf("GenAI USD estimate = %v, want %v (> 0)", gotUSD, wantUSD)
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateGenAIWithoutMaxOutputTokensUsesModelCap(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	const modelCap = 8192
+	dbPtr, db := newReservationModelDB(model, modelCap, 1e-6, 4e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "omitted",
+			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}]}`,
+		},
+		{
+			name: "zero",
+			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}],"generationConfig":{"maxOutputTokens":0}}`,
+		},
+		{
+			name: "negative",
+			body: `{"contents":[{"role":"user","parts":[{"text":"Summarize the deployment architecture."}]}],"generationConfig":{"maxOutputTokens":-50}}`,
+		},
+	}
+
+	wantPrompt := tokenizer.EstimateTokens([]models.Message{
+		{Role: "user", Content: json.RawMessage(`"Summarize the deployment architecture."`)},
+	})
+	wantTokens := int64(wantPrompt + modelCap)
+	wantUSD, _ := db.CalculateCost(model, wantPrompt, modelCap, modeldb.CostOptions{})
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := &models.RequestContext{
+				EndpointType: "genai_generate",
+				PassThrough:  requestview.Gemini([]byte(tc.body), model, false),
+			}
+			gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+			if gotTokens != wantTokens {
+				t.Fatalf("GenAI estimate (%s) = %d, want %d (prompt=%d, cap=%d)", tc.name, gotTokens, wantTokens, wantPrompt, modelCap)
+			}
+			if gotUSD != wantUSD || gotUSD <= 0 {
+				t.Fatalf("GenAI USD (%s) = %v, want %v", tc.name, gotUSD, wantUSD)
+			}
+		})
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateChatWithoutMaxTokensUsesModelCap(t *testing.T) {
+	const model = "gpt-4o"
+	const modelCap = 16384
+	dbPtr, db := newReservationModelDB(model, modelCap, 2.5e-6, 10e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	msgs := []models.Message{{Role: "user", Content: json.RawMessage(`"Write a short summary of rate limiting."`)}}
+	wantPrompt := tokenizer.EstimateTokens(msgs)
+	wantTokens := int64(wantPrompt + modelCap)
+	wantUSD, _ := db.CalculateCost(model, wantPrompt, modelCap, modeldb.CostOptions{})
+
+	zero := 0
+	neg := -10
+	for _, tc := range []struct {
+		name      string
+		maxTokens *int
+	}{
+		{name: "omitted", maxTokens: nil},
+		{name: "zero", maxTokens: &zero},
+		{name: "negative", maxTokens: &neg},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := &models.RequestContext{
+				Request: &models.ChatCompletionRequest{
+					Model:     model,
+					Messages:  msgs,
+					MaxTokens: tc.maxTokens,
+				},
+			}
+			gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+			if gotTokens != wantTokens {
+				t.Fatalf("chat estimate (%s) = %d, want %d (prompt=%d, cap=%d)", tc.name, gotTokens, wantTokens, wantPrompt, modelCap)
+			}
+			if gotUSD != wantUSD || gotUSD <= 0 {
+				t.Fatalf("chat USD (%s) = %v, want %v", tc.name, gotUSD, wantUSD)
+			}
+		})
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateChatWithMaxTokensUnchanged(t *testing.T) {
+	const model = "gpt-4o"
+	dbPtr, db := newReservationModelDB(model, 16384, 2.5e-6, 10e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	msgs := []models.Message{{Role: "user", Content: json.RawMessage(`"Hello world"`)}}
+	maxTok := 256
+	rc := &models.RequestContext{
+		Request: &models.ChatCompletionRequest{
+			Model:     model,
+			Messages:  msgs,
+			MaxTokens: &maxTok,
+		},
+	}
+	wantPrompt := tokenizer.EstimateTokens(msgs)
+	wantTokens := int64(wantPrompt + maxTok)
+	wantUSD, _ := db.CalculateCost(model, wantPrompt, maxTok, modeldb.CostOptions{})
+
+	gotTokens, gotUSD := h.estimateAccountPoolReservation(rc, model)
+	if gotTokens != wantTokens {
+		t.Fatalf("chat estimate with max_tokens = %d, want %d", gotTokens, wantTokens)
+	}
+	if gotUSD != wantUSD || gotUSD <= 0 {
+		t.Fatalf("chat USD with max_tokens = %v, want %v", gotUSD, wantUSD)
+	}
+}
+
+func TestAccountPoolQuota_ReservationEstimateNoOverflowAndNoOutputActions(t *testing.T) {
+	const model = "gemini-2.5-flash"
+	dbPtr, _ := newReservationModelDB(model, 8192, 1e-6, 4e-6)
+	h := &Handlers{modelDB: dbPtr}
+
+	huge := math.MaxInt
+	rcOverflow := &models.RequestContext{
+		Request: &models.ChatCompletionRequest{
+			Model:     model,
+			Messages:  []models.Message{{Role: "user", Content: json.RawMessage(`"overflow guard check"`)}},
+			MaxTokens: &huge,
+		},
+	}
+	gotOverflow, _ := h.estimateAccountPoolReservation(rcOverflow, model)
+	if gotOverflow < 0 || gotOverflow != math.MaxInt64 {
+		t.Fatalf("overflow estimate = %d, want math.MaxInt64 (non-negative)", gotOverflow)
+	}
+
+	embedBody := []byte(`{"content":{"parts":[{"text":"embed this sentence"}]}}`)
+	rcEmbed := &models.RequestContext{
+		EndpointType: "genai_embed",
+		PassThrough:  requestview.GeminiEmbedContent(embedBody),
+	}
+	gotEmbed, _ := h.estimateAccountPoolReservation(rcEmbed, model)
+	if gotEmbed <= 0 || gotEmbed >= 8192 {
+		t.Fatalf("embed estimate = %d, want > 0 and without output cap 8192", gotEmbed)
 	}
 }

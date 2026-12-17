@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -23,7 +25,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
-	"github.com/futureagi/agentcc-gateway/internal/tokenizer"
 )
 
 type trustedAccountPoolAdminContextKey struct{}
@@ -605,27 +606,67 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 const accountPoolReservationKey = "account_pool_reservation_id"
 
 // estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
-// caps: counted prompt tokens plus max_completion_tokens / max_tokens, priced with the same model
-// pricing the settle step uses. Requests with no estimate (for example native GenAI bodies) reserve
-// 0, which still goes through the atomic cap check.
+// caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
+// native GenAI maxOutputTokens), falling back to the model's output cap when no output limit is
+// set, and priced with the same model pricing the settle step uses.
 func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, model string) (int64, float64) {
-	if rc == nil || rc.Request == nil {
+	if h == nil || rc == nil {
 		return 0, 0
 	}
-	prompt := tokenizer.EstimateTokens(rc.Request.Messages)
+	req := rc.Request
+	if req == nil && rc.PassThrough != nil {
+		req, _ = rc.PassThrough.ChatRequest(context.Background())
+	}
+	if req == nil {
+		return 0, 0
+	}
+	prompt := billing.EstimateInputTokens(req)
+	if prompt < 0 {
+		prompt = 0
+	}
 	output := 0
-	if m := rc.Request.MaxCompletionTokens; m != nil && *m > 0 {
-		output = *m
-	} else if m := rc.Request.MaxTokens; m != nil && *m > 0 {
-		output = *m
+	_, noChatAnswer := rc.PassThrough.(interface{ NoChatAnswer() })
+	noOutputAction := rc.Request == nil && (noChatAnswer || rc.EndpointType == "genai_count_tokens" || rc.EndpointType == "genai_embed")
+	if !noOutputAction {
+		if m := req.MaxCompletionTokens; m != nil && *m > 0 {
+			output = *m
+		} else if m := req.MaxTokens; m != nil && *m > 0 {
+			output = *m
+		} else {
+			output = h.accountPoolFallbackOutputCap(rc, model)
+		}
+	}
+	var total int64
+	if int64(prompt) > math.MaxInt64-int64(output) {
+		total = math.MaxInt64
+	} else {
+		total = int64(prompt) + int64(output)
 	}
 	usd := 0.0
 	if db := h.ModelDB(); db != nil {
-		if calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{}); ok && calc > 0 {
+		if calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{}); ok && calc > 0 && !math.IsNaN(calc) && !math.IsInf(calc, 0) {
 			usd = calc
 		}
 	}
-	return int64(prompt + output), usd
+	return total, usd
+}
+
+// accountPoolFallbackOutputCap returns the model's output cap (falling back to the gateway's
+// default reserve output when the model is unknown in ModelDB) so requests without max_tokens
+// or maxOutputTokens do not under-reserve pooled quota.
+func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model string) int {
+	if modelOut := h.modelMaxOutput(rc.Provider, model); modelOut > 0 {
+		return modelOut
+	}
+	if rc.Model != "" && rc.Model != model {
+		if modelOut := h.modelMaxOutput(rc.Provider, rc.Model); modelOut > 0 {
+			return modelOut
+		}
+	}
+	if h.reserveDefaultOutputTokens > 0 {
+		return h.reserveDefaultOutputTokens
+	}
+	return 0
 }
 
 // releaseAccountPoolReservation drops the request's outstanding quota reservation, if any.
