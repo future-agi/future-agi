@@ -7199,6 +7199,39 @@ export const AgentccGatewaysSubmitBatchResponse = zod.object({
 });
 
 /**
+ * The gateway sends it as it sends a real alert (same egress guard,
+headers and timeout), and the answer says whether the destination
+accepted it, its HTTP status, and otherwise why not.
+ * @summary Send a sample alert through one saved channel, from the gateway.
+ */
+export const AgentccGatewaysTestAlertChannelParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccGatewaysTestAlertChannelBody = zod.object({
+  name: zod.string().min(1),
+});
+
+export const AgentccGatewaysTestAlertChannelResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    channel: zod.string().min(1),
+    type: zod.string(),
+    delivered: zod.boolean(),
+    status_code: zod
+      .number()
+      .describe("HTTP status the destination answered; 0 when none came."),
+    refused: zod
+      .boolean()
+      .describe(
+        "The gateway's egress guard refused the destination's address.",
+      ),
+    error: zod.string(),
+    response_body: zod.string(),
+  }),
+});
+
+/**
  * Org-saved servers have no runtime connection for tool testing yet.
  */
 export const AgentccGatewaysTestMcpToolParams = zod.object({
@@ -7284,6 +7317,49 @@ export const AgentccGatewaysToggleGuardrailBody = zod.object({
 });
 
 export const AgentccGatewaysToggleGuardrailResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.boolean().optional(),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+    gateway_warning: zod.string().optional(),
+    action: zod.string().optional(),
+    provider: zod.string().optional(),
+    guardrail: zod.string().optional(),
+    budget: zod.string().optional(),
+    server: zod.string().optional(),
+    enabled: zod.boolean().optional(),
+  }),
+});
+
+/**
+ * Renaming it renames it in every rule that notifies it. A URL or header
+value sent back as a read shows it keeps the stored one while the
+channel's type and URL stay as stored.
+ * @summary Edit one alert channel in place and push.
+ */
+export const AgentccGatewaysUpdateAlertChannelParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccGatewaysUpdateAlertChannelBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .describe("The channel's current name, as rules refer to it."),
+  channel: zod
+    .object({
+      name: zod.string().min(1),
+      type: zod.enum(["webhook", "slack", "log"]),
+      url: zod.string().optional(),
+      headers: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .describe(
+      "The channel's new fields. A URL or header value sent back as a read shows it keeps the stored value while the type and URL stay as stored.",
+    ),
+});
+
+export const AgentccGatewaysUpdateAlertChannelResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     status: zod.boolean().optional(),

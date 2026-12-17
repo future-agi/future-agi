@@ -6965,6 +6965,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/gateways/{id}/test-alert-channel/": {
+      post: {
+        operationId: "agentcc_gateways_test_alert_channel",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayAlertChannelTestRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayAlertChannelTestResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/gateways/{id}/test-mcp-tool/": {
       post: {
         operationId: "agentcc_gateways_test_mcp_tool",
@@ -7016,6 +7038,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeResponseValidation: true,
         requestBody: {
           $ref: "#/definitions/GatewayToggleGuardrailRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMutationResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/gateways/{id}/update-alert-channel/": {
+      post: {
+        operationId: "agentcc_gateways_update_alert_channel",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayAlertChannelUpdateRequest",
         },
         queryParameters: {},
         responses: {
@@ -100798,6 +100842,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayAlertChannelTestRequest: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    GatewayAlertChannelTestResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayAlertChannelTestResult",
+        },
+      },
+    },
+    GatewayAlertChannelUpdateRequest: {
+      required: ["name", "channel"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          description: "The channel's current name, as rules refer to it.",
+          type: "string",
+          minLength: 1,
+        },
+        channel: {
+          $ref: "#/definitions/GatewayAlertChannelFields",
+        },
+      },
+    },
     GatewayBatchCancelResponse: {
       required: ["status", "result"],
       type: "object",
@@ -160761,6 +160844,82 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "email",
           minLength: 1,
+        },
+      },
+    },
+    GatewayAlertChannelTestResult: {
+      required: [
+        "channel",
+        "type",
+        "delivered",
+        "status_code",
+        "refused",
+        "error",
+        "response_body",
+      ],
+      type: "object",
+      properties: {
+        channel: {
+          title: "Channel",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+        },
+        delivered: {
+          title: "Delivered",
+          type: "boolean",
+        },
+        status_code: {
+          title: "Status code",
+          description:
+            "HTTP status the destination answered; 0 when none came.",
+          type: "integer",
+        },
+        refused: {
+          title: "Refused",
+          description:
+            "The gateway's egress guard refused the destination's address.",
+          type: "boolean",
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        response_body: {
+          title: "Response body",
+          type: "string",
+        },
+      },
+    },
+    GatewayAlertChannelFields: {
+      description:
+        "The channel's new fields. A URL or header value sent back as a read shows it keeps the stored value while the type and URL stay as stored.",
+      required: ["name", "type"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          enum: ["webhook", "slack", "log"],
+        },
+        url: {
+          title: "Url",
+          type: "string",
+        },
+        headers: {
+          title: "Headers",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
         },
       },
     },

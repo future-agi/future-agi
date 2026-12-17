@@ -19,6 +19,8 @@ from tfc.ee_loader import is_cloud_env
 logger = structlog.get_logger(__name__)
 
 DEFAULT_TIMEOUT = 10.0
+# A channel test waits out the gateway's 10 s delivery bound.
+ALERT_CHANNEL_TEST_TIMEOUT = 20.0
 
 
 def resolve_gateway_public_url():
@@ -99,11 +101,19 @@ class GatewayClient:
             headers["Authorization"] = f"Bearer {self.admin_token}"
         return headers
 
-    def _request(self, method, path, params=None, json_body=None, extra_headers=None):
+    def _request(
+        self,
+        method,
+        path,
+        params=None,
+        json_body=None,
+        extra_headers=None,
+        timeout=DEFAULT_TIMEOUT,
+    ):
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
-            with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+            with httpx.Client(timeout=timeout) as client:
                 resp = client.request(
                     method,
                     url,
@@ -416,6 +426,19 @@ class GatewayClient:
 
     def get_catalog(self):
         return self._request("GET", "/-/catalog")
+
+    def test_alert_channel(self, org_id, channel):
+        """POST /-/orgs/{org_id}/alerting/channels/test -- send one sample alert.
+
+        The gateway gives a delivery up to 10 s, so this waits longer.
+        """
+        encoded_org = quote(str(org_id), safe="")
+        return self._request(
+            "POST",
+            f"/-/orgs/{encoded_org}/alerting/channels/test",
+            json_body={"channel": channel},
+            timeout=ALERT_CHANNEL_TEST_TIMEOUT,
+        )
 
     def get_org_credits(self, org_id):
         encoded_org = quote(str(org_id), safe="")

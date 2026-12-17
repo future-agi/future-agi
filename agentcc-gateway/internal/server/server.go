@@ -54,6 +54,9 @@ import (
 
 // Server is the Agentcc gateway HTTP server.
 type Server struct {
+	// alertTestEgress is the guarded dialer alert channel tests send through
+	// (routes_alerting.go).
+	alertTestEgress      alertTestEgress
 	videoAudit           *audit.Logger
 	videoAuditOnce       sync.Once
 	cfg                  *config.Config
@@ -181,6 +184,7 @@ var routeStubs = []routeStub{
 	{"connector_triggers", (*Server).registerConnectorTriggerRoutes},
 	{"capability_echo", (*Server).registerCapabilityEchoRoutes},
 	{"cap_daily", (*Server).registerCapDailyRoutes},
+	{"alerting", (*Server).registerAlertingRoutes},
 }
 
 // OrgConfigHandlers returns the per-org config admin handlers (PUT, GET and

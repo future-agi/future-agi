@@ -145,16 +145,12 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		if ch == nil {
 			continue
 		}
-		switch ch.Type {
-		case "webhook":
-			channels[ch.Name] = alertpkg.NewWebhookChannelWithClient(client, ch.URL, ch.Headers)
-		case "slack":
-			channels[ch.Name] = alertpkg.NewSlackChannelWithClient(client, ch.URL)
-		case "log":
-			channels[ch.Name] = &alertpkg.LogChannel{}
-		default:
+		built, ok := alertpkg.NewOrgChannel(client, ch.Type, ch.URL, ch.Headers)
+		if !ok {
 			slog.Warn("unknown org alert channel type", "org_id", orgID, "name", ch.Name, "type", ch.Type)
+			continue
 		}
+		channels[ch.Name] = built
 	}
 
 	// Build rules from org config. Each rule carries its severity

@@ -720,6 +720,9 @@ import type {
   FolderResponseApi,
   GCPMarketplaceSignupRequestApi,
   GCPMarketplaceSignupResponseApi,
+  GatewayAlertChannelTestRequestApi,
+  GatewayAlertChannelTestResponseApi,
+  GatewayAlertChannelUpdateRequestApi,
   GatewayBatchCancelResponseApi,
   GatewayBatchDetailResponseApi,
   GatewayBatchRequestApi,
@@ -16684,6 +16687,62 @@ export const agentccGatewaysSubmitBatch = async (
   );
 };
 
+export type agentccGatewaysTestAlertChannelResponse200 = {
+  data: GatewayAlertChannelTestResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysTestAlertChannelResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysTestAlertChannelResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysTestAlertChannelResponseSuccess =
+  agentccGatewaysTestAlertChannelResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysTestAlertChannelResponseError = (
+  | agentccGatewaysTestAlertChannelResponse400
+  | agentccGatewaysTestAlertChannelResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysTestAlertChannelResponse =
+  | agentccGatewaysTestAlertChannelResponseSuccess
+  | agentccGatewaysTestAlertChannelResponseError;
+
+export const getAgentccGatewaysTestAlertChannelUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/test-alert-channel/`;
+};
+
+/**
+ * The gateway sends it as it sends a real alert (same egress guard,
+headers and timeout), and the answer says whether the destination
+accepted it, its HTTP status, and otherwise why not.
+ * @summary Send a sample alert through one saved channel, from the gateway.
+ */
+export const agentccGatewaysTestAlertChannel = async (
+  id: string,
+  gatewayAlertChannelTestRequestApi: GatewayAlertChannelTestRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysTestAlertChannelResponse> => {
+  return apiMutator<agentccGatewaysTestAlertChannelResponse>(
+    getAgentccGatewaysTestAlertChannelUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayAlertChannelTestRequestApi),
+    },
+  );
+};
+
 export type agentccGatewaysTestMcpToolResponse200 = {
   data: GatewayMCPToolTestResponseApi;
   status: 200;
@@ -16840,6 +16899,62 @@ export const agentccGatewaysToggleGuardrail = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(gatewayToggleGuardrailRequestApi),
+    },
+  );
+};
+
+export type agentccGatewaysUpdateAlertChannelResponse200 = {
+  data: GatewayMutationResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysUpdateAlertChannelResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysUpdateAlertChannelResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysUpdateAlertChannelResponseSuccess =
+  agentccGatewaysUpdateAlertChannelResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysUpdateAlertChannelResponseError = (
+  | agentccGatewaysUpdateAlertChannelResponse400
+  | agentccGatewaysUpdateAlertChannelResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysUpdateAlertChannelResponse =
+  | agentccGatewaysUpdateAlertChannelResponseSuccess
+  | agentccGatewaysUpdateAlertChannelResponseError;
+
+export const getAgentccGatewaysUpdateAlertChannelUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/update-alert-channel/`;
+};
+
+/**
+ * Renaming it renames it in every rule that notifies it. A URL or header
+value sent back as a read shows it keeps the stored one while the
+channel's type and URL stay as stored.
+ * @summary Edit one alert channel in place and push.
+ */
+export const agentccGatewaysUpdateAlertChannel = async (
+  id: string,
+  gatewayAlertChannelUpdateRequestApi: GatewayAlertChannelUpdateRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysUpdateAlertChannelResponse> => {
+  return apiMutator<agentccGatewaysUpdateAlertChannelResponse>(
+    getAgentccGatewaysUpdateAlertChannelUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayAlertChannelUpdateRequestApi),
     },
   );
 };

@@ -127,6 +127,7 @@ admin POST /-/modeldb/refresh
 admin POST /-/orgs/configs/bulk
 admin POST /-/orgs/{orgId}/agents/{agentId}/triggers
 admin-execution POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test
+admin POST /-/orgs/{org_id}/alerting/channels/test
 admin POST /-/orgs/{org_id}/credits
 admin POST /-/orgs/{org_id}/managed/eligibility
 admin POST /-/orgs/{org_id}/runs/{run_id}/resume
