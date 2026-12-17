@@ -506,6 +506,8 @@ import type {
   DatasetStarResponseApi,
   DatasetStaticColumnRequestApi,
   DatasetTableResponseApi,
+  DatasetTaskCompareParams,
+  DatasetTaskReviewReadParams,
   DatasetUpdateCellValueRequestApi,
   DatasetUpdateColumnNameRequestApi,
   DatasetUpdateColumnTypeRequestApi,
@@ -1122,6 +1124,7 @@ import type {
   ManagementAPIErrorResponseApi,
   ManualDatasetCreateRequestApi,
   ManualDatasetCreateResponseApi,
+  MatchResponseApi,
   MemberListResponseApi,
   MemberRemoveApi,
   MemberRoleUpdateApi,
@@ -1546,6 +1549,7 @@ import type {
   ResendInviteResponseApi,
   ReserveGroupingCallApi,
   ResetAnnotationsRequestApi,
+  ResultsMatchParams,
   ResultsRunsListParams,
   ResultsRunsResponseApi,
   ResultsToDatasetAllFailedApi,
@@ -1557,6 +1561,8 @@ import type {
   RetentionPreviewV2RequestApi,
   RetentionUpdateV2RequestApi,
   ReviewItemRequestApi,
+  ReviewResponseApi,
+  ReviewWriteApi,
   RlAccessErrorApi,
   RlAccessResponseApi,
   RlEvaluationApi,
@@ -2111,6 +2117,7 @@ import type {
   TOTPDisableResponseApi,
   TOTPSetupResponseApi,
   TTSVoiceApi,
+  TaskResponseApi,
   TeamCreateErrorResponseApi,
   TeamCreateRequestApi,
   TeamCreateResponseApi,
@@ -38118,6 +38125,262 @@ export const modelHubDatasetsStarDelete = async (
   );
 };
 
+export type datasetTaskCompareResponse200 = {
+  data: TaskResponseApi;
+  status: 200;
+};
+
+export type datasetTaskCompareResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetTaskCompareResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetTaskCompareResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetTaskCompareResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetTaskCompareResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetTaskCompareResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetTaskCompareResponseSuccess =
+  datasetTaskCompareResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetTaskCompareResponseError = (
+  | datasetTaskCompareResponse400
+  | datasetTaskCompareResponse403
+  | datasetTaskCompareResponse404
+  | datasetTaskCompareResponse409
+  | datasetTaskCompareResponse500
+  | datasetTaskCompareResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetTaskCompareResponse =
+  | datasetTaskCompareResponseSuccess
+  | datasetTaskCompareResponseError;
+
+export const getDatasetTaskCompareUrl = (
+  datasetId: string,
+  params: DatasetTaskCompareParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/task-compare/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/task-compare/`;
+};
+
+export const datasetTaskCompare = async (
+  datasetId: string,
+  params: DatasetTaskCompareParams,
+  options?: RequestInit,
+): Promise<datasetTaskCompareResponse> => {
+  return apiMutator<datasetTaskCompareResponse>(
+    getDatasetTaskCompareUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetTaskReviewReadResponse200 = {
+  data: ReviewResponseApi;
+  status: 200;
+};
+
+export type datasetTaskReviewReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetTaskReviewReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetTaskReviewReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetTaskReviewReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetTaskReviewReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetTaskReviewReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetTaskReviewReadResponseSuccess =
+  datasetTaskReviewReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetTaskReviewReadResponseError = (
+  | datasetTaskReviewReadResponse400
+  | datasetTaskReviewReadResponse403
+  | datasetTaskReviewReadResponse404
+  | datasetTaskReviewReadResponse409
+  | datasetTaskReviewReadResponse500
+  | datasetTaskReviewReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetTaskReviewReadResponse =
+  | datasetTaskReviewReadResponseSuccess
+  | datasetTaskReviewReadResponseError;
+
+export const getDatasetTaskReviewReadUrl = (
+  datasetId: string,
+  params: DatasetTaskReviewReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/task-compare/review/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/task-compare/review/`;
+};
+
+export const datasetTaskReviewRead = async (
+  datasetId: string,
+  params: DatasetTaskReviewReadParams,
+  options?: RequestInit,
+): Promise<datasetTaskReviewReadResponse> => {
+  return apiMutator<datasetTaskReviewReadResponse>(
+    getDatasetTaskReviewReadUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetTaskReviewWriteResponse200 = {
+  data: ReviewResponseApi;
+  status: 200;
+};
+
+export type datasetTaskReviewWriteResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetTaskReviewWriteResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetTaskReviewWriteResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetTaskReviewWriteResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetTaskReviewWriteResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetTaskReviewWriteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type datasetTaskReviewWriteResponseSuccess =
+  datasetTaskReviewWriteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetTaskReviewWriteResponseError = (
+  | datasetTaskReviewWriteResponse400
+  | datasetTaskReviewWriteResponse403
+  | datasetTaskReviewWriteResponse404
+  | datasetTaskReviewWriteResponse409
+  | datasetTaskReviewWriteResponse500
+  | datasetTaskReviewWriteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetTaskReviewWriteResponse =
+  | datasetTaskReviewWriteResponseSuccess
+  | datasetTaskReviewWriteResponseError;
+
+export const getDatasetTaskReviewWriteUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/task-compare/review/`;
+};
+
+export const datasetTaskReviewWrite = async (
+  datasetId: string,
+  reviewWriteApi: ReviewWriteApi,
+  options?: RequestInit,
+): Promise<datasetTaskReviewWriteResponse> => {
+  return apiMutator<datasetTaskReviewWriteResponse>(
+    getDatasetTaskReviewWriteUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(reviewWriteApi),
+    },
+  );
+};
+
 export type modelHubDeleteEvalTemplateCreateResponse200 = {
   data: ModelHubStringResultResponseApi;
   status: 200;
@@ -59040,6 +59303,89 @@ export const modelHubResponseSchemaDelete = async (
       method: "DELETE",
     },
   );
+};
+
+export type resultsMatchResponse200 = {
+  data: MatchResponseApi;
+  status: 200;
+};
+
+export type resultsMatchResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type resultsMatchResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type resultsMatchResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type resultsMatchResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type resultsMatchResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type resultsMatchResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type resultsMatchResponseSuccess = resultsMatchResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type resultsMatchResponseError = (
+  | resultsMatchResponse400
+  | resultsMatchResponse403
+  | resultsMatchResponse404
+  | resultsMatchResponse409
+  | resultsMatchResponse500
+  | resultsMatchResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type resultsMatchResponse =
+  | resultsMatchResponseSuccess
+  | resultsMatchResponseError;
+
+export const getResultsMatchUrl = (params: ResultsMatchParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/results/match/?${stringifiedParams}`
+    : `/model-hub/results/match/`;
+};
+
+export const resultsMatch = async (
+  params: ResultsMatchParams,
+  options?: RequestInit,
+): Promise<resultsMatchResponse> => {
+  return apiMutator<resultsMatchResponse>(getResultsMatchUrl(params), {
+    ...options,
+    method: "GET",
+  });
 };
 
 export type modelHubRunPromptForRowsCreateResponse200 = {
