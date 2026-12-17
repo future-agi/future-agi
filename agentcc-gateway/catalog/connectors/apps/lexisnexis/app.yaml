@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "lexisnexis"
-version: "1.0.0"
+version: "1.0.1"
 name: "LexisNexis"
 description: "Authoritative legal research, Shepard's citation validation, statutes, and corporate public records."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.lexisnexis.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.lexisnexis.com/"

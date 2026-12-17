@@ -11,7 +11,13 @@
  * captures the full intent without needing multi-turn replay.
  */
 
-import { boundTraceKeys } from "./widgetOrigin";
+import {
+  isBoundWidget,
+  isLiveTraceWidget,
+  sanitizeBoundConfig,
+  sanitizeDataBinding,
+  sanitizeLiveTraceConfig,
+} from "./widgetOrigin";
 
 /**
  * Extract user messages from the Falcon conversation.
@@ -57,12 +63,24 @@ function buildConsolidatedPrompt(userMessages, originalPrompt) {
  */
 export function stripTraceContent(widgets) {
   return (widgets || []).map(({ _source, ...widget }) => {
-    const traceKeys = boundTraceKeys(widget);
-    if (!widget.dynamicAnalysis && !traceKeys.length) return widget;
-    const config = { ...(widget.config || {}) };
-    if (widget.dynamicAnalysis) delete config.content;
-    traceKeys.forEach((key) => delete config[key]);
-    return { ...widget, config };
+    if (widget.dynamicAnalysis) {
+      const config = { ...(widget.config || {}) };
+      delete config.content;
+      const { dataBinding: _droppedBinding, ...rest } = widget;
+      return { ...rest, config };
+    }
+    if (isLiveTraceWidget(widget)) {
+      const { dataBinding: _droppedBinding, ...rest } = widget;
+      return { ...rest, config: sanitizeLiveTraceConfig(widget) };
+    }
+    if (isBoundWidget(widget)) {
+      return {
+        ...widget,
+        config: sanitizeBoundConfig(widget),
+        dataBinding: sanitizeDataBinding(widget),
+      };
+    }
+    return widget;
   });
 }
 

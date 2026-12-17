@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "reveal-co"
-version: "1.0.0"
+version: "1.0.1"
 name: "Reveal"
 description: "Collaborative nearbound sales platform surfacing partner overlaps inside enterprise sales cycles."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.reveal.co/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.reveal.co/"

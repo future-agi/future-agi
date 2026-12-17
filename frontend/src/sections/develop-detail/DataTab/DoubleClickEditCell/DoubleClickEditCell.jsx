@@ -24,7 +24,8 @@ const DoubleClickEditCell = ({ dataset }) => {
   };
   const open = Boolean(params);
   const [, setImageZoomModal] = React.useState(false);
-  const dataType = params?.colDef?.dataType;
+  const dataType =
+    params?.colDef?.context?.dataType ?? params?.colDef?.dataType;
   // A text cell on a phone opens as a bottom sheet, not this dialog. A media
   // cell (an image, a file) always opens its own editor here, whatever grid
   // editor its column falls back to, so its stored URL or data is not shown
@@ -36,7 +37,9 @@ const DoubleClickEditCell = ({ dataset }) => {
   const rowNumber = Number.isFinite(params?.data?.order)
     ? params.data.order + 1
     : null;
-  const columnName = params?.colDef?.headerName || params?.colDef?.col?.name;
+  const columnName =
+    params?.colDef?.headerName ||
+    (params?.colDef?.context?.col ?? params?.colDef?.col)?.name;
   const dialogTitle =
     rowNumber && columnName
       ? `Row ${rowNumber} · ${columnName}`

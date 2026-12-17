@@ -15,7 +15,7 @@ vi.mock("../../states", () => ({
     setOpenExtractJsonKey: () => {},
   }),
 }));
-vi.mock("../../../Context/DevelopDetailContext", () => ({
+vi.mock("../../Context/DevelopDetailContext", () => ({
   useDevelopDetailContext: () => ({ refreshGrid: () => {} }),
 }));
 vi.mock("src/api/develop/develop-detail", () => ({

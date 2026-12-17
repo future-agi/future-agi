@@ -171,7 +171,9 @@ export function versionedCellEdit({
     if (params?.type === "cellValueChanged" && params?.source === undefined)
       return undefined;
     const newValue = params?.newValue;
-    const dataType = params?.column?.colDef?.dataType;
+    const dataType =
+      params?.column?.colDef?.context?.dataType ??
+      params?.column?.colDef?.dataType;
     const rowId = params?.data?.row_id ?? params?.data?.rowId;
     const columnId = params?.column?.colId;
     // L1 (the capability contract): the real backend has no versions. Every edit,
@@ -184,7 +186,8 @@ export function versionedCellEdit({
           newValue,
           dataType,
           params?.column?.colDef?.headerName ??
-            params?.column?.colDef?.col?.name,
+            (params?.column?.colDef?.context?.col ??
+              params?.column?.colDef?.col)?.name,
         );
         if (checked.refused) {
           // Put the old value back for display only. RowNode.setDataValue
@@ -256,7 +259,9 @@ export function versionedCellEdit({
     const checked = numberCellEdit(
       newValue,
       dataType,
-      params?.column?.colDef?.headerName ?? params?.column?.colDef?.col?.name,
+      params?.column?.colDef?.headerName ??
+        (params?.column?.colDef?.context?.col ?? params?.column?.colDef?.col)
+          ?.name,
     );
     if (checked.refused) {
       // The grid shows the typed text until it is put back. Staged path only

@@ -219,4 +219,47 @@ def test_dispatch_posts_blocks_once_without_redirects(
     else:
         logger.error.assert_called_once()
         logger.info.assert_not_called()
+        log_args, log_kwargs = logger.error.call_args
+        assert log_args == ("monitor_slack_failed",)
+        assert log_kwargs["monitor_id"] == str(monitor.id)
+        if status == "timeout":
+            assert log_kwargs["error_type"] == "TimeoutError"
+            assert log_kwargs["status_code"] is None
+            assert log_kwargs["reason"] == "timeout"
+        else:
+            assert log_kwargs["error_type"] == "ValueError"
+            assert log_kwargs["status_code"] is None
+            assert log_kwargs["reason"] == "unexpected_status"
     assert SLACK_PATH not in str(logger.mock_calls)
+
+
+@pytest.mark.django_db
+def test_slack_failure_logs_status_code_without_leaking_url_or_exception_text(
+    user_alert_monitor, no_dns, monkeypatch
+):
+    monitor = user_alert_monitor
+    monitor.slack_webhook_url = SLACK_URL
+
+    class _ClientStatusError(Exception):
+        status_code = 404
+
+    secret_detail = f"failed posting to {SLACK_URL} with body=secret-payload"
+    monkeypatch.setattr(
+        "tracer.utils.monitor.post_webhook",
+        Mock(side_effect=_ClientStatusError(secret_detail)),
+    )
+    logger = Mock()
+    monkeypatch.setattr("tracer.utils.monitor.logger", logger)
+
+    _send_slack_notification(monitor, "Synthetic message", "critical")
+
+    logger.error.assert_called_once_with(
+        "monitor_slack_failed",
+        monitor_id=str(monitor.id),
+        error_type="_ClientStatusError",
+        status_code=404,
+        reason="client_error",
+    )
+    rendered = str(logger.mock_calls)
+    assert SLACK_PATH not in rendered
+    assert "secret-payload" not in rendered

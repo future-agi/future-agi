@@ -473,3 +473,29 @@ describe("TryOnOneRow says why it cannot try", () => {
     expect(screen.getAllByText("Pick a model").length).toBeGreaterThan(0);
   });
 });
+
+describe("TryOnOneRow hides itself when the quick-tests endpoint is absent", () => {
+  it("renders nothing when isDevelopEndpointOffered returns false", async () => {
+    const gate = await import(
+      "src/sections/develop-detail/DataTab/dataAccessGate"
+    );
+    const spy = vi.spyOn(gate, "isDevelopEndpointOffered").mockReturnValue(false);
+    try {
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+      });
+      const { container } = render(
+        <QueryClientProvider client={client}>
+          <TryOnOneRow
+            datasetId="ds-1"
+            config={{ kind: "prompt", promptId: "p-1" }}
+            kind="prompt"
+          />
+        </QueryClientProvider>,
+      );
+      expect(container.innerHTML).toBe("");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

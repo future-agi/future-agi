@@ -22,6 +22,7 @@ import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import axios, { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { useTryOnOneRow } from "src/api/develop/r2";
 import { readEnvelope } from "src/api/develop/runs";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
@@ -364,7 +365,11 @@ const TryOnOneRow = ({
     startRef.current?.();
   }, [runAfterFix, blocked?.reason]);
 
-  if (!canTryKind(kind)) return null;
+  if (
+    !canTryKind(kind) ||
+    !isDevelopEndpointOffered(endpoints?.develop?.r2?.quickTests)
+  )
+    return null;
 
   const label = row ? rowLabel(row, { datasetKind }) : null;
   // IT-R4 G1 P1 (rule 31): a soft block (unmapped variables) keeps the

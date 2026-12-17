@@ -13,7 +13,7 @@ import React, {
   lazy,
   Suspense,
 } from "react";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import {
   useDevelopFilterStore,
@@ -57,6 +57,7 @@ import {
   getColumnConfig,
   getDatasetViewOptions,
   getTypeDefinitions,
+  toGridColumnDefs,
   onCellValueChangedWrapper,
 } from "./common";
 import { postProcessDatasetPopup } from "./DataGrid/postProcessDatasetPopup";
@@ -1273,7 +1274,7 @@ const DevelopDataV2 = ({
       (isLoadingTable && columnConfig.length === 0) ||
       averageMetaData?.isProcessingData
     ) {
-      return getDefaultColDefs();
+      return toGridColumnDefs(getDefaultColDefs());
     }
     const grouping = {};
     for (const eachCol of columnConfig) {
@@ -1376,7 +1377,7 @@ const DevelopDataV2 = ({
     const locked = asOf.lockColumns(columnMap);
     // HO D7: an Expression column is computed (not edited in place) and
     // its header menu opens its own form.
-    if (!versioned) return locked.map(withExpressionColumnDef);
+    if (!versioned) return toGridColumnDefs(locked.map(withExpressionColumnDef));
     // One menu per column (A1-10): the column's own actions, then the
     // one-view header items (Sort, Freeze, Move, Hide, Columns…, Reset),
     // then AG's autosize.
@@ -1388,7 +1389,8 @@ const DevelopDataV2 = ({
         if (!known && typeof def.mainMenuItems === "function")
           return def.mainMenuItems(params);
         const own = columnActionMenuItems(
-          params.column?.getColDef?.()?.col,
+          params.column?.getColDef?.()?.context?.col ??
+            params.column?.getColDef?.()?.col,
           isViewerRole,
           {
             versioned,
@@ -1407,7 +1409,7 @@ const DevelopDataV2 = ({
       },
       ...(def.children && { children: def.children.map(menuFor) }),
     });
-    return [
+    return toGridColumnDefs([
       ...withSystemColumns(locked.map(menuFor).map(withExpressionColumnDef), {
         dataset,
         hasSplits: (splitData?.splits?.length ?? 0) > 0,
@@ -1416,7 +1418,7 @@ const DevelopDataV2 = ({
       }),
       // IT-R2 G5 P5: `+` at the end of the header → Add column from path.
       ...(isViewerRole ? [] : [addColumnDef(dataset)]),
-    ];
+    ]);
   }, [
     asOf,
     columnConfig,

@@ -1,6 +1,6 @@
 import EmptyContent from "src/components/empty-content";
 import { Alert, Box, Button } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   useCallback,
@@ -173,7 +173,8 @@ const CompareData = ({
     // const isGroupColumn = params.column && params.column.getColDef().children;
     const allMenuItems = setMenuIcons(params);
     const menuItems = allMenuItems;
-    const column = params.column.colDef.col;
+    const column =
+      params.column.colDef?.context?.col ?? params.column.colDef.col;
     const extraMenuItems = [];
     if (
       column.origin_type === "evaluation" &&

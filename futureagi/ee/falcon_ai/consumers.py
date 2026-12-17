@@ -17,6 +17,7 @@ from django.core.exceptions import ValidationError
 from django.db import DatabaseError, transaction
 
 from ai_tools.base import ToolContext
+from ee.agenthub.untrusted_content import outside_content_block
 from ee.falcon_ai._compat import MemberSocketMixin, align_legacy_organization
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.snapshot_results import scrub_snapshot_result_event
@@ -69,10 +70,12 @@ MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
 ATTACHMENT_READ_TIMEOUT_SECONDS = 10
 ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
 _ATTACHMENT_READ_CHUNK_BYTES = 64 * 1024
-# Bounded global pool plus per-organization concurrency cap so slow reads for
-# one organization cannot exhaust the pool for other organizations.
+_REPLAY_WORKSPACE_RECHECK_INTERVAL_S = 1.0
+# Bounded global pool plus per-organization and per-socket concurrency caps so
+# slow reads for one socket or organization cannot exhaust the pool for others.
 ATTACHMENT_READ_MAX_WORKERS = 16
 MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG = 4
+MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET = 2
 _ATTACHMENT_READ_EXECUTOR = ThreadPoolExecutor(
     max_workers=ATTACHMENT_READ_MAX_WORKERS, thread_name_prefix="falcon-attachment"
 )
@@ -752,6 +755,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             await self._refuse_workspace_unavailable(content)
             return
 
+        pending_ids = getattr(self, "_pending_user_message_ids", None)
+        if pending_ids is None:
+            pending_ids = {}
+            self._pending_user_message_ids = pending_ids
+        pending_ids[str(conversation_id)] = getattr(user_message, "id", None)
+
         # Launch agent loop — pass full context + file context + images
         self._start_agent_run(
             self._run_agent(
@@ -1060,11 +1069,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return
         rows: list[QuerySet[Any]] = []
         token: QuerySet[Any] | None = None
-        if getattr(self, "scope", {}).get("auth_scope") is not None:
-            # The ASGI scope is untyped; the lookup takes whatever id it carries.
-            auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
-            if auth_token_id is not None:
-                token = AuthToken.objects.filter(pk=auth_token_id)
+        scope = getattr(self, "scope", {}) or {}
+        # The ASGI scope is untyped; the lookup takes whatever id it carries.
+        auth_token_id: Any = scope.get("auth_token_id")
+        if auth_token_id is not None:
+            token = AuthToken.objects.filter(pk=auth_token_id)
+            if scope.get("auth_scope") is not None:
                 idp_id = token.values_list("origin_idp_id", flat=True).first()
                 rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
         org_id = self.organization_id or (
@@ -1307,6 +1317,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             self._last_delivered_seq.get(conv_key, 0), max_seq
         )
 
+        if await self._close_if_workspace_unavailable():
+            return
+        last_workspace_check = time.monotonic()
         await self.send_json(
             {
                 "type": "reconnect_status",
@@ -1315,10 +1328,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         )
 
         # Replay every unseen event — the frontend handlers (text_delta, tool_call_start, etc.)
-        # work identically for replayed events
+        # work identically for replayed events. Re-check live workspace access
+        # from the server on a bounded interval so mid-replay revocations stop
+        # delivery without issuing per-frame DB queries on large replays.
         for event in events:
             if self._access_refused():
                 return
+            now = time.monotonic()
+            if now - last_workspace_check >= _REPLAY_WORKSPACE_RECHECK_INTERVAL_S:
+                if await self._close_if_workspace_unavailable():
+                    return
+                last_workspace_check = now
             await self.send_json(event)
 
         logger.info(
@@ -1337,10 +1357,15 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         context_info=None,
         file_images=None,
         skill_id=None,
+        user_message_id=None,
     ):
         # A cluster-analysis run bills its spend from its worker thread, under
         # this conversation (see ee.agenthub.cluster_rca.falcon_bridge).
         conv_key = str(conversation_id)
+        if user_message_id is None:
+            pending_ids = getattr(self, "_pending_user_message_ids", None)
+            if isinstance(pending_ids, dict):
+                user_message_id = pending_ids.pop(conv_key, None)
         run_task: Any = asyncio.current_task()
         if run_task is not None:
             run_task._run_source_id = conv_key
@@ -1487,11 +1512,17 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     skills = skills.filter(models_workspace_filter(self.workspace))
                 skill = await database_sync_to_async(skills.first)()
 
-            # If files attached, combine user message + file content for the agent
-            # (file content goes to LLM but is NOT saved in the message DB)
+            # If files attached or links fetched, enclose external content in a
+            # per-turn random nonce block (sent to the LLM, not saved in DB).
             agent_message = user_message_content
-            if file_context:
-                agent_message = f"{user_message_content}\n\n{file_context}"
+            has_outside_context = bool(file_context)
+            if has_outside_context:
+                framed_outside = outside_content_block(file_context)
+                agent_message = (
+                    f"{user_message_content}\n\n{framed_outside}"
+                    if user_message_content
+                    else framed_outside
+                )
 
             # Get conversation and history (turn access & ownership already checked).
             # Keep calling _get_conversation_and_history when a caller/test
@@ -1515,7 +1546,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
             else:
                 conversation, history = await self._get_run_conversation_and_history(
-                    conversation_id
+                    conversation_id, user_message_id=user_message_id
                 )
             if conversation is None:
                 await self.send_json(
@@ -1570,17 +1601,20 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             # Run agent with buffered_send so events go to both WS and Redis.
             # One-time tool output (a new credential) goes to this socket only.
             try:
-                result = await agent.run(
-                    user_message=agent_message,
-                    history_messages=history,
-                    send_callback=buffered_send,
-                    context_page=context_page,
-                    context_info=context_info or {},
-                    file_images=file_images or [],
-                    skill=skill,
-                    one_time_callback=live_only_send,
-                    pending_updates=pending_updates,
-                )
+                run_kwargs: dict[str, Any] = {
+                    "user_message": agent_message,
+                    "history_messages": history,
+                    "send_callback": buffered_send,
+                    "context_page": context_page,
+                    "context_info": context_info or {},
+                    "file_images": file_images or [],
+                    "skill": skill,
+                    "one_time_callback": live_only_send,
+                    "pending_updates": pending_updates,
+                }
+                if has_outside_context:
+                    run_kwargs["initial_outside_content"] = True
+                result = await agent.run(**run_kwargs)
             except asyncio.CancelledError:
                 if (
                     run_task is not None
@@ -1605,15 +1639,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 raise asyncio.CancelledError
 
             await bill_once(result)
+            await self._stop_run_unless_allowed()
             if title := pending_updates.get("title"):
                 await buffered_send(
                     {"type": "title_generated", "data": {"title": title}}
                 )
-
-            # Update conversation total_tokens for compaction tracking
-            turn_tokens = result.get("input_tokens", 0) + result.get("output_tokens", 0)
-            if turn_tokens > 0:
-                await self._update_conversation_tokens(conversation_id, turn_tokens)
 
             # Send "done" message via both channels
             done_event = {
@@ -1732,13 +1762,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         )
             await database_sync_to_async(stream_buffer.set_status)("error")
             try:
-                await self.send_json(
+                await buffered_send(
                     {
                         "type": "error",
                         "data": {
                             "error": (
-                                "An internal error occurred while processing your request. "
-                                "Please try again."
+                                "An internal error occurred and the response could not be completed. "
+                                "Any text shown is partial. Please retry."
                             ),
                             "conversation_id": conversation_id,
                         },
@@ -1958,10 +1988,33 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return False
         if not organization_membership_is_active(user.id, org_id):
             return False
-        if getattr(self, "scope", {}).get("auth_scope") is not None:
+        scope = getattr(self, "scope", {}) or {}
+        if scope.get("auth_scope") is not None:
             if not self._saml_sign_in_valid_now():
                 return False
+        elif scope.get("auth_token_id") is not None:
+            if not self._ordinary_sign_in_valid_now():
+                return False
         return self._workspace_allowed_now()
+
+    def _ordinary_sign_in_valid_now(self) -> bool:
+        """Whether a non-SAML socket's AuthToken row is still active for this user."""
+        from accounts.models.auth_token import AuthToken
+
+        user = self.user
+        if user is None:
+            return False
+        auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
+        if auth_token_id is None:
+            return True
+        try:
+            return AuthToken.objects.filter(
+                id=auth_token_id,
+                user_id=user.id,
+                is_active=True,
+            ).exists()
+        except (TypeError, ValueError):
+            return False
 
     def _saml_sign_in_valid_now(self) -> bool:
         """Whether the socket's SAML credential still passes the socket's rules."""
@@ -2124,6 +2177,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     pending_updates.pop("title", None)
                 if mode:
                     updates["mode"] = mode
+                turn_tokens = result.get("input_tokens", 0) + result.get(
+                    "output_tokens", 0
+                )
+                if turn_tokens > 0:
+                    from django.db.models import F
+
+                    updates["total_tokens"] = F("total_tokens") + turn_tokens
                 if updates:
                     for field, value in updates.items():
                         setattr(conversation, field, value)
@@ -2141,14 +2201,16 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         return self._get_chat_conversation(conversation_id) is not None
 
     @database_sync_to_async
-    def _get_conversation_and_history(self, conversation_id):
+    def _get_conversation_and_history(self, conversation_id, user_message_id=None):
         conversation = self._get_chat_conversation(conversation_id)
         if conversation is None:
             return None, []
-        return self._conversation_and_recent_messages(conversation)
+        return self._conversation_and_recent_messages(
+            conversation, user_message_id=user_message_id
+        )
 
     @database_sync_to_async
-    def _get_run_conversation_and_history(self, conversation_id):
+    def _get_run_conversation_and_history(self, conversation_id, user_message_id=None):
         from ee.falcon_ai.models import Conversation
 
         try:
@@ -2157,14 +2219,20 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
         except (Conversation.DoesNotExist, ValidationError, ValueError, TypeError):
             return None, []
-        return self._conversation_and_recent_messages(conversation)
+        return self._conversation_and_recent_messages(
+            conversation, user_message_id=user_message_id
+        )
 
     @staticmethod
-    def _conversation_and_recent_messages(conversation):
+    def _conversation_and_recent_messages(conversation, user_message_id=None):
         # Get recent messages for context (last 30), include tool_calls and
         # attachment metadata so the agent remembers prior tools and files.
+        prior_messages = conversation.messages.all()
+        if user_message_id is not None:
+            # The agent appends the current message with its attachment context.
+            prior_messages = prior_messages.exclude(id=user_message_id)
         messages = list(
-            conversation.messages.order_by("-created_at").values(
+            prior_messages.order_by("-created_at", "-id").values(
                 "role", "content", "tool_calls", "files"
             )[:30]
         )
@@ -2341,6 +2409,22 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         error_type=type(exc).__name__,
                     )
 
+    def _get_socket_attachment_semaphore(
+        self, loop: asyncio.AbstractEventLoop
+    ) -> asyncio.Semaphore:
+        sem_map: (
+            weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]
+            | None
+        ) = getattr(self, "_socket_attachment_semaphores", None)
+        if sem_map is None:
+            sem_map = weakref.WeakKeyDictionary()
+            self._socket_attachment_semaphores = sem_map
+        sem = sem_map.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET)
+            sem_map[loop] = sem
+        return sem
+
     async def _await_attachment_read(self, falcon_file, deadline):
         """The image as base64 text, or None when the read fails or runs late.
 
@@ -2350,6 +2434,15 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         its response, and its result is discarded.
         """
         loop = asyncio.get_running_loop()
+        socket_sem = self._get_socket_attachment_semaphore(loop)
+        try:
+            await asyncio.wait_for(
+                socket_sem.acquire(), max(0.0, deadline - loop.time())
+            )
+        except TimeoutError as exc:
+            self._log_unreadable_attachment(falcon_file, exc)
+            return None
+
         org = getattr(self, "organization", None)
         org_key = str(
             getattr(org, "id", None)
@@ -2359,8 +2452,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         try:
             await asyncio.wait_for(org_sem.acquire(), max(0.0, deadline - loop.time()))
         except TimeoutError as exc:
+            socket_sem.release()
             self._log_unreadable_attachment(falcon_file, exc)
             return None
+        except BaseException:
+            socket_sem.release()
+            raise
 
         started = loop.create_future()
 
@@ -2376,18 +2473,23 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 deadline=time.monotonic() + ATTACHMENT_READ_TIMEOUT_SECONDS,
             )
 
-        def _release_slot(_done_future):
+        def _release_slots(_done_future):
+            def _release():
+                org_sem.release()
+                socket_sem.release()
+
             try:
-                loop.call_soon_threadsafe(org_sem.release)
+                loop.call_soon_threadsafe(_release)
             except RuntimeError:
                 pass
 
         try:
             future = _ATTACHMENT_READ_EXECUTOR.submit(read)
-        except Exception:
+        except BaseException:
             org_sem.release()
+            socket_sem.release()
             raise
-        future.add_done_callback(_release_slot)
+        future.add_done_callback(_release_slots)
         try:
             await asyncio.wait_for(started, max(0.0, deadline - loop.time()))
             timeout = min(
@@ -2529,14 +2631,27 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 {"prompt_tokens": input_tokens, "completion_tokens": output_tokens},
             )
             gateway_cost_usd = float(gateway_cost_usd or 0)
-            actual_cost_usd = (
-                gateway_cost_usd if gateway_cost_usd > 0 else cost_result["total_cost"]
-            )
-            pricing_source = (
-                "gateway"
-                if gateway_cost_usd > 0
-                else cost_result.get("pricing_source", "")
-            )
+            catalog_cost = cost_result.get("total_cost")
+            if gateway_cost_usd > 0:
+                actual_cost_usd = gateway_cost_usd
+                pricing_source = "gateway"
+            elif catalog_cost is not None:
+                actual_cost_usd = float(catalog_cost)
+                pricing_source = cost_result.get("pricing_source", "")
+            else:
+                # Fail-closed conservative ceiling for unknown models so Falcon AI
+                # turns are never silently dropped on InvalidOperation(Decimal(None)).
+                actual_cost_usd = (
+                    input_tokens * 5.0 + output_tokens * 15.0
+                ) / 1_000_000.0
+                pricing_source = "unknown_ceiling"
+                logger.warning(
+                    "falcon_ai_unknown_model_pricing_fallback",
+                    model=model_used,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    fallback_cost_usd=actual_cost_usd,
+                )
 
             config = BillingConfig.get()
             credits = config.calculate_ai_credits(actual_cost_usd)

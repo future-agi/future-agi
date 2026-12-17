@@ -59,7 +59,9 @@ class TickResult:
 def selected_release(binding):
     """Local policy input, NOT a running-version observation or apply permission."""
     env = read_env(binding.env_target)
-    layout = topology_profile(binding.topology, binding.profiles)
+    has_code_executor = (binding.topology == 'standalone' and not binding.profiles
+                         and bool(env.get(COMPONENT_VARIABLES['code_executor'], '')))
+    layout = topology_profile(binding.topology, binding.profiles, has_code_executor=has_code_executor)
     values = {env.get(COMPONENT_VARIABLES[name], '') for name in layout.active_components}
     values = {value[:-4] if value.endswith('-gpu') else value for value in values}
     require(len(values) == 1 and all(is_version(v) for v in values), ReasonCode.RUNNING_VERSIONS_UNKNOWN)
@@ -231,9 +233,13 @@ class HostRunner:
             from_version=baseline._head(intent.old_head).release.version, target_version=version,
             finished_at=record['finished_at'], fallback_outcome='none', forward_result='succeeded',
             restore_result='not_needed', effective_version=version, failed_target_version=None)
+        pinned = {pin.name for pin in intent.pins}
+        active_components = (['code_executor', 'standalone']
+                             if COMPONENT_VARIABLES['code_executor'] in pinned else ['standalone'])
         self.observation = StatusObservation(dict(observed_at=record['finished_at'], runtime_state='consistent',
-            selected_release=version, running_release=version, components=[dict(component='standalone',
-            selected_version=version, observed_versions=[version], observation='known')]), False, self.last_run, ())
+            selected_release=version, running_release=version, components=[dict(component=name,
+            selected_version=version, observed_versions=[version], observation='known') for name in active_components]),
+            False, self.last_run, ())
         self.safety = dict(backup_required=True, backup_state='sealed', readiness='passed',
             automatic_rollback='ineligible', operator_action='none', fallback_strategy='restore_backup',
             restore_state='not_needed', guidance_id='none')

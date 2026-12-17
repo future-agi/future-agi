@@ -33,21 +33,21 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
   const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const datasetName = `e2e-exp-ds-${suffix}`;
   const expName = `e2e-exp-${suffix}`;
-  const wizardEvalName = `wizard-wc-${suffix}`;
+  let wizardEvalName = `wizard-wc-${suffix}`;
   const drawerEvalName = `drawer-wc-${suffix}`;
 
   // 1. Upload dataset
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
-  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  await page.getByRole('button', { name: /^new dataset$/i }).first().click();
+  await page.getByText('Upload a file', { exact: true }).click();
+  const uploadDialog = page.getByRole('dialog', { name: 'Upload a file', exact: true });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await uploadDialog.getByPlaceholder('Dataset Name').fill(datasetName);
+  await uploadDialog.getByPlaceholder('Dataset name', { exact: true }).fill(datasetName);
   const uploaded = page.waitForResponse(
     (r) => new URL(r.url()).pathname === UPLOAD && r.request().method() === 'POST',
     { timeout: UI_READY },
   );
-  await uploadDialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await uploadDialog.getByRole('button', { name: 'Import 3 rows', exact: true }).click();
   const uploadResp = await uploaded;
   expect(uploadResp.status()).toBe(200);
   const datasetId: string = (await uploadResp.json()).result.dataset_id;
@@ -100,7 +100,14 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
   await expect(editEvalBtn).toBeVisible({ timeout: UI_READY });
   await editEvalBtn.click();
 
-  await page.getByPlaceholder('e.g. toxicity-check, my-custom-eval', { exact: true }).fill(wizardEvalName);
+  const wizardEvalNameInput = page.getByPlaceholder('e.g. toxicity-check, my-custom-eval', { exact: true });
+  await expect(wizardEvalNameInput).toBeVisible({ timeout: UI_READY });
+  if (await wizardEvalNameInput.isEnabled()) {
+    await wizardEvalNameInput.fill(wizardEvalName);
+  } else {
+    wizardEvalName = (await wizardEvalNameInput.inputValue()).trim();
+    expect(wizardEvalName).toBeTruthy();
+  }
   await page.getByLabel('min_words', { exact: true }).fill('1');
   await page.getByLabel('max_words', { exact: true }).fill('30');
 

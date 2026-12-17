@@ -19,11 +19,11 @@ const EVAL_TYPE_CONFIG = {
   // W7 typed types (typedEvalTypes.TYPED_EVAL_TYPES names them).
   dag: {
     label: typedEvalLabel("dag"),
-    icon: "mdi:source-branch",
+    icon: "solar:git-branch-linear",
   },
   remote: {
     label: typedEvalLabel("remote"),
-    icon: "mdi:web",
+    icon: "solar:globe-linear",
   },
 };
 

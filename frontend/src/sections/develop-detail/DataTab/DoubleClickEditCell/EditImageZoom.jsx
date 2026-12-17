@@ -287,7 +287,9 @@ const EditImageZoom = ({
       }
     : urlMeta;
   // Its original file name, or "<column> image": a storage key is not a name.
-  const columnName = params?.colDef?.headerName || params?.colDef?.col?.name;
+  const columnName =
+    params?.colDef?.headerName ||
+    (params?.colDef?.context?.col ?? params?.colDef?.col)?.name;
   const currentName = imageDisplayName(currentMeta, columnName);
   // A linked image's size: from the browser's own load when it shares it,
   // else from the storage's reply to a size check (useFileSize).

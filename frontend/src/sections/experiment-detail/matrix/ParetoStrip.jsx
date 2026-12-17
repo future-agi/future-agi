@@ -274,7 +274,7 @@ function CompactStrip({ model, summary, extraSentence, x, onToggle }) {
       }}
     >
       <Iconify
-        icon="mdi:chart-scatter-plot"
+        icon="solar:graph-up-linear"
         width={20}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
@@ -301,7 +301,7 @@ function CompactStrip({ model, summary, extraSentence, x, onToggle }) {
         size="small"
         variant="outlined"
         color="inherit"
-        startIcon={<Iconify icon="mdi:chart-scatter-plot" width={16} />}
+        startIcon={<Iconify icon="solar:graph-up-linear" width={16} />}
         onClick={onToggle}
         sx={{ typography: "s2", whiteSpace: "nowrap", flexShrink: 0 }}
       >
@@ -592,7 +592,7 @@ const ParetoStrip = ({
               onClick={(e) => setMenu(e.currentTarget)}
               sx={{ p: 0.5 }}
             >
-              <Iconify icon="mdi:dots-horizontal" width={18} />
+              <Iconify icon="solar:menu-dots-bold" width={18} />
             </IconButton>
           </CustomTooltip>
           <Button
@@ -707,7 +707,7 @@ const ParetoStrip = ({
             <span>
               <MenuItem disabled sx={{ typography: "s2", pl: 3 }}>
                 <ListItemIcon>
-                  <Iconify icon="mdi:lock-outline" width={14} />
+                  <Iconify icon="solar:lock-linear" width={14} />
                 </ListItemIcon>
                 Any eval
               </MenuItem>

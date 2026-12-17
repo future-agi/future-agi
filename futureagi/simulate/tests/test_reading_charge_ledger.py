@@ -73,8 +73,19 @@ def _rate(key, default=None):
     return None if value is None else Decimal(str(value)) / 1_000_000
 
 
-# billing.yaml: credits = cost * ai_cost_markup (1.2) / 0.01 USD per credit.
-CREDITS_PER_USD = Decimal("1.2") / Decimal("0.01")
+# A harness_authoring charge lands on the ai_feature_usd dimension
+# (pricing_v2.event_types), not ai_credits.
+CHARGE_DIMENSION = "ai_feature_usd"
+# The RL environment model rate of the test's catalog (see catalog_rl_rate): a
+# synthetic value, so the expected charge is the test's own arithmetic and owes
+# nothing to the rate the installed catalog sets.
+CATALOG_RL_RATE = Decimal("0.5")
+
+
+def _credits(usd: Decimal) -> Decimal:
+    """The credits a reading's ``usd`` of model cost is charged at the test catalog's
+    RL environment model rate, one credit per US cent of rated usage."""
+    return usd * CATALOG_RL_RATE / Decimal("0.01")
 
 
 def _cost_file(model=PRODUCTION_READING_MODEL, extra_stage=None):
@@ -151,8 +162,36 @@ def usage_stream():
 
 
 @pytest.fixture
-def ledger(monkeypatch, settings, subscription, usage_stream):
-    """The real usage stream and consumer, with charging forced on."""
+def catalog_rl_rate(monkeypatch):
+    """The installed billing catalog with its RL environment model rate set to
+    CATALOG_RL_RATE; every other entry is the catalog's own."""
+    import dataclasses
+
+    from ee.cloud.billing import pricing_v2
+
+    load_catalog = pricing_v2.load_catalog
+
+    def with_test_rate(*args, **kwargs):
+        catalog = load_catalog(*args, **kwargs)
+        rate = catalog.usage_rates["rl_environment_model_usd"]
+        return dataclasses.replace(
+            catalog,
+            usage_rates={
+                **catalog.usage_rates,
+                "rl_environment_model_usd": dataclasses.replace(
+                    rate, usd=CATALOG_RL_RATE, tiers=(), plan_usd={}
+                ),
+            },
+        )
+
+    monkeypatch.setattr(pricing_v2, "load_catalog", with_test_rate)
+    return CATALOG_RL_RATE
+
+
+@pytest.fixture
+def ledger(monkeypatch, settings, subscription, usage_stream, catalog_rl_rate):
+    """The real usage stream and consumer, with charging forced on, at the test
+    catalog's RL environment model rate."""
     settings.USAGE_EVENTS_ENABLED = True
     settings.HARNESS_AGENT_READING_CHARGE_ENABLED = True
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
@@ -203,12 +242,12 @@ def test_a_reading_is_charged_its_cost_file_once_to_its_organization(
     _drain()
 
     expected_usd = _expected_usd(stage)
-    expected_credits = expected_usd * CREDITS_PER_USD
+    expected_credits = _credits(expected_usd)
     row = UsageEventLog.objects.get()
     assert row.organization_id == organization.id
     assert row.event_id == uuid5(subject_id, "reading:agent:understand-agent")
     assert row.event_type == "harness_authoring"
-    assert row.dimension == "ai_credits"
+    assert row.dimension == CHARGE_DIMENSION
     assert row.amount_raw == pytest.approx(expected_credits, abs=Decimal("0.001"))
     assert Decimal(str(report["records"][0]["cost_usd"])) == pytest.approx(
         expected_usd, abs=Decimal("0.000002")
@@ -223,7 +262,7 @@ def test_a_reading_is_charged_its_cost_file_once_to_its_organization(
     assert row.properties["complete"] is False
     assert not UsageEventLog.objects.filter(organization=other_organization).exists()
     summary = UsageSummary.objects.get(
-        organization=organization, dimension="ai_credits"
+        organization=organization, dimension=CHARGE_DIMENSION
     )
     charged = summary.total_usage
 
@@ -268,7 +307,7 @@ def test_each_stage_of_a_reading_is_one_row(ledger, organization):
         row = rows[stage["stage"]]
         assert row.event_id == uuid5(subject_id, f"reading:agent:{stage['stage']}")
         assert row.amount_raw == pytest.approx(
-            _expected_usd(stage) * CREDITS_PER_USD, abs=Decimal("0.001")
+            _credits(_expected_usd(stage)), abs=Decimal("0.001")
         )
 
 
@@ -285,7 +324,7 @@ def test_three_attempts_at_one_reading_are_charged_once(ledger, organization):
     _record(organization, uuid4(), spend, subject_id)
     _drain()
     charged = UsageSummary.objects.get(
-        organization=organization, dimension="ai_credits"
+        organization=organization, dimension=CHARGE_DIMENSION
     ).total_usage
     _record(organization, uuid4(), spend, subject_id)
     _record(organization, uuid4(), spend, subject_id)
@@ -294,7 +333,7 @@ def test_three_attempts_at_one_reading_are_charged_once(ledger, organization):
     assert UsageEventLog.objects.filter(organization=organization).count() == 1
     assert (
         UsageSummary.objects.get(
-            organization=organization, dimension="ai_credits"
+            organization=organization, dimension=CHARGE_DIMENSION
         ).total_usage
         == charged
     )
@@ -325,7 +364,7 @@ def test_a_retried_reading_step_is_charged_once(ledger, organization):
         f"reading:agent:check:{check_id}:understand-agent",
     )
     assert row.amount_raw == pytest.approx(
-        _expected_usd(spend["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+        _credits(_expected_usd(spend["stages"][0])), abs=Decimal("0.001")
     )
 
 
@@ -352,7 +391,7 @@ def test_inside_one_check_a_reading_that_died_early_and_its_retries_are_one_char
     assert row.properties["reading_run_id"] == str(first_run)
     assert row.properties["reading_check_id"] == check_id
     assert row.amount_raw == pytest.approx(
-        _expected_usd(early["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+        _credits(_expected_usd(early["stages"][0])), abs=Decimal("0.001")
     )
 
 
@@ -381,10 +420,10 @@ def test_a_new_check_of_the_same_version_is_its_own_charge(ledger, organization)
     assert second.properties["reading_run_id"] == str(second_run)
     assert second.properties["input_tokens"] == full["stages"][0]["tokens_in"]
     assert second.amount_raw == pytest.approx(
-        _expected_usd(full["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+        _credits(_expected_usd(full["stages"][0])), abs=Decimal("0.001")
     )
     assert rows[first_check].amount_raw == pytest.approx(
-        _expected_usd(early["stages"][0]) * CREDITS_PER_USD, abs=Decimal("0.001")
+        _credits(_expected_usd(early["stages"][0])), abs=Decimal("0.001")
     )
 
 
