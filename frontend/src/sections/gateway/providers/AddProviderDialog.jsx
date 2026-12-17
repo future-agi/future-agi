@@ -338,12 +338,18 @@ const AddProviderDialog = ({
   const connectedForAdd = Array.from(
     new Set([...existingNames, ...Object.keys(existingProviders)]),
   );
+  // An explicit unknown card/preset id must never silently substitute another
+  // provider (e.g. OpenAI); keep the selection empty until the user chooses one.
+  const unknownInitialPreset = Boolean(
+    initialPreset && !PROVIDER_PRESETS[initialPreset],
+  );
   // A preset chosen from the Providers hub wins; otherwise the first
   // provider that is not connected yet.
-  const addDefaultName =
-    initialPreset && PROVIDER_PRESETS[initialPreset]
+  const addDefaultName = initialPreset
+    ? PROVIDER_PRESETS[initialPreset]
       ? initialPreset
-      : firstUnconnectedPreset(connectedForAdd);
+      : ""
+    : firstUnconnectedPreset(connectedForAdd);
   const [name, setName] = useState(addDefaultName);
   // Keep the picker available when arriving from Add, but hydrate the actual
   // connection and label its action as an edit. No write occurs on selection.
@@ -376,7 +382,9 @@ const AddProviderDialog = ({
   const [apiFormat, setApiFormat] = useState(
     PROVIDER_PRESETS[addDefaultName]?.apiFormat ?? "openai",
   );
-  const [apiPathPrefix, setApiPathPrefix] = useState(DEFAULT_API_PATH_PREFIX);
+  const [apiPathPrefix, setApiPathPrefix] = useState(
+    PROVIDER_PRESETS[addDefaultName]?.apiPathPrefix ?? DEFAULT_API_PATH_PREFIX,
+  );
   const [models, setModels] = useState([]);
   const [timeoutVal, setTimeoutVal] = useState("");
   const [maxConcurrent, setMaxConcurrent] = useState("");
@@ -1438,6 +1446,14 @@ const AddProviderDialog = ({
                   </li>
                 ))}
               </Box>
+            </Alert>
+          )}
+
+          {!editTarget && unknownInitialPreset && !name && (
+            <Alert severity="warning" data-testid="unknown-preset-alert">
+              The &ldquo;{initialPreset}&rdquo; provider preset is not available
+              on this deployment. Choose a supported provider below or select
+              Custom / Self-hosted.
             </Alert>
           )}
 

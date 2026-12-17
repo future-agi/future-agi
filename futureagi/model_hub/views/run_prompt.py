@@ -45,6 +45,7 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
+from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import (
     DISCOVERY_CONFIG_KEYS,
     ApiKey,
@@ -104,6 +105,7 @@ from model_hub.utils.bounded_template_render import (
     render_jinja_bounded,
 )
 from model_hub.utils.column_concurrency import bounded_concurrency
+from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -565,6 +567,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     if api_key.workspace_id is None:
                         api_key.disable_auto_workspace_assignment = True
                     api_key.save()
+            except EncryptionKeyNotConfigured as exc:
+                return self._gm.bad_request(
+                    log_credential_write_refused(exc, endpoint="api_keys_create")
+                )
             except Exception:
                 return self._gm.bad_request(get_error_message("UNABLE_TO_ADD_API_KEY"))
 
@@ -687,7 +693,13 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                 provider,
                 validated_data["key"],
             )
-        self.perform_update(serializer)
+        try:
+            with transaction.atomic():
+                self.perform_update(serializer)
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="api_keys_update")
+            )
         response_data = dict(serializer.data)
         response_data["verification_status"] = verification_status
         return Response(response_data)
@@ -884,12 +896,18 @@ def render_template(
 
         # Named fields only: no attribute access, conversions or nested specs,
         # so a saved template reads only the row data in ``context``.
-        return render_named_fields(template_str, context)
+        rendered = render_named_fields(template_str, context)
+        if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+            raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
+        return rendered
 
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         # Keys are looked up as data only (_mustache_get_key). Partials are
         # not supported, so nothing is read from disk.
-        return str(chevron.render(template_str, context, partials_path=None))
+        rendered = str(chevron.render(template_str, context, partials_path=None))
+        if len(rendered) > _MAX_JINJA_RENDER_CHARS:
+            raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS)
+        return rendered
 
     elif template_format == TEMPLATE_FORMAT_JINJA2:
         # Names with spaces are not Jinja identifiers. Their values are bound
@@ -2530,6 +2548,9 @@ class PreviewRunPromptColumnView(APIView):
                         row_id=row.id,
                         col_id=None,
                         model_name=config.get("model", ""),
+                        template_format=(config.get("run_prompt_config") or {}).get(
+                            "template_format"
+                        ),
                     )
                     if output_format != "audio":
                         messages = remove_empty_text_from_messages(messages)

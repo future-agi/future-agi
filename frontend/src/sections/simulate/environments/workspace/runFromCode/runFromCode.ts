@@ -162,7 +162,7 @@ export function cliSteps({
     },
     {
       title: "Read the results",
-      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
+      body: "Pass rate, provisional or final credits used at standard rates, and any calls not started at the limit.",
       cmd: "fagi sim runs results <run-id>",
     },
   ];

@@ -145,3 +145,24 @@ func TestContextLogSecretsAndRedactForContext(t *testing.T) {
 		t.Error("child WithLogSecrets did not redact secret")
 	}
 }
+
+func TestRequestContextCloneCopiesLogSecrets(t *testing.T) {
+	orgSecret := "org-clone-unshaped-secret-" + strings.Repeat("d", 16)
+	rc := AcquireRequestContext()
+	rc.AddLogSecrets(orgSecret)
+
+	clone := rc.CloneRequest()
+	rc.Release()
+
+	if got := clone.RedactForLog("upstream rejected " + orgSecret); strings.Contains(got, orgSecret) {
+		clone.Release()
+		t.Fatalf("CloneRequest did not preserve log secrets across source Release(): %q", got)
+	}
+	clone.Release()
+
+	reused := AcquireRequestContext()
+	defer reused.Release()
+	if len(reused.LogSecrets()) != 0 {
+		t.Fatalf("Release did not clear cloned log secrets: %v", reused.LogSecrets())
+	}
+}
