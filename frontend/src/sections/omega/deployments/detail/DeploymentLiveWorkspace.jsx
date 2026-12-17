@@ -712,7 +712,9 @@ export function DeploymentRevisionsPane({ deployment }) {
   const revQuery = useQuery({
     queryKey: ["deployment-revisions-live", scope, deployment.id],
     queryFn: () => api.revisionsList(deployment.id),
-    enabled: typeof api?.revisionsList === "function",
+    enabled:
+      typeof api?.revisionsList === "function" &&
+      !Array.isArray(deployment.revisions),
   });
 
   const revisions = revQuery.data ?? deployment.revisions ?? [];

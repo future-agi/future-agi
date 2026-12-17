@@ -1813,9 +1813,7 @@ class TestSkillListView:
         assert not Skill.objects.filter(name=skill_name).exists()
 
 
-def test_message_serializer_serves_history_files_from_authenticated_download(
-    monkeypatch,
-):
+def test_message_serializer_serves_history_files_from_authenticated_download():
     from types import SimpleNamespace
     from unittest.mock import patch
 
