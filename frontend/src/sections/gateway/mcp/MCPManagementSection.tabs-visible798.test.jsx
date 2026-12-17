@@ -53,6 +53,21 @@ vi.mock("./hooks/useMCPConfig", () => ({
   useUpdateMCPGuardrails: () => ({ mutate: write }),
   useMCPResources: resources,
   useMCPPrompts: prompts,
+  // Read and render actions (#9912): idle here.
+  useReadMCPResource: () => ({
+    mutate: () => {},
+    reset: () => {},
+    isPending: false,
+    isError: false,
+    data: undefined,
+  }),
+  useGetMCPPrompt: () => ({
+    mutate: () => {},
+    reset: () => {},
+    isPending: false,
+    isError: false,
+    data: undefined,
+  }),
 }));
 vi.mock("./hooks/useMCPConfigPatch", () => ({
   useMCPConfigPatch: () => ({ mutate: vi.fn() }),

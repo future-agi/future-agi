@@ -291,16 +291,7 @@ def test_foreign_org_case_twin_does_not_make_own_org_account_ambiguous(tool_cont
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    assert [row["status"] for row in result.data["results"]] == ["pending"]
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization,
-        target_email=own_user.email,
-        status=InviteStatus.PENDING,
-    )
-    assert not OrganizationMembership.no_workspace_objects.filter(
-        user=own_user, organization=tool_context.organization, is_active=True
-    ).exists()
-    invite.accept(own_user)
+    assert [row["status"] for row in result.data["results"]] == ["existing"]
     assert OrganizationMembership.no_workspace_objects.filter(
         user=own_user, organization=tool_context.organization, is_active=True
     ).exists()

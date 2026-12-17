@@ -83,4 +83,22 @@ describe("Sandbox API quickstart HTTP snippet", () => {
     expect(text).toContain('"template":"base"');
     expect(text).not.toContain('fetch("/omega/api');
   });
+
+  it("uses real fi.sandbox and futureagi CLI snippets when SDK/CLI tabs are enabled", () => {
+    render(
+      <SandboxSdkModal
+        open
+        onClose={() => {}}
+        caps={CAPS_V2}
+        canCreate
+        pythonSdkReleased
+        cliReleased
+      />,
+    );
+    const modal = screen.getByTestId("sandbox-sdk-modal");
+    expect(modal.textContent).toContain("pip install futureagi");
+    expect(modal.textContent).toContain("from fi.sandbox import Sandbox");
+    expect(modal.textContent).not.toContain("omega_client");
+    expect(modal.textContent).not.toContain("future-agi/tap/omega");
+  });
 });

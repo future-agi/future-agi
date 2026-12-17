@@ -18,6 +18,8 @@ paths = [
     '''\.env\.example$''',
     '''^frontend/src/sections/projects/LLMTracing/__tests__/BulkExportWarehouse\.test\.jsx$''',
     '''^frontend/src/sections/projects/LLMTracing/__tests__/BulkExportWarehouseEdit\.test\.jsx$''',
+    # Golden usage events: synthetic org ids and hex dedup keys, no credentials.
+    '''futureagi/ee/usage/tests/fixtures/collector_observe_add\.json$''',
 ]
 
 # Specific stopwords that are clearly placeholder values anywhere they appear.

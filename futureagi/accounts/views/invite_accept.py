@@ -11,6 +11,7 @@ from accounts.authentication import is_support_session
 from accounts.invite_tokens import parse_existing_user_invite_token
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 INVALID_INVITE_MESSAGE = "Invitation link is invalid or has expired."
@@ -131,19 +132,16 @@ class ExistingUserInviteAcceptAPIView(APIView):
             status=status.HTTP_200_OK,
         )
 
-    @swagger_auto_schema(
-        request_body=ExistingUserInviteAcceptRequestSerializer,
+    @validated_request(
+        request_serializer=ExistingUserInviteAcceptRequestSerializer,
         responses={
             200: ExistingUserInviteAcceptResponseSerializer,
             **ACCOUNTS_ERROR_RESPONSES,
         },
+        reject_unknown_fields=True,
     )
     def post(self, request):
-        serializer = ExistingUserInviteAcceptRequestSerializer(data=request.data)
-        if not serializer.is_valid():
-            return GeneralMethods().bad_request(INVALID_INVITE_MESSAGE)
-
-        token = serializer.validated_data["token"]
+        token = request.validated_data["token"]
         invite, error_response = self._resolve_invite(request, token)
         if error_response is not None:
             return error_response

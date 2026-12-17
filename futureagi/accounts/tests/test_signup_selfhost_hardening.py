@@ -216,3 +216,169 @@ def test_oss_first_owner_signup_succeeds_when_no_users_exist():
 
     assert response.status_code == status.HTTP_200_OK
     assert response.data["result"]["access"] == "a"
+
+
+def _run_first_signup_for_mcp_seed(
+    *, cloud_deployment: str, config_exists: bool = False, create_error=None
+):
+    import importlib.util
+    from contextlib import ExitStack, nullcontext
+
+    from django.test import override_settings
+
+    from accounts.utils import first_signup
+
+    created_user = SimpleNamespace(
+        id="u-mcp-1",
+        pk="u-mcp-1",
+        email="owner@example.com",
+        organization=None,
+        organization_role=None,
+        is_active=False,
+        save=MagicMock(),
+    )
+    created_org = SimpleNamespace(id="org-mcp-1", pk="org-mcp-1", name="Example")
+
+    serializer_instance = MagicMock()
+    serializer_instance.is_valid.return_value = True
+    serializer_instance.save.return_value = created_user
+
+    org_config_qs = MagicMock()
+    org_config_qs.exists.return_value = config_exists
+    org_config_manager = MagicMock()
+    org_config_manager.filter.return_value = org_config_qs
+    if create_error is not None:
+        org_config_manager.create.side_effect = create_error
+
+    atomic_enters = []
+
+    def fake_atomic(*args, **kwargs):
+        atomic_enters.append((args, kwargs))
+        return nullcontext()
+
+    with ExitStack() as stack:
+        stack.enter_context(
+            override_settings(CLOUD_DEPLOYMENT=cloud_deployment, REGION="us-east-1")
+        )
+        stack.enter_context(
+            patch.dict("os.environ", {"ALLOW_ANY_EMAIL": "true"}, clear=False)
+        )
+        stack.enter_context(
+            patch("accounts.utils.transaction.atomic", side_effect=fake_atomic)
+        )
+        stack.enter_context(
+            patch(
+                "accounts.utils.UserSignupSerializer", return_value=serializer_instance
+            )
+        )
+        stack.enter_context(
+            patch(
+                "accounts.utils.Organization.objects.create", return_value=created_org
+            )
+        )
+        stack.enter_context(patch("omega_rollout.service.seed_selfhost_defaults"))
+        stack.enter_context(
+            patch(
+                "accounts.models.organization_membership.OrganizationMembership.objects.get_or_create"
+            )
+        )
+        if importlib.util.find_spec("ee.usage.utils.usage_entries") is not None:
+            stack.enter_context(
+                patch(
+                    "ee.usage.utils.usage_entries.create_organization_subscription_if_not_exists"
+                )
+            )
+        stack.enter_context(
+            patch(
+                "agentcc.models.org_config.AgentccOrgConfig.no_workspace_objects",
+                org_config_manager,
+            )
+        )
+        stack.enter_context(
+            patch("accounts.utils.get_user_organization", return_value=created_org)
+        )
+        stack.enter_context(
+            patch("accounts.utils.User.objects.get", return_value=created_user)
+        )
+        stack.enter_context(
+            patch(
+                "accounts.utils.OrgApiKey.no_workspace_objects.filter",
+                return_value=[SimpleNamespace(id="k-1")],
+            )
+        )
+        stack.enter_context(
+            patch("accounts.utils.get_mixpanel_properties", return_value={})
+        )
+        stack.enter_context(patch("accounts.utils.mixpanel_tracker.set_details"))
+        stack.enter_context(patch("accounts.utils.track_mixpanel_event"))
+        stack.enter_context(patch("accounts.utils.transaction.on_commit"))
+        mock_logger = stack.enter_context(patch("accounts.utils.logger"))
+        result = first_signup.__wrapped__(
+            {
+                "email": "owner@example.com",
+                "full_name": "Owner",
+                "password": "StrongPassword1!",
+            },
+            seed_demo_data=False,
+        )
+
+    return result, created_org, org_config_manager, atomic_enters, mock_logger
+
+
+@pytest.mark.unit
+def test_first_signup_seeds_mcp_enabled_for_selfhost_in_savepoint():
+    result, org, manager, atomic_enters, mock_logger = _run_first_signup_for_mcp_seed(
+        cloud_deployment="SELF_HOSTED",
+    )
+
+    assert result.id == "u-mcp-1"
+    manager.filter.assert_called_once_with(organization=org)
+    manager.create.assert_called_once_with(
+        organization=org,
+        mcp={"enabled": True},
+    )
+    assert len(atomic_enters) >= 1
+    mock_logger.warning.assert_not_called()
+
+
+@pytest.mark.unit
+def test_first_signup_skips_mcp_seed_on_managed_cloud():
+    from tfc.ee_loader import CLOUD_DEPLOYMENTS
+
+    assert CLOUD_DEPLOYMENTS
+    for cloud_env in sorted(CLOUD_DEPLOYMENTS):
+        _result, _org, manager, _atomic_enters, mock_logger = (
+            _run_first_signup_for_mcp_seed(cloud_deployment=cloud_env)
+        )
+        manager.filter.assert_not_called()
+        manager.create.assert_not_called()
+        mock_logger.warning.assert_not_called()
+
+
+@pytest.mark.unit
+def test_first_signup_skips_mcp_seed_when_config_already_exists():
+    _result, org, manager, _atomic_enters, _mock_logger = (
+        _run_first_signup_for_mcp_seed(
+            cloud_deployment="SELF_HOSTED",
+            config_exists=True,
+        )
+    )
+    manager.filter.assert_called_once_with(organization=org)
+    manager.create.assert_not_called()
+
+
+@pytest.mark.unit
+def test_first_signup_logs_and_continues_when_mcp_seed_raises_db_error():
+    from django.db import DatabaseError
+
+    result, _org, manager, atomic_enters, mock_logger = _run_first_signup_for_mcp_seed(
+        cloud_deployment="SELF_HOSTED",
+        create_error=DatabaseError("db boom"),
+    )
+
+    assert result.id == "u-mcp-1"
+    manager.create.assert_called_once()
+    assert len(atomic_enters) >= 1
+    mock_logger.warning.assert_any_call(
+        "selfhost_mcp_signup_seed_failed", exc_info=True
+    )

@@ -9,6 +9,9 @@ import SessionExplorerSection from "../SessionExplorerSection";
 
 vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 vi.mock("../SessionDetailDrawer", () => ({ default: () => null }));
+vi.mock("../../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "default", isLoading: false }),
+}));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 15 }),
 }));

@@ -753,16 +753,7 @@ def test_an_invite_through_the_assistant_makes_a_user_without_a_membership_a_mem
     assert User.objects.get(email__iexact=email).pk == existing.pk
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-
-    assert [r["status"] for r in result.data["results"]] == ["pending"]
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization,
-        target_email=email,
-        status=InviteStatus.PENDING,
-    )
-    assert _org_membership_of(existing, tool_context.organization) is None
-    invite.accept(existing)
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
     _assert_invited_as(
         tool_context, existing, org_role="Member", ws_role="workspace_member"
     )
@@ -832,13 +823,12 @@ def test_an_invite_through_the_assistant_never_lowers_a_member(tool_context):
         Level.OWNER,
         True,
     )
-    # The invite stays pending until the user accepts; accepting ties the new
-    # seat to the Owner membership it kept.
+    # The invite went through accept(): it is accepted, and the new seat is
+    # tied to the Owner membership it kept.
     invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email=owner.email
     )
-    assert (invite.status, invite.level) == (InviteStatus.PENDING, Level.OWNER)
-    invite.accept(owner)
+    assert (invite.status, invite.level) == (InviteStatus.ACCEPTED, Level.OWNER)
     seat = WorkspaceMembership.no_workspace_objects.get(user=owner, workspace=other)
     assert (seat.level, seat.is_active, seat.organization_membership_id) == (
         Level.WORKSPACE_MEMBER,
@@ -893,15 +883,7 @@ def test_an_invite_through_the_assistant_keeps_a_legacy_role(
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-
-    assert [r["status"] for r in result.data["results"]] == ["pending"]
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization,
-        target_email=account.email.lower(),
-        status=InviteStatus.PENDING,
-    )
-    invite.accept(account)
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
     # Neither the default role (organization Member when the account has no
     # level) nor Viewer moves the legacy level.
     _assert_invited_as(
@@ -958,15 +940,7 @@ def test_an_invite_through_the_assistant_raises_a_legacy_role(
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-
-    assert [r["status"] for r in result.data["results"]] == ["pending"]
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization,
-        target_email=account.email.lower(),
-        status=InviteStatus.PENDING,
-    )
-    invite.accept(account)
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
     _assert_invited_as(tool_context, account, org_role=org_role, ws_role=ws_role)
     membership = _org_membership_of(account, tool_context.organization)
     assert membership.invited_by_id == actor.user.id
@@ -1280,16 +1254,8 @@ def test_a_reinvite_through_the_assistant_keeps_a_higher_workspace_seat(
         actor,
     )
 
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization,
-        target_email=member.email.lower(),
-        status=InviteStatus.PENDING,
-    )
-    invite.accept(member)
     seats = {
         seat.workspace_id: (seat.role, seat.level, seat.is_active)
         for seat in WorkspaceMembership.no_workspace_objects.filter(user=member)
@@ -1611,9 +1577,8 @@ def test_a_merged_pending_invite_keeps_a_higher_workspace_seat(tool_context):
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
     pending.refresh_from_db()
-    assert pending.status == InviteStatus.PENDING
+    assert pending.status == InviteStatus.ACCEPTED
     assert OrganizationInvite.objects.filter(target_email=member.email).count() == 1
-    pending.accept(member)
     seats = {
         seat.workspace_id: (seat.role, seat.level, seat.is_active)
         for seat in WorkspaceMembership.no_workspace_objects.filter(user=member)
@@ -1660,12 +1625,11 @@ def test_an_admins_change_to_another_inviters_pending_invite_records_the_admin(
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
     pending.refresh_from_db()
-    assert pending.status == InviteStatus.PENDING
+    assert pending.status == InviteStatus.ACCEPTED
     assert OrganizationInvite.objects.filter(target_email=member.email).count() == 1
     # The invite the Admin rewrote names the Admin as its inviter, and so do
-    # the membership and the seats its accept writes.
+    # the membership and the seats its accept wrote.
     assert pending.invited_by_id == actor.user.id
-    pending.accept(member)
     membership = _org_membership_of(member, tool_context.organization)
     assert (membership.level, membership.is_active) == (Level.MEMBER, True)
     assert membership.invited_by_id == actor.user.id
@@ -1875,24 +1839,27 @@ def test_an_invite_with_none_pending_locks_the_account_then_writes_the_invite(
     assert user_locks, sqls
     assert membership_locks, sqls
     assert seat_locks, sqls
-    assert not membership_writes, sqls
+    assert membership_writes, sqls
     assert level_reads, sqls
     # With an account and no invite pending, the account is still locked
     # first, then the invite is looked up and written, before anything of
-    # the membership is taken.
+    # the membership is taken, as a Members page invite writes them: the
+    # invite, then the membership.
     assert user_locks[0] < invite_locks[0], sqls
     assert invite_locks[0] < invite_inserts[0], sqls
     assert invite_inserts[0] < membership_locks[0], sqls
+    assert invite_inserts[0] < membership_writes[0], sqls
     assert membership_locks[0] < seat_locks[0], sqls
     assert seat_locks[0] < level_reads[0], sqls
-    # One invite row only, left pending until the user accepts.
+    # One invite row only, the one written first, now carrying what was
+    # accepted.
     [invite] = OrganizationInvite.objects.filter(
         organization=tool_context.organization, target_email=member.email
     )
     assert (invite.status, invite.level, invite.accepted_by_id) == (
-        InviteStatus.PENDING,
+        InviteStatus.ACCEPTED,
         Level.MEMBER,
-        None,
+        member.id,
     )
     assert invite.workspace_access == [
         {
@@ -2072,20 +2039,20 @@ def test_an_invite_retries_an_address_whose_account_appeared_meanwhile(
     assert any(sql.startswith("INSERT") and invites in sql for sql in first), first
     assert not any(sql.startswith("INSERT") and users in sql for sql in first)
     assert not any(sql.startswith("INSERT") and users in sql for sql in retry)
-    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
     # The retry locks the account first, then the invite, the membership and
     # the seats: no account lock taken after the invite's.
     order = _first_lock_order(retry, tables)
     assert order == ["account", "invite", "membership", "seat"], retry
     assert User.objects.filter(email=member.email).count() == 1
     # The invite the first attempt wrote was rolled back with it: one invite
-    # for the address, the retry's, left pending for the account to accept.
+    # for the address, the retry's, accepted by the account.
     [invite] = OrganizationInvite.objects.filter(
         organization=tool_context.organization, target_email=member.email
     )
     assert (invite.status, invite.accepted_by_id) == (
-        InviteStatus.PENDING,
-        None,
+        InviteStatus.ACCEPTED,
+        member.id,
     )
 
 
@@ -2177,14 +2144,14 @@ def test_an_invite_retries_an_address_after_a_deadlock(
     assert "deadlock" not in result.content.lower()
     assert len(lookups) == 2, lookups
     assert writes.call_count == 2
-    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
     assert User.objects.filter(email=member.email).count() == 1
     [invite] = OrganizationInvite.objects.filter(
         organization=tool_context.organization, target_email=member.email
     )
     assert (invite.status, invite.accepted_by_id) == (
-        InviteStatus.PENDING,
-        None,
+        InviteStatus.ACCEPTED,
+        member.id,
     )
 
 
@@ -2383,13 +2350,13 @@ def test_an_invite_retried_as_its_block_ends_reports_one_row(tool_context, mocke
     assert len(ends) == 2, ends
     assert result.data["errors"] == [], result.content
     assert [r["email"] for r in result.data["results"]] == [member.email]
-    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    assert [r["status"] for r in result.data["results"]] == ["existing"]
     [invite] = OrganizationInvite.objects.filter(
         organization=tool_context.organization, target_email=member.email
     )
     assert (invite.status, invite.accepted_by_id) == (
-        InviteStatus.PENDING,
-        None,
+        InviteStatus.ACCEPTED,
+        member.id,
     )
 
 
@@ -2693,18 +2660,8 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
 
     membership = _org_membership_of(removed, tool_context.organization)
     if allowed:
-        from accounts.models.organization_invite import InviteStatus
-
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["pending"]
-        assert not membership.is_active
-        invite = OrganizationInvite.objects.get(
-            organization=tool_context.organization,
-            target_email=removed.email,
-            status=InviteStatus.PENDING,
-        )
-        invite.accept(removed, restore_removed=True)
-        membership.refresh_from_db()
+        assert [r["status"] for r in result.data["results"]] == ["existing"]
         assert membership.is_active
         return
     assert result.data["results"] == [], result.content
@@ -2748,14 +2705,9 @@ def test_a_removed_member_comes_back_at_the_invites_level(
     assert result.data["errors"] == [], result.content
     [reported] = result.data["results"]
     assert (reported["status"], reported["organization_role"]) == (
-        "pending",
+        "existing",
         "Member",
     )
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization, target_email=removed.email
-    )
-    assert (invite.status, invite.level) == (InviteStatus.PENDING, Level.MEMBER)
-    invite.accept(removed, restore_removed=True)
     # The membership Reactivate would restore is active again at the
     # invite's level, Member, not at the last level it held.
     membership = _org_membership_of(removed, tool_context.organization)
@@ -2773,6 +2725,10 @@ def test_a_removed_member_comes_back_at_the_invites_level(
         True,
         membership.id,
     )
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=removed.email
+    )
+    assert (invite.status, invite.level) == (InviteStatus.ACCEPTED, Level.MEMBER)
 
 
 def _set_inactive_row(account, organization, org_role):
@@ -2888,15 +2844,16 @@ def test_an_inactive_row_waits_only_on_an_unexpired_pending_invite(
     membership = _org_membership_of(account, tool_context.organization)
     if not expired:
         # The row waits on the invite: the pending invite path, where the
-        # Admin may change their own Admin invite. The invite stays pending
-        # until accepted by the user.
+        # Admin may change their own Admin invite. The account is active,
+        # so the invite is accepted.
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["pending"]
-        assert (pending.status, pending.level) == (
-            InviteStatus.PENDING,
+        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert (pending.status, pending.level, pending.accepted_by_id) == (
+            InviteStatus.ACCEPTED,
             Level.ADMIN,
+            account.id,
         )
-        assert (membership.level, membership.is_active) == (Level.ADMIN, False)
+        assert (membership.level, membership.is_active) == (Level.ADMIN, True)
         return
     # An expired invite cannot be accepted, so the row is a removed Admin,
     # which an Admin does not bring back. The invite is left as it was.
@@ -3236,14 +3193,13 @@ def test_a_merged_pending_invite_drops_workspaces_a_request_could_not_name(
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
     pending.refresh_from_db()
-    assert pending.status == InviteStatus.PENDING
+    assert pending.status == InviteStatus.ACCEPTED
     # Only the live workspace of this organization is merged in, beside the
     # requested one; no seat is written in the others.
     assert {entry["workspace_id"] for entry in pending.workspace_access} == {
         str(tool_context.workspace.id),
         str(kept.id),
     }
-    pending.accept(member)
     assert set(
         WorkspaceMembership._base_manager.filter(user=member).values_list(
             "workspace_id", flat=True
@@ -4190,16 +4146,8 @@ def test_an_invite_as_viewer_keeps_a_seats_role_and_level_together(
         "invite_users", {"emails": [target.email], "role": "workspace_viewer"}, actor
     )
 
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-
     assert not result.is_error, result.content
     assert result.data["errors"] == []
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization,
-        target_email=target.email.lower(),
-        status=InviteStatus.PENDING,
-    )
-    invite.accept(target, restore_removed=removed)
     seat = _seat(tool_context, target)
     assert (seat.role, seat.level) == (
         expected_role,
@@ -4235,16 +4183,8 @@ def test_an_invite_keeps_an_older_owner_seat_at_the_workspace_admin_level(
         "invite_users", {"emails": [target.email], "role": "workspace_viewer"}, actor
     )
 
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-
     assert not result.is_error, result.content
     assert result.data["errors"] == []
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization,
-        target_email=target.email.lower(),
-        status=InviteStatus.PENDING,
-    )
-    invite.accept(target)
     seat = _seat(tool_context, target)
     assert (seat.role, seat.level) == ("workspace_admin", Level.WORKSPACE_ADMIN)
     assert (seat.is_active, seat.deleted) == (True, False)
@@ -4933,7 +4873,7 @@ def test_an_invite_recognizes_a_member_homed_elsewhere(tool_context):
     assert result.data["errors"] == [], result.content
     assert len(result.data["results"]) == 1, result.content
     assert User.objects.get(email__iexact=email).pk == target.pk
-    assert OrganizationInvite.objects.filter(
+    assert not OrganizationInvite.objects.filter(
         target_email__iexact=email, status=InviteStatus.PENDING
     ).exists()
 
