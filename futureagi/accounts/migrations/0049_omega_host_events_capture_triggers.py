@@ -24,16 +24,18 @@ UPDATE_SAFETY = {
     "mitigation": (
         "Installs nine AFTER ... FOR EACH ROW triggers on Postgres only; no existing row is "
         "read or rewritten. The migration is not atomic: each DROP TRIGGER IF EXISTS / CREATE "
-        "TRIGGER pair runs in its own transaction with a 500ms lock timeout, so a table's "
-        "SHARE ROW EXCLUSIVE lock is held only for that statement pair, and is retried twice "
-        "on a lock timeout or deadlock. Every statement is idempotent, so a failed run is "
-        "re-run. Reverse drops the triggers and the functions. After it, an access change to "
+        "TRIGGER pair runs in its own transaction with a 500ms lock timeout, retried twice "
+        "on a lock timeout or deadlock. A first install takes SHARE ROW EXCLUSIVE; a re-run "
+        "or the reverse drops an existing trigger under ACCESS EXCLUSIVE. Either lock is held "
+        "only for its own statement pair, and no reader or writer waits longer than the "
+        "timeout. Every statement is idempotent, so a failed run is re-run. Reverse drops the "
+        "triggers and the functions. After it, an access change to "
         "a membership or user, and a workspace or organization deletion, also inserts one "
         "outbox row in the same transaction; the rehearsal must measure membership and "
         "account write latency with the triggers on."
     ),
-    "reviewer": "",
-    "review": "",
+    "reviewer": "nik13",
+    "review": "https://github.com/future-agi/future-agi/pull/12614#discussion_r4968801552",
     "large_volume_rehearsal": True,
 }
 
