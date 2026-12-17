@@ -941,6 +941,14 @@ class FalconLLMClient:
                 json=payload,
                 headers=headers,
             ) as response:
+                if response.status_code >= 400:
+                    # Read the error body so a refusal can name the
+                    # provider's reason once the stream is closed. A failed
+                    # read must not turn the 4xx into a retried failure.
+                    try:
+                        await response.aread()
+                    except httpx.HTTPError:
+                        pass
                 response.raise_for_status()
                 last_usage = None
                 async for line in response.aiter_lines():

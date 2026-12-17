@@ -622,13 +622,20 @@ def _active_model_hub_native_keys(
         qs = ApiKey.objects.filter(organization_id=organization_id)
         if workspace_id:
             qs = qs.filter(Q(workspace_id=workspace_id) | Q(workspace_id__isnull=True))
-        return list(qs.only("id", "provider", "config_json"))
+        return list(qs.only("id", "provider", "key", "config_json"))
     except Exception:  # noqa: BLE001 - optional catalog discovery boundary returns empty list on DB error
         return []
 
 
 def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
-    raw_cfg = getattr(row, "config_json", None)
+    # A saved ApiKey row encrypts every string in config_json; read the
+    # decrypted discovery it exposes.
+    discovered = getattr(row, "discovered_models", None)
+    if isinstance(discovered, tuple) and len(discovered) == 2:
+        models_list, authoritative = discovered
+        if isinstance(models_list, list):
+            return models_list, bool(authoritative)
+    raw_cfg = getattr(row, "actual_json", None) or getattr(row, "config_json", None)
     cfg = None
     if isinstance(raw_cfg, dict):
         cfg = raw_cfg
@@ -645,6 +652,122 @@ def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
     if not isinstance(models_list, list):
         return [], False
     return models_list, bool(cfg.get("models_catalog_authoritative", False))
+
+
+# Where a successful provider model listing is stored. A gateway
+# credential keeps it in extra_config, apart from models_list (the routing
+# selection pushed to the gateway); a Model Hub ApiKey keeps it in config_json
+# (see model_hub.models.api_key.DISCOVERY_CONFIG_KEYS).
+DISCOVERED_MODELS_EXTRA_KEY = "discovered_models"
+MODELS_CATALOG_AUTHORITATIVE_KEY = "models_catalog_authoritative"
+DISCOVERY_EXTRA_CONFIG_KEYS = frozenset(
+    {DISCOVERED_MODELS_EXTRA_KEY, MODELS_CATALOG_AUTHORITATIVE_KEY}
+)
+_MAX_RECORDED_MODELS = 2000
+_MAX_RECORDED_MODEL_ID_LENGTH = 256
+
+
+def _recordable_model_ids(models: Any) -> list[str]:
+    if not isinstance(models, (list, tuple)):
+        return []
+    ids: list[str] = []
+    seen: set[str] = set()
+    for item in models:
+        raw = item.get("id") if isinstance(item, dict) else item
+        if not isinstance(raw, str):
+            continue
+        model_id = raw.strip()
+        if (
+            not model_id
+            or len(model_id) > _MAX_RECORDED_MODEL_ID_LENGTH
+            or model_id in seen
+        ):
+            continue
+        if len(ids) >= _MAX_RECORDED_MODELS:
+            # More ids than are kept: a cut-down list is not the catalog, and
+            # stored as one it would hide the ids past the cap.
+            return []
+        seen.add(model_id)
+        ids.append(model_id)
+    return ids
+
+
+def record_discovery_result(target: Any, models: Any) -> bool:
+    """Store a provider model listing on the credential it was made with.
+
+    ``target`` is an AI Gateway ``ProviderCredential`` or a Model Hub
+    ``ApiKey``. Only a successful, non-empty listing is stored, and storing it
+    marks that credential's catalog authoritative, so bundled ids the provider
+    no longer lists are hidden from new choices for that provider. An empty
+    listing returns False and leaves what was stored as it is; callers do not
+    call this for a failed listing. Returns whether anything was stored.
+    """
+    ids = _recordable_model_ids(models)
+    if not ids or target is None or getattr(target, "pk", None) is None:
+        return False
+    record = getattr(target, "record_discovered_models", None)
+    if callable(record):
+        record(ids)
+        return True
+    if not hasattr(target, "extra_config"):
+        return False
+    extra = dict(target.extra_config) if isinstance(target.extra_config, dict) else {}
+    extra[DISCOVERED_MODELS_EXTRA_KEY] = ids
+    extra[MODELS_CATALOG_AUTHORITATIVE_KEY] = True
+    type(target)._base_manager.filter(pk=target.pk).update(extra_config=extra)
+    target.extra_config = extra
+    return True
+
+
+def clear_discovery_result(extra_config: Any) -> Any:
+    """``extra_config`` without a stored listing, for a credential whose
+    destination (base URL or API format) changed, so its old catalog no
+    longer describes it."""
+    if not isinstance(extra_config, dict):
+        return extra_config
+    return {
+        k: v for k, v in extra_config.items() if k not in DISCOVERY_EXTRA_CONFIG_KEYS
+    }
+
+
+def refresh_native_key_discovery(api_key: Any) -> bool:
+    """List the models a saved Model Hub native key (OpenAI, Anthropic,
+    Google/Gemini) can use and store them on the key. A failed or empty
+    listing stores nothing and keeps any earlier listing. Never raises."""
+    from model_hub.utils.provider_key_probe import (
+        ProviderModelListingError,
+        list_provider_models,
+        supports_provider_model_listing,
+    )
+
+    provider = getattr(api_key, "provider", None)
+    if api_key is None or not supports_provider_model_listing(provider):
+        return False
+    try:
+        models = list_provider_models(provider, getattr(api_key, "actual_key", None))
+    except ProviderModelListingError as exc:
+        logger.warning(
+            "native_key_model_discovery_failed",
+            provider=str(provider),
+            reason=str(exc),
+        )
+        return False
+    except Exception as exc:  # noqa: BLE001 - discovery must never fail a key save
+        logger.warning(
+            "native_key_model_discovery_failed",
+            provider=str(provider),
+            error_type=type(exc).__name__,
+        )
+        return False
+    try:
+        return record_discovery_result(api_key, models)
+    except Exception as exc:  # noqa: BLE001 - discovery must never fail a key save
+        logger.warning(
+            "native_key_model_discovery_not_saved",
+            provider=str(provider),
+            error_type=type(exc).__name__,
+        )
+        return False
 
 
 def get_discovered_models_snapshot(
@@ -757,16 +880,29 @@ def get_discovered_models_snapshot(
     for cred in rows:
         gw_name = _canonical_gateway_name(cred.provider_name)
         mh_provider = _GATEWAY_PRIMARY_DISCOVERY_PROVIDER.get(gw_name)
-        models_list = getattr(cred, "models_list", None)
-        if mh_provider and isinstance(models_list, list):
-            extra_cfg = getattr(cred, "extra_config", None)
-            explicit_auth = bool(
-                getattr(cred, "models_catalog_authoritative", False)
-                or (
-                    isinstance(extra_cfg, dict)
-                    and extra_cfg.get("models_catalog_authoritative", False)
-                )
+        if not mh_provider:
+            continue
+        extra_cfg = getattr(cred, "extra_config", None)
+        discovered = (
+            extra_cfg.get(DISCOVERED_MODELS_EXTRA_KEY)
+            if isinstance(extra_cfg, dict)
+            else None
+        )
+        explicit_auth = bool(
+            getattr(cred, "models_catalog_authoritative", False)
+            or (
+                isinstance(extra_cfg, dict)
+                and extra_cfg.get(MODELS_CATALOG_AUTHORITATIVE_KEY, False)
             )
+        )
+        # The server-stored listing is the provider's catalog; the saved
+        # models_list is the user's routing selection and never authoritative
+        # on its own when a listing is stored.
+        if isinstance(discovered, list) and discovered:
+            _collect(mh_provider, discovered, explicit_auth)
+            explicit_auth = False
+        models_list = getattr(cred, "models_list", None)
+        if isinstance(models_list, list):
             _collect(mh_provider, models_list, explicit_auth)
 
     for native in native_rows:

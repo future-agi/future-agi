@@ -226,7 +226,7 @@ const ImageCellRenderer = ({
                     }}
                   >
                     <Iconify
-                      icon="mdi:upload-outline"
+                      icon="solar:upload-linear"
                       width={16}
                       sx={{ flexShrink: 0 }}
                     />

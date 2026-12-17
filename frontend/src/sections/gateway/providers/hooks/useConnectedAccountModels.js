@@ -11,6 +11,7 @@ import { QueryClient, QueryClientContext } from "@tanstack/react-query";
 import { paths } from "src/routes/paths";
 import { providerBrandFor } from "../providerBrands";
 import {
+  POOL_MODELS_ROUTES_AVAILABLE,
   postPoolTestRun,
   useAccountPoolModels,
   useAccountPools,
@@ -315,7 +316,7 @@ export default function useConnectedAccountModels({ enabled = true } = {}) {
     queryClient,
   });
   const modelsQuery = useAccountPoolModels({
-    enabled: active,
+    enabled: active && POOL_MODELS_ROUTES_AVAILABLE,
     silent: true,
     queryClient,
   });

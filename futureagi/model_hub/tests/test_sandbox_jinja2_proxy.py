@@ -11,6 +11,7 @@ def local_python_sandbox(monkeypatch, settings):
     """Run Python code evals in the real local RestrictedPython subprocess."""
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     settings.CLOUD_DEPLOYMENT = ""
 
 
