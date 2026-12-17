@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bunny-net"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bunny.net"
 description: "Automate Bunny.net CDN pull zones, edge storage zones, DNS zones, and Stream video libraries."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.bunny.net/reference/bunnynet-api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.bunny.net/reference/bunnynet-api-overview"

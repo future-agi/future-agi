@@ -412,56 +412,73 @@ func TestRedisStore_IndexBoundedAcrossTTLCyclesWithoutListOrCount(t *testing.T) 
 	}
 }
 
-func TestRedisStore_EmptyOrgIsolation(t *testing.T) {
+// An org id of "" is the no-org tenant, not a wildcard: in the Redis backend
+// it reaches only files stored with no org, and an org never reads, lists, or
+// deletes another org's files or no-org files.
+func TestRedisStore_OrgScopeIsStrict(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
 		t.Skip("TEST_REDIS_ADDR not set")
 	}
 
 	client, prefix := batchtest.RedisNamespace(t, addr)
-	store := NewRedisStore(client, prefix+"files:v1:")
+	store := NewRedisStore(client, prefix+"files-org-scope:v1:")
 
-	orgMeta, err := store.UploadErr("org-1", "secret.txt", "batch", []byte("secret"))
-	if err != nil || orgMeta == nil {
-		t.Fatalf("UploadErr org-1 = (%v, %v)", orgMeta, err)
-	}
-	unownedMeta, err := store.UploadErr("", "unowned.txt", "batch", []byte("unowned"))
-	if err != nil || unownedMeta == nil {
-		t.Fatalf("UploadErr empty org = (%v, %v)", unownedMeta, err)
-	}
-
-	// Empty-org caller must not read, list, or delete an org-owned file.
-	if got, err := store.GetErr(orgMeta.ID, ""); err != nil || got != nil {
-		t.Fatalf("empty org GetErr(org file) = (%v, %v), want (nil, nil)", got, err)
-	}
-	if deleted, err := store.DeleteErr(orgMeta.ID, ""); err != nil || deleted {
-		t.Fatalf("empty org DeleteErr(org file) = (%v, %v), want (false, nil)", deleted, err)
-	}
-	emptyList, err := store.ListErr("", "")
-	if err != nil {
-		t.Fatalf("ListErr('') = %v", err)
-	}
-	if len(emptyList) != 1 || emptyList[0].ID != unownedMeta.ID {
-		t.Fatalf("ListErr('') = %+v, want only unowned file %q", emptyList, unownedMeta.ID)
+	ids := map[string]string{}
+	for _, org := range []string{"org-a", "org-b", ""} {
+		meta, err := store.UploadErr(org, org+".txt", "batch", []byte("body-"+org))
+		if err != nil || meta == nil {
+			t.Fatalf("UploadErr(%q) = (%v, %v)", org, meta, err)
+		}
+		ids[org] = meta.ID
 	}
 
-	// Org caller must not read, list, or delete an unowned file.
-	if got, err := store.GetErr(unownedMeta.ID, "org-1"); err != nil || got != nil {
-		t.Fatalf("org GetErr(unowned file) = (%v, %v), want (nil, nil)", got, err)
-	}
-	if deleted, err := store.DeleteErr(unownedMeta.ID, "org-1"); err != nil || deleted {
-		t.Fatalf("org DeleteErr(unowned file) = (%v, %v), want (false, nil)", deleted, err)
-	}
-	orgList, err := store.ListErr("org-1", "")
-	if err != nil {
-		t.Fatalf("ListErr('org-1') = %v", err)
-	}
-	if len(orgList) != 1 || orgList[0].ID != orgMeta.ID {
-		t.Fatalf("ListErr('org-1') = %+v, want only org file %q", orgList, orgMeta.ID)
+	for _, org := range []string{"org-a", "org-b", ""} {
+		list, err := store.ListErr(org, "")
+		if err != nil {
+			t.Fatalf("ListErr(%q): %v", org, err)
+		}
+		if len(list) != 1 || list[0].ID != ids[org] {
+			t.Errorf("ListErr(%q) returned %d files (%+v), want only %s", org, len(list), list, ids[org])
+		}
 	}
 
-	// Empty-org caller can still delete its own unowned file.
-	if deleted, err := store.DeleteErr(unownedMeta.ID, ""); err != nil || !deleted {
-		t.Fatalf("empty org DeleteErr(unowned file) = (%v, %v), want (true, nil)", deleted, err)
+	cases := []struct {
+		owner, caller string
+		ok            bool
+	}{
+		{"org-a", "org-a", true},
+		{"", "", true},
+		{"org-a", "org-b", false},
+		{"org-a", "", false},
+		{"", "org-a", false},
+	}
+	for _, tc := range cases {
+		id := ids[tc.owner]
+		got, err := store.GetErr(id, tc.caller)
+		if err != nil {
+			t.Fatalf("GetErr(%s owned by %q, caller %q): %v", id, tc.owner, tc.caller, err)
+		}
+		if (got != nil) != tc.ok {
+			t.Errorf("GetErr(%s owned by %q, caller %q) found=%v, want %v", id, tc.owner, tc.caller, got != nil, tc.ok)
+		}
+		if !tc.ok {
+			deleted, err := store.DeleteErr(id, tc.caller)
+			if err != nil {
+				t.Fatalf("DeleteErr(%s owned by %q, caller %q): %v", id, tc.owner, tc.caller, err)
+			}
+			if deleted {
+				t.Errorf("DeleteErr(%s owned by %q, caller %q) succeeded, want refused", id, tc.owner, tc.caller)
+			}
+		}
+	}
+	if store.Count() != 3 {
+		t.Fatalf("Count = %d after refused deletes, want 3", store.Count())
+	}
+	for _, org := range []string{"", "org-a"} {
+		deleted, err := store.DeleteErr(ids[org], org)
+		if err != nil || !deleted {
+			t.Fatalf("owner DeleteErr(%s, %q) = (%v, %v), want (true, nil)", ids[org], org, deleted, err)
+		}
 	}
 }

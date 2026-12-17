@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kong-konnect-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kong Konnect Gateway MCP"
 description: "Official Kong remote MCP server for Konnect control planes, gateway routes, and traffic stats."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.konghq.com/konnect/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.konghq.com/konnect/"

@@ -308,53 +308,66 @@ func TestRedisStore_ClaimCrashAndLateFinishKeepJobRecoverable(t *testing.T) {
 	}
 }
 
-func TestRedisStore_EmptyOrgIsolation(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("TEST_REDIS_ADDR not set")
-	}
+type fakeJobHashRedis struct {
+	redis.UniversalClient
+	hashes map[string]map[string]string
+}
 
-	client, prefix := batchtest.RedisNamespace(t, addr)
-	store := NewRedisStore(client, prefix+"async:v1:")
-	expires := time.Now().Add(time.Hour)
+func (f *fakeJobHashRedis) HGetAll(_ context.Context, key string) *redis.MapStringStringCmd {
+	return redis.NewMapStringStringResult(f.hashes[key], nil)
+}
 
+func TestRedisStore_GetForOrgExactOrgMatch(t *testing.T) {
+	store := NewRedisStore(nil, "test:async:orgmatch:")
+	now := time.Now()
 	orgJob := &Job{
-		ID:           GenerateJobID(),
-		Status:       StatusQueued,
-		OrgID:        "org-1",
-		EndpointType: "chat",
-		Request:      &models.ChatCompletionRequest{Model: "gpt-4o"},
-		CreatedAt:    time.Now(),
-		TTL:          time.Hour,
-		ExpiresAt:    expires,
+		ID:        "job-org-a",
+		Status:    StatusQueued,
+		OrgID:     "org-a",
+		CreatedAt: now,
+		TTL:       time.Hour,
+		ExpiresAt: now.Add(time.Hour),
 	}
-	unownedJob := &Job{
-		ID:           GenerateJobID(),
-		Status:       StatusQueued,
-		OrgID:        "",
-		EndpointType: "chat",
-		Request:      &models.ChatCompletionRequest{Model: "gpt-4o"},
-		CreatedAt:    time.Now(),
-		TTL:          time.Hour,
-		ExpiresAt:    expires,
+	noOrgJob := &Job{
+		ID:        "job-no-org",
+		Status:    StatusQueued,
+		OrgID:     "",
+		CreatedAt: now,
+		TTL:       time.Hour,
+		ExpiresAt: now.Add(time.Hour),
 	}
-	if err := store.PutErr(orgJob); err != nil {
-		t.Fatalf("PutErr(orgJob): %v", err)
+	orgPayload, err := encodeStoredJob(orgJob)
+	if err != nil {
+		t.Fatalf("encodeStoredJob orgJob: %v", err)
 	}
-	if err := store.PutErr(unownedJob); err != nil {
-		t.Fatalf("PutErr(unownedJob): %v", err)
+	noOrgPayload, err := encodeStoredJob(noOrgJob)
+	if err != nil {
+		t.Fatalf("encodeStoredJob noOrgJob: %v", err)
+	}
+
+	fake := &fakeJobHashRedis{
+		hashes: map[string]map[string]string{
+			store.redis.jobKey(orgJob.ID):   {"payload": string(orgPayload), "status": string(orgJob.Status)},
+			store.redis.jobKey(noOrgJob.ID): {"payload": string(noOrgPayload), "status": string(noOrgJob.Status)},
+		},
+	}
+	store.redis.exec = func(fn func(rdb redis.UniversalClient) error) error {
+		return fn(fake)
 	}
 
 	if got, err := store.GetForOrgErr(orgJob.ID, ""); err != nil || got != nil {
-		t.Fatalf("empty org GetForOrgErr(orgJob) = (%v, %v), want (nil, nil)", got, err)
+		t.Fatalf("GetForOrgErr(org-a job, \"\") = (%+v, %v), want (nil, nil)", got, err)
 	}
-	if got, err := store.GetForOrgErr(unownedJob.ID, "org-1"); err != nil || got != nil {
-		t.Fatalf("org GetForOrgErr(unownedJob) = (%v, %v), want (nil, nil)", got, err)
+	if got, err := store.GetForOrgErr(orgJob.ID, "org-b"); err != nil || got != nil {
+		t.Fatalf("GetForOrgErr(org-a job, \"org-b\") = (%+v, %v), want (nil, nil)", got, err)
 	}
-	if got, err := store.GetForOrgErr(orgJob.ID, "org-1"); err != nil || got == nil || got.ID != orgJob.ID {
-		t.Fatalf("matching org GetForOrgErr(orgJob) = (%v, %v), want %q", got, err, orgJob.ID)
+	if got, err := store.GetForOrgErr(orgJob.ID, "org-a"); err != nil || got == nil || got.ID != orgJob.ID {
+		t.Fatalf("GetForOrgErr(org-a job, \"org-a\") = (%+v, %v), want %q", got, err, orgJob.ID)
 	}
-	if got, err := store.GetForOrgErr(unownedJob.ID, ""); err != nil || got == nil || got.ID != unownedJob.ID {
-		t.Fatalf("empty org GetForOrgErr(unownedJob) = (%v, %v), want %q", got, err, unownedJob.ID)
+	if got, err := store.GetForOrgErr(noOrgJob.ID, "org-a"); err != nil || got != nil {
+		t.Fatalf("GetForOrgErr(no-org job, \"org-a\") = (%+v, %v), want (nil, nil)", got, err)
+	}
+	if got, err := store.GetForOrgErr(noOrgJob.ID, ""); err != nil || got == nil || got.ID != noOrgJob.ID {
+		t.Fatalf("GetForOrgErr(no-org job, \"\") = (%+v, %v), want %q", got, err, noOrgJob.ID)
 	}
 }

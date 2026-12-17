@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -75,15 +78,54 @@ func isGatewayToolRequestError(err error) bool {
 	return routing.IsGatewayToolRefusal(err)
 }
 
+// isProviderPrefixedModel reports whether upstream is simply model with its
+// matching "<provider>/" prefix stripped, rather than an alias to another model.
+func isProviderPrefixedModel(model, providerID, upstream string) bool {
+	prefix, bare, ok := strings.Cut(model, "/")
+	return ok && strings.EqualFold(prefix, providerID) && bare == upstream
+}
+
+// admitTargetModel applies the key's model list and the pipeline's model
+// admission checks (role and team permissions, per-model budgets) to a target
+// model selected by routing, conditional routes or failover.
+func (h *Handlers) admitTargetModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
+	if model == "" {
+		return nil
+	}
+	if !middleware.IsLicenseAuthorized(ctx) {
+		if key, refusal := scheduledCurrentKey(ctx); refusal != nil {
+			return refusal
+		} else if key != nil {
+			if !key.CanAccessModel(model) {
+				return models.ErrForbidden("API key does not have access to model: " + model)
+			}
+		} else if key := h.lookupRequestKey(rc); key != nil && !key.CanAccessModel(model) {
+			return models.ErrForbidden("API key does not have access to model: " + model)
+		}
+	}
+	return h.engine.AdmitModel(ctx, rc, model)
+}
+
 // fallbackModelAllowed applies to a fallback model the model checks the
 // requested model passed: the key's model list and access groups, and the
 // pipeline's model checks (role and team permissions, budgets). It is called
 // after the pre-plugins have run, whose results those checks read.
 func (h *Handlers) fallbackModelAllowed(ctx context.Context, rc *models.RequestContext, model string) bool {
-	if h.keyModelAllowed(rc, model) != nil {
+	if err := h.keyModelAllowed(rc, model); err != nil {
+		slog.Warn("fallback model refused",
+			"error", rc.RedactForLog(err.Error()),
+			"request_id", rc.RequestID,
+		)
 		return false
 	}
-	return h.engine.AdmitModel(ctx, rc, model) == nil
+	if err := h.engine.AdmitModel(ctx, rc, model); err != nil {
+		slog.Warn("fallback model refused",
+			"error", rc.RedactForLog(err.Message),
+			"request_id", rc.RequestID,
+		)
+		return false
+	}
+	return true
 }
 
 // fallbackProviderAllowed applies to the provider a fallback model resolved to
@@ -92,9 +134,22 @@ func (h *Handlers) fallbackModelAllowed(ctx context.Context, rc *models.RequestC
 // pre-plugins have run, whose results those checks read.
 func (h *Handlers) fallbackProviderAllowed(ctx context.Context, rc *models.RequestContext, id string) bool {
 	if !h.keyProviderAllowed(rc, id) {
+		slog.Warn("fallback provider refused",
+			"provider", id,
+			"reason", "api key does not allow provider",
+			"request_id", rc.RequestID,
+		)
 		return false
 	}
-	return h.engine.AdmitProvider(ctx, rc, id) == nil
+	if err := h.engine.AdmitProvider(ctx, rc, id); err != nil {
+		slog.Warn("fallback provider refused",
+			"provider", id,
+			"error", rc.RedactForLog(err.Message),
+			"request_id", rc.RequestID,
+		)
+		return false
+	}
+	return true
 }
 
 // keyProviderAllowed applies the key's own provider list to a provider. It
@@ -106,9 +161,10 @@ func (h *Handlers) keyProviderAllowed(rc *models.RequestContext, id string) bool
 
 // requestedKeyProviderAllowed is keyProviderAllowed for a provider serving the
 // requested model itself, whether resolved or chosen by failover. Internal
-// service keys are not held to a provider list there.
+// keys with an explicit provider list are held to it; unrestricted internal
+// keys pass because CanAccessProvider allows all providers when the list is empty.
 func (h *Handlers) requestedKeyProviderAllowed(rc *models.RequestContext, id string) bool {
-	return rc.Metadata["key_type"] == "internal" || h.keyProviderAllowed(rc, id)
+	return h.keyProviderAllowed(rc, id)
 }
 
 // fallbackCandidates lists the fallback models after the one chosen while the
@@ -213,6 +269,12 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			// A provider the request may not use is skipped like an open
 			// circuit, so another provider for the same model can serve it.
 			if !h.fallbackProviderAllowed(ctx, rc, id) {
+				excluded[id] = true
+				continue
+			}
+			// A fallback target that overrides the candidate to another model
+			// must pass the same model permissions before it is dispatched.
+			if resolvedModel != model && !isProviderPrefixedModel(model, id, resolvedModel) && !h.fallbackModelAllowed(ctx, rc, resolvedModel) {
 				excluded[id] = true
 				continue
 			}

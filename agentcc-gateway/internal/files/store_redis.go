@@ -140,7 +140,7 @@ if ttl > 0 then
 end
 return 1
 `)
-	// fileDeleteScript enforces org isolation and removes metadata and content atomically.
+	// fileDeleteScript enforces strict org isolation and removes metadata and content atomically.
 	fileDeleteScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return {0, ''} end
 local stored_org = redis.call('HGET', KEYS[1], 'org_id') or ''

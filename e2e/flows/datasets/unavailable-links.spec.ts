@@ -33,7 +33,7 @@ const PROJECT_TITLE = "This project doesn't exist or you don't have access";
 const DATASET_BACK = 'Back to datasets';
 const PROJECT_BACK = 'Back to Observe';
 // The dataset list's primary action, as DATA-E2E-001/002 open it.
-const ADD_DATASET = /^add dataset$/i;
+const NEW_DATASET = /^new dataset$/i;
 // README: one browser action's first-paint budget, not a storage poll.
 const UI_READY = 60_000;
 
@@ -105,7 +105,7 @@ test('DATA-E2E-005: a missing dataset or deleted Observe project link shows a re
   await test.step('UI: Back to datasets returns to the dataset list', async () => {
     await page.getByRole('link', { name: DATASET_BACK }).click();
     await expect(page).toHaveURL((url) => url.pathname === DATASET_LIST_PAGE, { timeout: UI_READY });
-    await expect(page.getByRole('button', { name: ADD_DATASET }).first()).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByRole('button', { name: NEW_DATASET }).first()).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(DATASET_TITLE)).toHaveCount(0);
   });
 

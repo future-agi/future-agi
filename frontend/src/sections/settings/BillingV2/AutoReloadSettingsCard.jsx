@@ -21,6 +21,21 @@ import { getBillingV2Endpoint } from "./retentionConstants";
 
 const AUTO_RELOAD_ENDPOINT = () => getBillingV2Endpoint("autoReload");
 
+// Reasons the server stores when a reload charge fails and turns it off.
+// Stripe card codes (card_declined, insufficient_funds, ...) mean a decline.
+const GENERIC_FAILURE_REASON =
+  /^(settings_changed|payment_intent_|stripe_refused_)/;
+
+function reloadFailureMessage(reason) {
+  if (reason === "authentication_required") {
+    return "Automatic reload was turned off because your bank asked to confirm the last automatic charge. Add credits manually or use another card, then turn automatic reload back on.";
+  }
+  if (GENERIC_FAILURE_REASON.test(reason)) {
+    return "Automatic reload was turned off because the last automatic charge did not go through. Check your payment method, then turn automatic reload back on.";
+  }
+  return "Automatic reload was turned off because your card was declined. Update your payment method, then turn automatic reload back on.";
+}
+
 const DEFAULT_CONSENT_VERSION = "auto-reload-v1";
 const DEFAULT_CONSENT_TERMS =
   "I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits.";
@@ -96,6 +111,8 @@ export default function AutoReloadSettingsCard() {
     data.available === false ||
     data.auto_reload_available === false ||
     isManagedModelsDisabled;
+  const lastFailureReason =
+    !isAutoReloadUnavailable && !data.enabled ? data.last_failure_reason : null;
 
   const handleSave = () => {
     setErrorMessage("");
@@ -198,6 +215,12 @@ export default function AutoReloadSettingsCard() {
           {isManagedModelsDisabled
             ? "Automatic credit reload is unavailable while no Future AGI models are served."
             : "Automatic credit reload is unavailable in this deployment."}
+        </Alert>
+      )}
+
+      {lastFailureReason && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {reloadFailureMessage(lastFailureReason)}
         </Alert>
       )}
 

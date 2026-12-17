@@ -21,13 +21,18 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
+from agentcc.contracts.gateway_admin import MCPServerOrgConfig
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
+from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services.connector_catalog_filter import (
     filter_app_providers,
     resolve_app_alias,
     search_and_paginate_catalog,
 )
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -47,10 +52,32 @@ _GATEWAY_FALLBACK_BUNDLE_PATH = (
     / "catalog.json.gz"
 )
 _CACHE_LOCK = threading.Lock()
-_CACHED_KEY: tuple[str, int, int] | None = None
+_CACHED_KEY: tuple[str, int, int, bool | None] | None = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
 _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
+_BUNDLE_ERRORS = dict.fromkeys(
+    (400, 401, 403, 404, 409), AgentccErrorResponseSerializer
+)
+
+
+def _rest_runtime_configured() -> bool | None:
+    """Return whether the REST connectors runtime is known configured/absent.
+
+    ``AGENTCC_CONNECTORS_RUNTIME_URL`` belongs to the Go connectors service and
+    deployments need not pass it to Django, so an unset URL fails open
+    (``None``). Setting ``AGENTCC_REST_RUNTIME_CONFIGURED`` explicitly to a
+    falsy value (for example ``false``) signals that the runtime is absent so
+    REST-only connectors report ``rest_runtime_not_configured``.
+    """
+    if (os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL") or "").strip():
+        return True
+    explicit = (os.environ.get("AGENTCC_REST_RUNTIME_CONFIGURED") or "").strip().lower()
+    if explicit in {"0", "false", "no", "off"}:
+        return False
+    if explicit in {"1", "true", "yes", "on"}:
+        return True
+    return None
 
 
 def _bundle_path() -> Path:
@@ -89,7 +116,8 @@ def _load_catalog_bundle() -> dict[str, Any]:
             "apps": [],
         }
 
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    runtime_configured = _rest_runtime_configured()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, runtime_configured)
     with _CACHE_LOCK:
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
             return _CACHED_BUNDLE
@@ -125,7 +153,8 @@ def _load_catalog_bundle() -> dict[str, Any]:
                 **app,
                 "id": app_id,
                 "providers": providers,
-            }
+            },
+            rest_runtime_configured=runtime_configured,
         )
         apps.append(entry)
 
@@ -141,14 +170,78 @@ def _load_catalog_bundle() -> dict[str, Any]:
     return bundle
 
 
-def _connected_app_ids(
-    organization, apps_by_id: dict[str, dict[str, Any]] | None = None
-) -> set[str]:
-    """Return app IDs connected in the organization's active MCP config.
+def _parse_catalog_ref(catalog_ref: Any) -> tuple[str, str]:
+    """Extract (app_id, provider_id) from a string or dict catalog_ref."""
+    if isinstance(catalog_ref, dict):
+        app_ref = str(catalog_ref.get("app") or catalog_ref.get("app_id") or "").strip()
+        prov_ref = str(
+            catalog_ref.get("provider") or catalog_ref.get("provider_id") or ""
+        ).strip()
+        return app_ref, prov_ref
+    if isinstance(catalog_ref, str):
+        raw = catalog_ref.strip()
+        if "/" in raw:
+            app_part, rest = raw.split("/", 1)
+            prov_part = rest.split("@", 1)[0].strip()
+            return app_part.strip(), prov_part
+        if raw:
+            return raw, ""
+    return "", ""
 
-    With ``apps_by_id``, a connection made under a retired app id (a sunset
-    twin such as ``grafana-mcp``) also marks the app that replaced it
-    (``grafana``) as connected, so the product's card shows the connection.
+
+def _live_mcp_server_status(organization) -> dict[str, dict[str, Any]]:
+    """Fetch live per-server MCP reachability and tool counts from the gateway."""
+    org_id = getattr(organization, "id", None)
+    if not org_id:
+        return {}
+    try:
+        payload = get_gateway_client().mcp_status(org_id=str(org_id))
+    except (GatewayClientError, Exception):  # noqa: BLE001 - catalog degrades cleanly when gateway unreachable
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    servers = payload.get("servers")
+    if not isinstance(servers, list):
+        return {}
+    by_id: dict[str, dict[str, Any]] = {}
+    for row in servers:
+        if not isinstance(row, dict):
+            continue
+        sid = row.get("server_id") or row.get("id")
+        if isinstance(sid, str) and sid:
+            by_id[sid] = row
+    return by_id
+
+
+def _server_trusts_annotations(cfg: dict[str, Any]) -> bool:
+    """Return whether the gateway trusts this server's tool annotations.
+
+    The value is read the way the config push sends it to the gateway (the
+    first spelling present, validated by the server contract). Unset, false
+    or a value the contract refuses means not trusted, as on the gateway.
+    """
+    raw = {
+        key: cfg[key]
+        for key in ("trusted_annotations", "trustedAnnotations")
+        if key in cfg
+    }
+    if not raw:
+        return False
+    try:
+        parsed = MCPServerOrgConfig.model_validate(raw)
+    except ValueError:  # pydantic's ValidationError is a ValueError
+        return False
+    return parsed.trusted_annotations is True
+
+
+def _org_catalog_servers_by_app(
+    organization, apps_by_id: dict[str, dict[str, Any]] | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    """Return per-app configured MCP server cards enriched with live discovery status.
+
+    With ``apps_by_id``, a server saved under a retired app id (a sunset twin
+    such as ``grafana-mcp``) is also listed under the app that replaced it
+    (``grafana``), so the product's card shows the connection.
     """
     try:
         config_row = (
@@ -159,29 +252,105 @@ def _connected_app_ids(
             .first()
         )
     except Exception:  # noqa: BLE001 - best-effort org config lookup; catalog falls back to unconnected
-        return set()
+        return {}
     if config_row is None or not isinstance(config_row.mcp, dict):
-        return set()
-    mcp_cfg = config_row.mcp
-    servers = mcp_cfg.get("servers")
-    if not isinstance(servers, dict):
-        return set()
-    connected: set[str] = set()
+        return {}
+    servers = config_row.mcp.get("servers")
+    if not isinstance(servers, dict) or not servers:
+        return {}
+
+    live_by_id = _live_mcp_server_status(organization)
+    by_app: dict[str, list[dict[str, Any]]] = {}
     for server_key, server_cfg in servers.items():
-        if isinstance(server_key, str) and server_key:
-            connected.add(server_key)
-        if isinstance(server_cfg, dict):
-            catalog_ref = server_cfg.get("catalog_ref")
-            if isinstance(catalog_ref, dict):
-                app_ref = catalog_ref.get("app") or catalog_ref.get("app_id")
-                if isinstance(app_ref, str) and app_ref:
-                    connected.add(app_ref)
-    if apps_by_id:
-        for app_id in list(connected):
-            resolved, chain = resolve_app_alias(app_id, apps_by_id)
-            if chain and resolved is not None:
-                connected.add(str(resolved.get("id") or ""))
-        connected.discard("")
+        if not isinstance(server_key, str) or not server_key:
+            continue
+        cfg = server_cfg if isinstance(server_cfg, dict) else {}
+        enabled = cfg.get("enabled", True) is not False
+        catalog_ref = cfg.get("catalog_ref")
+        app_ref, prov_ref = _parse_catalog_ref(catalog_ref)
+        target_app = app_ref or server_key
+
+        live = live_by_id.get(server_key)
+        healthy: bool | None = None
+        reachable: bool | None = None
+        tool_count = 0
+        discovered = False
+        last_discovered_at: str | None = None
+        status = "disabled" if not enabled else "configured"
+
+        if isinstance(live, dict):
+            raw_healthy = live.get("healthy")
+            raw_error = str(live.get("last_error") or "").strip()
+            raw_tools = live.get("tool_count")
+            if isinstance(raw_tools, int) and raw_tools >= 0:
+                tool_count = raw_tools
+            refreshed_at = live.get("last_refreshed_at")
+            if raw_healthy is True:
+                healthy = True
+                reachable = True
+                discovered = tool_count > 0 or bool(refreshed_at)
+                if discovered and isinstance(refreshed_at, str) and refreshed_at:
+                    last_discovered_at = refreshed_at
+                status = "healthy" if enabled else "disabled"
+            elif raw_healthy is False or raw_error:
+                healthy = False
+                reachable = False
+                discovered = False
+                status = "unreachable" if enabled else "disabled"
+
+        card = {
+            "server_id": server_key,
+            "catalog_ref": catalog_ref,
+            "provider": prov_ref or str(cfg.get("provider") or ""),
+            "credential_mode": str(cfg.get("credential_mode") or ""),
+            # The approval preview needs this: the gateway trusts a tool's
+            # readOnlyHint only on a server marked trusted_annotations.
+            "trusted_annotations": _server_trusts_annotations(cfg),
+            "enabled": enabled,
+            "connected": bool(enabled and reachable is not False),
+            "reachable": reachable,
+            "healthy": healthy,
+            "discovered": discovered,
+            "tool_count": tool_count,
+            "status": status,
+            "last_discovered_at": last_discovered_at,
+        }
+        keys = [target_app]
+        if server_key != target_app:
+            keys.append(server_key)
+        if apps_by_id:
+            for key in list(keys):
+                resolved, chain = resolve_app_alias(key, apps_by_id)
+                resolved_id = str((resolved or {}).get("id") or "")
+                if chain and resolved_id and resolved_id not in keys:
+                    keys.append(resolved_id)
+        for key in keys:
+            by_app.setdefault(key, []).append(card)
+    return by_app
+
+
+def _connected_app_ids(
+    organization,
+    apps_by_id: dict[str, dict[str, Any]] | None = None,
+    servers_by_app: dict[str, list[dict[str, Any]]] | None = None,
+) -> set[str]:
+    """Return app IDs with an enabled, reachable server in active MCP config.
+
+    A server the gateway reports unreachable does not count; one it has not
+    reported on yet still does. Pass ``servers_by_app`` to reuse the cards a
+    view already built (one gateway status call per request).
+    """
+    by_app = (
+        servers_by_app
+        if servers_by_app is not None
+        else _org_catalog_servers_by_app(organization, apps_by_id)
+    )
+    connected: set[str] = set()
+    for app_id, server_cards in by_app.items():
+        if any(
+            s.get("enabled") and s.get("reachable") is not False for s in server_cards
+        ):
+            connected.add(app_id)
     return connected
 
 
@@ -229,6 +398,12 @@ class _ConnectorCatalogBaseView(APIView):
         level = request.user.get_membership_level(org)
         if level is None or level < Level.VIEWER:
             raise PermissionDenied("Organization membership is required.")
+        workspace = getattr(request, "workspace", None)
+        if (
+            workspace is not None
+            and getattr(workspace, "organization_id", None) != org.id
+        ):
+            raise PermissionDenied("Workspace does not belong to this organization.")
         return org, None
 
 
@@ -245,11 +420,17 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
 
         bundle = _load_catalog_bundle()
         apps_by_id = {app["id"]: app for app in bundle["apps"]}
-        connected_ids = _connected_app_ids(org, apps_by_id)
+        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
+        connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
                 **app,
                 "connected": app["id"] in connected_ids,
+                **(
+                    {"servers": servers_by_app[app["id"]]}
+                    if app["id"] in servers_by_app
+                    else {}
+                ),
             }
             for app in bundle["apps"]
         ]
@@ -296,6 +477,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             category=query.get("category") or "",
             page=page_num,
             limit=limit,
+            rest_runtime_configured=_rest_runtime_configured(),
         )
 
         return Response(
@@ -333,11 +515,141 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         app, chain = resolve_app_alias(app_id, apps_by_id)
         if app is None:
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
-        connected_ids = _connected_app_ids(org, apps_by_id)
+        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
+        connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         result = {
             **app,
             "connected": app["id"] in connected_ids,
+            **(
+                {"servers": servers_by_app[app["id"]]}
+                if app["id"] in servers_by_app
+                else {}
+            ),
         }
         if chain:
             result["resolved_from"] = app_id
+        return self.gm.success_response(result)
+
+
+class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
+    slug = serializers.RegexField(r"^[a-z0-9][a-z0-9_-]{1,47}$")
+    title = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    name = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    description = serializers.CharField(
+        max_length=300, required=False, allow_blank=True, default=""
+    )
+    connectors = serializers.ListField(
+        child=serializers.CharField(min_length=1, max_length=64),
+        min_length=1,
+        max_length=32,
+    )
+    mode = serializers.ChoiceField(
+        choices=["search", "direct", "router"], required=False, default="search"
+    )
+    require_approval_for_write = serializers.BooleanField(
+        required=False, allow_null=True, default=None
+    )
+    approval_policy = serializers.DictField(required=False)
+
+
+class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
+    slug = serializers.CharField()
+    virtual_server_id = serializers.CharField(allow_null=True, required=False)
+    endpoint_path = serializers.CharField()
+    title = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    members = serializers.ListField(child=serializers.CharField())
+    mode = serializers.CharField()
+    require_approval_for_write = serializers.BooleanField()
+    approval = serializers.DictField(required=False)
+
+
+class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerializer):
+    version = serializers.IntegerField()
+    gateway_synced = serializers.BooleanField()
+    gateway_warning = serializers.CharField(required=False)
+
+
+class ConnectorVirtualBundleListResultSerializer(serializers.Serializer):
+    bundles = ConnectorVirtualBundleSummarySerializer(many=True)
+
+
+class ConnectorVirtualBundleListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorVirtualBundleListResultSerializer()
+
+
+class ConnectorVirtualBundleResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorVirtualBundleResultSerializer()
+
+
+class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
+    """GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+    multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
+    """
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if getattr(getattr(self, "request", None), "method", "") == "POST":
+            permissions.extend([IsOrgGatewayAdmin(), RefusesSupportSession()])
+        return permissions
+
+    @validated_request(
+        responses={200: ConnectorVirtualBundleListResponseSerializer, **_BUNDLE_ERRORS}
+    )
+    def get(self, request):
+        org, err = self._require_org_member(request)
+        if err is not None:
+            return err
+        return self.gm.success_response(
+            {"bundles": virtual_bundles.list_virtual_bundles(org)}
+        )
+
+    @validated_request(
+        request_serializer=ConnectorVirtualBundleRequestSerializer,
+        responses={200: ConnectorVirtualBundleResponseSerializer, **_BUNDLE_ERRORS},
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+    )
+    def post(self, request):
+        org, err = self._require_org_member(request)
+        if err is not None:
+            return err
+
+        data = request.validated_data
+        req_write = data.get("require_approval_for_write")
+        if req_write is None:
+            policy = data.get("approval_policy")
+            if isinstance(policy, dict) and "mode" in policy:
+                req_write = str(policy.get("mode") or "").lower() in {
+                    "write",
+                    "writes",
+                    "destructive",
+                }
+            else:
+                req_write = True
+
+        try:
+            result = virtual_bundles.save_virtual_bundle(
+                org,
+                slug=data["slug"],
+                title=data.get("title") or data.get("name") or "",
+                description=data.get("description", ""),
+                connectors=data["connectors"],
+                mode=data.get("mode", "search"),
+                require_approval_for_write=bool(req_write),
+                actor=request.user,
+            )
+        except virtual_bundles.VirtualBundleError as exc:
+            return self.gm.custom_error_response(
+                exc.status_code, str(exc), code=exc.code
+            )
+        except virtual_bundles.OrgConfigRejected as exc:
+            return self.gm.bad_request(str(exc))
+
         return self.gm.success_response(result)

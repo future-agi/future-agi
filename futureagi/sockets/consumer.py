@@ -386,7 +386,17 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 )
                 return
             if access is None:
-                template_id = None
+                # An unknown bare UUID is not a target this caller may join;
+                # refuse it before any group change so the current stream stays.
+                await self.send_json(
+                    {
+                        "type": "subscription_denied",
+                        "uuid": str(template_id),
+                        "reason": "unknown_target",
+                        "message": "Subscription unavailable",
+                    }
+                )
+                return
 
         previous = self.current_subscription
         channel_name = self._uuid_group_name(uuid)
