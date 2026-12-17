@@ -18187,6 +18187,102 @@ export interface PromptMetricsEmptyScreenResponseApi {
   result: PromptMetricsEmptyScreenResultApi;
 }
 
+export type RunnerMachineApiStatus =
+  (typeof RunnerMachineApiStatus)[keyof typeof RunnerMachineApiStatus];
+
+export const RunnerMachineApiStatus = {
+  online: "online",
+  stale: "stale",
+  offline: "offline",
+} as const;
+
+export interface RunnerOwnerApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export type RunnerMachineApiAgentsItem = { [key: string]: string };
+
+export interface RunnerMachineApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  status: RunnerMachineApiStatus;
+  last_seen_at: string;
+  owner: RunnerOwnerApi;
+  you: boolean;
+  may_use: boolean;
+  agents: RunnerMachineApiAgentsItem[];
+}
+
+export interface RunnerMachinePageApi {
+  results: RunnerMachineApi[];
+  count: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface RunnerMachinesResponseApi {
+  status: boolean;
+  result: RunnerMachinePageApi;
+}
+
+export interface RunnerLineApi {
+  row_id: string;
+  /** @minLength 1 */
+  row_label: string;
+  trial: number;
+  at: string;
+  code_sha: string;
+  /** @minLength 1 */
+  status: string;
+  passed: boolean;
+  stopped: boolean;
+  duration_ms: number;
+}
+
+export interface RunnerActivityApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  /** @minLength 1 */
+  state: string;
+  machine: RunnerMachineApi;
+  cooperative: boolean;
+  total: number;
+  done: number;
+  left: number;
+  running: number;
+  failed: number;
+  slots: number;
+  sha: string;
+  slot_rows: RunnerLineApi[];
+  lines: RunnerLineApi[];
+  count: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface RunnerActivityResponseApi {
+  status: boolean;
+  result: RunnerActivityApi;
+}
+
+export type RunnerControlRequestApiAction =
+  (typeof RunnerControlRequestApiAction)[keyof typeof RunnerControlRequestApiAction];
+
+export const RunnerControlRequestApiAction = {
+  stop: "stop",
+  resume: "resume",
+} as const;
+
+export interface RunnerControlRequestApi {
+  action: RunnerControlRequestApiAction;
+}
+
 export type UserResponseSchemaApiSchema = { [key: string]: unknown };
 
 export type UserResponseSchemaApiSchemaType =
@@ -72965,6 +73061,32 @@ export type ModelHubPromptSpanMetricsListParams = {
    */
   page_size?: number;
   search_term?: string;
+};
+
+export type RunnersMachinesListParams = {
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
+export type RunnersActivityReadParams = {
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
 };
 
 export type ModelHubResponseSchemaListParams = {

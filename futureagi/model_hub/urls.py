@@ -1726,3 +1726,24 @@ urlpatterns += [
         name="leaderboard-detail",
     ),
 ]
+
+from model_hub.views.runners_connect import (  # noqa: E402
+    RunnerActivityView,
+    RunnerControlView,
+    RunnerMachinesView,
+)
+
+# Connected machines and cooperative stop/resume of local runs.
+urlpatterns += [
+    path("r4/connect/machines/", RunnerMachinesView.as_view(), name="runners-machines"),
+    path(
+        "r4/runs/<uuid:run_id>/activity/",
+        RunnerActivityView.as_view(),
+        name="runners-activity",
+    ),
+    path(
+        "r4/runs/<uuid:run_id>/control/",
+        RunnerControlView.as_view(),
+        name="runners-control",
+    ),
+]
