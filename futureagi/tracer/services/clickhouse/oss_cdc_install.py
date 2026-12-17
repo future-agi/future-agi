@@ -396,11 +396,15 @@ def run(
             autogenerate_session_id=False,
         )
         stack.callback(raw.close)
-        derived = (
-            upgrade.migration_file("cdc_002_usage_eval_fields.sql")
-            if config.include_usage_schema
-            else None
-        )
+        migrations = [
+            upgrade.migration_file(name)
+            for name in core.migration_names(
+                include_usage_schema=config.include_usage_schema
+            )
+            if name
+            != upgrade.MIGRATION_NAME  # cdc001 is never applied to source-owned mirrors
+        ]
+        receipts = {(m.path.name, m.sha256) for m in migrations}
         declarations, _ = core._definitions(
             config.destination.database,
             include_usage_schema=config.include_usage_schema,
@@ -423,12 +427,12 @@ def run(
 
         allowed = packaged(
             (
-                *((core._LEDGER_DDL,) if derived else ()),
+                core._LEDGER_DDL,
                 *(declarations[name] for name in core.DEPENDENT),
                 *(
-                    apply_schema.split_statements(derived.path.read_text())
-                    if derived
-                    else ()
+                    sql
+                    for migration in migrations
+                    for sql in apply_schema.split_statements(migration.path.read_text())
                 ),
             ),
             (declarations[name] for name in core.DEPENDENT if name.endswith("_dict")),
@@ -470,20 +474,15 @@ def run(
                     raise InstallError("apply was not requested")
                 if (
                     phase != "cdc"
-                    or derived is None
                     or table != "schema_versions"
                     or column_names != ["filename", "sha256", "applied_by", "notes"]
                     or len(rows) != 1
-                    or rows[0]
-                    != [
-                        derived.path.name,
-                        derived.sha256,
-                        "oss-cdc-bootstrap",
-                        "schema-topology/v1/local",
-                    ]
+                    or len(rows[0]) != 4
+                    or tuple(rows[0][:2]) not in receipts
+                    or rows[0][2:] != ["oss-cdc-bootstrap", "schema-topology/v1/local"]
                 ):
                     raise InstallError(
-                        "only the verified derived migration receipt may be inserted"
+                        "only the verified packaged migration receipt may be inserted"
                     )
                 deadline.remaining()
                 return raw.insert(table, rows, column_names=column_names)
@@ -601,6 +600,11 @@ def main(argv=None):
         return 0 if result["ready"] else 1
     except InstallError as error:
         print(str(error), file=sys.stderr)
+    except (native.NativeBootstrapError, core.BootstrapError) as error:
+        # Schema contract errors report column/table names without default expressions or credentials.
+        sys.stderr.write(
+            f"CDC setup failed ({type(error).__name__}): {error}; no automatic retry or cleanup. Check source/mirror/native prerequisites.\n"
+        )
     except Exception as error:
         # Driver responses/default expressions can contain credentials or data.
         print(

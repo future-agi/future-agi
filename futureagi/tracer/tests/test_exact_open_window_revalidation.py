@@ -37,6 +37,7 @@ pytestmark = pytest.mark.unit
 
 PROJECT = str(uuid4())
 ORG = str(uuid4())
+WORKSPACE = str(uuid4())
 SESSION_NS = "observe-session-system-graph"
 AGENT_NS = "observe-agent-graph"
 SCOPED = ["observe-system-graph", SESSION_NS, "observe-user-system-graph", AGENT_NS]
@@ -737,6 +738,9 @@ def _sessions(filters, refresh):
         interval="day",
         req_data_config={"type": "SYSTEM_METRIC", "id": "latency"},
         organization_id=ORG,
+        # The session graph reads and refreshes a snapshot only for a request
+        # that carries its workspace with its organization.
+        workspace_id=WORKSPACE,
         refresh=refresh,
     )
 
@@ -759,6 +763,8 @@ def _entry_identity(namespace: str, filters: list[dict]) -> dict:
     }
     if namespace == "observe-system-graph":
         identity["observe_type"] = "trace"
+    if namespace == SESSION_NS:
+        identity["workspace_id"] = WORKSPACE
     return identity
 
 
@@ -843,9 +849,20 @@ def test_explicit_refresh_of_an_old_hit_enqueues_exactly_once(
 
 def _agent_body() -> dict:
     return {
-        "nodes": [{"id": "agent"}],
+        "nodes": [
+            {
+                "id": "agent",
+                "cost_coverage": {
+                    "status": "complete",
+                    "known_subtotal": 0.0,
+                    "known_fact_count": 0,
+                    "unknown_fact_count": 0,
+                },
+            }
+        ],
         "edges": [],
         "path_edges": [],
+        "path_ordering_basis": "observed_start_order",
         "query_complete": True,
         "query_status": "complete",
         "query_sampled": False,
@@ -889,7 +906,7 @@ def test_agent_graph_revalidates_an_old_open_hit_once(queue, temporal_status):
 
     assert first["query_status"] == "complete"
     assert first["query_completed_at"] == completed_at
-    assert first["nodes"] == [{"id": "agent"}]
+    assert first["nodes"] == _agent_body()["nodes"]
     assert first["query_refreshing"] is True
     assert poll["query_refreshing"] is True
     assert [job["namespace"] for job in queue] == [AGENT_NS]

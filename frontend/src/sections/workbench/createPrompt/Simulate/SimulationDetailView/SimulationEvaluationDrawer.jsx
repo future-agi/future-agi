@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Drawer } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
 
@@ -114,22 +114,18 @@ const SimulationEvaluationDrawer = ({ open, onClose, onSuccess }) => {
 
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
         variant="temporary"
         onClose={onClose}
+        size="md"
         PaperProps={{
-          sx: (theme) => ({
-            width: 720,
-            maxWidth: "95vw",
+          sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-            boxShadow: theme.customShadows?.drawer || theme.shadows[16],
             borderRadius: "0px !important",
-            backgroundColor: "background.paper",
-          }),
+          },
         }}
         ModalProps={{
           BackdropProps: {
@@ -146,7 +142,7 @@ const SimulationEvaluationDrawer = ({ open, onClose, onSuccess }) => {
           }}
           onEditEvaluation={handleEditEvaluation}
         />
-      </Drawer>
+      </SideDrawer>
 
       <EvalPickerDrawer
         open={pickerOpen}

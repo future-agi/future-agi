@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton } from "@mui/material";
 import {
   useInfiniteQuery,
   useMutation,
@@ -21,6 +22,7 @@ import { trackEvent, Events } from "src/utils/Mixpanel";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import logger from "src/utils/logger";
 import { useRunAnnotationsStore } from "../states";
+import { rightDrawerLayer } from "src/utils/drawerLayer";
 
 const RunAnnotationsForm = ({ onClose, setRenderAnnotationTable }) => {
   const { dataset } = useParams();
@@ -202,7 +204,7 @@ const RunAnnotationsForm = ({ onClose, setRenderAnnotationTable }) => {
     const mappedAnnoUserDataForm = annotationUserData.map(({ id, name }) => ({
       id: id,
       label: name,
-      img: "https://cdn-icons-png.flaticon.com/512/149/149071.png",
+      img: "/assets/icons/navbar/ic_user.svg",
     }));
 
     // Map annotation users with additional fields
@@ -381,21 +383,22 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
   const onClose = () => {
     setOpenRunAnnotations(false);
   };
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openRunAnnotations}
       variant="persistent"
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
-          zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
+          // Below md above the app's top bar, so the title and Close show.
+          zIndex: (theme) => rightDrawerLayer(theme, 2),
+          borderRadius: "8px",
           backgroundColor: "background.paper",
-          width: "640px",
+          // 640px; on a phone no wider than the screen, so the
+          // right-anchored drawer keeps its title in view.
+          width: "min(640px, 100vw)",
         },
       }}
       ModalProps={{
@@ -408,13 +411,13 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
         onClick={onClose}
         sx={{ position: "absolute", top: "12px", right: "12px" }}
       >
-        <Iconify icon="mingcute:close-line" />
+        <Iconify icon="solar:close-linear" />
       </IconButton>
       <RunAnnotationsForm
         onClose={onClose}
         setRenderAnnotationTable={setRenderAnnotationTable}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

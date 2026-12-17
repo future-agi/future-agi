@@ -13,8 +13,12 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import signal
 import socket
+import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -49,7 +53,7 @@ def _programs() -> dict[str, dict[str, str]]:
     }
 
 
-def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
+def test_standalone_compose_is_four_containers_plus_one_profile() -> None:
     services = _compose(STANDALONE_COMPOSE)["services"]
     assert set(services) == {
         "app",
@@ -59,9 +63,12 @@ def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
         "code-executor",
     }
     assert services["serving"]["profiles"] == ["ml"]
-    assert services["code-executor"]["profiles"] == ["sandbox"]
-    assert services["code-executor"]["privileged"] is True
-    for name in ("app", "postgres", "clickhouse"):
+    assert "profiles" not in services["code-executor"]
+    assert "privileged" not in services["code-executor"]
+    assert services["code-executor"]["user"] == "65534:65534"
+    assert services["code-executor"]["cap_drop"] == ["ALL"]
+    assert services["code-executor"]["cap_add"] == ["NET_ADMIN"]
+    for name in ("app", "postgres", "clickhouse", "code-executor"):
         assert "profiles" not in services[name]
     # Datastores stay on the compose network.
     assert "ports" not in services["postgres"]
@@ -69,11 +76,11 @@ def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
     assert "rabbitmq" not in STANDALONE_COMPOSE.read_text(encoding="utf-8").lower()
 
 
-def test_no_privileged_service_is_published_beyond_the_host() -> None:
-    """code-executor runs whatever code it is sent, without authentication."""
+def test_code_executor_and_privileged_services_are_host_only() -> None:
+    """code-executor stays loopback-only even without privileged mode."""
     for compose in (STANDALONE_COMPOSE, DISTRIBUTED_COMPOSE):
         for name, service in _compose(compose)["services"].items():
-            if not service.get("privileged"):
+            if name != "code-executor" and not service.get("privileged"):
                 continue
             for mapping in service.get("ports", []):
                 assert mapping.startswith("127.0.0.1:"), (
@@ -134,7 +141,12 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    assert app["image"] == "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}"
+    manifest_version = json.loads(
+        (ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+    )["."]
+    assert app["image"] == (
+        f"futureagi/standalone:${{FUTURE_AGI_VERSION:-v{manifest_version}}}"
+    )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
     assert env["FI_SKIP_CH25_MIGRATION"] == "1"
@@ -163,7 +175,8 @@ def test_standalone_app_service_contract() -> None:
     assert env["TEMPORAL_HOST"] == "127.0.0.1:7233"
     # The worker flag belongs to the API process only, not `compose exec`.
     assert "FI_EMBEDDED_TEMPORAL_WORKER" not in env
-    assert "code-executor:127.0.0.1" in app["extra_hosts"]
+    assert "code-executor:127.0.0.1" not in app.get("extra_hosts", [])
+    assert env["CODE_EXECUTOR_URL"] == "${CODE_EXECUTOR_URL:-http://code-executor:8060}"
     assert app["stop_grace_period"] == "60s"
     # The image's HEALTHCHECK command, with its proxy-free opener.
     assert "test" not in app["healthcheck"]
@@ -222,16 +235,32 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     assert f"{SECRETS_DIR}/vertex.json" in targets
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
-    gateway = _programs()["gateway"]
-    assert f"--config {SECRETS_DIR}/agentcc.yaml" in gateway["command"]
+    programs = _programs()
+    assert "sandbox" not in programs
+    gateway = programs["gateway"]
+    assert gateway["user"] == "appuser"
+
+    assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
-        f'GOOGLE_APPLICATION_CREDENTIALS="{SECRETS_DIR}/vertex.json"'
-        in (gateway["environment"])
+        'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
+        in gateway["environment"]
     )
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
     assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert "chmod 700 /data " in start
+    assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
+    assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert "install -d -m 0750 -o root -g appuser /run/futureagi/secrets" in start
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/agentcc.yaml "
+        "/run/futureagi/secrets/agentcc.yaml" in start
+    )
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/vertex.json "
+        "/run/futureagi/secrets/vertex.json" in start
+    )
 
 
 def _image_healthcheck() -> str:
@@ -339,9 +368,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "objects",
         "bootstrap",
         "api",
+        "billing_consumer",
         "collector",
         "gateway",
-        "sandbox",
         "web",
     }
     api = programs["api"]
@@ -349,27 +378,16 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--workers 1" in api["command"] and "--reload" not in api["command"]
     assert 'FI_EMBEDDED_TEMPORAL_WORKER="true"' in api["environment"]
     assert int(api["stopwaitsecs"]) < 60
+    # The collector starts without the backend SECRET_KEY in its environment.
     assert programs["collector"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap "
+        "/usr/bin/env -u SECRET_KEY /opt/futureagi/bin/after-bootstrap "
     )
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
         assert f"EvalTask{attribute}=Keyword" in programs["temporal"]["command"]
-    sandbox = programs["sandbox"]
-    assert sandbox["user"] == "sandbox"
-    assert sandbox["command"].startswith("/usr/bin/env -i ")
-    # No user site-packages an eval could plant code in for the server.
-    assert "PYTHONNOUSERSITE=1" in sandbox["command"]
-    # The only setting of the container's that the server's scrubbed
-    # environment keeps: .env's egress ports.
-    assert (
-        'CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s"'
-        in sandbox["command"]
-    )
-    assert "HOME=/tmp" not in sandbox["command"]
     assert programs["bootstrap"]["autorestart"] == "unexpected"
     # The API stops first: its worker drains while everything it calls
-    # (datastores, gateway, sandbox, collector) is still up.
+    # (datastores, gateway, collector) is still up.
     for name, program in programs.items():
         if name != "api":
             assert int(program.get("priority", 999)) < int(api["priority"]), name
@@ -385,10 +403,10 @@ def test_the_gateway_loads_keys_from_the_app_and_sends_it_request_logs() -> None
     # And every minute, so a gateway that started before the app catches up.
     assert app["AGENTCC_SYNC_INTERVAL"] == "${AGENTCC_SYNC_INTERVAL:-60s}"
     assert app["AGENTCC_WEBHOOK_SECRET"] == "${AGENTCC_WEBHOOK_SECRET:-}"
-    # It loads the keys once the API is up, not during a long bootstrap.
-    assert _programs()["gateway"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap agentcc-gateway "
-    )
+    # It starts at once, not after the bootstrap, so its port answers 503 with
+    # Retry-After instead of resetting connections while the app starts; the
+    # startup key sync retries until the API answers (OME-1643).
+    assert _programs()["gateway"]["command"].startswith("agentcc-gateway ")
 
     distributed = _compose(DISTRIBUTED_COMPOSE)
     gateway = distributed["services"]["agentcc-gateway"]["environment"]
@@ -431,6 +449,49 @@ def test_start_makes_a_webhook_secret_only_when_none_is_set(
         assert re.fullmatch(r"[0-9a-f]{64}", result.stdout)
 
 
+@pytest.mark.parametrize("configured", ["", "from-dot-env"])
+def test_start_warns_when_code_executor_token_is_unset_without_writing_token_file(
+    tmp_path, configured
+) -> None:
+    import subprocess
+
+    section = _start_section('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then', "\nfi\n")
+    script = tmp_path / "token.sh"
+    script.write_text(
+        f"set -euo pipefail\n{section}\n",
+        encoding="utf-8",
+    )
+    env = {
+        "PATH": os.environ["PATH"],
+        "CODE_EXECUTOR_API_TOKEN": configured,
+    }
+    result = subprocess.run(
+        ["bash", str(script)], env=env, capture_output=True, text=True, check=True
+    )
+    if configured:
+        assert result.stderr == ""
+    else:
+        assert "needs CODE_EXECUTOR_API_TOKEN in .env" in result.stderr
+    start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
+    assert "/run/futureagi/code-executor-token" not in start
+    assert "chown sandbox:sandbox" not in start
+    assert "COMPOSE_PROFILES" not in start or "code-executor-nsjail" not in start
+
+
+def test_code_evals_share_one_executor_token() -> None:
+    """The app or backends send the token code-executor checks, from .env."""
+    token = "${CODE_EXECUTOR_API_TOKEN:-}"
+    standalone = _compose(STANDALONE_COMPOSE)["services"]
+    assert standalone["app"]["environment"]["CODE_EXECUTOR_API_TOKEN"] == token
+    assert (
+        standalone["code-executor"]["environment"]["CODE_EXECUTOR_API_TOKEN"] == token
+    )
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    assert distributed["x-backend-env"]["CODE_EXECUTOR_API_TOKEN"] == token
+    executor = distributed["services"]["code-executor"]["environment"]
+    assert executor["CODE_EXECUTOR_API_TOKEN"] == token
+
+
 def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     conf = (STANDALONE / "supervisord.conf").read_text(encoding="utf-8")
     programs = _programs()
@@ -446,7 +507,11 @@ def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     assert not [line for line in directives if "/tmp" in line]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert f"> {SECRETS_DIR}/redis.conf" in start
-    assert "requirepass" in start and "umask 077" in start
+    # Redis runs as appuser: the config is service-group readable, never world.
+    assert "requirepass" in start and "umask 037" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert f"chgrp appuser {SECRETS_DIR}/redis.conf" in start
+    assert f"chmod 0640 {SECRETS_DIR}/redis.conf" in start
 
 
 def test_a_fatal_program_stops_the_container() -> None:
@@ -471,14 +536,14 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
         "FRONTEND_IMAGE",
         "FI_COLLECTOR_IMAGE",
         "AGENTCC_GATEWAY_IMAGE",
-        "TEMPORAL_IMAGE",
+        "TEMPORAL_GO_IMAGE",
         "MINIO_IMAGE",
     ):
         assert f"ARG {arg}=" in dockerfile
     assert "ARG BACKEND_IMAGE=futureagi/future-agi:latest" in dockerfile
     assert "\nFROM ${BACKEND_IMAGE}\n" in dockerfile
     # Third-party binaries that run as root are pinned by digest.
-    for arg in ("TEMPORAL_IMAGE", "MINIO_IMAGE"):
+    for arg in ("TEMPORAL_GO_IMAGE", "MINIO_IMAGE"):
         assert re.search(rf"^ARG {arg}=\S+@sha256:[0-9a-f]{{64}}$", dockerfile, re.M)
     # RLIMIT_NPROC counts a uid across the host: not postgres's 999.
     assert "useradd --system --uid 18060 " in dockerfile
@@ -496,6 +561,37 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
             assert source.rstrip("/") not in ignored, source
     for script in ("start", "after-bootstrap", "bootstrap.py"):
         assert (STANDALONE / "bin" / script).stat().st_mode & 0o111, script
+
+
+def test_standalone_temporal_is_built_with_a_patched_toolchain() -> None:
+    """OME-1935: the bundled `temporal` binary runs as root. The upstream
+    temporalio/temporal images are built with a Go release and x/net that
+    govulncheck -mode=binary reports as fixable, so the binary is built here
+    from a sha256-pinned source archive with Go >= 1.26.12 and x/net >= 0.64.0."""
+    dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
+    assert not re.search(r"^(?:ARG \w+=|FROM )temporalio/temporal:", dockerfile, re.M)
+    go_image = re.search(
+        r"^ARG TEMPORAL_GO_IMAGE=golang:(\d+)\.(\d+)\.(\d+)-alpine@sha256:[0-9a-f]{64}$",
+        dockerfile,
+        re.M,
+    )
+    assert go_image, "TEMPORAL_GO_IMAGE must name a full Go release and a digest"
+    assert tuple(int(part) for part in go_image.groups()) >= (1, 26, 12)
+    assert re.search(r"^ARG TEMPORAL_CLI_COMMIT=[0-9a-f]{40}$", dockerfile, re.M)
+    assert re.search(r"^ARG TEMPORAL_CLI_SHA256=[0-9a-f]{64}$", dockerfile, re.M)
+    xnet = re.search(
+        r"^ARG TEMPORAL_XNET_VERSION=v(\d+)\.(\d+)\.(\d+)$", dockerfile, re.M
+    )
+    assert xnet and tuple(int(part) for part in xnet.groups()) >= (0, 64, 0)
+    stage = dockerfile.split("FROM ${TEMPORAL_GO_IMAGE} AS temporal\n", 1)[1]
+    stage = stage.split("\nFROM ", 1)[0]
+    assert "sha256sum -c -" in stage
+    assert 'go get "golang.org/x/net@${TEMPORAL_XNET_VERSION}"' in stage
+    assert "GOTOOLCHAIN=local" in stage  # never silently swap the pinned Go
+    assert (
+        "COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal"
+        in dockerfile
+    )
 
 
 def test_the_standalone_image_reports_its_version_to_telemetry() -> None:
@@ -532,8 +628,20 @@ def test_installer_build_args_are_declared_in_the_standalone_dockerfile(
     passed = set(re.findall(build_arg, standalone))
     assert {"BACKEND_IMAGE", "FI_COLLECTOR_IMAGE", "AGENTCC_GATEWAY_IMAGE"} <= passed
     assert passed <= _dockerfile_args()
+    # The frontend build takes only arguments frontend/Dockerfile declares.
+    frontend = set(
+        re.findall(
+            build_arg,
+            "\n".join(
+                re.findall(
+                    r"^(?!.*FRONTEND_IMAGE=).*futureagi/frontend:.*$", text, re.M
+                )
+            ),
+        )
+    )
+    assert frontend <= _dockerfile_args(ROOT / "frontend" / "Dockerfile")
     # The rest go to the backend build (futureagi/Dockerfile.oss).
-    backend = set(re.findall(build_arg, text)) - passed
+    backend = set(re.findall(build_arg, text)) - passed - frontend
     assert backend == {"IMAGE_VARIANT"}
     assert backend <= _dockerfile_args(ROOT / "futureagi" / "Dockerfile.oss")
 
@@ -548,7 +656,7 @@ def test_start_exports_every_value_supervisor_interpolates() -> None:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     before_supervisor = start[: start.index("exec supervisord")]
     names = set(re.findall(r"%\(ENV_([A-Z0-9_]+)\)s", "\n".join(settings)))
-    assert "CODE_EXECUTOR_EGRESS_PORTS" in names
+    assert "AGENTCC_CONFIG_FILE" in names
     for name in names:
         assert re.search(rf"^\s*export {name}\b", before_supervisor, re.M), name
 
@@ -564,37 +672,6 @@ def _start_section(first_line: str, last_line: str) -> str:
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     begin = start.index(first_line)
     return start[begin : start.index(last_line, begin) + len(last_line)]
-
-
-@pytest.mark.parametrize(
-    "profiles, configured, expected",
-    [
-        ("", "http://code-executor:8060", "http://code-executor:8060"),
-        ("ml", "http://code-executor:8060", "http://code-executor:8060"),
-        ("ml,sandbox", "http://code-executor:8060", "http://code-executor-nsjail:8060"),
-        ("sandbox", "http://other:8060", "http://other:8060"),
-    ],
-)
-def test_sandbox_profile_routes_code_evals_to_nsjail(
-    tmp_path, profiles, configured, expected
-) -> None:
-    import subprocess
-
-    section = _start_section('case ",${COMPOSE_PROFILES', "esac\n")
-    script = tmp_path / "route.sh"
-    script.write_text(
-        f'set -euo pipefail\n{section}\nprintf %s "$CODE_EXECUTOR_URL"\n',
-        encoding="utf-8",
-    )
-    env = {
-        "PATH": os.environ["PATH"],
-        "COMPOSE_PROFILES": profiles,
-        "CODE_EXECUTOR_URL": configured,
-    }
-    result = subprocess.run(
-        ["bash", str(script)], env=env, capture_output=True, text=True, check=True
-    )
-    assert result.stdout.splitlines()[-1] == expected
 
 
 @pytest.mark.parametrize(
@@ -683,17 +760,101 @@ def test_start_points_google_credentials_at_the_mounted_key(
     """.env's GOOGLE_APPLICATION_CREDENTIALS is the key's path on the host;
     docker-compose.yml mounts the file at SECRETS_DIR/vertex.json."""
     key = tmp_path / "vertex.json"
+    staged_dir = tmp_path / "run-secrets"
+    staged_dir.mkdir()
     # Without a key, compose mounts /dev/null there.
     key.write_text('{"type": "service_account"}' if key_mounted else "")
-    section = _start_section(
-        f"if [ -s {SECRETS_DIR}/vertex.json ]; then", "fi\n"
-    ).replace(f"{SECRETS_DIR}/vertex.json", str(key))
+    section = (
+        _start_section(
+            f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json",
+            "\nfi\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(f"{SECRETS_DIR}/vertex.json", str(key))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
     out = _run_start_section(
         section,
         {"GOOGLE_APPLICATION_CREDENTIALS": "/Users/me/sa.json"},
-        'printf %s "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}"',
+        'printf "%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" "$STANDALONE_VERTEX_CREDENTIALS"',
     )
-    assert out == (str(key) if key_mounted else "<unset>")
+    gac, svc = out.split("|", 1)
+    staged_key = staged_dir / "vertex.json"
+    expected_key = str(staged_key if staged_key.exists() else key)
+    assert svc == expected_key
+    assert gac == (expected_key if key_mounted else "<unset>")
+
+
+@pytest.mark.parametrize("readable_by_appuser", [False, True])
+def test_start_stages_unreadable_gateway_secrets_for_appuser(
+    tmp_path, readable_by_appuser
+) -> None:
+    """When host permissions block appuser from reading bind-mounted secrets,
+    bin/start stages 0640 root:appuser copies under /run/futureagi/secrets."""
+    secrets_dir = tmp_path / "etc-secrets"
+    secrets_dir.mkdir()
+    agentcc = secrets_dir / "agentcc.yaml"
+    vertex = secrets_dir / "vertex.json"
+    agentcc.write_text("providers: {}\n", encoding="utf-8")
+    vertex.write_text('{"type": "service_account"}\n', encoding="utf-8")
+    staged_dir = tmp_path / "run-secrets"
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    install_log = tmp_path / "install.log"
+    (bin_dir / "id").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bin_dir / "su").write_text(
+        f"#!/bin/sh\nexit {0 if readable_by_appuser else 1}\n", encoding="utf-8"
+    )
+    (bin_dir / "install").write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{install_log}"\n'
+        'if [ "$1" = "-d" ]; then\n'
+        "  shift\n"
+        '  while [ "$#" -gt 1 ]; do shift; done\n'
+        '  mkdir -p "$1"\n'
+        "else\n"
+        '  src=""\n'
+        '  while [ "$#" -gt 1 ]; do src="$1"; shift; done\n'
+        '  cp "$src" "$1"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    for tool in ("id", "su", "install"):
+        (bin_dir / tool).chmod(0o755)
+
+    section = (
+        _start_section(
+            "install -d -m 0750 -o root -g appuser /run/futureagi/secrets",
+            "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(SECRETS_DIR, str(secrets_dir))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
+    out = _run_start_section(
+        section,
+        {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        'printf "%s|%s|%s" "$AGENTCC_CONFIG_FILE" "$STANDALONE_VERTEX_CREDENTIALS" "$GOOGLE_APPLICATION_CREDENTIALS"',
+    )
+    agentcc_env, vertex_env, gac_env = out.split("|")
+    calls = install_log.read_text(encoding="utf-8").splitlines()
+    assert f"-d -m 0750 -o root -g appuser {staged_dir}" in calls
+    if readable_by_appuser:
+        assert agentcc_env == str(agentcc)
+        assert vertex_env == str(vertex)
+        assert gac_env == str(vertex)
+        assert len(calls) == 1
+    else:
+        staged_agentcc = staged_dir / "agentcc.yaml"
+        staged_vertex = staged_dir / "vertex.json"
+        assert agentcc_env == str(staged_agentcc)
+        assert vertex_env == str(staged_vertex)
+        assert gac_env == str(staged_vertex)
+        assert staged_agentcc.read_text(encoding="utf-8") == "providers: {}\n"
+        assert (
+            staged_vertex.read_text(encoding="utf-8") == '{"type": "service_account"}\n'
+        )
+        assert f"-m 0640 -o root -g appuser {agentcc} {staged_agentcc}" in calls
+        assert f"-m 0640 -o root -g appuser {vertex} {staged_vertex}" in calls
 
 
 @pytest.mark.parametrize(
@@ -748,7 +909,7 @@ def test_start_gives_the_ui_the_api_on_backend_port(tmp_path, env, expected) -> 
 
 def test_app_urls_have_working_defaults_in_both_setups() -> None:
     """APP_URL builds invite and reset links (unset: 'None/...');
-    FI_COLLECTOR_PUBLIC_URL is the FI_BASE_URL the UI tells SDKs to use."""
+    FI_COLLECTOR_PUBLIC_URL is the FI_TRACES_URL the UI tells SDKs to use."""
     public_url = (
         "${FI_COLLECTOR_PUBLIC_URL:-http://localhost:"
         "${FI_COLLECTOR_OTLP_HTTP_PORT:-4318}}"
@@ -770,6 +931,7 @@ def test_app_urls_have_working_defaults_in_both_setups() -> None:
 # one setup's backend environment reaches the other.
 STANDALONE_OWN_BACKEND_ENV = {
     # Services inside the app container, on loopback.
+    "AGENTCC_ADMIN_URL": "the gateway runs in the app container",
     "AGENTCC_GATEWAY_INTERNAL_URL": "the gateway runs in the app container",
     "AGENTCC_INTERNAL_URL": "the gateway runs in the app container",
     "ALK_RUNNER_API_URL": "the API runs in the app container",
@@ -785,11 +947,16 @@ STANDALONE_OWN_BACKEND_ENV = {
     "TEMPORAL_NAMESPACE": "the in-container Temporal serves the default one",
     "WEBSOCKET_ENDPOINT": "the API runs in the app container",
     "CODE_EXECUTOR_URL": "bin/start points it at the nsjail executor when asked",
+    "AGENTCC_ADMIN_TOKEN": "bin/start generates a random token per start when unset",
+    "AGENTCC_INTERNAL_API_KEY": "bin/start generates a random key per start when unset",
     # Choices of the setup.
     "FI_CDC_MODE": "Standalone syncs through the outbox, Distributed through PeerDB",
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
     "CH_ENABLED": "the app always has its ClickHouse",
     "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
+    "FUTURE_AGI_VERSION": (
+        "Standalone pins its default tag to the release manifest version"
+    ),
 }
 
 
@@ -812,6 +979,31 @@ def test_standalone_backend_env_matches_distributed_outside_its_own_keys() -> No
         f"{sorted(differing - set(STANDALONE_OWN_BACKEND_ENV))}; "
         f"listed but equal: {sorted(set(STANDALONE_OWN_BACKEND_ENV) - differing)}"
     )
+
+
+def test_gateway_admin_api_binds_to_internal_listener_by_default() -> None:
+    standalone = _compose(STANDALONE_COMPOSE)["services"]["app"]
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}"
+    )
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://127.0.0.1:8081}"
+    )
+    assert not any(":8081" in str(p) for p in standalone.get("ports", []))
+
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    gw = distributed["services"]["agentcc-gateway"]
+    assert (
+        gw["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-:8081}"
+    )
+    assert (
+        distributed["x-backend-env"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}"
+    )
+    assert not any(":8081" in str(p) for p in gw.get("ports", []))
 
 
 def test_every_distributed_backend_probes_the_collector_on_the_network() -> None:
@@ -881,6 +1073,119 @@ def test_every_setup_resolves_with_an_empty_env(files) -> None:
     assert backend["FI_COLLECTOR_PUBLIC_URL"] == "http://localhost:4318"
 
 
+# The parallel scenario keys reach the API and the simulation runner only from
+# the service `.env` (env_file), as deploy/env-reference.toml documents.
+# Synthetic, non-default values.
+PARALLEL_KEYS_IN_SERVICE_ENV = {
+    "HARNESS_PARALLELISM_ENABLED": "true",
+    "HARNESS_MAX_WORLD_SLOTS": "3",
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": "sha256:synthetic-one,sha256:synthetic-two",
+    "HARNESS_RESOURCE_PROFILES": '[{"name":"synthetic","max_parallelism":3}]',
+}
+# What the shell and a separate `--env-file` say instead.
+PARALLEL_KEYS_ELSEWHERE = {
+    "HARNESS_PARALLELISM_ENABLED": "yes",
+    "HARNESS_MAX_WORLD_SLOTS": "5",
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": "sha256:elsewhere",
+    "HARNESS_RESOURCE_PROFILES": '[{"name":"elsewhere"}]',
+}
+SERVICE_ENV_MARKER = ("PACKAGING_TEST_SERVICE_ENV_MARKER", "from-service-env")
+
+
+def _resolved_env(
+    tmp_path: Path, compose: Path, service_env: dict[str, str]
+) -> dict[str, dict]:
+    """Each service's environment as `docker compose config` resolves the
+    checkout's `compose` file for a project whose `.env` holds `service_env`,
+    run with PARALLEL_KEYS_ELSEWHERE in the shell and in `--env-file`."""
+    import shutil
+    import subprocess
+
+    if shutil.which("docker") is None:
+        pytest.skip("docker CLI is unavailable")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(
+        "".join(f"{key}={value}\n" for key, value in service_env.items()),
+        encoding="utf-8",
+    )
+    elsewhere = tmp_path / "interpolation.env"
+    elsewhere.write_text(
+        "".join(f"{key}={value}\n" for key, value in PARALLEL_KEYS_ELSEWHERE.items()),
+        encoding="utf-8",
+    )
+    env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
+    result = subprocess.run(
+        [
+            "docker",
+            "compose",
+            "--project-directory",
+            str(project),
+            "--env-file",
+            str(elsewhere),
+            "-f",
+            str(compose),
+            "--profile",
+            "workers",
+            "config",
+            "--format",
+            "json",
+        ],
+        cwd=project,
+        env={**env, **PARALLEL_KEYS_ELSEWHERE},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    return {
+        name: service.get("environment") or {} for name, service in services.items()
+    }
+
+
+PARALLEL_KEY_READERS = pytest.mark.parametrize(
+    ("compose", "readers"),
+    [
+        (DISTRIBUTED_COMPOSE, ("backend", "worker-simulation-runner")),
+        (STANDALONE_COMPOSE, ("app",)),
+    ],
+    ids=["distributed", "standalone"],
+)
+
+
+@PARALLEL_KEY_READERS
+def test_parallel_keys_reach_the_api_and_runner_from_the_service_env(
+    tmp_path, compose, readers
+) -> None:
+    resolved = _resolved_env(
+        tmp_path,
+        compose,
+        {**PARALLEL_KEYS_IN_SERVICE_ENV, **dict([SERVICE_ENV_MARKER])},
+    )
+    for name in readers:
+        env = resolved[name]
+        assert env.get(SERVICE_ENV_MARKER[0]) == SERVICE_ENV_MARKER[1], name
+        for key, value in PARALLEL_KEYS_IN_SERVICE_ENV.items():
+            assert env.get(key) == value, f"{name}: {key}={env.get(key)!r}"
+    for key in PARALLEL_KEYS_IN_SERVICE_ENV:
+        assert len({resolved[name][key] for name in readers}) == 1, key
+
+
+@PARALLEL_KEY_READERS
+def test_parallel_keys_left_out_of_the_service_env_keep_the_app_defaults(
+    tmp_path, compose, readers
+) -> None:
+    """Neither the shell nor `--env-file` sets them, and no empty value
+    replaces settings.py's defaults (off, 8, no image, `[]`)."""
+    resolved = _resolved_env(tmp_path, compose, dict([SERVICE_ENV_MARKER]))
+    for name in readers:
+        env = resolved[name]
+        assert env.get(SERVICE_ENV_MARKER[0]) == SERVICE_ENV_MARKER[1], name
+        for key in PARALLEL_KEYS_IN_SERVICE_ENV:
+            assert key not in env, f"{name}: {key}={env[key]!r}"
+
+
 def test_cdc_defaults_cover_schedules_and_an_adopted_peerdb() -> None:
     """The bootstrap passes no options: the outbox module's defaults must sync
     the schedules and take over from a stopped PeerDB (an adopted Distributed
@@ -906,10 +1211,22 @@ def _load_executor(monkeypatch):
             pass
 
     falcon.App = App
+    falcon.HTTP_503 = "503 Service Unavailable"
+    guard_spec = importlib.util.spec_from_file_location(
+        "egress_guard", CODE_EXECUTOR.parent / "egress_guard.py"
+    )
+    guard = importlib.util.module_from_spec(guard_spec)
+    guard_spec.loader.exec_module(guard)
     monkeypatch.setitem(sys.modules, "falcon", falcon)
+    monkeypatch.setitem(sys.modules, "egress_guard", guard)
+    monkeypatch.setenv("CODE_EXECUTOR_API_TOKEN", "synthetic-" + "0" * 32)
     spec = importlib.util.spec_from_file_location("code_executor_server", CODE_EXECUTOR)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_prepare_network", lambda: None)
+    monkeypatch.setattr(module, "_network_command", lambda argv: argv)
+    monkeypatch.setattr(module, "FALLBACK_ALLOWED", True)
+    monkeypatch.setattr(module, "EVAL_UID", os.getuid())
     return module
 
 
@@ -926,21 +1243,6 @@ def _landlock_abi() -> int:
     libc = ctypes.CDLL(None, use_errno=True)
     libc.syscall.restype = ctypes.c_long
     return libc.syscall(ctypes.c_long(444), None, ctypes.c_long(0), ctypes.c_long(1))
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # A zombie is dead for our purposes.
-    try:
-        with open(f"/proc/{pid}/stat") as stat:
-            return stat.read().split(")")[-1].split()[0] != "Z"
-    except OSError:
-        return True
 
 
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
@@ -965,48 +1267,118 @@ def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> 
     assert not os.path.exists(cwd)
 
 
+# The eval starts a child that connects back to the test and waits. Asked
+# after the run, a child that is still running answers; one the run's kill
+# reached never does, and its socket ends when it exits, however long that
+# takes on a busy machine. No clock decides either way.
+_CHILD = (
+    "import os, socket, sys\n"
+    "s = socket.socket(socket.AF_UNIX)\n"
+    "s.connect(sys.argv[1])\n"
+    "os.write(int(sys.argv[2]), b'1')\n"
+    "s.recv(1)\n"
+    "s.sendall(b'alive')\n"
+)
+
+
+def _eval_starting_a_child(address: str, ready: Path, then: str) -> str:
+    """User code whose evaluate() starts _CHILD, waits until it has connected,
+    creates `ready` and then runs `then`."""
+    return (
+        "import os, subprocess, sys, time\n"
+        "def evaluate(**kwargs):\n"
+        "    r, w = os.pipe()\n"
+        f"    subprocess.Popen([sys.executable, '-c', {_CHILD!r}, {address!r}, str(w)], pass_fds=(w,))\n"
+        "    os.close(w)\n"
+        "    if os.read(r, 1) != b'1':\n"
+        "        raise RuntimeError('the child did not connect')\n"
+        f"    open({str(ready)!r}, 'w').close()\n"
+        f"    {then}\n"
+    )
+
+
+@pytest.fixture()
+def child_listener():
+    # AF_UNIX paths are short (104 bytes on macOS), so not under tmp_path.
+    directory = tempfile.mkdtemp(prefix="fb-", dir="/tmp")
+    address = os.path.join(directory, "s")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(address)
+    listener.listen(1)
+    try:
+        yield address, listener
+    finally:
+        listener.close()
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _child_answers(listener: socket.socket) -> bool:
+    """Whether the eval's child is still running. Its connection was queued
+    before the eval went on, so accept() does not wait."""
+    conn, _ = listener.accept()
+    with conn:
+        try:
+            conn.sendall(b"?")
+        except OSError:
+            return False  # Already gone.
+        try:
+            return conn.recv(16) != b""
+        except ConnectionResetError:
+            return False
+
+
+def _untimed_popen(executor, monkeypatch, *, time_out_once_ready: Path | None):
+    """Take the clock out of the run: wait(timeout=...) never times out on a
+    slow machine. With `time_out_once_ready` it times out exactly once that
+    file exists, so the timeout path runs after the eval's child is up."""
+    started = []
+
+    class Untimed(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+        def wait(self, timeout=None):
+            if timeout is None:
+                return super().wait()
+            if time_out_once_ready is None:
+                return super().wait()
+            while not time_out_once_ready.exists():
+                if self.poll() is not None:
+                    return self.returncode
+                time.sleep(0.01)
+            raise subprocess.TimeoutExpired(self.args, timeout)
+
+    monkeypatch.setattr(executor.subprocess, "Popen", Untimed)
+    return started
+
+
 def test_fallback_timeout_kills_everything_the_run_started(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, tmp_path, child_listener
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
-    code = (
-        "import subprocess, sys, time\n"
-        "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "    time.sleep(60)\n"
-    )
-    started = time.monotonic()
+    address, listener = child_listener
+    ready = tmp_path / "ready"
+    started = _untimed_popen(executor, monkeypatch, time_out_once_ready=ready)
+    code = _eval_starting_a_child(address, ready, "time.sleep(60)")
     result = executor._execute_python_fallback(code, {}, 2)
     assert result == {"status": "error", "data": "Timed out (2s)"}
-    assert time.monotonic() - started < 20
-    child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    # The eval was killed, not left to finish its sleep.
+    [run] = started
+    assert run.returncode == -signal.SIGKILL
+    assert not _child_answers(listener)
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, tmp_path, child_listener
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
-    code = (
-        "import subprocess, sys\n"
-        "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "    return True\n"
-    )
+    address, listener = child_listener
+    _untimed_popen(executor, monkeypatch, time_out_once_ready=None)
+    code = _eval_starting_a_child(address, tmp_path / "ready", "return True")
     result = executor._execute_python_fallback(code, {}, 10)
     assert result["status"] == "success", result
-    child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    assert not _child_answers(listener)
 
 
 def test_fallback_caps_output(executor) -> None:
@@ -1064,8 +1436,8 @@ def evaluate(ports, **kwargs):
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
 def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
-    """Temporal (7233, no auth), ClickHouse, Postgres and Redis listen next to
-    the Standalone sandbox: a run may reach only the listed ports."""
+    """Temporal (7233, no auth), ClickHouse, Postgres and Redis may listen on
+    host/fallback tests: a guarded fallback run may reach only the listed ports."""
     with _listening() as allowed, _listening() as internal:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
@@ -1086,26 +1458,19 @@ def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
     assert result["data"]["reason"] == "connected listened"
 
 
-@pytest.mark.parametrize(
-    ("nsjail", "landlock", "ports"),
-    [(False, True, [80, 443]), (False, False, None), (True, True, None)],
-)
+@pytest.mark.parametrize("nsjail", [False, True])
 def test_health_says_which_ports_code_evals_can_reach(
-    executor, monkeypatch, capsys, nsjail, landlock, ports
+    executor, monkeypatch, nsjail
 ) -> None:
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", nsjail)
-    monkeypatch.setattr(executor, "LANDLOCK_TCP_RULES", landlock)
 
     class Response:
         media = None
 
     executor.HealthResource().on_get(None, Response)
-    assert Response.media["egress_ports"] == ports
-    executor._warn_if_egress_is_open()
-    # The server's log says so once, at start, when runs reach every port.
-    assert ("no Landlock network rules" in capsys.readouterr().err) == (
-        not nsjail and not landlock
-    )
+    assert Response.media["egress_ports"] == [80, 443]
+    assert Response.media["network_isolated"] is nsjail
+    assert Response.media["token_configured"] is True
 
 
 @pytest.mark.parametrize(
@@ -1131,6 +1496,7 @@ def test_a_malformed_egress_port_list_stops_the_server(monkeypatch, setting) -> 
 def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, expected):
     seen = []
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", False)
+    monkeypatch.setattr(executor, "API_TOKEN", "unit-test-token")
     monkeypatch.setattr(
         executor,
         "_execute_python_fallback",
@@ -1138,6 +1504,10 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
     )
 
     class Request:
+        @staticmethod
+        def get_header(name):
+            return "Bearer unit-test-token" if name == "Authorization" else None
+
         class bounded_stream:
             @staticmethod
             def read():
@@ -1156,14 +1526,14 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
 def test_a_javascript_eval_without_node_says_how_to_run_it(
     executor, monkeypatch
 ) -> None:
-    """The standalone image ships no Node.js; the `sandbox` profile's nsjail
-    executor has it (futureagi/code-executor/Dockerfile.base)."""
+    """An executor without Node.js surfaces EXECUTOR_NO_NODE_MESSAGE; the
+    code-executor image ships Node.js (futureagi/code-executor/Dockerfile.base)."""
     monkeypatch.setattr(executor, "NODE_PATH", None)
 
     result = executor._execute_javascript("function evaluate() {}", {}, 5)
 
     assert result["status"] == "error"
-    assert "COMPOSE_PROFILES=sandbox" in result["data"]
+    assert "COMPOSE_PROFILES" not in result["data"]
     assert result["setup_error"] is True
     # The eval playground shows it because the backend knows this exact text.
     from agentic_eval.core_evals.fi_utils import sandbox
@@ -1173,3 +1543,24 @@ def test_a_javascript_eval_without_node_says_how_to_run_it(
         encoding="utf-8"
     )
     assert "nodejs" in base
+
+
+def test_the_boot_banner_names_the_trace_collector_fi_traces_url(
+    monkeypatch,
+) -> None:
+    """FI_BASE_URL is the API's address; the SDKs send traces to FI_TRACES_URL
+    (README Quickstart, INSTALLATION.md). The banner's Traces row must name
+    the variable that takes the collector's URL (OME-1711 item 3)."""
+    spec = importlib.util.spec_from_file_location(
+        "standalone_bootstrap_banner", STANDALONE / "bin" / "bootstrap.py"
+    )
+    bootstrap = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bootstrap)
+    monkeypatch.setenv("FI_COLLECTOR_PUBLIC_URL", "http://traces.example:4318")
+
+    traces = [line for line in bootstrap.boot_summary() if "Traces" in line]
+
+    assert len(traces) == 1, traces
+    assert "http://traces.example:4318" in traces[0]
+    assert "FI_TRACES_URL" in traces[0]
+    assert "FI_BASE_URL" not in traces[0]

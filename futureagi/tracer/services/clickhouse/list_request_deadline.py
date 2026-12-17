@@ -25,12 +25,18 @@ logger = structlog.get_logger(__name__)
 
 @contextmanager
 def bounded_list_postgres_reads(deadline: ReadDeadline):
-    """Keep request checks separate from uncapped PostgreSQL execution."""
+    """Keep request checks separate from uncapped PostgreSQL execution.
+
+    Releases each PostgreSQL statement transaction immediately when not already
+    inside an outer transaction so list views never hold a database transaction
+    open while waiting on ClickHouse queries or response formatting.
+    """
     try:
         with application_postgres_reads(
             connection=connection,
             atomic=transaction.atomic,
             check_request=lambda: deadline.remaining_ms(floor_ms=1),
+            release_after_statement=True,
         ):
             yield
     except DatabaseError as exc:
@@ -42,6 +48,7 @@ def bounded_list_request(
     wall_ms: int,
     resource: str,
     unavailable_message: str,
+    on_unavailable: Callable[[Any, str, Exception | None], None] | None = None,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """Own one list wall across ORM scope, ClickHouse, and response formatting."""
 
@@ -58,20 +65,36 @@ def bounded_list_request(
                 deadline = ReadDeadline.start(wall_ms)
                 kwargs["read_deadline"] = deadline
 
+            scope_error = None
             try:
                 with bounded_list_postgres_reads(deadline):
-                    return view_method(view, request, *args, **kwargs)
+                    response = view_method(view, request, *args, **kwargs)
             except (ReadDeadlineExceeded, DatabaseError) as exc:
                 logger.warning(
                     "observe_list_request_read_unavailable",
                     resource=resource,
                     error_type=type(exc).__name__,
                 )
-                return view._gm.custom_error_response(
+                scope_error = exc
+                response = view._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
                     unavailable_message,
                     code="service_unavailable",
                 )
+
+            # Scope restoration can replace even an error response. Report
+            # only the outcome that will actually leave this boundary. An
+            # export's page read is internal: the export decides what its
+            # caller receives (a later page's 503 becomes a truncated CSV)
+            # and logs that itself, so it is not a list-route outcome.
+            if (
+                on_unavailable is not None
+                and not kwargs.get("bounded_export")
+                and getattr(response, "status_code", None)
+                == status.HTTP_503_SERVICE_UNAVAILABLE
+            ):
+                on_unavailable(view, resource, scope_error)
+            return response
 
         # Preserve the historical one-hop inspection escape hatch. The real
         # closure still invokes ``view_method`` (including validated_request),

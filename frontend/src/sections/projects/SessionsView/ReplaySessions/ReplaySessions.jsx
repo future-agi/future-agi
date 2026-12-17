@@ -1,4 +1,4 @@
-import { Box, Button, Divider, Drawer, IconButton, Stack } from "@mui/material";
+import { Box, Button, Divider, IconButton, Stack } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
 import Header from "./Header";
@@ -11,6 +11,7 @@ import {
 import SvgColor from "../../../../components/svg-color/svg-color";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { DrawerProvider } from "./ReplayDrawerContext";
+import SideDrawer from "src/components/side-drawer";
 import { useGetScenarioDetail } from "../../../../api/scenarios/scenarios";
 import { getConfirmationMessages } from "./common";
 import { useReplayConfiguration } from "./useReplayConfiguration";
@@ -77,10 +78,11 @@ const ReplaySessions = ({ isCollapsed, setIsCollapsed, gridApi }) => {
 
   return (
     <>
-      <Drawer
+      <SideDrawer
+        size="lg"
+        overlay
         open={open}
         onClose={handleCloseDrawer}
-        anchor="right"
         hideBackdrop={true}
         variant="persistent"
         PaperProps={{
@@ -89,12 +91,14 @@ const ReplaySessions = ({ isCollapsed, setIsCollapsed, gridApi }) => {
             position: "fixed",
             zIndex: 110,
             boxShadow: "none",
-            borderRadius: "0px !important",
-            borderLeft: "1px solid",
-            borderColor: "divider",
-            backgroundColor: "background.paper",
             display: "flex",
             overflow: "visible",
+            width:
+              openEvaluationDialog || isCollapsed
+                ? "0px"
+                : expandView
+                  ? "97%"
+                  : "800px",
             minWidth:
               openEvaluationDialog || isCollapsed
                 ? "0px"
@@ -135,17 +139,16 @@ const ReplaySessions = ({ isCollapsed, setIsCollapsed, gridApi }) => {
           }}
         >
           <IconButton
+            size="small"
             sx={{
               bgcolor: "background.paper",
               border: "1px solid",
               borderColor: "divider",
-              padding: 0.75,
               flexShrink: 0,
               position: "absolute",
               top: "48px",
               left: "-29px",
               borderRight: 0,
-              borderRadius: "4px 0px 0px 4px",
               "&:hover": {
                 borderRight: "none",
                 bgcolor: "background.default",
@@ -161,7 +164,7 @@ const ReplaySessions = ({ isCollapsed, setIsCollapsed, gridApi }) => {
                 height: "16px",
                 color: "text.disabled",
                 transform: !isCollapsed ? "rotate(0deg)" : "rotate(180deg)",
-                transition: "transform 0.3s ease-in-out",
+                transition: "transform 200ms ease-in-out",
               }}
             />
           </IconButton>
@@ -197,7 +200,7 @@ const ReplaySessions = ({ isCollapsed, setIsCollapsed, gridApi }) => {
             </Box>
           </Stack>
         </DrawerProvider>
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content={confirmationMessages.content}
         action={
@@ -206,7 +209,6 @@ const ReplaySessions = ({ isCollapsed, setIsCollapsed, gridApi }) => {
             color="error"
             size="small"
             onClick={handleConfirmClose}
-            sx={{ paddingX: (theme) => theme.spacing(3) }}
           >
             {scenarioDetail?.status === SCENARIO_STATUS.PROCESSING
               ? "Close"

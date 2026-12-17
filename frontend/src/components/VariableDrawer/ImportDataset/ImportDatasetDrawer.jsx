@@ -2,7 +2,6 @@ import React, { useCallback } from "react";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Skeleton,
   Typography,
@@ -25,6 +24,7 @@ import {
   buildVariableData,
   getMappingValue,
 } from "./utils";
+import SideDrawer from "src/components/side-drawer";
 
 const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
   const { setValuesChanged } = usePromptWorkbenchContext();
@@ -114,6 +114,7 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
       <form onSubmit={handleSubmit(onSubmit)}>
         <Box
           width={600}
+          maxWidth="100%"
           height="100vh"
           display="flex"
           gap={2}
@@ -129,9 +130,9 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
             <Typography fontSize={16} fontWeight={600} color={"text.primary"}>
               Import from Dataset
             </Typography>
-            <IconButton onClick={onClose} sx={{ p: 0 }}>
+            <IconButton onClick={onClose}>
               <Iconify
-                icon="mingcute:close-line"
+                icon="solar:close-linear"
                 color="text.primary"
                 width="24px"
               />
@@ -197,7 +198,7 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
             sx={{
               border: "1px solid",
               borderColor: "divider",
-              borderRadius: 0.5,
+              borderRadius: "4px",
               scrollbarWidth: "none",
               msOverflowStyle: "none",
               "&::-webkit-scrollbar": {
@@ -206,7 +207,7 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
             }}
           >
             <Box sx={{ p: theme.spacing(2), pt: theme.spacing(1) }}>
-              <Typography fontSize={14} fontWeight={600} color={"text.primary"}>
+              <Typography fontSize={12} fontWeight={600} color={"text.primary"}>
                 Map columns to variable
               </Typography>
               <ShowComponent condition={datasetValue && isLoadingDatasetDetail}>
@@ -270,7 +271,6 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
               disabled={!isFormValid}
               variant="contained"
               color="primary"
-              sx={{ px: theme.spacing(8) }}
             >
               Apply
             </Button>
@@ -289,8 +289,8 @@ ImportDatasetDrawerChild.propTypes = {
 
 const ImportDatasetDrawer = ({ open, onClose, variables, setVariableData }) => {
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
       onClose={onClose}
       ModalProps={{
@@ -304,7 +304,7 @@ const ImportDatasetDrawer = ({ open, onClose, variables, setVariableData }) => {
         variables={variables}
         setVariableData={setVariableData}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

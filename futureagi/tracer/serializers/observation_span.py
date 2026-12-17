@@ -1,15 +1,19 @@
 import json
 import re
 from datetime import UTC
+from typing import cast
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_aware
 from rest_framework import serializers
 
+from model_hub.models.run_prompt import PromptVersion
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.constants.provider_logos import PROVIDER_LOGOS
-from tracer.models.observation_span import ObservationSpan
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
@@ -24,6 +28,8 @@ from tracer.serializers.filters import (
     bounded_filter_list_query_param_field,
     filter_list_query_param_field,
 )
+from tracer.serializers.project import validate_project_move
+from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
 
 
 class ProjectScopeQueryParamField(serializers.CharField):
@@ -128,9 +134,10 @@ class _SpanReferenceVersionField(serializers.CharField):
         return data
 
 
-class SpanReferenceQuerySerializer(StrictInputSerializer):
+class SpanReferenceQuerySerializer(RunScopeQueryMixin, StrictInputSerializer):
     """An empty selector preserves bare GET; ``project_id`` alone pins the bare
-    span id to one project; any other selector requires every field."""
+    span id to one project; any other selector requires every field. The run
+    parameters are never part of the selector."""
 
     project_id = serializers.UUIDField(required=False)
     trace_id = serializers.CharField(
@@ -157,9 +164,11 @@ class SpanReferenceQuerySerializer(StrictInputSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        if not attrs or attrs.keys() == {"project_id"}:
+        self.reject_both(attrs)
+        selector = attrs.keys() - RUN_SCOPE_KEYS
+        if not selector or selector == {"project_id"}:
             return attrs
-        missing = self.fields.keys() - attrs.keys()
+        missing = (self.fields.keys() - RUN_SCOPE_KEYS) - attrs.keys()
         if missing:
             raise serializers.ValidationError(
                 dict.fromkeys(
@@ -196,11 +205,47 @@ class ObservationSpanDetailResponseSerializer(serializers.Serializer):
     result = ObservationSpanDetailResultSerializer()
 
 
+def _config_belongs_to_project(config_id, project_id) -> bool:
+    return (
+        CustomEvalConfig._base_manager.using("default")
+        .filter(pk=config_id, project_id=project_id)
+        .exists()
+    )
+
+
+def _validate_span_eval_config_move(instance, destination) -> None:
+    """Refuse moving a span whose live eval logs point at another project's config."""
+    if instance is None or destination is None or instance.project_id == destination.pk:
+        return
+
+    has_foreign_eval_logs = (
+        EvalLogger._base_manager.using("default")
+        .filter(
+            observation_span_id=instance.pk,
+            deleted=False,
+            custom_eval_config__isnull=False,
+        )
+        .exclude(custom_eval_config__project_id=destination.pk)
+        .exists()
+    )
+    if has_foreign_eval_logs:
+        raise serializers.ValidationError(
+            {
+                "project": (
+                    "Span cannot be moved while live eval logs reference another "
+                    "project's eval config."
+                )
+            }
+        )
+
+
 class ObservationSpanSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.all(), many=False
     )
-    trace = serializers.PrimaryKeyRelatedField(queryset=Trace.objects.all(), many=False)
+    trace = serializers.PrimaryKeyRelatedField(
+        queryset=Trace.objects.using("default").all(), many=False
+    )
     project_version = serializers.PrimaryKeyRelatedField(
         queryset=ProjectVersion.objects.all(), many=False, required=False
     )
@@ -295,18 +340,45 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
         self.fields["project"].queryset = project_manager.filter(
             project_scope, deleted=False
         )
-        self.fields["trace"].queryset = trace_manager.filter(
+        self.fields["trace"].queryset = trace_manager.using("default").filter(
             related_project_scope, deleted=False
         )
         self.fields["project_version"].queryset = version_manager.filter(
             related_project_scope, deleted=False
         )
+        # Prompt versions carry no organization of their own; match the
+        # ingestion lookup, which resolves them through their template.
+        prompt_versions = PromptVersion.no_workspace_objects.filter(
+            original_template__organization=organization
+        )
+        prompt_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["prompt_version"]
+        )
+        prompt_field.queryset = prompt_versions
+        # Eval configs carry no organization of their own; they belong to the
+        # request organization through their project.
+        configs = CustomEvalConfig.no_workspace_objects.filter(
+            related_project_scope, deleted=False
+        )
+        config_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["custom_eval_config"]
+        )
+        config_field.queryset = configs
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
         instance = getattr(self, "instance", None)
         project = attrs.get("project") or getattr(instance, "project", None)
-        trace = attrs.get("trace") or getattr(instance, "trace", None)
+        trace = attrs.get("trace")
+        if trace is None and instance is not None and instance.trace_id:
+            # The relation may have changed since the replica's last applied
+            # write. The base manager, like ``instance.trace``, also finds a
+            # soft-deleted parent, so that span still validates as before.
+            trace = (
+                Trace._base_manager.using("default")
+                .filter(pk=instance.trace_id)
+                .first()
+            )
         project_version = attrs.get("project_version") or getattr(
             instance, "project_version", None
         )
@@ -325,7 +397,61 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
                 }
             )
 
+        # Check an explicit config against the target project; on a project move
+        # below, an omitted config from another project is cleared rather than kept.
+        custom_eval_config = attrs.get("custom_eval_config")
+        if (
+            project
+            and custom_eval_config
+            and custom_eval_config.project_id != project.id
+        ):
+            raise serializers.ValidationError(
+                {
+                    "custom_eval_config": (
+                        "Eval config must belong to the selected project."
+                    )
+                }
+            )
+
+        destination = attrs.get("project")
+        validate_project_move(instance, destination)
+        _validate_span_eval_config_move(instance, destination)
+        if (
+            instance is not None
+            and destination is not None
+            and instance.project_id != destination.pk
+            and "custom_eval_config" not in attrs
+            and instance.custom_eval_config_id
+            and not _config_belongs_to_project(
+                instance.custom_eval_config_id, destination.pk
+            )
+        ):
+            attrs = {**attrs, "custom_eval_config": None}
         return attrs
+
+    def update(self, instance, validated_data):
+        destination = validated_data.get("project")
+        if destination is None or destination.pk == instance.project_id:
+            return super().update(instance, validated_data)
+
+        with transaction.atomic(using="default"):
+            locked = (
+                ObservationSpan._base_manager.using("default")
+                .select_for_update()
+                .filter(pk=instance.pk)
+                .first()
+            )
+            if locked is not None and locked.project_id != destination.pk:
+                _validate_span_eval_config_move(locked, destination)
+                if (
+                    "custom_eval_config" not in validated_data
+                    and locked.custom_eval_config_id
+                    and not _config_belongs_to_project(
+                        locked.custom_eval_config_id, destination.pk
+                    )
+                ):
+                    validated_data = {**validated_data, "custom_eval_config": None}
+            return super().update(instance, validated_data)
 
     def get_provider_logo(self, obj):
         provider = obj.provider

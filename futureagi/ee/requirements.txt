@@ -8,7 +8,7 @@ aiofiles==25.1.0
     #   livekit
 aiohappyeyeballs==2.6.1
     # via aiohttp
-aiohttp==3.14.3
+aiohttp==3.14.5
     # via
     #   aiohttp-retry
     #   core-backend
@@ -38,7 +38,7 @@ anthropic==0.76.0
     # via
     #   core-backend
     #   traceai-anthropic
-anyio==4.12.1
+anyio==4.16.0
     # via
     #   anthropic
     #   claude-agent-sdk
@@ -62,7 +62,6 @@ asgiref==3.11.0
     #   django
     #   django-cors-headers
     #   django-structlog
-    #   mixpanel
     #   opentelemetry-instrumentation-asgi
 asn1crypto==1.5.1
     # via webauthn
@@ -89,8 +88,6 @@ backoff==2.2.1
     # via
     #   langfuse
     #   posthog
-bcrypt==5.0.0
-    # via chromadb
 beautifulsoup4==4.14.3
     # via core-backend
 bidict==0.24.1
@@ -99,19 +96,18 @@ billiard==4.2.4
     # via celery
 blis==1.3.3
     # via thinc
-boto3==1.42.28
+boto3==1.44.3
     # via
     #   core-backend
+    #   litellm
     #   traceai-bedrock
-botocore==1.42.28
+botocore==1.44.3
     # via
     #   boto3
     #   s3transfer
     #   traceai-bedrock
 bracex==3.0.1
     # via wcmatch
-build==1.4.0
-    # via chromadb
 carehare==1.0.2
     # via channels-rabbitmq
 catalogue==2.0.10
@@ -119,7 +115,7 @@ catalogue==2.0.10
     #   spacy
     #   srsly
     #   thinc
-cbor2==5.8.0
+cbor2==5.9.0
     # via webauthn
 celery==5.6.2
     # via
@@ -127,12 +123,11 @@ celery==5.6.2
     #   django-celery-beat
     #   django-celery-results
     #   flower
-certifi==2026.1.4
+certifi==2026.10.23
     # via
     #   clickhouse-connect
     #   httpcore
     #   httpx
-    #   kubernetes
     #   minio
     #   pinecone
     #   requests
@@ -156,8 +151,6 @@ charset-normalizer==3.4.4
     #   pdfminer-six
     #   requests
 chevron==0.14.0
-    # via core-backend
-chromadb==1.5.5
     # via core-backend
 claude-agent-sdk==0.2.139
     # via core-backend
@@ -186,17 +179,13 @@ clickhouse-driver==0.2.10
     # via core-backend
 cloudpathlib==0.23.0
     # via weasel
-colorama==0.4.6 ; os_name == 'nt' or sys_platform == 'win32'
+colorama==0.4.6 ; sys_platform == 'win32'
     # via
-    #   build
     #   click
     #   colorlog
     #   qrcode
     #   tqdm
-    #   uvicorn
     #   wasabi
-coloredlogs==15.0.1
-    # via onnxruntime
 colorlog==6.10.1
     # via optuna
 confection==1.3.2
@@ -204,7 +193,7 @@ confection==1.3.2
     #   spacy
     #   thinc
     #   weasel
-connectrpc==0.11.1
+connectrpc==0.12.1
     # via e2b
 cron-descriptor==2.0.6
     # via django-celery-beat
@@ -270,7 +259,7 @@ distro==1.9.0
     #   openai
     #   posthog
     #   retell-sdk
-django==5.1.15
+django==5.2.20
     # via
     #   channels
     #   core-backend
@@ -314,20 +303,16 @@ djangorestframework==3.16.1
     #   drf-yasg
 djangorestframework-simplejwt==5.5.1
     # via core-backend
-dockerfile-parse==2.0.1
-    # via e2b
 docstring-parser==0.17.0
     # via
     #   anthropic
     #   google-cloud-aiplatform
 drf-yasg==1.21.14
     # via core-backend
-durationpy==0.10
-    # via kubernetes
-e2b==2.37.1
+e2b==2.67.1
     # via core-backend
-ecdsa==0.19.1
-    # via python-jose
+e2b-dockerfile-utils==0.1.2
+    # via e2b
 elementpath==4.8.0
     # via xmlschema
 elevenlabs==2.30.0
@@ -355,8 +340,6 @@ filelock==3.20.3
     #   transformers
 filetype==1.2.0
     # via core-backend
-flatbuffers==25.12.19
-    # via onnxruntime
 flower==2.0.1
     # via core-backend
 frozenlist==1.8.0
@@ -395,7 +378,6 @@ google-auth==2.47.0
     #   google-cloud-resource-manager
     #   google-cloud-storage
     #   google-genai
-    #   kubernetes
 google-auth-httplib2==0.4.2
     # via google-api-python-client
 google-cloud-aiplatform==1.133.0
@@ -446,7 +428,6 @@ grpc-google-iam-v1==0.14.3
     #   google-cloud-resource-manager
 grpcio==1.76.0
     # via
-    #   chromadb
     #   google-api-core
     #   google-cloud-pubsub
     #   google-cloud-resource-manager
@@ -471,7 +452,7 @@ h11==0.16.0
     #   httpcore
     #   uvicorn
     #   wsproto
-h2==4.3.0
+h2==4.4.1
     # via
     #   e2b
     #   httpx
@@ -479,7 +460,7 @@ hdbscan==0.8.41
     # via core-backend
 hf-xet==1.2.0 ; platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
-hpack==4.1.0
+hpack==4.2.0
     # via h2
 httpcore==1.0.9
     # via
@@ -489,12 +470,9 @@ httplib2==0.32.0
     # via
     #   google-api-python-client
     #   google-auth-httplib2
-httptools==0.7.1
-    # via uvicorn
 httpx==0.28.1
     # via
     #   anthropic
-    #   chromadb
     #   datasets
     #   daytona
     #   e2b
@@ -505,7 +483,6 @@ httpx==0.28.1
     #   langsmith
     #   litellm
     #   mcp
-    #   mixpanel
     #   openai
     #   qdrant-client
     #   retell-sdk
@@ -524,8 +501,6 @@ huggingface-hub==0.36.0
     #   datasets
     #   tokenizers
     #   transformers
-humanfriendly==10.0
-    # via coloredlogs
 humanize==4.15.0
     # via
     #   core-backend
@@ -544,8 +519,6 @@ importlib-metadata==8.7.1
     # via
     #   litellm
     #   opentelemetry-api
-importlib-resources==6.5.2
-    # via chromadb
 inflection==0.5.1
     # via drf-yasg
 jinja2==3.1.6
@@ -568,7 +541,7 @@ joblib==1.5.3
     #   librosa
     #   nltk
     #   scikit-learn
-json-repair==0.55.0
+json-repair==0.64.9
     # via core-backend
 jsonpatch==1.33
     # via langchain-core
@@ -578,7 +551,6 @@ jsonpointer==3.0.0
     # via jsonpatch
 jsonschema==4.26.0
     # via
-    #   chromadb
     #   fi-instrumentation-otel
     #   litellm
     #   mcp
@@ -586,15 +558,13 @@ jsonschema-specifications==2025.9.1
     # via jsonschema
 kombu==5.6.2
     # via celery
-kubernetes==33.1.0
-    # via chromadb
-langchain==0.3.27
+langchain==0.3.30
     # via
     #   core-backend
     #   langchain-community
 langchain-community==0.3.31
     # via core-backend
-langchain-core==0.3.83
+langchain-core==0.3.86
     # via
     #   langchain
     #   langchain-community
@@ -605,7 +575,7 @@ langchain-text-splitters==0.3.11
     #   langchain
 langfuse==3.1.3
     # via core-backend
-langsmith==0.6.3
+langsmith==0.8.18
     # via
     #   langchain
     #   langchain-community
@@ -620,7 +590,7 @@ librosa==0.11.0
     # via core-backend
 lightning-utilities==0.15.3
     # via torchmetrics
-litellm==1.84.10
+litellm==1.100.4
     # via
     #   core-backend
     #   traceai-litellm
@@ -643,7 +613,7 @@ lz4==4.4.5
     # via
     #   clickhouse-connect
     #   core-backend
-mako==1.3.10
+mako==1.4.3
     # via alembic
 markdown-it-py==4.0.0
     # via rich
@@ -661,13 +631,9 @@ mdurl==0.1.2
     # via markdown-it-py
 minio==7.2.20
     # via core-backend
-mixpanel==5.0.0
-    # via core-backend
-mmh3==5.2.0
-    # via chromadb
 mpmath==1.3.0
     # via sympy
-msgpack==1.1.2
+msgpack==1.2.4
     # via
     #   channels-rabbitmq
     #   channels-redis
@@ -688,9 +654,9 @@ mypy-extensions==1.1.0
     # via typing-inspect
 networkx==3.6.1
     # via torch
-nexus-rpc==1.3.0
+nexus-rpc==1.5.0
     # via temporalio
-nltk==3.10.3
+nltk==3.10.4
     # via
     #   core-backend
     #   rouge-score
@@ -701,7 +667,6 @@ numba==0.63.1
 numpy==2.3.5
     # via
     #   blis
-    #   chromadb
     #   core-backend
     #   datasets
     #   hdbscan
@@ -709,7 +674,6 @@ numpy==2.3.5
     #   librosa
     #   livekit
     #   numba
-    #   onnxruntime
     #   optuna
     #   pandas
     #   qdrant-client
@@ -763,14 +727,8 @@ nvidia-nvshmem-cu13==3.4.5 ; sys_platform == 'linux'
     # via torch
 nvidia-nvtx==13.0.85 ; sys_platform == 'linux'
     # via cuda-toolkit
-oauthlib==3.3.1
-    # via
-    #   kubernetes
-    #   requests-oauthlib
 obstore==0.11.1
     # via daytona
-onnxruntime==1.23.2
-    # via chromadb
 openai==2.54.0
     # via
     #   core-backend
@@ -780,7 +738,6 @@ openpyxl==3.1.5
     # via core-backend
 opentelemetry-api==1.39.1
     # via
-    #   chromadb
     #   core-backend
     #   daytona
     #   fi-instrumentation-otel
@@ -823,7 +780,6 @@ opentelemetry-exporter-otlp-proto-common==1.39.1
     #   opentelemetry-exporter-otlp-proto-http
 opentelemetry-exporter-otlp-proto-grpc==1.39.1
     # via
-    #   chromadb
     #   core-backend
     #   opentelemetry-exporter-otlp
 opentelemetry-exporter-otlp-proto-http==1.39.1
@@ -901,7 +857,6 @@ opentelemetry-proto==1.39.1
     #   opentelemetry-exporter-otlp-proto-http
 opentelemetry-sdk==1.39.1
     # via
-    #   chromadb
     #   core-backend
     #   daytona
     #   fi-instrumentation-otel
@@ -940,15 +895,10 @@ opentelemetry-util-http==0.60b1
     #   opentelemetry-instrumentation-wsgi
 optuna==4.6.0
     # via core-backend
-orjson==3.11.5
-    # via
-    #   chromadb
-    #   langsmith
-overrides==7.7.0
-    # via chromadb
+orjson==3.13.0 ; platform_python_implementation != 'PyPy'
+    # via langsmith
 packaging==24.2
     # via
-    #   build
     #   datasets
     #   deprecation
     #   drf-yasg
@@ -963,7 +913,6 @@ packaging==24.2
     #   lazy-loader
     #   lightning-utilities
     #   marshmallow
-    #   onnxruntime
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-pika
     #   optuna
@@ -989,7 +938,7 @@ pdfplumber==0.11.10
     # via core-backend
 phonenumbers==9.0.26
     # via presidio-analyzer
-pillow==12.3.0
+pillow==13.0.0
     # via
     #   core-backend
     #   pdfplumber
@@ -1051,17 +1000,16 @@ protobuf==6.33.6
     #   livekit
     #   livekit-api
     #   livekit-protocol
-    #   onnxruntime
     #   opentelemetry-proto
     #   proto-plus
     #   qdrant-client
     #   temporalio
     #   weaviate-client
-protobuf-py==0.1.1
+protobuf-py==0.6.0
     # via
     #   connectrpc
     #   e2b
-protobuf-py-ext==0.1.1 ; (platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_machine == 'ARM64' and platform_python_implementation == 'CPython' and sys_platform == 'win32')
+protobuf-py-ext==0.6.0 ; (platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin') or (platform_machine == 'aarch64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux') or (platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32') or (platform_machine == 'ARM64' and platform_python_implementation == 'CPython' and sys_platform == 'win32')
     # via protobuf-py
 psycopg==3.3.2
     # via core-backend
@@ -1069,17 +1017,16 @@ psycopg-binary==3.3.2 ; implementation_name != 'pypy'
     # via psycopg
 psycopg-pool==3.3.0
     # via psycopg
-pyarrow==22.0.0
-    # via datasets
-pyasn1==0.6.1
+pyarrow==23.0.1
+    # via
+    #   core-backend
+    #   datasets
+pyasn1==0.6.5
     # via
     #   pyasn1-modules
-    #   python-jose
     #   rsa
 pyasn1-modules==0.4.2
     # via google-auth
-pybase64==1.4.3
-    # via chromadb
 pycparser==2.23 ; implementation_name != 'PyPy'
     # via cffi
 pycryptodome==3.23.0
@@ -1087,7 +1034,6 @@ pycryptodome==3.23.0
 pydantic==2.13.5
     # via
     #   anthropic
-    #   chromadb
     #   core-backend
     #   daytona
     #   daytona-analytics-api-client
@@ -1106,7 +1052,6 @@ pydantic==2.13.5
     #   langsmith
     #   litellm
     #   mcp
-    #   mixpanel
     #   openai
     #   presidio-analyzer
     #   pydantic-settings
@@ -1120,10 +1065,10 @@ pydantic-core==2.46.5
     # via
     #   elevenlabs
     #   pydantic
-pydantic-settings==2.12.0
+pydantic-settings==2.16.3
     # via
-    #   chromadb
     #   langchain-community
+    #   litellm
     #   mcp
 pydub==0.25.1
     # via core-backend
@@ -1143,20 +1088,14 @@ pyotp==2.9.0
     # via core-backend
 pyparsing==3.3.2
     # via httplib2
-pypdf==6.19.0
+pypdf==6.21.4
     # via core-backend
 pypdfium2==5.14.0
     # via pdfplumber
-pypika==0.50.0
-    # via chromadb
-pyproject-hooks==1.2.0
-    # via build
-pyqwest==0.7.0
+pyqwest==0.15.0
     # via
     #   connectrpc
     #   e2b
-pyreadline3==3.5.4 ; sys_platform == 'win32'
-    # via humanfriendly
 pysaml2==7.5.0
     # via core-backend
 python-crontab==3.3.0
@@ -1173,25 +1112,21 @@ python-dateutil==2.9.0.post0
     #   daytona-toolbox-api-client-async
     #   e2b
     #   google-cloud-bigquery
-    #   kubernetes
     #   pandas
     #   pinecone
     #   posthog
     #   pysaml2
 python-docx==1.2.0
     # via core-backend
-python-dotenv==1.2.1
+python-dotenv==1.2.4
     # via
     #   daytona
     #   litellm
     #   pydantic-settings
-    #   uvicorn
 python-engineio==4.14.0
     # via python-socketio
 python-ipware==3.0.0
     # via django-ipware
-python-jose==3.5.0
-    # via core-backend
 python-levenshtein==0.27.3
     # via core-backend
 python-multipart==0.0.32
@@ -1213,18 +1148,15 @@ pywin32==311 ; sys_platform == 'win32'
     #   portalocker
 pyyaml==6.0.3
     # via
-    #   chromadb
     #   datasets
     #   drf-yasg
     #   huggingface-hub
-    #   kubernetes
     #   langchain
     #   langchain-community
     #   langchain-core
     #   optuna
     #   presidio-analyzer
     #   transformers
-    #   uvicorn
 qdrant-client==1.16.2
     # via core-backend
 qrcode==8.2
@@ -1258,19 +1190,16 @@ requests==2.32.5
     #   google-cloud-storage
     #   google-genai
     #   huggingface-hub
-    #   kubernetes
     #   langchain
     #   langchain-community
     #   langfuse
     #   langsmith
-    #   mixpanel
     #   opentelemetry-exporter-otlp-proto-http
     #   pooch
     #   posthog
     #   pysaml2
     #   python-socketio
     #   requests-file
-    #   requests-oauthlib
     #   requests-toolbelt
     #   spacy
     #   stripe
@@ -1279,8 +1208,6 @@ requests==2.32.5
     #   transformers
 requests-file==3.0.1
     # via tldextract
-requests-oauthlib==2.0.0
-    # via kubernetes
 requests-toolbelt==1.0.0
     # via langsmith
 restrictedpython==8.5
@@ -1291,7 +1218,6 @@ retrying==1.4.2
     # via core-backend
 rich==14.2.0
     # via
-    #   chromadb
     #   e2b
     #   typer
 rouge-score==0.1.2
@@ -1301,10 +1227,8 @@ rpds-py==0.30.0
     #   jsonschema
     #   referencing
 rsa==4.9.1
-    # via
-    #   google-auth
-    #   python-jose
-s3transfer==0.16.0
+    # via google-auth
+s3transfer==0.19.3
     # via boto3
 safetensors==0.7.0
     # via transformers
@@ -1321,7 +1245,7 @@ scipy==1.17.0
     #   scikit-learn
 sentry-sdk==2.49.0
     # via core-backend
-setuptools==80.9.0
+setuptools==81.0.0
     # via
     #   grpcio-tools
     #   spacy
@@ -1333,8 +1257,6 @@ simple-websocket==1.1.0
     # via python-engineio
 six==1.17.0
     # via
-    #   ecdsa
-    #   kubernetes
     #   posthog
     #   python-dateutil
     #   rouge-score
@@ -1353,7 +1275,7 @@ soundfile==0.13.1
     # via
     #   core-backend
     #   librosa
-soupsieve==2.8.3
+soupsieve==2.10
     # via beautifulsoup4
 soxr==1.0.0
     # via librosa
@@ -1371,7 +1293,9 @@ sqlalchemy==2.0.45
     #   langchain
     #   langchain-community
     #   optuna
-sqlparse==0.5.5
+sqlglot==28.10.1
+    # via core-backend
+sqlparse==0.6.1
     # via django
 srsly==2.5.3
     # via
@@ -1390,7 +1314,7 @@ standard-sunau==3.13.0 ; python_full_version >= '3.13'
     # via
     #   audioread
     #   librosa
-starlette==1.0.0
+starlette==1.10.0
     # via
     #   mcp
     #   sse-starlette
@@ -1403,14 +1327,11 @@ structlog==25.5.0
     #   core-backend
     #   django-structlog
 sympy==1.14.0
-    # via
-    #   onnxruntime
-    #   torch
-temporalio==1.21.1
+    # via torch
+temporalio==1.36.1
     # via core-backend
 tenacity==9.1.2
     # via
-    #   chromadb
     #   core-backend
     #   google-genai
     #   langchain-community
@@ -1422,10 +1343,11 @@ threadpoolctl==3.6.0
 tiktoken==0.12.0
     # via litellm
 tldextract==5.3.1
-    # via presidio-analyzer
+    # via
+    #   core-backend
+    #   presidio-analyzer
 tokenizers==0.22.2
     # via
-    #   chromadb
     #   litellm
     #   transformers
 toml==0.10.2
@@ -1444,11 +1366,10 @@ torchvision==0.26.0
     # via
     #   core-backend
     #   torch-fidelity
-tornado==6.5.4
+tornado==6.6.1
     # via flower
 tqdm==4.67.1
     # via
-    #   chromadb
     #   datasets
     #   huggingface-hub
     #   nltk
@@ -1476,7 +1397,6 @@ triton==3.6.0 ; sys_platform == 'linux'
     # via torch
 typer==0.21.1
     # via
-    #   chromadb
     #   spacy
     #   weasel
 types-protobuf==6.32.1.20251210
@@ -1494,7 +1414,6 @@ typing-extensions==4.16.0
     #   anyio
     #   beautifulsoup4
     #   bidict
-    #   chromadb
     #   cron-descriptor
     #   daytona
     #   daytona-analytics-api-client
@@ -1526,10 +1445,12 @@ typing-extensions==4.16.0
     #   opentelemetry-semantic-conventions
     #   pinecone
     #   posthog
+    #   protobuf-py
     #   psycopg
     #   psycopg-pool
     #   pydantic
     #   pydantic-core
+    #   pydantic-settings
     #   pyopenssl
     #   python-docx
     #   referencing
@@ -1566,7 +1487,7 @@ uritemplate==4.2.0
     # via
     #   drf-yasg
     #   google-api-python-client
-urllib3==2.7.0
+urllib3==2.8.0
     # via
     #   botocore
     #   clickhouse-connect
@@ -1576,7 +1497,6 @@ urllib3==2.7.0
     #   daytona-api-client
     #   daytona-toolbox-api-client
     #   django-anymail
-    #   kubernetes
     #   minio
     #   pinecone
     #   qdrant-client
@@ -1586,14 +1506,10 @@ uuid-utils==0.13.0
     # via
     #   langchain-core
     #   langsmith
-uvicorn==0.40.0
-    # via
-    #   chromadb
-    #   mcp
-uvloop==0.22.1 ; (platform_python_implementation == 'CPython' and sys_platform == 'cygwin') or (platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32')
-    # via
-    #   granian
-    #   uvicorn
+uvicorn==0.40.0 ; sys_platform != 'emscripten'
+    # via mcp
+uvloop==0.22.1 ; platform_python_implementation == 'CPython' and sys_platform != 'win32'
+    # via granian
 validators==0.35.0
     # via weaviate-client
 vine==5.1.0
@@ -1612,7 +1528,6 @@ watchfiles==1.1.1
     # via
     #   core-backend
     #   granian
-    #   uvicorn
 wcmatch==11.0.1
     # via e2b
 wcwidth==0.2.14
@@ -1626,13 +1541,12 @@ webauthn==2.5.1
 websocket-client==1.9.0
     # via
     #   core-backend
-    #   kubernetes
     #   python-socketio
 websockets==15.0.1
     # via
     #   elevenlabs
     #   google-genai
-    #   uvicorn
+    #   langsmith
 whitenoise==6.11.0
     # via core-backend
 wrapt==1.17.3
@@ -1661,8 +1575,10 @@ xmlschema==2.5.1
 xmlsec==1.3.17
     # via core-backend
 xxhash==3.6.0
-    # via datasets
-yarl==1.22.0
+    # via
+    #   datasets
+    #   langsmith
+yarl==1.25.1
     # via aiohttp
 zipp==3.23.0
     # via importlib-metadata

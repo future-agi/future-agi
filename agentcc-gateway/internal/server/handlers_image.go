@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/requestview"
 )
 
 // CreateImage handles POST /v1/images/generations.
@@ -19,6 +21,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.EndpointType = "image"
+	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
@@ -37,7 +40,7 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 
 	var req models.ImageRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 		return
 	}
 	if req.Model == "" {
@@ -51,9 +54,14 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 
 	rc.Model = req.Model
 	rc.ImageRequest = &req
+	// The checks on the request read its text (rc.PassThrough, in the chat
+	// shape), and a check's rewrite of it goes into the prompt, which the provider
+	// gets; X-Guardrail-Policy applies here as on chat.
+	rc.PassThrough = requestview.Image(&req)
 
 	setAuthMetadataFromRequest(rc, r)
 	applyCallerMetadata(rc, r, nil)
+	readGuardrailPolicyHeader(rc, r)
 
 	// Resolve timeout and apply.
 	timeout := h.resolveTimeout(rc, r)
@@ -68,20 +76,32 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		rc.Metadata["org_id"] = orgID
 	}
 	h.applyOrgModelMapOverrides(orgCfg, rc)
+	if apiErr := h.enforceKeyModelACL(ctx, rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	req.Model = rc.Model
+
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
 
 	// Resolve provider.
 	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
 		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID := h.resolveOrgProvider(orgID, orgCfg, req.Model); orgP != nil {
+			if orgP, providerID, upstream := h.resolveOrgProvider(rc, orgID, orgCfg, req.Model); orgP != nil {
 				provider = orgP
 				rc.Provider = providerID
 				rc.Metadata["org_provider"] = "true"
+				req.Model = upstream
 				err = nil
 			}
 		}
 		if err != nil {
-			models.WriteErrorFromError(w, err)
+			models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, err))
 			return
 		}
 	} else {
@@ -89,6 +109,24 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		if shouldApplyOrgProviderOverride(rc) {
 			provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+	if apiErr := h.routedModelACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if apiErr := h.keyProviderACL(rc); apiErr != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	// The model shutdown calendar: this handler runs no eligibility,
+	// so a model the serving host shut down is refused here, before any
+	// upstream call.
+	if apiErr := h.shutDownModel(orgCfg, rc.Provider, req.Model); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return
 	}
 
 	// Type-assert to ImageProvider.
@@ -102,6 +140,10 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if refusal := h.callCapGate(ctx, r, rc, body, orgCfg); refusal != nil {
+		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
+		return
+	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		resp, err := ip.CreateImage(ctx, rc.ImageRequest)
@@ -109,11 +151,15 @@ func (h *Handlers) CreateImage(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		rc.ImageResponse = resp
+		// The model sent, which a route may have put in place of the
+		// requested one: x-agentcc-model-used, the request log and the
+		// cost plugin's price (implicitAttempt) all read it.
+		rc.ResolvedModel = rc.ImageRequest.Model
 		return nil
 	}
 
 	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
+		models.WriteErrorFromError(w, providerFailure(rc, err))
 		return
 	}
 

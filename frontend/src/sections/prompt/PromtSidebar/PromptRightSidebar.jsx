@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Box, Button, Drawer, Typography } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
 import { useMutation } from "@tanstack/react-query";
@@ -11,22 +11,23 @@ import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import GeneratePrompt from "../PromptDrawer/GeneratePrompt";
 import ImprovePromptDrawer from "../NewPrompt/ImprovePrompt/ImprovePrompt";
 import logger from "src/utils/logger";
+import SideDrawer from "src/components/side-drawer";
 
 const PROMPT_MANAGEMENT_CARD = [
   {
-    icon: "humbleicons:prompt",
+    icon: "solar:chat-square-code-linear",
     text: "Write a prompt from scratch",
     navigate: "/dashboard/prompt/add/:id",
     showSidebar: false,
   },
   {
-    icon: "fluent:magic-wand-16-regular",
+    icon: "solar:stars-minimalistic-linear",
     text: "Generate a prompt",
     navigate: "/dashboard/prompt/add/generate",
     showSidebar: false,
   },
   {
-    icon: "ph:flow-arrow",
+    icon: "solar:graph-linear",
     text: "Improve an existing prompt",
     navigate: "/dashboard/prompt/add/:id",
     showSidebar: true,
@@ -80,7 +81,7 @@ const PromptRightSidebar = () => {
       enqueueSnackbar("Prompt created successfully.", {
         variant: "success",
       });
-      navigate(`/dashboard/prompt/add/${data?.data?.result?.rootTemplate}`, {
+      navigate(`/dashboard/prompt/add/${data?.data?.result?.root_template}`, {
         state: { title: "Untitled" },
       });
     },
@@ -215,17 +216,13 @@ const PromptRightSidebar = () => {
               flexDirection: "column",
               justifyContent: "center",
               alignItems: "center",
-              padding: "17px",
               width: "100%",
               gap: "15px",
               maxWidth: "293px",
-              minHeight: "127px",
               border: "1px solid",
               borderColor: "divider",
-              borderRadius: "8px",
               "&:hover": {
-                border: "1px solid rgba(183, 102, 237, 1)",
-                height: "146px",
+                borderColor: "primary.main",
                 background: "background.paper",
               },
             }}
@@ -250,7 +247,7 @@ const PromptRightSidebar = () => {
           >
             <Iconify
               icon={card.icon}
-              sx={{ color: "#B766ED" }}
+              sx={{ color: "primary.main" }}
               width={45}
               height={45}
             />
@@ -264,8 +261,8 @@ const PromptRightSidebar = () => {
           </Button>
         ))}
       </Box>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={openImprovePrompt}
         onClose={handleClose}
         PaperProps={{
@@ -274,8 +271,6 @@ const PromptRightSidebar = () => {
             width: "calc(100% - 450px)",
             position: "fixed",
             zIndex: 1,
-            borderRadius: "10px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -289,9 +284,9 @@ const PromptRightSidebar = () => {
           onApply={handleApply}
           setIsDirty={handleSetIsDirty}
         />
-      </Drawer>
-      <Drawer
-        anchor="right"
+      </SideDrawer>
+      <SideDrawer
+        size="lg"
         open={open}
         onClose={handleClose}
         PaperProps={{
@@ -300,8 +295,6 @@ const PromptRightSidebar = () => {
             width: "calc(100% - 450px)",
             position: "fixed",
             zIndex: 1,
-            borderRadius: "10px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -316,7 +309,7 @@ const PromptRightSidebar = () => {
           onApply={handleApply}
           setIsDirty={handleSetIsDirty}
         />
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to proceed?"
         action={

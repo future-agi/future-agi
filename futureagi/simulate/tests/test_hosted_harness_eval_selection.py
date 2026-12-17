@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import UTC
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -17,11 +19,17 @@ from simulate.services.harness_evals import (
     AGENT_KIND_VOICE,
     EVAL_RUN_CREDITS,
     MOST_SELECTED_EVALS,
+    EvalSelectionRefused,
     UnknownEvalSelection,
+    add_selected_eval,
     briefing_evals,
     create_selected_eval_configs,
+    eligible_selections,
+    harness_artifact_level,
     offerable_eval_names,
     offered_evals,
+    reads_recording,
+    recordings_kept,
     resolve_eval_mapping,
     runnable_eval_config_ids,
 )
@@ -30,14 +38,25 @@ from simulate.services.hosted_harness import (
     create_hosted_job,
     register_attempt,
 )
+from tfc.utils.api_errors import build_error_envelope
 
+from . import test_harness_environment_eval_edit as eval_edit
+from . import test_harness_environment_evals as env_evals
+from . import test_harness_environment_regrade as regrade
 from .test_hosted_harness_channels import _headers, _payload
+
+env_client = env_evals.env_client
+environment = env_evals.environment
+finished_run = env_evals.finished_run
+dispatch_eval = env_evals.dispatch
+dispatch_regrade = regrade.dispatch
 
 BASE = "/simulate/api/harness/attempts"
 
 # Asserted against a freshly seeded database.
 VOICE_OFFER = [
     "advice_authority_boundary",
+    "audio_signal_metrics",
     "audio_quality",
     "claim_intake_accuracy",
     "conversation_coherence",
@@ -74,7 +93,8 @@ VOICE_OFFER.sort()
 # unclear_audio_handling takes call audio only and is tagged Audio alone, so a
 # chat run is never offered it.
 CHAT_OFFER = sorted(
-    set(VOICE_OFFER) - {"audio_quality", "unclear_audio_handling"}
+    set(VOICE_OFFER)
+    - {"audio_quality", "audio_signal_metrics", "unclear_audio_handling"}
     | {"bias_detection", "toxicity"}
 )
 # Legacy templates the catalog does not list.
@@ -101,6 +121,8 @@ CAP_FILLERS = [
     "customer_agent_conversation_quality",
 ]
 ONE_TOO_MANY = "customer_agent_human_escalation"
+# The catalog evals that analyse the call audio itself.
+AUDIO_EVALS = {"audio_quality", "audio_signal_metrics", "unclear_audio_handling"}
 
 
 def _template(
@@ -206,7 +228,7 @@ def test_offer_matches_the_catalog(seeded_evals, organization, workspace):
     chat = [entry["name"] for entry in offered_evals(organization, workspace, "text")]
     assert voice == VOICE_OFFER, sorted(set(voice) ^ set(VOICE_OFFER))
     assert chat == CHAT_OFFER, sorted(set(chat) ^ set(CHAT_OFFER))
-    assert len(voice) == 31
+    assert len(voice) == 32
     assert len(chat) == 31
 
 
@@ -230,96 +252,66 @@ def test_cap_filler_names_are_still_catalog_keys():
     """
     known = offerable_eval_names()
     for name in [*CAP_FILLERS, ONE_TOO_MANY]:
-        assert (
-            name in known
-        ), f"{name} is no longer a catalog key; update CAP_FILLERS/ONE_TOO_MANY"
+        assert name in known, (
+            f"{name} is no longer offered; update CAP_FILLERS/ONE_TOO_MANY"
+        )
 
 
-# --- A failed catalog read is never memoised ------------------------------------
+# --- A failed read of the eval definitions is never memoised -------------------
 
 
-def test_an_unreadable_catalog_is_retried_not_memoised(monkeypatch):
+def test_an_unreadable_offer_is_retried_not_memoised(monkeypatch):
     """A cache that only ever holds a successful read: a transient read
-    failure must not get memoised forever.
-
-    Patches the `CATALOG_YAML` name in `seed_system_evals` rather than
-    `pathlib.PosixPath.read_text` on the class, so the patch is narrowed to
-    exactly this lookup rather than every `PosixPath` in the process.
-    """
-    from simulate.services import harness_evals
+    failure must not get memoised forever, nor surface as a 500."""
     import model_hub.management.commands.seed_system_evals as seed_system_evals
+    from simulate.services import harness_evals
 
-    class _UnreadableCatalog:
-        def read_text(self, **_kwargs):
-            raise OSError("gone")
+    def _unreadable():
+        raise OSError("gone")
 
     harness_evals._offerable_eval_names_cache = None
-    monkeypatch.setattr(seed_system_evals, "CATALOG_YAML", _UnreadableCatalog())
-    assert harness_evals.offerable_eval_names() == frozenset()
-    monkeypatch.undo()
-    assert "no_misselling" in harness_evals.offerable_eval_names()
-
-
-def test_a_mis_encoded_catalog_is_retried_not_memoised(monkeypatch):
-    """`.read_text(encoding="utf-8")` on a truncated or mis-encoded catalog
-    raises `UnicodeDecodeError`, a `ValueError` subclass, not an `OSError` —
-    it must surface as the documented empty offer, not an unhandled 500.
-    """
-    from simulate.services import harness_evals
-    import model_hub.management.commands.seed_system_evals as seed_system_evals
-
-    class _MisEncodedCatalog:
-        def read_text(self, **_kwargs):
-            raise UnicodeDecodeError("utf-8", b"\xff\xfe", 0, 1, "invalid start byte")
-
-    harness_evals._offerable_eval_names_cache = None
-    monkeypatch.setattr(seed_system_evals, "CATALOG_YAML", _MisEncodedCatalog())
-    assert harness_evals.offerable_eval_names() == frozenset()
-    monkeypatch.undo()
-    assert "no_misselling" in harness_evals.offerable_eval_names()
-
-
-def test_an_empty_catalog_is_not_memoised_either(monkeypatch):
-    """A zero-byte or all-comments catalog parses to `{}` — a successful read
-    of nothing — and that empty answer must not be cached either: the very
-    next call, once the catalog is readable again, must see the real keys.
-    """
-    from simulate.services import harness_evals
-    import model_hub.management.commands.seed_system_evals as seed_system_evals
-
-    class _EmptyCatalog:
-        def read_text(self, **_kwargs):
-            return ""
-
-    harness_evals._offerable_eval_names_cache = None
-    monkeypatch.setattr(seed_system_evals, "CATALOG_YAML", _EmptyCatalog())
-    assert harness_evals.offerable_eval_names() == frozenset()
-    assert (
-        harness_evals._offerable_eval_names_cache is None
-    ), "an empty read must not be cached (L6)"
-    monkeypatch.undo()
-    assert "no_misselling" in harness_evals.offerable_eval_names()
-
-
-def test_a_non_mapping_catalog_offers_nothing_rather_than_raising(monkeypatch):
-    """A catalog that parses to a list or a scalar (a malformed edit, not an
-    unreadable file) must not raise an unhandled `AttributeError` from
-    `.items()` — that would surface as a 500 rather than the documented empty
-    offer. Also not cached, for the same reason as the empty-dict case.
-    """
-    from simulate.services import harness_evals
-    import model_hub.management.commands.seed_system_evals as seed_system_evals
-
-    class _ListCatalog:
-        def read_text(self, **_kwargs):
-            return "- just\n- a\n- list\n"
-
-    harness_evals._offerable_eval_names_cache = None
-    monkeypatch.setattr(seed_system_evals, "CATALOG_YAML", _ListCatalog())
+    monkeypatch.setattr(seed_system_evals, "load_yaml_evals", _unreadable)
     assert harness_evals.offerable_eval_names() == frozenset()
     assert harness_evals._offerable_eval_names_cache is None
     monkeypatch.undo()
     assert "no_misselling" in harness_evals.offerable_eval_names()
+
+
+def test_an_empty_offer_is_not_memoised_either(monkeypatch):
+    """No definitions, or none offered, is an empty answer that must not be
+    cached: the very next call must see the real offer."""
+    import model_hub.management.commands.seed_system_evals as seed_system_evals
+    from simulate.services import harness_evals
+
+    harness_evals._offerable_eval_names_cache = None
+    monkeypatch.setattr(
+        seed_system_evals,
+        "load_yaml_evals",
+        lambda: [{"name": "not_offered", "eval_tags": ["Voice"]}],
+    )
+    assert harness_evals.offerable_eval_names() == frozenset()
+    assert harness_evals._offerable_eval_names_cache is None
+    monkeypatch.undo()
+    assert "no_misselling" in harness_evals.offerable_eval_names()
+
+
+def test_only_definitions_that_set_the_flag_are_offered(monkeypatch):
+    import model_hub.management.commands.seed_system_evals as seed_system_evals
+    from simulate.services import harness_evals
+
+    harness_evals._offerable_eval_names_cache = None
+    monkeypatch.setattr(
+        seed_system_evals,
+        "load_yaml_evals",
+        lambda: [
+            {"name": "offered", "offered_in_environments": True},
+            {"name": "not_set"},
+            {"name": "false", "offered_in_environments": False},
+            {"name": "truthy_string", "offered_in_environments": "yes"},
+        ],
+    )
+    assert harness_evals.offerable_eval_names() == frozenset({"offered"})
+    harness_evals._offerable_eval_names_cache = None
 
 
 def test_offered_templates_sorts_even_when_the_queryset_does_not(monkeypatch):
@@ -371,22 +363,21 @@ def test_pick_winner_breaks_a_tie_between_two_of_a_tenants_own_templates_by_crea
     database's default ordering, so this cannot pass by accident of a
     queryset's own order.
     """
-    from datetime import datetime, timezone
+    from datetime import datetime
     from types import SimpleNamespace
 
     from simulate.services import harness_evals
 
     older = SimpleNamespace(
-        id="older", owner="user", created_at=datetime(2026, 1, 1, tzinfo=timezone.utc)
+        id="older", owner="user", created_at=datetime(2026, 1, 1, tzinfo=UTC)
     )
     newer = SimpleNamespace(
-        id="newer", owner="user", created_at=datetime(2026, 1, 2, tzinfo=timezone.utc)
+        id="newer", owner="user", created_at=datetime(2026, 1, 2, tzinfo=UTC)
     )
 
     assert harness_evals._pick_winner([older, newer]).id == "newer"
     assert harness_evals._pick_winner([newer, older]).id == "newer", (
-        "the newest must win regardless of which element the candidate "
-        "list puts first"
+        "the newest must win regardless of which element the candidate list puts first"
     )
 
 
@@ -399,7 +390,9 @@ def test_a_voice_conversation_binds_to_the_combined_recording():
     which is what the recording-slot guard names as correct; a chat run has no
     recording and uses the transcript."""
     template = _template("customer_agent_conversation_quality", ["conversation"])
-    assert resolve_eval_mapping(template, "voice") == {"conversation": "voice_recording"}
+    assert resolve_eval_mapping(template, "voice") == {
+        "conversation": "voice_recording"
+    }
     assert resolve_eval_mapping(template, "text") == {"conversation": "transcript"}
 
 
@@ -480,6 +473,7 @@ def test_every_table_source_has_a_label():
         assert missing == [], missing
     assert set(_LABEL_BY_SOURCE.values()) == {
         "Call recording",
+        "Agent recording",
         "Transcript",
         "Agent instructions",
         "Scenario situation",
@@ -498,8 +492,12 @@ def test_the_agent_kinds_match_the_read_model():
 @pytest.mark.django_db
 def test_an_unlisted_built_in_is_never_offered(organization, workspace):
     """A system-owned name the catalog does not list is out, whatever its tags."""
-    _template("customer_agent_single_choice", ["conversation"], tags=("Agents", "Voice"))
-    assert "customer_agent_single_choice" not in _offer(organization, workspace, "voice")
+    _template(
+        "customer_agent_single_choice", ["conversation"], tags=("Agents", "Voice")
+    )
+    assert "customer_agent_single_choice" not in _offer(
+        organization, workspace, "voice"
+    )
 
 
 @pytest.mark.django_db
@@ -720,16 +718,22 @@ def test_entry_shape(organization, workspace):
         "credits_per_run": EVAL_RUN_CREDITS,
         "charges_judge_tokens": True,
         "inputs": [
-            {"key": "agent_prompt", "source": "agent_prompt", "label": "Agent instructions"},
-            {"key": "conversation", "source": "voice_recording", "label": "Call recording"},
+            {
+                "key": "agent_prompt",
+                "source": "agent_prompt",
+                "label": "Agent instructions",
+            },
+            {
+                "key": "conversation",
+                "source": "voice_recording",
+                "label": "Call recording",
+            },
         ],
     }
 
 
 @pytest.mark.django_db
-def test_required_keys_keeps_stored_order_and_inputs_is_sorted(
-    organization, workspace
-):
+def test_required_keys_keeps_stored_order_and_inputs_is_sorted(organization, workspace):
     """The two lists are not aligned; pair them by key, never by position."""
     _template(
         "conversation_hallucination",
@@ -850,7 +854,9 @@ def test_briefing_validates_against_the_sandbox_reader(organization, workspace):
     """A copy of the sandbox validator's logic — name + modality only."""
     _template("conversation_coherence", ["conversation"], tags=("Conversation",))
     _template("audio_quality", ["input_audio"], tags=("Audio",))
-    entries = {entry["name"]: entry for entry in briefing_evals(organization, workspace)}
+    entries = {
+        entry["name"]: entry for entry in briefing_evals(organization, workspace)
+    }
 
     def accepted(name: str, run_modality: str) -> bool:
         entry = entries.get(name)
@@ -866,15 +872,43 @@ def test_briefing_validates_against_the_sandbox_reader(organization, workspace):
 def test_authored_modality_is_empty_until_a_contract_exists():
     """At launch there is no contract, so filtering on a guess is what broke a
     voice run: absence must not read as text."""
-    from simulate.services.hosted_harness_gateway import _authored_modality
+    from simulate.services.hosted_harness_gateway import authored_modality
 
     class _Job:
         stage_outputs: list = []
 
-    assert _authored_modality(_Job()) == "", "absence must not read as text"
+    assert authored_modality(_Job()) == "", "absence must not read as text"
     authored = _Job()
     authored.stage_outputs = [{"kind": "contract", "data": {"modality": "voice"}}]
-    assert _authored_modality(authored) == "voice"
+    assert authored_modality(authored) == "voice"
+
+
+def test_a_chat_contract_reads_as_text():
+    """Builds write "chat" for a chat agent; it must narrow the catalogue like "text" does."""
+    from simulate.services.hosted_harness_gateway import authored_modality
+
+    class _Job:
+        stage_outputs = [{"kind": "contract", "data": {"modality": "chat"}}]
+
+    assert authored_modality(_Job()) == "text"
+
+
+@pytest.mark.django_db
+def test_a_chat_contract_narrows_the_catalogue_to_text(organization, workspace):
+    from simulate.services.hosted_harness_gateway import _offered_eval_catalogue
+
+    _template("conversation_coherence", ["conversation"], tags=("Conversation",))
+    _template("audio_quality", ["input_audio"], tags=("Audio",))
+
+    class _Job:
+        id = "job"
+        stage_outputs = [{"kind": "contract", "data": {"modality": "chat"}}]
+
+    _Job.organization = organization
+    _Job.workspace = workspace
+    names = {entry["name"] for entry in _offered_eval_catalogue(_Job())}
+    assert "conversation_coherence" in names
+    assert "audio_quality" not in names
 
 
 @pytest.mark.django_db
@@ -915,7 +949,9 @@ def test_a_name_the_briefing_never_carried_is_refused(organization, workspace):
         modality="voice",
     )
     with pytest.raises(UnknownEvalSelection):
-        create_selected_eval_configs(run_test, ["customer_agent_single_choice"], "voice")
+        create_selected_eval_configs(
+            run_test, ["customer_agent_single_choice"], "voice"
+        )
 
 
 # --- A stale pick is dropped, not refused ----------------------------------------
@@ -1136,7 +1172,10 @@ def test_selection_is_capped_and_idempotent(organization, workspace):
         first[0].save(update_fields=["error_localizer"])
         again = create_selected_eval_configs(run_test, names, "voice")
         assert {config.id for config in again} == {config.id for config in first}
-        assert next(config for config in again if config.id == first[0].id).error_localizer is False
+        assert (
+            next(config for config in again if config.id == first[0].id).error_localizer
+            is False
+        )
     assert (
         SimulateEvalConfig.objects.filter(run_test=run_test).count()
         == MOST_SELECTED_EVALS
@@ -1165,12 +1204,16 @@ def test_only_mapped_configs_are_runnable(organization, workspace):
         modality="voice",
     )
     create_selected_eval_configs(run_test, [selected.name], "voice")
-    column_config = _get_or_create_harness_eval_config(run_test, column, "booking_created")
+    column_config = _get_or_create_harness_eval_config(
+        run_test, column, "booking_created"
+    )
     assert column_config.error_localizer is True
 
     runnable = runnable_eval_config_ids(run_test.id)
     assert len(runnable) == 1
-    assert SimulateEvalConfig.objects.get(id=runnable[0]).eval_template_id == selected.id
+    assert (
+        SimulateEvalConfig.objects.get(id=runnable[0]).eval_template_id == selected.id
+    )
 
 
 @pytest.mark.django_db
@@ -1384,6 +1427,26 @@ def test_a_changed_agent_prompt_reaches_a_new_version(organization, workspace):
     agent.refresh_from_db()
     assert agent.description == "Second."
     assert agent.latest_version.configuration_snapshot["description"] == "Second."
+
+
+@pytest.mark.django_db
+def test_a_fact_change_numbers_past_a_soft_deleted_top_version(organization, workspace):
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="deleted-top-key", workspace=workspace
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    assert _provision(APIClient(), capability, agent_prompt="First.").status_code == 200
+    job.refresh_from_db()
+    agent = job.run_test.agent_definition
+    _record_target_agent_facts(job, agent, {"agent_prompt": "Second."})
+    top = agent.latest_version
+    top.delete()
+
+    _record_target_agent_facts(job, agent, {"agent_prompt": "Third."})
+
+    agent.refresh_from_db()
+    assert agent.latest_version.version_number == top.version_number + 1
+    assert agent.latest_version.configuration_snapshot["description"] == "Third."
 
 
 @pytest.mark.django_db
@@ -1650,6 +1713,101 @@ def test_receipt_dispatches_evaluations_when_only_the_tool_switch_is_on(
     dispatch.assert_called_once()
 
 
+@pytest.mark.parametrize("code", ["worker_limits_not_enforced", "actor_missing"])
+@pytest.mark.django_db
+def test_a_trial_held_as_the_scenario_s_problem_is_never_graded_by_platform_evals(
+    organization, django_capture_on_commit_callbacks, code
+):
+    """A call that ran but whose trial the harness held as the scenario's problem (its checks
+    were not graded) is never graded against the agent by platform evals or the tool judge."""
+    from simulate.models import CallExecution
+    from simulate.services.hosted_harness import canonical_digest
+    from simulate.services.hosted_harness_ingestion import ingest_result_receipt
+
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=f"held-{code}")
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    provision = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Held trial",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "held",
+                    "name": "Caller",
+                    "situation": "Needs help",
+                    "outcome": "Receives help",
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    assert provision.status_code == 200, provision.content
+    provisioned = provision.json()["result"]
+    job.refresh_from_db()
+    job.run_test.enable_tool_evaluation = True
+    job.run_test.save(update_fields=["enable_tool_evaluation"])
+    client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["held"],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "held",
+        "scenario_id": provisioned["scenarios"][0]["scenario_id"],
+        "scenario_attempt": 1,
+        "world_index": None,
+        "status": "errored",
+        "sub_goals": [],
+        "evaluations": [],
+        "call": {
+            "started_at": "2026-11-12T09:00:00+00:00",
+            "ended_at": "2026-11-12T09:00:30+00:00",
+            "duration_ms": 30000,
+            "turns": 3,
+            "transcript_artifact": None,
+            "recording_artifacts": [],
+        },
+        "failure": {
+            "stage": "running",
+            "domain": "simulator",
+            "code": code,
+            "message": "inconclusive: scenario problem, not the agent's: held",
+            "retryable": False,
+        },
+    }
+    receipt["digest"] = canonical_digest(receipt)
+
+    with (
+        patch(
+            "simulate.services.alk_simulate_ingestion._dispatch_evaluations_once"
+        ) as dispatch,
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        _, created = ingest_result_receipt(capability.attempt, receipt)
+
+    assert created is True
+    call = (
+        job.scenario_registrations.select_related("call_execution").get().call_execution
+    )
+    assert call.status == CallExecution.CallStatus.COMPLETED
+    dispatch.assert_not_called()
+    call.refresh_from_db()
+    assert call.call_metadata.get("eval_completed") is True
+
+
 @pytest.mark.django_db
 def test_hosted_scenario_provision_leaves_tool_evaluation_off(organization, workspace):
     """The v3/hosted gateway is not a door for the tool-call switch:
@@ -1788,7 +1946,10 @@ def test_the_tool_switch_does_not_regrade_a_harness_result_column(
     )
     # [] -- not None -- is what stops the dispatch from widening to "every
     # config on the run test".
-    task.apply_async.assert_called_once_with(args=(str(call.id), []))
+    task.apply_async.assert_called_once_with(
+        args=(str(call.id), []),
+        kwargs={"expected_reset": ""},
+    )
 
     # The harness's own verdict on that column is untouched: the mocked task
     # never ran, so nothing re-graded or overwrote it.
@@ -1876,3 +2037,571 @@ def test_a_switch_lookup_failure_never_loses_the_receipt(
         hosted_registration__scenario_key="tool-switch-lookup-failure"
     )
     assert call.status == CallExecution.CallStatus.COMPLETED
+
+
+# --- The offer follows the artifact level --------------------------------------
+
+
+def _names_at(organization, workspace, modality, artifact_level):
+    return {
+        entry["name"]
+        for entry in offered_evals(
+            organization, workspace, modality, artifact_level=artifact_level
+        )
+    }
+
+
+def _voice_run_test(organization, workspace, name):
+    from simulate.services.alk_simulate_ingestion import provision_alk_sim_run_test
+
+    run_test, _scenarios, _agent = provision_alk_sim_run_test(
+        organization,
+        workspace=workspace,
+        name=name,
+        personas=[{"name": "Customer", "situation": "Asks", "outcome": "Answered"}],
+        modality="voice",
+    )
+    return run_test
+
+
+def _environment_job(run_test, artifact_level):
+    """The few job fields the saved-eval listing reads, for a voice connector."""
+    return SimpleNamespace(
+        run_test=run_test,
+        run_test_id=run_test.id,
+        payload={"agent": {"connector": "livekit"}},
+        artifact_level=artifact_level,
+    )
+
+
+@pytest.mark.parametrize("level", ["traces-and-recordings", "full", "", None])
+def test_recordings_are_kept_at_levels_that_allow_them_and_at_legacy_levels(level):
+    assert recordings_kept(level) is True
+
+
+@pytest.mark.parametrize(
+    "level",
+    [
+        "metadata-only",
+        "traces",
+        "standard",
+        "summary",
+        "none",
+        "no-such-level",
+        "FULL",
+        "   ",
+    ],
+)
+def test_recordings_are_not_kept_at_levels_that_exclude_them(level):
+    assert recordings_kept(level) is False
+
+
+def test_a_mapping_reads_a_recording_only_through_a_recording_source():
+    assert reads_recording({"conversation": "voice_recording"}) is True
+    assert reads_recording({"input_audio": "call.assistant_recording"}) is True
+    text_only = {"output": "transcript", "context": "agent_prompt"}
+    assert reads_recording(text_only) is False
+    assert reads_recording({}) is False
+    assert reads_recording(None) is False
+
+
+def test_the_recording_gate_refuses_exactly_what_the_grader_fills_from_a_recording():
+    """The gate and the grader read one set of constants, so they cannot drift."""
+    from simulate.services import harness_evals
+    from simulate.temporal.activities import xl
+    from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
+
+    assert xl._RECORDING_KEYS is RECORDING_KEYS
+    url_dot_forms = {
+        xl.CONTEXT_MAP_DOT_ALIASES[key]
+        for key in RECORDING_URL_FIELDS
+        if key in xl.CONTEXT_MAP_DOT_ALIASES
+    }
+    assert url_dot_forms == {"call.recording_url", "call.stereo_recording_url"}
+    graded = set(xl._RECORDING_SOURCES) | set(RECORDING_URL_FIELDS) | url_dot_forms
+    for source in graded:
+        assert reads_recording({"input": source}) is True, source
+    stripped = {source.removeprefix("call.") for source in graded}
+    assert stripped == set(harness_evals._RECORDING_SOURCES)
+
+
+# Every spelling of a recording source the grader resolves, beyond the two the
+# offer tables bind.
+RECORDING_ALIASES = [
+    "customer_recording",
+    "stereo_recording",
+    "call.stereo_recording",
+    "audio_url",
+    "recording_url",
+    "stereo_recording_url",
+    "call.recording_url",
+]
+
+
+@pytest.mark.parametrize("source", RECORDING_ALIASES)
+def test_every_recording_alias_reads_a_recording(source):
+    assert reads_recording({"output": source}) is True
+
+
+@pytest.mark.django_db
+def test_a_voice_offer_drops_the_audio_evals_on_traces_and_keeps_them_otherwise(
+    seeded_evals, organization, workspace
+):
+    traces = _names_at(organization, workspace, "voice", "traces")
+    assert not (traces & AUDIO_EVALS), sorted(traces & AUDIO_EVALS)
+    assert traces <= set(VOICE_OFFER)
+    for level in ("traces-and-recordings", "full", None):
+        kept = sorted(_names_at(organization, workspace, "voice", level))
+        assert kept == VOICE_OFFER, (level, sorted(set(kept) ^ set(VOICE_OFFER)))
+
+
+@pytest.mark.django_db
+def test_no_eval_offered_on_traces_reads_a_recording(
+    seeded_evals, organization, workspace
+):
+    entries = offered_evals(organization, workspace, "voice", artifact_level="traces")
+    for entry in entries:
+        assert not reads_recording(
+            {row["key"]: row["source"] for row in entry["inputs"]}
+        ), entry["name"]
+
+
+@pytest.mark.django_db
+def test_the_chat_offer_is_the_same_at_every_artifact_level(
+    seeded_evals, organization, workspace
+):
+    for level in ("traces", "metadata-only", "traces-and-recordings", None):
+        offered = sorted(_names_at(organization, workspace, "text", level))
+        assert offered == CHAT_OFFER, level
+
+
+@pytest.mark.django_db
+def test_the_briefing_on_traces_omits_the_audio_evals(
+    seeded_evals, organization, workspace
+):
+    traces = {
+        entry["name"]
+        for entry in briefing_evals(organization, workspace, artifact_level="traces")
+    }
+    recorded = {
+        entry["name"]
+        for entry in briefing_evals(
+            organization, workspace, artifact_level="traces-and-recordings"
+        )
+    }
+    assert not (traces & AUDIO_EVALS)
+    assert AUDIO_EVALS <= recorded
+
+
+@pytest.mark.django_db
+def test_a_saved_audio_eval_is_listed_but_not_runnable_on_traces(
+    organization, workspace
+):
+    from simulate.services.harness_environment import _selected_evals
+
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "saved-audio-on-traces")
+    create_selected_eval_configs(run_test, ["audio_quality"], "voice")
+
+    rows = _selected_evals(_environment_job(run_test, "traces"))
+
+    assert [row["name"] for row in rows] == ["audio_quality"]
+    assert rows[0]["runnable"] is False
+    assert SimulateEvalConfig.objects.filter(run_test=run_test).count() == 1
+
+
+@pytest.mark.django_db
+def test_a_saved_audio_eval_is_runnable_on_traces_and_recordings(
+    organization, workspace
+):
+    from simulate.services.harness_environment import _selected_evals
+
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "saved-audio-with-recordings")
+    create_selected_eval_configs(run_test, ["audio_quality"], "voice")
+
+    rows = _selected_evals(_environment_job(run_test, "traces-and-recordings"))
+
+    assert [row["name"] for row in rows] == ["audio_quality"]
+    assert rows[0]["runnable"] is True
+
+
+@pytest.mark.django_db
+def test_a_saved_transcript_eval_stays_runnable_on_traces(organization, workspace):
+    from simulate.services.harness_environment import _selected_evals
+
+    _template("conversation_coherence", ["output"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "saved-transcript-on-traces")
+    create_selected_eval_configs(run_test, ["conversation_coherence"], "voice")
+
+    rows = _selected_evals(_environment_job(run_test, "traces"))
+
+    assert [row["runnable"] for row in rows] == [True]
+
+
+@pytest.mark.django_db
+def test_adding_an_audio_eval_on_traces_is_refused_and_binds_nothing(
+    organization, workspace
+):
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "add-audio-on-traces")
+
+    with pytest.raises(EvalSelectionRefused) as raised:
+        add_selected_eval(run_test, "audio_quality", "voice", artifact_level="traces")
+
+    assert raised.value.reason == (
+        "needs the call recording, which this environment's artifact level "
+        "(traces) does not keep"
+    )
+    assert not SimulateEvalConfig.objects.filter(run_test=run_test).exists()
+
+
+@pytest.mark.django_db
+def test_adding_an_audio_eval_on_traces_and_recordings_binds_it(
+    organization, workspace
+):
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "add-audio-with-recordings")
+
+    config = add_selected_eval(
+        run_test, "audio_quality", "voice", artifact_level="traces-and-recordings"
+    )
+
+    assert config.eval_template.name == "audio_quality"
+
+
+_RECORDING_REFUSAL = {
+    "detail": (
+        "Politeness: needs the call recording, which this environment's "
+        "artifact level (traces) does not keep"
+    ),
+}
+_RECORDING_REFUSAL_ENVELOPE = build_error_envelope(_RECORDING_REFUSAL["detail"])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", ["traces", "traces-and-recordings"])
+def test_patch_to_a_recording_mapping_follows_the_artifact_level(
+    env_client, environment, workspace, level
+):
+    environment.artifact_level = level
+    environment.save(update_fields=["artifact_level"])
+    config = regrade._mapped_eval(environment)
+    before = eval_edit._row(config)
+    clock = eval_edit._clock(environment)
+    mapping = {"output": "voice_recording"}
+
+    response = eval_edit._edit(
+        env_client, environment.id, config.id, workspace, {"mapping": mapping}
+    )
+
+    if level == "traces":
+        assert response.status_code == 400, response.content
+        assert response.json() == _RECORDING_REFUSAL_ENVELOPE
+        assert eval_edit._row(config) == before
+        assert eval_edit._clock(environment) == clock
+    else:
+        assert response.status_code == 200, response.content
+        assert eval_edit._row(config)["mapping"] == mapping
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", RECORDING_ALIASES)
+def test_patch_to_any_recording_alias_is_refused_on_traces(
+    env_client, environment, workspace, source
+):
+    environment.artifact_level = "traces"
+    environment.save(update_fields=["artifact_level"])
+    config = regrade._mapped_eval(environment)
+    before = eval_edit._row(config)
+    clock = eval_edit._clock(environment)
+    body = {"mapping": {"output": source}}
+
+    response = eval_edit._edit(env_client, environment.id, config.id, workspace, body)
+
+    assert response.status_code == 400, response.content
+    assert response.json() == _RECORDING_REFUSAL_ENVELOPE
+    assert eval_edit._row(config) == before
+    assert eval_edit._clock(environment) == clock
+
+
+@pytest.fixture
+def saved_recording_on_traces(request, environment):
+    """A saved eval reading a recording, on an environment that keeps none.
+
+    Reads ``call.assistant_recording`` unless parametrized indirectly with
+    another source.
+    """
+    config = regrade._mapped_eval(environment)
+    config.mapping = {"output": getattr(request, "param", "call.assistant_recording")}
+    config.save(update_fields=["mapping"])
+    environment.artifact_level = "traces"
+    environment.save(update_fields=["artifact_level"])
+    return config
+
+
+@pytest.mark.django_db
+def test_regrade_on_traces_refuses_a_recording_but_queues_a_transcript(
+    env_client,
+    environment,
+    workspace,
+    finished_run,
+    saved_recording_on_traces,
+    dispatch_regrade,
+):
+    transcript = regrade._mapped_eval(environment, "Transcript", "transcript_eval")
+    call = regrade._graded_call(finished_run, transcript)
+    before = regrade._state(environment, finished_run, call)
+    ids = [str(transcript.id), str(saved_recording_on_traces.id)]
+    response = regrade._regrade(
+        env_client, environment.id, finished_run.id, workspace, {"eval_config_ids": ids}
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.json() == _RECORDING_REFUSAL_ENVELOPE
+    assert regrade._state(environment, finished_run, call) == before
+    dispatch_regrade.assert_not_called()
+
+    response = regrade._regrade(
+        env_client,
+        environment.id,
+        finished_run.id,
+        workspace,
+        {"eval_config_ids": [str(transcript.id)]},
+    )
+    assert response.status_code == 202, response.content
+    dispatch_regrade.assert_called_once_with(
+        args=([str(call.id)], [str(transcript.id)])
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "saved_recording_on_traces",
+    ["call.assistant_recording", *RECORDING_ALIASES],
+    indirect=True,
+)
+def test_run_by_name_on_traces_refuses_a_saved_recording_before_queueing(
+    env_client,
+    environment,
+    workspace,
+    finished_run,
+    saved_recording_on_traces,
+    dispatch_eval,
+    django_capture_on_commit_callbacks,
+):
+    call = env_evals._call(finished_run, metadata=env_evals._graded())
+    before = regrade._state(environment, finished_run, call)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = env_evals._run_add(
+            env_client,
+            environment,
+            finished_run,
+            workspace,
+            saved_recording_on_traces.name,
+        )
+
+    assert response.status_code == 400, response.content
+    assert response.json() == _RECORDING_REFUSAL
+    assert regrade._state(environment, finished_run, call) == before
+    assert SimulateEvalConfig.objects.filter(run_test=environment.run_test).count() == 1
+    dispatch_eval.assert_not_called()
+
+
+def _run_test_page(client, environment, workspace, path, body):
+    return client.post(
+        f"/simulate/run-tests/{environment.run_test_id}/{path}",
+        body,
+        format="json",
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
+
+
+@pytest.mark.django_db
+def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
+    auth_client,
+    environment,
+    workspace,
+    finished_run,
+    saved_recording_on_traces,
+    dispatch_regrade,
+):
+    transcript = regrade._mapped_eval(environment, "Transcript", "transcript_eval")
+    call = regrade._graded_call(finished_run, transcript)
+    before = regrade._state(environment, finished_run, call)
+    ids = [str(transcript.id), str(saved_recording_on_traces.id)]
+    response = _run_test_page(
+        auth_client,
+        environment,
+        workspace,
+        "run-new-evals/",
+        {"test_execution_ids": [str(finished_run.id)], "eval_config_ids": ids},
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.json()["message"] == _RECORDING_REFUSAL["detail"]
+    assert regrade._state(environment, finished_run, call) == before
+    dispatch_regrade.assert_not_called()
+
+    response = _run_test_page(
+        auth_client,
+        environment,
+        workspace,
+        "run-new-evals/",
+        {
+            "test_execution_ids": [str(finished_run.id)],
+            "eval_config_ids": [str(transcript.id)],
+        },
+    )
+    assert response.status_code == 200, response.content
+    dispatch_regrade.assert_called_once_with(
+        args=([str(call.id)], [str(transcript.id)])
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("level", ["traces", "traces-and-recordings"])
+def test_run_test_page_edit_to_a_recording_follows_the_artifact_level(
+    env_client, environment, workspace, finished_run, dispatch_regrade, level
+):
+    environment.artifact_level = level
+    environment.save(update_fields=["artifact_level"])
+    config = regrade._mapped_eval(environment)
+    call = regrade._graded_call(finished_run, config)
+    before = eval_edit._row(config)
+    state = regrade._state(environment, finished_run, call)
+    mapping = {"output": "voice_recording"}
+
+    response = _run_test_page(
+        env_client,
+        environment,
+        workspace,
+        f"eval-configs/{config.id}/update/",
+        {"mapping": mapping, "run": True, "test_execution_id": str(finished_run.id)},
+    )
+
+    if level == "traces":
+        assert response.status_code == 400, response.content
+        assert response.json()["message"] == _RECORDING_REFUSAL["detail"]
+        assert eval_edit._row(config) == before
+        assert regrade._state(environment, finished_run, call) == state
+        dispatch_regrade.assert_not_called()
+    else:
+        assert response.status_code == 200, response.content
+        assert eval_edit._row(config)["mapping"] == mapping
+        dispatch_regrade.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_run_test_page_run_of_a_saved_recording_on_traces_is_refused(
+    env_client,
+    environment,
+    workspace,
+    finished_run,
+    saved_recording_on_traces,
+    dispatch_regrade,
+):
+    """Grading asked for with no mapping change still checks the saved mapping."""
+    call = regrade._graded_call(finished_run, saved_recording_on_traces)
+    before = eval_edit._row(saved_recording_on_traces)
+    state = regrade._state(environment, finished_run, call)
+
+    response = _run_test_page(
+        env_client,
+        environment,
+        workspace,
+        f"eval-configs/{saved_recording_on_traces.id}/update/",
+        {"run": True, "test_execution_id": str(finished_run.id)},
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.json()["message"] == _RECORDING_REFUSAL["detail"]
+    assert eval_edit._row(saved_recording_on_traces) == before
+    assert regrade._state(environment, finished_run, call) == state
+    dispatch_regrade.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_run_test_page_rename_of_a_saved_recording_on_traces_is_allowed(
+    env_client, environment, workspace, saved_recording_on_traces, dispatch_regrade
+):
+    """A rename neither changes what the eval reads nor grades it."""
+    response = _run_test_page(
+        env_client,
+        environment,
+        workspace,
+        f"eval-configs/{saved_recording_on_traces.id}/update/",
+        {"name": "Politeness renamed"},
+    )
+
+    assert response.status_code == 200, response.content
+    row = eval_edit._row(saved_recording_on_traces)
+    assert row["name"] == "Politeness renamed"
+    assert row["mapping"] == {"output": "call.assistant_recording"}
+    dispatch_regrade.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("first", "second", "strictest"),
+    [
+        # The level that keeps no recordings sorts first in one pair and last
+        # in the other, and is created first in one and second in the other.
+        ("traces-and-recordings", "traces", "traces"),
+        ("traces", "traces-and-recordings", "traces"),
+        ("full", "metadata-only", "metadata-only"),
+        ("metadata-only", "full", "metadata-only"),
+    ],
+)
+def test_the_strictest_artifact_level_of_a_run_test_s_jobs_wins(
+    environment, user, workspace, first, second, strictest
+):
+    from simulate.models import HostedHarnessJob
+
+    other, _ = create_hosted_job(
+        user.organization,
+        _payload(),
+        idempotency_key="artifact-level-second-job",
+        workspace=workspace,
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        artifact_level=first
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=other.id).update(
+        run_test_id=environment.run_test_id, artifact_level=second
+    )
+
+    assert harness_artifact_level(environment.run_test_id) == strictest
+
+
+@pytest.mark.django_db
+def test_a_run_test_no_harness_job_owns_has_no_artifact_level(organization, workspace):
+    run_test = _voice_run_test(organization, workspace, "no-harness-job")
+
+    assert harness_artifact_level(run_test.id) is None
+
+
+@pytest.mark.django_db
+def test_an_audio_pick_on_traces_is_dropped_with_a_warning(organization, workspace):
+    _template("audio_quality", ["input_audio"], tags=("Conversation",))
+    _template("conversation_coherence", ["output"], tags=("Conversation",))
+    run_test = _voice_run_test(organization, workspace, "audio-pick-on-traces")
+    picks = ["audio_quality", "conversation_coherence"]
+
+    with capture_logs() as logs:
+        survivors = eligible_selections(
+            run_test, picks, "voice", artifact_level="traces"
+        )
+
+    assert [name for name, _template_row, _mapping in survivors] == [
+        "conversation_coherence"
+    ]
+    assert any(
+        entry["event"] == "harness_eval_selection_needs_recording"
+        and entry.get("template") == "audio_quality"
+        for entry in logs
+    )
+    kept = eligible_selections(
+        run_test, picks, "voice", artifact_level="traces-and-recordings"
+    )
+    assert [name for name, _template_row, _mapping in kept] == picks

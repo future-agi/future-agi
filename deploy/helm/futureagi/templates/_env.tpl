@@ -42,6 +42,19 @@ never through postgres.pooler or a read replica.
 {{- $secretEnv = append $secretEnv (dict "name" "PROPERTY_CATALOG_CONSUMER_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
+{{- /* code evals: the bearer token code-executor requires (secrets.extra adds it below when given there) */ -}}
+{{- if and $v.codeExecutor.enabled (not (hasKey ($v.secrets.extra | default dict) "CODE_EXECUTOR_API_TOKEN")) -}}
+{{- $secretEnv = append $secretEnv (include "futureagi.codeExecutorTokenRef" $root | fromJson) -}}
+{{- end -}}
+{{- /* OrgApiKey HMAC-SHA256 pepper(s) shared with fi-collector (secrets.extra adds them below when given there). */ -}}
+{{- $pepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) -}}
+{{- $retiredPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPeppersRetired) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED")) -}}
+{{- if not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "FI_API_SECRET_PEPPER" "secret" (include "futureagi.apiSecretPepperSecretName" $root) "key" "FI_API_SECRET_PEPPER" "optional" $pepperOptional) -}}
+{{- end -}}
+{{- if not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "FI_API_SECRET_PEPPERS_RETIRED" "secret" (include "futureagi.apiSecretPeppersRetiredSecretName" $root) "key" "FI_API_SECRET_PEPPERS_RETIRED" "optional" $retiredPepperOptional) -}}
+{{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
 {{- range $name := keys $v.secrets.extra | sortAlpha -}}
@@ -88,11 +101,9 @@ from a variable defined earlier. A user's POD_IP keeps this place. */ -}}
 {{- /* ALLOWED_HOSTS: an explicit list (plus the names the probes and the
 in-cluster callers use, and the pod's IP, the Host of load balancers that
 health-check pods directly: an AWS ALB with target-type ip, GKE), an explicit
-"*", or, when empty, the API host once the API has a public URL ("*" while it
-is only port-forwarded). */ -}}
+"*", or, when empty, localhost + in-cluster service names + the API host (never
+wildcard "*" by default). */ -}}
 {{- $allowedHosts := $v.config.allowedHosts | toString -}}
-{{- $apiPublic := and (ne $apiUrl "") (eq (include "futureagi.isLocalUrl" $apiUrl) "") -}}
-{{- if not $allowedHosts }}{{ $allowedHosts = ternary "" "*" $apiPublic }}{{ end -}}
 {{- if ne $allowedHosts "*" -}}
 {{- /* [$(POD_IP)]: on an IPv6 pod Django matches the bracketed address. */ -}}
 {{- $extraHosts := list "localhost" "127.0.0.1" "$(POD_IP)" "[$(POD_IP)]" $backend (printf "%s.%s" $backend $root.Release.Namespace) (printf "%s.%s.svc" $backend $root.Release.Namespace) (printf "%s.%s.svc.cluster.local" $backend $root.Release.Namespace) -}}
@@ -104,6 +115,7 @@ is only port-forwarded). */ -}}
 {{- if $v.config.extraCsrfOrigins }}{{ $csrf = append $csrf $v.config.extraCsrfOrigins }}{{ end -}}
 {{- $redisHost := include "futureagi.redis.host" $root -}}
 {{- $objectsEndpoint := include "futureagi.objectStorage.endpoint" $root -}}
+{{- $telemetryEnabled := and $v.config.telemetry (ne (toString $v.global.airgap) "true") -}}
 {{- $plain := dict
       "ENV_TYPE" $v.config.envType
       "DEBUG" "false"
@@ -114,9 +126,12 @@ is only port-forwarded). */ -}}
       "FI_CDC_MODE" $v.config.cdcMode
       "FUTURE_AGI_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
       "APP_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
-      "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" (and $v.config.telemetry (ne (toString $v.global.airgap) "true")))
+      "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" $telemetryEnabled)
+      "FUTURE_AGI_ANALYTICS" (ternary "true" "false" $telemetryEnabled)
       "OTEL_ENABLED" (toString $v.config.otel)
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
+      "ADMIN_ENABLED" (toString $v.config.adminEnabled)
+      "ADMIN_REQUIRE_2FA" (toString $v.config.adminRequire2fa)
       "ALLOWED_HOSTS" $allowedHosts
       "BASE_URL" ($apiUrl | default "http://localhost:8000")
       "FRONTEND_URL" ($appUrl | default "http://localhost:3000")
@@ -156,6 +171,7 @@ is only port-forwarded). */ -}}
       "CHANNEL_REDIS_URL" (include "futureagi.redis.url" (dict "root" $root "db" 3))
       "WEBSOCKET_ENDPOINT" (printf "http://%s:%v/call-websocket/" $backend $v.backend.service.port)
       "STORAGE_BACKEND" $storage
+      "STORAGE_BUNDLED" (ternary "true" "false" (eq $v.objectStorage.mode "bundled"))
       "MINIO_URL" (include "futureagi.url.objects" $root)
       "UPLOAD_BUCKET_NAME" $v.objectStorage.bucket
       "S3_REGION" $v.objectStorage.region
@@ -163,8 +179,8 @@ is only port-forwarded). */ -}}
       "TEMPORAL_HOST" (include "futureagi.temporal.address" $root)
       "TEMPORAL_NAMESPACE" $v.temporal.namespace
       "EXACT_AGGREGATION_TASK_QUEUE" (ternary "exact_aggregation" "tasks_xl" $v.worker.exactAggregation.enabled)
-      "AGENTCC_INTERNAL_URL" (printf "http://%s:%v" (include "futureagi.component" (dict "root" $root "component" "agentcc-gateway")) $v.agentccGateway.service.port)
-      "AGENTCC_GATEWAY_INTERNAL_URL" (printf "http://%s:%v" (include "futureagi.component" (dict "root" $root "component" "agentcc-gateway")) $v.agentccGateway.service.port)
+      "AGENTCC_INTERNAL_URL" (printf "%s://%s:%v" (ternary "http" "https" $v.agentccGateway.tls.httpEnabled) (include "futureagi.component" (dict "root" $root "component" "agentcc-gateway")) (ternary $v.agentccGateway.service.port $v.agentccGateway.tls.servicePort $v.agentccGateway.tls.httpEnabled))
+      "AGENTCC_GATEWAY_INTERNAL_URL" (printf "%s://%s:%v" (ternary "http" "https" $v.agentccGateway.tls.httpEnabled) (include "futureagi.component" (dict "root" $root "component" "agentcc-gateway")) (ternary $v.agentccGateway.service.port $v.agentccGateway.tls.servicePort $v.agentccGateway.tls.httpEnabled))
       "CODE_EXECUTOR_URL" (ternary (printf "http://%s:8060" (include "futureagi.component" (dict "root" $root "component" "code-executor"))) "" $v.codeExecutor.enabled)
       "CODE_EXECUTOR_LOCAL_FALLBACK" (toString $v.codeExecutor.localFallback)
       "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS" (toString $v.agentccGateway.allowPrivateProviderURLs)
@@ -175,19 +191,22 @@ is only port-forwarded). */ -}}
       "FI_COLLECTOR_PUBLIC_URL" (include "futureagi.url.collectorPublic" $root)
       "SIM_COLLECTOR_OTLP_ENDPOINT" (printf "%s:%v" (include "futureagi.component" (dict "root" $root "component" "fi-collector")) $v.fiCollector.service.grpcPort)
       "ALK_RUNNER_API_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
+      "ALK_HOSTED_SANDBOX_MAX_CONCURRENT" (toString $v.config.hostedSandboxMaxConcurrent)
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
-origin); empty allows the UI's origin (and extraCsrfOrigins) once the UI has
-a public URL, and every origin while it is only port-forwarded. */ -}}
+origin); empty derives the UI's origin (public URL or default local UI origin)
+plus extraCsrfOrigins rather than allowing all origins (security-hardening / security-hardening). */ -}}
 {{- $cors := $v.config.corsAllowedOrigins | toString | trim -}}
-{{- if and (not $cors) $appUrl (eq (include "futureagi.isLocalUrl" $appUrl) "") -}}
-{{- $origins := list (include "futureagi.urlOrigin" $appUrl) -}}
+{{- if not $cors -}}
+{{- $defaultAppOrigin := include "futureagi.urlOrigin" ($appUrl | default "http://localhost:3000") -}}
+{{- $origins := list $defaultAppOrigin -}}
 {{- range splitList "," ($v.config.extraCsrfOrigins | toString) }}{{ with trim . }}{{ $origins = append $origins (include "futureagi.urlOrigin" .) }}{{ end }}{{ end -}}
 {{- $cors = $origins | uniq | join "," -}}
 {{- end -}}
 {{- if and $cors (ne $cors "*") }}{{ $_ := set $plain "CORS_ALLOWED_ORIGINS" $cors }}{{ end -}}
 {{- if $csrf }}{{ $_ := set $plain "EXTRA_CSRF_ORIGINS" (join "," $csrf) }}{{ end -}}
+{{- with $v.urls.gateway }}{{ $_ := set $plain "AGENTCC_GATEWAY_PUBLIC_URL" . }}{{ end -}}
 {{- /* Django's pooled connection (PGBOUNCER_*) and read replica. PG_HOST stays
 the direct server: the outbox CDC's advisory lock needs a session. */ -}}
 {{- $pooler := $v.postgres.pooler | default dict -}}
@@ -214,6 +233,9 @@ the direct server: the outbox CDC's advisory lock needs a session. */ -}}
 variables (_enterprise.tpl); every extraEnv wins over them. */ -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.enterprisePlain" $root | fromYaml) (include "futureagi.env.platform" (dict "root" $root "kind" "python") | fromYaml) -}}
 {{- $plain = mergeOverwrite $plain $v.config.extraEnv (.component | default dict) (.overrides | default dict) -}}
+{{- if or (not $v.config.telemetry) (eq (toString $v.global.airgap) "true") -}}
+{{- $_ := set $plain "FUTURE_AGI_TELEMETRY_DISABLED" "true" -}}
+{{- end -}}
 {{- $_ := unset $plain "REDIS_PASSWORD" -}}
 {{- $_ := unset $plain "POD_IP" -}}
 {{- range $name := keys $plain | sortAlpha }}
@@ -314,6 +336,17 @@ publishes them to Kafka instead, for your own fi-property-catalog-consumer.
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}
 {{- end }}
+{{- if not (hasKey $overrides "FI_COLLECTOR_ADMIN_TOKEN") }}
+{{ include "futureagi.secretEnv" (include "futureagi.collectorAdminTokenRef" $root | fromJson) }}
+{{- end }}
+{{- $collectorPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPepper) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPER")) }}
+{{- $collectorRetiredPepperOptional := and (ne (toString $v.secrets.existingSecret) "") (not $v.secrets.apiSecretPeppersRetired) (not (hasKey ($v.secrets.extra | default dict) "FI_API_SECRET_PEPPERS_RETIRED")) }}
+{{- if not (hasKey $overrides "FI_API_SECRET_PEPPER") }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_API_SECRET_PEPPER" "secret" (include "futureagi.apiSecretPepperSecretName" $root) "key" "FI_API_SECRET_PEPPER" "optional" $collectorPepperOptional) }}
+{{- end }}
+{{- if not (hasKey $overrides "FI_API_SECRET_PEPPERS_RETIRED") }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_API_SECRET_PEPPERS_RETIRED" "secret" (include "futureagi.apiSecretPeppersRetiredSecretName" $root) "key" "FI_API_SECRET_PEPPERS_RETIRED" "optional" $collectorRetiredPepperOptional) }}
+{{- end }}
 {{- /* The observed-attribute spool gets half its default cap: it shares the
 pod's 1Gi emptyDir with the dead-letter file. */ -}}
 {{- $plain := dict
@@ -331,7 +364,7 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
       "PGSSLMODE" (ternary "disable" $v.postgres.external.sslMode (eq $v.postgres.mode "bundled"))
       "FI_GRPC_ADDR" ":4317"
       "FI_HTTP_ADDR" ":4318"
-      "FI_ADMIN_ADDR" ":9464"
+      "FI_ADMIN_ADDR" (include "futureagi.collector.adminAddr" $root)
       "FI_DEAD_LETTER_FILE" "/var/lib/fi-collector/dead_letter.jsonl"
       "USAGE_EVENTS_ENABLED" (toString $v.config.usageEvents)
       "FI_OBSERVED_CATALOG_MODE" $observedMode
@@ -339,12 +372,38 @@ pod's 1Gi emptyDir with the dead-letter file. */ -}}
       "FI_OBSERVED_CATALOG_MAX_SPOOL_BYTES" "268435456"
       "GOMEMLIMIT" $v.fiCollector.goMemLimit
 -}}
+{{- /* Ingest limits: unset (0) leaves the collector's own defaults. */ -}}
+{{- range $key, $name := dict "ingestBudgetMiB" "FI_INGEST_BUDGET_MIB" "maxBodyMiB" "FI_OTLP_MAX_BODY_MIB" "grpcMaxRecvMiB" "FI_GRPC_MAX_RECV_MIB" "maxConnections" "FI_OTLP_MAX_CONNECTIONS" -}}
+{{- with get $v.fiCollector $key -}}{{- $_ := set $plain $name (toString .) -}}{{- end -}}
+{{- end -}}
+{{- /* The drain deadline at shutdown leaves 15 s of the grace period, after the
+preStop sleep, for dead-letter writes and the Error Feed shutdown; at least 5 s.
+fiCollector.extraEnv.FI_SHUTDOWN_DRAIN_TIMEOUT overrides it. */ -}}
+{{- $grace := $v.fiCollector.terminationGracePeriodSeconds | default 45 | int -}}
+{{- $preStop := $v.fiCollector.preStopSleepSeconds | default 0 | int -}}
+{{- $_ := set $plain "FI_SHUTDOWN_DRAIN_TIMEOUT" (printf "%ds" (max 5 (sub (sub $grace $preStop) 15))) -}}
 {{- if eq $observedMode "direct" -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_URL" (get $plain "FI_CH_URL") -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_DATABASE" $v.clickhouse.propertyCatalogDatabase -}}
 {{- $_ := set $plain "FI_OBSERVED_CATALOG_CH_USERNAME" "observed_catalog_writer" -}}
 {{- end -}}
 {{- if not $redisTls }}{{ $_ := set $plain "FI_AUTH_REDIS_ADDR" (printf "%s:%s" (include "futureagi.redis.host" $root) (include "futureagi.redis.port" $root)) }}{{ end -}}
+{{- /* Match backend/worker REDIS_URL DB so collector usage:events reach the billing consumer in every mode. */ -}}
+{{- $usageRedisUrl := dig "extraEnv" "REDIS_URL" "" ($v.worker | default dict) -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.backend | default dict) -}}{{- end -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = dig "extraEnv" "REDIS_URL" "" ($v.config | default dict) -}}{{- end -}}
+{{- if not $usageRedisUrl }}{{- $usageRedisUrl = include "futureagi.redis.url" (dict "root" $root "db" 0) -}}{{- end -}}
+{{- $usageRedisNoQuery := regexReplaceAll "[?#].*$" (toString $usageRedisUrl) "" -}}
+{{- $usageRedisDbMatch := regexFind "/[0-9]+$" $usageRedisNoQuery -}}
+{{- $billingDB := ternary (trimPrefix "/" $usageRedisDbMatch) "0" (ne $usageRedisDbMatch "") -}}
+{{- $_ := set $plain "FI_AUTH_REDIS_DB" (toString $billingDB) -}}
+{{- /* With fiCollector.persistence the volume outlives the pod: each pod keeps its
+files in a directory named after itself (POD_NAME, set in the Deployment), which
+the collector creates. */ -}}
+{{- if ($v.fiCollector.persistence | default dict).enabled -}}
+{{- $_ := set $plain "FI_DEAD_LETTER_FILE" "/var/lib/fi-collector/$(POD_NAME)/dead_letter.jsonl" -}}
+{{- $_ := set $plain "FI_OBSERVED_CATALOG_SPOOL_DIR" "/var/lib/fi-collector/$(POD_NAME)/observed-catalog" -}}
+{{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "collector") | fromYaml) $overrides -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}
@@ -363,16 +422,16 @@ and the Service always find it. */}}
 {{- define "futureagi.gateway.port" -}}
 {{- dig "server" "port" 8080 .Values.agentccGateway.config | int -}}
 {{- end -}}
-{{/* "true" when the gateway keeps rate limits, budgets and other shared
-state in Redis: agentccGateway.redis.enabled true, or auto with more than one
-replica. The gateway has no Redis TLS, so auto stays off with
+{{/* "true" when the gateway keeps Connected Accounts, rate limits, budgets
+and other shared state in Redis: agentccGateway.redis.enabled true, or auto
+with one replica or more. The gateway has no Redis TLS, so auto stays off with
 redis.external.tls. */}}
 {{- define "futureagi.gateway.redis" -}}
 {{- $g := .Values.agentccGateway -}}
 {{- $mode := dig "redis" "enabled" "auto" $g | toString -}}
 {{- $tls := and (eq .Values.redis.mode "external") .Values.redis.external.tls -}}
 {{- if eq $mode "true" -}}true
-{{- else if and (eq $mode "auto") (not $tls) (eq (include "futureagi.multiReplica" $g) "true") -}}true
+{{- else if and (eq $mode "auto") (not $tls) -}}true
 {{- end -}}
 {{- end -}}
 
@@ -390,6 +449,9 @@ redis.external.tls. */}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
+{{- $gwCloud := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) $overrides)) -}}
+{{- $poolKeyOptional := and (not $gwCloud) (ne (toString $v.secrets.existingSecret) "") (eq (toString $v.secrets.gatewayPoolMasterKey) "") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY" "optional" $poolKeyOptional) -}}
 {{- range $secretEnv }}
 {{- if not (hasKey $overrides .name) }}
 {{ include "futureagi.secretEnv" . }}
@@ -407,6 +469,20 @@ redis.external.tls. */}}
       "FI_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
       "GOMEMLIMIT" $g.goMemLimit
 -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $g -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- $poolMountPath := trimSuffix "/" ($poolPv.mountPath | default "/var/lib/agentcc-gateway") -}}
+{{- $effectivePoolPath := $g.poolStorePath -}}
+{{- if and $poolMounted (or (not $effectivePoolPath) (eq $effectivePoolPath "/tmp/account-pools.json")) -}}
+{{- $effectivePoolPath = printf "%s/account-pools.json" $poolMountPath -}}
+{{- end -}}
+{{- if $effectivePoolPath -}}
+{{- $_ := set $plain "GATEWAY_POOL_STORE_PATH" $effectivePoolPath -}}
+{{- end -}}
+{{- /* The backend's own BASE_URL: the control plane names it in each
+       organization's Future AGI check, so the gateway connects to it the way
+       it connects for its own checks. */ -}}
+{{- $_ := set $plain "AGENTCC_PLATFORM_EVAL_ORIGINS" ((include "futureagi.url.api" $root) | default "http://localhost:8000") -}}
 {{- if $g.controlPlaneSync -}}
 {{- $_ := set $plain "AGENTCC_CONTROL_PLANE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
 {{- $_ := set $plain "AGENTCC_SYNC_ON_STARTUP" "true" -}}
@@ -418,7 +494,26 @@ redis.external.tls. */}}
 {{- if $g.gcpCredentials.existingSecret -}}
 {{- $_ := set $plain "GOOGLE_APPLICATION_CREDENTIALS" "/var/run/secrets/futureagi/gcp/credentials.json" -}}
 {{- end -}}
+{{- if $g.hostedMcpQualification -}}
+{{- $_ := set $plain "AGENTCC_HOSTED_MCP_QUALIFICATION" (toString $g.hostedMcpQualification) -}}
+{{- end -}}
+{{- if $g.hostedToolsQualification -}}
+{{- $_ := set $plain "AGENTCC_HOSTED_TOOLS_QUALIFICATION" (toString $g.hostedToolsQualification) -}}
+{{- end -}}
+{{- if $g.deploymentEnvironment -}}
+{{- $_ := set $plain "AGENTCC_DEPLOYMENT_ENVIRONMENT" (toString $g.deploymentEnvironment) -}}
+{{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "gateway") | fromYaml) $overrides -}}
+{{- if $g.tls.enabled -}}
+{{- $_ := set $plain "AGENTCC_HTTP_ENABLED" (toString $g.tls.httpEnabled) -}}
+{{- $_ := set $plain "AGENTCC_TLS_ENABLED" "true" -}}
+{{- $_ := set $plain "AGENTCC_TLS_PORT" (toString $g.tls.port) -}}
+{{- $_ := set $plain "AGENTCC_TLS_CERT_FILE" "/var/run/secrets/futureagi/tls/tls.crt" -}}
+{{- $_ := set $plain "AGENTCC_TLS_KEY_FILE" "/var/run/secrets/futureagi/tls/tls.key" -}}
+{{- $_ := set $plain "AGENTCC_TLS_MIN_VERSION" $g.tls.minVersion -}}
+{{- $_ := set $plain "AGENTCC_TLS_RELOAD_INTERVAL" $g.tls.reloadInterval -}}
+{{- if not $g.tls.httpEnabled }}{{ $_ := set $plain "HEALTHCHECK_URL" (printf "https://127.0.0.1:%v/healthz" $g.tls.port) }}{{ end -}}
+{{- end -}}
 {{- range $name := keys $plain | sortAlpha }}
 - name: {{ $name }}
   value: {{ get $plain $name | toString | quote }}

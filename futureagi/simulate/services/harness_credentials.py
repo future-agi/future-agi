@@ -1,16 +1,175 @@
 from __future__ import annotations
 
+import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from simulate.models import HarnessCredentialFile, HarnessEnvironmentCredentials
-
+from agentcc.services.credential_manager import reject_encrypted_prefix
+from simulate.models import (
+    HarnessCredentialFile,
+    HarnessEnvironmentCredentials,
+    HostedHarnessSecret,
+)
 
 PLATFORM_FILE_MANAGER = "harness_environment_file"
 # A hosted credential file crosses as an encrypted JSON secret, so its ref is
 # indistinguishable from a value ref except by this key prefix.
 HOSTED_FILE_KEY_PREFIX = "harness-google-adc-"
+# A file staged in a workspace carries that workspace in its key, after this marker.
+_STAGED_WORKSPACE_MARKER = "w"
+# Passed where no workspace check applies (a caller that has no workspace context).
+ANY_WORKSPACE: Any = object()
+# A names-only ref to a value in the pinned agent version's credential set.
+AGENT_VERSION_KEY_PREFIX = "harness-agent-version:"
+# The names-only ref of the one file a hosted agent version holds: Google ADC JSON.
+AGENT_VERSION_FILE_KEY = (
+    f"{AGENT_VERSION_KEY_PREFIX}GOOGLE_APPLICATION_CREDENTIALS_JSON"
+)
+
+
+def staged_file_key(workspace) -> str:
+    """A new key for a hosted credential file staged in ``workspace``."""
+    if workspace is None:
+        return f"{HOSTED_FILE_KEY_PREFIX}{uuid.uuid4().hex}"
+    return (
+        f"{HOSTED_FILE_KEY_PREFIX}{_STAGED_WORKSPACE_MARKER}"
+        f"{uuid.UUID(str(workspace.pk)).hex}-{uuid.uuid4().hex}"
+    )
+
+
+def _staged_file_workspace(key: str) -> str | None:
+    """The workspace (hex id) a staged file's key names, or None for a key that names
+    none (staged without a workspace, or before keys carried one)."""
+    if not key.startswith(HOSTED_FILE_KEY_PREFIX):
+        return None
+    rest = key[len(HOSTED_FILE_KEY_PREFIX) :]
+    if not rest.startswith(_STAGED_WORKSPACE_MARKER):
+        return None
+    workspace_hex, _, _ = rest[len(_STAGED_WORKSPACE_MARKER) :].partition("-")
+    return workspace_hex
+
+
+def staged_file_in_workspace(reference, workspace) -> bool:
+    """Whether a staged file's ref may be used in ``workspace``: a file staged in a
+    workspace is usable only there."""
+    if workspace is ANY_WORKSPACE:
+        return True
+    staged_in = _staged_file_workspace(str(reference.get("key") or ""))
+    if staged_in is None:
+        return True
+    return workspace is not None and uuid.UUID(str(workspace.pk)).hex == staged_in
+
+
+def agent_version_secret_ref(
+    name: str, *, purpose: str = "target_provider"
+) -> dict[str, str]:
+    """A names-only ref the resolver answers from the pinned version's set."""
+    if purpose not in ALLOWED_MINT_SECRET_PURPOSES:
+        raise ValueError(
+            f"unsupported secret purpose {purpose!r}; expected one of "
+            f"{', '.join(sorted(ALLOWED_MINT_SECRET_PURPOSES))}"
+        )
+    return {
+        "manager": "platform-vault",
+        "key": f"{AGENT_VERSION_KEY_PREFIX}{name}",
+        "version": "1",
+        "purpose": purpose,
+    }
+
+
+def infer_credential_purpose(alias: str, data: Mapping[str, Any] | None) -> str:
+    """Infer the secret purpose for an inline ``credential_values`` alias from job payload fields.
+
+    - ``source.website.auth_secret_alias`` (when ``source.kind == "website"``) -> ``target_site_login``
+    - ``metadata.remote_browser.credential_alias`` or ``metadata.surface.remote_browser.credential_alias``
+      -> ``browser_provider``
+    - All other aliases -> ``target_provider``
+
+    If the same alias is claimed by both website login and remote browser provider,
+    falls back to ``target_provider`` so downstream purpose validation rejects the conflict.
+    """
+    if not isinstance(data, Mapping) or not alias:
+        return "target_provider"
+    is_site_login = False
+    source = data.get("source")
+    if isinstance(source, Mapping) and source.get("kind") == "website":
+        website = source.get("website")
+        if (
+            isinstance(website, Mapping)
+            and str(website.get("auth_secret_alias") or "").strip() == alias
+        ):
+            is_site_login = True
+    is_browser_provider = False
+    metadata = data.get("metadata")
+    if isinstance(metadata, Mapping):
+        candidates: list[Any] = [metadata.get("remote_browser")]
+        surface = metadata.get("surface")
+        if isinstance(surface, Mapping):
+            candidates.append(surface.get("remote_browser"))
+        for candidate in candidates:
+            if (
+                isinstance(candidate, Mapping)
+                and str(candidate.get("credential_alias") or "").strip() == alias
+            ):
+                is_browser_provider = True
+                break
+    if is_site_login and is_browser_provider:
+        return "target_provider"
+    if is_site_login:
+        return "target_site_login"
+    if is_browser_provider:
+        return "browser_provider"
+    return "target_provider"
+
+
+ALLOWED_MINT_SECRET_PURPOSES = frozenset(
+    {"target_provider", "browser_provider", "target_site_login"}
+)
+
+
+def mint_secret_refs(
+    organization,
+    secret_values,
+    created: list | None = None,
+    *,
+    purpose: str = "target_provider",
+) -> dict[str, dict[str, str]]:
+    """Store each value as an organization secret and return its opaque ref.
+
+    ``created`` receives each stored key as soon as its row exists, so a caller can
+    remove what was stored even if a later value fails."""
+    if purpose not in ALLOWED_MINT_SECRET_PURPOSES:
+        raise ValueError(
+            f"unsupported secret purpose {purpose!r}; expected one of "
+            f"{', '.join(sorted(ALLOWED_MINT_SECRET_PURPOSES))}"
+        )
+    for secret_value in secret_values.values():
+        reject_encrypted_prefix(secret_value)
+    refs = {}
+    for alias, secret_value in secret_values.items():
+        key = f"harness-{alias.lower()}-{uuid.uuid4().hex}"
+        HostedHarnessSecret.objects.create(
+            organization=organization,
+            name=key,
+            version="1",
+            encrypted_value=secret_value,
+        )
+        if created is not None:
+            created.append(key)
+        refs[alias] = {
+            "manager": "platform-vault",
+            "key": key,
+            "version": "1",
+            "purpose": purpose,
+        }
+    return refs
+
+
+def is_names_only_ref(ref: Any) -> bool:
+    """Whether this ref names a value in the pinned agent version's set."""
+    return str(ref.get("key") or "").startswith(AGENT_VERSION_KEY_PREFIX)
 
 
 def is_credential_file_ref(ref) -> bool:
@@ -19,15 +178,19 @@ def is_credential_file_ref(ref) -> bool:
         return False
     if ref.get("manager") == PLATFORM_FILE_MANAGER:
         return True
-    return str(ref.get("key") or "").startswith(HOSTED_FILE_KEY_PREFIX)
+    key = str(ref.get("key") or "")
+    return key.startswith(HOSTED_FILE_KEY_PREFIX) or key == AGENT_VERSION_FILE_KEY
 
 
 def request_scope(request) -> tuple[Any, Any]:
+    """The request's organization and workspace, the workspace resolved as every job
+    read resolves it (``X-Workspace-Id`` when nothing set ``request.workspace``)."""
+    from simulate.services.harness_provider import request_workspace
+
     organization = getattr(request, "organization", None) or getattr(
         request.user, "organization", None
     )
-    workspace = getattr(request, "workspace", None)
-    return organization, workspace
+    return organization, request_workspace(request)
 
 
 def store_credential_file(uploaded, environment_name: str, *, organization, workspace):
@@ -135,3 +298,42 @@ def credentials_for_rerun(
         profile.set_environment(environment)
         profile.save(update_fields=["encrypted_environment", "updated_at"])
     return environment, refs
+
+
+_CREDENTIAL_FILE_PREFIX = "futureagi.credential-file.v1:"
+
+
+def encode_credential_file(alias: str, secret_content: bytes) -> str:
+    """Envelope carried only inside encrypted credentials and private guest uploads."""
+    import base64
+    import json
+
+    return _CREDENTIAL_FILE_PREFIX + json.dumps(
+        {"name": alias, "content": base64.b64encode(secret_content).decode("ascii")},
+        separators=(",", ":"),
+    )
+
+
+def decode_credential_file(secret_value: str) -> tuple[str, bytes] | None:
+    """Decode a stored envelope, rejecting aliases the upload boundary disallows."""
+    import base64
+    import json
+
+    from simulate.credential_validation import check_credential_values
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    if not secret_value.startswith(_CREDENTIAL_FILE_PREFIX):
+        return None
+    try:
+        secret_document = json.loads(secret_value[len(_CREDENTIAL_FILE_PREFIX) :])
+        alias = secret_document["name"]
+        if not isinstance(alias, str) or check_credential_values({alias: ""}):
+            raise ValueError
+        secret_content = base64.b64decode(secret_document["content"], validate=True)
+    except (ValueError, KeyError, TypeError):
+        raise HostedHarnessError(
+            "credential_file_invalid",
+            "Stored credential file is invalid",
+            status_code=422,
+        ) from None
+    return alias, secret_content

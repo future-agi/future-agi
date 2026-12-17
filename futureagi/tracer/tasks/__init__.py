@@ -12,7 +12,18 @@ Tasks are organized by domain:
 # Dataset Tasks
 from tracer.tasks.dataset import (
     CHUNK_SIZE,
+    SpansUnavailableForExport,
     process_spans_chunk_task,
+    write_spans_to_dataset,
+)
+
+# Derived metric jobs
+from tracer.tasks.derived_metric import (
+    capture_derived_metric_snapshot,
+    cleanup_derived_metric_snapshots,
+    compute_derived_metric,
+    dispatch_derived_metrics,
+    refresh_derived_metric_project,
 )
 
 # Error Analysis Tasks
@@ -25,6 +36,7 @@ from tracer.tasks.error_analysis import (
 # Eval Clustering Tasks
 from tracer.tasks.eval_clustering import (
     cluster_eval_results_task,
+    sweep_eval_clustering,
 )
 
 # Exact aggregation refreshes
@@ -42,10 +54,18 @@ __all__ = [
     "run_deep_analysis_on_demand",
     # Eval Clustering
     "cluster_eval_results_task",
+    "sweep_eval_clustering",
     # External Eval
     "process_external_evals",
     # Dataset
     "process_spans_chunk_task",
+    "SpansUnavailableForExport",
+    "write_spans_to_dataset",
     "CHUNK_SIZE",
     "refresh_exact_aggregation_snapshot",
+    "capture_derived_metric_snapshot",
+    "cleanup_derived_metric_snapshots",
+    "compute_derived_metric",
+    "dispatch_derived_metrics",
+    "refresh_derived_metric_project",
 ]

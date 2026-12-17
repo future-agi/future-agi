@@ -1,150 +1,522 @@
 import copy
+from typing import Any
 
 import structlog
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Max
 from django.http import Http404
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.exceptions import ValidationError as DRFValidationError
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
+from agentcc.guardrail_config_validation import (
+    GuardrailSecretNotKept,
+    guardrails_remediation_error,
+    restore_guardrail_config_secrets,
+)
+from agentcc.guardrail_settings import without_client_policy_refs
+from agentcc.mcp_settings import (
+    MCPCredentialNotKept,
+    MCPTextRefused,
+    masked_mcp_pair,
+    mcp_with_saved_credentials,
+)
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
-from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
+from agentcc.serializers.guardrail_policy import (
+    _ORG_CONFIG_EDITOR_CONTEXT,
+    AgentccGuardrailPolicySerializer,
+)
 from agentcc.serializers.org_config import (
     AgentccOrgConfigSerializer,
     AgentccOrgConfigWriteSerializer,
+    InvalidKeyPolicy,
+    MissingEvalId,
+    futureagi_checks,
+    mcp_server_id_error,
+    prepare_guardrail_eval_ids,
+    prepare_inline_policy_eval_ids,
+    validate_inline_key_policies,
 )
-from agentcc.services.config_push import validate_org_config
+from agentcc.services.config_push import (
+    GATEWAY_SYNC_WARNING,
+    error_log_fields,
+    lock_org_payload,
+    validate_org_config,
+)
+from agentcc.services.guardrail_sync import (
+    UI_GUARDRAILS_POLICY_NAME,
+    ActiveVersionConflictError,
+    SecretRotation,
+    has_encrypted_guardrail_sentinel,
+    has_plaintext_guardrail_secret,
+    lock_active_org_config,
+    lookup_preserved_owner,
+    org_config_versions,
+    preserve_checks_list_policy_refs,
+    preserved_policy_owners,
+    push_active_org_config,
+    seed_preserved_secrets_for_rotation,
+    strip_internal_check_keys,
+)
+from agentcc.services.org_config_secrets import (
+    MASKED_SECTIONS,
+    credentials_changed,
+    mask_mcp_diff_pair,
+    mask_org_config_secrets,
+    refuse_control_characters,
+    restore_mcp_secrets,
+    restore_org_config_secrets,
+)
+from agentcc.services.outbound_settings import (
+    Lookups,
+    alerting_settings_error,
+    guardrail_settings_error,
+)
+from agentcc.services.settings_errors import (
+    READ_FAILED,
+    SAVE_FAILED,
+    WORDED_ERRORS,
+    SettingsRefused,
+    failure_response,
+    log_failure,
+)
 from tfc.ee_gating import FeatureUnavailable
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_GATEWAY_SYNC_WARNING = (
-    "Config saved but gateway sync failed. Changes will apply on next gateway restart."
-)
+_GATEWAY_SYNC_WARNING = GATEWAY_SYNC_WARNING
+_SAVE_FAILED_MESSAGE = "The config could not be saved. Check the values and retry."
+
+# A save's refusals that name fields and never a stored value: those every
+# settings save words, and the guardrail policy's validation errors.
+_SAVE_WORDED_ERRORS = (*WORDED_ERRORS, DRFValidationError)
 
 
-class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+def _has_active_data_masking(privacy: object) -> bool:
+    """True when the privacy payload enables data masking / PII redaction.
+
+    Empty or explicitly disabled privacy payloads (``{}`` or ``{"enabled": False}``
+    with no masking/patterns) do not trigger the Enterprise Data Masking gate so
+    basic Community OSS gateway config saves continue working smoothly.
+    """
+    if not isinstance(privacy, dict) or not privacy:
+        return False
+    if privacy.get("enabled") is True:
+        return True
+    masking = privacy.get("masking")
+    if isinstance(masking, dict) and masking.get("enabled") is True:
+        return True
+    patterns = privacy.get("redact_patterns") or privacy.get("redactPatterns")
+    if isinstance(patterns, list) and len(patterns) > 0:
+        return True
+    mode = privacy.get("mode")
+    if isinstance(mode, str) and mode.lower() not in ("", "none"):
+        return True
+    return False
+
+
+def _has_active_audit_export(audit: object) -> bool:
+    """True when the audit payload enables audit logging or configures export sinks."""
+    if not isinstance(audit, dict) or not audit:
+        return False
+    if audit.get("enabled") is True:
+        return True
+    sinks = audit.get("sinks")
+    if isinstance(sinks, list) and len(sinks) > 0:
+        return True
+    return False
+
+
+def _has_enabled_protect_guardrail(guardrails: object) -> bool:
+    """True when guardrails enable a Future AGI Protect check."""
+    if not isinstance(guardrails, dict):
+        return False
+    checks = guardrails.get("checks")
+    if isinstance(checks, dict):
+        for name, cfg in checks.items():
+            if not isinstance(cfg, dict):
+                continue
+            if cfg.get("enabled", True) is False:
+                continue
+            provider = str(cfg.get("provider") or "").lower()
+            if name in ("futureagi-eval", "protect") or provider in (
+                "futureagi",
+                "protect",
+            ):
+                return True
+    elif isinstance(checks, list):
+        for cfg in checks:
+            if not isinstance(cfg, dict) or cfg.get("enabled", True) is False:
+                continue
+            name = str(cfg.get("name") or "").lower()
+            provider = str(cfg.get("provider") or "").lower()
+            if name in ("futureagi-eval", "protect") or provider in (
+                "futureagi",
+                "protect",
+            ):
+                return True
+    rules = guardrails.get("rules")
+    if isinstance(rules, list):
+        for rule in rules:
+            if not isinstance(rule, dict) or rule.get("enabled", True) is False:
+                continue
+            name = str(rule.get("name") or "").lower()
+            provider = str(rule.get("provider") or "").lower()
+            if name in ("futureagi-eval", "protect") or provider in (
+                "futureagi",
+                "protect",
+            ):
+                return True
+    return False
+
+
+class AgentccOrgConfigViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     """Per-org gateway configuration management. Configs are versioned and immutable."""
 
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccOrgConfigSerializer
     queryset = AgentccOrgConfig.no_workspace_objects.all()
+    # One version sequence and one active config per organization; ``active``
+    # already serves it to every member of the organization.
+    allow_org_wide_without_workspace = True
     _gm = GeneralMethods()
+
+    # ``metadata`` answers OPTIONS.
+    _READ_ONLY_ACTIONS = frozenset({"list", "retrieve", "active", "diff", "metadata"})
+
+    def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first, and an
+        # organization Owner or Admin. Support sessions may not perform writes.
+        permissions = list(super().get_permissions())
+        if self.action not in self._READ_ONLY_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         return super().get_queryset().order_by("-version")
+
+    def _failed(self, event, error, message=SAVE_FAILED, worded=WORDED_ERRORS):
+        """The 400 answer to an action that raised ``error``.
+
+        A refusal worded from the request's own fields keeps its message. Any
+        other error's text can repeat a stored value, so it gets ``message``
+        and only its class is logged.
+        """
+        return failure_response(self._gm, logger, event, error, message, worded)
 
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
             serializer = AgentccOrgConfigSerializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
-        except Exception as e:
-            logger.exception("org_config_list_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("org_config_list_error", e, READ_FAILED)
 
     def retrieve(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
             return self._gm.success_response(AgentccOrgConfigSerializer(instance).data)
-        except Exception as e:
-            logger.exception("org_config_retrieve_error", error=str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            log_failure(logger, "org_config_retrieve_error", e)
             return self._gm.not_found("Org config not found")
 
     def create(self, request, *args, **kwargs):
         """Create a new config version. Auto-increments version and activates it."""
         try:
-            write_serializer = AgentccOrgConfigWriteSerializer(data=request.data)
+            org = getattr(request, "organization", None)
+            if org is None:
+                return self._gm.bad_request("Organization context is required")
+            # Every outbound address check of this save shares one deadline
+            # and the lookup slots of this organization and the user who
+            # saves, and each host is looked up once.
+            lookups = Lookups(org, request.user)
+            write_serializer = AgentccOrgConfigWriteSerializer(
+                data=request.data,
+                context={"lookups": lookups, "organization": org},
+            )
             if not write_serializer.is_valid():
                 return self._gm.bad_request(write_serializer.errors)
 
             data = write_serializer.validated_data
-            org = getattr(request, "organization", None)
-            if org is None:
-                return self._gm.bad_request("Organization context is required")
 
-            if data.get("privacy"):
+            if _has_active_data_masking(data.get("privacy")):
                 from tfc.ee_gating import EEFeature, check_ee_feature
 
                 check_ee_feature(EEFeature.DATA_MASKING, org_id=str(org.id))
 
-            # Route guardrail credentials through AgentccGuardrailPolicy for encryption
-            guardrails = data.get("guardrails", {})
+            if _has_enabled_protect_guardrail(data.get("guardrails")):
+                from tfc.ee_gating import EEFeature, check_ee_feature
+
+                check_ee_feature(EEFeature.PROTECT, org_id=str(org.id))
+
+            if _has_active_audit_export(data.get("audit")):
+                from tfc.ee_gating import EEFeature, check_ee_feature
+
+                check_ee_feature(EEFeature.AUDIT_LOGS, org_id=str(org.id))
+
+            # Checked as sent, before stored credentials are put back in.
+            for section in MASKED_SECTIONS:
+                refuse_control_characters(section, data.get(section))
+
+            # Route guardrail credentials through AgentccGuardrailPolicy for encryption.
+            # Keep only the policy links the active config already holds.
+            active = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .values_list("guardrails", flat=True)
+                .first()
+            )
+            guardrails = without_client_policy_refs(data.get("guardrails", {}), active)
+            if guardrails:
+                data["guardrails"] = guardrails
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
-
-            # Determine the checks list — frontend may send as dict or rules array
-            checks_list = None
-            source_format = None
-            if raw_checks and isinstance(raw_checks, dict):
-                source_format = "checks_dict"
-                checks_list = [
-                    {"name": name, **copy.deepcopy(cd)}
-                    for name, cd in raw_checks.items()
-                ]
-            elif raw_rules and isinstance(raw_rules, list):
-                source_format = "rules_list"
-                checks_list = copy.deepcopy(raw_rules)
+            checks_map = raw_checks if isinstance(raw_checks, dict) else {}
+            checks_list_input = (
+                raw_checks if isinstance(raw_checks, list) and raw_checks else None
+            )
+            list_has_secrets = bool(
+                checks_list_input
+                and any(
+                    has_plaintext_guardrail_secret(item) for item in checks_list_input
+                )
+            )
 
             with transaction.atomic():
-                if checks_list:
-                    # Upsert a UI guardrails policy for this org
-                    policy, _ = AgentccGuardrailPolicy.no_workspace_objects.get_or_create(
-                        organization=org,
-                        name="__ui_guardrails__",
-                        deleted=False,
-                        defaults={
-                            "checks": [],
-                            "scope": AgentccGuardrailPolicy.SCOPE_GLOBAL,
-                            "is_active": True,
-                        },
+                lock_org_payload(org.id)
+                policy = None
+                if (
+                    checks_map
+                    or (
+                        not checks_list_input
+                        and isinstance(raw_rules, list)
+                        and raw_rules
                     )
-                    policy_serializer = AgentccGuardrailPolicySerializer(
-                        policy, data={"checks": checks_list}, partial=True
+                    or list_has_secrets
+                ):
+                    # Keep the same lock order as policy saves: policy, then config.
+                    policy, _ = (
+                        AgentccGuardrailPolicy.no_workspace_objects.select_for_update().get_or_create(
+                            organization=org,
+                            name=UI_GUARDRAILS_POLICY_NAME,
+                            deleted=False,
+                            defaults={
+                                "checks": [],
+                                "scope": AgentccGuardrailPolicy.SCOPE_GLOBAL,
+                                "is_active": True,
+                            },
+                        )
                     )
-                    policy_serializer.is_valid(raise_exception=True)
-                    policy_serializer.save()
-                    policy_id = str(policy.id)
+                versions = org_config_versions(org)
+                active = lock_active_org_config(org)
+                previous = active.guardrails if active else {}
+                # A read shows each guardrail secret as the placeholder; one
+                # sent back keeps the active version's value. The section the
+                # policy below saves restores from the policy's encrypted blob.
+                routed = (
+                    "checks" if checks_map else "rules" if policy is not None else None
+                )
+                if unresolved := restore_guardrail_config_secrets(
+                    guardrails, previous, routed_section=routed
+                ):
+                    raise GuardrailSecretNotKept(unresolved)
+                # A read shows each saved MCP server credential as the
+                # placeholder; one sent back keeps the active version's value.
+                # URL credentials and header values are put back first: the
+                # token and key rule compares the URL as saved.
+                saved_mcp = active.mcp if active else None
+                mcp = mcp_with_saved_credentials(
+                    restore_mcp_secrets(data.get("mcp", {}), saved_mcp), saved_mcp
+                )
+                if reason := mcp_server_id_error(mcp, stored_mcp=saved_mcp):
+                    raise SettingsRefused(reason)
+                # Likewise for the A2A, cache, alerting and audit sections: a
+                # placeholder sent back keeps the active version's value. One
+                # with nothing stored, or whose address changes, raises, and
+                # nothing is saved.
+                for section in MASKED_SECTIONS:
+                    stored = getattr(active, section, None) if active else None
+                    data[section] = restore_org_config_secrets(
+                        section, data.get(section, {}), stored
+                    )
+                prepare_guardrail_eval_ids(
+                    futureagi_checks(previous),
+                    futureagi_checks(guardrails, attaching_policy=policy is not None),
+                )
+                prepare_inline_policy_eval_ids(previous, guardrails)
 
-                    if source_format == "checks_dict":
-                        sanitized = {}
+                if policy is not None and (checks_map or not checks_list_input):
+                    policy_id = str(policy.id)
+                    external_owners = preserved_policy_owners(
+                        org, previous, exclude_policy_id=policy_id
+                    )
+                    ui_checks_list: list[Any] = []
+                    rotations: list[SecretRotation] = []
+
+                    if checks_map:
+                        # The checks map key is the name the gateway and validation use.
+                        preserved_map: dict[str, dict[str, Any]] = {}
+                        for name, cd in checks_map.items():
+                            clean_cd = (
+                                strip_internal_check_keys(copy.deepcopy(cd))
+                                if isinstance(cd, dict)
+                                else copy.deepcopy(cd)
+                            )
+                            owner = (
+                                lookup_preserved_owner(external_owners, name)
+                                if isinstance(name, str) and name
+                                else None
+                            )
+                            if (
+                                owner is not None
+                                and isinstance(clean_cd, dict)
+                                and not has_plaintext_guardrail_secret(clean_cd)
+                            ):
+                                preserved_entry = dict(clean_cd)
+                                if (
+                                    "threshold" in preserved_entry
+                                    and "confidence_threshold" not in preserved_entry
+                                ):
+                                    preserved_entry["confidence_threshold"] = (
+                                        preserved_entry.pop("threshold")
+                                    )
+                                preserved_map[name] = {
+                                    **preserved_entry,
+                                    **owner.metadata,
+                                }
+                                continue
+                            if (
+                                owner is not None
+                                and isinstance(clean_cd, dict)
+                                and has_encrypted_guardrail_sentinel(clean_cd)
+                            ):
+                                rotations.append((name, clean_cd, owner))
+                            ui_checks_list.append(
+                                {**clean_cd, "name": name}
+                                if isinstance(clean_cd, dict)
+                                else clean_cd
+                            )
+
+                        seed_preserved_secrets_for_rotation(policy, rotations)
+                        policy_serializer = AgentccGuardrailPolicySerializer(
+                            policy,
+                            data={"checks": ui_checks_list},
+                            partial=True,
+                            context={
+                                "org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT,
+                                "lookups": lookups,
+                            },
+                        )
+                        policy_serializer.is_valid(raise_exception=True)
+                        policy_serializer.save()
+
+                        ui_by_name: dict[str, dict[str, Any]] = {}
                         for check in policy.checks:
                             check_copy = dict(check)
                             name = check_copy.pop("name", None)
                             if name:
-                                sanitized[name] = {**check_copy, "_policy": policy_id}
+                                ui_by_name[name] = {**check_copy, "_policy": policy_id}
+                        sanitized: dict[str, Any] = {}
+                        for name in checks_map:
+                            if name in preserved_map:
+                                sanitized[name] = preserved_map[name]
+                            elif name in ui_by_name:
+                                sanitized[name] = ui_by_name[name]
                         data["guardrails"] = {**guardrails, "checks": sanitized}
-                    else:
-                        # rules list — inject _policy metadata into each rule
-                        sanitized_rules = []
-                        for check in policy.checks:
-                            sanitized_rules.append({**check, "_policy": policy_id})
-                        data["guardrails"] = {**guardrails, "rules": sanitized_rules}
+                    elif isinstance(raw_rules, list) and raw_rules:
+                        # rules list — keep external refs, encrypt UI checks
+                        preserved_rules: dict[int, dict[str, Any]] = {}
+                        for idx, rule in enumerate(raw_rules):
+                            clean_rule = (
+                                strip_internal_check_keys(copy.deepcopy(rule))
+                                if isinstance(rule, dict)
+                                else copy.deepcopy(rule)
+                            )
+                            rule_name = (
+                                clean_rule.get("name")
+                                if isinstance(clean_rule, dict)
+                                else None
+                            )
+                            owner = (
+                                lookup_preserved_owner(external_owners, rule_name)
+                                if isinstance(rule_name, str) and rule_name
+                                else None
+                            )
+                            if (
+                                owner is not None
+                                and isinstance(clean_rule, dict)
+                                and not has_plaintext_guardrail_secret(clean_rule)
+                            ):
+                                preserved_rules[idx] = {**clean_rule, **owner.metadata}
+                                continue
+                            if (
+                                owner is not None
+                                and isinstance(clean_rule, dict)
+                                and isinstance(rule_name, str)
+                                and has_encrypted_guardrail_sentinel(clean_rule)
+                            ):
+                                rotations.append((rule_name, clean_rule, owner))
+                            ui_checks_list.append(clean_rule)
 
-                # Lock active config to prevent concurrent version creation
-                AgentccOrgConfig.no_workspace_objects.select_for_update().filter(
-                    organization=org, is_active=True, deleted=False
-                ).first()
+                        seed_preserved_secrets_for_rotation(policy, rotations)
+                        policy_serializer = AgentccGuardrailPolicySerializer(
+                            policy,
+                            data={"checks": ui_checks_list},
+                            partial=True,
+                            context={
+                                "org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT,
+                                "lookups": lookups,
+                            },
+                        )
+                        policy_serializer.is_valid(raise_exception=True)
+                        policy_serializer.save()
+
+                        ui_iter = iter(policy.checks)
+                        sanitized_rules: list[Any] = []
+                        for idx in range(len(raw_rules)):
+                            if idx in preserved_rules:
+                                sanitized_rules.append(preserved_rules[idx])
+                            else:
+                                sanitized_rules.append(
+                                    {**next(ui_iter), "_policy": policy_id}
+                                )
+                        data["guardrails"] = {**guardrails, "rules": sanitized_rules}
+                elif checks_list_input is not None:
+                    data["guardrails"] = {
+                        **guardrails,
+                        "checks": preserve_checks_list_policy_refs(
+                            org,
+                            checks_list_input,
+                            previous,
+                            ui_policy=policy,
+                        ),
+                    }
 
                 # Compute next version number
-                max_version = (
-                    AgentccOrgConfig.no_workspace_objects.filter(
-                        organization=org, deleted=False
-                    ).aggregate(Max("version"))["version__max"]
-                    or 0
-                )
+                max_version = versions.aggregate(Max("version"))["version__max"] or 0
                 next_version = max_version + 1
 
                 # Deactivate any currently active config for this org
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                versions.filter(is_active=True).update(is_active=False)
 
                 # Create the new version
                 config = AgentccOrgConfig.no_workspace_objects.create(
@@ -162,7 +534,7 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     alerting=data.get("alerting", {}),
                     privacy=data.get("privacy", {}),
                     tool_policy=data.get("tool_policy", {}),
-                    mcp=data.get("mcp", {}),
+                    mcp=mcp,
                     a2a=data.get("a2a", {}),
                     audit=data.get("audit", {}),
                     model_database=data.get("model_database", {}),
@@ -175,8 +547,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 # become active. Raising here rolls the whole save back.
                 validate_org_config(config)
 
-            # Push to gateway
-            synced = self._push_config_to_gateway(org.id, config)
+            try:
+                synced, pushed = push_active_org_config(
+                    org, self._push_config_to_gateway
+                )
+            except ActiveVersionConflictError:
+                # The save is committed. A newer version replaced it before
+                # delivery, and that version's own save delivers it.
+                synced = False
+            else:
+                # A newer version delivered in this save's place is reported as
+                # not synced; that version's own save reports its delivery.
+                synced = synced and pushed == config.version
 
             data = AgentccOrgConfigSerializer(config).data
             data["gateway_synced"] = synced
@@ -185,9 +567,24 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(data)
         except FeatureUnavailable:
             raise
-        except Exception as e:
-            logger.exception("org_config_create_error", error=str(e))
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
+        except (MCPCredentialNotKept, MCPTextRefused, GuardrailSecretNotKept) as e:
             return self._gm.bad_request(str(e))
+        except ActiveVersionConflictError:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                "The active config version changed during the save. Please retry.",
+            )
+        except DatabaseError as e:
+            # The database error text quotes the saved JSON around the value
+            # it refused, so neither the response nor the log repeats it.
+            logger.error("org_config_create_error", **error_log_fields(e))
+            return self._gm.bad_request(_SAVE_FAILED_MESSAGE)
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed(
+                "org_config_create_error", e, worded=_SAVE_WORDED_ERRORS
+            )
 
     def update(self, request, *args, **kwargs):
         """Disabled — configs are immutable versions. Create a new one instead."""
@@ -207,9 +604,8 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             instance.deleted_at = timezone.now()
             instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             return self._gm.success_response({"deleted": True})
-        except Exception as e:
-            logger.exception("org_config_delete_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("org_config_delete_error", e)
 
     @action(detail=True, methods=["post"])
     def activate(self, request, pk=None):
@@ -222,15 +618,52 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
 
             org = instance.organization
-            # Fail closed: an older version can hold keys the gateway contract
-            # no longer accepts.
-            validate_org_config(instance)
+            # A version saved before outbound addresses were checked must not
+            # go live again with them. Its entries turned off do not run, and
+            # every turn-on checks them again, a secret key stored in plain
+            # form included.
+            lookups = Lookups(org, request.user)
+            reason = guardrail_settings_error(
+                instance.guardrails or {}, lookups=lookups, submitted=False
+            )
+            reason = reason or alerting_settings_error(
+                instance.alerting or {}, lookups=lookups
+            )
+            # Nor with a remediation the gateway does not support, which would
+            # detect matches without redacting them.
+            reason = reason or guardrails_remediation_error(instance.guardrails or {})
+            if reason:
+                return self._gm.bad_request(reason)
+            # The key-policy rules a save applies: an older version can hold an
+            # inline key policy the key-policy API refuses, or one that names
+            # a key the gateway will not match.
+            try:
+                validate_inline_key_policies(
+                    instance.guardrails or {}, organization=org, lookups=lookups
+                )
+            except InvalidKeyPolicy as exc:
+                return self._gm.bad_request(exc.detail)
 
             with transaction.atomic():
+                lock_org_payload(org.id)
+                # Fail closed: an older version can hold keys the gateway
+                # contract no longer accepts, or exceed the org size limit
+                # alongside concurrent writes.
+                validate_org_config(instance)
+                active = lock_active_org_config(org)
+                # Compare with what runs now. The version is pushed as stored,
+                # so a selection that only works once rewritten is refused.
+                previous = active.guardrails if active else {}
+                selected = instance.guardrails or {}
+                prepare_guardrail_eval_ids(
+                    futureagi_checks(previous),
+                    futureagi_checks(selected),
+                    rewrite=False,
+                )
+                prepare_inline_policy_eval_ids(previous, selected, rewrite=False)
+
                 # Deactivate current active config
-                AgentccOrgConfig.no_workspace_objects.filter(
-                    organization=org, is_active=True, deleted=False
-                ).update(is_active=False)
+                org_config_versions(org).filter(is_active=True).update(is_active=False)
 
                 # Activate the selected version
                 instance.is_active = True
@@ -246,9 +679,10 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(data)
         except Http404:
             return self._gm.not_found("Org config not found")
-        except Exception as e:
-            logger.exception("org_config_activate_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except MissingEvalId as e:
+            return self._gm.bad_request(e.detail)
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("org_config_activate_error", e)
 
     @action(detail=False, methods=["get"])
     def active(self, request):
@@ -263,9 +697,8 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not config:
                 return self._gm.success_response(None)
             return self._gm.success_response(AgentccOrgConfigSerializer(config).data)
-        except Exception as e:
-            logger.exception("org_config_active_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("org_config_active_error", e, READ_FAILED)
 
     @action(detail=True, methods=["get"])
     def diff(self, request, pk=None):
@@ -284,12 +717,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             if not other:
                 return self._gm.not_found("Comparison config not found")
 
+            from agentcc.guardrail_config_validation import (
+                mask_guardrail_config_secrets,
+            )
+
             diff = {
                 "from_version": other.version,
                 "to_version": instance.version,
-                "guardrails": _json_diff(other.guardrails, instance.guardrails),
+                "guardrails": _json_diff(
+                    mask_guardrail_config_secrets(other.guardrails),
+                    mask_guardrail_config_secrets(instance.guardrails),
+                ),
                 "routing": _json_diff(other.routing, instance.routing),
-                "cache": _json_diff(other.cache or {}, instance.cache or {}),
                 "rate_limiting": _json_diff(
                     other.rate_limiting or {}, instance.rate_limiting or {}
                 ),
@@ -298,14 +737,11 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     other.cost_tracking or {}, instance.cost_tracking or {}
                 ),
                 "ip_acl": _json_diff(other.ip_acl or {}, instance.ip_acl or {}),
-                "alerting": _json_diff(other.alerting or {}, instance.alerting or {}),
                 "privacy": _json_diff(other.privacy or {}, instance.privacy or {}),
                 "tool_policy": _json_diff(
                     other.tool_policy or {}, instance.tool_policy or {}
                 ),
-                "mcp": _json_diff(other.mcp or {}, instance.mcp or {}),
-                "a2a": _json_diff(other.a2a or {}, instance.a2a or {}),
-                "audit": _json_diff(other.audit or {}, instance.audit or {}),
+                "mcp": _mcp_diff(other.mcp, instance.mcp),
                 "model_database": _json_diff(
                     other.model_database or {}, instance.model_database or {}
                 ),
@@ -313,10 +749,13 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     other.model_map or {}, instance.model_map or {}
                 ),
             }
+            for section in MASKED_SECTIONS:
+                diff[section] = _masked_diff(
+                    section, getattr(other, section), getattr(instance, section)
+                )
             return self._gm.success_response(diff)
-        except Exception as e:
-            logger.exception("org_config_diff_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
+            return self._failed("org_config_diff_error", e, READ_FAILED)
 
     def _push_config_to_gateway(self, org_id, config):
         """Push to gateway. Returns True on success, False on failure."""
@@ -325,12 +764,34 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             return push_org_config(str(org_id), config)
         except Exception as e:
-            logger.warning(
-                "org_config_push_failed",
-                org_id=str(org_id),
-                error=str(e),
-            )
+            log_failure(logger, "org_config_push_failed", e, org_id=str(org_id))
             return False
+
+
+def _mcp_diff(old, new):
+    """Diff of the MCP section as a read shows it.
+
+    masked_mcp_pair masks each server's auth.token and auth.key, and
+    mask_mcp_diff_pair the credentials in its URL and its header values.
+    Either shows a value that changed where both reads match as "changed".
+    """
+    old, new = old or {}, new or {}
+    return _json_diff(*mask_mcp_diff_pair(old, new, *masked_mcp_pair(old, new)))
+
+
+def _masked_diff(section, old, new):
+    """Diff of a credential-holding section as a read shows it.
+
+    No stored credential is in it. A credential that changed where both
+    versions read the same is marked with ``credentials_changed``.
+    """
+    old, new = old or {}, new or {}
+    diff = _json_diff(
+        mask_org_config_secrets(section, old), mask_org_config_secrets(section, new)
+    )
+    if credentials_changed(section, old, new):
+        diff["credentials_changed"] = True
+    return diff
 
 
 def _json_diff(old, new):

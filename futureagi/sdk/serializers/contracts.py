@@ -1,4 +1,3 @@
-from drf_yasg import openapi
 from rest_framework import serializers
 
 from sdk.serializers.analytics import (
@@ -21,6 +20,43 @@ class SDKErrorResponseSerializer(serializers.Serializer):
     )
 
 
+class SDKEvaluationDenialResponseSerializer(SDKErrorResponseSerializer):
+    """Usage refusal; completed_results must not be rerun after a batch denial."""
+
+    code = serializers.CharField()
+    error_code = serializers.CharField(required=False, allow_blank=True)
+    dimension = serializers.CharField(required=False, allow_blank=True)
+    current_usage = serializers.FloatField(required=False)
+    limit = serializers.FloatField(required=False)
+    upgrade_cta = serializers.JSONField(required=False)
+    completed_results = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
+    failed_index = serializers.IntegerField(required=False, min_value=0)
+    window = serializers.CharField(required=False, allow_blank=True)
+    reset_at = serializers.DateTimeField(required=False)
+
+
+class SDKEvaluationFailedResponseSerializer(SDKErrorResponseSerializer):
+    """An evaluation that could not be graded; a batch stops at that item."""
+
+    code = serializers.CharField(required=False, allow_blank=True)
+    completed_results = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
+    failed_index = serializers.IntegerField(required=False, min_value=0)
+
+
+class SDKEvaluationServerErrorResponseSerializer(SDKErrorResponseSerializer):
+    """An unexpected server failure; a stopped batch keeps its earlier results."""
+
+    code = serializers.CharField(required=False, allow_blank=True)
+    completed_results = serializers.ListField(
+        child=serializers.JSONField(), required=False
+    )
+    failed_index = serializers.IntegerField(required=False, min_value=0)
+
+
 class ConfigureEvaluationsRequestSerializer(serializers.Serializer):
     eval_config = ConfigureEvaluationsSerializer()
     platform = serializers.CharField()
@@ -30,11 +66,19 @@ class ConfigureEvaluationsRequestSerializer(serializers.Serializer):
 
     class Meta:
         ref_name = "SDKConfigureEvaluationsRequest"
+        # The view forwards undeclared JSON values from request.data as provider
+        # credentials (including scalar strings); they are not object-only.
+        # Swagger UI shows nothing for additionalProperties: true, so the
+        # description is what tells SDK users where the credentials go.
         swagger_schema_fields = {
-            "additional_properties": openapi.Schema(
-                type=openapi.TYPE_OBJECT,
-                description="Provider-specific credential fields accepted at top level.",
-            )
+            "description": (
+                "Provider credential fields go at the top level of this request, "
+                "next to eval_config and platform. The langfuse platform requires "
+                "non-empty langfuse_secret_key, langfuse_public_key and "
+                "langfuse_host. Every undeclared top-level field is stored as a "
+                "credential."
+            ),
+            "additional_properties": True,
         }
 
 
@@ -53,8 +97,14 @@ class SDKStandaloneEvalInputSerializer(serializers.Serializer):
 
     class Meta:
         ref_name = "SDKStandaloneEvalInput"
+        # DRF ignores undeclared nested input fields regardless of JSON type.
+        # Keep their existing acceptance without claiming object-only values.
         swagger_schema_fields = {
-            "additional_properties": openapi.Schema(type=openapi.TYPE_OBJECT)
+            "description": (
+                "One evaluation input. Only input and max_tokens are read; extra "
+                "fields of any JSON type in this object are accepted and ignored."
+            ),
+            "additional_properties": True,
         }
 
 
@@ -132,11 +182,57 @@ class SDKCICDEvaluationRunAcceptedSerializer(serializers.Serializer):
     evaluation_run_id = serializers.UUIDField()
 
 
+class SDKCICDVerdictCheckSerializer(serializers.Serializer):
+    eval_template = serializers.CharField()
+    metric = serializers.ChoiceField(
+        choices=("pass_rate", "average_score"), allow_null=True
+    )
+    value = serializers.FloatField(allow_null=True)
+    min_value = serializers.FloatField(allow_null=True)
+    completed_count = serializers.IntegerField()
+    # Completed evaluations holding a usable result for the metric; a verdict
+    # fails the eval when this is lower than completed_count.
+    usable_count = serializers.IntegerField(allow_null=True)
+    failed_count = serializers.IntegerField()
+    baseline_value = serializers.FloatField(allow_null=True)
+    delta = serializers.FloatField(allow_null=True)
+    max_regression = serializers.FloatField(allow_null=True)
+    passed = serializers.BooleanField()
+    reasons = serializers.ListField(child=serializers.CharField())
+
+
+class SDKCICDBaselineDiffChoiceSerializer(serializers.Serializer):
+    value = serializers.FloatField(allow_null=True)
+    baseline_value = serializers.FloatField(allow_null=True)
+    delta = serializers.FloatField(allow_null=True)
+
+
+class SDKCICDBaselineDiffSerializer(serializers.Serializer):
+    eval_template = serializers.CharField()
+    value = serializers.FloatField(required=False, allow_null=True)
+    baseline_value = serializers.FloatField(required=False, allow_null=True)
+    delta = serializers.FloatField(required=False, allow_null=True)
+    choices = serializers.DictField(
+        child=SDKCICDBaselineDiffChoiceSerializer(), required=False
+    )
+
+
+class SDKCICDVerdictSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=("pass", "fail", "neutral"))
+    passed = serializers.BooleanField()
+    checks = SDKCICDVerdictCheckSerializer(many=True)
+    baseline_version = serializers.CharField(allow_null=True)
+    baseline_found = serializers.BooleanField(allow_null=True)
+    baseline_diff = SDKCICDBaselineDiffSerializer(many=True, allow_null=True)
+
+
 class SDKCICDEvaluationRunSummarySerializer(serializers.Serializer):
     id = serializers.UUIDField()
     project = serializers.CharField()
     version = serializers.CharField()
     results_summary = serializers.DictField()
+    # Present only for runs submitted with thresholds or a baseline_version.
+    verdict = SDKCICDVerdictSerializer(required=False)
 
 
 class SDKCICDEvaluationRunsResultSerializer(serializers.Serializer):
@@ -175,6 +271,7 @@ class SDKExecutionRunsDetailResultSerializer(ExecutionRunsSerializer):
     eval_explanation_summary_status = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    eval_explanation_summary_requested = serializers.BooleanField(required=False)
 
 
 class SDKSimulationMetricsResultSerializer(serializers.Serializer):
@@ -230,6 +327,7 @@ class SDKSimulationRunsResultSerializer(serializers.Serializer):
     eval_explanation_summary_status = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    eval_explanation_summary_requested = serializers.BooleanField(required=False)
     total_pages = serializers.IntegerField(required=False)
     current_page = serializers.IntegerField(required=False)
     count = serializers.IntegerField(required=False)
@@ -261,6 +359,7 @@ class SDKSimulationAnalyticsResultSerializer(serializers.Serializer):
     eval_explanation_summary_status = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
+    eval_explanation_summary_requested = serializers.BooleanField(required=False)
 
 
 class SDKSimulationAnalyticsResponseSerializer(serializers.Serializer):

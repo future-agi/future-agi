@@ -1,0 +1,34 @@
+schema: "connector-manifest/v1#app"
+id: "google-ads"
+version: "1.0.1"
+name: "Google Ads"
+description: "Google Ads API managing search, Performance Max campaigns, ad groups, keywords, and conversions."
+vendor:
+  name: "Google"
+  domains:
+    - "ads.google.com"
+    - "googleapis.com"
+    - "google.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "paid-search"
+  - "advertising"
+  - "performance-marketing"
+tags:
+  - "ppc"
+  - "search-ads"
+  - "gaql"
+  - "conversions"
+docsUrl: "https://developers.google.com/google-ads/api/docs/start"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.google.com/google-ads/api/docs/start"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

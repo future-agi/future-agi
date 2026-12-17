@@ -1,14 +1,14 @@
+import SelectionBar from "src/components/selection-bar";
 import {
   Badge,
   Box,
-  Button,
-  Divider,
   IconButton,
   Stack,
-  Typography,
+  useMediaQuery,
   useTheme,
 } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
+import "src/utils/ag-grid-setup";
 import React, {
   useCallback,
   useEffect,
@@ -21,7 +21,7 @@ import SvgColor from "src/components/svg-color";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import ColumnDropdown from "src/components/ColumnDropdown/ColumnDropdown";
-import FilterPanel from "src/components/filter-panel/FilterPanel";
+import { ObjectFilterPanel } from "src/components/filter";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
 import {
@@ -36,6 +36,66 @@ import { useAlertSheetFilterShallow } from "../../store/useAlertSheetFilterStore
 import { buildFilterParams } from "../../store/alertFilterState";
 import logger from "src/utils/logger";
 import { APP_CONSTANTS } from "src/utils/constants";
+
+// Below sm the issues panel is about 320 px wide. Shared out by flex, the Issue
+// column fell to 36 px and its header read "I". On a phone every column keeps a
+// width its header and its cells read in, and the grid scrolls sideways inside
+// itself. From sm up the columns are left as they are.
+const PHONE_COLUMN_MIN_WIDTH = {
+  message: 160,
+  type: 108,
+  resolved: 114,
+  // "dd-MM-yyyy, HH:mm" in full.
+  created_at: 140,
+  // The 71 px Actions button and the cell's 16 px padding on each side.
+  actions: 104,
+};
+
+function suppressIssueActionKeys({ event }) {
+  const button = event.target
+    .closest(".ag-cell")
+    ?.querySelector("button:enabled");
+  if (!button) return false;
+
+  const onButton = button.contains(event.target);
+  if (event.key === "Tab") {
+    // Enter the custom control from its cell, then let the grid move to
+    // the adjacent cell when tabbing out of the control.
+    if (onButton || event.shiftKey) return false;
+    event.preventDefault();
+    button.focus({ preventScroll: true });
+    return true;
+  }
+
+  if (!["Enter", " ", "F2"].includes(event.key)) return false;
+  // Once focused, the button handles Enter and Space natively. Don't let
+  // the grid use Space to change the selected issue instead.
+  if (onButton && event.key !== "F2") return true;
+  event.preventDefault();
+  if (event.repeat) return true;
+
+  button.focus({ preventScroll: true });
+  if (event.key === " ") {
+    // Opening on keydown would send the Space keyup to the newly focused
+    // menu item, which would activate it. Match native button timing.
+    const press = new AbortController();
+    const options = { signal: press.signal };
+    button.addEventListener("blur", () => press.abort(), options);
+    button.addEventListener(
+      "keyup",
+      (release) => {
+        if (release.key !== " ") return;
+        release.preventDefault();
+        press.abort();
+        button.click();
+      },
+      options,
+    );
+  } else {
+    button.click();
+  }
+  return true;
+}
 
 const TableAction = () => {
   const { activeFilters, hasValidFilters, setActiveFilters } =
@@ -108,7 +168,13 @@ const TableAction = () => {
 
   return (
     <>
-      <Stack direction={"row"} gap={2.5}>
+      <Stack
+        direction={"row"}
+        gap={2.5}
+        sx={(theme) => ({
+          [theme.breakpoints.down("sm")]: { flexShrink: 0, marginLeft: "auto" },
+        })}
+      >
         <IconButton
           ref={filterRef}
           onClick={() => setOpenFilter(true)}
@@ -159,7 +225,7 @@ const TableAction = () => {
           />
         </IconButton>
       </Stack>
-      <FilterPanel
+      <ObjectFilterPanel
         anchorEl={filterRef?.current}
         open={openFilter}
         onClose={() => setOpenFilter(false)}
@@ -183,7 +249,6 @@ const TableAction = () => {
 };
 
 const RowActions = () => {
-  const theme = useTheme();
   const {
     selectedRows,
     handleCancelSelection,
@@ -194,67 +259,28 @@ const RowActions = () => {
     excludingIds,
   } = useAlertSheetView();
 
-  const message = selectedAll
-    ? `${totalRows - excludingIds?.length} Selected`
-    : `${selectedRows.length} Selected`;
+  const count = selectedAll
+    ? totalRows - excludingIds?.length
+    : selectedRows.length;
 
   return (
-    <Stack
-      direction={"row"}
-      gap={2}
-      alignItems={"center"}
-      sx={{
-        border: "1px solid",
-        borderColor: "divider",
-        borderRadius: 0.5,
-        padding: theme.spacing(0, 2),
-        height: "38px",
-      }}
-    >
-      <Typography
-        variant="s1"
-        fontWeight={"fontWeightMedium"}
-        color={"primary.main"}
-      >
-        {message}
-      </Typography>
-      <Divider
-        orientation="vertical"
-        sx={{
-          borderColor: "divider",
-          height: "80%",
-        }}
-      />
-      <Button
-        variant="text"
-        size="small"
-        onClick={handleResolveAlerts}
-        disabled={isResolving}
-        sx={{
-          mr: 1,
-          typography: "s1",
-          color: "text.primary",
-          fontWeight: "fontWeightRegular",
-        }}
-        startIcon={<SvgColor src="/assets/icons/status/success.svg" />}
-      >
-        Resolve issues
-      </Button>
-      <Divider
-        orientation="vertical"
-        sx={{
-          borderColor: "divider",
-          height: "80%",
-        }}
-      />
-      <Button onClick={handleCancelSelection} size="small" variant="text">
-        Cancel
-      </Button>
-    </Stack>
+    <SelectionBar
+      count={count}
+      onCancel={handleCancelSelection}
+      actions={[
+        {
+          label: "Resolve issues",
+          icon: "solar:check-circle-linear",
+          onClick: handleResolveAlerts,
+          disabled: isResolving,
+        },
+      ]}
+    />
   );
 };
 
 export default function Issues() {
+  const theme = useTheme();
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
   const {
     columnDefs,
@@ -278,6 +304,24 @@ export default function Issues() {
 
   const timeoutRef = useRef(null);
   const agGridRef = useRef();
+
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
+  const shownColumnDefs = useMemo(
+    () =>
+      isPhone
+        ? columnDefs?.map((def) => ({
+            ...def,
+            minWidth: Math.max(
+              def.minWidth ?? 0,
+              PHONE_COLUMN_MIN_WIDTH[def.field] ?? 0,
+            ),
+            ...(def.field === "actions" && {
+              suppressKeyboardEvent: suppressIssueActionKeys,
+            }),
+          }))
+        : columnDefs,
+    [columnDefs, isPhone],
+  );
 
   useEffect(() => {
     if (agGridRef.current) {
@@ -540,11 +584,20 @@ export default function Issues() {
         direction={"row"}
         alignItems={"center"}
         justifyContent={"space-between"}
+        // On a phone the issues panel is narrower than the 360px search box,
+        // so the search shrinks to share the row with the filter and column
+        // buttons, and anything that still does not fit wraps under it.
+        sx={(theme) => ({
+          [theme.breakpoints.down("sm")]: { flexWrap: "wrap", gap: "12px" },
+        })}
       >
         <FormSearchField
           size="small"
           placeholder="Search"
-          sx={{ minWidth: "360px" }}
+          sx={{
+            minWidth: "360px",
+            [theme.breakpoints.down("sm")]: { minWidth: 0, flex: "1 1 200px" },
+          }}
           searchQuery={searchQuery}
           onChange={(e) => onSearchQueryChange(e.target.value)}
         />
@@ -554,11 +607,23 @@ export default function Issues() {
           <TableAction />
         )}
       </Stack>
-      <Box className="ag-theme-quartz" sx={{ height: "calc(100vh - 215px)" }}>
+      <Box
+        className="ag-theme-quartz"
+        sx={{
+          height: "calc(100vh - 215px)",
+          // Bound the grid viewport without shrinking columns; AG Grid keeps
+          // the header and rows in sync as its own viewport scrolls.
+          [theme.breakpoints.down("sm")]: {
+            width: "100%",
+            maxWidth: "100%",
+            overflow: "hidden",
+          },
+        }}
+      >
         <AgGridReact
           ref={agGridRef}
           theme={agTheme}
-          columnDefs={columnDefs}
+          columnDefs={shownColumnDefs}
           defaultColDef={defaultColDef}
           {...gridOptions}
           serverSideInitialRowCount={10}

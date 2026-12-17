@@ -1430,14 +1430,13 @@ _CH_TABLE_COLUMNS_SQL = (
 
 
 def ensure_landing_tables(
-    ch, source: SourceInventory, *, include_usage_schema: bool, pg
+    ch, source: SourceInventory, *, definitions: dict[str, str], pg
 ) -> tuple[list[str], list[str]]:
     """Create absent landing tables and ADD PG columns PeerDB would have added.
 
     ``pg`` holds the capture state: a table that gains a column is
     re-snapshotted (``add_source_columns``).
     """
-    definitions = landing_definitions(source, include_usage_schema=include_usage_schema)
     existing = {
         row[0]
         for row in ch.query(
@@ -1578,6 +1577,10 @@ def install(
             "PeerDB replication objects exist; rerun with --takeover-peerdb to "
             "drop them (PeerDB must be stopped)"
         )
+    # Qualify the source before takeover can discard slots or capture can write.
+    definitions = landing_definitions(
+        source, include_usage_schema=config.include_usage_schema
+    )
     stats: Counter = Counter()
     # The session lock is re-entrant: the versioned writer below nests in it.
     with advisory_lock(pg, wait=True):
@@ -1587,7 +1590,7 @@ def install(
         capture = install_capture(pg, tables)
         # 2. Landing tables in the exact PeerDB-created shape.
         created, added = ensure_landing_tables(
-            ch, source, include_usage_schema=config.include_usage_schema, pg=pg
+            ch, source, definitions=definitions, pg=pg
         )
         # 3. Derived usage columns, dictionaries, views and full qualification,
         #    through the PeerDB-path installer unchanged.

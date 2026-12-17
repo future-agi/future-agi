@@ -39,6 +39,10 @@ import { useSelectedScenariosStore } from "src/sections/test/TestRuns/states";
 import { AGENT_TYPES } from "../../../../agents/constants";
 import SvgColor from "../../../../../components/svg-color";
 import ModalWrapper from "../../../../../components/ModalWrapper/ModalWrapper";
+import {
+  skippedSavedRowCount,
+  skippedSavedRowsMessage,
+} from "src/sections/test/skippedSavedRows";
 
 const SimulationDetailHeader = ({ onBack }) => {
   const theme = useTheme();
@@ -202,10 +206,14 @@ const SimulationDetailHeader = ({ onBack }) => {
         {},
       );
     },
-    onSuccess: () => {
+    onSuccess: (response) => {
       enqueueSnackbar("Simulation started successfully", {
         variant: "success",
       });
+      const skippedRows = skippedSavedRowsMessage(
+        skippedSavedRowCount(response?.data),
+      );
+      if (skippedRows) enqueueSnackbar(skippedRows, { variant: "info" });
       refreshGrid();
     },
     onError: (error) => {
@@ -259,10 +267,9 @@ const SimulationDetailHeader = ({ onBack }) => {
             size="small"
             sx={{
               border: `1px solid ${theme.palette.divider}`,
-              borderRadius: 1,
             }}
           >
-            <Iconify icon="eva:arrow-back-fill" width={18} height={18} />
+            <Iconify icon="solar:arrow-left-linear" width={20} height={20} />
           </IconButton>
 
           <Tooltip
@@ -284,7 +291,6 @@ const SimulationDetailHeader = ({ onBack }) => {
             label={`${executionsCount} run${executionsCount !== 1 ? "s" : ""}`}
             size="small"
             variant="outlined"
-            sx={{ height: 24, fontSize: "0.7rem" }}
           />
 
           {/* Spacer */}
@@ -301,7 +307,7 @@ const SimulationDetailHeader = ({ onBack }) => {
               {/* Version Dropdown */}
               <Box display="flex" alignItems="center" gap={0.5}>
                 <Iconify
-                  icon="mdi:source-branch"
+                  icon="solar:git-branch-linear"
                   width={16}
                   sx={{ color: "text.secondary" }}
                 />
@@ -329,8 +335,8 @@ const SimulationDetailHeader = ({ onBack }) => {
                 onClick={() => setScenarioPopoverOpen(true)}
                 startIcon={
                   <SvgColor
+                    width={16}
                     src="/assets/icons/navbar/ic_sessions.svg"
-                    sx={{ width: "16px", height: "16px" }}
                   />
                 }
               >
@@ -350,13 +356,7 @@ const SimulationDetailHeader = ({ onBack }) => {
                 size="small"
                 onClick={() => setOpenEvaluation(DRAWER_OPEN_ENUMS.EVALS)}
                 startIcon={
-                  <Iconify
-                    sx={{
-                      height: "16px",
-                      width: "16px",
-                    }}
-                    icon="material-symbols:check-circle-outline"
-                  />
+                  <Iconify width={16} icon="solar:check-circle-linear" />
                 }
               >
                 Evals ({evals.length})
@@ -405,13 +405,13 @@ const SimulationDetailHeader = ({ onBack }) => {
             onChange={(e) => setSearchQuery(e.target.value)}
             sx={{ width: 250 }}
             InputProps={{
-              sx: { fontSize: "0.85rem" },
+              sx: { fontSize: "0.875rem" },
               startAdornment: (
                 <InputAdornment position="start">
                   <Iconify
-                    icon="eva:search-fill"
+                    icon="solar:magnifier-linear"
                     width={16}
-                    sx={{ color: "text.disabled" }}
+                    sx={{ color: "text.secondary" }}
                   />
                 </InputAdornment>
               ),
@@ -422,7 +422,7 @@ const SimulationDetailHeader = ({ onBack }) => {
                     onClick={() => setSearchQuery("")}
                     sx={{ p: 0.25 }}
                   >
-                    <Iconify icon="eva:close-fill" width={14} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 </InputAdornment>
               ),
@@ -447,14 +447,14 @@ const SimulationDetailHeader = ({ onBack }) => {
         title={`Delete Simulation${selectedCount !== 1 ? "s" : ""}`}
         subTitle="Deleting these runs will remove all simulation results and call details permanently. Are you sure you want to proceed?"
         isValid={true}
-        modalWidth="480px"
+        modalWidth="560px"
         onSubmit={() => deleteExecutions.mutate()}
         onCancelBtn={() => setOpenEvaluation(null)}
         actionBtnTitle="Delete"
         actionBtnSx={{
-          bgcolor: "red.500",
+          bgcolor: "status.danger.solid",
           color: "common.white",
-          "&:hover": { bgcolor: "red.600" },
+          "&:hover": { bgcolor: "status.danger.solid" },
         }}
         isLoading={deleteExecutions.isPending}
       />

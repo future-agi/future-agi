@@ -1,5 +1,6 @@
 eval_id: 89
 name: detect_hallucination
+display_name: "Detect Hallucination"
 description: Identifies if the model fabricated facts or added information that was not present in the input or reference.
 criteria: "You are evaluating whether the output contains fabricated information not present in the provided context.\n\n\
   ## Criteria\n\n1. Factual verification: Every specific claim (names, dates, numbers, events) must exist in the context.\n\
@@ -16,7 +17,8 @@ criteria: "You are evaluating whether the output contains fabricated information
   \ of its real-world accuracy.\n\n## Inputs\n\n<input>{{input}}</input>\n\n<output>{{output}}</output>\n\n<context>{{context}}</context>"
 eval_tags:
 - Hallucination
-- RAG
+- Accuracy
+offered_in_environments: true
 visible_ui: true
 permissions:
   allow_edit: false

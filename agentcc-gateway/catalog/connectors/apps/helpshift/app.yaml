@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "helpshift"
+version: "1.0.1"
+name: "Helpshift"
+description: "In-app mobile and gaming customer support platform with bot workflows and multilingual FAQs."
+vendor:
+  name: "Helpshift"
+  domains:
+    - "helpshift.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "mobile-support"
+  - "in-app-chat"
+  - "customer-support"
+tags:
+  - "mobile"
+  - "gaming-cx"
+  - "issues"
+  - "faqs"
+docsUrl: "https://apidocs.helpshift.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.helpshift.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

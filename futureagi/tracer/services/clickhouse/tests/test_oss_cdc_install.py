@@ -396,7 +396,7 @@ def test_apply_only_allows_packaged_derived_ddl_and_receipt(harness):
         ):
             with pytest.raises(cli.InstallError, match="packaged DDL"):
                 client.command(sql)
-        with pytest.raises(cli.InstallError, match="verified derived migration"):
+        with pytest.raises(cli.InstallError, match="verified packaged migration"):
             client.insert("spans", [[1]], ["id"])
         migration = cli.upgrade.migration_file("cdc_002_usage_eval_fields.sql")
         statements = cli.apply_schema.split_statements(migration.path.read_text())
@@ -446,7 +446,7 @@ def test_native_write_boundary_rejects_cdc_and_source_ddl(harness, monkeypatch):
         ):
             with pytest.raises(cli.InstallError, match="packaged DDL"):
                 client.command(sql)
-        with pytest.raises(cli.InstallError, match="verified derived migration"):
+        with pytest.raises(cli.InstallError, match="verified packaged migration"):
             client.insert("schema_versions", [], ["filename"])
         client.command(cli.native.native_definitions("default")["traces"])
         return ("traces",)
@@ -662,3 +662,45 @@ def test_main_sanitizes_driver_error_and_never_retries(monkeypatch, capsys):
         and "secret" not in out.err
         and "customer-value" not in out.err
     )
+
+
+def test_main_prints_bootstrap_error_columns_while_keeping_driver_errors_class_only(
+    monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        cli.Config, "from_env", Mock(return_value=cli.Config.from_env({}))
+    )
+    monkeypatch.setattr(cli, "_wall_clock_limit", lambda *_: nullcontext())
+
+    for error, expected_fragments in (
+        (
+            cli.native.NativeBootstrapError(
+                "spans: incompatible native table contract "
+                "(spans: missing/unexpected columns ['extra_col'])"
+            ),
+            ("NativeBootstrapError", "extra_col", "missing/unexpected columns"),
+        ),
+        (
+            cli.core.BootstrapError(
+                "spans.duration: incompatible type/default expression"
+            ),
+            ("BootstrapError", "spans.duration"),
+        ),
+    ):
+        monkeypatch.setattr(cli, "run", Mock(side_effect=error))
+        assert cli.main(["--apply"]) == 1
+        err = capsys.readouterr().err
+        for fragment in expected_fragments:
+            assert fragment in err
+        assert "no automatic retry or cleanup" in err
+
+    monkeypatch.setattr(
+        cli,
+        "run",
+        Mock(side_effect=RuntimeError("password=secret-dsn; DEFAULT 'secret-default'")),
+    )
+    assert cli.main(["--apply"]) == 1
+    driver_err = capsys.readouterr().err
+    assert "RuntimeError" in driver_err
+    assert "secret-dsn" not in driver_err
+    assert "secret-default" not in driver_err

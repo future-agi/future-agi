@@ -1,9 +1,15 @@
 import { describe, it, expect } from "vitest";
+import { apiPath } from "src/api/contracts/api-surface";
+import {
+  validateContractedRequestConfig,
+  validateContractedResponse,
+} from "src/api/contracts/openapi-contract";
 import {
   PREFLIGHT_CONNECTOR,
   PROVIDER_TO_CONNECTOR,
   environmentNameFor,
   draftToPreflightPayload,
+  isValidSubfolder,
 } from "../preflightPayload";
 
 const repoDraft = (over = {}) => ({
@@ -25,8 +31,10 @@ describe("PREFLIGHT_CONNECTOR / PROVIDER_TO_CONNECTOR", () => {
       VAPI: "vapi",
       RETELL: "retell",
       RETELL_CHAT: "retell_chat",
+      CHAT_ENDPOINT: "http",
       LIVEKIT: "livekit",
       PHONE: "phone",
+      CUA_ENDPOINT: "cua_endpoint",
     });
   });
 
@@ -35,6 +43,8 @@ describe("PREFLIGHT_CONNECTOR / PROVIDER_TO_CONNECTOR", () => {
       vapi: "vapi",
       retell: "retell",
       retell_chat: "retell_chat",
+      chat_endpoint: "http",
+      others: "http",
       livekit: "livekit",
       other: "phone",
     });
@@ -102,6 +112,25 @@ describe("draftToPreflightPayload — repo", () => {
     expect("installation_id" in pub.source).toBe(false);
   });
 
+  it("sends the agent folder as source.subfolder, trimmed of ./ and trailing slashes", () => {
+    const { payload } = draftToPreflightPayload(repoDraft({ subfolder: " ./agents/support/ " }));
+    expect(payload.source.subfolder).toBe("agents/support");
+    expect("subfolder" in draftToPreflightPayload(repoDraft({ subfolder: "  " })).payload.source).toBe(false);
+  });
+
+  it.each([
+    ["", true],
+    ["agents/support", true],
+    ["agents/support/", true],
+    ["/agents", false],
+    ["agents/../secrets", false],
+    ["agents/./support", false],
+    ["agents//support", false],
+    ["agents/sup port", false],
+  ])("accepts %j as an agent folder: %s", (value, valid) => {
+    expect(isValidSubfolder(value)).toBe(valid);
+  });
+
   it("adds security only when egress yields at least one public domain", () => {
     const { payload } = draftToPreflightPayload(
       repoDraft({ egress: "api.acme.com, localhost" }),
@@ -130,6 +159,14 @@ describe("draftToPreflightPayload — repo", () => {
     const { payload, skipped } = draftToPreflightPayload(repoDraft({ value: "not a repo" }));
     expect(payload).toBeUndefined();
     expect(skipped).toBe("Repository must be owner/repo");
+  });
+
+  it("skips an invalid subfolder instead of silently dropping it", () => {
+    const { payload, skipped } = draftToPreflightPayload(
+      repoDraft({ subfolder: "agents/../secrets" }),
+    );
+    expect(payload).toBeUndefined();
+    expect(skipped).toBe("Subfolder must be a relative path inside the repository");
   });
 });
 
@@ -189,6 +226,38 @@ describe("draftToPreflightPayload — platform", () => {
       inbound: true,
       target_speaks_first: true,
     });
+  });
+
+  it("maps livekit in phone mode to the number and prompt only, always inbound", () => {
+    const { payload } = draftToPreflightPayload(
+      platformDraft({
+        provider: "livekit",
+        agentId: undefined,
+        agentMode: "prompt",
+        prompt: " You handle returns. ",
+        callDirection: "outbound",
+        contact: {
+          mode: "phone",
+          inboundCalls: false,
+          agentSpeaksFirst: true,
+          countryCode: "+1",
+          number: "4155550100",
+        },
+      }),
+    );
+    expect(payload.agent).toStrictEqual({
+      connector: "livekit",
+      mode: "connect_only",
+      config: {
+        phone_number: "+14155550100",
+        target_system_prompt: "You handle returns.",
+        inbound: true,
+        target_speaks_first: true,
+      },
+      secret_refs: {},
+      call_direction: "inbound",
+    });
+    expect(payload.metadata.name).toBe("phone-agent");
   });
 
   it("skips a livekit draft that has no system prompt", () => {
@@ -264,21 +333,29 @@ describe("draftToPreflightPayload — platform", () => {
     expect(payload.agent.call_direction).toBe("inbound");
   });
 
-  it("Vapi in phone mode keeps the toggle's direction (only Others is locked)", () => {
-    const { payload } = draftToPreflightPayload(
-      platformDraft({
-        contact: {
-          mode: "phone",
-          countryCode: "+1",
-          number: "4155550100",
-          inboundCalls: false,
-          agentSpeaksFirst: false,
-        },
-        callDirection: "outbound",
-      }),
-    );
-    expect(payload.agent.config.inbound).toBe(false);
-    expect(payload.agent.call_direction).toBe("outbound");
+  describe.each(["vapi", "retell"])("%s phone drafts", (provider) => {
+    const contact = { mode: "phone", countryCode: "+1", number: "4155550100", agentSpeaksFirst: false };
+
+    it.each([
+      ["call direction", { callDirection: "outbound", contact }],
+      ["contact setting", { contact: { ...contact, inboundCalls: false } }],
+    ])("refuses the saved outbound %s without changing the draft", (_, fields) => {
+      const draft = platformDraft({ provider, ...fields });
+      const original = structuredClone(draft);
+      expect(draftToPreflightPayload(draft)).toStrictEqual({
+        skipped: "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.",
+      });
+      expect(draft).toStrictEqual(original);
+    });
+
+    it("builds an inbound payload for a new phone draft", () => {
+      const { payload } = draftToPreflightPayload(platformDraft({ provider, contact }));
+      expect(payload.agent).toMatchObject({
+        connector: provider,
+        call_direction: "inbound",
+        config: { phone_number: "+14155550100", inbound: true, target_speaks_first: false },
+      });
+    });
   });
 
   it("skips a provider outside the connector enum", () => {
@@ -303,7 +380,79 @@ describe("draftToPreflightPayload — platform", () => {
   });
 });
 
+describe("code build entry selection", () => {
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])("sends the picked entry of a $kind source as metadata.agent_entry", (source) => {
+    const result = draftToPreflightPayload({ ...source, entry: "agents/billing.py" });
+    expect(result.skipped).toBeUndefined();
+    expect(result.payload.metadata.agent_entry).toBe("agents/billing.py");
+  });
+
+  it.each([repoDraft(), { kind: "upload", archive_artifact_id: "art_1" }])(
+    "leaves agent_entry out of a $kind source with no picked entry",
+    (source) => {
+      const result = draftToPreflightPayload({ ...source, entry: "" });
+      expect(result.skipped).toBeUndefined();
+      expect(result.payload.metadata).not.toHaveProperty("agent_entry");
+    },
+  );
+
+  const twoFound = [
+    { name: "support", subfolder: "agents", entry: "agents/support.py" },
+    { name: "billing", subfolder: "agents", entry: "agents/billing.py" },
+  ];
+
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])(
+    "sends the picked one of two found agents on a $kind source, not the first",
+    (source) => {
+      const [support, billing] = twoFound;
+      const result = draftToPreflightPayload({
+        ...source,
+        entry: billing.entry,
+      });
+
+      expect(result.skipped).toBeUndefined();
+      expect(result.payload.metadata.agent_entry).toBe("agents/billing.py");
+      expect(result.payload.metadata.agent_entry).not.toBe(support.entry);
+    },
+  );
+
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])(
+    "builds either of two found agents on a $kind source without refusing",
+    (source) => {
+      const sent = twoFound.map((agent) => {
+        const result = draftToPreflightPayload({
+          ...source,
+          entry: agent.entry,
+        });
+        expect(result.skipped).toBeUndefined();
+        return result.payload.metadata.agent_entry;
+      });
+
+      expect(sent).toEqual(["agents/support.py", "agents/billing.py"]);
+    },
+  );
+});
+
 describe("draftToPreflightPayload — upload", () => {
+  it("allows a whole-source upload without an entry selection", () => {
+    const { payload, skipped } = draftToPreflightPayload({
+      kind: "upload",
+      archive_artifact_id: "art_1",
+      entry: "",
+    });
+    expect(skipped).toBeUndefined();
+    expect(payload.source).toStrictEqual({ kind: "archive", archive_artifact_id: "art_1" });
+  });
+
   it("maps an uploaded archive to source.kind archive", () => {
     const { payload, skipped } = draftToPreflightPayload({
       kind: "upload",
@@ -391,5 +540,497 @@ describe("draftToPreflightPayload — parallelism ceiling", () => {
 
   it("omits runtime entirely for a single world", () => {
     expect(runtimeFor(1)).toBeUndefined();
+  });
+});
+
+describe("draftToPreflightPayload — observability choice", () => {
+  const uploadDraft = (over = {}) => ({
+    kind: "upload",
+    archive_artifact_id: "5b0c7a7e-2f7e-4c55-9a1f-1f3c2b8d9e10",
+    folderName: "agent",
+    files: [{ name: "agent.py" }],
+    ...over,
+  });
+  const platformDraft = (over = {}) => ({
+    kind: "platform",
+    provider: "vapi",
+    agentId: "asst_1",
+    ...over,
+  });
+
+  it("sends metadata.observability_enabled true for a repo draft that asked for it", () => {
+    const { payload } = draftToPreflightPayload(repoDraft({ observabilityEnabled: true }));
+    expect(payload.metadata.observability_enabled).toBe(true);
+  });
+
+  it("sends metadata.observability_enabled true for an upload draft that asked for it", () => {
+    const { payload } = draftToPreflightPayload(uploadDraft({ observabilityEnabled: true }));
+    expect(payload.metadata.observability_enabled).toBe(true);
+  });
+
+  it("sends no key when the repo or upload draft did not ask, or left it unset", () => {
+    [repoDraft, uploadDraft].forEach((make) => {
+      [{ observabilityEnabled: false }, {}].forEach((over) => {
+        const { payload } = draftToPreflightPayload(make(over));
+        expect("observability_enabled" in payload.metadata).toBe(false);
+      });
+    });
+  });
+
+  it("sends no key for any value other than boolean true", () => {
+    const { payload } = draftToPreflightPayload(repoDraft({ observabilityEnabled: "true" }));
+    expect("observability_enabled" in payload.metadata).toBe(false);
+  });
+
+  it("a platform draft with observabilityEnabled true sends no key", () => {
+    const { payload } = draftToPreflightPayload(platformDraft({ observabilityEnabled: true }));
+    expect("observability_enabled" in payload.metadata).toBe(false);
+  });
+
+  // The client checks every request body against the generated contract before
+  // sending it outside production; a body it refuses never leaves the browser.
+  describe.each([
+    ["create", "/simulate/api/harness-jobs/"],
+    ["preflight", "/simulate/api/harness-jobs/preflight/"],
+  ])("the %s request contract", (_name, template) => {
+    it.each([
+      ["a repo draft", repoDraft],
+      ["an upload draft", uploadDraft],
+    ])("accepts the body of %s that asked for observability", (_label, make) => {
+      const { payload } = draftToPreflightPayload(make({ observabilityEnabled: true }));
+      expect(payload.metadata).toHaveProperty("observability_enabled", true);
+
+      const result = validateContractedRequestConfig({
+        url: apiPath(template),
+        method: "post",
+        data: payload,
+      });
+
+      expect(result.skipped).toBeUndefined();
+      expect(result.endpoint).toBeDefined();
+      expect(result.error).toBeUndefined();
+      expect(result.ok).toBe(true);
+    });
+  });
+});
+
+describe("draftToPreflightPayload — cua_endpoint", () => {
+  it("maps remote CUA endpoint drafts for browser and desktop surfaces and enforces https", () => {
+    expect(
+      draftToPreflightPayload({
+        kind: "cua_endpoint",
+        endpoint: "http://agent.example.com/turn",
+        surface: "browser",
+      }),
+    ).toEqual({ skipped: "Remote CUA endpoint must use https://" });
+
+    const cuaSecretRef = {
+      manager: "platform-vault",
+      key: "harness-cua_endpoint_token-abc",
+      version: "1",
+      purpose: "target_provider",
+    };
+    const browser = draftToPreflightPayload({
+      kind: "cua_endpoint",
+      endpoint: "https://agent.customer.example.com/turn",
+      surface: "browser",
+      secret_refs: { CUA_ENDPOINT_TOKEN: cuaSecretRef },
+    }).payload;
+    expect(browser.source).toEqual({
+      kind: "remote",
+      endpoint: "https://agent.customer.example.com/turn",
+    });
+    expect(browser.agent).toEqual({
+      connector: "cua_endpoint",
+      config: {},
+      secret_refs: { CUA_ENDPOINT_TOKEN: cuaSecretRef },
+    });
+    expect(browser.metadata.surface_works_by).toBe("page");
+    expect(browser.metadata.desktop_environment).toBeUndefined();
+    expect(browser.metadata.name).toBe("agent.customer.example.com");
+
+    const desktop = draftToPreflightPayload({
+      kind: "cua_endpoint",
+      displayName: "Ops Desktop Agent",
+      endpoint: "https://cua.partner-ai.io:8443/v1/turn",
+      surface: "desktop",
+    }).payload;
+    expect(desktop.metadata.name).toBe("Ops Desktop Agent");
+    expect(desktop.metadata.surface_works_by).toBe("screen");
+    expect(desktop.metadata.desktop_environment).toEqual({ width: 1280, height: 800 });
+
+    for (const template of [
+      "/simulate/api/harness-jobs/",
+      "/simulate/api/harness-jobs/preflight/",
+    ]) {
+      for (const candidate of [browser, desktop]) {
+        const result = validateContractedRequestConfig({
+          url: apiPath(template),
+          method: "post",
+          data: candidate,
+        });
+        expect(result.skipped).toBeUndefined();
+        expect(result.error).toBeUndefined();
+        expect(result.ok).toBe(true);
+      }
+    }
+  });
+});
+
+describe("response contracts — preflight and agent scan", () => {
+  it("accepts warn preflight responses with verdict, issues, missing_env_prompt, prebuild_gate, and credentials.verdict", () => {
+    const result = validateContractedResponse({
+      config: { url: apiPath("/simulate/api/harness-jobs/preflight/"), method: "post" },
+      status: 200,
+      data: {
+        ready_to_submit: true,
+        state: "connected",
+        verdict: "warn",
+        warnings: [
+          {
+            code: "missing_env_values",
+            message: "Missing OPENAI_API_KEY.",
+            fix_suggestion: "Add OPENAI_API_KEY below.",
+            evidence: ["OPENAI_API_KEY"],
+          },
+        ],
+        blocks: [],
+        info_notes: [
+          {
+            code: "dynamic_tools_or_prompt",
+            message: "Dynamic tools.",
+            fix_suggestion: "",
+            evidence: [],
+          },
+        ],
+        missing_env_prompt: {
+          required: ["OPENAI_API_KEY"],
+          either_or_groups: [],
+          optional: ["LOG_LEVEL"],
+          all_required: ["OPENAI_API_KEY"],
+          all_optional: ["LOG_LEVEL"],
+        },
+        prebuild_gate: {
+          verdict: "warn",
+          should_start_sandbox: true,
+          agent_found: true,
+          entrypoints: ["agent.py"],
+          framework: "langgraph",
+          framework_version: null,
+          secondary_frameworks: [],
+          tools: [{ name: "search", file: "agent.py" }],
+          tool_names: ["search"],
+          prompt: {
+            has_prompt: true,
+            text: "You are helpful.",
+            prompt_text: "You are helpful.",
+            files: [],
+            prompt_files: [],
+            prompt_source: "inline",
+            evidence: [],
+            confidence: "high",
+          },
+          env_vars: {
+            required: ["OPENAI_API_KEY"],
+            optional: [],
+            either_or_groups: [],
+            all_names: ["OPENAI_API_KEY"],
+            evidence: {},
+            confidence: "high",
+          },
+          run_mode: "http",
+          install_command: "pip install -r requirements.txt",
+          install_family: "pip",
+          start_command: "python agent.py",
+          confidence: { overall: "high" },
+          evidence: ["agent.py:1"],
+          suggested_subfolders: [],
+          source_stats: {
+            total_files: 3,
+            total_bytes: 512,
+            code_or_config_files: 2,
+            skipped_oversized_files: 0,
+            subfolder: "",
+          },
+          estimated_compute_saved: {
+            sandbox_skipped: false,
+            sandbox_seconds: 0,
+            estimated_credits: 0,
+          },
+          elapsed_ms: 12.5,
+        },
+        checks: [
+          {
+            id: "credentials_present",
+            label: "Required credentials",
+            status: "warn",
+            detail: "Missing OPENAI_API_KEY",
+            missing: ["OPENAI_API_KEY"],
+            fix: "Add OPENAI_API_KEY",
+            reason_code: "missing_env_values",
+          },
+        ],
+        credentials: {
+          scanned_files: 3,
+          detected_connectors: [],
+          requirements: [],
+          credential_choices: [],
+          probe: [],
+          verdict: "warn",
+        },
+        parallelism_enabled: false,
+        effective_parallelism: 1,
+        resource_profile: null,
+        snapshot: {},
+        rejected: [],
+        credential_files: [],
+      },
+    });
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    expect(result.ok).toBe(true);
+  });
+
+  it("accepts agent scan responses with null tools and tools_counted=false", () => {
+    const result = validateContractedResponse({
+      config: {
+        url: apiPath("/simulate/agents/scan/{scan_id}/", {
+          scan_id: "11111111-1111-4111-8111-111111111111",
+        }),
+        method: "get",
+      },
+      status: 200,
+      data: {
+        id: "11111111-1111-4111-8111-111111111111",
+        status: "found",
+        kind: "github",
+        repository: "acme/omega",
+        ref: "main",
+        commit_sha: "a".repeat(40),
+        agents: [
+          {
+            name: "omega",
+            subfolder: "",
+            entry: "agent.py",
+            entry_options: [{ path: "agent.py", reason: "picked" }],
+            framework: { name: "other", version: null, label: "Omega" },
+            confidence: "high",
+            evidence: ["agent.py"],
+            env_names: [],
+            required_env_names: [],
+            required_env_choices: [],
+            estimates: { tools: null, prompt_files: 1, tools_counted: false },
+            connected_agent_id: null,
+          },
+        ],
+        truncated: false,
+        error: null,
+        failure: null,
+      },
+    });
+
+    expect(result.skipped).toBeUndefined();
+    expect(result.error).toBeUndefined();
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe("draftToPreflightPayload — hosted platform execution modes", () => {
+  it.each([
+    ["vapi", "voice", "assistant_id"],
+    ["retell", "voice", "agent_id"],
+    ["retell_chat", "chat", "agent_id"],
+  ])(
+    "maps %s provider_import with GitHub source and optional webhook routing, and validates against OpenAPI",
+    (provider, agentType, idKey) => {
+      const { payload } = draftToPreflightPayload({
+        kind: "platform",
+        agentType,
+        provider,
+        executionMode: "provider_import",
+        agentId: "target_123",
+        repoUrl: "https://github.com/acme/tool-server/tree/release",
+        repoSubfolder: "services/tools",
+        repoVisibility: "private",
+        repoInstallationId: "9988",
+        toolPath: "/provider/tools",
+        eventPath: "/provider/events",
+        publicCapability: "tools_api",
+        ...(agentType === "voice"
+          ? {
+              callDirection: "inbound",
+              contact: { mode: "web", inboundCalls: true, agentSpeaksFirst: true },
+            }
+          : {}),
+      });
+
+      expect(payload.source).toStrictEqual({
+        kind: "github",
+        repository: "acme/tool-server",
+        ref: "release",
+        subfolder: "services/tools",
+        visibility: "private",
+        installation_id: "9988",
+      });
+      expect(payload.agent).toStrictEqual({
+        connector: provider,
+        mode: "provider_import",
+        config: {
+          [idKey]: "target_123",
+          tool_path: "/provider/tools",
+          event_path: "/provider/events",
+          public_capability: "tools_api",
+          ...(agentType === "voice" ? { inbound: true, target_speaks_first: true } : {}),
+        },
+        secret_refs: {},
+        ...(agentType === "voice" ? { call_direction: "inbound" } : {}),
+      });
+
+      for (const template of [
+        "/simulate/api/harness-jobs/",
+        "/simulate/api/harness-jobs/preflight/",
+      ]) {
+        const result = validateContractedRequestConfig({
+          url: apiPath(template),
+          method: "post",
+          data: payload,
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.ok).toBe(true);
+      }
+    },
+  );
+
+  it.each(["vapi", "retell"])(
+    "maps %s environment_backed with GitHub source, omits assistant/agent ID, and validates against OpenAPI",
+    (provider) => {
+      const { payload } = draftToPreflightPayload({
+        kind: "platform",
+        agentType: "voice",
+        provider,
+        executionMode: "environment_backed",
+        repoUrl: "https://github.com/acme/voice-agent",
+        repoRef: "main",
+        lifecycleManifest: "config/alk.yaml",
+        callDirection: "inbound",
+        contact: { mode: "web", inboundCalls: true, agentSpeaksFirst: false },
+      });
+
+      expect(payload.metadata.name).toBe("voice-agent");
+      expect(payload.source).toStrictEqual({
+        kind: "github",
+        repository: "acme/voice-agent",
+        ref: "main",
+        visibility: "public",
+      });
+      expect(payload.agent).toStrictEqual({
+        connector: provider,
+        mode: "environment_backed",
+        config: {
+          lifecycle_manifest: "config/alk.yaml",
+          inbound: true,
+          target_speaks_first: false,
+        },
+        secret_refs: {},
+        call_direction: "inbound",
+      });
+      expect(payload.agent.config).not.toHaveProperty("assistant_id");
+      expect(payload.agent.config).not.toHaveProperty("agent_id");
+
+      for (const template of [
+        "/simulate/api/harness-jobs/",
+        "/simulate/api/harness-jobs/preflight/",
+      ]) {
+        const result = validateContractedRequestConfig({
+          url: apiPath(template),
+          method: "post",
+          data: payload,
+        });
+        expect(result.error).toBeUndefined();
+        expect(result.ok).toBe(true);
+      }
+    },
+  );
+
+  it("skips unsupported connector/mode combinations, missing repos, phone mode on repo modes, and invalid paths", () => {
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "retell_chat",
+        executionMode: "environment_backed",
+        repoUrl: "acme/repo",
+      }),
+    ).toEqual({ skipped: "retell_chat does not support environment_backed mode" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "livekit",
+        executionMode: "provider_import",
+        repoUrl: "acme/repo",
+      }),
+    ).toEqual({ skipped: "livekit does not support provider_import mode" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "other",
+        executionMode: "provider_import",
+        repoUrl: "acme/repo",
+      }),
+    ).toEqual({ skipped: "phone does not support provider_import mode" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "vapi",
+        executionMode: "provider_import",
+        agentId: "asst_1",
+      }),
+    ).toEqual({ skipped: "Repository must be owner/repo or a GitHub URL" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "vapi",
+        executionMode: "provider_import",
+        agentId: "asst_1",
+        repoUrl: "acme/repo",
+        contact: { mode: "phone", countryCode: "+1", number: "4155550100" },
+      }),
+    ).toEqual({ skipped: "Phone simulation is supported only in Connect only mode" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "retell",
+        executionMode: "provider_import",
+        agentId: "ag_1",
+        repoUrl: "acme/repo",
+        toolPath: "/provider/../admin",
+      }),
+    ).toEqual({ skipped: "tool_path must be an absolute safe URL path" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "retell",
+        executionMode: "provider_import",
+        agentId: "ag_1",
+        repoUrl: "acme/repo",
+        publicCapability: "Tools-API",
+      }),
+    ).toEqual({ skipped: "public_capability must be a lowercase identifier" });
+
+    expect(
+      draftToPreflightPayload({
+        kind: "platform",
+        provider: "vapi",
+        executionMode: "environment_backed",
+        repoUrl: "acme/repo",
+        lifecycleManifest: "/etc/alk.yaml",
+      }),
+    ).toEqual({ skipped: "Lifecycle manifest must be repository-relative" });
   });
 });

@@ -1,5 +1,6 @@
 eval_id: 12
 name: chunk_utilization
+display_name: "Chunk Utilization"
 description: Measures how effectively context chunks are used in responses
 criteria: "You are evaluating how effectively the output uses the information provided in the context chunks.\n\n## Criteria\n\
   \n1. Coverage breadth: The output should draw from multiple relevant sections of the context, not just one paragraph.\n\
@@ -16,7 +17,8 @@ criteria: "You are evaluating how effectively the output uses the information pr
   \ Inputs\n\n<context>{{context}}</context>\n\n<output>{{output}}</output>"
 eval_tags:
 - RAG
-- Retrieval Systems
+- Retrieval
+offered_in_environments: true
 visible_ui: true
 permissions:
   allow_edit: false

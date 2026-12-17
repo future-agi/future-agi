@@ -28,6 +28,36 @@ describe("listHarnessEnvironments", () => {
     axios.get.mockClear();
   });
 
+  it("sends search, status and agent type as snake_case params", async () => {
+    await listHarnessEnvironments({
+      page: 1,
+      limit: 25,
+      search: "refund",
+      status: "failed",
+      agentType: "voice",
+    });
+    expect(axios.get).toHaveBeenCalledWith(BASE, {
+      params: {
+        page: 1,
+        limit: 25,
+        search: "refund",
+        status: "failed",
+        agent_type: "voice",
+      },
+    });
+  });
+
+  it("filters to one agent's environments when asked", async () => {
+    await listHarnessEnvironments({
+      page: 1,
+      limit: 100,
+      agentDefinitionId: "a1",
+    });
+    expect(axios.get).toHaveBeenCalledWith(BASE, {
+      params: { page: 1, limit: 100, agent_definition_id: "a1" },
+    });
+  });
+
   it("GETs the environments list with the paging params", async () => {
     await listHarnessEnvironments({ page: 2, limit: 50 });
     expect(axios.get).toHaveBeenCalledWith(BASE, {
@@ -82,6 +112,96 @@ describe("runHarnessEnvironment", () => {
       { scenario_ids: ["scenario-a", "scenario-b"], trials: 3 },
       { headers: { "Idempotency-Key": "request-1" } },
     );
+  });
+
+  it("names no scenarios for a run of them all, which the server resolves", async () => {
+    await runHarnessEnvironment("env-6", undefined, 1, "request-1");
+    expect(axios.post.mock.calls[0][1]).toStrictEqual({ trials: 1 });
+  });
+
+  it("adds only the version picks that are set", async () => {
+    await runHarnessEnvironment("env-6", ["scenario-a"], 1, "request-2", {
+      environment: "e1",
+      suite: "s2",
+      agent: undefined,
+    });
+    expect(axios.post).toHaveBeenCalledWith(
+      `${BASE}env-6/run/`,
+      {
+        scenario_ids: ["scenario-a"],
+        trials: 1,
+        environment_version_id: "e1",
+        suite_version_id: "s2",
+      },
+      { headers: { "Idempotency-Key": "request-2" } },
+    );
+  });
+
+  it("runs a split with no scenario list, so the server takes the split's", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      undefined,
+      2,
+      "request-3",
+      {},
+      null,
+      "test",
+    );
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body).toEqual({ trials: 2, split: "test" });
+    expect(body).not.toHaveProperty("scenario_ids");
+  });
+
+  it("re-runs a run's flaky scenarios by naming the run, not the scenarios", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      ["scenario-a", "scenario-b"],
+      5,
+      "request-5",
+      undefined,
+      undefined,
+      undefined,
+      null,
+      null,
+      { sourceRunId: "ex-1", only: "flaky" },
+    );
+    expect(axios.post.mock.calls.at(-1)[1]).toStrictEqual({
+      trials: 5,
+      source_run_id: "ex-1",
+      only: "flaky",
+    });
+  });
+
+  it("runs the whole suite but the left-out ones, naming only those", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      undefined,
+      1,
+      "request-5",
+      {},
+      null,
+      null,
+      ["scenario-b"],
+    );
+    const [, body] = axios.post.mock.calls.at(-1);
+    expect(body).toEqual({ trials: 1, exclude_scenario_ids: ["scenario-b"] });
+  });
+
+  it("sends the selected scenarios with their split", async () => {
+    await runHarnessEnvironment(
+      "env-6",
+      ["scenario-a"],
+      1,
+      "request-4",
+      {},
+      null,
+      "train",
+    );
+    expect(axios.post.mock.calls.at(-1)[1]).toEqual({
+      scenario_ids: ["scenario-a"],
+      trials: 1,
+      split: "train",
+    });
   });
 });
 

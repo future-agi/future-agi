@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "quip"
+version: "1.0.1"
+name: "Quip"
+description: "Collaborative living documents, embedded spreadsheets, and team chat threads."
+vendor:
+  name: "Salesforce"
+  domains:
+    - "quip.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "documents"
+  - "spreadsheets"
+  - "collaboration"
+tags:
+  - "quip"
+  - "threads"
+  - "folders"
+  - "salesforce"
+docsUrl: "https://quip.com/dev/automation/documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://quip.com/dev/automation/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

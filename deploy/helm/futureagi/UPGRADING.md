@@ -1,0 +1,359 @@
+# Verified Kubernetes upgrades
+
+This is the operator-controlled Helm, Argo CD and Flux update path. It reuses
+Future AGI's published chart, image digests and bootstrap job. It does not install
+an in-cluster updater or give the application cluster-administration credentials.
+The Compose automatic updater and its compatibility proofs do not authorize a
+Kubernetes transition: storage, controllers and recovery procedures differ.
+
+## Before approving a release
+
+1. Read the target release notes, migration requirements and chart value changes.
+   Do not assume that a patch/minor number proves schema compatibility. Review
+   the running old version's ability to use the schema during migration and after
+   a failure. If that cannot be established, use an operator-controlled maintenance
+   outage rather than a rolling deployment with old writers still running.
+2. Identify a recoverable, coordinated backup of PostgreSQL, ClickHouse, object
+   storage, Temporal persistence and the application's encryption keys and secrets.
+   Have a tested restore procedure for the actual external services/PVCs you use.
+   A successful snapshot request or a previous Helm revision alone is not proof
+   that the application data can be recovered. Follow the chart's
+   [backup guidance](README.md#backup-and-restore).
+3. Keep one deployment owner: direct Helm **or** Argo CD **or** Flux. Do not run
+   `helm upgrade` against a release while another controller manages it. Commit
+   non-secret values and keep credentials in existing Kubernetes Secrets or your
+   secret-management system. Preserve installed datastore/PVC identities.
+4. Authenticate the exact chart before allowing it into the deployment repository.
+   Pin the chart digest and the target release's signing identity together. Retain
+   the verification record beside the reviewed change, without credentials.
+
+### Sealing `OrgApiKey.secret_key` at rest (`FI_API_SECRET_PEPPER` and rollback order)
+
+- **Shared `FI_API_SECRET_PEPPER` and `FI_API_SECRET_PEPPERS_RETIRED`.** The chart now wires `FI_API_SECRET_PEPPER` and `FI_API_SECRET_PEPPERS_RETIRED` from the application Secret to the backend, workers, bootstrap/migration Jobs, and `fi-collector`. Chart-managed installs generate a persistent 64-character `FI_API_SECRET_PEPPER` in `<fullname>-secrets` (preserved across upgrades). Installs using `secrets.existingSecret` mark both keys `optional: true` when not overridden inline so existing Secrets upgrade without `CreateContainerConfigError`; add `FI_API_SECRET_PEPPER` (at least 32 characters) to your existing Secret (or set `secrets.apiSecretPepper`) before sealing keys.
+- **Rolling upgrade order.** Upgrade all Django pods (`backend`, workers) and `fi-collector` to this release first (it verifies both legacy plaintext rows and `hmac-sha256$` hashes), then run `python manage.py seal_org_api_keys` once all pods and collectors are on the new release.
+- **Before rolling back to an earlier release.** Previous releases compare `secret_key = <plaintext>` directly in SQL and cannot authenticate sealed `enc::` rows. Before running a Helm/image rollback (and before reversing `accounts` migration `0044_orgapikey_seal_secret_key`), stop all new-release writers (`backend`, workers, `fi-collector`) so no new sealed rows or post-migrate resealing runs, run `python manage.py seal_org_api_keys --reverse` while `INTEGRATION_ENCRYPTION_KEY` is still configured to restore plaintext `secret_key` values, and optionally run `python manage.py migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042` before restoring the earlier release.
+
+### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
+
+Review four release changes before upgrading an existing release:
+
+1. **Eighth application secret key (`GATEWAY_POOL_MASTER_KEY`).** The gateway now
+   supports an encrypted Connected Accounts vault keyed by `GATEWAY_POOL_MASTER_KEY`
+   (32 random bytes, URL-safe base64). Chart-generated Secrets add and preserve this
+   key automatically on upgrade. If you manage your own Secret via
+   `secrets.existingSecret` (including Argo CD / Flux installs created with the
+   earlier seven-key template), the chart marks `GATEWAY_POOL_MASTER_KEY` as
+   `optional: true` for self-hosted installs so the gateway pod upgrades cleanly
+   with an ephemeral fallback key instead of stalling in `CreateContainerConfigError`.
+   To persist Connected Accounts across restarts (and before enabling hosted/cloud
+   mode with `CLOUD_DEPLOYMENT`, where the key is mandatory), add
+   `GATEWAY_POOL_MASTER_KEY` to your `secrets.existingSecret` or pass
+   `secrets.gatewayPoolMasterKey`.
+2. **Stricter `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` rules.** The chart now
+   refuses wildcard `config.allowedHosts: "*"` or `config.corsAllowedOrigins: "*"`
+   whenever a public URL, Ingress, or Gateway API route is configured, and requires
+   a public URL (or explicit non-wildcard hostnames/origins) for production installs
+   with external PostgreSQL. When no public URLs are set, `ALLOWED_HOSTS` defaults
+   to localhost, the pod IP, and in-cluster service names, and `CORS_ALLOWED_ORIGINS`
+   defaults to `http://localhost:3000`; list any additional hostnames or origins
+   explicitly instead of `"*"`.
+3. **Telemetry default changed to `false`.** `config.telemetry` now defaults to
+   `false` (previously `true`). Set `config.telemetry: true` explicitly if you want
+   to keep anonymous telemetry enabled.
+4. **Model Hub credential Fernet encryption (`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET`, rolling upgrade and rollback).**
+   Model Hub provider API keys (`ApiKey.key`, `ApiKey.config_json`), workspace
+   secrets (`SecretModel.key`), and custom model credentials (`CustomAIModel.key_config`)
+   support a two-phase rolling rollout so **old writers** on earlier releases
+   can keep reading and writing safely during the upgrade:
+   - **Phase 1 (default `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false`):** new pods
+     read both `enc::` Fernet ciphertext and legacy salted-base64 values while
+     continuing to write legacy salted-base64 compatible with old pods. The
+     pre-upgrade bootstrap job runs `reconcile_oss_upgrade_data` in `expand`
+     phase and skips Model Hub credential backfill while old writers may still
+     be running.
+   - **Phase 2 (after all old writers have exited):** ensure
+     `INTEGRATION_ENCRYPTION_KEY` is persistent across restarts, set
+     `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` in `config.extraEnv`, roll
+     the backend and worker Deployments, and run
+     `python manage.py encrypt_provider_credentials` (or
+     `python manage.py reconcile_oss_upgrade_data --phase post-rollout`) to
+     backfill legacy rows to `enc::`.
+   - **Rollback and repair:** if rolling back to an earlier release after
+     Phase 2 writes or backfill have produced `enc::` rows, first set
+     `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` and run
+     `python manage.py encrypt_provider_credentials --reverse` so all `enc::`
+     credentials are converted back to legacy salted-base64 readable by old
+     pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
+     unwrap it transparently on read and `encrypt_provider_credentials --repair`
+     (or normal backfill) normalizes it to a single `enc::` ciphertext.
+
+### Django admin defaults (`config.adminEnabled` and `config.adminRequire2fa`)
+
+`config.adminEnabled` now defaults to `false` (previously the application
+default `ADMIN_ENABLED=true`), so Django admin routes under `/admin/` return
+`404` on upgrade unless you opt back in. `config.adminRequire2fa` also defaults
+to `true` (`ADMIN_REQUIRE_2FA=true`), requiring every staff account to enter a
+code from an authenticator app confirmed for their account in the product after
+password sign-in.
+
+To keep Django `/admin/` enabled on upgrade, first verify every active staff
+account has a confirmed authenticator app (`python manage.py
+admin_staff_without_authenticator` shows `0`), then opt back in:
+
+```sh
+helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z \
+  --namespace futureagi -f my-values.yaml --set config.adminEnabled=true
+```
+
+If staff accounts do not have authenticator apps configured yet, keep
+`config.adminEnabled=false` until they do (or explicitly pass `--set
+config.adminRequire2fa=false` if password-only admin sign-in is intended).
+
+### Check the collector admin address
+
+A saved `fiCollector.extraEnv.FI_ADMIN_ADDR: ":9500"` now moves the collector's
+Pod listener, readiness probe, Service target and optional GKE health check
+together. Clients keep using Service port `9464`. With no override, the Pod also
+listens on `:9464`. If you manage a separate fixed-port load-balancer check,
+update it to match the Pod port.
+
+Before upgrading, check saved **and** new values. The chart accepts `:PORT`,
+`0.0.0.0:PORT` and `[::]:PORT` without changing the bind host. Choose an
+unprivileged port (1024–65535) other than the OTLP ports 4317 and 4318. It rejects
+an admin port shared with `FI_HTTP_ADDR` or `FI_GRPC_ADDR` before creating a new
+release revision. If both saved addresses use `:9500`, for example, keep the
+receiver on 9500 and set `--set-string fiCollector.extraEnv.FI_ADMIN_ADDR=:9501`
+on the upgrade. The admin Service stays on 9464. Use numeric receiver ports so
+Helm can compare them without resolving a service name or environment variable;
+`FI_HTTP_ADDR: "off"` and `"disable"` still turn off that receiver.
+
+The chart rejects loopback or other host-specific **admin** addresses rather than silently exposing them or
+rolling out an unreachable Pod. If a Pod-reachable listener is appropriate,
+replace such an override with `:PORT` or remove it to use the default; otherwise
+do not upgrade with this chart. `HEALTHCHECK_URL` is for the standalone Docker
+image check and does not configure Kubernetes probes.
+
+## Prepare a signed release without changing the cluster
+
+From a trusted checkout of this repository, use Python 3.9+ with PyYAML, Helm 4,
+ORAS and cosign available on the operator host. The release must already have
+been published and signed; an unreleased source checkout is not a substitute.
+Use the helper shipped with the source revision you reviewed:
+
+```sh
+python3 deploy/helm/futureagi/hack/prepare-release.py \
+  --version X.Y.Z --destination "$HOME/futureagi-release-X.Y.Z"
+```
+
+The destination must not exist. The helper:
+
+- Resolves the exact chart version to an OCI digest, then verifies that digest's
+  classic cosign signature against `helm-release.yml` at **that exact `vX.Y.Z`
+  tag**, with the GitHub Actions OIDC issuer. A provenance attestation alone is
+  not accepted instead of the chart signature.
+- Pulls the chart by the verified digest, not by a tag that could move between
+  verification and download. Refuses unexpected chart names/versions,
+  dependencies, missing component digest pins, component defaults that override
+  those pins, and unsafe archive members.
+- Writes the chart `.tgz` and a private `release-lock.json` containing its hash,
+  publisher identity, component digests and the exact Argo CD/Flux source fields.
+  It performs no cluster action, Git commit or release publication.
+
+**This establishes publisher identity and artifact integrity, not migration
+compatibility, available backup capacity or permission to restore customer data.**
+The JSON explicitly records `migration_compatibility_qualified: false`. Do not
+promote it into a Phase 1 compatibility proof or treat it as an unattended-apply
+approval. Re-run verification if the downloaded chart or its evidence changes.
+
+Apply only reviewed overrides. Setting `image.tag`, a component tag/repository or
+`image.pinDigests: false` can bypass the published image selection. Do not use
+those overrides in this verified-release path. A registry mirror must preserve
+the authenticated image digests; arbitrary replacement images need their own
+review and qualification.
+
+## Direct Helm
+
+Before upgrading, inspect the running release without changing it:
+
+```sh
+helm status futureagi --kube-context CONTEXT -n futureagi
+helm history futureagi --kube-context CONTEXT -n futureagi
+kubectl --context CONTEXT -n futureagi get deployments,statefulsets,jobs,pvc
+```
+
+Complete the release/backup review above. Use the verified local chart, the
+intended context/namespace and the complete current values file:
+
+```sh
+helm upgrade futureagi "$HOME/futureagi-release-X.Y.Z/futureagi-X.Y.Z.tgz" \
+  --kube-context CONTEXT -n futureagi -f my-values.yaml --wait --timeout 20m
+helm test futureagi --kube-context CONTEXT -n futureagi --logs --timeout 5m
+```
+
+Do not pass `--reuse-values` across chart versions. Do not enable automatic
+image-only rollback (`--atomic` in Helm 3 or `--rollback-on-failure` in Helm 4)
+unless that exact transition is known to tolerate it. A failed migration can
+leave changed data even when no new Deployment was rolled out.
+
+The bootstrap Job has its own deadline. A Helm timeout is not evidence that the
+Job stopped: inspect its terminal state before another upgrade, rollback or
+restore. Keep failed Job diagnostics; do not repeatedly replace a running Job.
+
+### Post-rollout credential backfill
+
+During rolling upgrades, the `pre-upgrade` bootstrap Job runs upgrade data
+reconciliation in `expand` mode so running previous-version pods are not
+disrupted. After the new Deployments roll out, the chart's `post-upgrade` hook
+Job (`<release>-post-upgrade`, annotated `argocd.argoproj.io/hook: PostSync` for
+Argo CD) automatically runs:
+
+```sh
+python manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+with `FI_UPGRADE_RECONCILE_PHASE=post-rollout` (`SERVICE_TYPE=bootstrap`,
+`STARTUP_DB_MUTATION_MODE=operator`, `NO_STARTUP_DB_MUTATIONS=false`),
+encrypting any legacy plaintext monitor delivery credentials once all pods
+can read encrypted rows.
+
+If Helm hooks were skipped (`--no-hooks`) or you manage jobs manually, inspect
+or run the post-rollout backfill explicitly after rollout succeeds:
+
+```sh
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-upgrade
+kubectl --context CONTEXT -n futureagi exec deploy/futureagi-backend -c backend -- \
+  env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false FI_UPGRADE_RECONCILE_PHASE=post-rollout \
+  python manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+(`python manage.py encrypt_monitor_webhooks` under the same operator environment
+performs the monitor delivery credential backfill alone.)
+
+## Argo CD
+
+Use an Argo CD version with native OCI application-source support. The example
+uses `repoURL: oci://ghcr.io/future-agi/charts/futureagi`, `path: .` and a digest in
+`targetRevision`, not the older tag-only Helm repository source shape.
+
+1. The platform operator creates the destination namespace and applies
+   [argocd-project.yaml](examples/gitops/argocd-project.yaml). The AppProject
+   allows only this chart repository and that namespace, with no cluster-scoped
+   resources or application RBAC creation. This is an additional project boundary,
+   not a claim that it replaces the controller's Kubernetes RBAC configuration.
+2. Pre-create the application's seven keys and datastore credentials as described
+   in [Secrets](README.md#secrets). Argo's `helm template` cannot use Helm `lookup`
+   to preserve generated keys; never rely on random values during reconciliation.
+3. Copy [argocd-application.yaml](examples/gitops/argocd-application.yaml), set the
+   environment's non-secret values and use the prepared `argocd_source` fields.
+   A protected Git review is the signature-enforcement boundary: **Argo CD does
+   not natively enforce this example's cosign identity policy.** Restrict who can
+   change the digest and require verification before promotion.
+4. Approve and sync the complete Application. The example permits automatic sync
+   of reviewed changes, but disables automatic pruning, self-heal and retry loops.
+   Do not enable selective sync or `ApplyOutOfSyncOnly`: those can skip hooks.
+
+The chart's bootstrap is PreSync when every datastore is external. With bundled
+stores it is a Sync hook in wave -1, after the stores in wave -2 and before the
+application in wave 0. Existing old pods are not automatically quiesced by those
+waves. Use the migration review/maintenance plan above for active writers.
+After wave 0 workloads roll out, the `post-upgrade` reconciliation Job runs in
+`PostSync` with `FI_UPGRADE_RECONCILE_PHASE=post-rollout`.
+
+Inspect the Application's desired revision, observed sync revision, health and
+operation state, then the actual Job and workload rollouts:
+
+```sh
+kubectl --context CONTEXT -n argocd get application futureagi -o yaml
+kubectl --context CONTEXT -n futureagi get jobs,deployments,statefulsets,pvc
+kubectl --context CONTEXT -n futureagi logs job/futureagi-bootstrap
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-upgrade
+```
+
+Treat the Application YAML as operator-only output: inline values may contain
+secrets if your deployment did not follow the existing-Secret guidance. Do not
+publish it as an application status endpoint or paste it into a public issue.
+A green sync for a different digest, or a successful old hook, is not the target
+release's health evidence. Check the observed revision and current operation.
+
+## Flux
+
+**Existing installations:** these examples describe a new, namespace-scoped
+installation, not a namespace or ownership migration. Preserve your existing
+HelmRelease name/namespace, Helm release name, target namespace and storage
+namespace unless you have a separately reviewed migration plan. Do not delete
+and recreate the old HelmRelease or apply a second one to adopt this example:
+that can uninstall the old release or leave two owners reconciling it. Moving
+from a control namespace such as `flux-system` also requires an explicit review
+of Secret storage and ServiceAccount/RoleBinding scope; it is not a chart upgrade.
+
+Use [flux-rbac.yaml](examples/gitops/flux-rbac.yaml) as an operator-applied,
+namespace-scoped boundary and [flux-helmrelease.yaml](examples/gitops/flux-helmrelease.yaml)
+for reconciliation. The controller impersonates `futureagi-reconciler`; application
+and bootstrap pods continue to use their own tokenless ServiceAccounts. No
+ClusterRole, RoleBinding creation permission, pod exec or namespace mutation is
+granted to this reconciler. The platform's Flux installation remains separate.
+
+Replace `OCIRepository.spec.ref.digest` and its exact OIDC subject together using
+`release-lock.json`'s `flux_source`. Put your non-secret values in
+`futureagi-values` in the same namespace, with credentials supplied through
+existing Secrets. Never add a semver range or a second mutable image updater.
+
+Flux verifies the chart's cosign signature before releasing its source artifact.
+The example explicitly selects `RemediateOnFailure`, with zero retries and no
+last-failure remediation for both install and upgrade. Thus a failed attempt
+stops visibly, rather than repeatedly running migrations, uninstalling data-bearing
+resources or automatically choosing an image rollback. Helm tests are enabled;
+failures are not ignored.
+
+```sh
+kubectl --context CONTEXT -n futureagi get ocirepository futureagi -o yaml
+kubectl --context CONTEXT -n futureagi get helmrelease futureagi -o yaml
+kubectl --context CONTEXT -n futureagi get jobs,deployments,statefulsets,pvc
+```
+
+Check `SourceVerified` and `Ready` for the current source generation, the actual
+source artifact digest, and the HelmRelease's current observed generation,
+attempted digest and test result. A stale Ready condition is insufficient. The
+source must match the reviewed digest; application readiness must be checked too.
+
+## Failed rollout and recovery
+
+1. Stop further deployment changes. Disable Argo automated sync or suspend the
+   Flux HelmRelease **in its source of truth**, so an outer ApplicationSet or
+   GitOps reconciliation cannot immediately undo the pause. Suspending does not
+   cancel an operation already in progress. Confirm the active operation and
+   bootstrap Job have finished before manual mutation.
+2. Preserve controller events, the failed Job's logs, the intended chart digest,
+   values revision, installed image identities and backup identifiers. Keep
+   credentials and raw Helm/Secret output out of public diagnostics.
+3. Choose recovery for the observed state. A failed image rollout with no
+   incompatible data change may permit an image/configuration rollback. A partial
+   or incompatible migration requires the deployment-specific data restore plan;
+   a newer chart becoming Healthy does not itself prove data preservation.
+4. If restoration is required, stop application writers and reconcile PostgreSQL,
+   ClickHouse, object storage, Temporal state and encryption keys to a consistent
+   recovery point. Do not have old and recovered instances accept divergent writes.
+   Follow the tested procedure for your datastore operators or backup system.
+5. Make the intended recovered release the Git source of truth before resuming
+   reconciliation. Check login, an existing trace/evaluation and an existing file,
+   not just pod readiness. Resume only after that evidence is satisfactory.
+
+Argo CD rollback does not run Helm's pre-rollback hooks, and automated sync must
+be disabled before an Argo rollback. With Flux, suspend the HelmRelease before
+manual Helm recovery and reconcile Git before resuming. Do not operate one
+controller's release using the other controller.
+
+**There is no universal Kubernetes database-restore command or zero-loss
+promise here.** Snapshot authority, operators, external services and retained
+state determine the recovery path. Image/chart signature verification and a
+Helm revision rollback cannot substitute for those facts.
+
+### Trace ingestion retries during rolling upgrades
+
+If a trace batch fails PII scrubbing during a rolling upgrade or rollback,
+its delayed retry (up to 15 minutes) may be picked up by a worker running an
+older image that does not recognize a newly added retry keyword argument. In
+that rare window, the retried batch is dropped rather than stored unredacted.
+Current workers ignore unknown keyword arguments on
+`bulk_create_observation_span_task` so future retry parameters remain
+forward-compatible across rolling deploys.

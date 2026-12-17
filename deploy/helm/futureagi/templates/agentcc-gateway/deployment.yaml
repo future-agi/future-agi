@@ -1,5 +1,27 @@
 {{- $g := .Values.agentccGateway -}}
 {{- $ctx := dict "root" . "component" "agentcc-gateway" -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $g -}}
+{{- $poolClaim := $poolPv.existingClaim | default (printf "%s-pool-store" (include "futureagi.component" $ctx)) -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- $poolMountPath := trimSuffix "/" ($poolPv.mountPath | default "/var/lib/agentcc-gateway") -}}
+{{- if and $poolPv.enabled (not $poolPv.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $poolClaim }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $poolPv.accessMode | default "ReadWriteOnce" | quote }}]
+  {{- include "futureagi.storageClass" (dict "root" . "storageClass" $poolPv.storageClass) | nindent 2 }}
+  resources:
+    requests:
+      storage: {{ $poolPv.size | default "1Gi" }}
+---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -53,9 +75,16 @@ spec:
           imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $g.image) }}
           args: ["--config", "/etc/agentcc/config.yaml"]
           ports:
+            {{- if $g.tls.httpEnabled }}
             - name: http
               containerPort: {{ include "futureagi.gateway.port" . }}
               protocol: TCP
+            {{- end }}
+            {{- if $g.tls.enabled }}
+            - name: https
+              containerPort: {{ $g.tls.port }}
+              protocol: TCP
+            {{- end }}
           {{- include "futureagi.block" (dict "text" (include "futureagi.preStop" (dict "root" . "seconds" $g.preStopSleepSeconds "native" true)) "indent" 10) }}
           env:
             {{- include "futureagi.env.gateway" (dict "root" .) | trim | nindent 12 }}
@@ -66,13 +95,19 @@ spec:
           readinessProbe:
             httpGet:
               path: /readyz
-              port: http
+              port: {{ ternary "http" "https" $g.tls.httpEnabled }}
+              {{- if not $g.tls.httpEnabled }}
+              scheme: HTTPS
+              {{- end }}
             periodSeconds: 10
             timeoutSeconds: 3
           livenessProbe:
             httpGet:
               path: /livez
-              port: http
+              port: {{ ternary "http" "https" $g.tls.httpEnabled }}
+              {{- if not $g.tls.httpEnabled }}
+              scheme: HTTPS
+              {{- end }}
             periodSeconds: 20
             timeoutSeconds: 3
             failureThreshold: 3
@@ -86,7 +121,16 @@ spec:
               readOnly: true
             - name: tmp
               mountPath: /tmp
+            {{- if $poolMounted }}
+            - name: pool-store
+              mountPath: {{ $poolMountPath }}
+            {{- end }}
             {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" $) "indent" 12) }}
+            {{- if $g.tls.enabled }}
+            - name: tls
+              mountPath: /var/run/secrets/futureagi/tls
+              readOnly: true
+            {{- end }}
             {{- if $g.gcpCredentials.existingSecret }}
             - name: gcp-credentials
               mountPath: /var/run/secrets/futureagi/gcp
@@ -102,7 +146,29 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: 256Mi
+        {{- if $poolMounted }}
+        - name: pool-store
+          persistentVolumeClaim:
+            claimName: {{ $poolClaim }}
+        {{- end }}
         {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" $) "indent" 8) }}
+        {{- if $g.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ $g.tls.existingSecret }}
+            items:
+              - key: {{ $g.tls.certKey }}
+                path: tls.crt
+              - key: {{ $g.tls.keyKey }}
+                path: tls.key
+                {{- if (include "futureagi.podSecurityContext" (dict "root" $ "uid" 65532 "overrides" $g.podSecurityContext) | fromYaml).fsGroup }}
+                # 0440: root-owned and readable by the pod's fsGroup, not by
+                # other users. Without a rendered fsGroup (OpenShift
+                # adaptation, or the fsGroup removed) the Secret default 0644
+                # keeps it readable and the gateway warns about the mode.
+                mode: 288
+                {{- end }}
+        {{- end }}
         {{- if $g.gcpCredentials.existingSecret }}
         - name: gcp-credentials
           secret:

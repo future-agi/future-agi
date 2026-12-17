@@ -15,6 +15,8 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 
+from functools import wraps
+
 from django.apps import apps
 from django.conf import settings
 from django.conf.urls.static import static
@@ -25,14 +27,21 @@ from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
+from accounts.views.audit_logs import AuditLogListView
+from tfc.admin_site import install_default_site
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
+from tfc.utils.api_root_access import install_api_root_access
+from tfc.utils.api_schema_access import APISchemaAccess
 from tfc.views.deployment import DeploymentInfoView
 from tfc.views.health import (
     AuthenticatedHealthView,
+    AuthStackHealthView,
     HealthCheckView,
+    LangfuseCompatProjectsView,
     LangfuseCompatTracesView,
 )
+from tfc.views.host_update_status import HostUpdateStatusView
 from tfc.views.setup_checks import SetupChecksView
 from tfc.views.socket import CallWebsocketView
 from tracer.views.clickhouse_health import ClickHouseHealthView
@@ -55,7 +64,36 @@ info_api = openapi.Info(
     ),
 )
 SWAGGER_URL = "http://localhost:8000"
-schema_view = get_schema_view(info_api, public=True, url=SWAGGER_URL)
+schema_view = get_schema_view(
+    info_api, public=True, url=SWAGGER_URL, permission_classes=[APISchemaAccess]
+)
+
+
+def _cache_public_schema(view_factory, *args):
+    view = view_factory(*args)
+    cached = view_factory(
+        *args, cache_timeout=24 * 60 * 60, cache_kwargs={"cache": "openapi"}
+    )
+
+    @wraps(view)
+    def serve_schema(request, *args, **kwargs):
+        # A page-cache hit runs before DRF authentication. Requests supplying
+        # credentials must still have them checked on every call.
+        if "Authorization" in request.headers or "X-Api-Key" in request.headers:
+            return view(request, *args, **kwargs)
+        # Settings without the schema cache (e.g. tests) serve uncached.
+        if "openapi" not in settings.CACHES:
+            return view(request, *args, **kwargs)
+        return cached(request, *args, **kwargs)
+
+    return serve_schema
+
+
+# TfcConfig.ready() has made admin.site a TfcAdminSite already; repeating it
+# here (then a no-op) builds the admin URLs below from that site even if this
+# module is imported before that ready() runs.
+install_default_site()
+install_api_root_access()
 
 urlpatterns = [
     path("", RedirectView.as_view(url="/docs/", permanent=False), name="root"),
@@ -69,17 +107,26 @@ urlpatterns = [
     # ===========================================
     # Application Routes
     # ===========================================
-    path("admin/", admin.site.urls),
+    # ADMIN_ENABLED=false leaves the admin unregistered: admin/ answers 404.
+    *(
+        [path("admin/", admin.site.urls)]
+        if getattr(settings, "ADMIN_ENABLED", True)
+        else []
+    ),
     path("accounts/", include("accounts.urls")),
+    path("api/audit-logs/", AuditLogListView.as_view(), name="audit-log-list"),
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
+    path("omega-hub/", include("omega_hub.urls")),
+    path("omega-rollout/", include("omega_rollout.urls")),
+    path("workspace-config/", include("workspace_config.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
-        schema_view.without_ui(cache_timeout=0),
+        _cache_public_schema(schema_view.without_ui),
         name="schema-json",
     ),
-    path("docs/", schema_view.with_ui("swagger", cache_timeout=0), name="swagger"),
+    path("docs/", _cache_public_schema(schema_view.with_ui, "swagger"), name="swagger"),
     path("sdk/", include("sdk.urls")),
     path("tracer/", include("tracer.urls")),
     # Langfuse SDK compat: the SDK defaults to /api/public/otel/v1/traces
@@ -87,6 +134,11 @@ urlpatterns = [
     # Langfuse-compatible endpoints (used by Vapi for credential validation)
     path(
         "api/public/health", AuthenticatedHealthView.as_view(), name="api-public-health"
+    ),
+    path(
+        "api/public/projects",
+        LangfuseCompatProjectsView.as_view(),
+        name="api-public-projects",
     ),
     path(
         "api/public/traces",
@@ -99,9 +151,11 @@ urlpatterns = [
         name="api-public-ingestion",
     ),
     path("integrations/", include("integrations.urls")),
+    path("webhooks/", include("webhooks.urls")),
     path("agentcc/", include("agentcc.urls")),
     path("ai-tools/", include("ai_tools.urls")),
     path("mcp/", include("mcp_server.urls")),
+    path("webhooks/ops/", include("webhooks.ops_urls")),
     path(
         "falcon-ai/",
         include(
@@ -118,6 +172,7 @@ urlpatterns = [
     path("saml2_auth/", include("saml2_auth.urls")),
     path("call-websocket/", CallWebsocketView.as_view(), name="call-websocket"),
     path("health/", HealthCheckView.as_view(), name="health-check"),
+    path("health/auth/", AuthStackHealthView.as_view(), name="health-auth"),
     path(
         "api/health/clickhouse/",
         ClickHouseHealthView.as_view(),
@@ -140,6 +195,11 @@ urlpatterns = [
         name="span-attribute-detail",
     ),
     path(
+        "api/host-update-status/",
+        HostUpdateStatusView.as_view(),
+        name="host-update-status",
+    ),
+    path(
         "api/deployment-info/",
         DeploymentInfoView.as_view(),
         name="deployment-info",
@@ -157,7 +217,6 @@ urlpatterns = [
 ]
 
 if has_ee("ee.usage"):
-    urlpatterns += [path("usage/", include("ee.usage.urls"))]
     from tfc.deployment_telemetry.config import is_cloud_deployment
 
     if is_cloud_deployment():
@@ -191,6 +250,12 @@ if has_ee("ee.usage"):
             structlog.get_logger(__name__).warning(
                 "cloud_url_mount_skipped", exc_info=True
             )
+
+    # After ee.cloud.urls: Django takes the first match, so on Cloud the cloud
+    # views of custom-billing/, v2/sandbox-entitlement/ and ledger/v1/events/
+    # win, and these open-app views still answer every route ee.cloud does not
+    # serve (for example on an ee.cloud that predates those routes).
+    urlpatterns += [path("usage/", include("ee.usage.urls"))]
 
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 

@@ -2,6 +2,8 @@
 // CallAnalyticsView. Keep these pure (no React) so they're trivial to
 // unit-test and reuse.
 
+import { OTHER_PARTY_FALLBACK, ACTOR_CHANNEL_LABELS } from "./constants";
+
 export const formatClock = (seconds) => {
   if (seconds == null || !Number.isFinite(seconds)) return "0:00";
   const s = Math.max(0, Math.floor(seconds));
@@ -19,12 +21,24 @@ export const normalizeRole = (role) => {
   return r || "unknown";
 };
 
+const OTHER_ROLES = new Set(["actor", "world_actor"]);
+export const isOtherRole = (role) => OTHER_ROLES.has(role);
+
+export const otherPartyLabel = ({ speakerName, actorRole } = {}) =>
+  [speakerName || OTHER_PARTY_FALLBACK, actorRole].filter(Boolean).join(" · ");
+
+export const channelLabel = (channel) => ACTOR_CHANNEL_LABELS[channel] || "";
+
 export const getContent = (item) => {
   const raw = item?.content ?? item?.message ?? item?.text ?? "";
   if (typeof raw === "string") return raw;
   if (Array.isArray(raw)) {
     return raw
-      .map((c) => (typeof c === "string" ? c : c?.text || ""))
+      .map((c) => {
+        if (typeof c === "string") return c;
+        // A chat turn's parts are `{ role, content }`.
+        return c?.text || (typeof c?.content === "string" ? c.content : "");
+      })
       .filter(Boolean)
       .join(" ");
   }
@@ -114,6 +128,10 @@ export const enrichTurns = (
       id: item.id ?? `turn-${i}`,
       role,
       rawRole: item.speaker_role || item.role,
+      speakerName: item.speaker_name || "",
+      actorId: item.actor_id || "",
+      actorRole: item.actor_role || "",
+      channel: item.channel || "",
       content: getContent(item),
       toolCalls: Array.isArray(item.tool_calls) ? item.tool_calls : [],
       start,
@@ -207,14 +225,12 @@ export const enrichTurns = (
     return a.start - b.start;
   });
 
-  // Step 7: silence + overlap between consecutive spoken turns. A tool call
-  // sits inline at the moment it ran, often mid-turn; it is not speech, so it
-  // neither interrupts nor splits the gap between the turns around it.
+  // Step 7: silence + overlap between spoken turns; tool calls and actor actions are not speech.
   let prev = null;
   for (const cur of sorted) {
     cur.silenceBefore = null;
     cur.overlapsPrev = false;
-    if (cur.role === "tool") continue;
+    if (cur.role === "tool" || cur.role === "world_actor") continue;
     if (prev && prev.end != null && cur.start != null) {
       const gap = cur.start - prev.end;
       if (gap < -0.1) {
@@ -234,7 +250,8 @@ export const computeTotals = (turns) => {
   let total = 0;
   for (const t of turns) {
     if (t.duration == null) continue;
-    byRole[t.role] = (byRole[t.role] || 0) + t.duration;
+    const key = isOtherRole(t.role) ? "others" : t.role;
+    byRole[key] = (byRole[key] || 0) + t.duration;
     total += t.duration;
   }
   return { byRole, total };
@@ -250,7 +267,15 @@ const countWords = (text) => {
  * Used by the KPI strip in CallAnalyticsView. Everything is optional —
  * returns null on the corresponding key when the source data is missing.
  */
-export const computeCallMetrics = (turns) => {
+export const computeCallMetrics = (
+  turns,
+  { ttfwMs = null, mediaConnectedOffsetMs = null } = {},
+) => {
+  const serverTtfwSeconds =
+    ttfwMs != null && Number.isFinite(Number(ttfwMs)) && Number(ttfwMs) >= 0
+      ? Number(ttfwMs) / 1000
+      : null;
+
   if (!Array.isArray(turns) || turns.length === 0) {
     return {
       duration: null,
@@ -261,7 +286,7 @@ export const computeCallMetrics = (turns) => {
       interruptionCount: 0,
       silenceTotal: 0,
       silenceCount: 0,
-      timeToFirstWord: null,
+      timeToFirstWord: serverTtfwSeconds,
     };
   }
 
@@ -300,14 +325,30 @@ export const computeCallMetrics = (turns) => {
     if (t.overlapsPrev) interruptionCount += 1;
   });
 
-  // Time to first word: earliest start among non-system turns. For voice
-  // drive-thru-style calls this is how long before the agent greets you.
-  let ttfw = null;
-  for (const t of turns) {
-    if (t.role === "user" || t.role === "assistant") {
-      if (t.start != null && (ttfw == null || t.start < ttfw)) {
-        ttfw = t.start;
+  // Time to first word: prefer the server-measured TTFW (measured from
+  // media connect to the agent's first word). Otherwise fall back to the
+  // first assistant turn's start minus mediaConnectedOffsetMs (or 0).
+  let ttfw = serverTtfwSeconds;
+  if (ttfw == null) {
+    const offsetSeconds =
+      mediaConnectedOffsetMs != null &&
+      Number.isFinite(Number(mediaConnectedOffsetMs)) &&
+      Number(mediaConnectedOffsetMs) >= 0
+        ? Number(mediaConnectedOffsetMs) / 1000
+        : 0;
+    let firstAssistantStart = null;
+    for (const t of turns) {
+      if (
+        t.role === "assistant" &&
+        t.start != null &&
+        (firstAssistantStart == null || t.start < firstAssistantStart)
+      ) {
+        firstAssistantStart = t.start;
       }
+    }
+    if (firstAssistantStart != null) {
+      const candidate = firstAssistantStart - offsetSeconds;
+      ttfw = candidate >= 0 ? candidate : null;
     }
   }
 

@@ -1,17 +1,25 @@
 import math
 
 import structlog
+from django.utils.decorators import method_decorator
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.utils import get_request_organization
+from common.utils.page_limits import clamp_page_size
+from simulate.models import AgentDefinition
 from simulate.services.agent_definition import (
     is_masked,
     resolve_stored_api_key,
 )
+from simulate.services.harness_agent_versions import environment_owned
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
@@ -25,11 +33,44 @@ from tracer.serializers.observability_provider import (
     VerifyResponseSerializer,
 )
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.observability_switch import (
+    ObservabilityRefused,
+    check_observability_prerequisites,
+    refusal_body,
+)
 from tracer.utils.otel import get_or_create_project
 
 logger = structlog.get_logger(__name__)
 
 
+def _environment_managed_refusal(provider) -> Response | None:
+    # The environment that made an agent decides its observability; turning off or
+    # removing its poller here would also drop the poller its production link needs.
+    agent_ids = AgentDefinition.no_workspace_objects.filter(
+        observability_provider=provider,
+        organization_id=provider.organization_id,
+    ).values_list("pk", flat=True)
+    if not any(environment_owned(agent_id) for agent_id in agent_ids):
+        return None
+    return Response(
+        build_error_envelope(
+            "An environment manages this agent; change it from there",
+            status_code=status.HTTP_409_CONFLICT,
+            code="managed_by_environment",
+        ),
+        status=status.HTTP_409_CONFLICT,
+    )
+
+
+# Adds the refusal above to the documented responses; the defaults stay.
+environment_managed_errors = swagger_auto_schema(
+    responses={409: ApiErrorResponseSerializer}
+)
+
+
+@method_decorator(name="update", decorator=environment_managed_errors)
+@method_decorator(name="partial_update", decorator=environment_managed_errors)
+@method_decorator(name="destroy", decorator=environment_managed_errors)
 class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     """
     API endpoints for managing Observability Providers.
@@ -51,8 +92,10 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             queryset = self.get_queryset()
             total_count = queryset.count()
 
-            page_number = int(request.query_params.get("page_number", 0))
-            page_size = int(request.query_params.get("page_size", 20))
+            page_number = max(0, int(request.query_params.get("page_number", 0)))
+            page_size = clamp_page_size(
+                int(request.query_params.get("page_size", 20)), default=20
+            )
 
             start = page_number * page_size
             end = start + page_size
@@ -125,11 +168,22 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def update(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            refusal = _environment_managed_refusal(instance)
+            if refusal is not None:
+                return refusal
             serializer = self.get_serializer(instance, data=request.data, partial=True)
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
+            if serializer.validated_data.get("enabled") and not instance.enabled:
+                agent = AgentDefinition.no_workspace_objects.filter(
+                    observability_provider=instance
+                ).first()
+                if agent is not None:
+                    check_observability_prerequisites(agent)
             self.perform_update(serializer)
             return self._gm.success_response(serializer.data)
+        except ObservabilityRefused as error:
+            return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except ValidationError as e:
             return self._gm.bad_request(e.detail)
         except Exception as e:
@@ -141,6 +195,9 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     def destroy(self, request, *args, **kwargs):
         try:
             instance = self.get_object()
+            refusal = _environment_managed_refusal(instance)
+            if refusal is not None:
+                return refusal
             self.perform_destroy(instance)
             return self._gm.success_response(
                 "Observability provider deleted successfully."
@@ -174,11 +231,13 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     organization=get_request_organization(request),
                     workspace=getattr(request, "workspace", None),
                     agent_id=agent_id,
+                    provider=provider,
                     masked_value=api_key,
                 )
                 if not api_key:
-                    msg = "Could not resolve the api key. Please recheck the same"
-                    return self._gm.bad_request(msg)
+                    return self._gm.bad_request(
+                        "Enter the API key for this provider and try again."
+                    )
 
             # VAPI/RETELL/BLAND support key verification; reject the rest clearly.
             if provider in (
@@ -198,9 +257,11 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 return self._gm.bad_request(
                     f"API key verification is not supported for provider: {provider}"
                 )
-        except Exception as e:
-            logger.exception(f"Error verifying API key: {e}")
-            return self._gm.bad_request(f"Error verifying API key: {e}")
+        except Exception as e:  # noqa: BLE001 - provider boundary, logs the class only
+            logger.error("verify_api_key_failed", error_type=type(e).__name__)
+            return self._gm.bad_request(
+                "Could not verify the API key. Check the key and try again."
+            )
 
     @validated_request(
         request_serializer=VerifyAssistantIdRequestSerializer,
@@ -218,12 +279,13 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                     organization=get_request_organization(request),
                     workspace=getattr(request, "workspace", None),
                     agent_id=agent_id,
-                    assistant_id=assistant_id,
+                    provider=provider,
                     masked_value=api_key,
                 )
                 if not api_key:
-                    msg = "Could not resolve the api key. Please recheck the same"
-                    return self._gm.bad_request(msg)
+                    return self._gm.bad_request(
+                        "Enter the API key for this provider and try again."
+                    )
 
             # VAPI/RETELL/BLAND have an assistant/pathway to verify against.
             if provider in (
@@ -246,6 +308,8 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
                 return self._gm.bad_request(
                     f"Assistant ID verification is not supported for provider: {provider}"
                 )
-        except Exception as e:
-            logger.exception(f"Error verifying assistant ID: {e}")
-            return self._gm.bad_request(f"Error verifying assistant ID: {e}")
+        except Exception as e:  # noqa: BLE001 - provider boundary, logs the class only
+            logger.error("verify_assistant_id_failed", error_type=type(e).__name__)
+            return self._gm.bad_request(
+                "Could not verify the assistant ID. Check the ID and API key and try again."
+            )

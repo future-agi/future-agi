@@ -11,9 +11,10 @@ Tests all refactored functionality including:
 - Real LLM calls (marked with @pytest.mark.live_llm)
 """
 
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
+
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfig, ModelConfigs
 from ee.agenthub.deterministic_agent.deterministic_agent import (
@@ -929,7 +930,7 @@ class TestMultiImageInputs:
         ]
 
         # Mock the HTTP requests since we're testing detection logic
-        with patch("agentic_eval.core.utils.functions.requests.get") as mock_get:
+        with patch("agentic_eval.core.utils.functions.safe_fetch") as mock_get:
             mock_response = Mock()
             mock_response.status_code = 200
             mock_response.content = b"\x89PNG\r\n\x1a\n"  # PNG magic bytes
@@ -940,9 +941,9 @@ class TestMultiImageInputs:
 
             result = detect_input_type(image_urls)
 
-        assert (
-            result.get("type") == "images"
-        ), f"List of images should return 'images', got {result}"
+        assert result.get("type") == "images", (
+            f"List of images should return 'images', got {result}"
+        )
 
     def test_detect_input_type_json_array_string(self):
         """JSON array string of image URLs should be detected as 'images' type."""
@@ -953,7 +954,7 @@ class TestMultiImageInputs:
         )
 
         # Mock the HTTP requests
-        with patch("agentic_eval.core.utils.functions.requests.get") as mock_get:
+        with patch("agentic_eval.core.utils.functions.safe_fetch") as mock_get:
             mock_response = Mock()
             mock_response.status_code = 200
             mock_response.content = b"\x89PNG\r\n\x1a\n"  # PNG magic bytes
@@ -964,9 +965,9 @@ class TestMultiImageInputs:
 
             result = detect_input_type(json_array)
 
-        assert (
-            result.get("type") == "images"
-        ), f"JSON array of images should return 'images', got {result}"
+        assert result.get("type") == "images", (
+            f"JSON array of images should return 'images', got {result}"
+        )
 
     def test_detect_input_type_empty_list(self):
         """Empty list should return 'text' type."""
@@ -979,7 +980,7 @@ class TestMultiImageInputs:
         """Single-item image list should return 'images' type."""
         from agentic_eval.core.utils.functions import detect_input_type
 
-        with patch("agentic_eval.core.utils.functions.requests.get") as mock_get:
+        with patch("agentic_eval.core.utils.functions.safe_fetch") as mock_get:
             mock_response = Mock()
             mock_response.status_code = 200
             mock_response.content = b"\x89PNG\r\n\x1a\n"
@@ -1152,9 +1153,9 @@ class TestProductionAudioURLBug:
             result if isinstance(result, str) else result.get("type", "unknown")
         )
 
-        assert (
-            detected_type == "audio"
-        ), f"MP3 URL misclassified as {detected_type}, should be 'audio'"
+        assert detected_type == "audio", (
+            f"MP3 URL misclassified as {detected_type}, should be 'audio'"
+        )
 
     def test_audio_block_uses_audio_tags(self):
         """Audio URLs should be wrapped as audio content, not plain image tags."""

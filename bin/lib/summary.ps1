@@ -10,8 +10,19 @@ function Show-Summary {
   # The URL SDKs send traces to, as the compose files give it to the app.
   $localCollectorUrl = "http://localhost:$collectorHttpPort"
   $collectorUrl = Get-ComposeEnvValue 'FI_COLLECTOR_PUBLIC_URL' $localCollectorUrl
+  # The API URL SDKs call (FI_BASE_URL), in the app's order: BASE_URL, which
+  # reaches it from .env only (the compose files do not interpolate it), then
+  # the UI's VITE_HOST_API, then the published API port.
+  $apiUrl = Get-EnvValue 'BASE_URL'
+  if (-not $apiUrl) { $apiUrl = Get-ComposeEnvValue 'VITE_HOST_API' }
+  if (-not $apiUrl) { $apiUrl = "http://localhost:$BackendPort" }
+  $apiUrl = "$apiUrl".Trim().TrimEnd('/')
   $gatewayPort = Get-EnvValue 'AGENTCC_GATEWAY_PORT'
   if (-not $gatewayPort) { $gatewayPort = 8090 }
+  $uiBind = Get-EnvValue 'FI_UI_BIND'
+  if (-not $uiBind) { $uiBind = '127.0.0.1' }
+  $gatewayBind = Get-EnvValue 'FI_GATEWAY_BIND'
+  if (-not $gatewayBind) { $gatewayBind = '127.0.0.1' }
   $uiUrl = "http://localhost:$FrontendPort"
   $upgradeCmd = 'git pull; .\bin\install.ps1'
   if ($FromSource -or (Get-EnvValue 'FUTURE_AGI_VERSION') -eq 'local') { $upgradeCmd += ' -FromSource' }
@@ -44,8 +55,8 @@ function Show-Summary {
   Say "  3. Send your first trace (on this machine; paste with your keys from step 2)"
   Say ""
   # Flush left, so the here-string and the Python indentation survive a copy-paste.
-  Say "pip install fi-instrumentation-otel"
-  Say "`$env:FI_API_KEY = `"<your API key>`"; `$env:FI_SECRET_KEY = `"<your secret key>`"; `$env:FI_BASE_URL = `"$collectorUrl`""
+  Say "pip install -U `"fi-instrumentation-otel>=1.5.0`""
+  Say "`$env:FI_API_KEY = `"<your API key>`"; `$env:FI_SECRET_KEY = `"<your secret key>`"; `$env:FI_BASE_URL = `"$apiUrl`"; `$env:FI_TRACES_URL = `"$collectorUrl`""
   Say "@'"
   Say "from fi_instrumentation import register"
   Say "from fi_instrumentation.fi_types import ProjectType"
@@ -58,14 +69,22 @@ function Show-Summary {
   Say "     Then open Tracing in the sidebar: my-first-project holds your first span."
   Say ""
   Say "  Endpoints"
-  Say "     UI           $uiUrl"
+  if ($uiBind -in @('127.0.0.1', 'localhost', '::1')) {
+    Say "     UI           $uiUrl  (this machine only; FI_UI_BIND=$uiBind; set FI_UI_BIND=0.0.0.0 for LAN access)"
+  } else {
+    Say "     UI           $uiUrl"
+  }
   Say "     API          http://localhost:$BackendPort"
   if ($collectorUrl -eq $localCollectorUrl) {
     Say "     Traces       $collectorUrl  (OTLP/HTTP; this machine only)"
   } else {
     Say "     Traces       $collectorUrl  (OTLP/HTTP)"
   }
-  Say "     LLM gateway  http://localhost:$gatewayPort"
+  if ($gatewayBind -in @('127.0.0.1', 'localhost', '::1')) {
+    Say "     LLM gateway  http://localhost:$gatewayPort  (this machine only; FI_GATEWAY_BIND=$gatewayBind)"
+  } else {
+    Say "     LLM gateway  http://localhost:$gatewayPort"
+  }
   if ($IsDistributed) {
     $profiles = @((Get-EnvValue 'COMPOSE_PROFILES') -split ',' | ForEach-Object { $_.Trim() })
     if ($profiles -contains 'all' -or $profiles -contains 'full' -or $profiles -contains 'peerdb') {

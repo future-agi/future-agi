@@ -39,8 +39,11 @@ from simulate.utils.agent_prompt_optimiser import (
     store_single_trial,
     update_agent_optimiser_run_step,
 )
-from simulate.utils.llm import get_api_key_for_model
+from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
+from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
 from tfc.temporal.common.heartbeat import Heartbeater
+from tfc.utils.evaluation_denials import EvaluationDenied
 
 logger = structlog.get_logger(__name__)
 
@@ -199,7 +202,7 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
 
             # Get the run
             try:
-                run = AgentPromptOptimiserRun.objects.get(id=run_id)
+                run = load_scoped_prompt_run(run_id)
             except AgentPromptOptimiserRun.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
@@ -281,7 +284,7 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             close_old_connections()
 
             try:
-                run = AgentPromptOptimiserRun.objects.get(id=run_id)
+                run = load_scoped_prompt_run(run_id)
             except AgentPromptOptimiserRun.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
@@ -359,10 +362,19 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             organization = run.test_execution.run_test.organization
             workspace = run.test_execution.run_test.workspace
             try:
-                api_key = get_api_key_for_model(
+                api_key, api_key_provider = get_credentials_for_model(
                     model_name=run.model,
                     organization_id=organization.id,
                     workspace_id=workspace.id if workspace else None,
+                )
+                # Credentials the optimizer can't send are refused here,
+                # before the baseline runs.
+                check_optimizer_credentials(
+                    run.optimiser_type,
+                    run.model,
+                    run.configuration,
+                    api_key,
+                    api_key_provider,
                 )
             except ValueError as e:
                 # No usable key or model for this org; fail without retries
@@ -386,6 +398,7 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                 on_trial_callback=on_trial_complete,
                 use_temporal_evaluation=use_temporal_eval,
                 api_key=api_key,
+                api_key_provider=api_key_provider,
                 issues=issues,
             )
 
@@ -398,7 +411,12 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                 "best_prompt": best_prompt or result.best_prompt,
             }
 
-        return await sync_to_async(_sync, thread_sensitive=False)()
+        try:
+            return await sync_to_async(_sync, thread_sensitive=False)()
+        except EvaluationDenied as denial:
+            # Completed trials are checkpointed, but a partial baseline/trial
+            # is not. Retrying would repeat provider calls and successful judges.
+            raise terminal_evaluation_denial(denial) from denial
 
 
 @activity.defn
@@ -416,15 +434,15 @@ async def finalize_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
     def _sync():
         close_old_connections()
 
-        # Calculate best results first
-        _, best_score, best_prompt = _calc_best_from_trials_by_id(run_id)
-
         # Get the run
         try:
-            run = AgentPromptOptimiserRun.objects.get(id=run_id)
+            run = load_scoped_prompt_run(run_id)
         except AgentPromptOptimiserRun.DoesNotExist:
             logger.error("Run does not exist in finalize", run_id=run_id)
             raise ValueError(f"Run {run_id} does not exist")
+
+        # Read results only after validating independent creation scope.
+        _, best_score, best_prompt = _calc_best_from_trials_by_id(run_id)
 
         # Update status based on input
         if status == "completed":

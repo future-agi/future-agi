@@ -175,6 +175,24 @@ def test_serialize_job_returns_full_dto_shape(organization):
 
 
 @pytest.mark.django_db
+def test_serialize_job_dates_the_current_attempt(organization):
+    job, _ = create_hosted_job(
+        organization, _v1_payload(), idempotency_key="dto-attempt-start"
+    )
+    assert serialize_job(job)["status"]["attempt_started_at"] is None
+
+    register_attempt(job.id, endpoint_base_url="https://platform.example.com")
+    second = register_attempt(
+        job.id, endpoint_base_url="https://platform.example.com"
+    ).attempt
+    job.refresh_from_db()
+
+    status = serialize_job(job)["status"]
+    assert status["attempt"] == second.attempt_number
+    assert status["attempt_started_at"] == second.created_at.isoformat()
+
+
+@pytest.mark.django_db
 def test_serialize_job_includes_stage_outputs(organization):
     job, _ = create_hosted_job(
         organization, _v1_payload(), idempotency_key="dto-stages"
@@ -536,23 +554,24 @@ def test_scenario_modality_uses_authored_contract_for_legacy_guest_payload():
 
 
 @pytest.mark.django_db
-def test_provision_rejects_wrong_count(organization):
+def test_provision_on_a_build_takes_the_count_it_built(organization):
     job, _ = create_hosted_job(
         organization, _v1_payload(scenario_count=2), idempotency_key="card-bad"
     )
     cap = register_attempt(job.id, endpoint_base_url="https://p.example.com")
-    with pytest.raises(HostedHarnessError) as exc:
-        provision_scenarios(
-            cap.attempt,
-            {
-                "operation": "provision",
-                "name": "test",
-                "personas": [
-                    {"scenario_key": "a", "name": "A"},
-                ],
-            },
-        )
-    assert exc.value.code == "scenario_count_mismatch"
+    provision_scenarios(
+        cap.attempt,
+        {
+            "operation": "provision",
+            "name": "test",
+            "personas": [
+                {"scenario_key": "a", "name": "A"},
+            ],
+        },
+    )
+    job.refresh_from_db()
+    assert job.scenario_count == 1
+    assert job.payload["scenario_count"] == 1
 
 
 @pytest.mark.django_db
@@ -606,6 +625,7 @@ def test_create_rejects_non_platform_vault_secret_ref(user):
             return_value=(
                 SimpleNamespace(
                     id="11111111-1111-1111-1111-111111111111",
+                    state="queued",
                     payload={
                         "retry": {
                             "max_infrastructure_attempts": 1,

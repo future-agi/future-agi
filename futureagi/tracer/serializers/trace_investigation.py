@@ -174,6 +174,60 @@ class FindingAttributionSerializer(StrictInputSerializer):
     symptom = FindingAttributionRoleSerializer()
 
 
+class InvestigationRcaSerializer(StrictInputSerializer):
+    """Structured root-cause summary emitted by the Omega v20.9 engine."""
+
+    title = serializers.CharField(
+        max_length=512, required=False, allow_null=True, allow_blank=True
+    )
+    severity = serializers.ChoiceField(
+        choices=("critical", "high", "medium", "low"),
+        required=False,
+        allow_null=True,
+    )
+    workflow_type = serializers.CharField(
+        max_length=64, required=False, allow_null=True, allow_blank=True
+    )
+    root_cause = serializers.CharField(
+        max_length=32000, required=False, allow_null=True, allow_blank=True
+    )
+    trigger_span_id = serializers.CharField(
+        max_length=128, required=False, allow_null=True, allow_blank=True
+    )
+    trigger_span_alias = serializers.CharField(
+        max_length=128, required=False, allow_null=True, allow_blank=True
+    )
+    symptom_span_id = serializers.CharField(
+        max_length=128, required=False, allow_null=True, allow_blank=True
+    )
+    causal_chain = serializers.ListField(
+        child=serializers.CharField(max_length=2000),
+        max_length=50,
+        required=False,
+    )
+    user_impact = serializers.CharField(
+        max_length=16000, required=False, allow_null=True, allow_blank=True
+    )
+    suggested_fix = serializers.CharField(
+        max_length=16000, required=False, allow_null=True, allow_blank=True
+    )
+    evidence_refs = serializers.ListField(
+        child=serializers.CharField(max_length=128),
+        max_length=200,
+        required=False,
+    )
+    linked_traces = serializers.ListField(
+        child=serializers.CharField(max_length=128),
+        max_length=200,
+        required=False,
+    )
+    media_ids = serializers.ListField(
+        child=serializers.CharField(max_length=128),
+        max_length=200,
+        required=False,
+    )
+
+
 class InvestigationFindingSerializer(StrictInputSerializer):
     finding_id = serializers.CharField(max_length=128)
     kind = serializers.CharField(max_length=64)
@@ -189,6 +243,15 @@ class InvestigationFindingSerializer(StrictInputSerializer):
     group_label = serializers.CharField(max_length=100, required=False, allow_null=True)
     fix_layer = serializers.CharField(max_length=50, required=False, allow_null=True)
     confidence = serializers.CharField(max_length=2, required=False, allow_null=True)
+    severity = serializers.ChoiceField(
+        choices=("critical", "high", "medium", "low"),
+        required=False,
+        allow_null=True,
+    )
+    title = serializers.CharField(
+        max_length=512, required=False, allow_null=True, allow_blank=True
+    )
+    rca = InvestigationRcaSerializer(required=False, allow_null=True)
     attribution = FindingAttributionSerializer()
 
 
@@ -339,6 +402,63 @@ class PublishInvestigationResponseSerializer(serializers.Serializer):
 class SimulationEvidenceRequestSerializer(StrictInputSerializer):
     lease_token = serializers.CharField(max_length=255)
     cursor = serializers.IntegerField(min_value=0)
+
+
+class SimulationEvidenceGoalsSerializer(serializers.Serializer):
+    use_case = serializers.CharField(allow_null=True)
+    sub_goals = serializers.ListField(child=serializers.CharField())
+    expected_outcome = serializers.CharField(allow_null=True)
+
+
+class SimulationEvidenceTurnSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    speaker = serializers.CharField()
+    content = serializers.CharField(allow_blank=True)
+    start_time = serializers.FloatField()
+    end_time = serializers.FloatField()
+
+
+class SimulationEvidenceEvaluationSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    value = serializers.CharField(allow_null=True, allow_blank=True)
+    passed = serializers.BooleanField(allow_null=True)
+    reason = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class SimulationEvidenceToolSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    arguments = JsonValueField(required=False, allow_null=True)
+    result = JsonValueField(required=False, allow_null=True)
+    ok = JsonValueField(required=False, allow_null=True)
+    error = JsonValueField(required=False, allow_null=True)
+    refused = JsonValueField(required=False, allow_null=True)
+    start_time_ms = serializers.FloatField(required=False, min_value=0)
+
+
+class SimulationEvidenceCallSerializer(serializers.Serializer):
+    call_execution_id = serializers.UUIDField()
+    status = serializers.CharField()
+    simulation_call_type = serializers.CharField()
+    scenario = serializers.CharField()
+    call_summary = serializers.CharField(allow_null=True, allow_blank=True)
+    error_message = serializers.CharField(allow_null=True, allow_blank=True)
+    ended_reason = serializers.CharField(allow_null=True, allow_blank=True)
+    transcript = SimulationEvidenceTurnSerializer(many=True)
+    goals = SimulationEvidenceGoalsSerializer(allow_null=True)
+    situation = serializers.CharField(allow_null=True)
+    # An authored persona object, or null when the scenario has none.
+    persona = serializers.DictField(
+        child=JsonValueField(allow_null=True), allow_null=True
+    )
+    evaluations = SimulationEvidenceEvaluationSerializer(many=True)
+    agent_prompt = serializers.CharField(allow_null=True)
+    tool_calls = SimulationEvidenceToolSerializer(many=True, required=False)
+
+
+class SimulationEvidenceResponseSerializer(serializers.Serializer):
+    calls = SimulationEvidenceCallSerializer(many=True)
+    next_cursor = serializers.IntegerField(min_value=0)
+    total_calls = serializers.IntegerField(min_value=0)
 
 
 class ConversationEvidenceRequestSerializer(StrictInputSerializer):

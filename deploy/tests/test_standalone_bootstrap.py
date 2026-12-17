@@ -63,8 +63,10 @@ FIRST_BOOT = [
     "post_migrate hook",
     "command migrate",
     "command seed_system_evals",
+    "command seed_ready_environments",
     "phase clickhouse",
     "clickhouse native schema",
+    "metrics schema",
     "property catalog",
     "phase schedules",
     "search attributes",
@@ -149,6 +151,8 @@ class FakeStack:
         self.command_errors: dict[str, BaseException] = {}
         self.setup_error: BaseException | None = None
         self.native_exit: object = 0
+        self.metrics_exit: object = 0
+        self.metrics_argv: list[list[str]] = []
         self.validation_rows = [(1,)]
         self.cdc_outcomes: list = [{"mode": "outbox", "ready": True}]
         self.model_hub_config = SimpleNamespace(label="model_hub")
@@ -257,10 +261,17 @@ class FakeStack:
         return Client()
 
     def native_main(self, argv):
+        if argv != ["--phase", "native", "--apply", "--timeout", "600"]:
+            raise AssertionError(f"unexpected native installer invocation: {argv}")
         self.log.append("clickhouse native schema")
         if isinstance(self.native_exit, BaseException):
             raise self.native_exit
         return self.native_exit
+
+    def metrics_main(self, argv):
+        self.log.append("metrics schema")
+        self.metrics_argv.append(list(argv))
+        return self.metrics_exit
 
     def cdc_mode(self, env=None):
         """oss_outbox_cdc.cdc_mode(): the backend's default is peerdb."""
@@ -319,6 +330,9 @@ class FakeStack:
         native = package(
             "tracer.services.clickhouse.oss_cdc_install", main=self.native_main
         )
+        metrics = package(
+            "tracer.services.derived_metrics.schema_install", main=self.metrics_main
+        )
         outbox = package(
             OUTBOX,
             cdc_mode=self.cdc_mode,
@@ -363,6 +377,10 @@ class FakeStack:
             "tracer.services.clickhouse.oss_cdc_install": native,
             OUTBOX: outbox,
             "tracer.services.clickhouse.v2": package("tracer.services.clickhouse.v2"),
+            "tracer.services.derived_metrics": package(
+                "tracer.services.derived_metrics", schema_install=metrics
+            ),
+            "tracer.services.derived_metrics.schema_install": metrics,
             "tracer.services.clickhouse.v2.apply_schema_rewriter": package(
                 "tracer.services.clickhouse.v2.apply_schema_rewriter",
                 split_statements=split_statements,
@@ -521,6 +539,7 @@ class MainTest(StackTest):
                 ("createcachetable", {"database": "default"}),
                 ("migrate", {"interactive": False, "verbosity": 1}),
                 ("seed_system_evals", {}),
+                ("seed_ready_environments", {}),
                 ("register_temporal_schedules", {}),
                 ("collectstatic", {"interactive": False, "verbosity": 0}),
             ],
@@ -533,6 +552,7 @@ class MainTest(StackTest):
                 "createcachetable",
                 "migrate",
                 "seed_system_evals",
+                "seed_ready_environments",
                 "register_temporal_schedules",
             ],
         )
@@ -561,6 +581,7 @@ class MainTest(StackTest):
                 "post_migrate hook",
                 "command migrate",
                 "command seed_system_evals",
+                "command seed_ready_environments",
                 "command collectstatic",
                 "placeholder shutdown",
             )
@@ -610,6 +631,19 @@ class MainTest(StackTest):
         self.assertFalse(bootstrap.FINGERPRINT.exists())
         self.assertNotIn("placeholder shutdown", self.stack.log)
 
+    def test_the_metrics_schema_step_applies_and_a_failure_does_not_stop_the_boot(self):
+        bootstrap.main()
+        self.assertEqual(self.stack.metrics_argv, [["--apply", "--advisory"]])
+        bootstrap.READY.unlink()
+        self.stack.log.clear()
+        self.stack.metrics_exit = 2  # drift: the runner refuses a changed file
+
+        bootstrap.main()
+
+        self.assertIn("metrics schema", self.stack.log)
+        self.assertIn("property catalog", self.stack.log)
+        self.assertTrue(bootstrap.READY.exists())
+
     def test_createcachetable_failing_does_not_stop_the_boot(self):
         self.stack.command_errors["createcachetable"] = RuntimeError("exists")
 
@@ -618,6 +652,56 @@ class MainTest(StackTest):
         self.assertIn(
             "[bootstrap] createcachetable failed (continuing): exists", self.lines()
         )
+        self.assertTrue(bootstrap.READY.exists())
+
+    def test_a_failed_advisory_seed_is_retried_on_the_next_boot(self):
+        # seed_ready_environments is advisory and promises a retry on the next
+        # run. With the fingerprint written, an unchanged image would skip
+        # migrate and seeds on every later boot, so the step would never run
+        # again.
+        self.stack.command_errors["seed_ready_environments"] = RuntimeError(
+            "no egress to github.com"
+        )
+
+        bootstrap.main()
+
+        self.assertTrue(bootstrap.READY.exists())
+        self.assertFalse(bootstrap.FINGERPRINT.exists())
+        self.assertIn(
+            "[bootstrap] seed_ready_environments failed; migrate and seeds run "
+            "again on the next boot",
+            self.lines(),
+        )
+
+        # Next boot, same image: the seeds run again and now succeed.
+        del self.stack.command_errors["seed_ready_environments"]
+        self.stack.log.clear()
+        bootstrap.READY.unlink()
+        bootstrap.main()
+
+        self.assertIn("command seed_ready_environments", self.stack.log)
+        self.assertEqual(
+            bootstrap.FINGERPRINT.read_text(),
+            bootstrap.schema_fingerprint()[0] + "\n",
+        )
+
+        # And once it succeeded, an unchanged image skips them again.
+        self.stack.log.clear()
+        bootstrap.READY.unlink()
+        bootstrap.main()
+        self.assertNotIn("command seed_ready_environments", self.stack.log)
+
+    def test_a_failed_advisory_seed_clears_a_stale_fingerprint(self):
+        bootstrap.main()
+        self.assertTrue(bootstrap.FINGERPRINT.exists())
+        bootstrap.READY.unlink()
+        bootstrap.BUILD_ID.write_text("build-2")
+        self.stack.command_errors["seed_ready_environments"] = RuntimeError("down")
+
+        bootstrap.main()
+
+        # The old image's fingerprint must not survive either.
+        self.assertFalse(bootstrap.FINGERPRINT.exists())
         self.assertTrue(bootstrap.READY.exists())
 
     def test_a_hosted_environment_without_operator_mode_refuses_to_migrate(self):
@@ -1081,6 +1165,53 @@ class EntryPointTest(unittest.TestCase):
                 self.assertTrue((self.run_dir / "ready").exists())
         # The waiter never loads Django or touches a database.
         self.assertEqual(self.stack.log, [])
+
+
+class MigrationGuardTest(StackTest):
+    env: ClassVar[dict[str, str]] = SERVICES
+
+    def test_unknown_applied_migration_refuses_and_honors_override_and_renames(self):
+        bootstrap.main()
+        self.stack.commands.clear()
+        bootstrap.READY.unlink()
+
+        # Simulate a downgrade / DB with an unknown future migration while
+        # image fingerprint still matches the last boot.
+        self.stack.applied.add("model_hub/9999_ghost_future_migration")
+        with self.assertRaisesRegex(
+            CommandError,
+            r"model_hub/9999_ghost_future_migration.*FI_ALLOW_UNKNOWN_MIGRATIONS",
+        ):
+            bootstrap.main()
+        self.assertEqual(self.stack.commands, [])
+        self.assertFalse(bootstrap.READY.exists())
+
+        # Explicit env override allows the bootstrap to proceed.
+        with mock.patch.dict(os.environ, {"FI_ALLOW_UNKNOWN_MIGRATIONS": "true"}):
+            bootstrap.main()
+        self.assertTrue(bootstrap.READY.exists())
+        self.assertIn(
+            "[bootstrap] WARNING: FI_ALLOW_UNKNOWN_MIGRATIONS is enabled; "
+            "allowing unknown applied migrations before migrate: "
+            "model_hub/9999_ghost_future_migration",
+            self.lines(),
+        )
+
+        # Known rename model_hub 0113 -> 0114 is allowed when 0114 exists on disk.
+        bootstrap.READY.unlink()
+        model_hub_migrations = self.tmp / "apps" / "model_hub" / "migrations"
+        model_hub_migrations.mkdir(parents=True)
+        (model_hub_migrations / "0114_backfill_eval_version_is_default.py").touch()
+        self.stack.app_configs.append(
+            SimpleNamespace(label="model_hub", path=str(model_hub_migrations.parent))
+        )
+        self.stack.on_disk.add("model_hub/0114_backfill_eval_version_is_default")
+        self.stack.applied = set(self.stack.on_disk) - {
+            "model_hub/0114_backfill_eval_version_is_default"
+        } | {"model_hub/0113_backfill_eval_version_is_default"}
+
+        bootstrap.main()
+        self.assertTrue(bootstrap.READY.exists())
 
 
 if __name__ == "__main__":

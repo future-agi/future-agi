@@ -3,6 +3,8 @@ import re
 import traceback
 
 import structlog
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.db.models.functions import Lower
 from drf_yasg.utils import swagger_auto_schema
@@ -16,6 +18,7 @@ from agentic_eval.core_evals.run_prompt.available_models import (
     vertex_ai_sdk_available,
     vertex_model_requires_sdk,
 )
+from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
@@ -37,17 +40,75 @@ from model_hub.serializers.custom_models import (
     CustomAIModelSerializer,
     CustomAIModelsListSerializer,
 )
+from model_hub.services.custom_endpoint import CustomEndpointError
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
+from model_hub.utils.credential_encryption import log_credential_write_refused
+from model_hub.utils.custom_model_credentials import (
+    BEDROCK_API_KEYS_CONFLICT,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    MODEL_PROVIDER_MISMATCH,
+    MODEL_VALIDATION_FAILED,
+    CustomModelCredentialError,
+    api_base_url_error,
+    bedrock_api_keys,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    model_name_provider_mismatch,
+)
 from model_hub.utils.utils import validate_model_working
-from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
+from model_hub.utils.workspace_scope import (
+    request_workspace,
+    request_workspace_filter,
+    request_workspace_or_org_filter,
+)
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.base_viewset import has_no_workspace_access, without_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 logger = structlog.get_logger(__name__)
+
+
+BEDROCK_MODEL_ID_MESSAGE = (
+    "Enter the exact Bedrock model ID or supported inference-profile ID, "
+    "not a display name such as Claude."
+)
+
+_BEDROCK_FAMILY_LABELS = {
+    "claude",
+    "my claude",
+    "gpt",
+    "llama",
+    "titan",
+    "nova",
+    "mistral",
+    "command",
+}
+
+
+def invalid_bedrock_model_id(model_name) -> bool:
+    """A Bedrock model_name is an invocation ID, not a display label.
+
+    Family names such as "Claude" reach LiteLLM Invoke with no vendor and
+    fail as Unknown provider=None. Reject those before any provider call.
+    Real IDs contain a vendor separator (dot, slash, or colon) and never
+    contain whitespace, so "Claude 3.5 Sonnet" is a label even with a dot.
+    A route prefix does not turn a label into an ID: "bedrock/Claude" is
+    still the family name.
+    """
+    if not isinstance(model_name, str):
+        return True
+    stripped = model_name.strip()
+    if not stripped or stripped != model_name or len(stripped) > 255:
+        return True
+    if not stripped.isprintable() or any(char.isspace() for char in stripped):
+        return True
+    if stripped.rsplit("/", 1)[-1].lower() in _BEDROCK_FAMILY_LABELS:
+        return True
+    return not any(separator in stripped for separator in (".", "/", ":"))
 
 
 def _vertex_sdk_missing(provider, model_name) -> bool:
@@ -60,21 +121,56 @@ def _vertex_sdk_missing(provider, model_name) -> bool:
     )
 
 
-def _restore_plain_key_config_for_save(ai_model):
-    if ai_model.key_config:
-        ai_model.key_config = ai_model.actual_json
+def _rename_credential_error(ai_model, new_model_name):
+    """The message when a custom model may not take ``new_model_name``.
+
+    A rename keeps the saved credentials, so they are checked again, and the
+    new name may not point to another provider than the model's own.
+    """
+    provider = str(ai_model.provider or "").strip().lower()
+    if provider != "custom" and model_name_provider_mismatch(new_model_name, provider):
+        return MODEL_PROVIDER_MISMATCH
+    return custom_model_credential_error(provider, ai_model.actual_json or {})
+
+
+def _workspace_scoped(queryset, request):
+    if request_workspace(request) is None:
+        return without_workspace(queryset, request)
+    return queryset.filter(request_workspace_filter(request))
+
+
+def _org_custom_ai_model_queryset(request):
+    return CustomAIModel.no_workspace_objects.filter(
+        organization=get_request_organization(request),
+    )
 
 
 def _custom_ai_model_queryset(request):
-    return CustomAIModel.no_workspace_objects.filter(
-        organization=get_request_organization(request),
-    ).filter(request_workspace_filter(request))
+    return _workspace_scoped(_org_custom_ai_model_queryset(request), request)
+
+
+def _org_model_name_exists(request, model_name, *, exclude_id=None):
+    """Check active custom model names across the whole organization.
+
+    Matches ``CustomAIModel``'s unique constraint on
+    ``(organization, user_model_id, deleted)``, which spans all workspaces and
+    providers in the organization.
+    """
+    queryset = _org_custom_ai_model_queryset(request).filter(
+        user_model_id=model_name,
+    )
+    if exclude_id is not None:
+        queryset = queryset.exclude(id=exclude_id)
+    return queryset.exists()
 
 
 def _api_key_queryset(request):
-    return ApiKey.no_workspace_objects.filter(
-        organization=get_request_organization(request),
-    ).filter(request_workspace_filter(request))
+    return _workspace_scoped(
+        ApiKey.no_workspace_objects.filter(
+            organization=get_request_organization(request),
+        ),
+        request,
+    )
 
 
 def _normalize_custom_model_environment(environment):
@@ -84,6 +180,43 @@ def _normalize_custom_model_environment(environment):
         value.lower(): value for value, _label in CustomAIModel.EnvTypes.choices
     }
     return canonical_values.get(str(environment).lower(), environment)
+
+
+ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE = (
+    "Organization-level custom models are read-only within a workspace."
+)
+
+
+def _org_model_read_only_response():
+    message = ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE
+    return GeneralMethods().forbidden_response(message)
+
+
+def _is_read_only_org_model(workspace_id, request) -> bool:
+    """Organization-level custom models (workspace IS NULL) are read-only
+    when accessed from any workspace."""
+    return workspace_id is None and request_workspace(request) is not None
+
+
+def _custom_ai_model_read_queryset(request):
+    """Custom models usable in the caller's workspace: the workspace's own
+    models plus organization-level models (``workspace IS NULL``)."""
+    organization = get_request_organization(request)
+    if organization is None:
+        return CustomAIModel.no_workspace_objects.none()
+    queryset = CustomAIModel.no_workspace_objects.filter(organization=organization)
+    workspace = request_workspace(request)
+    if workspace is None:
+        if has_no_workspace_access(request):
+            return queryset.none()
+        return without_workspace(queryset, request)
+    if (
+        workspace.organization_id != organization.pk
+        or getattr(workspace, "deleted", False)
+        or not getattr(workspace, "is_active", True)
+    ):
+        return queryset.none()
+    return queryset.filter(request_workspace_or_org_filter(request))
 
 
 class CustomAIModelView(APIView):
@@ -115,7 +248,7 @@ class CustomAIModelView(APIView):
         sort_order = request.query_params.get("sort_order")
         search_query = request.query_params.get("search_query")
 
-        ai_models = _custom_ai_model_queryset(request).order_by("-created_at")
+        ai_models = _custom_ai_model_read_queryset(request).order_by("-created_at")
 
         if sort_order:
             if sort_order == "asc":
@@ -128,18 +261,36 @@ class CustomAIModelView(APIView):
             ai_models = ai_models.filter(user_model_id__regex=pattern)
 
         paginator = ExtendedPageNumberPagination()
-        result_page = paginator.paginate_queryset(ai_models, request)
-        result_page = CustomAIModelSerializer(result_page, many=True).data
+        page_models = list(paginator.paginate_queryset(ai_models, request) or [])
+        is_workspace_request = request_workspace(request) is not None
+        result_page = list(
+            CustomAIModelSerializer(
+                page_models,
+                many=True,
+                context={"omit_org_model_credentials": is_workspace_request},
+            ).data
+        )
 
-        api_keys_all = _api_key_queryset(request).filter(
-            provider__in=[res.get("provider") for res in result_page],
+        editable_providers = [
+            res.get("provider")
+            for model_obj, res in zip(page_models, result_page, strict=True)
+            if not _is_read_only_org_model(model_obj.workspace_id, request)
+        ]
+        api_keys_all = (
+            _api_key_queryset(request).filter(provider__in=editable_providers)
+            if editable_providers
+            else ApiKey.no_workspace_objects.none()
         )
         provider_key_map = {res.provider: res for res in api_keys_all}
-        for res in result_page:
+        for model_obj, res in zip(page_models, result_page, strict=True):
+            is_read_only = _is_read_only_org_model(model_obj.workspace_id, request)
+            res["read_only"] = is_read_only
             res["volume"], res["total_count"] = self._get_model_volume_or_default(
                 res["id"]
             )
-            if not res.get("config_json"):
+            if is_read_only:
+                res["config_json"] = None
+            elif not res.get("config_json"):
                 try:
                     api_key = provider_key_map.get(res.get("provider"))
 
@@ -161,7 +312,7 @@ class CustomAIModelView(APIView):
             if res["provider"].startswith("custom_"):
                 res["provider"] = "custom"
 
-        return paginator.get_paginated_response(list(result_page))
+        return paginator.get_paginated_response(result_page)
 
 
 class CustomAIModelCreateView(APIView):
@@ -189,23 +340,50 @@ class CustomAIModelCreateView(APIView):
 
             if not model_provider:
                 return self._gm.bad_request("Model Provider Required!")
+            # Every check below, validation and the saved row use one spelling,
+            # so "Vertex_AI" cannot skip the Vertex AI branch.
+            model_provider = str(model_provider).strip().lower()
 
             if (
                 str(model_provider).strip().lower() == "bedrock"
                 or str(model_provider).strip().lower() == "sagemaker"
             ):
-                if (
-                    not all(
-                        key in config_json
-                        for key in [
-                            "aws_access_key_id",
-                            "aws_secret_access_key",
-                            "aws_region_name",
-                        ]
+                if str(model_provider).strip().lower() == "bedrock" and (
+                    invalid_bedrock_model_id(model_name)
+                ):
+                    return self._gm.bad_request(
+                        {"model_name": [BEDROCK_MODEL_ID_MESSAGE]}
                     )
-                ) and (not key):
+                # A Bedrock API key comes with its region: in config_json as
+                # {"key"|"api_key", "aws_region_name"}, or as the top-level key
+                # with the region in config_json, which is then saved with it.
+                # It is the bearer token and wins over AWS keys at run time, so
+                # it is what is validated; two different keys are refused.
+                bedrock_key = None
+                if model_provider == "bedrock":
+                    bedrock_keys = bedrock_api_keys(config_json, key)
+                    if len(bedrock_keys) > 1:
+                        return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
+                    bedrock_key = bedrock_keys[0] if bedrock_keys else None
+                has_aws_fields = all(
+                    field in config_json
+                    for field in (
+                        "aws_access_key_id",
+                        "aws_secret_access_key",
+                        "aws_region_name",
+                    )
+                )
+                if not (has_aws_fields or key or bedrock_key):
                     return self._gm.bad_request(get_error_message("MISSING_AWS_KEY"))
-                if not key:
+                if bedrock_key:
+                    # Validated and saved as the same key and region.
+                    api_key_params = {
+                        "key": bedrock_key,
+                        "aws_region_name": config_json.get("aws_region_name"),
+                    }
+                    if key:
+                        config_json = {**config_json, "key": key}
+                elif has_aws_fields:
                     api_key_params = {
                         "aws_access_key_id": config_json["aws_access_key_id"],
                         "aws_secret_access_key": config_json["aws_secret_access_key"],
@@ -216,6 +394,16 @@ class CustomAIModelCreateView(APIView):
 
             elif str(model_provider).strip().lower() == "azure":
                 normalized = normalize_azure_custom_model_config(config_json)
+                raw_api_base = config_json.get("api_base") or config_json.get("apiBase")
+                if (
+                    not key
+                    and isinstance(raw_api_base, str)
+                    and raw_api_base.strip()
+                    and not normalized.get("api_base")
+                ):
+                    base_error = api_base_url_error(raw_api_base)
+                    if base_error:
+                        return self._gm.bad_request(base_error)
                 required_keys = ["api_base", "api_key"]
                 if normalized.get("azure_endpoint_type") != "foundry":
                     required_keys.append("api_version")
@@ -265,40 +453,57 @@ class CustomAIModelCreateView(APIView):
             elif str(model_provider).strip().lower() == "openai":
                 if not config_json:
                     return self._gm.bad_request(get_error_message("MISSING_OPENAI_KEY"))
-                api_key_params = {"api_key": config_json["key"]}
+                api_key_params = {"api_key": config_json.get("key")}
                 if config_json.get("api_base"):
                     api_key_params.update({"api_base": config_json["api_base"]})
 
+            if model_provider != "custom" and model_name_provider_mismatch(
+                model_name, model_provider
+            ):
+                return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
             config_copy = config_json.copy()
+            # Check both what is validated now and what later runs read back.
+            for credentials in (api_key_params, config_copy):
+                credential_error = custom_model_credential_error(
+                    model_provider, credentials
+                )
+                if credential_error:
+                    return self._gm.bad_request(credential_error)
+                if disallowed_credential_fields(credentials):
+                    return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
+
             res = validate_model_working(
                 model_name=model_name, api_key=api_key_params, provider=model_provider
             )
             if isinstance(res, Exception):
-                return self._gm.bad_request(str(res))
+                if isinstance(res, (CustomModelCredentialError, CustomEndpointError)):
+                    return self._gm.bad_request(str(res))
+                return self._gm.bad_request(MODEL_VALIDATION_FAILED)
 
-            if (
-                _custom_ai_model_queryset(request)
-                .filter(
-                    user_model_id=model_name,
-                    provider=str(model_provider).strip().lower(),
-                )
-                .exists()
-            ):
+            if _org_model_name_exists(request, model_name):
                 return self._gm.bad_request(
                     get_error_message("MODEL_NAME_ALREADY_EXISTS")
                 )
 
-            model = CustomAIModel.objects.create(
-                user_model_id=model_name,
-                provider=str(model_provider).strip().lower(),
-                input_token_cost=input_token_cost,
-                output_token_cost=output_token_cost,
-                organization=user_organization,
-                workspace=request_workspace(request),
-                key_config=config_copy,
-                user=request.user,
-                deleted=False,
-            )
+            try:
+                with transaction.atomic():
+                    model = CustomAIModel.objects.create(
+                        user_model_id=model_name,
+                        provider=str(model_provider).strip().lower(),
+                        input_token_cost=input_token_cost,
+                        output_token_cost=output_token_cost,
+                        organization=user_organization,
+                        workspace=request_workspace(request),
+                        key_config=config_copy,
+                        user=request.user,
+                        deleted=False,
+                    )
+            except (IntegrityError, ValidationError):
+                if _org_model_name_exists(request, model_name):
+                    return self._gm.bad_request(
+                        get_error_message("MODEL_NAME_ALREADY_EXISTS")
+                    )
+                raise
 
             return self._gm.success_response(
                 {
@@ -306,6 +511,10 @@ class CustomAIModelCreateView(APIView):
                     "message": f"{model_name} Model created successfully",
                     "data": {"id": model.id},
                 }
+            )
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="custom_models_create")
             )
         except Exception as e:
             logger.exception(f"Erro in CustomAIModelCreateView: {e}")
@@ -322,11 +531,18 @@ class CustomAIModelDetailsView(APIView):
     )
     def get(self, request, id, *args, **kwargs):
         """Return details regarding a particular model, given his id"""
-        ai_model = _custom_ai_model_queryset(request).filter(id=id).first()
+        ai_model = _custom_ai_model_read_queryset(request).filter(id=id).first()
         if not ai_model:
             return self._gm.not_found("Custom AI model not found")
-        ai_model_serializer = CustomAIModelSerializer(ai_model)
-        return Response({**ai_model_serializer.data})
+        is_read_only = _is_read_only_org_model(ai_model.workspace_id, request)
+        ai_model_serializer = CustomAIModelSerializer(
+            ai_model,
+            context={"omit_org_model_credentials": is_read_only},
+        )
+        data = {**ai_model_serializer.data, "read_only": is_read_only}
+        if is_read_only:
+            data["config_json"] = None
+        return Response(data)
 
     @validated_request(
         request_serializer=CustomAIModelUpdateRequestSerializer,
@@ -339,18 +555,14 @@ class CustomAIModelDetailsView(APIView):
         input_token_cost = data.get("input_token_cost")
         output_token_cost = data.get("output_token_cost")
         try:
-            ai_model = _custom_ai_model_queryset(request).filter(id=id).first()
+            ai_model = _custom_ai_model_read_queryset(request).filter(id=id).first()
             if not ai_model:
                 return self._gm.not_found("Custom AI model not found")
+            if _is_read_only_org_model(ai_model.workspace_id, request):
+                return _org_model_read_only_response()
             new_model_name = data.get("model_name")
-            if (
-                new_model_name
-                and _custom_ai_model_queryset(request)
-                .filter(
-                    user_model_id=new_model_name,
-                )
-                .exclude(id=id)
-                .exists()
+            if new_model_name and _org_model_name_exists(
+                request, new_model_name, exclude_id=ai_model.id
             ):
                 return self._gm.bad_request(get_error_message("MODEL_NAME_IS_USED"))
             if input_token_cost is not None:
@@ -358,9 +570,28 @@ class CustomAIModelDetailsView(APIView):
             if output_token_cost is not None:
                 ai_model.output_token_cost = output_token_cost
             if new_model_name:
+                if str(
+                    ai_model.provider or ""
+                ).strip().lower() == "bedrock" and invalid_bedrock_model_id(
+                    new_model_name
+                ):
+                    return self._gm.bad_request(
+                        {"model_name": [BEDROCK_MODEL_ID_MESSAGE]}
+                    )
+                rename_error = _rename_credential_error(ai_model, new_model_name)
+                if rename_error:
+                    return self._gm.bad_request(rename_error)
                 ai_model.user_model_id = new_model_name
-            _restore_plain_key_config_for_save(ai_model)
-            ai_model.save()
+            try:
+                with transaction.atomic():
+                    ai_model.save()
+            except (IntegrityError, ValidationError):
+                if new_model_name and _org_model_name_exists(
+                    request, new_model_name, exclude_id=ai_model.id
+                ):
+                    msg = get_error_message("MODEL_NAME_IS_USED")
+                    return self._gm.bad_request(msg)
+                raise
 
             ai_model_serializer = CustomAIModelSerializer(ai_model)
 
@@ -390,7 +621,9 @@ class UpdateMetricCustomAIModelView(APIView):
         new_metrics_id = data.get("metric_id")
 
         try:
-            ai_model = _custom_ai_model_queryset(request).get(id=ai_model_id)
+            ai_model = _custom_ai_model_read_queryset(request).get(id=ai_model_id)
+            if _is_read_only_org_model(ai_model.workspace_id, request):
+                return _org_model_read_only_response()
             new_metrics = (
                 Metric.objects.select_related("model")
                 .filter(
@@ -404,7 +637,6 @@ class UpdateMetricCustomAIModelView(APIView):
                 .get()
             )
             ai_model.default_metric = new_metrics
-            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -438,10 +670,11 @@ class UpdateBaselineDatasetCustomAIModelView(APIView):
         version = data.get("model_version")
 
         try:
-            ai_model = _custom_ai_model_queryset(request).get(id=ai_model_id)
+            ai_model = _custom_ai_model_read_queryset(request).get(id=ai_model_id)
+            if _is_read_only_org_model(ai_model.workspace_id, request):
+                return _org_model_read_only_response()
             ai_model.baseline_model_environment = environment
             ai_model.baseline_model_version = version
-            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -469,8 +702,8 @@ class CustomAIModelListView(APIView):
         limit = request.query_params.get("limit")
 
         ai_models = (
-            _custom_ai_model_queryset(request)
-            .values("id", "user_model_id")
+            _custom_ai_model_read_queryset(request)
+            .values("id", "user_model_id", "workspace_id")
             .order_by("-created_at")
         )
 
@@ -480,10 +713,14 @@ class CustomAIModelListView(APIView):
 
         paginator = ExtendedPageNumberPagination()
         paginator.page_size = int(limit) if limit else 10
-        result_page = paginator.paginate_queryset(ai_models, request)
-        result_page = CustomAIModelsListSerializer(result_page, many=True).data
+        page_rows = list(paginator.paginate_queryset(ai_models, request) or [])
+        result_page = list(CustomAIModelsListSerializer(page_rows, many=True).data)
+        for row, serialized in zip(page_rows, result_page, strict=True):
+            serialized["read_only"] = _is_read_only_org_model(
+                row["workspace_id"], request
+            )
 
-        return paginator.get_paginated_response(list(result_page))
+        return paginator.get_paginated_response(result_page)
 
 
 class DeleteCustomAIModelView(APIView):
@@ -501,9 +738,20 @@ class DeleteCustomAIModelView(APIView):
     def delete(self, request, *args, **kwargs):
         ai_model_ids = request.validated_data.get("ids", [])
         try:
+            if (
+                ai_model_ids
+                and request_workspace(request) is not None
+                and _custom_ai_model_read_queryset(request)
+                .filter(id__in=ai_model_ids, workspace__isnull=True)
+                .exists()
+            ):
+                return _org_model_read_only_response()
+            write_queryset = _custom_ai_model_queryset(request)
+            if request_workspace(request) is not None:
+                write_queryset = write_queryset.filter(workspace__isnull=False)
             for model_id in ai_model_ids:
                 # SECURITY: Only delete models belonging to user's organization
-                _custom_ai_model_queryset(request).filter(
+                write_queryset.filter(
                     id=model_id,
                 ).update(deleted=True, user_model_id=self._gm.generate_random_text())
 
@@ -531,7 +779,9 @@ class EditCustomModel(APIView):
         if not model_id:
             return self._gm.bad_request("Model ID is required.")
         try:
-            model = _custom_ai_model_queryset(request).get(id=model_id)
+            model = _custom_ai_model_read_queryset(request).get(id=model_id)
+            if _is_read_only_org_model(model.workspace_id, request):
+                return _org_model_read_only_response()
             data = {
                 "model_name": model.user_model_id,
                 "input_token_cost": model.input_token_cost,
@@ -579,41 +829,85 @@ class EditCustomModel(APIView):
             config_json = data.get("config_json", {})
             key = data.get("key", None)
 
-            model = _custom_ai_model_queryset(request).get(id=model_id)
+            model = _custom_ai_model_read_queryset(request).get(id=model_id)
+            if _is_read_only_org_model(model.workspace_id, request):
+                return _org_model_read_only_response()
+            # Check the ID only when it is about to be saved or sent to the
+            # provider. A cost-only edit of an older row leaves it untouched,
+            # as the details update does.
+            checks_model_id = bool(model_name or key or config_json)
+            if model_name and not (key or config_json):
+                # A rename alone keeps the saved credentials: check them and
+                # the new name's provider.
+                rename_error = _rename_credential_error(model, model_name)
+                if rename_error:
+                    return self._gm.bad_request(rename_error)
+            elif (
+                model_name
+                and str(model.provider or "").strip().lower() != "custom"
+                and model_name_provider_mismatch(model_name, model.provider)
+            ):
+                return self._gm.bad_request(MODEL_PROVIDER_MISMATCH)
             if not model_name:
                 model_name = model.user_model_id
+            if (
+                checks_model_id
+                and str(model.provider or "").strip().lower() == "bedrock"
+                and invalid_bedrock_model_id(model_name)
+            ):
+                return self._gm.bad_request({"model_name": [BEDROCK_MODEL_ID_MESSAGE]})
             if (key or config_json) and _vertex_sdk_missing(model.provider, model_name):
                 return self._gm.bad_request(VERTEX_SDK_MISSING_MESSAGE)
             if key or config_json:
+                if key:
+                    validation_params = {"api_key": key}
+                else:
+                    # Validate the same flat config shape that is saved below.
+                    validation_params = (
+                        config_json.copy()
+                        if isinstance(config_json, dict)
+                        else config_json
+                    )
+                # Check both what is validated now and what is saved below:
+                # with key and config_json both sent, config_json is saved.
+                to_check = [validation_params]
+                if key and config_json:
+                    to_check.append(config_json)
+                is_bedrock = str(model.provider or "").strip().lower() == "bedrock"
+                saved_config = config_json if isinstance(config_json, dict) else {}
+                if is_bedrock and len(bedrock_api_keys(saved_config, key)) > 1:
+                    # The key validated now must be the key saved and run.
+                    return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
+                for credentials in to_check:
+                    credential_error = custom_model_credential_error(
+                        model.provider, credentials
+                    )
+                    if credential_error:
+                        return self._gm.bad_request(credential_error)
+                    if disallowed_credential_fields(credentials):
+                        return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
                 try:
-                    if key:
-                        res = validate_model_working(
-                            model_name=model_name,
-                            api_key={"api_key": key},
-                            provider=model.provider,
-                        )
-                    else:
-                        validation_config = (
-                            config_json.copy()
-                            if isinstance(config_json, dict)
-                            else config_json
-                        )
-                        res = validate_model_working(
-                            model_name=model_name,
-                            api_key=(
-                                {"config_json": validation_config}
-                                if model.provider in ["vertex_ai", "custom"]
-                                else validation_config
-                            ),
-                            provider=model.provider,
-                        )
+                    res = validate_model_working(
+                        model_name=model_name,
+                        api_key=validation_params,
+                        provider=model.provider,
+                    )
 
                     if isinstance(res, Exception):
-                        return self._gm.bad_request(
-                            "Model_validation Failed. Please enter correct details."
-                        )
+                        if isinstance(
+                            res, (CustomModelCredentialError, CustomEndpointError)
+                        ):
+                            return self._gm.bad_request(str(res))
+                        return self._gm.bad_request(MODEL_VALIDATION_FAILED)
                 except Exception:
-                    return self._gm.bad_request("Model Validation failed.")
+                    return self._gm.bad_request(MODEL_VALIDATION_FAILED)
+
+            if model_name != model.user_model_id and _org_model_name_exists(
+                request, model_name, exclude_id=model.id
+            ):
+                return self._gm.bad_request(
+                    get_error_message("MODEL_NAME_ALREADY_EXISTS")
+                )
 
             model.user_model_id = model_name if model_name else model.user_model_id
             if input_token_cost is not None:
@@ -624,12 +918,22 @@ class EditCustomModel(APIView):
                 model.key_config = config_json
             elif key:
                 model.key_config = {"key": key}
-            else:
-                _restore_plain_key_config_for_save(model)
-            model.save()
+            try:
+                with transaction.atomic():
+                    model.save()
+            except (IntegrityError, ValidationError):
+                if _org_model_name_exists(request, model_name, exclude_id=model.id):
+                    return self._gm.bad_request(
+                        get_error_message("MODEL_NAME_ALREADY_EXISTS")
+                    )
+                raise
 
             return self._gm.success_response("Model updated Successfully")
 
+        except EncryptionKeyNotConfigured as exc:
+            return self._gm.bad_request(
+                log_credential_write_refused(exc, endpoint="custom_models_edit")
+            )
         except CustomAIModel.DoesNotExist:
             return self._gm.bad_request("AI model not found")
         except Exception as e:

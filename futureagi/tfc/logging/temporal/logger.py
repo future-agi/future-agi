@@ -29,7 +29,19 @@ import structlog
 import temporalio.activity
 import temporalio.workflow
 
-from ..processors import add_otel_context, add_pid_and_tid
+from ..credential_scrub import scrub_credentials_processor
+from ..processors import (
+    add_otel_context,
+    add_pid_and_tid,
+    drop_user_email,
+    redact_clickhouse_query_sql,
+)
+from ..sentry import with_sentry_log_fields
+from ..ws_privacy import (
+    install_websocket_redaction,
+    scrub_ws_arguments,
+    scrub_ws_event,
+)
 from .context import get_temporal_activity_context, get_temporal_workflow_context
 
 
@@ -75,6 +87,7 @@ def configure_temporal_logging():
         )
         await worker.run()
     """
+    install_websocket_redaction()
     processors = [
         structlog.stdlib.add_log_level,
         structlog.contextvars.merge_contextvars,
@@ -94,12 +107,19 @@ def configure_temporal_logging():
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
         add_otel_context,
+        scrub_ws_arguments,
+        scrub_ws_event,
+        drop_user_email,
+        scrub_credentials_processor,
+        redact_clickhouse_query_sql,
     ]
 
-    if is_production():
-        processors.append(structlog.processors.JSONRenderer())
-    else:
-        processors.append(structlog.dev.ConsoleRenderer(colors=True))
+    renderer = (
+        structlog.processors.JSONRenderer()
+        if is_production()
+        else structlog.dev.ConsoleRenderer(colors=True)
+    )
+    processors.append(with_sentry_log_fields(renderer))
 
     structlog.configure(
         processors=processors,
@@ -132,12 +152,13 @@ def bind_context(**kwargs):
     Example:
         bind_context(
             user_id="123",
-            user_email="user@example.com",
             organization_id="org_456",
             workspace_id="ws_789",
         )
     """
-    structlog.contextvars.bind_contextvars(**kwargs)
+    kwargs.pop("user_email", None)
+    if kwargs:
+        structlog.contextvars.bind_contextvars(**kwargs)
 
 
 def clear_context():

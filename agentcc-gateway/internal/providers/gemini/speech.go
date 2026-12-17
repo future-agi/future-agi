@@ -13,6 +13,7 @@ import (
 	"strconv"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // geminiSpeechSampleRate is what Gemini TTS produces when the MIME type names no rate.
@@ -35,7 +36,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	if err := p.acquireSemaphore(ctx); err != nil {
-		return nil, "", models.ErrGatewayTimeout("gemini: concurrency limit reached")
+		return nil, "", err
 	}
 	defer p.releaseSemaphore()
 
@@ -69,44 +70,38 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 	}
 
 	url := buildURL(p.baseURL, model, false)
-	if !p.vertexAI && p.apiKey != "" {
-		url += "?key=" + p.apiKey
-	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
-		return nil, "", models.ErrInternal(fmt.Sprintf("gemini: creating speech request: %v", err))
+		return nil, "", models.ErrInternal("gemini: creating speech request: " + withoutURL(err))
 	}
 
 	httpReq.Header.Set("Content-Type", "application/json")
-	if p.vertexAI {
-		if tok := p.bearerToken(); tok != "" {
-			httpReq.Header.Set("Authorization", "Bearer "+tok)
-		}
-	}
+	p.setAPIKey(httpReq)
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
+	sentSecret := sentToken(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", models.ErrGatewayTimeout("gemini: speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: speech request failed: %v", err))
+		return nil, "", models.ErrUpstreamProvider(0, "gemini: speech request failed: "+transportFailure(err))
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 50*1024*1024)) // 50MB — audio can be large
 	if err != nil {
-		return nil, "", models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: reading speech response: %v", err))
+		return nil, "", common.ReadError(err, resp.StatusCode, "gemini: reading speech response")
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
-			p.tokenProvider.Invalidate()
+			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return nil, "", parseGeminiError(resp.StatusCode, respBody)
+		return nil, "", p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gemResp geminiResponse

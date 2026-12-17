@@ -1,5 +1,15 @@
 /* eslint-disable react/prop-types */
-import React from "react";
+import React, { createContext, useContext } from "react";
+import * as ReactQuery from "@tanstack/react-query";
+
+const FALLBACK_QUERY_CLIENT_CONTEXT = createContext(null);
+const getQueryClientContext = () => {
+  try {
+    return ReactQuery.QueryClientContext ?? FALLBACK_QUERY_CLIENT_CONTEXT;
+  } catch {
+    return FALLBACK_QUERY_CLIENT_CONTEXT;
+  }
+};
 import PropTypes from "prop-types";
 import { Box, Button, IconButton, Typography } from "@mui/material";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -10,6 +20,13 @@ import { ShowComponent } from "src/components/show";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useNavigate } from "react-router-dom";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { EXECUTE_CODE_COLUMN_OFFERED } from "src/sections/develop-detail/AddColumn/common";
+import { codeCellReason } from "src/sections/develop-detail/AddColumn/ExecuteCode/codeCellReason";
+import {
+  OPEN_SETTINGS_LABEL,
+  SELF_HOST_USAGE_LIMIT_MESSAGE,
+} from "src/constants/usageCopy";
 
 // Error codes emitted by backend's usage pre-check (see CheckResult.error_code).
 const USAGE_LIMIT_CTA = {
@@ -39,21 +56,53 @@ const parseValueInfos = (raw) => {
   return raw;
 };
 
-const ErrorCellRenderer = ({
+const DeploymentAwareErrorCell = ({
   valueReason,
   formattedValueReason,
   props,
   onRerun,
 }) => {
+  const { isCloud } = useDeploymentMode();
+  return (
+    <ErrorCellRendererBody
+      valueReason={valueReason}
+      formattedValueReason={formattedValueReason}
+      props={props}
+      onRerun={onRerun}
+      isCloud={isCloud}
+    />
+  );
+};
+
+const ErrorCellRenderer = (cellProps) => {
+  const hasQueryClient = Boolean(useContext(getQueryClientContext()));
+  return hasQueryClient ? (
+    <DeploymentAwareErrorCell {...cellProps} />
+  ) : (
+    <ErrorCellRendererBody {...cellProps} isCloud />
+  );
+};
+
+const ErrorCellRendererBody = ({
+  valueReason,
+  formattedValueReason,
+  props,
+  onRerun,
+  isCloud,
+}) => {
   const navigate = useNavigate();
   const canRerunAtCell = props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT;
+  // Experiment grid columns carry the raw column_config (origin_type) and its
+  // rows the rows-API row_id; the camelCase keys are the dataset grid's,
+  // which keeps its app fields under colDef.context.
+  const col = props?.colDef?.context?.col ?? props?.colDef?.col;
   const showRerun = ["experiment", "evaluation"].includes(
-    props?.colDef?.col?.originType,
+    col?.originType ?? col?.origin_type,
   );
 
-  const columnId = props?.colDef?.col?.id;
+  const columnId = col?.id;
 
-  const rowId = props?.data?.rowId;
+  const rowId = props?.data?.row_id ?? props?.data?.rowId;
 
   const cellData = props?.data?.[props?.column?.colId];
   const valueInfos = parseValueInfos(
@@ -62,15 +111,20 @@ const ErrorCellRenderer = ({
   const errorCode = valueInfos?.error_code;
   const isUsageLimit = USAGE_LIMIT_ERROR_CODES.has(errorCode);
   const upgradeCta = valueInfos?.upgrade_cta || valueInfos?.upgradeCta;
-  const ctaText =
-    USAGE_LIMIT_CTA[errorCode] || upgradeCta?.text || "Upgrade for more usage";
+  const ctaText = isCloud
+    ? USAGE_LIMIT_CTA[errorCode] || upgradeCta?.text || "Upgrade for more usage"
+    : SELF_HOST_USAGE_LIMIT_MESSAGE;
   const limitMessage =
     valueInfos?.reason ||
     (typeof cellData?.value === "string" ? cellData.value : "Limit reached");
 
   const handleUpgrade = (e) => {
     e.stopPropagation();
-    navigate(paths.dashboard.settings.pricing);
+    navigate(
+      isCloud
+        ? paths.dashboard.settings.pricing
+        : paths.dashboard.settings.root,
+    );
   };
 
   if (isUsageLimit) {
@@ -96,7 +150,7 @@ const ErrorCellRenderer = ({
           }}
         >
           <Iconify
-            icon="mdi:lock-outline"
+            icon="solar:lock-linear"
             width={16}
             sx={{ flexShrink: 0, color: "text.primary" }}
           />
@@ -106,9 +160,7 @@ const ErrorCellRenderer = ({
             variant="text"
             onClick={handleUpgrade}
             sx={{
-              textTransform: "none",
               minWidth: 0,
-              padding: 0,
               color: "primary.main",
               textDecoration: "underline",
               whiteSpace: "nowrap",
@@ -118,8 +170,48 @@ const ErrorCellRenderer = ({
               },
             }}
           >
-            Upgrade
+            {isCloud ? "Upgrade" : OPEN_SETTINGS_LABEL}
           </Button>
+        </Box>
+      </CustomTooltip>
+    );
+  }
+
+  const codeReason =
+    EXECUTE_CODE_COLUMN_OFFERED &&
+    (col?.originType ?? col?.origin_type) === "python_code"
+      ? codeCellReason(cellData)
+      : "";
+
+  if (codeReason) {
+    return (
+      <CustomTooltip
+        show={true}
+        title={codeReason}
+        enterDelay={500}
+        arrow
+        type="black"
+        size="small"
+        slotProps={tooltipSlotProp}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            height: "100%",
+            width: "100%",
+            px: 1,
+            minWidth: 0,
+          }}
+        >
+          <Typography
+            typography="s1"
+            color="error.main"
+            noWrap
+            sx={{ minWidth: 0 }}
+          >
+            {codeReason}
+          </Typography>
         </Box>
       </CustomTooltip>
     );
@@ -132,7 +224,7 @@ const ErrorCellRenderer = ({
           width: "100%",
           height: "100%",
           border: "1px solid",
-          borderColor: "red.100",
+          borderColor: "status.danger.border",
           boxSizing: "border-box",
         }}
       >
@@ -174,10 +266,8 @@ const ErrorCellRenderer = ({
             <IconButton
               sx={{
                 width: "36px",
-                height: "28px",
                 border: "1px solid",
                 color: "primary.main",
-                borderRadius: 1,
               }}
               onClick={(e) => {
                 window["__reRunClick"] = true;
@@ -193,10 +283,27 @@ const ErrorCellRenderer = ({
     );
   }
 
+  const errorReason =
+    (typeof valueReason === "string" && valueReason.trim()) ||
+    (typeof valueInfos?.reason === "string" && valueInfos.reason.trim()) ||
+    (typeof valueInfos?.error === "string" && valueInfos.error.trim()) ||
+    "";
+  const rawPreserved = valueInfos?.preserved_value ?? valueInfos?.preservedValue;
+  const preservedScore =
+    rawPreserved !== undefined &&
+    rawPreserved !== null &&
+    String(rawPreserved).trim() !== ""
+      ? String(rawPreserved).trim()
+      : "";
+  const tooltipContent =
+    typeof formattedValueReason === "function" && valueReason?.length
+      ? formattedValueReason()
+      : errorReason;
+
   return (
     <CustomTooltip
-      show={Boolean(valueReason?.length)}
-      title={formattedValueReason()}
+      show={Boolean(errorReason)}
+      title={tooltipContent}
       enterDelay={500}
       enterNextDelay={500}
       leaveDelay={100}
@@ -209,20 +316,42 @@ const ErrorCellRenderer = ({
           color: "error.main",
           opacity: 1,
           flex: 1,
+          minWidth: 0,
           display: "flex",
+          flexDirection: preservedScore && errorReason ? "column" : "row",
           justifyContent: "center",
-          alignItems: "center",
+          alignItems: preservedScore && errorReason ? "flex-start" : "center",
+          px: 0.5,
+          gap: 0.25,
+          overflow: "hidden",
         }}
       >
-        <Typography variant="body2" align="center">
-          Error
+        {preservedScore ? (
+          <Typography
+            variant="body2"
+            color="text.primary"
+            fontWeight={500}
+            noWrap
+            sx={{ maxWidth: "100%" }}
+          >
+            {preservedScore}
+          </Typography>
+        ) : null}
+        <Typography
+          variant={preservedScore ? "caption" : "body2"}
+          color="error.main"
+          align={preservedScore ? "left" : "center"}
+          noWrap
+          sx={{ maxWidth: "100%" }}
+        >
+          {errorReason || (preservedScore ? "Re-run failed" : "Error")}
         </Typography>
       </Box>
     </CustomTooltip>
   );
 };
 
-ErrorCellRenderer.propTypes = {
+DeploymentAwareErrorCell.propTypes = ErrorCellRenderer.propTypes = {
   valueReason: PropTypes.any,
   formattedValueReason: PropTypes.func.isRequired,
   props: PropTypes.object,

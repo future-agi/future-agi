@@ -1,0 +1,876 @@
+"""What an RL session keeps and who may read it: the episode's record, how it ended, the keys
+and the tenancy around it. Through the front door, to the faked sandbox of test_rl_front_door."""
+
+import json
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from accounts.models import OrgApiKey
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from simulate.models import HarnessLockedVersion, RlSession
+from simulate.services import rl_sessions
+from simulate.services.harness_environment import environment_name
+from simulate.tests.test_rl_front_door import (  # noqa: F401 - fixtures
+    BASE,
+    ENV,
+    SENTINEL,
+    _call,
+    _Client,
+    _content,
+    _create,
+    _key,
+    _open,
+    _sse,
+    _tenant,
+    provider,
+    versioning_on,
+)
+from tfc.constants.levels import Level
+
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("provider")]
+
+
+def _play(trainer):
+    """One episode played to its end: a move, then the terminal tool."""
+    sid = _open(trainer)
+    assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+    _content(
+        _call(
+            trainer,
+            "post",
+            "/call",
+            sid,
+            {"name": "lookup_order", "input": {"order_id": "O1"}},
+        )
+    )
+    _content(
+        _call(trainer, "post", "/call", sid, {"name": "end_conversation", "input": {}})
+    )
+    return sid
+
+
+def _record(client, sid):
+    response = client.get(f"{BASE}/sessions/{sid}")
+    assert response.status_code == 200, response.content
+    return response.json()
+
+
+class TestTheRecord:
+    def test_a_finished_episode_keeps_its_task_reward_and_moves(self, trainer, lock):
+        sid = _play(trainer)
+        _call(trainer, "post", "/delete_session", sid)
+
+        record = _record(trainer, sid)
+        first = rl_sessions.Playable.of(lock).train_tasks()[0]
+        assert record["task"] == first
+        assert record["split"] == "train"
+        assert record["release"]["environment"]["name"] == ENV
+        assert record["status"] == "complete"
+        assert record["scored"] is True
+        assert record["reward"] == 1.0
+        assert [move["tool"] for move in record["moves"]] == [
+            "lookup_order",
+            "end_conversation",
+        ]
+        assert record["moves"][0]["arguments"] == json.dumps({"order_id": "O1"})
+
+    def test_the_environments_sessions_are_listed_newest_first(self, trainer, lock):
+        first, second = _play(trainer), _play(trainer)
+        listed = trainer.get(f"{BASE}/sessions", {"env_name": ENV}).json()["sessions"]
+        assert [row["session_id"] for row in listed][:2] == [second, first]
+        assert "moves" not in listed[0]
+
+    def test_a_session_closed_before_finishing_is_cancelled_not_zero(
+        self, trainer, lock
+    ):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        _call(trainer, "post", "/delete_session", sid)
+        record = _record(trainer, sid)
+        assert (record["status"], record["reward"], record["scored"]) == (
+            "cancelled",
+            None,
+            False,
+        )
+        # Not scored, yet it still names the reward its lock pinned.
+        assert record["reward_version"] == "futureagi.reward.v2"
+
+    def test_a_grading_failure_is_a_grading_error_never_a_zero(self, lock):
+        session = RlSession.no_workspace_objects.create(
+            organization=lock.environment.organization,
+            locked_version=lock,
+            sandbox_token="t",
+            last_seen_at=timezone.now(),
+            expires_at=timezone.now(),
+            task="x",
+        )
+        answer = {
+            "ok": True,
+            "output": {
+                "blocks": [],
+                "reward": None,
+                "finished": True,
+                "metadata": {
+                    "futureagi_grading": {
+                        "graded": False,
+                        "status": "errored",
+                        "code": "judge_undecided",
+                    }
+                },
+            },
+        }
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        session.refresh_from_db()
+        assert (session.outcome, session.reward) == ("grading_error", None)
+
+    def test_an_episode_stopped_by_its_step_limit_says_so(self, lock):
+        session = RlSession.no_workspace_objects.create(
+            organization=lock.environment.organization,
+            locked_version=lock,
+            sandbox_token="t",
+            last_seen_at=timezone.now(),
+            expires_at=timezone.now(),
+            task="x",
+        )
+        answer = {
+            "ok": True,
+            "output": {
+                "blocks": [],
+                "reward": 0.0,
+                "finished": True,
+                "metadata": {
+                    "futureagi_grading": {
+                        "graded": True,
+                        "status": "failed",
+                        "ended": "step_limit",
+                        "reward_definition": "futureagi.reward.v1",
+                    }
+                },
+            },
+        }
+        rl_sessions.record_call(
+            session.id, b'{"name": "say"}', _sse(("end", json.dumps(answer)))
+        )
+        session.refresh_from_db()
+        view = rl_sessions.session_view(session)
+        assert (view["status"], view["reward"], view["reward_version"]) == (
+            "step_limit",
+            0.0,
+            "futureagi.reward.v1",
+        )
+
+    def test_the_record_never_holds_a_hidden_check(self, trainer, lock):
+        sid = _play(trainer)
+        assert SENTINEL not in json.dumps(_record(trainer, sid))
+        assert SENTINEL not in json.dumps(trainer.get(f"{BASE}/sessions").json())
+
+
+class TestSessionsEnd:
+    def test_unlocking_cancels_a_running_session_at_its_next_call(self, trainer, lock):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            unlocked_at=timezone.now()
+        )
+
+        response = _call(trainer, "post", "/ping", sid)
+        assert (response.status_code, response.json()["error"]) == (
+            410,
+            "session_cancelled",
+        )
+        assert _record(trainer, sid)["cancel_reason"] == "unlocked"
+
+    def test_deleting_the_environment_cancels_its_sessions(self, trainer, lock):
+        from simulate.models import HostedHarnessJob
+
+        live = _open(trainer)
+        assert _create(trainer, live, {"split": "train", "index": 0}).status_code == 200
+        idle = _open(trainer)
+        assert _create(trainer, idle, {"split": "train", "index": 0}).status_code == 200
+        HostedHarnessJob.no_workspace_objects.filter(id=lock.environment_id).update(
+            deleted=True
+        )
+
+        # The next call ends it, naming why; the sweep ends the one nobody calls.
+        response = _call(trainer, "post", "/ping", live)
+        assert (response.status_code, response.json()["error"]) == (
+            410,
+            "session_cancelled",
+        )
+        assert rl_sessions.sweep_sessions()["cancelled_environment_deleted"] == 1
+        for sid in (live, idle):
+            session = RlSession.no_workspace_objects.get(id=sid)
+            assert (session.state, session.cancel_reason, session.outcome) == (
+                "closed",
+                "environment_deleted",
+                "cancelled",
+            )
+
+    def test_the_sweep_cancels_sessions_of_a_revoked_key_and_an_unlocked_environment(
+        self, trainer, lock
+    ):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.api_key_id is not None
+        OrgApiKey.no_workspace_objects.filter(id=session.api_key_id).update(
+            enabled=False
+        )
+
+        result = rl_sessions.sweep_sessions()
+
+        session.refresh_from_db()
+        assert result["cancelled_key_revoked"] == 1
+        assert (session.state, session.cancel_reason, session.outcome) == (
+            "closed",
+            "key_revoked",
+            "cancelled",
+        )
+
+    def test_the_sweep_cancels_sessions_whose_key_was_hard_deleted(self, trainer, lock):
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        session = RlSession.no_workspace_objects.get(id=sid)
+        OrgApiKey.all_objects.filter(id=session.api_key_id).delete()
+
+        result = rl_sessions.sweep_sessions()
+
+        session.refresh_from_db()
+        assert session.api_key_id is None
+        assert result["cancelled_key_revoked"] == 1
+        assert (session.state, session.cancel_reason, session.outcome) == (
+            "closed",
+            "key_revoked",
+            "cancelled",
+        )
+
+    def test_a_failed_boot_with_no_sandbox_frees_its_place_at_once(
+        self, trainer, lock, settings
+    ):
+        settings.RL_MAX_LIVE_SANDBOXES = 1
+        first = _open(trainer)
+        booting = RlSession.no_workspace_objects.filter(id=first)
+        # Ended while its boot may still make a sandbox: the place is held.
+        booting.update(
+            state=RlSession.State.CLOSED,
+            provider_ref="",
+            boot_started_at=timezone.now(),
+            ended_at=timezone.now(),
+        )
+        second = _open(trainer)
+        held = _call(trainer, "post", "/create", second, {"split": "train", "index": 0})
+        assert (held.status_code, held.json()["error"]) == (429, "rl_session_limit")
+        # The boot failed and kept no sandbox: the place is free straight away.
+        booting.update(state=RlSession.State.FAILED)
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+
+    def test_a_delete_that_keeps_failing_never_holds_back_a_newer_one(
+        self, trainer, lock, monkeypatch, request
+    ):
+        sandboxes = request.getfixturevalue("provider")
+        sid = _open(trainer)
+        assert _create(trainer, sid, {"split": "train", "index": 0}).status_code == 200
+        _call(trainer, "post", "/delete_session", sid)
+        newer = RlSession.no_workspace_objects.get(id=sid)
+        earlier = newer.ended_at - timedelta(hours=1)
+        for index in range(100):
+            stuck = RlSession.no_workspace_objects.get(id=sid)
+            stuck.pk = uuid.uuid4()
+            stuck.provider_ref = f"stuck-{index}"
+            stuck.ended_at = earlier
+            stuck.save(force_insert=True)
+        found = sandboxes.get
+
+        def get(sandbox_id, *, request_timeout=None):
+            if sandbox_id.startswith("stuck-"):
+                raise RuntimeError("provider is down for this one")
+            return found(sandbox_id, request_timeout=request_timeout)
+
+        monkeypatch.setattr(sandboxes, "get", get)
+
+        first = rl_sessions.sweep_sessions()
+        newer.refresh_from_db()
+        # The batch is full of older ones that all fail; the newer one waits one pass.
+        assert (first["sandboxes_deleted"], first["delete_failures"]) == (0, 100)
+        assert newer.sandbox_deleted_at is None
+
+        second = rl_sessions.sweep_sessions()
+        newer.refresh_from_db()
+        assert second["sandboxes_deleted"] == 1
+        assert newer.sandbox_deleted_at is not None
+        assert sandboxes.deleted == [newer.provider_ref]
+
+    def test_a_lapsed_session_keeps_its_sandbox_place_until_the_sweep_ends_it(
+        self, trainer, lock, settings
+    ):
+        settings.RL_MAX_LIVE_SANDBOXES = 1
+        first = _open(trainer)
+        assert (
+            _create(trainer, first, {"split": "train", "index": 0}).status_code == 200
+        )
+        RlSession.no_workspace_objects.filter(id=first).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        second = _open(trainer)
+
+        refused = _call(
+            trainer, "post", "/create", second, {"split": "train", "index": 0}
+        )
+        assert (refused.status_code, refused.json()["error"]) == (
+            429,
+            "rl_session_limit",
+        )
+
+        rl_sessions.sweep_sessions()
+        assert (
+            _create(trainer, second, {"split": "train", "index": 0}).status_code == 200
+        )
+
+    def test_a_full_organization_is_refused_retryable_with_retry_after(
+        self, trainer, lock, settings
+    ):
+        settings.RL_MAX_LIVE_SANDBOXES = 0
+        sid = _open(trainer)
+        response = _call(
+            trainer, "post", "/create", sid, {"split": "train", "index": 0}
+        )
+        assert response.status_code == 429
+        assert response.json()["retryable"] is True
+        assert response["Retry-After"] == str(rl_sessions.CAPACITY_RETRY_SECONDS)
+
+
+class TestAccess:
+    def test_any_organization_can_list_and_open_a_session_with_no_setting(
+        self, trainer, lock
+    ):
+        assert trainer.get(f"{BASE}/list_environments").json() == [ENV]
+        assert _open(trainer)
+
+    def test_a_key_bound_to_another_environment_sees_nothing_here(
+        self, lock, user, workspace
+    ):
+        key = _key(workspace.organization, workspace, user, "rl_trainer")
+        key.simulation_environment_id = uuid.uuid4()
+        key.save(update_fields=["simulation_environment_id"])
+        client = _Client()
+        client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+
+        assert client.get(f"{BASE}/list_environments").json() == []
+        refused = client.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert (refused.status_code, refused.json()["error"]) == (
+            404,
+            "environment_not_found",
+        )
+
+    def test_a_key_bound_to_this_environment_plays_it(self, lock, user, workspace):
+        key = _key(workspace.organization, workspace, user, "rl_trainer")
+        key.simulation_environment_id = lock.environment_id
+        key.save(update_fields=["simulation_environment_id"])
+        client = _Client()
+        client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+        assert client.get(f"{BASE}/list_environments").json() == [ENV]
+        assert _record(client, _play(client))["status"] == "complete"
+
+    def test_a_bound_key_cannot_read_a_session_of_another_environment(
+        self, trainer, lock, user, workspace
+    ):
+        sid = _play(trainer)
+        key = _key(workspace.organization, workspace, user, "rl_trainer")
+        key.simulation_environment_id = uuid.uuid4()
+        key.save(update_fields=["simulation_environment_id"])
+        client = _Client()
+        client.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+        assert client.get(f"{BASE}/sessions/{sid}").status_code == 404
+        assert client.get(f"{BASE}/sessions").json() == {"sessions": []}
+        # Every route that names the session by its id refuses it the same way.
+        assert (
+            client.post(f"{BASE}/delete_session", HTTP_X_SESSION_ID=sid).status_code
+            == 404
+        )
+        played = _call(client, "post", "/create", sid, {"split": "train", "index": 0})
+        assert (played.status_code, played.json()["error"]) == (
+            404,
+            "session_not_found",
+        )
+
+
+class TestTenancy:
+    def test_another_organization_can_read_nothing_of_ours(self, trainer, lock):
+        sid = _play(trainer)
+        other = _tenant()
+        assert other.get(f"{BASE}/list_environments").json() == []
+        refused = other.post(f"{BASE}/create_session", HTTP_X_DEPLOYMENT=ENV)
+        assert refused.status_code == 404
+        read = other.get(f"{BASE}/sessions/{sid}")
+        assert (read.status_code, read.json()["error"]) == (404, "session_not_found")
+        assert other.get(f"{BASE}/sessions").json() == {"sessions": []}
+        assert (
+            other.post(f"{BASE}/delete_session", HTTP_X_SESSION_ID=sid).status_code
+            == 404
+        )
+        # Nothing of ours in what it was told.
+        assert sid not in json.dumps(other.get(f"{BASE}/sessions").json())
+
+    def test_a_guessed_session_id_reads_as_unknown(self, trainer, lock):
+        response = trainer.get(f"{BASE}/sessions/{uuid.uuid4()}")
+        assert (response.status_code, response.json()["error"]) == (
+            404,
+            "session_not_found",
+        )
+        assert trainer.get(f"{BASE}/sessions/not-a-uuid").status_code == 404
+
+    def test_another_workspaces_key_cannot_read_this_workspaces_sessions(
+        self, trainer, lock, user, workspace
+    ):
+        sid = _play(trainer)
+        other = Workspace.objects.create(
+            name="Second Workspace",
+            organization=workspace.organization,
+            is_active=True,
+            created_by=user,
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=user,
+            workspace=other,
+            defaults={
+                "role": "Workspace Owner",
+                "level": Level.OWNER,
+                "is_active": True,
+                "organization_membership": OrganizationMembership.no_workspace_objects.get(
+                    user=user, organization=workspace.organization
+                ),
+            },
+        )
+        key = _key(workspace.organization, other, user)
+        neighbour = _Client()
+        neighbour.credentials(HTTP_X_API_KEY=f"{key.api_key}:{key.secret_key}")
+        assert neighbour.get(f"{BASE}/sessions/{sid}").status_code == 404
+        assert neighbour.get(f"{BASE}/sessions").json() == {"sessions": []}
+
+
+class TestRlAccessScreen:
+    def test_the_screen_is_for_a_person_or_their_own_key_and_never_a_trainer_key(
+        self, lock, user, workspace
+    ):
+        from simulate.models import HarnessSuiteRelease
+
+        path = f"/simulate/api/rl-access/{lock.environment_id}/"
+
+        def with_key(kind):
+            key = _key(workspace.organization, workspace, user, kind)
+            return _Client().get(
+                path, HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key
+            )
+
+        # The owner's own key reads it; the same environment, so the lookup would succeed.
+        assert with_key("user").status_code == 200
+        refused = with_key("rl_trainer")
+        assert refused.status_code == 403
+        assert refused.json()["code"] == "rl_trainer_route_refused"
+        # No credentials at all, or a trainer's one-header form this route does not read.
+        assert _Client().get(path).status_code == 401
+        trainer = _key(workspace.organization, workspace, user, "rl_trainer")
+        one_header = _Client()
+        one_header.credentials(HTTP_X_API_KEY=f"{trainer.api_key}:{trainer.secret_key}")
+        assert one_header.get(path).status_code == 401
+        ready = HarnessSuiteRelease.objects.first()
+        ready_id = ready.id if ready is not None else uuid.uuid4()
+        assert (
+            _Client().get(f"/simulate/api/rl-access/ready/{ready_id}/").status_code
+            == 401
+        )
+
+    def test_a_signed_in_user_reads_the_lock_counts_and_sessions(
+        self, trainer, lock, user
+    ):
+        sid = _play(trainer)
+        client = _Client()
+        client.force_authenticate(user=user)
+        body = client.get(
+            f"/simulate/api/rl-access/{lock.environment_id}/",
+            HTTP_X_WORKSPACE_ID=str(lock.environment.workspace_id),
+        ).json()
+        body = body.get("result", body)  # the platform's response envelope
+        roster = list(rl_sessions.Playable.of(lock).roster.values())
+        assert body["locked"] is True
+        assert body["lock"]["train_tasks"] == roster.count("train")
+        assert body["lock"]["test_tasks"] == roster.count("test")
+        assert body["lock"]["served_to_trainers"] is True
+        # The name "train my model" asks for, which is the environment's own name.
+        assert body["lock"]["model_env_name"] == environment_name(lock.environment)
+        assert body["sessions"][0]["session_id"] == sid
+        assert SENTINEL not in json.dumps(body)
+
+    def test_a_session_that_never_started_an_episode_is_not_an_attempt_on_the_screen(
+        self, trainer, lock, user
+    ):
+        played = _play(trainer)
+        idle = _open(trainer)
+        _call(trainer, "post", "/delete_session", idle)
+        client = _Client()
+        client.force_authenticate(user=user)
+        body = client.get(
+            f"/simulate/api/rl-access/{lock.environment_id}/",
+            HTTP_X_WORKSPACE_ID=str(lock.environment.workspace_id),
+        ).json()
+        shown = [row["session_id"] for row in body.get("result", body)["sessions"]]
+        assert played in shown and idle not in shown
+
+    def test_any_organization_is_offered_the_way_in_with_no_setting(self, lock, user):
+        client = _Client()
+        client.force_authenticate(user=user)
+        body = client.get(
+            f"/simulate/api/rl-access/{lock.environment_id}/",
+            HTTP_X_WORKSPACE_ID=str(lock.environment.workspace_id),
+        ).json()
+        body = body.get("result", body)
+        assert "rl_enabled" not in body
+        assert body["lock"]["served_to_trainers"] is True
+        assert None not in (
+            body["lock"]["env_name"],
+            body["lock"]["model_env_name"],
+            body["lock"]["base_url"],
+        )
+
+    def test_the_lock_names_itself_and_the_trainer_key_is_shown_masked(
+        self, lock, user, workspace
+    ):
+        environment = lock.environment
+        client = _Client()
+        client.force_authenticate(user=user)
+
+        def read():
+            body = client.get(
+                f"/simulate/api/rl-access/{environment.id}/",
+                HTTP_X_WORKSPACE_ID=str(environment.workspace_id),
+            ).json()
+            return body.get("result", body)
+
+        def trainer_key(name, **fields):
+            key = _key(workspace.organization, workspace, user, "rl_trainer")
+            OrgApiKey.no_workspace_objects.filter(id=key.id).update(name=name, **fields)
+            key.refresh_from_db()
+            return key
+
+        body = read()
+        assert body["lock"]["id"] == str(lock.id)
+        assert body["lock"]["locked_at"] == lock.locked_at.isoformat()
+        # A person's own key is not a trainer key.
+        _key(workspace.organization, workspace, user, "user")
+        assert body["trainer_key"] is None and read()["trainer_key"] is None
+
+        # Keys that cannot train here: switched off, expired, deleted, bound to another
+        # environment, of another workspace, or of no workspace at all.
+        other_ws = Workspace.objects.create(
+            organization=workspace.organization,
+            name="Other WS",
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        trainer_key("off", enabled=False)
+        trainer_key("expired", expires_at=timezone.now() - timedelta(minutes=1))
+        trainer_key("deleted", deleted=True)
+        trainer_key("elsewhere", simulation_environment_id=uuid.uuid4())
+        trainer_key("other-workspace", workspace=other_ws)
+        trainer_key("no-workspace", workspace=None)
+        assert read()["trainer_key"] is None
+
+        # A key for every environment of the workspace, then one bound to this environment,
+        # which is shown first even though the workspace key is newer.
+        bound = trainer_key("bound", simulation_environment_id=environment.id)
+        assert read()["trainer_key"]["scope"] == "environment"
+        whole_workspace = trainer_key(
+            "whole-workspace", expires_at=timezone.now() + timedelta(days=1)
+        )
+        shown = read()["trainer_key"]
+        assert shown == {
+            "id": str(bound.id),
+            "name": "bound",
+            "api_key": f"{bound.api_key[:4]}**********{bound.api_key[-4:]}",
+            "scope": "environment",
+            "created_at": bound.created_at.isoformat(),
+            "expires_at": None,
+        }
+        OrgApiKey.no_workspace_objects.filter(id=bound.id).update(enabled=False)
+        shown = read()["trainer_key"]
+        assert (shown["id"], shown["scope"]) == (str(whole_workspace.id), "workspace")
+        assert shown["expires_at"] == whole_workspace.expires_at.isoformat()
+        # Never the key itself or its secret, for any key of the organization.
+        text = json.dumps(read())
+        for key in OrgApiKey.no_workspace_objects.filter(
+            organization=workspace.organization
+        ):
+            assert key.api_key not in text and key.secret_key not in text
+
+        # Unlocked, the card still says whether a trainer key is ready.
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            unlocked_at=timezone.now()
+        )
+        unlocked = read()
+        assert unlocked["lock"] is None
+        assert unlocked["trainer_key"]["id"] == str(whole_workspace.id)
+
+    def test_a_key_of_no_workspace_never_reaches_an_environment_of_no_workspace(
+        self, lock, user, workspace
+    ):
+        from simulate.models import HostedHarnessJob
+
+        environment = lock.environment
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            workspace=None
+        )
+        environment.refresh_from_db()
+        assert environment.workspace_id is None
+        key = _key(workspace.organization, workspace, user, "rl_trainer")
+        OrgApiKey.no_workspace_objects.filter(id=key.id).update(workspace=None)
+        assert rl_sessions.trainer_key_of(environment) is None
+        # A key bound to the environment itself still reaches it.
+        OrgApiKey.no_workspace_objects.filter(id=key.id).update(
+            simulation_environment_id=environment.id
+        )
+        shown = rl_sessions.trainer_key_of(environment)
+        assert (shown["id"], shown["scope"]) == (str(key.id), "environment")
+
+    def test_another_organizations_user_gets_not_found(self, lock):
+        from accounts.models import User
+
+        other = _tenant()  # noqa: F841 - creates the other organization and its user
+        stranger = User.objects.exclude(
+            organization=lock.environment.organization
+        ).latest("created_at")
+        client = _Client()
+        client.force_authenticate(user=stranger)
+        assert (
+            client.get(f"/simulate/api/rl-access/{lock.environment_id}/").status_code
+            == 404
+        )
+
+    def test_rl_access_reports_rl_availability_and_matches_serializer(
+        self, lock, user, monkeypatch
+    ):
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+        from simulate.serializers.rl_ui import (
+            RlUiCompareHeadlineSerializer,
+            RlUiCompareTrainingSerializer,
+            RlUiWorkspaceRunRowSerializer,
+        )
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        client = _Client()
+        client.force_authenticate(user=user)
+        url = f"/simulate/api/rl-access/{lock.environment_id}/"
+        ws_header = str(lock.environment.workspace_id)
+
+        def read():
+            body = client.get(url, HTTP_X_WORKSPACE_ID=ws_header).json()
+            return body.get("result", body)
+
+        # Supported chat environment.
+        body = read()
+        assert body["rl_available"] is True
+        assert body["reason"] is None
+        serializer = RlAccessResponseSerializer(data=body)
+        assert serializer.is_valid(), serializer.errors
+        assert set(serializer.validated_data["lock"]) >= {
+            "id",
+            "locked_at",
+            "stale",
+            "changed_at",
+        }
+        assert "trainer_key" in serializer.validated_data
+
+        # Voice environment refused with plain reason.
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness._resolve_scenario_modality",
+            lambda _env, _ctx: "voice",
+        )
+        voice = read()
+        assert voice["rl_available"] is False
+        assert voice["reason"] == rl_sessions._VOICE_RL_REFUSAL
+        monkeypatch.undo()
+
+        # Computer-use / live-site environment refused with cua_rl_refusal reason.
+        cua_msg = "This environment targets live websites; it can run evals but cannot be served for RL."
+        monkeypatch.setattr(
+            rl_sessions.rl_built,
+            "cua_rl_refusal",
+            lambda _env: HostedHarnessError(
+                "environment_live_site", cua_msg, status_code=409
+            ),
+        )
+        cua = read()
+        assert cua["rl_available"] is False
+        assert cua["reason"] == cua_msg
+        monkeypatch.undo()
+
+        # Built (TREE_V1) lock refusal surfaced, matching _built_locks/_built_playable.
+        from django.core.cache import cache
+
+        cache.clear()
+        not_built = rl_sessions.rl_built.not_built()
+        calls = 0
+
+        def count_not_built(_lock):
+            nonlocal calls
+            calls += 1
+            return not_built
+
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", count_not_built)
+        # Published-release lock (RELEASE hashes) is not gated by rl_built.refusal.
+        assert read()["rl_available"] is True
+        assert calls == 0
+        lock.environment_version.hash_kind = rl_sessions.HashKind.TREE_V1
+        lock.environment_version.save(update_fields=["hash_kind"])
+        lock.suite_version.hash_kind = rl_sessions.HashKind.TREE_V1
+        lock.suite_version.save(update_fields=["hash_kind"])
+        unbuilt = read()
+        assert unbuilt["rl_available"] is False
+        assert unbuilt["reason"] == not_built.message
+        # Second read hits cache instead of calling rl_built.refusal again.
+        assert read()["rl_available"] is False
+        assert calls == 1
+        # Retryable refusal and unexpected storage error are skipped on rl-access GET.
+        cache.clear()
+        transient = HostedHarnessError(
+            "environment_unavailable", "retry later", status_code=503, retryable=True
+        )
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: transient)
+        assert read()["rl_available"] is True
+        cache.clear()
+
+        def boom(_lock):
+            raise RuntimeError("s3 boom")
+
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", boom)
+        assert read()["rl_available"] is True
+        monkeypatch.undo()
+
+        # No active lock on a supported chat environment -> rl_available=False.
+        HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+            unlocked_at=timezone.now()
+        )
+        no_lock = read()
+        assert no_lock["locked"] is False
+        assert no_lock["lock"] is None
+        assert no_lock["rl_available"] is False
+        assert no_lock["reason"] == rl_sessions._UNLOCKED_RL_REFUSAL
+
+        # Nullable serializer contracts accept null values.
+        unlocked = RlAccessResponseSerializer(
+            data={**body, "locked": False, "lock": None, "trainer_key": None}
+        )
+        assert unlocked.is_valid(), unlocked.errors
+        ws_row = RlUiWorkspaceRunRowSerializer(
+            data={
+                "environment_id": str(lock.environment_id),
+                "environment_name": "env",
+                "active_lock": None,
+                "run": None,
+            }
+        )
+        assert ws_row.is_valid(), ws_row.errors
+        cmp_train = RlUiCompareTrainingSerializer(
+            data={"delta": None, "verdict": "not enough to tell"}
+        )
+        assert cmp_train.is_valid(), cmp_train.errors
+        cmp_head = RlUiCompareHeadlineSerializer(
+            data={
+                "basis": "training",
+                "baseline": "first",
+                "delta": None,
+                "verdict": "no_held_out",
+                "training": {"delta": None, "verdict": "not enough to tell"},
+            }
+        )
+        assert cmp_head.is_valid(), cmp_head.errors
+
+    def test_rl_access_denies_other_workspace(self, lock, user, workspace):
+        other_ws = Workspace.objects.create(
+            organization=workspace.organization,
+            name="Other WS 2",
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        client = _Client()
+        client.force_authenticate(user=user)
+        assert (
+            client.get(
+                f"/simulate/api/rl-access/{lock.environment_id}/",
+                HTTP_X_WORKSPACE_ID=str(other_ws.id),
+            ).status_code
+            == 404
+        )
+
+
+class TestMintingABoundKey:
+    def test_an_rl_trainer_key_may_name_one_environment_and_other_types_may_not(self):
+        from accounts.serializers.org_api_key import (
+            CreateSecretKeySerializer as serializer_class,
+        )
+
+        environment_id = str(uuid.uuid4())
+        assert serializer_class(
+            data={
+                "key_name": "t",
+                "type": "rl_trainer",
+                "simulation_environment_id": environment_id,
+            }
+        ).is_valid()
+        assert serializer_class(data={"key_name": "t", "type": "rl_trainer"}).is_valid()
+        assert not serializer_class(
+            data={
+                "key_name": "t",
+                "type": "user",
+                "simulation_environment_id": environment_id,
+            }
+        ).is_valid()
+        assert not serializer_class(
+            data={"key_name": "t", "type": "coding_agent"}
+        ).is_valid()
+
+
+def test_a_copy_with_no_agent_bound_still_shows_its_releases(lock):
+    """A copy made for "train my whole agent" binds no agent of ours; its page must still load."""
+    from simulate.services.harness_environment import _composition_section
+
+    environment = lock.environment
+    payload = dict(environment.payload or {})
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        "release_composition": {
+            "environment": [
+                {
+                    "digest": "sha256:" + "e" * 64,
+                    "name": ENV,
+                    "object_key": "releases/env",
+                }
+            ],
+            "suite": {
+                "digest": "sha256:" + "a" * 64,
+                "name": "retail_base",
+                "object_key": "releases/suite",
+            },
+            "binding": None,
+        },
+    }
+    environment.payload = payload
+    environment.save(update_fields=["payload", "updated_at"])
+
+    section = _composition_section(environment)
+    assert section is not None
+
+    assert section["binding"] is None
+    assert section["agent"]["agent_version_id"] is None
+    assert section["environment"][0]["name"] == ENV

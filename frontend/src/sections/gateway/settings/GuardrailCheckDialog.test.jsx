@@ -1,12 +1,30 @@
 import React from "react";
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, within } from "src/utils/test-utils";
+import {
+  render,
+  screen,
+  userEvent,
+} from "src/utils/test-utils";
 
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
-import GuardrailConfigTab from "./GuardrailConfigTab";
+import { MASK_ACTION_WARNING } from "./guardrailChecks";
+
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 8 }),
+}));
 
 vi.mock("src/utils/logger", () => ({
   logger: { warn: vi.fn() },
+}));
+
+// The Future AGI Eval dialog loads its Protect templates on open.
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: vi.fn().mockResolvedValue({
+      data: { result: [{ id: "1", name: "Toxicity" }] },
+    }),
+  },
+  endpoints: { gateway: { protectTemplates: "/protect-templates/" } },
 }));
 
 const noop = () => {};
@@ -60,18 +78,98 @@ describe("GuardrailCheckDialog title", () => {
   });
 });
 
-describe("GuardrailConfigTab -> dialog (TH-3989 repro)", () => {
-  it("opens the Presidio card with a correctly cased modal title", async () => {
-    render(<GuardrailConfigTab guardrails={{ checks: {} }} onChange={noop} />);
+describe("GuardrailCheckDialog action", () => {
+  const pii = {
+    checkName: "pii-detection",
+    providerMeta: { label: "PII Detection" },
+  };
+  const savedMask = {
+    enabled: true,
+    action: "mask",
+    confidence_threshold: 0.6,
+    config: { remediation: "mask" },
+  };
+  const actionSelect = () => screen.getByRole("combobox", { name: "Action" });
 
-    const card = screen.getByText("Presidio PII").closest(".MuiCard-root");
-    expect(card).not.toBeNull();
+  it("offers Block, Redact, Warn and Log, not Mask, for a new rule", async () => {
+    renderDialog(pii);
 
-    fireEvent.click(within(card).getByRole("button"));
-
+    expect(actionSelect()).toHaveTextContent("Block");
+    await userEvent.click(actionSelect());
     expect(
-      await screen.findByText("Configure: Presidio PII"),
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Block", "Redact", "Warn", "Log"]);
+    expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
+  });
+
+  it("does not offer Redact on a check that cannot redact", async () => {
+    renderDialog({
+      checkName: "prompt-injection",
+      providerMeta: { label: "Prompt Injection" },
+    });
+
+    await userEvent.click(actionSelect());
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Block", "Warn", "Log"]);
+  });
+
+  it("shows a saved Mask with the warning and keeps it on an unrelated save", async () => {
+    const onSave = vi.fn();
+    renderDialog({ ...pii, onSave, initialData: savedMask });
+
+    expect(actionSelect()).toHaveTextContent("Mask");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith(
+      "pii-detection",
+      expect.objectContaining({
+        enabled: true,
+        action: "mask",
+        confidence_threshold: 0.6,
+      }),
+    );
+  });
+
+  it("drops the warning once a supported action is chosen", async () => {
+    const onSave = vi.fn();
+    renderDialog({ ...pii, onSave, initialData: savedMask });
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Log" }));
+    expect(screen.queryByText(MASK_ACTION_WARNING)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith(
+      "pii-detection",
+      expect.objectContaining({ action: "log" }),
+    );
+  });
+
+  it("in a policy, saves an updated action when changed", async () => {
+    const onSave = vi.fn();
+    renderDialog({
+      ...pii,
+      onSave,
+      initialData: savedMask,
+      selectedPolicyEditor: true,
+    });
+    expect(
+      screen.getByText(
+        /Policies accept Block, Redact, Warn or Log; choose one to save/,
+      ),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Configure: Presidio Pii")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).not.toHaveBeenCalled();
+
+    await userEvent.click(actionSelect());
+    await userEvent.click(screen.getByRole("option", { name: "Warn" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onSave.mock.calls[0][1]).toMatchObject({
+      action: "warn",
+      confidence_threshold: 0.6,
+    });
   });
 });
