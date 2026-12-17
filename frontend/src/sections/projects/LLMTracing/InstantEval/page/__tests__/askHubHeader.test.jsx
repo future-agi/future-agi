@@ -20,6 +20,8 @@ const fakes = vi.hoisted(() => ({
   estimate: vi.fn(),
   findTask: vi.fn(),
   createTask: vi.fn(),
+  findSessionTask: vi.fn(),
+  stop: vi.fn(),
   snackbar: vi.fn(),
   // The project's saved questions, which Observe offers as chips.
   saved: [],
@@ -53,6 +55,17 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     items: fakes.saved,
     isLoading: false,
   }),
+}));
+vi.mock(
+  "src/sections/topics/explore/topic/sessionTasks",
+  async (importOriginal) => ({
+    ...(await importOriginal()),
+    findSessionTask: fakes.findSessionTask,
+  }),
+);
+vi.mock("../../results/liveAnswering", async (importOriginal) => ({
+  ...(await importOriginal()),
+  stopAnswering: fakes.stop,
 }));
 vi.mock("../useAskRows", () => ({
   useAskRows: () => ({
@@ -398,7 +411,9 @@ describe("a hub Ask run's Live dot", () => {
     expect(screen.queryByText("Live")).toBeNull();
   });
 
-  it("shows Live once Keep answering starts a task, without reopening the run", async () => {
+  // The design keeps Keep answering in the run's ⋯ (ask.js:712), with a
+  // toast saying where the eval is saved, and Stop on the same item.
+  it("keeps answering from the run's ⋯, then shows Live and says where the eval is", async () => {
     const TASK = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
     fakes.findTask
       // The header's first lookup, then Keep answering's duplicate check.
@@ -409,21 +424,57 @@ describe("a hub Ask run's Live dot", () => {
     render(wrapper()(runView(doneRun())));
     await waitFor(() => expect(fakes.findTask).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Live")).toBeNull();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Keep answering new traces" }),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(
-      await screen.findByText("Task saved. Check its status on the task page."),
-    ).toBeInTheDocument();
-    expect(fakes.createTask).toHaveBeenCalledTimes(1);
+      screen.queryByRole("button", { name: "Keep answering new traces" }),
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keep answering" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Keep answering new traces?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Keep answering" }),
+    );
+    await waitFor(() => expect(fakes.createTask).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(fakes.snackbar).toHaveBeenCalledWith(
+      "Keeps answering every new trace. Saved as the eval “Was the issue resolved?” in Evals › Instant eval; this run shows a live dot.",
+      expect.objectContaining({ variant: "success" }),
+    );
   });
 
-  it("doesn't look for a live task on a sessions run", () => {
+  it("looks for a session run's live task among session watches", async () => {
+    fakes.findSessionTask.mockResolvedValue({
+      id: "live-s",
+      status: "running",
+    });
     render(wrapper()(runView(doneRun({ unit: "sessions" }))));
+    expect(await screen.findByText("Live")).toBeInTheDocument();
     expect(fakes.findTask).not.toHaveBeenCalled();
+    expect(fakes.findSessionTask.mock.calls[0][0]).toMatchObject({
+      projectId: "project-1",
+      items: [expect.objectContaining({ configId: CONFIG, unit: "sessions" })],
+    });
+  });
+
+  it("stops answering new sessions from the same item", async () => {
+    fakes.findSessionTask
+      .mockResolvedValueOnce({ id: "live-s", status: "running" })
+      .mockResolvedValue({ id: "live-s", status: "paused" });
+    fakes.stop.mockResolvedValue({});
+    render(wrapper()(runView(doneRun({ unit: "sessions" }))));
+    await screen.findByText("Live");
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Stop answering new sessions" }),
+    );
+    await waitFor(() => expect(fakes.stop).toHaveBeenCalledWith("live-s"));
+    await waitFor(() => expect(screen.queryByText("Live")).toBeNull());
+    expect(fakes.snackbar).toHaveBeenCalledWith(
+      "Stopped. New sessions are no longer answered. The answers so far stay here.",
+      { variant: "success" },
+    );
   });
 });
 
