@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -27,12 +27,12 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
-import { deploymentKeys, useScope } from "../api/queries";
+import { deploymentKeys, newIdempotencyKey, useScope } from "../api/queries";
 import ObserveTracingSection, {
   TracingProjectAndSamplingFields,
 } from "../components/ObserveTracingSection";
 import ScalingControlsSection from "../components/ScalingControlsSection";
-import { relativeTime } from "../lib/format";
+import { isBusy, relativeTime } from "../lib/format";
 import {
   MISSING_ENDPOINT_URL_COPY,
   deriveDeploymentStatus,
@@ -46,8 +46,11 @@ import {
   maxConcurrentCalls,
   normalizeScaling,
   normalizeTracing,
+  readScaleContract,
   warmReplicaEstimateCopy,
 } from "../lib/scalingTracing";
+import { RollbackDialog } from "./actions";
+import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
 
 const MONO = '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace';
 
@@ -690,38 +693,22 @@ DeploymentLiveLogs.propTypes = {
 
 export function DeploymentRevisionsPane({ deployment }) {
   const api = useDeploymentsApi();
-  const queryClient = useQueryClient();
   const scope = useScope();
-  const [rollingBack, setRollingBack] = useState("");
-  const [notice, setNotice] = useState("");
+  const [rollbackTarget, setRollbackTarget] = useState(null);
 
   const revQuery = useQuery({
     queryKey: ["deployment-revisions-live", scope, deployment.id],
     queryFn: () => api.revisionsList(deployment.id),
+    enabled: typeof api?.revisionsList === "function",
   });
 
   const revisions = revQuery.data ?? deployment.revisions ?? [];
   const liveRev = String(deployment.liveRevision || deployment.revision || "");
-
-  const doRollback = async (rev) => {
-    setRollingBack(rev);
-    setNotice("");
-    try {
-      await api.rollbackLive(deployment.id, rev, "Rolled back from Revisions inspector");
-      setNotice(`Rolled back live traffic to ${rev}.`);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: deploymentKeys.one(scope, deployment.id) }),
-        queryClient.invalidateQueries({ queryKey: ["deployment-revisions-live", scope, deployment.id] }),
-        queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
-      ]);
-    } finally {
-      setRollingBack("");
-    }
-  };
+  const liveRevisionRecord =
+    revisions.find((r) => r.revision === deployment.liveRevision) || null;
 
   return (
     <Box data-testid="deployment-revisions-pane" sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-      {notice && <Alert severity="success">{notice}</Alert>}
       <Box
         sx={{
           border: "1px solid",
@@ -777,16 +764,23 @@ export function DeploymentRevisionsPane({ deployment }) {
                         Serving
                       </Typography>
                     ) : (
-                      <LoadingButton
+                      <Button
                         size="small"
                         variant="outlined"
-                        loading={rollingBack === revId}
-                        disabled={Boolean(rollingBack)}
-                        onClick={() => doRollback(revId)}
+                        color="inherit"
+                        disabled={
+                          !Number.isSafeInteger(rev.revision) ||
+                          rev.revision < 1 ||
+                          rev.liveAt === null ||
+                          deployment.liveRevision === null ||
+                          deployment.liveRevision === undefined ||
+                          isBusy(deployment.status)
+                        }
+                        onClick={() => setRollbackTarget(rev)}
                         data-testid={`rollback-to-${revId}`}
                       >
                         Rollback
-                      </LoadingButton>
+                      </Button>
                     )}
                   </TableCell>
                 </TableRow>
@@ -795,6 +789,14 @@ export function DeploymentRevisionsPane({ deployment }) {
           </TableBody>
         </Table>
       </Box>
+      {rollbackTarget && (
+        <RollbackDialog
+          deployment={deployment}
+          target={rollbackTarget}
+          liveRevisionRecord={liveRevisionRecord}
+          onClose={() => setRollbackTarget(null)}
+        />
+      )}
     </Box>
   );
 }
@@ -1180,19 +1182,34 @@ export function DeploymentEnvSecretsPane({ deployment }) {
   const queryClient = useQueryClient();
   const scope = useScope();
 
+  const [refreshedDeployment, setRefreshedDeployment] = useState(null);
+  useEffect(() => {
+    setRefreshedDeployment(null);
+  }, [deployment]);
+  const effectiveDeployment = refreshedDeployment ?? deployment;
+
+  const scaleContract = useMemo(
+    () => readScaleContract(effectiveDeployment),
+    [effectiveDeployment],
+  );
   const savedScaling = useMemo(
-    () => normalizeScaling(deployment.scale ?? deployment.scaling),
-    [deployment.scale, deployment.scaling],
+    () => normalizeScaling(scaleContract ?? {}),
+    [scaleContract],
   );
   const savedTracing = useMemo(
-    () => normalizeTracing(deployment.tracing, deployment.observe),
-    [deployment.observe, deployment.tracing],
+    () =>
+      normalizeTracing(
+        effectiveDeployment.tracing,
+        effectiveDeployment.observe,
+      ),
+    [effectiveDeployment.observe, effectiveDeployment.tracing],
   );
 
   const [scalingDraft, setScalingDraft] = useState(savedScaling);
   const [scalingSaving, setScalingSaving] = useState(false);
   const [scalingNotice, setScalingNotice] = useState("");
-  const [scalingError, setScalingError] = useState("");
+  const [scalingError, setScalingError] = useState(null);
+  const scalingIntentRef = useRef({ fingerprint: null, key: null });
 
   const [tracingDraft, setTracingDraft] = useState(savedTracing);
   const [tracingSaving, setTracingSaving] = useState(false);
@@ -1208,42 +1225,75 @@ export function DeploymentEnvSecretsPane({ deployment }) {
   }, [savedTracing]);
 
   const scalingDirty =
-    JSON.stringify(normalizeScaling(scalingDraft)) !==
-    JSON.stringify(savedScaling);
+    Boolean(scaleContract) &&
+    (scalingDraft.minReplicas !== savedScaling.minReplicas ||
+      scalingDraft.maxReplicas !== savedScaling.maxReplicas);
   const tracingDirty =
     JSON.stringify(normalizeTracing(tracingDraft)) !==
     JSON.stringify(savedTracing);
 
   const handleSaveScaling = async (nextScaling) => {
+    if (!scaleContract) return;
+    const payload = {
+      min: nextScaling.minReplicas,
+      max: nextScaling.maxReplicas,
+      expectedGeneration: scaleContract.generation,
+    };
+    const fingerprint = JSON.stringify(payload);
+    if (scalingIntentRef.current.fingerprint !== fingerprint) {
+      scalingIntentRef.current = {
+        fingerprint,
+        key: newIdempotencyKey("scaling"),
+      };
+    }
     setScalingSaving(true);
-    setScalingError("");
+    setScalingError(null);
     setScalingNotice("");
     try {
-      const expectedGeneration =
-        nextScaling.generation ??
-        deployment.scale?.generation ??
-        deployment.generation;
-      const scalePayload = {
-        min: nextScaling.minReplicas,
-        max: nextScaling.maxReplicas,
-        ...(expectedGeneration !== undefined ? { expectedGeneration } : {}),
-      };
-      const updated = await api.updateScaling(deployment.id, scalePayload);
+      const updated = await api.updateScaling(
+        effectiveDeployment.id,
+        payload,
+        { idempotencyKey: scalingIntentRef.current.key },
+      );
+      scalingIntentRef.current = { fingerprint: null, key: null };
       if (updated?.id) {
-        queryClient.setQueryData(deploymentKeys.one(scope, deployment.id), updated);
+        queryClient.setQueryData(
+          deploymentKeys.one(scope, effectiveDeployment.id),
+          updated,
+        );
+        setRefreshedDeployment(updated);
       }
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: deploymentKeys.one(scope, deployment.id),
+          queryKey: deploymentKeys.one(scope, effectiveDeployment.id),
         }),
         queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
       ]);
-      setScalingNotice("Scaling & concurrency settings saved.");
+      setScalingNotice("Scaling settings saved.");
     } catch (err) {
-      setScalingError(err?.message || "Failed to save scaling settings.");
+      setScalingError(err);
     } finally {
       setScalingSaving(false);
     }
+  };
+
+  const handleRefreshScaling = async () => {
+    scalingIntentRef.current = { fingerprint: null, key: null };
+    setScalingError(null);
+    setScalingNotice("");
+    if (typeof api?.get === "function") {
+      const fresh = await api.get(effectiveDeployment.id);
+      if (fresh?.id) {
+        queryClient.setQueryData(
+          deploymentKeys.one(scope, effectiveDeployment.id),
+          fresh,
+        );
+        setRefreshedDeployment(fresh);
+      }
+    }
+    await queryClient.refetchQueries({
+      queryKey: deploymentKeys.one(scope, effectiveDeployment.id),
+    });
   };
 
   const handleSaveTracing = async (nextTracing) => {
@@ -1251,13 +1301,17 @@ export function DeploymentEnvSecretsPane({ deployment }) {
     setTracingError("");
     setTracingNotice("");
     try {
-      const updated = await api.updateTracing(deployment.id, nextTracing);
+      const updated = await api.updateTracing(effectiveDeployment.id, nextTracing);
       if (updated?.id) {
-        queryClient.setQueryData(deploymentKeys.one(scope, deployment.id), updated);
+        queryClient.setQueryData(
+          deploymentKeys.one(scope, effectiveDeployment.id),
+          updated,
+        );
+        setRefreshedDeployment(updated);
       }
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: deploymentKeys.one(scope, deployment.id),
+          queryKey: deploymentKeys.one(scope, effectiveDeployment.id),
         }),
         queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
       ]);
@@ -1304,18 +1358,28 @@ export function DeploymentEnvSecretsPane({ deployment }) {
         <ScalingControlsSection
           value={scalingDraft}
           onChange={setScalingDraft}
-          editableReplicaPolicy={false}
           onSave={handleSaveScaling}
           saving={scalingSaving}
           dirty={scalingDirty}
+          saveDisabled={!scaleContract}
+          scaleMissing={!scaleContract}
           savedNotice={scalingNotice}
-          saveError={scalingError}
+          saveConflict={isConflict(scalingError, "scaling")}
+          saveError={
+            scalingError
+              ? isConflict(scalingError, "scaling")
+                ? SCALE_CONFLICT_COPY
+                : scalingError?.message || "Failed to save scaling settings."
+              : ""
+          }
+          onRefresh={handleRefreshScaling}
+          editableReplicaPolicy={false}
           testId="settings-scaling-card"
         />
         <ObserveTracingSection
           value={tracingDraft}
           onChange={setTracingDraft}
-          deploymentName={deployment.name}
+          deploymentName={effectiveDeployment.name}
           onSave={handleSaveTracing}
           saving={tracingSaving}
           dirty={tracingDirty}

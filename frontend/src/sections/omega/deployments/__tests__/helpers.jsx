@@ -152,6 +152,11 @@ export function fakeApi(overrides = {}) {
     get: vi.fn(async () => detail),
     create: vi.fn(async () => detail),
     rollback: vi.fn(async () => detail),
+    redeploy: vi.fn(async () => detail),
+    revisionsList: vi.fn(async () => detail.revisions),
+    logsList: vi.fn(async () => []),
+    updateScaling: vi.fn(async () => detail),
+    updateTracing: vi.fn(async () => detail),
     rotateToken: vi.fn(async () => detail),
     remove: vi.fn(async () => ({
       id: ID,
