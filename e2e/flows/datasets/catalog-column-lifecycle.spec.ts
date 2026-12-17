@@ -158,7 +158,7 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
     await page.locator(`.ag-header-cell[col-id="${columnId}"]`).getByRole('button').click();
     await page.getByRole('menuitem', { name: 'Delete Column', exact: true }).click();
     const deleteColumnDialog = page.getByRole('dialog').filter({
-      has: page.getByText('Are you sure you want to delete this column?', { exact: true }) });
+      has: page.getByText(`Delete column “${columnName}”?`, { exact: true }) });
     const removed = page.waitForResponse(r => new URL(r.url()).pathname ===
       `/model-hub/develops/${datasetId}/delete_column/${columnId}/` && r.request().method() === 'DELETE', { timeout: UI_READY });
     await deleteColumnDialog.getByRole('button', { name: 'Delete', exact: true }).click();

@@ -1513,6 +1513,18 @@ def create_single_otel_span(
     pii_settings: dict[str, bool] | None = None,
 ):
     """Store one span. For pre-scrubbed data, pass the first pass's decisions."""
+    from tracer.utils.gateway_zdr import (
+        is_gateway_log_storage_off,
+        is_gateway_otel_span,
+    )
+
+    if is_gateway_otel_span(data) and is_gateway_log_storage_off(organization_id):
+        logger.info(
+            "gateway_otel_spans_dropped_zdr",
+            org_id=str(organization_id),
+            dropped_count=1,
+        )
+        return None
     parsed_data = prepare_otel_span(
         data, organization_id, user_id, workspace_id, pii_settings=pii_settings
     )
@@ -1527,6 +1539,21 @@ def _admit_single_span(parsed_data: dict) -> None:
 
 def store_otel_span(parsed_data: dict, organization_id: UUID | str):
     """Roll back trace creation too if a changed primary key is refused."""
+    from tracer.utils.gateway_zdr import (
+        is_gateway_log_storage_off,
+        is_gateway_otel_span,
+    )
+
+    span_payload = parsed_data.get("observation_span")
+    if is_gateway_otel_span(span_payload) and is_gateway_log_storage_off(
+        organization_id
+    ):
+        logger.info(
+            "gateway_otel_spans_dropped_zdr",
+            org_id=str(organization_id),
+            dropped_count=1,
+        )
+        return None
     if not settings.ID_TOKEN_SECRET:
         _admit_single_span(parsed_data)
     if parsed_data.get("changed_pk"):
