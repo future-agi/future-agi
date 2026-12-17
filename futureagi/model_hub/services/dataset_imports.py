@@ -1194,7 +1194,7 @@ def dispatch(job):
         return
     try:
         run_import_job.delay(str(job.id))
-    except Exception:
+    except Exception:  # noqa: BLE001 - dispatch boundary; any broker failure is a retryable 503
         # The durable queued record survives a broker failure. The same commit
         # or refresh key re-dispatches it, without ever creating another batch.
         raise ImportUnavailable() from None
