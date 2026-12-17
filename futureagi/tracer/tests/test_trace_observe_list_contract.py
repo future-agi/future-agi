@@ -225,16 +225,18 @@ class TestTraceObserveListResponseContract:
         assert session_row["additionalProperties"]["x-nullable"] is True
 
     def test_swagger_table_cells_are_json_values(self):
-        """The cell schema must carry x-json-value (and nullability). drf-yasg
-        still emits type:object for JSONField subclasses, but the FE runtime
-        mapper checks x-json-value BEFORE type, so scalars validate — losing
-        the extension would regress to object-only cells, the original bug."""
+        """The dynamic cell schema must carry x-json-value (and nullability) on
+        the typed TraceListTableRow definition. drf-yasg still emits type:object
+        for JSONField subclasses, but the FE runtime mapper checks x-json-value
+        BEFORE type, so scalars validate — losing the extension would regress to
+        object-only cells, the original bug."""
         definitions = _swagger()["definitions"]
         result_ref = definitions["TraceObserveListResponse"]["properties"]["result"][
             "$ref"
         ].rsplit("/", 1)[-1]
         table_items = definitions[result_ref]["properties"]["table"]["items"]
-        cell_schema = table_items["additionalProperties"]
+        assert table_items["$ref"].rsplit("/", 1)[-1] == "TraceListTableRow"
+        cell_schema = definitions["TraceListTableRow"]["additionalProperties"]
         assert cell_schema.get("x-json-value") is True
         assert cell_schema.get("x-nullable") is True
 
