@@ -684,11 +684,6 @@ def plan_write(
         plan.stamp = bool(raw_key and (fresh or proven)) or (
             proven and MARKER in source.snapshot
         )
-    elif copying and provider == "retell" and not moved_provider:
-        # No row will be written (e.g. a copy that resends provider without
-        # credentials). Keep the selected copy base so Retell import follows
-        # the copied version rather than guessing across archived siblings.
-        plan.retell_copy_base = source.version.version_number if source.version else 0
     plan.assistant = assistant
     plan.identity_fields = {"provider": provider_label, "assistant_id": assistant}
     if legacy_compat:
