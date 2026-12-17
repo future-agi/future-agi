@@ -58,8 +58,11 @@ export function createSentryReplay() {
       // Breadcrumb text of elements inside a replay block, and the document
       // address in the Office viewer URL (replay-link-events.js).
       const scrubbed = scrubReplayLinkEvent(kept);
-      const insightsScrubbed = scrubbed === null ? null : scrubInsightsRecordingEvent(scrubbed);
-      return insightsScrubbed ? sentryBeforeAddRecordingEvent(insightsScrubbed) : null;
+      const insightsScrubbed =
+        scrubbed === null ? null : scrubInsightsRecordingEvent(scrubbed);
+      return insightsScrubbed
+        ? sentryBeforeAddRecordingEvent(insightsScrubbed)
+        : null;
     },
   });
 }

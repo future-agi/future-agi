@@ -19,7 +19,6 @@ function Get-StackPorts {
       'REDIS_PORT'           = 6379
       'MINIO_API_PORT'       = 9005
       'MINIO_CONSOLE_PORT'   = 9006
-      'TEMPORAL_PORT'        = 7233
       'PROPERTY_CATALOG_KAFKA_PORT' = 29092
       'FI_COLLECTOR_OTLP_PORT'      = 4317
       'FI_COLLECTOR_OTLP_HTTP_PORT' = 4318

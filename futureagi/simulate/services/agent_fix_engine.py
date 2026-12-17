@@ -37,7 +37,6 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
     SimulateEvalConfig,
-    TestExecution,
 )
 from simulate.pydantic_schemas.agent_fix import (
     CandidateOutcome,
@@ -71,7 +70,7 @@ from simulate.services.hosted_harness import (
     FIX_SIBLING_CANCEL_REASON,
     HostedHarnessError,
     create_selected_harness_run,
-    fail_unscheduled,
+    fail_unscheduled_run,
     request_cancellation,
     run_idempotency_key,
 )
@@ -80,6 +79,7 @@ from simulate.services.hosted_harness_gateway import (
     source_link_member,
     validate_source_links,
 )
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.temporal.client import start_hosted_harness_gateway_workflow
 from simulate.utils.websocket_notifications import (
     notify_epoch_update,
@@ -904,7 +904,6 @@ def _finished_earlier(
 def dispatch_run(run: HostedHarnessJob) -> None:
     """Start the check run's workflow; if it cannot start, the run fails at once instead of
     waiting queued for a workflow that will never come."""
-    from simulate.services.hosted_harness_ingress import public_base_url
 
     retry = run.payload["retry"]
     try:
@@ -915,21 +914,11 @@ def dispatch_run(run: HostedHarnessJob) -> None:
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
         )
+    except HostedHarnessError as exc:
+        fail_unscheduled_run(run, exc.message, code=exc.code)
     except Exception:
         logger.exception("agent_fix_check_run_dispatch_failed", run=str(run.id))
-        _fail_unscheduled(run)
-
-
-def _fail_unscheduled(run: HostedHarnessJob) -> None:
-    message = "the check run could not be scheduled"
-    with transaction.atomic():
-        now = fail_unscheduled(run, message)
-        if now is not None:
-            TestExecution.no_workspace_objects.filter(id=run.test_execution_id).update(
-                status=TestExecution.ExecutionStatus.FAILED,
-                completed_at=now,
-                error_reason=message,
-            )
+        fail_unscheduled_run(run, "the check run could not be scheduled")
 
 
 def _require_budget(fix_run: AgentFixRun, executions: int) -> None:

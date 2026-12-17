@@ -236,15 +236,18 @@ test('EVAL-E2E-004: executed dataset evaluations retain typed cells, exact filte
 
   // DATA001 / file_upload.py: real upload, never insert equivalent rows ourselves.
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
-  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  // DevelopView.jsx and AddDatasetDrawer/UploadFileModal.jsx: New dataset, then
+  // Upload a file; the dialog previews the file and imports it on "Import 3 rows"
+  // (catalog-regions.csv holds three rows).
+  await page.getByRole('button', { name: 'New dataset', exact: true }).click();
+  await page.getByText('Upload a file', { exact: true }).click();
+  const uploadDialog = page.getByRole('dialog', { name: 'Upload a file', exact: true });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await uploadDialog.getByPlaceholder('Dataset Name').fill(datasetName);
+  await uploadDialog.getByPlaceholder('Dataset name', { exact: true }).fill(datasetName);
   const uploadAt = Date.now();
   const [uploaded] = await Promise.all([
     page.waitForResponse(r => fresh(r, UPLOAD, 'POST', uploadAt), { timeout: UI_READY }),
-    uploadDialog.getByRole('button', { name: 'Upload', exact: true }).click(),
+    uploadDialog.getByRole('button', { name: 'Import 3 rows', exact: true }).click(),
   ]);
   const uploadBody = await uploaded.json() as { result: { dataset_id: string; processing_status: string } };
   await attach('uploaded-dataset', { status: uploaded.status(), scope: scope(uploaded.request()), body: uploadBody });

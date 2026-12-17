@@ -123,7 +123,11 @@ export function RunTrayDock({ sx }) {
         }}
       >
         <Iconify
-          icon={anyWaiting ? "mdi:timer-sand" : "mdi:progress-clock"}
+          icon={
+            anyWaiting
+              ? "solar:hourglass-line-linear"
+              : "solar:clock-circle-linear"
+          }
           width={14}
           sx={{
             color: anyWaiting ? "info.main" : "primary.main",
@@ -273,7 +277,11 @@ export default function RunTray() {
             })}
           >
             <Iconify
-              icon={waiting.length ? "mdi:timer-sand" : "mdi:progress-clock"}
+              icon={
+                waiting.length
+                  ? "solar:hourglass-line-linear"
+                  : "solar:clock-circle-linear"
+              }
               width={16}
               sx={{ color: waiting.length ? "info.main" : "primary.main" }}
             />
@@ -368,7 +376,7 @@ export default function RunTray() {
                     aria-label={`Dismiss ${entry.label} from the tray`}
                     onClick={() => untrack(entry.runId)}
                   >
-                    <Iconify icon="mdi:close" width={14} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 </CustomTooltip>
               </Stack>

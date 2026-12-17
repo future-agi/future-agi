@@ -5,6 +5,9 @@ import { dsSize, dsRadius, dsTypography as type } from "../ds-tokens";
 export function dsFoundation(theme) {
   const p = theme.palette;
   const focus = { outline: `2px solid ${p.border.focus}`, outlineOffset: 2 };
+  // Dimmed: in dark, tertiary is the same grey as labels and helper text, so a
+  // full-strength placeholder reads as a typed value.
+  const placeholder = { color: p.text.tertiary, opacity: 0.6 };
   return {
     MuiCssBaseline: {
       styleOverrides: {
@@ -46,7 +49,7 @@ export function dsFoundation(theme) {
       styleOverrides: {
         input: {
           ...type.body_sm,
-          "&::placeholder": { color: p.text.tertiary, opacity: 1 },
+          "&::placeholder": placeholder,
         },
       },
     },
@@ -58,10 +61,9 @@ export function dsFoundation(theme) {
         input: {
           ...type.body_sm,
           padding: "6px 12px",
-          "&::placeholder": { color: p.text.tertiary, opacity: 1 },
+          "&::placeholder": placeholder,
         },
         inputSizeSmall: { padding: "6px 10px" },
-        inputMultiline: { padding: 0 },
       },
     },
     MuiInputLabel: { styleOverrides: { outlined: { "&&&": type.label_md } } },

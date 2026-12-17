@@ -11,7 +11,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
@@ -158,6 +158,7 @@ AnnotationLabelTable.propTypes = {
   onArchive: PropTypes.func,
   onRestore: PropTypes.func,
   archivedView: PropTypes.bool,
+  canWrite: PropTypes.bool,
 };
 
 export default function AnnotationLabelTable({
@@ -173,6 +174,7 @@ export default function AnnotationLabelTable({
   onArchive,
   onRestore,
   archivedView = false,
+  canWrite = true,
 }) {
   const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
   const gridRef = useRef(null);
@@ -332,6 +334,7 @@ export default function AnnotationLabelTable({
       >
         <Box sx={{ py: 0.5 }}>
           <MenuItem
+            disabled={!canWrite}
             onClick={() => handleAction(archivedView ? "restore" : "edit")}
           >
             {archivedView ? (
@@ -354,7 +357,10 @@ export default function AnnotationLabelTable({
             )}
           </MenuItem>
           {!archivedView && (
-            <MenuItem onClick={() => handleAction("duplicate")}>
+            <MenuItem
+              disabled={!canWrite}
+              onClick={() => handleAction("duplicate")}
+            >
               <SvgColor
                 src="/assets/icons/ic_duplicate.svg"
                 sx={{ width: 18, height: 18, mr: 1 }}
@@ -363,7 +369,10 @@ export default function AnnotationLabelTable({
             </MenuItem>
           )}
           {!archivedView && (
-            <MenuItem onClick={() => handleAction("archive")}>
+            <MenuItem
+              disabled={!canWrite}
+              onClick={() => handleAction("archive")}
+            >
               <Iconify
                 icon="solar:archive-down-bold"
                 width={16}

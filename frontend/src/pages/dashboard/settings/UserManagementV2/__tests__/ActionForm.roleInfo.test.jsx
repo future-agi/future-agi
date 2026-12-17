@@ -20,27 +20,24 @@ describe("ActionForm role information (OME-2217)", () => {
     );
   });
 
-  it("accurately describes Owner/Admin full access, Member workspace/Console scope, and Viewer read-only limits", () => {
+  it("says Owner/Admin act as Workspace Admin and the workspace role decides for others", () => {
     const agents = Object.fromEntries(
       ROLE_DESCRIPTIONS.map(({ role, agents: text }) => [role, text]),
     );
     for (const role of ["Owner", "Admin"]) {
       expect(agents[role]).toMatch(/Workspace Admin in every workspace/);
-      expect(agents[role]).toMatch(/view, run, create, change and delete agents/);
+      expect(agents[role]).toMatch(/run, create, change and delete/);
     }
-    expect(agents.Member).toMatch(/role in each workspace/);
-    expect(agents.Member).toMatch(
-      /Workspace Member can view and run Console agents/,
-    );
-    expect(agents.Member).toMatch(/requires Owner or Admin/);
-    expect(agents.Viewer).toMatch(/cannot run, create, change or delete agents/);
-    expect(agents.Viewer).toMatch(/cannot open Console/);
+    for (const role of ["Member", "Viewer"]) {
+      expect(agents[role]).toMatch(/role in each workspace/);
+      expect(agents[role]).not.toMatch(/\brun\b/);
+    }
     expect(WORKSPACE_ROLES_NOTE).toMatch(
-      /Organization Viewers and Workspace Viewers cannot/,
+      /Workspace Viewer can view agents but cannot run/,
     );
   });
 
-  it("does not mention a pause action, deny custom roles outright, or falsely claim no run-only role exists", () => {
+  it("does not mention a pause action or deny custom roles outright", () => {
     const texts = [
       ...ROLE_DESCRIPTIONS.map(({ agents }) => agents),
       FIXED_ROLES_NOTICE,
@@ -49,12 +46,10 @@ describe("ActionForm role information (OME-2217)", () => {
     for (const text of texts) {
       expect(text).not.toMatch(/pause/i);
       expect(text).not.toMatch(/no custom roles/i);
-      expect(text).not.toMatch(/no run-only role/i);
-      expect(text).not.toMatch(/omega-ee#\d+|\bAC\d+\b/);
     }
   });
 
-  it("shows each role's agent access, states roles are fixed, and notes custom/run-only assignment is not configurable", () => {
+  it("shows each role's agent access and says roles are fixed", () => {
     render(<ActionForm open title="Invite new users" showRoleInfo />);
     for (const { agents } of ROLE_DESCRIPTIONS) {
       expect(screen.getAllByText(agents, { exact: false }).length).toBe(
@@ -62,8 +57,7 @@ describe("ActionForm role information (OME-2217)", () => {
       );
     }
     expect(screen.getByText(FIXED_ROLES_NOTICE)).toBeInTheDocument();
-    expect(screen.getByText(/Roles are fixed to the built-in set/)).toBeInTheDocument();
-    expect(screen.getByText(/Workspace Member can view and run agents without create, change or delete rights/)).toBeInTheDocument();
+    expect(screen.getByText(/no run-only role/)).toBeInTheDocument();
   });
 
   it("hides the role information when showRoleInfo is off", () => {

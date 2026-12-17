@@ -9,7 +9,14 @@ export function collectBackendIcons(frontendRoot) {
   function walk(dir) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       if (
-        ["tests", "__pycache__", ".uv-cache", ".venv", "node_modules", ".venv"].includes(entry.name)
+        [
+          "tests",
+          "__pycache__",
+          ".uv-cache",
+          ".venv",
+          "node_modules",
+          ".venv",
+        ].includes(entry.name)
       )
         continue;
       const file = path.join(dir, entry.name);

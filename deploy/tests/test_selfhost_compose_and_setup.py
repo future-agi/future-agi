@@ -43,7 +43,11 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
         standalone = (ROOT / "docker-compose.yml").read_text()
         distributed = (ROOT / "docker-compose.distributed.yml").read_text()
 
-        for var in ("VITE_AG_GRID_LICENSE_KEY", "VITE_OMEGA_CONSOLE_URL"):
+        for var in (
+            "VITE_AG_GRID_LICENSE_KEY",
+            "VITE_OMEGA_CONSOLE",
+            "VITE_OMEGA_CONSOLE_URL",
+        ):
             with self.subTest(var=var):
                 self.assertIn(var, entrypoint)
                 self.assertIn(f"{var}: ${{{var}:-}}", standalone)
@@ -150,21 +154,19 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
         serving_block = match.group("body")
         self.assertIn('CODE_EXECUTOR_API_TOKEN: ""', serving_block)
 
-    def test_standalone_sandbox_clears_env_before_dropping_to_sandbox_uid(self):
+    def test_standalone_supervisord_drops_embedded_sandbox(self):
         conf = (ROOT / "deploy/standalone/supervisord.conf").read_text()
+        self.assertNotIn("[program:sandbox]", conf)
+        compose_text = (ROOT / "docker-compose.yml").read_text()
         match = re.search(
-            r"^\[program:sandbox\]\n(?P<body>.*?)(?=^\[|\Z)",
-            conf,
-            re.MULTILINE | re.DOTALL,
+            r"^  code-executor:\n(?P<body>(?:    .*\n|\n)+?)(?=^(?:  \S|\S)|\Z)",
+            compose_text,
+            re.MULTILINE,
         )
         self.assertIsNotNone(match)
-        sandbox_section = match.group("body")
-        self.assertNotIn("user=sandbox", sandbox_section)
-        self.assertIn("/usr/bin/env -i ", sandbox_section)
-        self.assertIn(
-            "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups --",
-            sandbox_section,
-        )
+        executor_block = match.group("body")
+        self.assertNotIn("profiles:", executor_block)
+        self.assertNotIn("privileged:", executor_block)
 
     def test_standalone_start_persists_integration_encryption_key(self):
         import tempfile

@@ -18,12 +18,7 @@ from model_hub.views.custom_model import (
     UpdateBaselineDatasetCustomAIModelView,
     UpdateMetricCustomAIModelView,
 )
-from model_hub.views.dataset_audit import DatasetAuditView
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
-from model_hub.views.dataset_share import (
-    DatasetAccessView,
-    WorkspaceSharingPolicyView,
-)
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
 from model_hub.views.datasets.add_rows.synthetic import AddSyntheticData
@@ -106,6 +101,7 @@ from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackGetTemplateV2View,
     ExperimentFeedbackSubmitV2View,
 )
+from model_hub.views.experiment_schedules import ExperimentScheduleView
 from model_hub.views.experiments import (
     AddExperimentEvalView,
     DatasetExperimentsView,
@@ -237,6 +233,7 @@ from model_hub.views.separate_evals import (
     TestEvaluationTemplateAPIView,
     UpdateEvalTemplateView,
 )
+from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.tools import ToolsViewSet
 from model_hub.views.tts_voices import TTSVoiceViewSet
 
@@ -1355,6 +1352,11 @@ urlpatterns = [
         ExperimentDerivedVariablesView.as_view(),
         name="experiments-v2-derived-variables",
     ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/schedule/",
+        ExperimentScheduleView.as_view(),
+        name="experiment-schedule",
+    ),
     # Experiment V2 Feedback
     path(
         "experiments/v2/<uuid:experiment_id>/feedback/get-template/",
@@ -1376,15 +1378,36 @@ urlpatterns = [
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
     ),
-    path("audit/", DatasetAuditView.as_view(), name="dataset-audit"),
     path(
-        "datasets/<uuid:dataset_id>/access/",
-        DatasetAccessView.as_view(),
-        name="dataset-access",
+        "experiment-runs/compare/",
+        RunComparisonView.as_view(),
+        name="experiment-run-compare",
+    ),
+]
+from model_hub.views.dataset_folders import (  # noqa: E402
+    DatasetFoldersView,
+    DatasetFolderView,
+    MoveDatasetsToFolderView,
+)
+from model_hub.views.dataset_query import DatasetQueryView  # noqa: E402
+from model_hub.views.dataset_stars import DatasetStarView  # noqa: E402
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/star/",
+        DatasetStarView.as_view(),
+        name="dataset-star",
+    ),
+    path("dataset-folders/", DatasetFoldersView.as_view(), name="dataset-folders"),
+    path(
+        "dataset-folders/move-datasets/",
+        MoveDatasetsToFolderView.as_view(),
+        name="dataset-folders-move",
     ),
     path(
-        "workspaces/<uuid:workspace_id>/sharing-policy/",
-        WorkspaceSharingPolicyView.as_view(),
-        name="workspace-sharing-policy",
+        "dataset-folders/<uuid:folder_id>/",
+        DatasetFolderView.as_view(),
+        name="dataset-folder",
     ),
+    path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
 ]

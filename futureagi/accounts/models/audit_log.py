@@ -37,11 +37,6 @@ class AuditAction:
     GATEWAY_KEY_CREATED = "gateway_api_key.created"
     GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
     GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
-    GATEWAY_KEY_ROTATED = "gateway_api_key.rotated"
-    DATASET_VERSION_SAVED = "dataset.version_saved"
-    DATASET_LABEL_MOVED = "dataset.label_moved"
-    DATASET_ROWS_DELETED = "dataset.rows_deleted"
-    EXPERIMENT_RUN_STARTED = "experiment.run_started"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
     TRACES_DELETED = "traces.deleted"
     TRACES_DELETE_FAILED = "traces.delete_failed"
@@ -50,7 +45,11 @@ class AuditAction:
     EXPORT_REQUESTED = "export.requested"
     OBSERVE_COMMENT_CREATED = "observe_comment.created"
     OTLP_FORWARDING_CHANGED = "otlp_forwarding.changed"
+    DATASET_VERSION_SAVED = "dataset.version_saved"
+    DATASET_LABEL_MOVED = "dataset.label_moved"
     DATASET_ITEMS_ADDED_FROM_TRACES = "dataset.items_added_from_traces"
+    WAITLIST_GRANTED = "waitlist.granted"
+    WAITLIST_REJECTED = "waitlist.rejected"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.
@@ -90,6 +89,8 @@ class AuditAction:
         (WS_MEMBER_ADDED, "Workspace Member Added"),
         (WS_MEMBER_REMOVED, "Workspace Member Removed"),
         (WS_MEMBER_ROLE_UPDATED, "Workspace Member Role Updated"),
+        (WAITLIST_GRANTED, "Waitlist Granted"),
+        (WAITLIST_REJECTED, "Waitlist Rejected"),
     ]
 
 

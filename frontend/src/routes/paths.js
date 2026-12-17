@@ -139,6 +139,8 @@ export const paths = {
       },
       // Every Epoch across the workspace's environments.
       epochs: `${ROOTS.DASHBOARD}/simulate/improvements`,
+      // Every RL training run across the workspace's environments.
+      rlTraining: `${ROOTS.DASHBOARD}/simulate/rl-training`,
     },
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {

@@ -38,16 +38,16 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
 
   // 1. Upload dataset
   await page.goto('/dashboard/develop', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: /^add dataset$/i }).first().click();
-  await page.getByText('Upload a file (JSON, CSV)', { exact: true }).click();
-  const uploadDialog = page.getByRole('dialog').filter({ has: page.getByText('Upload a File', { exact: true }) });
+  await page.getByRole('button', { name: /^new dataset$/i }).first().click();
+  await page.getByText('Upload a file', { exact: true }).click();
+  const uploadDialog = page.getByRole('dialog', { name: 'Upload a file', exact: true });
   await uploadFixture(uploadDialog.locator('input[type="file"]'), 'catalog-regions.csv');
-  await uploadDialog.getByPlaceholder('Dataset Name').fill(datasetName);
+  await uploadDialog.getByPlaceholder('Dataset name', { exact: true }).fill(datasetName);
   const uploaded = page.waitForResponse(
     (r) => new URL(r.url()).pathname === UPLOAD && r.request().method() === 'POST',
     { timeout: UI_READY },
   );
-  await uploadDialog.getByRole('button', { name: 'Upload', exact: true }).click();
+  await uploadDialog.getByRole('button', { name: 'Import 3 rows', exact: true }).click();
   const uploadResp = await uploaded;
   expect(uploadResp.status()).toBe(200);
   const datasetId: string = (await uploadResp.json()).result.dataset_id;
@@ -193,6 +193,18 @@ test('EVAL-E2E-027: experiment wizard and Manage Evals drawer preserve word_coun
   await page.getByRole('tooltip').filter({ has: drawerSearchCols }).getByText('region', { exact: true }).first().click();
   await expect(drawerMapping).toHaveValue('region', { timeout: 10_000 });
   await page.getByRole('button', { name: 'Add Evaluation', exact: true }).click();
+
+  // On an experiment, adding an eval confirms first: it joins and scores the stored outputs.
+  const addConfirm = page.getByRole('dialog').filter({
+    has: page.getByRole('heading', { name: new RegExp(`^Add ${drawerEvalName} and score `) }),
+  });
+  const addEvalResp = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === `/model-hub/experiments/${experimentId}/add-eval/`
+      && r.request().method() === 'POST',
+    { timeout: UI_READY },
+  );
+  await addConfirm.getByRole('button', { name: 'Add and score', exact: true }).click();
+  expect((await addEvalResp).status()).toBe(200);
 
   // PG Check 2: Manage Evals drawer persisted {min_words: 1, max_words: 25}
   await expect.poll(async () => {

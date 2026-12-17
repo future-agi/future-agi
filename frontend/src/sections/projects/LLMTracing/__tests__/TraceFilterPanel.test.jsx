@@ -6333,6 +6333,32 @@ describe("filter-value picker bounded-read UX", () => {
     document.body.removeChild(anchorEl);
   });
 
+  // Only a schema field's fixedValues shortens the message; a Tracing
+  // property with allowCustomValue: false keeps it as it was.
+  it("keeps the read message of a Tracing property that allows no custom value", () => {
+    dashboardFilterValuesMock.mockReturnValue({
+      ...defaultDashboardFilterValues(),
+      isError: true,
+      queryReadState: "error",
+    });
+    const { anchorEl } = renderPanel({
+      currentFilters,
+      properties: [{ ...statusProperty, allowCustomValue: false }],
+    });
+
+    openValuePicker();
+    expect(
+      screen.getByText(
+        "Suggestions are temporarily unavailable. Enter an exact value or retry.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Suggestions are temporarily unavailable. Retry."),
+    ).toBeNull();
+
+    document.body.removeChild(anchorEl);
+  });
+
   it("auto-advances an empty prompt_slug value checkpoint once", async () => {
     const fetchNextPage = vi.fn();
     dashboardFilterValuesMock.mockReturnValue({
@@ -8800,6 +8826,117 @@ describe("filter-value picker bounded-read UX", () => {
     );
 
     document.body.removeChild(anchorEl);
+  });
+});
+
+// Tracing's properties carry no rowGroup or blockReplay, so its Query tab
+// keeps repeatable fields and records the input as it always did.
+describe("Query tab without row groups or replay blocks (Tracing)", () => {
+  const statusProperty = {
+    id: "call.status",
+    name: "Status",
+    category: "attribute",
+    type: "string",
+    apiColType: "SPAN_ATTRIBUTE",
+  };
+  const statusRow = (value) => ({
+    field: "call.status",
+    fieldName: "Status",
+    fieldCategory: "attribute",
+    fieldType: "string",
+    apiColType: "SPAN_ATTRIBUTE",
+    operator: "contains",
+    value: [value],
+  });
+  const queryFieldOptions = () =>
+    [...document.querySelectorAll("[data-query-field-options-list] li")].map(
+      (item) => item.textContent,
+    );
+
+  it("still offers a field a token uses, and keeps repeated tokens as repeated rows", async () => {
+    const onApply = vi.fn();
+    const { anchorEl } = renderPanel({
+      currentFilters: [statusRow("a"), statusRow("b"), statusRow("c")],
+      properties: [statusProperty],
+      onApply,
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      fireEvent.focus(screen.getByRole("combobox"));
+      await waitFor(() =>
+        expect(queryFieldOptions().length).toBeGreaterThan(0),
+      );
+      expect(
+        queryFieldOptions().some((text) => text.startsWith("Status")),
+      ).toBe(true);
+      // Removing the third token republishes the other two, both kept.
+      const tokens = document.querySelectorAll(
+        ".MuiAutocomplete-root .MuiChip-root",
+      );
+      expect(tokens).toHaveLength(3);
+      fireEvent.click(tokens[2].querySelector(".MuiChip-deleteIcon"));
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      const applied = onApply.mock.calls.at(-1)[0];
+      expect(applied).toEqual([
+        expect.objectContaining({ field: "call.status", value: ["a"] }),
+        expect.objectContaining({ field: "call.status", value: ["b"] }),
+      ]);
+      for (const row of applied) expect(row).not.toHaveProperty("rowGroup");
+      expect(screen.queryByText(/was not added/)).toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it("leaves the Query input to session replay", () => {
+    const { anchorEl } = renderPanel({
+      currentFilters: [statusRow("a")],
+      properties: [statusProperty],
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      expect(
+        screen
+          .getByRole("combobox")
+          .closest("[data-sentry-block], .ph-no-capture"),
+      ).toBeNull();
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  // allowCustomValue: false is no fixedValues opt-in: with no options, a
+  // Tracing field's Query value still takes typed text, with no status line.
+  it("still takes typed text for a property that allows no custom value and has no options", async () => {
+    const onApply = vi.fn();
+    const { anchorEl } = renderPanel({
+      properties: [{ ...statusProperty, allowCustomValue: false }],
+      onApply,
+      showQueryTab: true,
+    });
+    try {
+      fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+      await selectQueryPhaseOption("Status", "pick operator...");
+      const input = await selectQueryPhaseOption(
+        "contains",
+        "type or pick value...",
+      );
+      expect(document.querySelector("[data-query-value-status]")).toBeNull();
+      fireEvent.change(input, { target: { value: "completed" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await waitFor(() =>
+        expect(onApply).toHaveBeenLastCalledWith([
+          expect.objectContaining({
+            field: "call.status",
+            value: ["completed"],
+          }),
+        ]),
+      );
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
   });
 });
 

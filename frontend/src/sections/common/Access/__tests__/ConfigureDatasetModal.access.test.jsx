@@ -87,7 +87,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("ConfigureDatasetModal access controls (OME-1855)", () => {
+describe("ConfigureDatasetModal access controls", () => {
   it("mounts AccessSection and enables Update and Delete for a manager", async () => {
     h.get.mockResolvedValue({
       data: {
@@ -108,7 +108,13 @@ describe("ConfigureDatasetModal access controls (OME-1855)", () => {
         requests: [],
         me: {
           level: "manage",
-          perms: { view: true, download: true, edit: true, run: true, manage: true },
+          perms: {
+            view: true,
+            download: true,
+            edit: true,
+            run: true,
+            manage: true,
+          },
           via: "owner",
         },
         can_edit: true,
@@ -124,13 +130,25 @@ describe("ConfigureDatasetModal access controls (OME-1855)", () => {
     expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
   });
 
-  it("shows Access controls unavailable and disables Update/Delete when endpoint is absent", async () => {
+  it("shows Access controls unavailable and keeps Update/Delete enabled via fallback when endpoint is absent", async () => {
     h.endpoints = { develop: {} };
     renderModal();
-    expect(await screen.findByText("Access controls unavailable")).toBeVisible();
+    expect(
+      await screen.findByText("Access controls unavailable"),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeEnabled();
+    expect(h.get).not.toHaveBeenCalled();
+  });
+
+  it("disables Update/Delete when datasetAccess endpoint is registered but unavailable", async () => {
+    h.get.mockRejectedValue(new Error("unavailable"));
+    renderModal();
+    expect(
+      await screen.findByText("Access controls unavailable"),
+    ).toBeVisible();
     expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
-    expect(h.get).not.toHaveBeenCalled();
     expect(ACCESS_UNAVAILABLE_REASON).toContain("permissions");
   });
 });

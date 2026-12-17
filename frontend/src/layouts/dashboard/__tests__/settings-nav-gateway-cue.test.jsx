@@ -34,7 +34,6 @@ vi.mock("src/api/workspaces/list", () => ({
   useWorkspaceFromList: () => ({ workspace: null }),
 }));
 
-
 vi.mock("src/sections/omega/shell/useEarlyAccess", () => ({
   hasRequestable: () => false,
   useEarlyAccess: () => ({ data: undefined }),
@@ -99,7 +98,10 @@ describe("Settings nav gateway cue & label alignment", () => {
 
     for (const item of [...navItems, ...layoutTabs]) {
       if (isGatewaySettingsPath(item.path)) {
-        expect(item.info, `Gateway Settings item ${item.title} (${item.path}) is missing cue`).toBeTruthy();
+        expect(
+          item.info,
+          `Gateway Settings item ${item.title} (${item.path}) is missing cue`,
+        ).toBeTruthy();
         const { unmount } = render(<>{item.info}</>);
         const cue = screen.getByTestId("opens-ai-gateway-cue");
         expect(cue).toHaveTextContent(AI_GATEWAY_CUE);

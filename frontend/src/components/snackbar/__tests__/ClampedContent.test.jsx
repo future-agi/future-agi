@@ -50,9 +50,7 @@ describe("toast masking in session replay", () => {
 
   it("leaves toasts on other pages unmasked", () => {
     renderAt("/dashboard/develop");
-    expect(screen.getByTestId("toast")).not.toHaveClass(
-      AUTH_REPLAY_MASK_CLASS,
-    );
+    expect(screen.getByTestId("toast")).not.toHaveClass(AUTH_REPLAY_MASK_CLASS);
   });
 
   it("keeps a class passed by the caller", () => {

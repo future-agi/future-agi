@@ -1,5 +1,7 @@
-import { Box, Button, Skeleton, Typography } from "@mui/material";
+import { Box, Button, Stack } from "@mui/material";
 import React, { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import { paths } from "src/routes/paths";
 import { useApiKeysStatus } from "src/api/model/api-keys";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import HeaderContent from "./HeaderContent";
@@ -17,21 +19,18 @@ import SvgColor from "src/components/svg-color";
 import ModelRoutes from "../../ModelRoutes";
 import { useCustomModels } from "../../useModelRoutes";
 import ErrorState from "src/sections/common/ux/ErrorState";
-import { SKELETON_FILL_SX } from "src/sections/common/ux/skeletonFill";
-
-const SKELETON_CARD_COUNT = 4;
 
 const KeySection = ({ setCurrentLabel }) => {
+  const navigate = useNavigate();
   const { data, isFetching, isError, error, refetch } = useApiKeysStatus({});
-  // Until the provider list arrives the panel shows placeholder cards; a
-  // failed first read says so with Retry. The panel is never an empty box.
-  const providersLoading = !data && !isError;
   const providersFailed = !data && isError;
 
   const { data: filteredCustomModels } = useCustomModels();
 
   const defaultModelProviders = useMemo(() => {
-    return filterAndSortProviders(data, "text", "");
+    return filterAndSortProviders(data, "text", "").filter(
+      (provider) => String(provider?.provider || "").toLowerCase() !== "palm",
+    );
   }, [data]);
 
   const cloudProviders = useMemo(() => {
@@ -48,17 +47,31 @@ const KeySection = ({ setCurrentLabel }) => {
     <Box>
       <Box sx={{ display: "flex", justifyContent: "space-between" }}>
         <HeaderContent
-          title="Add provider keys"
-          description="Add a key for each model provider you use so your prompts and experiments can call its models."
+          title="Add Keys"
+          description="Connect your AI provider keys here or manage unified BYOK credentials in AI Gateway."
         />
-        <Button
-          variant="text"
-          size="small"
-          sx={{ color: "text.secondary" }}
-          onClick={() => setCurrentLabel("createFirstDataset")}
-        >
-          Skip
-        </Button>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <Button
+            variant="outlined"
+            size="small"
+            onClick={() =>
+              navigate(
+                paths.dashboard.gateway?.providers ||
+                  "/dashboard/gateway/providers",
+              )
+            }
+          >
+            Manage in AI Gateway
+          </Button>
+          <Button
+            variant="text"
+            size="small"
+            sx={{ color: "text.secondary" }}
+            onClick={() => setCurrentLabel("createFirstDataset")}
+          >
+            Skip
+          </Button>
+        </Stack>
       </Box>
       <ModelRoutes
         inKeyCards
@@ -67,10 +80,8 @@ const KeySection = ({ setCurrentLabel }) => {
       <Box
         sx={{
           border: "1px solid",
-          borderBottom: "0px",
           borderColor: "divider",
-          borderRadius: "8px 8px 0px 0px",
-
+          borderRadius: "8px",
           padding: "13px",
           marginTop: "20px",
           display: "grid",
@@ -81,28 +92,7 @@ const KeySection = ({ setCurrentLabel }) => {
           height: "330px",
         }}
       >
-        {providersLoading && (
-          <>
-            <Typography
-              role="status"
-              variant="body2"
-              color="text.secondary"
-              sx={{ gridColumn: "1 / -1" }}
-            >
-              Loading providers…
-            </Typography>
-            {Array.from({ length: SKELETON_CARD_COUNT }, (_, index) => (
-              <Skeleton
-                key={index}
-                data-testid="provider-card-skeleton"
-                variant="rounded"
-                height={72}
-                sx={SKELETON_FILL_SX}
-              />
-            ))}
-          </>
-        )}
-        {providersFailed && (
+        {providersFailed ? (
           <ErrorState
             compact
             thing="providers"
@@ -110,8 +100,7 @@ const KeySection = ({ setCurrentLabel }) => {
             onRetry={() => refetch()}
             sx={{ gridColumn: "1 / -1" }}
           />
-        )}
-        {!providersLoading && !providersFailed && (
+        ) : (
           <>
             {defaultModelProviders?.map((d) => (
               <KeyCard
@@ -199,8 +188,8 @@ const KeySection = ({ setCurrentLabel }) => {
   );
 };
 
-export default KeySection;
-
 KeySection.propTypes = {
   setCurrentLabel: PropTypes.func,
 };
+
+export default KeySection;

@@ -27,7 +27,6 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
   useDeploymentMode: () => ({ isCloud: true }),
 }));
 
-
 vi.mock("src/sections/omega/shell/useEarlyAccess", () => ({
   hasRequestable: () => false,
   useEarlyAccess: () => ({ data: undefined }),

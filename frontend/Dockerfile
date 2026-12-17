@@ -38,14 +38,18 @@ ARG VITE_HOST_API=http://localhost:8000
 ARG VITE_ENVIRONMENT=production
 ARG VITE_SKILL_TRACES=off
 ARG VITE_INSIGHTS_HUB=off
+# Skills UI flags, each off unless an image build or the container env turns it on.
+ARG VITE_SKILL_CONFLICT_COMPARE=off
+ARG VITE_SKILL_LINK_TOOLS=off
+ARG VITE_SKILL_INSTALL_DECISIONS=off
+ARG VITE_SKILL_ROTATION=off
+ARG VITE_SKILLS_IMPORT_REVIEW=off
+ARG VITE_PROMPT_SKILL_NAV=off
+ARG VITE_SKILL_LIBRARY_ORDERING=off
 ENV VITE_HOST_API=${VITE_HOST_API} \
     VITE_ENVIRONMENT=${VITE_ENVIRONMENT}
 
 COPY . ./
-
-# The base image is a dependency cache, not the source of dependency truth.
-# Reconcile it with this checkout's lockfile before loading Vite plugins.
-RUN yarn install --frozen-lockfile --non-interactive
 
 # public/ directories nothing in the app references (checked with `git grep`
 # over src/, index.html, vite.config.js and public/*.js(on), by directory and

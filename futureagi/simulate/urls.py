@@ -38,6 +38,7 @@ from simulate.views.prompt_simulation import (
     PromptSimulationListCreateView,
     PromptSimulationScenariosView,
 )
+from simulate.views.reading_model import AgentReadingModelView
 from simulate.views.rl_front_door import (
     ReadyRlAccessView,
     RlAccessView,
@@ -100,6 +101,16 @@ from simulate.views.run_test import (
     UpdateEvalConfigView,
 )
 from simulate.views.session_comparison_chat_sim import SessionComparisonChatSimView
+from tracer.views.run_insights import (
+    RunInsightAskView,
+    RunInsightConfigDetailView,
+    RunInsightConfigsView,
+    RunInsightEstimateView,
+    RunInsightPreviewView,
+    RunInsightRunDetailView,
+    RunInsightRunsView,
+    RunInsightUnitsView,
+)
 
 from .views import (
     AddScenarioColumnsView,
@@ -151,6 +162,10 @@ from .views.agent_version import (
     AgentVersionListView,
     CreateAgentVersionView,
     RestoreAgentVersionView,
+)
+from .views.agent_version_diff import (
+    AgentVersionChangelogView,
+    AgentVersionDiffView,
 )
 from .views.agent_versions import (
     AgentBuildPreflightView,
@@ -312,6 +327,26 @@ urlpatterns = [
         AgentFixModelView.as_view(),
         name="agent-fix-engine-model",
     ),
+    # A reading or scenario-writer sandbox's model calls, on its run's token, at the
+    # paths a gateway client builds from its base URL (no trailing slash).
+    path(
+        "api/agent-reading-model/v1/messages",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "messages"},
+        name="agent-reading-model-messages",
+    ),
+    path(
+        "api/agent-reading-model/v1/messages/count_tokens",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "count_tokens"},
+        name="agent-reading-model-count-tokens",
+    ),
+    path(
+        "api/agent-reading-model/v1/chat/completions",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "chat_completions"},
+        name="agent-reading-model-chat-completions",
+    ),
     path(
         "test-executions/<uuid:test_execution_id>/debug-analysis/",
         TestExecutionDebugAnalysisView.as_view(),
@@ -391,6 +426,46 @@ urlpatterns = [
         "v3/test-executions/<uuid:test_execution_id>/asks/<uuid:ask_id>/stop/",
         RunAskStopView.as_view(),
         name="v3-test-execution-ask-stop",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/configs/",
+        RunInsightConfigsView.as_view(),
+        name="v3-test-execution-insight-configs",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/configs/<uuid:config_id>/",
+        RunInsightConfigDetailView.as_view(),
+        name="v3-test-execution-insight-config-detail",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/preview/",
+        RunInsightPreviewView.as_view(),
+        name="v3-test-execution-insight-preview",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/estimate/",
+        RunInsightEstimateView.as_view(),
+        name="v3-test-execution-insight-estimate",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/runs/",
+        RunInsightRunsView.as_view(),
+        name="v3-test-execution-insight-runs",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/runs/<uuid:run_id>/",
+        RunInsightRunDetailView.as_view(),
+        name="v3-test-execution-insight-run-detail",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/runs/<uuid:run_id>/units/",
+        RunInsightUnitsView.as_view(),
+        name="v3-test-execution-insight-run-units",
+    ),
+    path(
+        "v3/test-executions/<uuid:test_execution_id>/insights/runs/<uuid:run_id>/ask/",
+        RunInsightAskView.as_view(),
+        name="v3-test-execution-insight-run-ask",
     ),
     path(
         "api/harness/ingress/<str:token>/",
@@ -767,6 +842,21 @@ urlpatterns = [
         "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/logs/",
         AgentVersionPreflightLogsView.as_view(),
         name="agent-version-preflight-logs",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/diff/",
+        AgentVersionDiffView.as_view(),
+        name="agent-versions-diff",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/<uuid:version_id>/diff/<uuid:target_version_id>/",
+        AgentVersionDiffView.as_view(),
+        name="agent-versions-diff-direct",
+    ),
+    path(
+        "agent-definitions/<uuid:agent_id>/versions/changelog/",
+        AgentVersionChangelogView.as_view(),
+        name="agent-versions-changelog",
     ),
     # Simulator Agent API endpoints
     path(

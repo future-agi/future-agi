@@ -58,9 +58,15 @@ export const fetchConfig = async (configId, signal) =>
 export const fetchRun = async (runId, signal) =>
   result(await readQuery(endpoints.project.insightsRun(runId), { signal }));
 
-export const fetchUnits = async (runId, params = {}, signal) =>
+// `url` lets a report kept elsewhere (a simulation run's) read its own units.
+export const fetchUnits = async (
+  runId,
+  params = {},
+  signal,
+  url = endpoints.project.insightsRunUnits(runId),
+) =>
   result(
-    await readQuery(endpoints.project.insightsRunUnits(runId), {
+    await readQuery(url, {
       params: Object.fromEntries(
         Object.entries(params).filter(
           ([, value]) => value !== undefined && value !== null && value !== "",
@@ -205,9 +211,14 @@ export function insightsErrorMessage(
       ? message
       : "Insights isn't available to this organization.";
   if (shown && (status === 429 || USER_FACING_CODES.has(code))) return message;
-  // Refused for this person's role (a Viewer starting a run): the server
-  // says so.
-  if (shown && status === 403 && code === "permission_denied") return message;
+  // Refused for this person's role (a Viewer starting a run) or because the
+  // account has no workspace access: the server says so.
+  if (
+    shown &&
+    status === 403 &&
+    (code === "permission_denied" || code === "no_workspace_access")
+  )
+    return message;
   return actionErrorMessage(error, { fallback, retry });
 }
 
@@ -247,7 +258,9 @@ export function failedRunNext(run, { cloud = false } = {}) {
   };
 }
 
-const creditsFrom = (data) =>
+// Also read by the simulation run page's Insights, which prices its own
+// requests.
+export const creditsFrom = (data) =>
   data?.credits_estimate != null
     ? {
         estimate: data.credits_estimate,
@@ -367,7 +380,7 @@ export function useRunUnits(runId, params, { enabled = true } = {}) {
 export function useRunUnit(
   runId,
   unitId,
-  { content = false, enabled = true } = {},
+  { content = false, enabled = true, unitsUrl } = {},
 ) {
   const params = content
     ? { unit_ids: unitId, include_content: true }
@@ -377,11 +390,18 @@ export function useRunUnit(
     queryKey: insightsKeys.units(runId, params),
     queryFn: async ({ signal }) => {
       try {
-        return first(await fetchUnits(runId, { ...params, limit: 1 }, signal));
+        return first(
+          await fetchUnits(runId, { ...params, limit: 1 }, signal, unitsUrl),
+        );
       } catch (error) {
         if (!content || isAbort(error)) throw error;
         return first(
-          await fetchUnits(runId, { unit_ids: unitId, limit: 1 }, signal),
+          await fetchUnits(
+            runId,
+            { unit_ids: unitId, limit: 1 },
+            signal,
+            unitsUrl,
+          ),
         );
       }
     },
