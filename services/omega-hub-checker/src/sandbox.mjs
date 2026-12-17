@@ -18,15 +18,19 @@ export const SANDBOX_TIMEOUT_MS = 240_000;
 export const LOG_LIMIT = 256 * 1024;
 export const STDOUT_LIMIT = 2 * 1024 * 1024;
 export class InfraError extends Error {}
-const running = new Set();
+/** Every container this process started and is still waiting on: its name, docker CLI and env. */
+const running = new Map();
 const stoppedByUs = new Set();
+/** Every checker container carries this label; OWNER_LABEL names the checker replica that started it. */
+export const CHECKER_LABEL = "org.futureagi.omega-hub.checker";
+export const OWNER_LABEL = "org.futureagi.omega-hub.checker-owner";
 
 /**
  * The `docker run` argv: the flags of SPEC §4.4, except that the container starts as the judge (root,
  * all capabilities dropped but CAP_SETUID and CAP_SETGID) instead of uid 10001, which every child of
  * the judge node becomes. The command is the judge shell.
  */
-export function dockerArgs({ name, image, id, source = "", script = JUDGE_SCRIPT, shell = JUDGE_SHELL, network = "none", timeoutMs = SANDBOX_TIMEOUT_MS, runtime = "" }) {
+export function dockerArgs({ name, image, id, source = "", script = JUDGE_SCRIPT, shell = JUDGE_SHELL, network = "none", timeoutMs = SANDBOX_TIMEOUT_MS, runtime = "", owner = "" }) {
   const timeoutSecs = Math.max(1, Math.ceil((timeoutMs ?? SANDBOX_TIMEOUT_MS) / 1000));
   return [
     "run", "--rm", "-i", "--name", name, "--network", network, "--read-only",
@@ -37,7 +41,8 @@ export function dockerArgs({ name, image, id, source = "", script = JUDGE_SCRIPT
     "--ulimit", "nofile=1024:1024", "--ulimit", "fsize=67108864:67108864",
     "--env", "OMEGA_HUB_KEYLESS=1", "--env", `OMEGA_HUB_ENTRY_ID=${id}`, "--env", `OMEGA_HUB_SOURCE=${source}`,
     "--env", `OMEGA_HUB_TIMEOUT_SECS=${timeoutSecs}`,
-    "--label", "org.futureagi.omega-hub.checker=1",
+    "--label", `${CHECKER_LABEL}=1`,
+    ...(owner ? ["--label", `${OWNER_LABEL}=${owner}`] : []),
     image, shell, "-c", script,
   ];
 }
@@ -101,9 +106,15 @@ export function kill(name, { env = dockerEnv(), docker = "docker", markStopped =
   });
 }
 
-/** Reap any orphaned checker containers left behind by a previous crashed worker. */
-export function reapOrphans({ env = process.env, docker = "docker" } = {}) {
-  const listed = spawnSync(docker, ["ps", "-aq", "--filter", "label=org.futureagi.omega-hub.checker=1"], {
+/**
+ * Remove the containers a previous run of this same checker replica left behind (its worker died
+ * mid-run). Only containers labelled with `owner` are touched: replicas can share one runner daemon,
+ * and removing a peer's container would end the peer's run with a 137 it did not cause. Without an
+ * owner nothing is reaped; such leftovers still end at their in-container deadline (src/judge.mjs).
+ */
+export function reapOrphans({ owner = "", env = process.env, docker = "docker" } = {}) {
+  if (!owner) return [];
+  const listed = spawnSync(docker, ["ps", "-aq", "--filter", `label=${CHECKER_LABEL}=1`, "--filter", `label=${OWNER_LABEL}=${owner}`], {
     env: dockerEnv(env),
     encoding: "utf8",
   });
@@ -114,16 +125,16 @@ export function reapOrphans({ env = process.env, docker = "docker" } = {}) {
   return ids;
 }
 
-/** Kill every container this process started (on SIGTERM/SIGINT). */
+/** Kill every container this process started (on SIGTERM/SIGINT), through the docker CLI that started it. */
 export function killAll() {
-  for (const name of running) kill(name, { markStopped: true });
+  for (const [name, { env, docker }] of running) kill(name, { env, docker, markStopped: true });
 }
 
-export async function runContainer({ name, image, id, source, bundle, script, shell, network, timeoutMs = SANDBOX_TIMEOUT_MS, runtime = "", env = process.env, docker = "docker" }) {
+export async function runContainer({ name, image, id, source, bundle, script, shell, network, timeoutMs = SANDBOX_TIMEOUT_MS, runtime = "", owner = "", env = process.env, docker = "docker" }) {
   stoppedByUs.delete(name);
-  running.add(name);
+  running.set(name, { env: dockerEnv(env), docker });
   try {
-    const res = await exec(dockerArgs({ name, image, id, source, script, shell, network, timeoutMs, runtime: runtime || env.OMEGA_HUB_DOCKER_RUNTIME || "" }), { input: bundle, timeoutMs, env: dockerEnv(env), docker });
+    const res = await exec(dockerArgs({ name, image, id, source, script, shell, network, timeoutMs, runtime: runtime || env.OMEGA_HUB_DOCKER_RUNTIME || "", owner }), { input: bundle, timeoutMs, env: dockerEnv(env), docker });
     return { ...res, stopped: stoppedByUs.has(name) };
   } finally {
     running.delete(name);
@@ -160,10 +171,10 @@ export function withoutTest(bundle) {
 }
 
 /** One container through the judge, keeping the findings of `rules` only. */
-async function judgedRun({ name, rules, image, id, source, bundle, timeoutMs, runtime, env, docker, isStopping = () => false }) {
+async function judgedRun({ name, rules, image, id, source, bundle, timeoutMs, runtime, owner, env, docker, isStopping = () => false }) {
   if (isStopping()) throw new InfraError("checker shutting down; requeuing job");
   const nonce = newNonce();
-  const run = await runContainer({ name, image, id, source, bundle: judgeInput(nonce, bundle), timeoutMs, runtime, env, docker });
+  const run = await runContainer({ name, image, id, source, bundle: judgeInput(nonce, bundle), timeoutMs, runtime, owner, env, docker });
   if (run.stopped || (isStopping() && run.code === 137)) {
     throw new InfraError("checker shutting down during sandbox run; requeuing job");
   }
@@ -205,7 +216,7 @@ async function judgedRun({ name, rules, image, id, source, bundle, timeoutMs, ru
  * else: a missing, doubled or forged frame, a killed CLI, or an exit code that disagrees with the
  * result blocks with rule `judge`.
  */
-export async function sandboxStep({ jobId, attempt = 1, image, id, source, bundle, manifest, timeoutMs, runtime, env, docker, isStopping = () => false }) {
+export async function sandboxStep({ jobId, attempt = 1, image, id, source, bundle, manifest, timeoutMs, runtime, owner, env, docker, isStopping = () => false }) {
   const safeAttempt = Number.isInteger(Number(attempt)) && Number(attempt) > 0 ? Number(attempt) : 1;
   const name = `ohc-${String(jobId).replace(/-/g, "").slice(0, 8)}-a${safeAttempt}`;
   const runs = [
@@ -217,7 +228,7 @@ export async function sandboxStep({ jobId, attempt = 1, image, id, source, bundl
   let ms = 0;
   for (const run of runs) {
     if (isStopping()) throw new InfraError("checker shutting down; skipping remaining sandbox runs");
-    const result = await judgedRun({ ...run, image, id, source, manifest, timeoutMs, runtime, env, docker, isStopping });
+    const result = await judgedRun({ ...run, image, id, source, manifest, timeoutMs, runtime, owner, env, docker, isStopping });
     findings.push(...result.findings);
     logs.push(`== ${run.label} ==\n${result.log}`);
     ms += result.ms;

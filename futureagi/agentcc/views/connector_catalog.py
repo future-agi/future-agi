@@ -22,6 +22,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import RefusesSupportSession
+from agentcc.contracts.gateway_admin import MCPServerOrgConfig
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
@@ -212,6 +213,27 @@ def _live_mcp_server_status(organization) -> dict[str, dict[str, Any]]:
     return by_id
 
 
+def _server_trusts_annotations(cfg: dict[str, Any]) -> bool:
+    """Return whether the gateway trusts this server's tool annotations.
+
+    The value is read the way the config push sends it to the gateway (the
+    first spelling present, validated by the server contract). Unset, false
+    or a value the contract refuses means not trusted, as on the gateway.
+    """
+    raw = {
+        key: cfg[key]
+        for key in ("trusted_annotations", "trustedAnnotations")
+        if key in cfg
+    }
+    if not raw:
+        return False
+    try:
+        parsed = MCPServerOrgConfig.model_validate(raw)
+    except ValueError:  # pydantic's ValidationError is a ValueError
+        return False
+    return parsed.trusted_annotations is True
+
+
 def _org_catalog_servers_by_app(
     organization, apps_by_id: dict[str, dict[str, Any]] | None = None
 ) -> dict[str, list[dict[str, Any]]]:
@@ -281,6 +303,9 @@ def _org_catalog_servers_by_app(
             "catalog_ref": catalog_ref,
             "provider": prov_ref or str(cfg.get("provider") or ""),
             "credential_mode": str(cfg.get("credential_mode") or ""),
+            # The approval preview needs this: the gateway trusts a tool's
+            # readOnlyHint only on a server marked trusted_annotations.
+            "trusted_annotations": _server_trusts_annotations(cfg),
             "enabled": enabled,
             "connected": bool(enabled and reachable is not False),
             "reachable": reachable,

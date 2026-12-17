@@ -1,4 +1,7 @@
 export const SS_KEY_USER_ID = "currentUserId";
+// Set when the backend advertises support for the 3rd WebSocket subprotocol
+// entry (uid.<id>) on GET /accounts/user-info/.
+export const SS_KEY_WS_UID_SUPPORTED = "wsAuthUidSupported";
 
 export const SS_KEY_ORG_ID = "organizationId";
 export const SS_KEY_ORG_NAME = "organizationName";
