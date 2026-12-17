@@ -49,6 +49,7 @@ import {
   readScaleContract,
   warmReplicaEstimateCopy,
 } from "../lib/scalingTracing";
+import { useDeploymentPlan } from "../lib/useDeploymentPlan";
 import { RollbackDialog } from "./actions";
 import { SCALE_CONFLICT_COPY, isConflict } from "./actions/actionCopy";
 
@@ -1177,10 +1178,13 @@ DeploymentTracesPane.propTypes = {
   deployment: PropTypes.object.isRequired,
 };
 
-export function DeploymentEnvSecretsPane({ deployment }) {
+export function DeploymentEnvSecretsPane({ deployment, plan }) {
   const api = useDeploymentsApi();
   const queryClient = useQueryClient();
   const scope = useScope();
+  const workspacePlan = useDeploymentPlan(
+    plan || deployment?.plan || deployment?.planTier,
+  );
 
   const [refreshedDeployment, setRefreshedDeployment] = useState(null);
   useEffect(() => {
@@ -1357,6 +1361,7 @@ export function DeploymentEnvSecretsPane({ deployment }) {
       >
         <ScalingControlsSection
           value={scalingDraft}
+          plan={workspacePlan}
           onChange={setScalingDraft}
           onSave={handleSaveScaling}
           saving={scalingSaving}
@@ -1511,4 +1516,5 @@ export function DeploymentEnvSecretsPane({ deployment }) {
 
 DeploymentEnvSecretsPane.propTypes = {
   deployment: PropTypes.object.isRequired,
+  plan: PropTypes.string,
 };
