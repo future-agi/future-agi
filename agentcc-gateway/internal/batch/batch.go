@@ -27,8 +27,9 @@ const MetaRequestID = "request_id"
 
 // Processor manages batch lifecycle.
 type Processor struct {
-	batches   sync.Map // batch_id → *Batch
-	handler   BatchHandler
+	batches     sync.Map // batch_id → *Batch
+	expiredKeys sync.Map // batch_id → time.Time (expired keyed batches on local path)
+	handler     BatchHandler
 	retention time.Duration
 	stopCh    chan struct{}
 	stopOnce  sync.Once
@@ -183,18 +184,48 @@ func (p *Processor) cleanupLoop() {
 	for {
 		select {
 		case <-ticker.C:
-			now := time.Now()
-			p.batches.Range(func(key, val any) bool {
-				b := val.(*Batch)
-				if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
-					p.batches.Delete(key)
-				}
-				return true
-			})
+			p.evictExpiredLocal(time.Now())
 		case <-p.stopCh:
 			return
 		}
 	}
+}
+
+const maxLocalExpiredKeys = 100000
+
+func (p *Processor) expiredKeyTTL() time.Duration {
+	if p.maxAge > 0 {
+		return p.maxAge
+	}
+	if p.retention > 24*time.Hour {
+		return p.retention
+	}
+	return 24 * time.Hour
+}
+
+func (p *Processor) evictExpiredLocal(now time.Time) {
+	p.batches.Range(func(key, val any) bool {
+		b := val.(*Batch)
+		if ct := b.GetCompletedAt(); ct != nil && now.Sub(*ct) > p.retention {
+			if b.requestHash != "" {
+				p.expiredKeys.Store(b.ID, now)
+			}
+			p.batches.Delete(key)
+		}
+		return true
+	})
+
+	ttl := p.expiredKeyTTL()
+	kept := 0
+	p.expiredKeys.Range(func(key, val any) bool {
+		ts, ok := val.(time.Time)
+		if !ok || now.Sub(ts) > ttl || kept >= maxLocalExpiredKeys {
+			p.expiredKeys.Delete(key)
+			return true
+		}
+		kept++
+		return true
+	})
 }
 
 // Submit creates and starts processing a batch. Returns immediately.
@@ -377,7 +408,8 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 				return
 			}
 
-			resp, metadata, err := p.handler(withItem(ctx, b.ID, idx), r)
+			itemCtx := models.WithLogSecretBag(withItem(ctx, b.ID, idx))
+			resp, metadata, err := p.handler(itemCtx, r)
 
 			result := &Result{Index: idx, RequestID: metadata[MetaRequestID], Billable: metadata["billable"] == "true"}
 			if costStr, ok := metadata["cost"]; ok {
@@ -388,7 +420,9 @@ func (p *Processor) processBatch(ctx context.Context, b *Batch, requests []*mode
 			}
 			if err != nil {
 				result.Status = "error"
-				result.Error = err.Error()
+				// Kept with the batch and served until it expires: no
+				// credential the upstream quoted back.
+				result.Error = models.RedactForContext(itemCtx, err.Error())
 				b.failed.Add(1)
 			} else {
 				result.Status = "success"

@@ -7,7 +7,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import structlog
-from django.db import DataError, transaction
+from django.db import DataError, connection, models, transaction
+from django.utils import timezone
 
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
@@ -175,7 +176,10 @@ def _send_email_alerts(org, logs):
     The cooldown starts here, when the alert fires: a conditional update claims
     it, so two ingests cannot both send, and a provider that keeps failing is
     not retried on every batch. The send runs as a background activity, so
-    ingestion never waits on a mail provider.
+    ingestion never waits on a mail provider. If that activity cannot be
+    started (no Temporal), the claim is handed back so the cooldown is not
+    spent on an email that was never sent, and the failure is kept on the
+    alert as its last delivery error.
 
     The events that need a threshold (error.rate_spike, latency.spike,
     cost.threshold) are not sent: an alert has no threshold to compare with.
@@ -183,7 +187,11 @@ def _send_email_alerts(org, logs):
     from django.db.models import Q
 
     from agentcc.models import AgentccEmailAlert
-    from agentcc.services.email_sender import send_alert_email_activity
+    from agentcc.services.email_sender import (
+        dispatch_error_message,
+        record_delivery_error,
+        send_alert_email_activity,
+    )
 
     now = datetime.now(UTC)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
@@ -230,12 +238,18 @@ def _send_email_alerts(org, logs):
                 ),
                 dispatch_timeout_seconds=5,
             )
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "email_alert_dispatch_failed",
                 alert_id=str(alert.id),
                 event_type=event_type,
             )
+            # Only while the claim is still ours: a later ingest that claimed
+            # the alert again keeps its own timestamp.
+            AgentccEmailAlert.no_workspace_objects.filter(
+                id=alert.id, last_triggered_at=now
+            ).update(last_triggered_at=alert.last_triggered_at)
+            record_delivery_error(alert.id, dispatch_error_message(exc))
 
 
 MAX_BODY_SIZE = 65536  # 64KB
@@ -297,11 +311,11 @@ def _compute_cost(entry):
     ):
         return 0
 
-    # The gateway recorded what the provider itself said the request cost.
-    # That is the cost even when it is 0 (free tiers exist), so it is never
-    # re-priced from the catalogue below.
+    # The gateway recorded an authoritative cost from org custom pricing or the
+    # provider's own response. That is the cost even when it is 0 (custom zero
+    # rates and free tiers exist), so it is never re-priced from the catalogue.
     if (
-        metadata.get("cost_source") == "provider_reported"
+        metadata.get("cost_source") in {"org_custom", "provider_reported"}
         and isinstance(gateway_cost, (int, float))
         and not isinstance(gateway_cost, bool)
         and math.isfinite(gateway_cost)
@@ -310,7 +324,8 @@ def _compute_cost(entry):
         return gateway_cost
 
     try:
-        if gateway_cost and Decimal(str(gateway_cost)) > 0:
+        parsed_cost = Decimal(str(gateway_cost))
+        if parsed_cost.is_finite() and parsed_cost > 0:
             return gateway_cost
     except (InvalidOperation, TypeError):
         pass
@@ -385,14 +400,19 @@ def _compute_cost(entry):
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage)
+            result = calculate_total_cost(model, token_usage) or {}
             # Do not store generic default fallback estimates (such as the
             # $15/1M character TTS default) as a known request cost; leave
             # unpriced requests at 0 so they stay marked unpriced.
             if result.get("pricing_source") == "default":
                 continue
-            total = result.get("total_cost", 0)
-            if total:
+            total = result.get("total_cost")
+            if total is None and result.get("pricing_source") == "unknown":
+                logger.warning(
+                    "gateway_unknown_model_pricing model=%s pricing_source=unknown",
+                    model,
+                )
+            elif total:
                 return total
         except Exception:
             pass
@@ -404,16 +424,35 @@ def ingest_request_logs(logs):
     if not logs:
         return 0
 
-    # One gateway batch holds the requests of every org the gateway served,
-    # so each entry is stored, metered and alerted on under its own org.
-    batches, unresolved, quarantined, key_only = _group_by_org(logs)
-    if unresolved:
-        logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
-    if quarantined:
-        logger.warning("log_ingestion_quarantined", log_count=quarantined)
-    if key_only:
-        logger.warning("log_ingestion_key_only_batch", log_count=key_only)
-    return sum(_ingest_org_logs(org, entries) for org, entries in batches)
+    tool_calls = []
+    request_logs = []
+    for entry in logs:
+        if isinstance(entry, dict) and entry.get("kind") == "tool_call":
+            tool_calls.append(entry)
+        else:
+            request_logs.append(entry)
+
+    ingested = 0
+    if request_logs:
+        # Process request logs first so a failure on the tool-call path cannot
+        # drop request logs delivered in the same mixed webhook batch.
+        # One gateway batch holds the requests of every org the gateway served,
+        # so each entry is stored, metered and alerted on under its own org.
+        batches, unresolved, quarantined, key_only = _group_by_org(request_logs)
+        if unresolved:
+            logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
+        if quarantined:
+            logger.warning("log_ingestion_quarantined", log_count=quarantined)
+        if key_only:
+            logger.warning("log_ingestion_key_only_batch", log_count=key_only)
+        ingested += sum(_ingest_org_logs(org, entries) for org, entries in batches)
+
+    if tool_calls:
+        from agentcc.services.mcp_tool_call_ingestion import ingest as ingest_tool_calls
+
+        ingested += ingest_tool_calls(tool_calls)
+
+    return ingested
 
 
 def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
@@ -473,6 +512,27 @@ _ENTITLEMENT_LOG_STORAGE_FEATURES = (
 )
 
 
+def _default_log_storage_mode() -> str:
+    """The mode for an organization that never chose one.
+
+    On Future AGI Cloud, stored gateway logs are billed per GB, so an
+    organization stores nothing until it turns storage on: ``"off"``. A
+    self-hosted install (no ``ee.usage``, or a deployment that is not Cloud)
+    never bills storage, keeps the logs on the operator's own database and has
+    no screen to change the mode, so it keeps storing them as it did before
+    modes existed. Any error while detecting the deployment answers ``"off"``.
+    """
+    try:
+        from ee.usage.deployment import DeploymentMode
+    except ImportError:
+        return "raw_050"
+    try:
+        return "off" if DeploymentMode.is_cloud() else "raw_050"
+    except Exception:
+        logger.warning("gateway_log_storage_default_detection_failed", exc_info=True)
+        return "off"
+
+
 def _gateway_log_storage_mode(org) -> str:
     """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
 
@@ -481,7 +541,8 @@ def _gateway_log_storage_mode(org) -> str:
     2. ``PlanEntitlement`` per-org override on the dev line
        (``gateway_log_storage_mode`` / ``gateway_log_storage_enabled``).
     3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
-    4. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
+    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud).
+    5. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
        fault never persists ZDR payloads.
     """
     if org is None:
@@ -562,7 +623,7 @@ def _gateway_log_storage_mode(org) -> str:
                     return normalized
                 return "off"
 
-        return "raw_050"
+        return _default_log_storage_mode()
     except Exception:
         logger.exception(
             "gateway_log_storage_mode_lookup_failed",
@@ -835,6 +896,7 @@ def _ingest_org_logs(org, logs):
         AgentccAPIKey.no_workspace_objects.filter(
             organization=org,
             gateway_key_id__in=api_key_ids,
+            status=AgentccAPIKey.ACTIVE,
         ).update(last_used_at=now)
 
     return len(objects)
@@ -904,15 +966,18 @@ def _group_by_org(logs):
         )
     key_ids = {_entry_key_id(entry) for entry in entries} - {""}
     key_orgs: dict[str, dict[str, Organization]] = {}
-    # The orgs of every live (not deleted) key with each id. Live ids are
-    # unique, so more than one org for an id is ambiguous and never used.
-    for api_key in AgentccAPIKey.no_workspace_objects.filter(
-        gateway_key_id__in=key_ids
-    ).select_related("organization"):
-        if api_key.organization:
-            key_orgs.setdefault(api_key.gateway_key_id, {})[
-                str(api_key.organization_id)
-            ] = api_key.organization
+    # The orgs of every live active (non-revoked, non-expired, non-deleted) key
+    # with each id. Live ids are unique, so more than one org for an id is
+    # ambiguous and never used.
+    if key_ids:
+        for api_key in AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=key_ids,
+            status=AgentccAPIKey.ACTIVE,
+        ).select_related("organization"):
+            if api_key.organization:
+                key_orgs.setdefault(api_key.gateway_key_id, {})[
+                    str(api_key.organization_id)
+                ] = api_key.organization
 
     metadata_org_ids = {
         _metadata_org_id(entry)
@@ -983,14 +1048,15 @@ def _entry_key_id(entry):
 
     The key the gateway authenticated (``auth_key_id``) comes first, then
     ``api_key_id``; a field that is absent or empty text is passed over. Only
-    text is a key id: any other value in the first field set, even 0 or an
-    empty list, marks the entry malformed rather than falling through.
+    NUL-free text is a key id: any non-string or NUL-containing value in the
+    first field set, even 0 or an empty list, marks the entry malformed rather
+    than falling through.
     """
     for field in ("auth_key_id", "api_key_id"):
         key_id = entry.get(field)
         if key_id is None or key_id == "":
             continue
-        return key_id if isinstance(key_id, str) else None
+        return key_id if isinstance(key_id, str) and "\x00" not in key_id else None
     return ""
 
 
@@ -999,3 +1065,83 @@ def _metadata_org_id(entry):
     if not isinstance(metadata, dict):
         return ""
     return str(metadata.get("org_id") or "")
+
+
+_SHORTENED_COLUMNS = frozenset(
+    {
+        "model",
+        "provider",
+        "resolved_model",
+        "routing_strategy",
+        "app_title",
+        "app_referer",
+        "end_user",
+        "endpoint_id",
+        "upstream_provider",
+        "error_message",
+    }
+)
+
+
+def _retention_cutoff(org, now=None):
+    """Return the request-log retention cutoff for ``org``, or ``None``."""
+    from agentcc.models.org_config import AgentccOrgConfig
+
+    config = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization=org, is_active=True, deleted=False
+        )
+        .only("privacy")
+        .first()
+    )
+    if config is None or not isinstance(config.privacy, dict):
+        return None
+    retention = config.privacy.get("retention")
+    if not isinstance(retention, dict):
+        return None
+    days = retention.get("request_log_days")
+    if isinstance(days, float) and days.is_integer():
+        days = int(days)
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        return None
+    return (now or timezone.now()) - timedelta(days=days)
+
+
+def _fit_to_columns(row):
+    """Make every value fit its column so one oversized field never drops a batch."""
+    for field in row._meta.concrete_fields:
+        value = getattr(row, field.attname)
+        if value is None or _fits(field, value):
+            continue
+        logger.warning(
+            "log_value_does_not_fit_column",
+            table=row._meta.db_table,
+            column=field.name,
+        )
+        if isinstance(field, models.CharField) and field.name in _SHORTENED_COLUMNS:
+            max_len = field.max_length or 0
+            setattr(row, field.attname, value[:max_len])
+        else:
+            setattr(row, field.attname, None if field.null else field.get_default())
+
+
+def _fits(field, value):
+    if isinstance(field, models.CharField):
+        return (
+            not isinstance(value, str)
+            or field.max_length is None
+            or len(value) <= field.max_length
+        )
+    if isinstance(field, models.IntegerField):
+        if not isinstance(value, int):
+            return True
+        low, high = connection.ops.integer_field_range(field.get_internal_type())
+        return (low is None or value >= low) and (high is None or value <= high)
+    if isinstance(field, models.DecimalField):
+        try:
+            return abs(Decimal(str(value))) < Decimal(10) ** (
+                field.max_digits - field.decimal_places
+            )
+        except InvalidOperation:
+            return False
+    return True

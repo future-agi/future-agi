@@ -155,6 +155,7 @@ func fetchCollectorSample(ctx context.Context, client *http.Client, url string, 
 	if err != nil {
 		return CollectorSample{Error: "invalid health URL"}
 	}
+	attachCollectorAdminAuth(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return CollectorSample{Error: "collector health request failed (URL omitted)"}

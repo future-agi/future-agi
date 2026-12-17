@@ -60,8 +60,7 @@ resolve_standalone_memory_limits() {
 }
 
 # Build a split-worker supervisord config from the stock template when opted in.
-# Only [program:api] is rewritten (leaving [program:sandbox]'s --workers 1 and
-# every other section intact) and [program:worker] is appended with autostart=true
+# Only [program:api] is rewritten (leaving every other section intact) and [program:worker] is appended with autostart=true
 # so default Standalone installs never carry a STOPPED worker program.
 write_split_worker_supervisor_conf() {
   local src="$1" dst="$2" workers="$3"
@@ -204,6 +203,39 @@ EOF
   chmod 0644 "$dst"
 }
 
+# Persist a generated Fernet key on /data when INTEGRATION_ENCRYPTION_KEY is
+# unset, so saved provider credentials stay decryptable across container
+# restarts. Explicit INTEGRATION_ENCRYPTION_KEY in .env always wins.
+resolve_standalone_integration_encryption_key() {
+  local key_file="${1:-/data/.integration-encryption-key}"
+  if [ -n "${INTEGRATION_ENCRYPTION_KEY:-}" ]; then
+    export INTEGRATION_ENCRYPTION_KEY
+    return 0
+  fi
+  INTEGRATION_ENCRYPTION_KEY=$(python3 - "$key_file" <<'EOF'
+import base64
+import os
+import sys
+
+path = sys.argv[1]
+try:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+except FileExistsError:
+    pass
+else:
+    key = base64.urlsafe_b64encode(os.urandom(32)).decode("ascii")
+    try:
+        os.write(fd, (key + "\n").encode("ascii"))
+    finally:
+        os.close(fd)
+with open(path, "r", encoding="ascii") as fh:
+    print(fh.read().strip(), end="")
+EOF
+  )
+  chmod 0600 "$key_file" 2>/dev/null || true
+  export INTEGRATION_ENCRYPTION_KEY
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -217,11 +249,9 @@ if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
 
-# Eval code runs as the unprivileged `sandbox` user (uid 18060); keep stored
-# state private. Service dirs belong to non-root `appuser` (uid 1000) while
-# object storage runs as its own unprivileged `objects` user: /data is 0710
-# root:objects (objects can traverse into /data/objects without listing /data,
-# and sandbox has no access at all).
+# Service dirs belong to non-root `appuser` (uid 1000) while object storage
+# runs as its own unprivileged `objects` user: /data is 0710 root:objects
+# (objects can traverse into /data/objects without listing /data).
 mkdir -p /data/temporal /data/objects /data/collector /data/telemetry /app/backend/tfc/logs
 touch /app/backend/tfc/logs/wsgi.log
 chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
@@ -264,21 +294,16 @@ install -d -m 0755 /run/futureagi
 printf '{"status": "starting", "phase": "starting", "message": "Starting services"}\n' \
   > /run/futureagi/status.json
 chmod 0644 /run/futureagi/status.json
-# /tmp survives a container restart. Drop what code evals left there, so a
-# planted file cannot outlive the run that made it.
-find /tmp -mindepth 1 -user sandbox -delete 2>/dev/null || true
-# Service-group-only runtime secrets (readable by root and appuser, never sandbox)
-# and nginx's temp directories.
+# Service-group-only runtime secrets (readable by root and appuser) and nginx's
+# temp directories.
 install -d -m 0750 -o root -g appuser /etc/futureagi/secrets 2>/dev/null || install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
 resolve_standalone_memory_limits
+resolve_standalone_integration_encryption_key
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
-# Empty: code-executor/server.py's default, 80,443.
-export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"
-
 # Development (docker-compose.dev.yml, ./bin/dev): reload the API, and the
 # Temporal worker embedded in it, when code under /app/backend changes.
 # granian takes one value per option from the environment, so the watch list
@@ -382,17 +407,6 @@ EOF
     ;;
 esac
 
-# Code evals go to the nsjail executor when its profile is enabled in .env
-# (COMPOSE_PROFILES=sandbox), unless CODE_EXECUTOR_URL names another one.
-case ",${COMPOSE_PROFILES:-}," in
-  *,sandbox,*)
-    if [ "${CODE_EXECUTOR_URL:-http://code-executor:8060}" = "http://code-executor:8060" ]; then
-      export CODE_EXECUTOR_URL=http://code-executor-nsjail:8060
-      echo "[start] code evals run in the nsjail sandbox (${CODE_EXECUTOR_URL})"
-    fi
-    ;;
-esac
-
 # Omega gateway routes: when the omega profile is enabled in .env
 # (COMPOSE_PROFILES=omega), point /omega/api/ and /omega/console/ at the
 # bundled omega-gateway container unless overridden.
@@ -459,27 +473,18 @@ if [ -z "${AGENTCC_INTERNAL_API_KEY:-}" ]; then
   export AGENTCC_INTERNAL_API_KEY
 fi
 
-# Code evals: the executor runs nothing without this bearer token, and the
-# API sends it. The built-in sandbox runs in this container, so without one in
-# .env, a random one for this start does. The nsjail sandbox
-# (COMPOSE_PROFILES=sandbox) is a container of its own and reads only .env.
+# Code evals: the external code-executor container requires this shared bearer
+# token (written to .env by ./bin/install); warn clearly when unset so
+# misconfigured startups surface in logs.
 if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then
-  CODE_EXECUTOR_API_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
-  export CODE_EXECUTOR_API_TOKEN
-  case ",${COMPOSE_PROFILES:-}," in
-    *,sandbox,*)
-      echo "[start] WARNING: the nsjail sandbox needs CODE_EXECUTOR_API_TOKEN in .env (./bin/install writes one); until it has one it refuses every code eval" >&2
-      ;;
-  esac
+  echo "[start] WARNING: code-executor needs CODE_EXECUTOR_API_TOKEN in .env (./bin/install writes one); until it is set every code eval is refused" >&2
 fi
-# The built-in sandbox starts with a scrubbed environment
-# (supervisord.conf), so it reads the token from a file only its user and
-# root can read. printf is a builtin: the value is on no command line.
-(
-  umask 077
-  printf '%s' "$CODE_EXECUTOR_API_TOKEN" > /run/futureagi/code-executor-token
-)
-chown sandbox:sandbox /run/futureagi/code-executor-token
+
+# Self-hosted gateway Future AGI Eval guardrails: route empty/default base_url
+# to this container's local API instead of https://api.futureagi.com.
+if [ -z "${FI_BASE_URL:-}" ]; then
+  export FI_BASE_URL="http://127.0.0.1:8000"
+fi
 
 # Every probe in this container (the bootstrap's wait for the API and the
 # healthcheck) asks for 127.0.0.1:8000. An ALLOWED_HOSTS that names only the

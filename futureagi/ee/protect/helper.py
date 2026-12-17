@@ -26,12 +26,17 @@ logger = structlog.get_logger(__name__)
 # Maps eval names to metric keys.
 _UI_TO_METRIC = {
     "toxicity": "toxicity",
+    "protect_toxicity": "toxicity",
     "bias": "bias",
+    "protect_bias": "bias",
     "sexist": "bias",
     "bias detection": "bias",
     "bias_detection": "bias",
     "prompt_injection": "prompt_injection",
     "prompt injection": "prompt_injection",
+    "protect_prompt_injection": "prompt_injection",
+    "privacy": "privacy",
+    "protect_privacy": "privacy",
     "data_privacy_compliance": "privacy",
     "data privacy compliance": "privacy",
     "pii": "privacy",
@@ -44,6 +49,8 @@ _METRIC_TO_ALIAS = {
     "privacy": "protect_privacy",
     "prompt_injection": "protect_prompt_injection",
 }
+
+_PROTECT_METRIC_ALIASES = frozenset(_METRIC_TO_ALIAS.values())
 
 _ALLOWED_INPUT_TYPES = {"text", "image", "audio"}
 
@@ -60,10 +67,21 @@ _FLASH_OUTPUT_RE = re.compile(r".*:(.*)\n.*:(.*)\n.*:(.*)")
 # Field names of the three Flash output lines, in the order the parser reads.
 _FLASH_FIELDS = ("harmful request", "response refusal", "harmful response")
 
+# Longest rule name repeated back in an unsupported-rule message.
+_MAX_RULE_NAME_IN_ERROR = 64
+
 
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+
+class UnsupportedProtectRule(ValueError):
+    """The requested rule has no Protect model (for example, tone).
+
+    A client error: the request names a rule Protect cannot evaluate, so
+    callers reject it instead of reporting an internal failure.
+    """
 
 
 class ProtectHelper:
@@ -92,15 +110,47 @@ class ProtectHelper:
     # -- Metric / alias resolution -------------------------------------------
 
     @staticmethod
+    def protect_call_type_for_model(model_name: str | None) -> str | None:
+        """Return 'protect_flash' or 'protect' when model_name selects Protect."""
+        if not isinstance(model_name, str) or not model_name.strip():
+            return None
+        clean = model_name.strip().lower().split("/")[-1]
+        if clean == "protect_flash":
+            return "protect_flash"
+        if clean == "protect" or clean in _PROTECT_METRIC_ALIASES:
+            return "protect"
+        return None
+
+    @staticmethod
+    def is_metric_alias(model_name: str | None) -> bool:
+        """Return True when model_name is an explicit per-metric Protect alias."""
+        if not isinstance(model_name, str) or not model_name.strip():
+            return False
+        clean = model_name.strip().lower().split("/")[-1]
+        return clean in _PROTECT_METRIC_ALIASES
+
+    @staticmethod
     def resolve_metric(eval_name: str) -> str:
         """Map an eval name to a metric key.
 
-        Raises ValueError if the eval name is not a valid protect metric.
+        Raises UnsupportedProtectRule (a ValueError) if the eval name is not a
+        valid protect metric.
         """
         key = (eval_name or "").strip().lower()
-        metric = _UI_TO_METRIC.get(key)
+        collapsed = " ".join(key.split())
+        normalized = collapsed.replace("-", "_")
+        metric = (
+            _UI_TO_METRIC.get(key)
+            or _UI_TO_METRIC.get(collapsed)
+            or _UI_TO_METRIC.get(normalized)
+        )
         if metric is None:
-            raise ValueError(
+            # eval_name can fall back to a rule prompt: keep the echo short.
+            rule = collapsed
+            if len(rule) > _MAX_RULE_NAME_IN_ERROR:
+                rule = rule[:_MAX_RULE_NAME_IN_ERROR] + "..."
+            raise UnsupportedProtectRule(
+                f"Unsupported Protect rule: {rule or '(none)'}. "
                 "Protect model supports only toxicity, bias_detection, "
                 "pii, and prompt_injection evals."
             )
@@ -109,7 +159,8 @@ class ProtectHelper:
     @staticmethod
     def resolve_alias(eval_name: str, *, is_flash: bool) -> str:
         """Return the model alias for the given eval."""
-        if is_flash:
+        clean_name = (eval_name or "").strip().lower()
+        if is_flash or clean_name == "protect_flash":
             return "protect_flash"
         metric = ProtectHelper.resolve_metric(eval_name)
         alias = _METRIC_TO_ALIAS.get(metric)
@@ -127,12 +178,14 @@ class ProtectHelper:
         *,
         is_flash: bool,
         max_tokens: int | None = None,
+        organization_id: object = None,
     ) -> list[dict[str, Any]]:
-        """Build the chat messages payload for a protect evaluation."""
+        """Build the chat messages payload for a protect evaluation. Audio in
+        the platform's own bucket is read for ``organization_id`` only."""
         inp = inputs[0] if inputs else ""
         itype = (input_types[0] or "text").strip().lower() if input_types else "text"
 
-        if is_flash:
+        if is_flash or (eval_name or "").strip().lower() == "protect_flash":
             prompt = PROTECT_FLASH_PROMPT_TEMPLATE.format(
                 prompt=str(inp),
                 response="[No response provided]",
@@ -151,6 +204,7 @@ class ProtectHelper:
             input_type=itype,
             input_value=inp or "",
             suffix_style=suffix,
+            organization_id=organization_id,
         )
 
     # -- Response parsing ----------------------------------------------------

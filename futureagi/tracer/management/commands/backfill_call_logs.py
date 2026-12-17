@@ -9,10 +9,14 @@ Usage:
     python manage.py backfill_call_logs --project-id <uuid>
 """
 
+from typing import Any
+
 from django.core.management.base import BaseCommand
 
 from tracer.models.observation_span import ObservationSpan
 from tracer.selectors import get_agent_api_key
+from tracer.utils.create_otel_span import scrub_pii_in_span_rows
+from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.vapi import _extract_call_logs
 
 
@@ -68,7 +72,20 @@ class Command(BaseCommand):
 
         # Fetch all, then filter in Python since JSONField lookups for nested
         # keys with __isnull can be unreliable across DB backends.
-        spans = qs.only("id", "span_attributes").iterator(chunk_size=100)
+        spans = (
+            qs.select_related("project")
+            .only(
+                "id",
+                "span_attributes",
+                "project_id",
+                "project__id",
+                "project__name",
+                "project__metadata",
+                "project__organization_id",
+                "project__workspace_id",
+            )
+            .iterator(chunk_size=100)
+        )
 
         candidates = []
         total_scanned = 0
@@ -110,6 +127,22 @@ class Command(BaseCommand):
             _extract_call_logs(raw_log, attrs, api_key=api_key)
 
             if "call_logs" in attrs:
+                row: dict[str, Any] = {
+                    "project": span.project,
+                    "span_attributes": {"call_logs": attrs["call_logs"]},
+                }
+                try:
+                    scrub_pii_in_span_rows([row])
+                except PIIScrubError as exc:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"  -> Skipped span {span.id}: PII redaction failed "
+                            f"({type(exc).__name__})"
+                        )
+                    )
+                    failed += 1
+                    continue
+                attrs["call_logs"] = row["span_attributes"]["call_logs"]
                 span.span_attributes = attrs
                 span.save(update_fields=["span_attributes"])
                 log_count = len(attrs["call_logs"])

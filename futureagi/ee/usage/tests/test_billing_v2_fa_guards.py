@@ -291,6 +291,10 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
         "_eval_check_quota",
         lambda key, limit, amount: -1 if (limit >= 0 and amount > limit) else 0,
     )
+    # The Redis quota path is under test; Cloud's V2 admission is tested in ee.
+    monkeypatch.setattr(
+        metering, "_check_cloud_v2_usage_admission", lambda *a, **kw: None
+    )
 
     # With no wallet balance, 0 free allowance MUST block (never unlimited)
     res = metering.check_usage("org-zero", "turing_large_evaluator")
@@ -298,7 +302,8 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
     assert res.error_code == "FREE_TIER_LIMIT"
     assert res.limit == 0.0
     assert res.upgrade_cta is not None
-    assert res.upgrade_cta.plan == "team"
+    # A legacy free plan is pointed at Pay-as-you-go (OME-2292).
+    assert res.upgrade_cta.plan == "payg"
 
 
 def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
@@ -614,7 +619,7 @@ def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee
             f"Stale checkout-ee pin still present in {wf.name}"
         )
         caller_count += text.count("future-agi/future-agi/.github/actions/checkout-ee@")
-    assert caller_count == 7
+    assert caller_count == 8
 
     release_wf = (workflows_dir / "release-images.yml").read_text()
     assert "client_payload[ee_sha]" in release_wf

@@ -36,6 +36,9 @@ const (
 	minBatchTimeout           = 15 * time.Second
 	maxBatchTimeout           = 60 * time.Second
 	timeoutPerRecord          = 15 * time.Millisecond
+	// maxFlushBatchBytes caps each webhook POST's estimated size as well, so
+	// a batch of records carrying large bodies is split below the count cap.
+	maxFlushBatchBytes = 4 << 20
 )
 
 // Enqueue refuses records while the buffer holds twice maxBuffer, and warns
@@ -285,7 +288,10 @@ func NewLogFlusher(webhookURL, webhookSecret string, interval time.Duration, max
 		maxBuffer:     maxBuffer,
 		maxBatchSize:  defaultMaxWebhookBatch,
 		maxConcurrent: defaultMaxConcurrentPosts,
-		client:        &http.Client{Timeout: minBatchTimeout},
+		// The client's timeout is only a ceiling: each send gets its own
+		// deadline from batchContext, scaled by the batch's size. A ceiling
+		// below that deadline would cut every batch off at the ceiling.
+		client: &http.Client{Timeout: maxBatchTimeout},
 	}
 }
 
@@ -455,6 +461,7 @@ func (f *LogFlusher) enqueue(rec TraceRecord, st *requestState) {
 	}
 	if f.closed {
 		f.lost++
+		f.droppedRecords.Add(1)
 		f.mu.Unlock()
 		return
 	}
@@ -835,6 +842,57 @@ func splitRecordChunks(records []TraceRecord, maxChunk int) [][]TraceRecord {
 	return chunks
 }
 
+func splitChunksByBytes(chunks [][]TraceRecord, maxBytes int) [][]TraceRecord {
+	if maxBytes <= 0 || len(chunks) == 0 {
+		return chunks
+	}
+	var bounded [][]TraceRecord
+	for _, chunk := range chunks {
+		totalBytes := 0
+		exceeds := false
+		for _, rec := range chunk {
+			totalBytes += estimateRecordBytes(rec)
+			if totalBytes > maxBytes {
+				exceeds = true
+				break
+			}
+		}
+		if !exceeds {
+			bounded = append(bounded, chunk)
+			continue
+		}
+		start, chunkBytes := 0, 0
+		for i, rec := range chunk {
+			recBytes := estimateRecordBytes(rec)
+			if i > start && chunkBytes+recBytes > maxBytes {
+				bounded = append(bounded, chunk[start:i])
+				start, chunkBytes = i, 0
+			}
+			chunkBytes += recBytes
+		}
+		bounded = append(bounded, chunk[start:])
+	}
+	return bounded
+}
+
+// estimateRecordBytes is a cheap upper-bound guess of a record's encoded
+// size, used to keep each webhook POST under maxFlushBatchBytes.
+func estimateRecordBytes(rec TraceRecord) int {
+	size := 512 + len(rec.RequestID) + len(rec.Model) + len(rec.ResolvedModel) +
+		len(rec.Provider) + len(rec.ErrorMessage) + len(rec.RequestBodyJSON) +
+		len(rec.ResponseBodyJSON)
+	for k, vs := range rec.RequestHeaders {
+		size += len(k) + 8
+		for _, v := range vs {
+			size += len(v) + 4
+		}
+	}
+	for k, v := range rec.Metadata {
+		size += len(k) + len(v) + 8
+	}
+	return size
+}
+
 func (f *LogFlusher) flush() {
 	f.sendMu.Lock()
 	defer f.sendMu.Unlock()
@@ -851,6 +909,7 @@ func (f *LogFlusher) flush() {
 		batchSize = defaultMaxWebhookBatch
 	}
 	chunks := splitRecordChunks(records, batchSize)
+	chunks = splitChunksByBytes(chunks, maxFlushBatchBytes)
 	if len(chunks) == 0 {
 		// Events only.
 		f.flushBatch(nil, events)
@@ -990,6 +1049,7 @@ func (f *LogFlusher) Close(ctx context.Context) {
 			slog.Info("log flusher: spooled undelivered request logs at shutdown", "count", undelivered)
 			undelivered = 0
 		}
+		f.droppedRecords.Add(int64(undelivered))
 	}
 	f.spoolSpill()
 	if f.hasEvents() {
@@ -1001,6 +1061,7 @@ func (f *LogFlusher) Close(ctx context.Context) {
 	delivered := len(records) - undelivered
 
 	f.mu.Lock()
+	f.droppedRecords.Add(int64(len(f.spill)))
 	undelivered += f.lost + len(f.spill) // spilled after the last spool write
 	f.spill = nil
 	lostEvents := f.lostEvents + len(f.events)
@@ -1046,10 +1107,15 @@ func (f *LogFlusher) deliver(ctx context.Context, records []TraceRecord) (int, e
 func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]TraceRecord, error) {
 	var undelivered []TraceRecord
 	var lastErr error
-	for start := 0; start < len(records); start += f.maxBuffer {
-		batch := records[start:min(start+f.maxBuffer, len(records))]
+	batchSize := f.maxBatchSize
+	if batchSize <= 0 || (f.maxBuffer > 0 && f.maxBuffer < batchSize) {
+		batchSize = f.maxBuffer
+	}
+	start := 0
+	for _, batch := range splitChunksByBytes(splitRecordChunks(records, batchSize), maxFlushBatchBytes) {
 		err := f.deliverBatch(ctx, batch)
 		if err == nil {
+			start += len(batch)
 			continue
 		}
 		var status statusError
@@ -1059,8 +1125,10 @@ func (f *LogFlusher) deliverLeft(ctx context.Context, records []TraceRecord) ([]
 		if !permanentRefusal(status.status, status.code) {
 			undelivered = append(undelivered, batch...)
 		} else {
+			f.droppedRecords.Add(int64(len(batch)))
 			f.forget(batch)
 		}
+		start += len(batch)
 		lastErr = err
 	}
 	return undelivered, lastErr
@@ -1096,7 +1164,9 @@ func (f *LogFlusher) deliverBatch(ctx context.Context, records []TraceRecord) (e
 			}
 			return err
 		}
-		status, code, postErr := f.post(ctx, body)
+		postCtx, cancel := f.batchContext(ctx, len(records)+len(events))
+		status, code, postErr := f.post(postCtx, body)
+		cancel()
 		if postErr == nil && status < 400 {
 			f.forget(records)
 			return nil
@@ -1313,6 +1383,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 			f.spill = append(f.spill, records...) // spooled at the next flush
 			return
 		}
+		f.droppedRecords.Add(int64(len(records)))
 		slog.Warn("log flusher: buffer full, dropping records",
 			"dropped", len(records),
 		)
@@ -1323,6 +1394,7 @@ func (f *LogFlusher) reEnqueue(records []TraceRecord) {
 		if f.spool != nil {
 			f.spill = append(f.spill, records[capacity:]...)
 		} else {
+			f.droppedRecords.Add(int64(len(records) - capacity))
 			slog.Warn("log flusher: partial re-enqueue, dropping excess",
 				"re_enqueued", capacity,
 				"dropped", len(records)-capacity,
@@ -1379,7 +1451,7 @@ func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessag
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	evicted, err := f.spool.Put(ctx, batch)
+	evictedBatches, evictedRecords, err := f.spool.Put(ctx, batch)
 	if err != nil {
 		slog.Error("log flusher: spool write failed", "error", err, "count", len(records))
 		return false
@@ -1388,11 +1460,15 @@ func (f *LogFlusher) spoolRecords(records []TraceRecord, events []json.RawMessag
 		slog.Warn("log flusher: entries without a request id are not spooled", "count", skipped)
 		f.countLost(skipped)
 		f.countDropped(reasonNoRequestID, int64(skipped))
+		f.droppedRecords.Add(int64(skipped))
 	}
-	if evicted > 0 {
+	if evictedBatches > 0 {
 		slog.Warn("log flusher: spool full, oldest batches dropped (their spend is kept for the budget seed)",
-			"dropped_batches", evicted)
-		f.countDropped(logspool.ReasonSize, int64(evicted))
+			"dropped_batches", evictedBatches, "dropped_records", evictedRecords)
+		f.countDropped(logspool.ReasonSize, int64(evictedBatches))
+	}
+	if evictedRecords > 0 {
+		f.droppedRecords.Add(int64(evictedRecords))
 	}
 	f.spoolMu.Lock()
 	f.spooled++
@@ -1412,6 +1488,7 @@ func (f *LogFlusher) spoolSpill() {
 	}
 	if !f.spoolRecords(spill, nil) {
 		slog.Error("log flusher: could not spool records the buffer refused, dropping them", "count", len(spill))
+		f.droppedRecords.Add(int64(len(spill)))
 		f.drop(spill)
 	}
 }
@@ -1423,6 +1500,13 @@ func (f *LogFlusher) countDropped(reason string, n int64) {
 		f.dropped = map[string]int64{}
 	}
 	f.dropped[reason] += n
+}
+
+func (f *LogFlusher) countSpooledDrop(reason string, b *logspool.Batch) {
+	f.countDropped(reason, 1)
+	if b != nil && len(b.Entries) > 0 {
+		f.droppedRecords.Add(int64(len(b.Entries)))
+	}
 }
 
 // requestDrain asks Run to deliver the spooled batches.
@@ -1491,7 +1575,7 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease *logspool.Lease, st log
 	switch {
 	case st.Corrupt || st.Batch == nil || !st.Batch.Verify(f.spoolKey):
 		if lease.Drop(ctx, st.ID) == nil {
-			f.countDropped(logspool.ReasonMAC, 1)
+			f.countSpooledDrop(logspool.ReasonMAC, st.Batch)
 			slog.Error("log flusher: a spooled batch failed its integrity check and was dropped")
 		}
 		return true
@@ -1499,7 +1583,7 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease *logspool.Lease, st log
 		return lease.Remove(ctx, st.ID) == nil
 	case !st.ExpireAt.IsZero() && time.Now().After(st.ExpireAt):
 		if lease.Evict(ctx, st.ID) == nil {
-			f.countDropped(logspool.ReasonAge, 1)
+			f.countSpooledDrop(logspool.ReasonAge, st.Batch)
 			slog.Warn("log flusher: a spooled batch passed its age bound and was dropped (its spend is kept for the budget seed)")
 		}
 		return true
@@ -1508,13 +1592,15 @@ func (f *LogFlusher) drainOne(ctx context.Context, lease *logspool.Lease, st log
 	if err != nil {
 		return false
 	}
-	status, code, err := f.post(ctx, body)
+	postCtx, cancel := f.batchContext(ctx, len(st.Batch.Entries)+len(st.Batch.Events))
+	status, code, err := f.post(postCtx, body)
+	cancel()
 	switch {
 	case err == nil && status < 400:
 		return lease.Delivered(ctx, st.ID) == nil
 	case err == nil && permanentRefusal(status, code):
 		if lease.Remove(ctx, st.ID) == nil {
-			f.countDropped(logspool.ReasonRefused, 1)
+			f.countSpooledDrop(logspool.ReasonRefused, st.Batch)
 			slog.Error("log flusher: the webhook refused a spooled batch as malformed; it was removed", "status", status)
 		}
 		return true

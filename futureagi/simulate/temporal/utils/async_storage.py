@@ -45,6 +45,37 @@ _AUDIO_FORMAT_TO_EXTENSION = {
 # use it as a fallback when the storage backend does not preserve content-type.
 _REHOST_AUDIO_EXTENSIONS = tuple(dict.fromkeys(_AUDIO_FORMAT_TO_EXTENSION.values()))
 _PROVIDER_CALL_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+_KNOWN_RECORDING_PROVIDERS = frozenset(
+    {
+        "vapi",
+        "retell",
+        "bland",
+        "eleven_labs",
+        "livekit",
+        "twilio",
+        "others",
+    }
+)
+
+
+def _log_rehost_failure(exc: Exception, url_type: str, provider: str | None) -> None:
+    from tracer.utils.vapi_recording import VapiArtifactHTTPError
+
+    status: int | None = None
+    if isinstance(exc, VapiArtifactHTTPError):
+        status = exc.status_code
+    elif isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
+        status = exc.response.status_code
+
+    # Do not log free-form provider values, exception text, or the response URL
+    # (which may contain a signature).
+    logger.error(
+        "recording_rehost_failed",
+        artifact_type=url_type,
+        provider=provider if provider in _KNOWN_RECORDING_PROVIDERS else "unknown",
+        status_code=status,
+        error_type=type(exc).__name__,
+    )
 
 
 def _validate_provider_call_id(value: object) -> str:
@@ -306,6 +337,8 @@ async def _convert_audio_url_to_s3_async_with_size(
                 None, assert_url_host_public, audio_url
             )
 
+        from tfc.utils.storage_client import storage_endpoint_address
+
         # Async download
         audio_bytes = await download_audio_from_url_async(
             audio_url,
@@ -314,6 +347,7 @@ async def _convert_audio_url_to_s3_async_with_size(
             call_id=auth_call_id,
             artifact_type=artifact_type,
             pinned=True,
+            refuse_address=storage_endpoint_address,
         )
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
@@ -342,11 +376,7 @@ async def _convert_audio_url_to_s3_async_with_size(
         return s3_url, len(audio_bytes)
 
     except Exception as e:
-        logger.error(
-            "recording_rehost_failed",
-            artifact_type=url_type,
-            error_type=type(e).__name__,
-        )
+        _log_rehost_failure(e, url_type, provider)
         # Return original URL on failure
         return audio_url, 0
 
@@ -471,6 +501,8 @@ def convert_audio_url_to_s3_sync(
             if not audio_url:
                 return "", 0
             # Unauthenticated sync download via shared outbound URL guard with size limit
+            from tfc.utils.storage_client import storage_endpoint_address
+
             try:
                 response = safe_fetch(
                     audio_url,
@@ -478,6 +510,7 @@ def convert_audio_url_to_s3_sync(
                     timeout=DOWNLOAD_TIMEOUT,
                     follow_redirects=True,
                     max_bytes=MAX_AUDIO_FILE_SIZE,
+                    refuse_address=storage_endpoint_address,
                 )
             except BodyTooLarge as exc:
                 raise ValueError(
@@ -499,9 +532,5 @@ def convert_audio_url_to_s3_sync(
         return s3_url, len(audio_bytes)
 
     except Exception as e:
-        logger.error(
-            "recording_rehost_failed",
-            artifact_type=url_type,
-            error_type=type(e).__name__,
-        )
+        _log_rehost_failure(e, url_type, provider)
         return audio_url, 0

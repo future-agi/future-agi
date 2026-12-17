@@ -129,6 +129,7 @@ const COOKIE_TOKEN_TRANSPORT_PATHS = [
   "/accounts/token/refresh/",
   "/accounts/logout/",
   "/accounts/signup/",
+  "/accounts/change-password/",
   "/accounts/passkey/authenticate/verify/",
   "/accounts/2fa/verify/totp/",
   "/accounts/2fa/verify/recovery/",
@@ -484,6 +485,57 @@ export const endpoints = {
     disablekey: apiPath("/accounts/key/disable_key/"),
     deleteKey: apiPath("/accounts/key/delete_secret_key/"),
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
+  },
+  rlTraining: {
+    support: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/support/", {
+        environment_id: environmentId,
+      }),
+    runs: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/", {
+        environment_id: environmentId,
+      }),
+    run: (environmentId, runRef) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/", {
+        environment_id: environmentId,
+        run_ref: runRef,
+      }),
+    runLogs: (environmentId, runRef) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/logs/", {
+        environment_id: environmentId,
+        run_ref: runRef,
+      }),
+    scenarios: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/scenarios/", {
+        environment_id: environmentId,
+      }),
+    passRules: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/pass-rules/", {
+        environment_id: environmentId,
+      }),
+    attempts: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/attempts/", {
+        environment_id: environmentId,
+      }),
+    attempt: (environmentId, attemptRef) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/", {
+        environment_id: environmentId,
+        attempt_ref: attemptRef,
+      }),
+    attemptLog: (environmentId, attemptRef) =>
+      apiPath(
+        "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/",
+        { environment_id: environmentId, attempt_ref: attemptRef },
+      ),
+    compare: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/compare/", {
+        environment_id: environmentId,
+      }),
+    locks: (environmentId) =>
+      apiPath("/simulate/api/rl-ui/{environment_id}/locks/", {
+        environment_id: environmentId,
+      }),
+    workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
   },
   accounts: {
     clients: apiPath("/accounts/clients/"),
@@ -1467,6 +1519,19 @@ export const endpoints = {
       update: apiPath("/model-hub/api-keys/"),
       delete: (id) => apiPath("/model-hub/api-keys/{id}/", { id: id }),
     },
+    w9: {
+      datasetsQuery: apiPath("/model-hub/datasets/query/"),
+      datasetFolders: apiPath("/model-hub/dataset-folders/"),
+      datasetFolder: (folderId) =>
+        apiPath("/model-hub/dataset-folders/{folder_id}/", {
+          folder_id: folderId,
+        }),
+      datasetFoldersMove: apiPath("/model-hub/dataset-folders/move-datasets/"),
+      datasetStar: (datasetId) =>
+        apiPath("/model-hub/datasets/{dataset_id}/star/", {
+          dataset_id: datasetId,
+        }),
+    },
   },
   stripe: {
     createCheckoutSession: apiPath("/usage/create-checkout-session/"),
@@ -2420,9 +2485,13 @@ export const endpoints = {
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
     testPlaygroundStream: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", { id }),
+      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", {
+        id,
+      }),
     managedModels: uncontractedApiPath("/agentcc/managed-models/"),
-    managedModelsCatalog: uncontractedApiPath("/agentcc/managed-models/catalog/"),
+    managedModelsCatalog: uncontractedApiPath(
+      "/agentcc/managed-models/catalog/",
+    ),
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>
@@ -2498,13 +2567,17 @@ export const endpoints = {
         entry_id: entryId,
       }),
     connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
+    connectorVirtualBundles: apiPath("/agentcc/connectors/virtual-bundles/"),
     connectorOAuthClients: uncontractedApiPath(
       "/agentcc/connectors/oauth-clients/",
     ),
     connectorOAuthClient: (credentialId) =>
-      uncontractedApiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
-        credential_id: credentialId,
-      }),
+      uncontractedApiPath(
+        "/agentcc/connectors/oauth-clients/{credential_id}/",
+        {
+          credential_id: credentialId,
+        },
+      ),
     connectorAdd: (appId) =>
       uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
@@ -2522,10 +2595,10 @@ export const endpoints = {
         app_id: appId,
       }),
     mcpAnalytics: (gatewayId) =>
-      uncontractedApiPath("/agentcc/gateways/{gateway_id}/mcp-analytics/", {
+      apiPath("/agentcc/gateways/{gateway_id}/mcp-analytics/", {
         gateway_id: gatewayId,
       }),
-    mcpAnalyticsOrg: uncontractedApiPath("/agentcc/mcp/analytics/"),
+    mcpAnalyticsOrg: apiPath("/agentcc/mcp/analytics/"),
     accountPoolsAnalytics: apiPath("/agentcc/account-pools/analytics/"),
     apiKeys: apiPath("/agentcc/api-keys/"),
     createApiKey: apiPath("/agentcc/api-keys/"),
@@ -2557,6 +2630,11 @@ export const endpoints = {
     analyticsLatency: apiPath("/agentcc/analytics/latency-stats/"),
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
+    managedCredits: uncontractedApiPath("/agentcc/managed-credits/"),
+    providerCredentialTest: (id) =>
+      uncontractedApiPath("/agentcc/provider-credentials/{id}/test/", {
+        id: id,
+      }),
     providerCredentialRotate: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/rotate/", { id: id }),
     orgConfig: {

@@ -18,6 +18,15 @@ test('managed mock inspection errors expose bounded process diagnostics, never a
     .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=unknown, signal=SIGTERM)');
   expect(managedMockInspectionError({ code: 'ETIMEDOUT', status: 0, stderr: secret, stdout: '{"passed":true}' }).message)
     .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=0, signal=unknown)');
+  const timedOut = { code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: 'STOP: managed mock background attestation failed' };
+  expect(managedMockInspectionError(timedOut).message)
+    .toBe('STOP: managed mock read-only Docker inspection failed (code=ETIMEDOUT, status=unknown, signal=SIGKILL)');
+  expect(managedMockInspectionError(timedOut, 'Probe in fixture-backend').message).toBe('Probe in fixture-backend timed out after 30000 ms');
+  const probe = managedMockInspectionError({ code: 'ETIMEDOUT', signal: 'SIGKILL', stderr: secret }, 'Probe in fixture-backend');
+  expect(probe.message).toBe('Probe in fixture-backend timed out after 30000 ms');
+  expect(probe.cause).toBeInstanceOf(Error);
+  expect((probe.cause as Error).message).toContain('signal=SIGKILL');
+  expect((probe.cause as Error).message).not.toContain(secret);
   expect(managedMockInspectionError({ code: secret, status: 137, signal: secret, stderr: secret, stdout: secret }).message)
     .toBe('STOP: managed mock read-only Docker inspection failed (code=unknown, status=137, signal=unknown)');
   expect(managedMockInspectionError({ stderr: 'STOP: managed mock background attestation failed\n' }).message)
@@ -612,7 +621,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
     { service: 'clickhouse', ports: { '8123/tcp': port(E2E.chUrl) } }];
   const services: FakeContainer[] = stack === 'standalone' ? [{ service: 'app', env: composedStandaloneEnvironment(),
     ports: { '3000/tcp': port(E2E.appUrl), '8000/tcp': port(E2E.apiUrl), '8080/tcp': port(E2E.gatewayUrl) },
-    extraHosts: ['code-executor:127.0.0.1', 'agentcc-gateway:127.0.0.1'],
+    extraHosts: ['agentcc-gateway:127.0.0.1'],
     volumes: [['/owned/google-tls', '/run/google-fixture-tls', false]],
     mounts: [[gatewayConfig, '/etc/futureagi/secrets/agentcc.yaml'], ['/dev/null', '/etc/futureagi/secrets/vertex.json'],
       [repoFile('stack/backend/settings_e2e.py'), '/app/backend/tfc/settings/e2e.py'],

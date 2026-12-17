@@ -5,13 +5,38 @@ export const keywordConfigErrors = (config) => {
   if (!config || typeof config !== "object" || Array.isArray(config)) {
     return { words: "Enter words as a nonempty array of strings." };
   }
-  if (
-    !Array.isArray(config.words) ||
-    config.words.length === 0 ||
-    config.words.some((word) => typeof word !== "string" || !word.trim())
-  ) {
-    errors.words =
-      "Enter words as a nonempty array of strings, with no blank entries.";
+  const nonblank = (value) =>
+    Array.isArray(value) &&
+    value.every((item) => typeof item === "string" && item.trim());
+  // As the gateway reads it: with patterns (Go regular expressions), words
+  // may be empty or absent, as long as one word or pattern is given.
+  if (!("patterns" in config)) {
+    if (!nonblank(config.words) || config.words.length === 0) {
+      errors.words =
+        "Enter words as a nonempty array of strings, with no blank entries.";
+    }
+  } else {
+    if ("words" in config && !nonblank(config.words)) {
+      errors.words =
+        "Enter words as an array of strings, with no blank entries.";
+    }
+    if (!nonblank(config.patterns)) {
+      errors.patterns =
+        "Enter patterns as an array of Go regular expressions, with no blank entries.";
+    } else {
+      const patternError = config.patterns
+        .map(boundedGoPatternError)
+        .find(Boolean);
+      if (patternError) {
+        errors.patterns = patternError;
+      } else if (
+        !errors.words &&
+        !config.patterns.length &&
+        !config.words?.length
+      ) {
+        errors.patterns = "Enter at least one word or pattern.";
+      }
+    }
   }
   if ("whole_word" in config && typeof config.whole_word !== "boolean") {
     errors.whole_word = "Whole word must be a boolean.";
@@ -34,6 +59,8 @@ export const keywordConfigNeedsJson = (config) => {
   if (config === undefined) return false;
   if (!config || typeof config !== "object" || Array.isArray(config))
     return true;
+  // The line editor edits words only, so patterns are edited as JSON.
+  if ("patterns" in config) return true;
   const errors = keywordConfigErrors(config);
   return Boolean(
     errors.whole_word ||
@@ -141,11 +168,68 @@ export const storedCheckKey = (checks, name) => {
   return alias ?? name;
 };
 
-// The actions the gateway runs. It treats any other action, including Mask,
-// as Log, so Mask is shown only on a rule that already has it.
+// The actions the gateway runs on every check. It treats any other action,
+// including Mask, as Log, so Mask is shown only on a rule that already has it.
 export const CHECK_ACTIONS = ["block", "warn", "log"];
+// Redact rewrites the matched text and forwards the request. Only checks that
+// can rewrite a request offer it; the gateway runs it as Log on any other.
+export const REDACT_CHECKS = [
+  "pii-detection",
+  "secret-detection",
+  "keyword-blocklist",
+];
+export const canRedact = (name) =>
+  REDACT_CHECKS.includes(canonicalCheckName(name));
+// The actions a check can be given, strongest first.
+export const checkActionsFor = (name) =>
+  canRedact(name) ? ["block", "redact", "warn", "log"] : CHECK_ACTIONS;
+const actionLabel = (action) => action[0].toUpperCase() + action.slice(1);
+// "Block, Warn or Log", with Redact for a check that can redact.
+export const actionChoicesText = (name) => {
+  const labels = checkActionsFor(name).map(actionLabel);
+  return `${labels.slice(0, -1).join(", ")} or ${labels.at(-1)}`;
+};
 export const MASK_ACTION_WARNING =
   "The gateway treats the Mask action as Log. This action does not mask content.";
+
+export const PII_REMEDIATION_OPTIONS = [
+  { value: "none", label: "None (detect only)" },
+  { value: "mask", label: "Mask (replace with ***)" },
+  { value: "redact", label: "Redact (replace with [REDACTED:<type>])" },
+  { value: "hash", label: "Hash (replace with [SHA:...])" },
+];
+
+export const PII_REMEDIATION_HELPER =
+  "Rewrites detected PII on chat routes when action is Warn or Log. Content is not redacted on pass-through routes.";
+
+// The PII check's remediation setting, as the Settings and Rules editors
+// offer it.
+export const PII_REMEDIATION_FIELD = {
+  key: "remediation",
+  label: "PII Remediation",
+  type: "select",
+  defaultValue: "none",
+  options: PII_REMEDIATION_OPTIONS,
+  helperText: PII_REMEDIATION_HELPER,
+};
+
+export function isCloudFutureAgiBaseUrl(rawUrl) {
+  const value = String(rawUrl || "").trim();
+  if (!value) return false;
+  try {
+    const parsed = new URL(value);
+    const host = parsed.hostname.toLowerCase();
+    return host === "futureagi.com" || host.endsWith(".futureagi.com");
+  } catch {
+    return /^https?:\/\/(?:[\w-]+\.)*futureagi\.com(?:[:/]|$)/i.test(value);
+  }
+}
+
+export function isSelfHostedOrigin() {
+  if (typeof window === "undefined" || !window.location?.hostname) return false;
+  const host = window.location.hostname.toLowerCase();
+  return host !== "futureagi.com" && !host.endsWith(".futureagi.com");
+}
 
 export const hasBuiltinConfigEditor = (name) =>
   Object.hasOwn(BUILTIN_CONFIG_HELP, canonicalCheckName(name));
@@ -394,6 +478,7 @@ export const GUARDRAIL_CHECKS = [
     name: "pii-detection",
     label: "PII Detection",
     icon: "solar:shield-user-linear",
+    fields: [PII_REMEDIATION_FIELD],
   },
   {
     name: "content-moderation",
