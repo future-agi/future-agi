@@ -55,6 +55,7 @@ import juryBindingPayload from "src/sections/evals/jury/juryBindingPayload";
 import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
 import { buildBindingSavePayload } from "src/sections/common/EvalPicker/bindingSavePayload";
 import { getDecisionRunConfigOverrides } from "src/sections/common/EvalPicker/serializeEvalConfig";
+import { readInstanceDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import { useRunEvaluationStore } from "src/sections/develop-detail/states";
 import { useRescore } from "src/sections/common/Runs/useRescore";
 import { joinAnd } from "src/sections/common/Runs/rescoreWords";
@@ -179,6 +180,7 @@ const EvaluationDrawerChild = ({
         // The column-menu path matches via user_eval_id/userEvalId, so
         // evalItem.id may not be the user-eval id — normalize here.
         userEvalId: evalItem.user_eval_id ?? evalItem.userEvalId ?? evalItem.id,
+        instance_description: readInstanceDescription(evalItem),
         pinned_version_id:
           evalItem.pinned_version_id ?? evalItem.pinnedVersionId ?? null,
       });
