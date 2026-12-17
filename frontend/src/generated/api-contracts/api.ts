@@ -406,8 +406,11 @@ import type {
   ConfigPlanListResponseApi,
   ConfigPlanResponseApi,
   ConnectedAgentResponseApi,
+  ConnectorAddRequestApi,
+  ConnectorAddResponseApi,
   ConnectorCatalogAppResponseApi,
   ConnectorCatalogListResponseApi,
+  ConnectorRemoveResponseApi,
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
   ConnectorVirtualBundleResponseApi,
@@ -1400,6 +1403,7 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgTwoFactorAffectedKeysResponseApi,
   OrgTwoFactorPolicyApi,
   OrgTwoFactorPolicyResponseApi,
   OrganizationBillingLegacyResponseApi,
@@ -5916,6 +5920,86 @@ export const accountsOrganization2faPolicyUpdate = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(orgTwoFactorPolicyApi),
+    },
+  );
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse200 = {
+  data: OrgTwoFactorAffectedKeysResponseApi;
+  status: 200;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponseSuccess =
+  accountsOrganization2faPolicyAffectedKeysListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganization2faPolicyAffectedKeysListResponseError = (
+  | accountsOrganization2faPolicyAffectedKeysListResponse400
+  | accountsOrganization2faPolicyAffectedKeysListResponse401
+  | accountsOrganization2faPolicyAffectedKeysListResponse403
+  | accountsOrganization2faPolicyAffectedKeysListResponse404
+  | accountsOrganization2faPolicyAffectedKeysListResponse500
+  | accountsOrganization2faPolicyAffectedKeysListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse =
+  | accountsOrganization2faPolicyAffectedKeysListResponseSuccess
+  | accountsOrganization2faPolicyAffectedKeysListResponseError;
+
+export const getAccountsOrganization2faPolicyAffectedKeysListUrl = () => {
+  return `/accounts/organization/2fa-policy/affected-keys/`;
+};
+
+/**
+ * Lists the organization's usable personal API keys whose user has no second
+factor (no confirmed authenticator app and no passkey), with that user.
+Once the grace period ends these keys get ``2fa_required`` on the REST API
+and over Langfuse Basic auth; machine keys are never listed. Keys are listed
+whether or not the policy is on, so admins can preview it. Organization
+admins and owners only, from an organization-wide caller: a workspace-bound
+key and a support session cannot read it.
+ * @summary GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+ */
+export const accountsOrganization2faPolicyAffectedKeysList = async (
+  options?: RequestInit,
+): Promise<accountsOrganization2faPolicyAffectedKeysListResponse> => {
+  return apiMutator<accountsOrganization2faPolicyAffectedKeysListResponse>(
+    getAccountsOrganization2faPolicyAffectedKeysListUrl(),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -14651,6 +14735,198 @@ export const agentccBlocklistsRemoveWords = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccBlocklistApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsAddCreateResponse200 = {
+  data: ConnectorAddResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsAddCreateResponse201 = {
+  data: ConnectorAddResponseApi;
+  status: 201;
+};
+
+export type agentccConnectorsAppsAddCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsAddCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsAddCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsAddCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsAddCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsAddCreateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsAddCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsAddCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 201 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsAddCreateResponseSuccess = (
+  | agentccConnectorsAppsAddCreateResponse200
+  | agentccConnectorsAppsAddCreateResponse201
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccConnectorsAppsAddCreateResponseError = (
+  | agentccConnectorsAppsAddCreateResponse400
+  | agentccConnectorsAppsAddCreateResponse401
+  | agentccConnectorsAppsAddCreateResponse403
+  | agentccConnectorsAppsAddCreateResponse404
+  | agentccConnectorsAppsAddCreateResponse409
+  | agentccConnectorsAppsAddCreateResponse502
+  | agentccConnectorsAppsAddCreateResponse503
+  | agentccConnectorsAppsAddCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsAddCreateResponse =
+  | agentccConnectorsAppsAddCreateResponseSuccess
+  | agentccConnectorsAppsAddCreateResponseError;
+
+export const getAgentccConnectorsAppsAddCreateUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/add/`;
+};
+
+/**
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
+catalog connector (including Instant Managed / ``managed_vendor`` providers)
+on the org's MCP configuration and push it to the gateway.
+ */
+export const agentccConnectorsAppsAddCreate = async (
+  appId: string,
+  connectorAddRequestApi: ConnectorAddRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsAddCreateResponse> => {
+  return apiMutator<agentccConnectorsAppsAddCreateResponse>(
+    getAgentccConnectorsAppsAddCreateUrl(appId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorAddRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsAddDeleteResponse200 = {
+  data: ConnectorRemoveResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsAddDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 502 | 503
+  >;
+};
+
+export type agentccConnectorsAppsAddDeleteResponseSuccess =
+  agentccConnectorsAppsAddDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsAddDeleteResponseError = (
+  | agentccConnectorsAppsAddDeleteResponse400
+  | agentccConnectorsAppsAddDeleteResponse401
+  | agentccConnectorsAppsAddDeleteResponse403
+  | agentccConnectorsAppsAddDeleteResponse404
+  | agentccConnectorsAppsAddDeleteResponse409
+  | agentccConnectorsAppsAddDeleteResponse502
+  | agentccConnectorsAppsAddDeleteResponse503
+  | agentccConnectorsAppsAddDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsAddDeleteResponse =
+  | agentccConnectorsAppsAddDeleteResponseSuccess
+  | agentccConnectorsAppsAddDeleteResponseError;
+
+export const getAgentccConnectorsAppsAddDeleteUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/add/`;
+};
+
+/**
+ * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
+catalog connector (including Instant Managed / ``managed_vendor`` providers)
+on the org's MCP configuration and push it to the gateway.
+ */
+export const agentccConnectorsAppsAddDelete = async (
+  appId: string,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsAddDeleteResponse> => {
+  return apiMutator<agentccConnectorsAppsAddDeleteResponse>(
+    getAgentccConnectorsAppsAddDeleteUrl(appId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -93197,6 +93473,11 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse400 = {
   status: 400;
 };
 
+export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse404 = {
   data: ApiTextErrorResponseApi;
   status: 404;
@@ -93214,7 +93495,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse500 = {
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 409 | 500>;
 };
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
@@ -93223,6 +93504,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
   };
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseError = (
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse400
+  | simulateApiAlkSimulateRunTestsStartTestExecutionResponse402
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse404
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse409
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse500
@@ -104523,19 +104805,26 @@ export type simulateApiHarnessConversationsRerunResponse202 = {
   status: 202;
 };
 
+export type simulateApiHarnessConversationsRerunResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type simulateApiHarnessConversationsRerunResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 202>;
+  status: Exclude<HTTPStatusCodes, 202 | 402>;
 };
 
 export type simulateApiHarnessConversationsRerunResponseSuccess =
   simulateApiHarnessConversationsRerunResponse202 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessConversationsRerunResponseError =
-  simulateApiHarnessConversationsRerunResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type simulateApiHarnessConversationsRerunResponseError = (
+  | simulateApiHarnessConversationsRerunResponse402
+  | simulateApiHarnessConversationsRerunResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type simulateApiHarnessConversationsRerunResponse =
   | simulateApiHarnessConversationsRerunResponseSuccess
@@ -109706,6 +109995,11 @@ export type simulatePromptTemplatesSimulationsExecuteCreateResponse400 = {
   status: 400;
 };
 
+export type simulatePromptTemplatesSimulationsExecuteCreateResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type simulatePromptTemplatesSimulationsExecuteCreateResponse404 = {
   data: ApiTextErrorResponseApi;
   status: 404;
@@ -109718,7 +110012,7 @@ export type simulatePromptTemplatesSimulationsExecuteCreateResponse500 = {
 
 export type simulatePromptTemplatesSimulationsExecuteCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type simulatePromptTemplatesSimulationsExecuteCreateResponseSuccess =
@@ -109727,6 +110021,7 @@ export type simulatePromptTemplatesSimulationsExecuteCreateResponseSuccess =
   };
 export type simulatePromptTemplatesSimulationsExecuteCreateResponseError = (
   | simulatePromptTemplatesSimulationsExecuteCreateResponse400
+  | simulatePromptTemplatesSimulationsExecuteCreateResponse402
   | simulatePromptTemplatesSimulationsExecuteCreateResponse404
   | simulatePromptTemplatesSimulationsExecuteCreateResponse500
   | simulatePromptTemplatesSimulationsExecuteCreateResponseDefault
@@ -110347,6 +110642,11 @@ export type simulateRunTestsChatExecuteCreateResponse400 = {
   status: 400;
 };
 
+export type simulateRunTestsChatExecuteCreateResponse402 = {
+  data: ApiTextErrorResponseApi;
+  status: 402;
+};
+
 export type simulateRunTestsChatExecuteCreateResponse404 = {
   data: ApiTextErrorResponseApi;
   status: 404;
@@ -110359,7 +110659,7 @@ export type simulateRunTestsChatExecuteCreateResponse500 = {
 
 export type simulateRunTestsChatExecuteCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type simulateRunTestsChatExecuteCreateResponseSuccess =
@@ -110368,6 +110668,7 @@ export type simulateRunTestsChatExecuteCreateResponseSuccess =
   };
 export type simulateRunTestsChatExecuteCreateResponseError = (
   | simulateRunTestsChatExecuteCreateResponse400
+  | simulateRunTestsChatExecuteCreateResponse402
   | simulateRunTestsChatExecuteCreateResponse404
   | simulateRunTestsChatExecuteCreateResponse500
   | simulateRunTestsChatExecuteCreateResponseDefault
@@ -111061,6 +111362,11 @@ export type simulateRunTestsExecuteCreateResponse400 = {
   status: 400;
 };
 
+export type simulateRunTestsExecuteCreateResponse402 = {
+  data: RunTestErrorResponseApi;
+  status: 402;
+};
+
 export type simulateRunTestsExecuteCreateResponse403 = {
   data: ViewerReadOnlyErrorApi;
   status: 403;
@@ -111083,7 +111389,7 @@ export type simulateRunTestsExecuteCreateResponse500 = {
 
 export type simulateRunTestsExecuteCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 422 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 422 | 500>;
 };
 
 export type simulateRunTestsExecuteCreateResponseSuccess =
@@ -111092,6 +111398,7 @@ export type simulateRunTestsExecuteCreateResponseSuccess =
   };
 export type simulateRunTestsExecuteCreateResponseError = (
   | simulateRunTestsExecuteCreateResponse400
+  | simulateRunTestsExecuteCreateResponse402
   | simulateRunTestsExecuteCreateResponse403
   | simulateRunTestsExecuteCreateResponse404
   | simulateRunTestsExecuteCreateResponse422
@@ -111288,6 +111595,11 @@ export type simulateRunTestsRerunTestExecutionsCreateResponse400 = {
   status: 400;
 };
 
+export type simulateRunTestsRerunTestExecutionsCreateResponse402 = {
+  data: ErrorResponseApi;
+  status: 402;
+};
+
 export type simulateRunTestsRerunTestExecutionsCreateResponse404 = {
   data: ErrorResponseApi;
   status: 404;
@@ -111300,7 +111612,7 @@ export type simulateRunTestsRerunTestExecutionsCreateResponse500 = {
 
 export type simulateRunTestsRerunTestExecutionsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 404 | 500>;
 };
 
 export type simulateRunTestsRerunTestExecutionsCreateResponseSuccess =
@@ -111309,6 +111621,7 @@ export type simulateRunTestsRerunTestExecutionsCreateResponseSuccess =
   };
 export type simulateRunTestsRerunTestExecutionsCreateResponseError = (
   | simulateRunTestsRerunTestExecutionsCreateResponse400
+  | simulateRunTestsRerunTestExecutionsCreateResponse402
   | simulateRunTestsRerunTestExecutionsCreateResponse404
   | simulateRunTestsRerunTestExecutionsCreateResponse500
   | simulateRunTestsRerunTestExecutionsCreateResponseDefault
@@ -113492,6 +113805,11 @@ export type simulateTestExecutionsRerunCallsCreateResponse400 = {
   status: 400;
 };
 
+export type simulateTestExecutionsRerunCallsCreateResponse402 = {
+  data: ErrorResponseApi;
+  status: 402;
+};
+
 export type simulateTestExecutionsRerunCallsCreateResponse403 = {
   data: ViewerReadOnlyErrorApi;
   status: 403;
@@ -113526,7 +113844,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 202 | 400 | 403 | 404 | 409 | 422 | 500 | 503
+    200 | 202 | 400 | 402 | 403 | 404 | 409 | 422 | 500 | 503
   >;
 };
 
@@ -113538,6 +113856,7 @@ export type simulateTestExecutionsRerunCallsCreateResponseSuccess = (
 };
 export type simulateTestExecutionsRerunCallsCreateResponseError = (
   | simulateTestExecutionsRerunCallsCreateResponse400
+  | simulateTestExecutionsRerunCallsCreateResponse402
   | simulateTestExecutionsRerunCallsCreateResponse403
   | simulateTestExecutionsRerunCallsCreateResponse404
   | simulateTestExecutionsRerunCallsCreateResponse409

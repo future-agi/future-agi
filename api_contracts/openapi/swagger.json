@@ -2716,6 +2716,63 @@
             },
             "parameters": []
         },
+        "/accounts/organization/2fa-policy/affected-keys/": {
+            "get": {
+                "operationId": "accounts_organization_2fa-policy_affected-keys_list",
+                "summary": "GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.",
+                "description": "Lists the organization's usable personal API keys whose user has no second\nfactor (no confirmed authenticator app and no passkey), with that user.\nOnce the grace period ends these keys get ``2fa_required`` on the REST API\nand over Langfuse Basic auth; machine keys are never listed. Keys are listed\nwhether or not the policy is on, so admins can preview it. Organization\nadmins and owners only, from an organization-wide caller: a workspace-bound\nkey and a support session cannot read it.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/OrgTwoFactorAffectedKeysResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/organization/invite/": {
             "post": {
                 "operationId": "accounts_organization_invite_create",
@@ -10783,6 +10840,162 @@
                     "required": true,
                     "type": "string",
                     "format": "uuid"
+                }
+            ]
+        },
+        "/agentcc/connectors/apps/{app_id}/add/": {
+            "post": {
+                "operationId": "agentcc_connectors_apps_add_create",
+                "description": "POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a\ncatalog connector (including Instant Managed / ``managed_vendor`` providers)\non the org's MCP configuration and push it to the gateway.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorAddRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorAddResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorAddResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "agentcc_connectors_apps_add_delete",
+                "description": "POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a\ncatalog connector (including Instant Managed / ``managed_vendor`` providers)\non the org's MCP configuration and push it to the gateway.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorRemoveResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
                 }
             ]
         },
@@ -83065,6 +83278,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -93469,6 +93688,12 @@
                             "$ref": "#/definitions/HarnessConversationRunStatus"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -98030,6 +98255,12 @@
                             "$ref": "#/definitions/ApiTextErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -98559,6 +98790,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "402": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
@@ -99171,6 +99408,12 @@
                             "$ref": "#/definitions/RunTestErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunTestErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -99356,6 +99599,12 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
                         }
                     },
                     "404": {
@@ -101259,6 +101508,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "402": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ErrorResponse"
@@ -137661,6 +137916,116 @@
                 }
             }
         },
+        "OrgTwoFactorAffectedKey": {
+            "required": [
+                "id",
+                "name",
+                "type",
+                "api_key",
+                "workspace_id",
+                "workspace_name",
+                "created_at",
+                "expires_at",
+                "user_id",
+                "user_name",
+                "user_email"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "type": {
+                    "title": "Type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "api_key": {
+                    "title": "Api key",
+                    "description": "The key's public part, masked.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "workspace_name": {
+                    "title": "Workspace name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "user_name": {
+                    "title": "User name",
+                    "type": "string"
+                },
+                "user_email": {
+                    "title": "User email",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "OrgTwoFactorAffectedKeysResponse": {
+            "required": [
+                "require_2fa",
+                "status",
+                "grace_ends_at",
+                "keys"
+            ],
+            "type": "object",
+            "properties": {
+                "require_2fa": {
+                    "title": "Require 2fa",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "grace",
+                        "enforced"
+                    ]
+                },
+                "grace_ends_at": {
+                    "title": "Grace ends at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/OrgTwoFactorAffectedKey"
+                    }
+                }
+            }
+        },
         "WorkspaceAccessInput": {
             "description": "List of {\"workspace_id\": \"<uuid>\", \"level\": <int>}.",
             "required": [
@@ -144244,6 +144609,217 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "ConnectorAddRequest": {
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "mode": {
+                    "title": "Mode",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "user"
+                    ],
+                    "default": "agent"
+                },
+                "url_variables": {
+                    "title": "Url variables",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 253,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "part_values": {
+                    "title": "Part values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 253,
+                        "minLength": 1
+                    },
+                    "default": {}
+                },
+                "credential": {
+                    "title": "Credential",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "credential_parts": {
+                    "title": "Credential parts",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "maxLength": 512,
+                        "minLength": 1
+                    },
+                    "x-nullable": true
+                },
+                "connection_scope": {
+                    "title": "Connection scope",
+                    "type": "string",
+                    "maxLength": 64,
+                    "x-nullable": true
+                },
+                "probe": {
+                    "title": "Probe",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "ConnectorAddResult": {
+            "required": [
+                "server_id",
+                "app_id",
+                "provider",
+                "catalog_ref",
+                "url",
+                "managed_by_platform",
+                "billing_mode",
+                "version",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "app_id": {
+                    "title": "App id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "catalog_ref": {
+                    "title": "Catalog ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "managed_by_platform": {
+                    "title": "Managed by platform",
+                    "type": "boolean"
+                },
+                "billing_mode": {
+                    "title": "Billing mode",
+                    "type": "string"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "probe": {
+                    "title": "Probe",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "x-nullable": true
+                }
+            }
+        },
+        "ConnectorAddResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorAddResult"
+                }
+            }
+        },
+        "ConnectorRemoveResult": {
+            "required": [
+                "app",
+                "removed_servers",
+                "removed_virtual_servers",
+                "revoked_credentials",
+                "version",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "app": {
+                    "title": "App",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "removed_servers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "removed_virtual_servers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "revoked_credentials": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ConnectorRemoveResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorRemoveResult"
                 }
             }
         },
@@ -174451,6 +175027,11 @@
                         "type": "string",
                         "format": "uuid"
                     }
+                },
+                "num_rows": {
+                    "title": "Num rows",
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
@@ -294758,6 +295339,22 @@
                 "max_tool_result_bytes": {
                     "title": "Max tool result bytes",
                     "type": "integer",
+                    "minimum": 1
+                },
+                "max_reader_calls": {
+                    "title": "Max reader calls",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "max_check_calls": {
+                    "title": "Max check calls",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "min_check_score": {
+                    "title": "Min check score",
+                    "type": "integer",
+                    "maximum": 5,
                     "minimum": 1
                 }
             }

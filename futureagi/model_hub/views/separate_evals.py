@@ -4341,10 +4341,22 @@ class EvalTemplateUpdateView(APIView):
                         if errors:
                             return self._gm.bad_request("; ".join(errors))
                         template.choice_scores = req.choice_scores
-                        template.choices = list(req.choice_scores.keys())
+                        # Keep the configured order of choices that stay:
+                        # choice_scores read back from a JSONB column comes
+                        # with its keys re-sorted, so re-saving the same scores
+                        # must not reorder the template's choices.
+                        kept = [
+                            choice
+                            for choice in (template.choices or [])
+                            if isinstance(choice, str) and choice in req.choice_scores
+                        ]
+                        ordered_choices = kept + [
+                            choice for choice in req.choice_scores if choice not in kept
+                        ]
+                        template.choices = ordered_choices
                         if template.config is None:
                             template.config = {}
-                        template.config["choices"] = list(req.choice_scores.keys())
+                        template.config["choices"] = list(ordered_choices)
                         template.config["choices_map"] = {
                             k: (
                                 "pass"

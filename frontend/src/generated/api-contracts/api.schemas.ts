@@ -782,6 +782,42 @@ export interface OrgTwoFactorPolicyApi {
   require_2fa_grace_period_days?: number;
 }
 
+export type OrgTwoFactorAffectedKeysResponseApiStatus =
+  (typeof OrgTwoFactorAffectedKeysResponseApiStatus)[keyof typeof OrgTwoFactorAffectedKeysResponseApiStatus];
+
+export const OrgTwoFactorAffectedKeysResponseApiStatus = {
+  off: "off",
+  grace: "grace",
+  enforced: "enforced",
+} as const;
+
+export interface OrgTwoFactorAffectedKeyApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  /**
+   * The key's public part, masked.
+   * @minLength 1
+   */
+  api_key: string;
+  workspace_id: string;
+  workspace_name: string;
+  created_at: string;
+  expires_at: string;
+  user_id: string;
+  user_name: string;
+  /** @minLength 1 */
+  user_email: string;
+}
+
+export interface OrgTwoFactorAffectedKeysResponseApi {
+  require_2fa: boolean;
+  status: OrgTwoFactorAffectedKeysResponseApiStatus;
+  grace_ends_at: string;
+  keys: OrgTwoFactorAffectedKeyApi[];
+}
+
 /**
  * Integer org level to grant (Owner=15, Admin=8, Member=3, Viewer=1).
  */
@@ -3049,6 +3085,75 @@ export interface AgentccBlocklistApi {
   is_active?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export type ConnectorAddRequestApiMode =
+  (typeof ConnectorAddRequestApiMode)[keyof typeof ConnectorAddRequestApiMode];
+
+export const ConnectorAddRequestApiMode = {
+  agent: "agent",
+  user: "user",
+} as const;
+
+export type ConnectorAddRequestApiUrlVariables = { [key: string]: string };
+
+export type ConnectorAddRequestApiPartValues = { [key: string]: string };
+
+export type ConnectorAddRequestApiCredential = { [key: string]: unknown };
+
+export type ConnectorAddRequestApiCredentialParts = { [key: string]: string };
+
+export interface ConnectorAddRequestApi {
+  /** @maxLength 64 */
+  provider?: string;
+  mode?: ConnectorAddRequestApiMode;
+  url_variables?: ConnectorAddRequestApiUrlVariables;
+  part_values?: ConnectorAddRequestApiPartValues;
+  credential?: ConnectorAddRequestApiCredential;
+  credential_parts?: ConnectorAddRequestApiCredentialParts;
+  /** @maxLength 64 */
+  connection_scope?: string;
+  probe?: boolean;
+}
+
+export type ConnectorAddResultApiProbe = { [key: string]: string };
+
+export interface ConnectorAddResultApi {
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  app_id: string;
+  /** @minLength 1 */
+  provider: string;
+  /** @minLength 1 */
+  catalog_ref: string;
+  /** @minLength 1 */
+  url: string;
+  managed_by_platform: boolean;
+  billing_mode: string;
+  version: number;
+  gateway_synced: boolean;
+  probe?: ConnectorAddResultApiProbe;
+}
+
+export interface ConnectorAddResponseApi {
+  status: boolean;
+  result: ConnectorAddResultApi;
+}
+
+export interface ConnectorRemoveResultApi {
+  /** @minLength 1 */
+  app: string;
+  removed_servers: string[];
+  removed_virtual_servers: string[];
+  revoked_credentials: string[];
+  version: number;
+  gateway_synced: boolean;
+}
+
+export interface ConnectorRemoveResponseApi {
+  status: boolean;
+  result: ConnectorRemoveResultApi;
 }
 
 export type ConnectorCatalogListResponseApiResultsItem = {
@@ -12271,6 +12376,8 @@ export type DatasetAddRowsFromExistingRequestApiColumnMapping = {
 export interface DatasetAddRowsFromExistingRequestApi {
   source_dataset_id: string;
   column_mapping: DatasetAddRowsFromExistingRequestApiColumnMapping;
+  /** @minimum 1 */
+  num_rows?: number;
 }
 
 export interface DatasetRowsImportedResultApi {
@@ -61193,6 +61300,15 @@ export interface InvestigationLimitsApi {
   max_evidence_bytes: number;
   /** @minimum 1 */
   max_tool_result_bytes: number;
+  /** @minimum 0 */
+  max_reader_calls?: number;
+  /** @minimum 0 */
+  max_check_calls?: number;
+  /**
+   * @minimum 1
+   * @maximum 5
+   */
+  min_check_score?: number;
 }
 
 export interface InvestigationClaimApi {
