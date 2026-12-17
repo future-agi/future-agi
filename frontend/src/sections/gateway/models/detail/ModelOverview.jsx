@@ -205,7 +205,7 @@ function HeroCard({ row, onTryInPlayground }) {
               data-testid="overview-try-playground-cta"
               sx={{ flexShrink: 0, px: 2.5 }}
             >
-              Try in Playground →
+              Try in playground
             </Button>
           )}
         </Box>
