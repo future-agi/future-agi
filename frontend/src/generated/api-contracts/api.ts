@@ -1400,6 +1400,7 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgTwoFactorAffectedKeysResponseApi,
   OrgTwoFactorPolicyApi,
   OrgTwoFactorPolicyResponseApi,
   OrganizationBillingLegacyResponseApi,
@@ -5916,6 +5917,86 @@ export const accountsOrganization2faPolicyUpdate = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(orgTwoFactorPolicyApi),
+    },
+  );
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse200 = {
+  data: OrgTwoFactorAffectedKeysResponseApi;
+  status: 200;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponseSuccess =
+  accountsOrganization2faPolicyAffectedKeysListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganization2faPolicyAffectedKeysListResponseError = (
+  | accountsOrganization2faPolicyAffectedKeysListResponse400
+  | accountsOrganization2faPolicyAffectedKeysListResponse401
+  | accountsOrganization2faPolicyAffectedKeysListResponse403
+  | accountsOrganization2faPolicyAffectedKeysListResponse404
+  | accountsOrganization2faPolicyAffectedKeysListResponse500
+  | accountsOrganization2faPolicyAffectedKeysListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse =
+  | accountsOrganization2faPolicyAffectedKeysListResponseSuccess
+  | accountsOrganization2faPolicyAffectedKeysListResponseError;
+
+export const getAccountsOrganization2faPolicyAffectedKeysListUrl = () => {
+  return `/accounts/organization/2fa-policy/affected-keys/`;
+};
+
+/**
+ * Lists the organization's usable personal API keys whose user has no second
+factor (no confirmed authenticator app and no passkey), with that user.
+Once the grace period ends these keys get ``2fa_required`` on the REST API
+and over Langfuse Basic auth; machine keys are never listed. Keys are listed
+whether or not the policy is on, so admins can preview it. Organization
+admins and owners only, from an organization-wide caller: a workspace-bound
+key and a support session cannot read it.
+ * @summary GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+ */
+export const accountsOrganization2faPolicyAffectedKeysList = async (
+  options?: RequestInit,
+): Promise<accountsOrganization2faPolicyAffectedKeysListResponse> => {
+  return apiMutator<accountsOrganization2faPolicyAffectedKeysListResponse>(
+    getAccountsOrganization2faPolicyAffectedKeysListUrl(),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

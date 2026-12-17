@@ -825,6 +825,40 @@ export const AccountsOrganization2faPolicyUpdateResponse = zod.object({
 });
 
 /**
+ * Lists the organization's usable personal API keys whose user has no second
+factor (no confirmed authenticator app and no passkey), with that user.
+Once the grace period ends these keys get ``2fa_required`` on the REST API
+and over Langfuse Basic auth; machine keys are never listed. Keys are listed
+whether or not the policy is on, so admins can preview it. Organization
+admins and owners only, from an organization-wide caller: a workspace-bound
+key and a support session cannot read it.
+ * @summary GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+ */
+
+export const AccountsOrganization2faPolicyAffectedKeysListResponse = zod.object(
+  {
+    require_2fa: zod.boolean(),
+    status: zod.enum(["off", "grace", "enforced"]),
+    grace_ends_at: zod.iso.datetime({ offset: true }),
+    keys: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string(),
+        type: zod.string().min(1),
+        api_key: zod.string().min(1).describe("The key's public part, masked."),
+        workspace_id: zod.guid(),
+        workspace_name: zod.string(),
+        created_at: zod.iso.datetime({ offset: true }),
+        expires_at: zod.iso.datetime({ offset: true }),
+        user_id: zod.guid(),
+        user_name: zod.string(),
+        user_email: zod.string().min(1),
+      }),
+    ),
+  },
+);
+
+/**
  * Create invites for one or more email addresses.
 Also dual-writes to legacy User/membership records for backward compat.
  * @summary POST /accounts/organization/invite/
