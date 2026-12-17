@@ -15,6 +15,11 @@
  *
  * Filters apply as they change; there is no Apply button. Ask AI is off unless
  * `showAi` is set, because the screen needs a backend that understands it.
+ *
+ * `customField` (optional) lets the user name a field by typing it into the
+ * property search, as Tracing's "Use exact attribute" does, for keys no list
+ * can hold: `{ label, fromSearch: (text) => field | null }`. The picker offers
+ * "<label>: <text>" whenever `fromSearch` returns a field that is not listed.
  */
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
@@ -37,6 +42,7 @@ const FilterPanel = ({
   categoryLabels,
   source = SHARED_FILTER_SOURCE,
   panelWidth,
+  customField,
   ...panelProps
 }) => {
   const properties = useMemo(() => fieldsToProperties(fields), [fields]);
@@ -44,6 +50,16 @@ const FilterPanel = ({
     () => fieldsToCategories(fields, categoryLabels),
     [fields, categoryLabels],
   );
+  const customProperty = useMemo(() => {
+    if (typeof customField?.fromSearch !== "function") return undefined;
+    return {
+      label: customField.label,
+      fromSearch: (text) => {
+        const field = customField.fromSearch(text);
+        return field ? fieldsToProperties([field])[0] : null;
+      },
+    };
+  }, [customField]);
 
   return (
     <TraceFilterPanel
@@ -58,6 +74,7 @@ const FilterPanel = ({
       showQueryTab={showQueryTab}
       source={source}
       panelWidth={panelWidth}
+      customProperty={customProperty}
       {...panelProps}
     />
   );
@@ -84,6 +101,15 @@ FilterPanel.propTypes = {
       operators: PropTypes.arrayOf(PropTypes.string),
       category: PropTypes.string,
       allowCustomValue: PropTypes.bool,
+      rowGroup: PropTypes.string,
+      caseSensitive: PropTypes.bool,
+      blockReplay: PropTypes.bool,
+      onSearch: PropTypes.func,
+      loading: PropTypes.bool,
+      failed: PropTypes.bool,
+      onRetry: PropTypes.func,
+      noOptionsText: PropTypes.string,
+      valueLabels: PropTypes.object,
     }),
   ).isRequired,
   value: PropTypes.array,
@@ -93,6 +119,10 @@ FilterPanel.propTypes = {
   categoryLabels: PropTypes.object,
   source: PropTypes.string,
   panelWidth: PropTypes.number,
+  customField: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    fromSearch: PropTypes.func.isRequired,
+  }),
 };
 
 export default FilterPanel;

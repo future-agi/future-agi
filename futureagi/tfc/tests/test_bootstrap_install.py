@@ -236,6 +236,7 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
             raise RuntimeError("cache table exists in another schema")
         ran.append((name, options))
 
+    monkeypatch.setattr(command, "ensure_known_migrations", lambda _log: [])
     monkeypatch.setattr("django.core.management.call_command", fake_call_command)
     monkeypatch.setattr(
         "django.db.models.signals.post_migrate.connect",
@@ -243,9 +244,11 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
     )
     logged: list[str] = []
 
-    command.migrate_and_seed(logged.append)
+    failed = command.migrate_and_seed(logged.append)
 
-    # createcachetable failing is logged and does not stop the bootstrap.
+    # createcachetable failing is logged and does not stop the bootstrap,
+    # nor does it ask the caller to run migrate again.
+    assert failed == []
     assert [name for name, _ in ran] == [
         "migrate",
         "seed_system_evals",
@@ -265,12 +268,26 @@ def test_ready_environments_failure_never_stops_the_bootstrap(
     monkeypatch.setattr(command, "call", failing)
     logged: list[str] = []
 
-    command.ready_environments(logged.append)
+    assert command.ready_environments(logged.append) is False
 
     assert logged == [
         "seed_ready_environments failed (continuing): "
         "2 ready environment(s) were not registered"
     ]
+
+
+def test_migrate_and_seed_reports_a_failed_ready_environments_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The Standalone bootstrap skips migrate and seeds while its fingerprint is
+    # unchanged; this return value is how it knows to run them again.
+    def call(name, log, **options):
+        if name == "seed_ready_environments":
+            raise CommandError("1 ready environment(s) were not registered")
+
+    monkeypatch.setattr(command, "call", call)
+
+    assert command.migrate_and_seed(lambda _: None) == ["seed_ready_environments"]
 
 
 def test_ready_environments_refused_authorization_is_fatal(
@@ -1228,3 +1245,128 @@ def test_a_password_the_validators_reject_fails_the_job_with_guidance() -> None:
             lambda line: None, env={**ADMIN_ENV, "FAGI_ADMIN_PASSWORD": "password"}
         )
     assert not User.objects.filter(email__iexact="owner@example.com").exists()
+
+
+def test_clickhouse_native_schema_failure_hint_covers_schema_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tracer.services.clickhouse import oss_cdc_install
+
+    monkeypatch.setattr(oss_cdc_install, "main", lambda _argv: 1)
+
+    with pytest.raises(command.BootstrapError) as caught:
+        command.clickhouse_native_schema(lambda _: None, 42)
+
+    message = str(caught.value)
+    assert "ClickHouse native schema" in message
+    assert "table-creation permissions" in message
+    assert "schema mismatch" in message
+
+
+@pytest.mark.django_db
+def test_migration_guard_refuses_unknown_applied_migration_before_migrate(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="9999_ghost_future_migration"
+    )
+    ran: list[str] = []
+    monkeypatch.setattr(
+        "django.core.management.call_command",
+        lambda name, **_options: ran.append(name),
+    )
+    monkeypatch.delenv(command.ALLOW_UNKNOWN_MIGRATIONS, raising=False)
+
+    with pytest.raises(command.BootstrapError) as caught:
+        command.migrate_and_seed(lambda _msg: None)
+
+    message = str(caught.value)
+    assert "model_hub/9999_ghost_future_migration" in message
+    assert command.ALLOW_UNKNOWN_MIGRATIONS in message
+    assert "migrate" not in ran
+
+
+@pytest.mark.django_db
+def test_migration_guard_allows_explicit_env_override(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="9999_ghost_future_migration"
+    )
+    ran: list[str] = []
+    monkeypatch.setattr(
+        "django.core.management.call_command",
+        lambda name, **_options: ran.append(name),
+    )
+    monkeypatch.setenv(command.ALLOW_UNKNOWN_MIGRATIONS, "true")
+    logs: list[str] = []
+
+    command.migrate_and_seed(logs.append)
+
+    assert "migrate" in ran
+    assert any(
+        command.ALLOW_UNKNOWN_MIGRATIONS in line
+        and "model_hub/9999_ghost_future_migration" in line
+        for line in logs
+    )
+
+
+@pytest.mark.django_db
+def test_migration_guard_allows_known_rename_0113_to_0114(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    logs: list[str] = []
+    assert command.ensure_known_migrations(logs.append) == []
+    assert logs == []
+
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="0113_backfill_eval_version_is_default"
+    )
+    ran: list[str] = []
+    monkeypatch.setattr(
+        "django.core.management.call_command",
+        lambda name, **_options: ran.append(name),
+    )
+    monkeypatch.delenv(command.ALLOW_UNKNOWN_MIGRATIONS, raising=False)
+
+    command.migrate_and_seed(logs.append)
+
+    assert "migrate" in ran
+    assert not any("WARNING:" in line for line in logs)
+
+
+@pytest.mark.django_db
+def test_migration_guard_allows_historical_v167_v168_accounts_migrations(
+    local_operator, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.db.migrations.recorder import MigrationRecorder
+
+    MigrationRecorder.Migration.objects.create(
+        app="accounts", name="0039_launch_waitlist"
+    )
+    MigrationRecorder.Migration.objects.create(
+        app="accounts", name="0044_merge_0039_launch_waitlist_and_0043"
+    )
+    monkeypatch.delenv(command.ALLOW_UNKNOWN_MIGRATIONS, raising=False)
+    logs: list[str] = []
+
+    assert command.unknown_applied_migrations() == []
+    assert command.ensure_known_migrations(logs.append) == []
+    assert logs == []
+
+    # Unallowlisted missing migrations are still refused alongside historical rows.
+    MigrationRecorder.Migration.objects.create(
+        app="model_hub", name="9999_ghost_future_migration"
+    )
+    with pytest.raises(command.BootstrapError) as caught:
+        command.ensure_known_migrations(logs.append)
+    message = str(caught.value)
+    assert "model_hub/9999_ghost_future_migration" in message
+    assert "0039_launch_waitlist" not in message
+    assert "0044_merge_0039_launch_waitlist_and_0043" not in message
