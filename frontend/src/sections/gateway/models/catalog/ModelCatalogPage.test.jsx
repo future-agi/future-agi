@@ -818,7 +818,15 @@ describe("catalog row compatibility with detail recovery", () => {
       );
       if (state === "error")
         await screen.findByText("Could not verify your providers");
-      await screen.findByText("Provider access not verified");
+      // Pending: the chip says access is not verified. Error: the alert
+      // says it, and the chip does not repeat it.
+      const unverifiedText =
+        state === "error"
+          ? "Could not verify your providers"
+          : "Provider access not verified";
+      await screen.findByText(unverifiedText);
+      if (state === "error")
+        expect(screen.queryByText("Provider access not verified")).toBeNull();
       expect(
         screen.getByRole("tab", { name: "Try it", selected: true }),
       ).toBeInTheDocument();
@@ -828,9 +836,7 @@ describe("catalog row compatibility with detail recovery", () => {
 
       for (const name of ["Try it", "Overview", "API"]) {
         await userEvent.click(screen.getByRole("tab", { name }));
-        expect(
-          screen.getByText("Provider access not verified"),
-        ).toBeInTheDocument();
+        expect(screen.getByText(unverifiedText)).toBeInTheDocument();
         expect(screen.queryByText("Not callable")).toBeNull();
         expect(
           screen.queryByText("This model cannot be tried here"),

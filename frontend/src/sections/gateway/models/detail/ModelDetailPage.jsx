@@ -32,8 +32,11 @@ function notPushedNote(row) {
   return `The gateway does not have ${route.providerName} yet${reason ? `: ${reason}` : ""}. Edit it under Providers.`;
 }
 
-function Summary({ row, unverified }) {
+function Summary({ row, unverified, providersFailed }) {
   const chip = accessChip(row, unverified);
+  // While the provider-read alert says access is not verified, the chip
+  // would only repeat it.
+  const showChip = !(providersFailed && unverified);
   const retire = row.retirement;
   return (
     <Box
@@ -59,7 +62,7 @@ function Summary({ row, unverified }) {
           ? `Served by ${row.vendorName} · Type not reported`
           : `${row.vendorName} · ${row.typeLabel}`}
       </Typography>
-      <GatewayStatusChip tone={chip.tone} label={chip.label} />
+      {showChip && <GatewayStatusChip tone={chip.tone} label={chip.label} />}
       {retire && (
         <GatewayStatusChip
           tone="warning"
@@ -72,6 +75,7 @@ function Summary({ row, unverified }) {
 Summary.propTypes = {
   row: PropTypes.object.isRequired,
   unverified: PropTypes.bool,
+  providersFailed: PropTypes.bool,
 };
 
 // The keyed boundary resets in-memory work on model/gateway changes, not tabs.
@@ -242,7 +246,11 @@ function ModelDetailContent({ id, data }) {
       documentTitle={`${row.name} · Models`}
       back={back}
     >
-      <Summary row={row} unverified={unverified || providersPending} />
+      <Summary
+        row={row}
+        unverified={unverified || providersPending}
+        providersFailed={Boolean(data.providers.error)}
+      />
       {data.providers.error && (
         <Alert
           severity="warning"
