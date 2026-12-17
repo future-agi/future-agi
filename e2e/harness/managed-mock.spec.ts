@@ -621,7 +621,7 @@ function fakeStack(stack: 'standalone' | 'distributed') {
     { service: 'clickhouse', ports: { '8123/tcp': port(E2E.chUrl) } }];
   const services: FakeContainer[] = stack === 'standalone' ? [{ service: 'app', env: composedStandaloneEnvironment(),
     ports: { '3000/tcp': port(E2E.appUrl), '8000/tcp': port(E2E.apiUrl), '8080/tcp': port(E2E.gatewayUrl) },
-    extraHosts: ['code-executor:127.0.0.1', 'agentcc-gateway:127.0.0.1'],
+    extraHosts: ['agentcc-gateway:127.0.0.1'],
     volumes: [['/owned/google-tls', '/run/google-fixture-tls', false]],
     mounts: [[gatewayConfig, '/etc/futureagi/secrets/agentcc.yaml'], ['/dev/null', '/etc/futureagi/secrets/vertex.json'],
       [repoFile('stack/backend/settings_e2e.py'), '/app/backend/tfc/settings/e2e.py'],

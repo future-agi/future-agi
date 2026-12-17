@@ -87,7 +87,7 @@ vi.mock("../../../saveDraftContext", () => ({
 }));
 
 const mockPartialUpdate = vi.fn().mockResolvedValue({});
-vi.mock("../../hooks/usePartialNodeUpdate", () => ({
+vi.mock("../../../hooks/usePartialNodeUpdate", () => ({
   default: () => ({ partialUpdate: mockPartialUpdate, isPending: false }),
 }));
 

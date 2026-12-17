@@ -29,7 +29,7 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
 
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
-Review three chart changes before upgrading an existing release:
+Review four release changes before upgrading an existing release:
 
 1. **Eighth application secret key (`GATEWAY_POOL_MASTER_KEY`).** The gateway now
    supports an encrypted Connected Accounts vault keyed by `GATEWAY_POOL_MASTER_KEY`
@@ -54,6 +54,32 @@ Review three chart changes before upgrading an existing release:
 3. **Telemetry default changed to `false`.** `config.telemetry` now defaults to
    `false` (previously `true`). Set `config.telemetry: true` explicitly if you want
    to keep anonymous telemetry enabled.
+4. **Model Hub credential Fernet encryption (`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET`, rolling upgrade and rollback).**
+   Model Hub provider API keys (`ApiKey.key`, `ApiKey.config_json`), workspace
+   secrets (`SecretModel.key`), and custom model credentials (`CustomAIModel.key_config`)
+   support a two-phase rolling rollout so **old writers** on earlier releases
+   can keep reading and writing safely during the upgrade:
+   - **Phase 1 (default `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false`):** new pods
+     read both `enc::` Fernet ciphertext and legacy salted-base64 values while
+     continuing to write legacy salted-base64 compatible with old pods. The
+     pre-upgrade bootstrap job runs `reconcile_oss_upgrade_data` in `expand`
+     phase and skips Model Hub credential backfill while old writers may still
+     be running.
+   - **Phase 2 (after all old writers have exited):** ensure
+     `INTEGRATION_ENCRYPTION_KEY` is persistent across restarts, set
+     `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` in `config.extraEnv`, roll
+     the backend and worker Deployments, and run
+     `python manage.py encrypt_provider_credentials` (or
+     `python manage.py reconcile_oss_upgrade_data --phase post-rollout`) to
+     backfill legacy rows to `enc::`.
+   - **Rollback and repair:** if rolling back to an earlier release after
+     Phase 2 writes or backfill have produced `enc::` rows, first set
+     `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` and run
+     `python manage.py encrypt_provider_credentials --reverse` so all `enc::`
+     credentials are converted back to legacy salted-base64 readable by old
+     pods. If an old writer accidentally salt-wrapped an `enc::` row, new pods
+     unwrap it transparently on read and `encrypt_provider_credentials --repair`
+     (or normal backfill) normalizes it to a single `enc::` ciphertext.
 
 ### Check the collector admin address
 
@@ -145,6 +171,36 @@ The bootstrap Job has its own deadline. A Helm timeout is not evidence that the
 Job stopped: inspect its terminal state before another upgrade, rollback or
 restore. Keep failed Job diagnostics; do not repeatedly replace a running Job.
 
+### Post-rollout credential backfill
+
+During rolling upgrades, the `pre-upgrade` bootstrap Job runs upgrade data
+reconciliation in `expand` mode so running previous-version pods are not
+disrupted. After the new Deployments roll out, the chart's `post-upgrade` hook
+Job (`<release>-post-upgrade`, annotated `argocd.argoproj.io/hook: PostSync` for
+Argo CD) automatically runs:
+
+```sh
+python manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+with `FI_UPGRADE_RECONCILE_PHASE=post-rollout` (`SERVICE_TYPE=bootstrap`,
+`STARTUP_DB_MUTATION_MODE=operator`, `NO_STARTUP_DB_MUTATIONS=false`),
+encrypting any legacy plaintext monitor delivery credentials once all pods
+can read encrypted rows.
+
+If Helm hooks were skipped (`--no-hooks`) or you manage jobs manually, inspect
+or run the post-rollout backfill explicitly after rollout succeeds:
+
+```sh
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-upgrade
+kubectl --context CONTEXT -n futureagi exec deploy/futureagi-backend -c backend -- \
+  env SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false FI_UPGRADE_RECONCILE_PHASE=post-rollout \
+  python manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+(`python manage.py encrypt_monitor_webhooks` under the same operator environment
+performs the monitor delivery credential backfill alone.)
+
 ## Argo CD
 
 Use an Argo CD version with native OCI application-source support. The example
@@ -172,6 +228,8 @@ The chart's bootstrap is PreSync when every datastore is external. With bundled
 stores it is a Sync hook in wave -1, after the stores in wave -2 and before the
 application in wave 0. Existing old pods are not automatically quiesced by those
 waves. Use the migration review/maintenance plan above for active writers.
+After wave 0 workloads roll out, the `post-upgrade` reconciliation Job runs in
+`PostSync` with `FI_UPGRADE_RECONCILE_PHASE=post-rollout`.
 
 Inspect the Application's desired revision, observed sync revision, health and
 operation state, then the actual Job and workload rollouts:
@@ -180,6 +238,7 @@ operation state, then the actual Job and workload rollouts:
 kubectl --context CONTEXT -n argocd get application futureagi -o yaml
 kubectl --context CONTEXT -n futureagi get jobs,deployments,statefulsets,pvc
 kubectl --context CONTEXT -n futureagi logs job/futureagi-bootstrap
+kubectl --context CONTEXT -n futureagi logs job/futureagi-post-upgrade
 ```
 
 Treat the Application YAML as operator-only output: inline values may contain

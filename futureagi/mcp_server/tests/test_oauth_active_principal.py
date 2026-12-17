@@ -95,7 +95,7 @@ def _signed_token(user):
     return token
 
 
-def _cached_token(user, token="cached-access"):
+def _cached_token(user, token="Y2FjaGVkLWFjY2Vzcw=="):
     access = FutureAGIAccessToken(
         token=token,
         client_id="client-1",

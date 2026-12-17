@@ -16,7 +16,7 @@ import Typography from "@mui/material/Typography";
 import { useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { GatewayDetailDrawer } from "../../components/frame";
 import { useMCPTools } from "../../mcp/hooks/useMCPConfig";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
@@ -31,7 +31,7 @@ import {
 } from "../tool-router-client";
 import { GATEWAY_MONO } from "../../utils/fonts";
 
-const VIRTUAL_BUNDLES_URL = uncontractedApiPath("/agentcc/connectors/virtual-bundles/");
+const VIRTUAL_BUNDLES_URL = apiPath("/agentcc/connectors/virtual-bundles/");
 
 const SAMPLE_QUERIES = [
   "Invoke AWS Lambda function and upload object to AWS S3",

@@ -126,6 +126,7 @@ func TestDedicatedAdminListenerSeparatesAdminFromPublicPort(t *testing.T) {
 		{http.MethodGet, "/-/keys"},
 		{http.MethodGet, "/-/orgs/configs"},
 		{http.MethodGet, "/-/metrics"},
+		{http.MethodGet, "/-/telemetry-drops"},
 		{http.MethodGet, "/-/health/providers"},
 		{http.MethodGet, "/-/model-catalogue/source"},
 		{http.MethodGet, "/-/admin/video/capabilities"},
@@ -171,6 +172,10 @@ func TestDedicatedAdminListenerSeparatesAdminFromPublicPort(t *testing.T) {
 	code, _ = doAdminTestRequest(t, http.MethodGet, adminURL+"/-/metrics", srv.cfg.Admin.Token)
 	if code != http.StatusOK {
 		t.Errorf("admin GET /-/metrics = %d, want 200", code)
+	}
+	code, _ = doAdminTestRequest(t, http.MethodGet, adminURL+"/-/telemetry-drops", srv.cfg.Admin.Token)
+	if code != http.StatusOK {
+		t.Errorf("admin GET /-/telemetry-drops = %d, want 200", code)
 	}
 
 	// Data-plane routes are not mounted on the dedicated admin listener.

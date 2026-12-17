@@ -391,6 +391,9 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     model_map = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
     )
+    change_description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
 
 
 class GatewayProviderUpdateRequestSerializer(serializers.Serializer):
@@ -606,6 +609,7 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
     metadata_enforcement = serializers.ChoiceField(
         choices=["off", "log_only", "reject"], default="off"
     )
+    created_at = serializers.DateTimeField(allow_null=True, required=False)
     expires_at = serializers.DateTimeField(allow_null=True)
 
 

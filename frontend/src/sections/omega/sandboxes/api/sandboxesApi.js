@@ -27,6 +27,10 @@ import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "../lib/offerCopy";
  */
 const ROOT = "/workspace/sandboxes";
 
+/** Shown when a code/exec stream closes before the sandbox reports an exit status. */
+export const INCOMPLETE_RUN_MESSAGE =
+  "The run stream ended before the sandbox reported an exit status, so the result is unknown.";
+
 const segment = (value) => {
   if (typeof value !== "string" || value.length === 0) {
     throw new TypeError("Sandbox ids must be non-empty strings.");
@@ -1040,8 +1044,16 @@ function attachAuthProxyMeta(body) {
               reject(new OmegaError(doneResult));
               return;
             }
+            // A stream that closes without an `end` frame (proxy cut, daemon
+            // restart, network drop) never reported an exit status. Surface it
+            // as incomplete instead of inventing a successful `exit 0`.
+            const incomplete = endInfo === null;
             const failure =
-              typeof endInfo?.failure === "string" ? endInfo.failure : undefined;
+              typeof endInfo?.failure === "string"
+                ? endInfo.failure
+                : incomplete
+                  ? INCOMPLETE_RUN_MESSAGE
+                  : undefined;
             const timedOut = Boolean(endInfo?.timedOut);
             const cancelled = Boolean(endInfo?.cancelled);
             const interrupted = Boolean(endInfo?.interrupted);
@@ -1049,15 +1061,18 @@ function attachAuthProxyMeta(body) {
             const exitCode =
               typeof endInfo?.exitCode === "number"
                 ? endInfo.exitCode
-                : error || failure || timedOut || cancelled || interrupted
-                  ? 1
-                  : 0;
+                : incomplete
+                  ? null
+                  : error || failure || timedOut || cancelled || interrupted
+                    ? 1
+                    : 0;
             resolve({
               stdout,
               stderr,
               results,
               error,
               exitCode,
+              incomplete,
               durationMs:
                 typeof endInfo?.durationMs === "number"
                   ? endInfo.durationMs

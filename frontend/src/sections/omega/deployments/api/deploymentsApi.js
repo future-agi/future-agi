@@ -125,6 +125,9 @@ export function createBody({
 }) {
   const mergedEnv = { ...env };
   for (const { key, value } of autoInjectedOtlpVars(tracing)) {
+    // FI_PROJECT_NAME is reserved by EE's Observe relay injector on create;
+    // Observe project binding is applied through the deployment tracing/observe endpoint.
+    if (key === "FI_PROJECT_NAME") continue;
     if (!Object.prototype.hasOwnProperty.call(mergedEnv, key)) {
       mergedEnv[key] = value;
     }

@@ -400,16 +400,16 @@ and the Service always find it. */}}
 {{- define "futureagi.gateway.port" -}}
 {{- dig "server" "port" 8080 .Values.agentccGateway.config | int -}}
 {{- end -}}
-{{/* "true" when the gateway keeps rate limits, budgets and other shared
-state in Redis: agentccGateway.redis.enabled true, or auto with more than one
-replica. The gateway has no Redis TLS, so auto stays off with
+{{/* "true" when the gateway keeps Connected Accounts, rate limits, budgets
+and other shared state in Redis: agentccGateway.redis.enabled true, or auto
+with one replica or more. The gateway has no Redis TLS, so auto stays off with
 redis.external.tls. */}}
 {{- define "futureagi.gateway.redis" -}}
 {{- $g := .Values.agentccGateway -}}
 {{- $mode := dig "redis" "enabled" "auto" $g | toString -}}
 {{- $tls := and (eq .Values.redis.mode "external") .Values.redis.external.tls -}}
 {{- if eq $mode "true" -}}true
-{{- else if and (eq $mode "auto") (not $tls) (eq (include "futureagi.multiReplica" $g) "true") -}}true
+{{- else if and (eq $mode "auto") (not $tls) -}}true
 {{- end -}}
 {{- end -}}
 
@@ -447,8 +447,15 @@ redis.external.tls. */}}
       "FI_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port)
       "GOMEMLIMIT" $g.goMemLimit
 -}}
-{{- if $g.poolStorePath -}}
-{{- $_ := set $plain "GATEWAY_POOL_STORE_PATH" $g.poolStorePath -}}
+{{- $poolPv := dig "poolStore" "persistence" (dict) $g -}}
+{{- $poolMounted := or $poolPv.enabled (ne (toString ($poolPv.existingClaim | default "")) "") -}}
+{{- $poolMountPath := trimSuffix "/" ($poolPv.mountPath | default "/var/lib/agentcc-gateway") -}}
+{{- $effectivePoolPath := $g.poolStorePath -}}
+{{- if and $poolMounted (or (not $effectivePoolPath) (eq $effectivePoolPath "/tmp/account-pools.json")) -}}
+{{- $effectivePoolPath = printf "%s/account-pools.json" $poolMountPath -}}
+{{- end -}}
+{{- if $effectivePoolPath -}}
+{{- $_ := set $plain "GATEWAY_POOL_STORE_PATH" $effectivePoolPath -}}
 {{- end -}}
 {{- /* The backend's own BASE_URL: the control plane names it in each
        organization's Future AGI check, so the gateway connects to it the way

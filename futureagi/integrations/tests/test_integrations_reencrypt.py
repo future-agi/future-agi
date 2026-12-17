@@ -442,6 +442,10 @@ class TestIntegrationsReencryptLifecycle:
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
         from agentcc.models.provider_credential import AgentccProviderCredential
+        from model_hub.models.api_key import ApiKey, SecretModel
+        from model_hub.models.custom_models import CustomAIModel
+        from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
+        from model_hub.models.version_evaluations import VersionEvaluation
         from simulate.models.agent_definition import ProviderCredentials
         from simulate.models.harness_environment_credentials import (
             HarnessCredentialFile,
@@ -470,6 +474,15 @@ class TestIntegrationsReencryptLifecycle:
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
             (ProjectOtlpForwarding, ("headers_encrypted",)),
+            (ApiKey, ("key",)),
+            (SecretModel, ("key",)),
+            (RemoteEvalConfig, ("encrypted_credentials",)),
+            (RemoteEvalJob, ("encrypted_credentials",)),
+            (VersionEvaluation, ("encrypted_credential",)),
+        )
+        assert reencrypt.ENC_JSON_COLUMNS == (
+            (ApiKey, "config_json"),
+            (CustomAIModel, "key_config"),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
@@ -533,7 +546,10 @@ class TestIntegrationsReencryptLifecycle:
         )
 
         from tracer.models.external_eval_config import ExternalEvalConfig
-        from tracer.models.monitor import EncryptedDeliveryField
+        from tracer.models.monitor import (
+            EncryptedDeliverySecretField,
+            UserAlertMonitor,
+        )
 
         delivery_registered = {
             (model, col) for model, cols in reencrypt.DELIVERY_COLUMNS for col in cols
@@ -543,12 +559,16 @@ class TestIntegrationsReencryptLifecycle:
             if model._meta.abstract or model._meta.proxy:
                 continue
             for field in model._meta.local_fields:
-                if isinstance(field, EncryptedDeliveryField):
+                if isinstance(field, EncryptedDeliverySecretField):
                     if (model, field.name) not in delivery_registered:
                         missing_delivery.append(f"{model._meta.label}.{field.name}")
         assert missing_delivery == [], (
-            f"EncryptedDeliveryField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
+            f"EncryptedDeliverySecretField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
         )
+        assert {
+            (UserAlertMonitor, "pagerduty_routing_key"),
+            (UserAlertMonitor, "dynatrace_api_token"),
+        } <= delivery_registered
 
         from simulate.models.agent_definition import AgentDefinition
         from simulate.models.fields import EncryptedTokenField
@@ -1060,6 +1080,8 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
         project=proj,
         slack_webhook_url="https://hooks.slack.com/services/T0/B0/ROTATE1",
         webhook_url="https://example.com/webhooks/ROTATE2",
+        pagerduty_routing_key="pd-routing-key-rotate-3",
+        dynatrace_api_token="dt0c01.rotate-token-4",
     )
     ext_cfg = ExternalEvalConfig.objects.create(
         organization=org,
@@ -1083,6 +1105,12 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     assert dry["remaining_by_column"]["tracer_useralertmonitor.slack_webhook_url"] >= 1
     assert dry["remaining_by_column"]["tracer_useralertmonitor.webhook_url"] >= 1
     assert (
+        dry["remaining_by_column"]["tracer_useralertmonitor.pagerduty_routing_key"] >= 1
+    )
+    assert (
+        dry["remaining_by_column"]["tracer_useralertmonitor.dynatrace_api_token"] >= 1
+    )
+    assert (
         dry["remaining_by_column"][
             "tracer_external_eval_config.credentials.langfuse_secret_key"
         ]
@@ -1090,7 +1118,7 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     )
 
     res = reencrypt.run()
-    assert res["migrated"] >= 3
+    assert res["migrated"] >= 5
     assert res["remaining"] == 0
     assert res["undecryptable"] == 0
 
@@ -1099,6 +1127,8 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     monitor.refresh_from_db()
     assert monitor.slack_webhook_url == "https://hooks.slack.com/services/T0/B0/ROTATE1"
     assert monitor.webhook_url == "https://example.com/webhooks/ROTATE2"
+    assert monitor.pagerduty_routing_key == "pd-routing-key-rotate-3"
+    assert monitor.dynatrace_api_token == "dt0c01.rotate-token-4"
 
     ext_cfg.refresh_from_db()
     decrypted = ext_cfg.get_decrypted_credentials()
@@ -1206,6 +1236,7 @@ class TestEncryptedTokenFieldReencrypt:
         monkeypatch.setattr(reencrypt, "discover_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "discover_delivery_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "JSON_KEY_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ENC_JSON_COLUMNS", ())
         monkeypatch.setattr(
             reencrypt, "TOKEN_COLUMNS", ((AgentDefinition, ("api_key",)),)
         )
@@ -1293,6 +1324,7 @@ class TestEncryptedTokenFieldReencrypt:
         monkeypatch.setattr(reencrypt, "discover_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "discover_delivery_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "JSON_KEY_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ENC_JSON_COLUMNS", ())
         monkeypatch.setattr(
             reencrypt, "TOKEN_COLUMNS", ((AgentDefinition, ("api_key",)),)
         )
@@ -1309,6 +1341,98 @@ class TestEncryptedTokenFieldReencrypt:
         assert "migrated 1; remaining 0; undecryptable 2" in buf.getvalue()
         assert rows[1]["api_key"] == tok_stray
         assert rows[2]["api_key"] == "enc::"
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_model_hub_credentials_and_retires_old_key(settings):
+    """End-to-end PG rotation for ApiKey, SecretModel, and CustomAIModel (including nested JSON)."""
+    from accounts.models.organization import Organization
+    from accounts.models.workspace import Workspace
+    from model_hub.models.api_key import ApiKey, SecretModel, SecretType
+    from model_hub.models.custom_models import CustomAIModel
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    org = Organization.objects.create(name=f"ReencryptMH-{uuid.uuid4().hex[:8]}")
+    ws = Workspace.objects.create(
+        name=f"ReencryptMHWS-{uuid.uuid4().hex[:8]}", organization=org
+    )
+
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    settings.FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = True
+
+    ak_key = ApiKey.objects.create(
+        organization=org, workspace=ws, provider="openai", key="sk-rot-api-key"
+    )
+    ak_cfg = ApiKey.objects.create(
+        organization=org,
+        workspace=ws,
+        provider="azure",
+        config_json={
+            "api_key": "sk-rot-cfg-top",
+            "nested": {
+                "headers": ["Bearer rot-nested-hdr", {"leaf": "nested-leaf-secret"}],
+                "retries": 2,
+            },
+        },
+    )
+    sec = SecretModel.objects.create(
+        organization=org,
+        workspace=ws,
+        name=f"rot-sec-{uuid.uuid4().hex[:6]}",
+        secret_type=SecretType.TOKEN,
+        key="sec-rot-value",
+    )
+    cm = CustomAIModel.objects.create(
+        organization=org,
+        workspace=ws,
+        user_model_id=f"rot-custom-{uuid.uuid4().hex[:6]}",
+        provider="azure",
+        input_token_cost=0.1,
+        output_token_cost=0.2,
+        deleted=True,
+        key_config={
+            "api_key": "sk-rot-cm-top",
+            "deep": [{"token": "sk-rot-cm-list-dict"}],
+            "enabled": True,
+        },
+    )
+
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"]["model_hub_apikey.key"] >= 1
+    assert dry["remaining_by_column"]["model_hub_apikey.config_json"] >= 3
+    assert dry["remaining_by_column"]["secrets.key"] >= 1
+    assert dry["remaining_by_column"]["model_hub_customaimodel.key_config"] >= 2
+
+    res = reencrypt.run()
+    assert res["migrated"] >= 7
+    assert res["remaining"] == 0
+    assert res["undecryptable"] == 0
+
+    # Completely retire key_a; every Model Hub secret must still decrypt cleanly.
+    _configure_keys(settings, "keys_list", key_b)
+    ak_key.refresh_from_db()
+    ak_cfg.refresh_from_db()
+    sec.refresh_from_db()
+    cm_reloaded = CustomAIModel._base_manager.get(pk=cm.pk)
+
+    assert ak_key.actual_key == "sk-rot-api-key"
+    assert ak_cfg.actual_json == {
+        "api_key": "sk-rot-cfg-top",
+        "nested": {
+            "headers": ["Bearer rot-nested-hdr", {"leaf": "nested-leaf-secret"}],
+            "retries": 2,
+        },
+    }
+    assert sec.actual_key == "sec-rot-value"
+    assert cm_reloaded.actual_json == {
+        "api_key": "sk-rot-cm-top",
+        "deep": [{"token": "sk-rot-cm-list-dict"}],
+        "enabled": True,
+    }
 
 
 @pytest.mark.django_db

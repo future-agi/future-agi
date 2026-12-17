@@ -1372,3 +1372,30 @@ urlpatterns = [
         name="experiments-v2-feedback-submit",
     ),
 ]
+from model_hub.views.dataset_folders import (  # noqa: E402
+    DatasetFoldersView,
+    DatasetFolderView,
+    MoveDatasetsToFolderView,
+)
+from model_hub.views.dataset_query import DatasetQueryView  # noqa: E402
+from model_hub.views.dataset_stars import DatasetStarView  # noqa: E402
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/star/",
+        DatasetStarView.as_view(),
+        name="dataset-star",
+    ),
+    path("dataset-folders/", DatasetFoldersView.as_view(), name="dataset-folders"),
+    path(
+        "dataset-folders/move-datasets/",
+        MoveDatasetsToFolderView.as_view(),
+        name="dataset-folders-move",
+    ),
+    path(
+        "dataset-folders/<uuid:folder_id>/",
+        DatasetFolderView.as_view(),
+        name="dataset-folder",
+    ),
+    path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
+]

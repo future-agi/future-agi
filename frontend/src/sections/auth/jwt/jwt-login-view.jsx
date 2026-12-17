@@ -628,10 +628,11 @@ export default function JwtLoginView() {
     (showGithub ? 1 : 0) +
     (showSso ? 1 : 0) +
     (showPasskey ? 1 : 0);
+  const activeProviderCount = providerCount;
   const providerGrid =
-    providerCount === 3
+    activeProviderCount === 3
       ? "sg-grid3"
-      : providerCount > 1
+      : activeProviderCount > 1
         ? "sg-grid2"
         : undefined;
 
