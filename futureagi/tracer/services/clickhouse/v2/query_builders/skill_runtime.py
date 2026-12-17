@@ -497,7 +497,7 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
                 verified_identities_param="verified_identities",
             ):
                 winners = _append_v2_settings(
-                    f"SELECT DISTINCT skill_id FROM ({replay})"
+                    f"SELECT DISTINCT skill_id FROM ({replay})"  # noqa: S608
                 )
                 for row in read_keys(winners, unresolved(binds)):
                     skill_id = str(row["skill_id"])
@@ -512,7 +512,7 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
                     {"library_loaded": loaded},
                 )
 
-        return f"SELECT DISTINCT skill_id FROM ({source})", _FactPages(
+        return f"SELECT DISTINCT skill_id FROM ({source})", _FactPages(  # noqa: S608
             params, statements
         )
 

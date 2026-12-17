@@ -31,11 +31,11 @@ interface ProviderCredentialResponse {
 }
 
 test(
-  'GW-E2E-026: Console model ranking prioritizes current frontier families and semantic versions over legacy numeric/date ids',
+  'GW-E2E-029: Console model ranking prioritizes current frontier families and semantic versions over legacy numeric/date ids',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
-      id: 'GW-E2E-026',
+      id: 'GW-E2E-029',
       area: 'gateway',
       userGoal:
         'A user configuring BYOK models sees current frontier models (GPT-6, Mythos, Fable, Gemini 4, Grok 4.7, Mistral Large 4-0) ranked ahead of legacy higher-digit or calendar-stamped versions (grok-4.20, mistral-large-2512)',

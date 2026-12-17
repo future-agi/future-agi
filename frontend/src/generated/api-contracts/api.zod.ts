@@ -5557,6 +5557,104 @@ export const AgentccConnectorsCatalogReadResponse = zod.object({
 });
 
 /**
+ * GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
+ */
+
+export const AgentccConnectorsVirtualBundlesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    bundles: zod.array(
+      zod.object({
+        slug: zod.string().min(1),
+        virtual_server_id: zod.string().min(1).optional(),
+        endpoint_path: zod.string().min(1),
+        title: zod.string().min(1),
+        description: zod.string(),
+        members: zod.array(zod.string().min(1)),
+        mode: zod.string().min(1),
+        require_approval_for_write: zod.boolean(),
+        approval: zod.record(zod.string(), zod.string()).optional(),
+      }),
+    ),
+  }),
+});
+
+/**
+ * GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
+multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
+ */
+
+export const agentccConnectorsVirtualBundlesCreateBodySlugRegExp = new RegExp(
+  "^[a-z0-9][a-z0-9_-]{1,47}$",
+);
+export const agentccConnectorsVirtualBundlesCreateBodyTitleDefault = ``;
+export const agentccConnectorsVirtualBundlesCreateBodyTitleMax = 120;
+
+export const agentccConnectorsVirtualBundlesCreateBodyNameDefault = ``;
+export const agentccConnectorsVirtualBundlesCreateBodyNameMax = 120;
+
+export const agentccConnectorsVirtualBundlesCreateBodyDescriptionDefault = ``;
+export const agentccConnectorsVirtualBundlesCreateBodyDescriptionMax = 300;
+
+export const agentccConnectorsVirtualBundlesCreateBodyConnectorsItemMax = 64;
+
+export const agentccConnectorsVirtualBundlesCreateBodyConnectorsMax = 32;
+
+export const agentccConnectorsVirtualBundlesCreateBodyModeDefault = `search`;
+
+export const AgentccConnectorsVirtualBundlesCreateBody = zod.object({
+  slug: zod
+    .string()
+    .min(1)
+    .regex(agentccConnectorsVirtualBundlesCreateBodySlugRegExp),
+  title: zod
+    .string()
+    .max(agentccConnectorsVirtualBundlesCreateBodyTitleMax)
+    .default(agentccConnectorsVirtualBundlesCreateBodyTitleDefault),
+  name: zod
+    .string()
+    .max(agentccConnectorsVirtualBundlesCreateBodyNameMax)
+    .default(agentccConnectorsVirtualBundlesCreateBodyNameDefault),
+  description: zod
+    .string()
+    .max(agentccConnectorsVirtualBundlesCreateBodyDescriptionMax)
+    .default(agentccConnectorsVirtualBundlesCreateBodyDescriptionDefault),
+  connectors: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsVirtualBundlesCreateBodyConnectorsItemMax),
+    )
+    .min(1)
+    .max(agentccConnectorsVirtualBundlesCreateBodyConnectorsMax),
+  mode: zod
+    .enum(["search", "direct", "router"])
+    .default(agentccConnectorsVirtualBundlesCreateBodyModeDefault),
+  require_approval_for_write: zod.boolean().optional(),
+  approval_policy: zod.record(zod.string(), zod.string()).optional(),
+});
+
+export const AgentccConnectorsVirtualBundlesCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    slug: zod.string().min(1),
+    virtual_server_id: zod.string().min(1).optional(),
+    endpoint_path: zod.string().min(1),
+    title: zod.string().min(1),
+    description: zod.string(),
+    members: zod.array(zod.string().min(1)),
+    mode: zod.string().min(1),
+    require_approval_for_write: zod.boolean(),
+    approval: zod.record(zod.string(), zod.string()).optional(),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+    gateway_warning: zod.string().min(1).optional(),
+  }),
+});
+
+/**
  * The org's Console model list.
  */
 export const agentccConsoleModelsListResponseStatusDefault = true;
@@ -5802,6 +5900,9 @@ export const AgentccEmailAlertsListResponse = zod.object({
         .max(agentccEmailAlertsListResponseResultsItemCooldownMinutesMax)
         .optional(),
       last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
+      last_error: zod.string().min(1).optional(),
+      last_error_at: zod.iso.datetime({ offset: true }).optional(),
+      delivery_worker_available: zod.string().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -5860,6 +5961,9 @@ export const AgentccEmailAlertsReadResponse = zod.object({
     .max(agentccEmailAlertsReadResponseCooldownMinutesMax)
     .optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
+  last_error: zod.string().min(1).optional(),
+  last_error_at: zod.iso.datetime({ offset: true }).optional(),
+  delivery_worker_available: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -5913,6 +6017,9 @@ export const AgentccEmailAlertsUpdateResponse = zod.object({
     .max(agentccEmailAlertsUpdateResponseCooldownMinutesMax)
     .optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
+  last_error: zod.string().min(1).optional(),
+  last_error_at: zod.iso.datetime({ offset: true }).optional(),
+  delivery_worker_available: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -5968,6 +6075,9 @@ export const AgentccEmailAlertsPartialUpdateResponse = zod.object({
     .max(agentccEmailAlertsPartialUpdateResponseCooldownMinutesMax)
     .optional(),
   last_triggered_at: zod.iso.datetime({ offset: true }).optional(),
+  last_error: zod.string().min(1).optional(),
+  last_error_at: zod.iso.datetime({ offset: true }).optional(),
+  delivery_worker_available: zod.string().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -10726,6 +10836,8 @@ export const ApiAuditLogsListResponse = zod.object({
           "workspace_member.added",
           "workspace_member.removed",
           "workspace_member.role_updated",
+          "waitlist.granted",
+          "waitlist.rejected",
         ])
         .optional(),
       scope: zod.enum(["organization", "workspace"]).optional(),
@@ -34810,6 +34922,8 @@ export const ModelHubSecretsListQueryParams = zod.object({
 
 export const modelHubSecretsListResponseResultsItemNameMax = 255;
 
+export const modelHubSecretsListResponseResultsItemKeyMax = 2500;
+
 export const ModelHubSecretsListResponse = zod.object({
   count: zod.number(),
   next: zod.url().optional(),
@@ -34826,7 +34940,10 @@ export const ModelHubSecretsListResponse = zod.object({
         .enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"])
         .optional(),
       secret_type_display: zod.string().min(1).optional(),
-      key: zod.string().optional(),
+      key: zod
+        .string()
+        .max(modelHubSecretsListResponseResultsItemKeyMax)
+        .optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -34839,11 +34956,13 @@ Provides CRUD operations with organization-level isolation.
  */
 export const modelHubSecretsCreateBodyNameMax = 255;
 
+export const modelHubSecretsCreateBodyKeyMax = 2500;
+
 export const ModelHubSecretsCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsCreateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().optional(),
+  key: zod.string().max(modelHubSecretsCreateBodyKeyMax).optional(),
 });
 
 /**
@@ -34856,13 +34975,15 @@ export const ModelHubSecretsReadParams = zod.object({
 
 export const modelHubSecretsReadResponseNameMax = 255;
 
+export const modelHubSecretsReadResponseKeyMax = 2500;
+
 export const ModelHubSecretsReadResponse = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(modelHubSecretsReadResponseNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().optional(),
+  key: zod.string().max(modelHubSecretsReadResponseKeyMax).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -34877,14 +34998,18 @@ export const ModelHubSecretsUpdateParams = zod.object({
 
 export const modelHubSecretsUpdateBodyNameMax = 255;
 
+export const modelHubSecretsUpdateBodyKeyMax = 2500;
+
 export const ModelHubSecretsUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().optional(),
+  key: zod.string().max(modelHubSecretsUpdateBodyKeyMax).optional(),
 });
 
 export const modelHubSecretsUpdateResponseNameMax = 255;
+
+export const modelHubSecretsUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -34892,7 +35017,7 @@ export const ModelHubSecretsUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().optional(),
+  key: zod.string().max(modelHubSecretsUpdateResponseKeyMax).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -34907,14 +35032,18 @@ export const ModelHubSecretsPartialUpdateParams = zod.object({
 
 export const modelHubSecretsPartialUpdateBodyNameMax = 255;
 
+export const modelHubSecretsPartialUpdateBodyKeyMax = 2500;
+
 export const ModelHubSecretsPartialUpdateBody = zod.object({
   name: zod.string().min(1).max(modelHubSecretsPartialUpdateBodyNameMax),
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
-  key: zod.string().optional(),
+  key: zod.string().max(modelHubSecretsPartialUpdateBodyKeyMax).optional(),
 });
 
 export const modelHubSecretsPartialUpdateResponseNameMax = 255;
+
+export const modelHubSecretsPartialUpdateResponseKeyMax = 2500;
 
 export const ModelHubSecretsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -34922,7 +35051,7 @@ export const ModelHubSecretsPartialUpdateResponse = zod.object({
   description: zod.string().optional(),
   secret_type: zod.enum(["API_KEY", "PASSWORD", "TOKEN", "OTHER"]).optional(),
   secret_type_display: zod.string().min(1).optional(),
-  key: zod.string().optional(),
+  key: zod.string().max(modelHubSecretsPartialUpdateResponseKeyMax).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
 });

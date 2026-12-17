@@ -266,8 +266,11 @@ export function checkFrontendImports(
     const raw = fs.readFileSync(file, "utf8");
     const stripped = stripComments(raw);
 
+    // A fixture module importing another fixture is reached only through a
+    // prod import of the first one, which this loop already reports.
+    const isFixtureModule = /(?:^|\/)test-fixtures\//.test(relFile);
     for (const spec of extractStaticSpecifiers(stripped)) {
-      if (targetsTestFixtures(file, spec, absRoot)) {
+      if (!isFixtureModule && targetsTestFixtures(file, spec, absRoot)) {
         staticTestFixtureImports.push(
           `${relFile} statically imports test-fixtures module "${spec}"`,
         );

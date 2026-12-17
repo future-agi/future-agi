@@ -619,7 +619,7 @@ def execute_http_row(source, *, values, columns=(), row_id=None, resolve_secret=
                     if not isinstance(value, str) or not value:
                         raise ValueError("unavailable reference")
                     secrets.append(value)
-                except Exception:
+                except Exception:  # noqa: BLE001
                     error = _error(
                         "header_reference",
                         "A header reference is unavailable. Check workspace secrets and retry.",
