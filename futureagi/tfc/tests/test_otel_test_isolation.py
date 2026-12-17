@@ -104,9 +104,10 @@ asgi_startup.warm_migration_modules = lambda: 0
 
 
 class _FakeCommunicator:
-    def __init__(self, app, path):
+    def __init__(self, app, path, subprotocols=None):
         self.app = app
         self.path = path
+        self.subprotocols = subprotocols
 
     async def connect(self):
         return True, None

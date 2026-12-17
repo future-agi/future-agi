@@ -249,7 +249,7 @@ export default function AddPoolAccountDialog({
         setOauthSession(null);
         setShowClientConfig(true);
         setErrorMsg(
-          `No OAuth Client ID is configured for ${selectedProviderMeta.shortName} on this deployment. Add a Custom OAuth Client below before signing in.`,
+          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below or connect via Terminal / CLI.`,
         );
         return;
       }
@@ -279,7 +279,7 @@ export default function AddPoolAccountDialog({
       setErrorMsg(
         extractPoolError(
           err,
-          "Workspace OAuth client is not configured yet — add a Custom OAuth Client below or connect via Terminal / CLI.",
+          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below or connect via Terminal / CLI.`,
         ),
       );
     }

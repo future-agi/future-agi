@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "adjust-mmp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Adjust"
 description: "Mobile app measurement, campaign tracker links, and Datascape ROI reporting."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://dev.adjust.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.adjust.com"

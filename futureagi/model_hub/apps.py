@@ -39,6 +39,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "showmigrations",
         "sqlmigrate",
         "rl_ready_roster",
+        # RL billing lane preflight: reads settings and writes nothing.
+        "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
     }
@@ -51,6 +53,8 @@ HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 # mutation hooks during AppConfig initialization.
 OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
+        "migrate_simulate_credit_caps",
+        "sync_billing_config",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",
@@ -415,7 +419,10 @@ class ModelHubConfig(AppConfig):
                     f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}. "
                     "For operator account and rollout tasks without a shell, "
                     "use `manage.py create_user --staff --superuser` and "
-                    "`manage.py omega_rollout`."
+                    "`manage.py omega_rollout`. "
+                    "For break-glass self-hosted operator recovery (never allowed on Cloud), "
+                    "run `manage.py shell` with NO_STARTUP_DB_MUTATIONS=false and "
+                    "ALLOW_OPERATOR_SHELL=true."
                 )
             if command == "migrate":
                 post_migrate.connect(

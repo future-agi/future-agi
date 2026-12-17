@@ -21,8 +21,7 @@ from model_hub.utils.SQL_queries import (
     MODEL_COST_CALCULATION_SQL,
     prompt_metrics_cte_base_query,
 )
-from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
-from tfc.utils.base_viewset import withholds_workspace_rows
+from model_hub.utils.workspace_scope import _resolve_scope, request_workspace_filter
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EvalEntryStatus,
@@ -628,6 +627,8 @@ def fetch_prompt_metrics_query_sql_cte(
     filters: dict,
     page_number: int | None = 0,
     page_size: int | None = 10,
+    *,
+    http_request=None,
 ):
     """
     Fetch prompt metrics using raw SQL with CTE (Common Table Expression) approach.
@@ -712,8 +713,10 @@ def fetch_prompt_metrics_query_sql_cte(
                 "        AND project_scope.deleted = FALSE\n"
             )
             base_scope_params.append(str(organization_id))
-            workspace = request_workspace()
-            if workspace is not None and getattr(workspace, "is_default", False):
+            _caller, _ctx_org, workspace, allowed = _resolve_scope(http_request)
+            if not allowed:
+                scope_sql += "        AND FALSE\n"
+            elif workspace is not None and getattr(workspace, "is_default", False):
                 scope_sql += (
                     "        AND (project_scope.workspace_id = %s "
                     "OR project_scope.workspace_id IS NULL "
@@ -727,9 +730,6 @@ def fetch_prompt_metrics_query_sql_cte(
             elif workspace is not None:
                 scope_sql += "        AND project_scope.workspace_id = %s\n"
                 base_scope_params.append(str(workspace.id))
-            elif withholds_workspace_rows():
-                # A marked request reads no project's spans.
-                scope_sql += "        AND FALSE\n"
             base_cte = base_cte.replace(
                 "        AND pl.deleted = FALSE\n",
                 "        AND pl.deleted = FALSE\n" + scope_sql,
@@ -856,9 +856,11 @@ def fetch_prompt_metrics_span_query(
     search_term: str | None = None,
     page_number: int | None = 0,
     page_size: int | None = 10,
+    *,
+    http_request=None,
 ):
     base_query = ObservationSpan.objects.filter(
-        request_workspace_filter(field_name="project__workspace"),
+        request_workspace_filter(http_request, field_name="project__workspace"),
         prompt_version__original_template=prompt_template,
         prompt_version__deleted=False,
         prompt_version_id__isnull=False,

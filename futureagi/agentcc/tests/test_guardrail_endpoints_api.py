@@ -129,12 +129,13 @@ class TestGuardrailPolicySync:
         before = config.guardrails
         _make_policy(user, name="refused", is_active=True)
 
+        # The manual sync validates and pushes from the view, as policy saves do.
         with (
             patch(
-                "agentcc.services.config_push.validate_org_config",
+                "agentcc.views.guardrail_policy.validate_org_config",
                 side_effect=OrgConfigRejected("The gateway cannot accept this config."),
             ),
-            patch("agentcc.services.config_push.push_org_config") as push,
+            patch("agentcc.views.guardrail_policy.push_org_config") as push,
         ):
             response = auth_client.post("/agentcc/guardrail-policies/sync/")
 

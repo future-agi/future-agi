@@ -11,7 +11,7 @@ from django.contrib.auth.models import (
     BaseUserManager,
     PermissionsMixin,
 )
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -214,7 +214,17 @@ class User(AbstractBaseUser, PermissionsMixin):
     @pg_response_save
     def save(self, *args, **kwargs):
         force_insert = kwargs.get("force_insert", args[0] if len(args) > 0 else False)
+        force_update = kwargs.get("force_update", args[1] if len(args) > 1 else False)
+        using = kwargs.get("using", args[2] if len(args) > 2 else None)
         update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
+        if update_fields is not None:
+            # Materialize single-use iterables before membership checks so
+            # downstream save logic and super().save() see every field.
+            update_fields = frozenset(update_fields)
+            if len(args) > 3:
+                args = (*args[:3], update_fields, *args[4:])
+            else:
+                kwargs["update_fields"] = update_fields
         deferred = self.get_deferred_fields()
         # Whole-row saves on an existing account must not overwrite concurrent
         # User.config updates (for example from manage.py changepassword) when
@@ -303,7 +313,40 @@ class User(AbstractBaseUser, PermissionsMixin):
                         kwargs["update_fields"] = update_fields
                     else:
                         args = (*args[:3], update_fields, *args[4:])
-        result = super().save(*args, **kwargs)
+
+        using = using or router.db_for_write(type(self), instance=self)
+        check_password_change = not (
+            force_insert
+            or (self._state.adding and not force_update and update_fields is None)
+            or (update_fields is not None and "password" not in update_fields)
+            or (
+                update_fields is None
+                and using == self._state.db
+                and "password" in deferred
+            )
+        )
+        if check_password_change:
+            # Admin forms, invitations and recovery commands all save the account.
+            # Compare the persisted hash under the same lock used to issue links:
+            # an ordinary full save must not retire the user's outstanding link.
+            with transaction.atomic(using=using):
+                previous_password = (
+                    type(self)
+                    ._base_manager.using(using)
+                    .select_for_update(no_key=True)
+                    .filter(pk=self.pk)
+                    .values_list("password", flat=True)
+                    .first()
+                )
+                result = super().save(*args, **kwargs)
+                if previous_password is not None and previous_password != self.password:
+                    from accounts.services.token_service import (
+                        retire_password_reset_links,
+                    )
+
+                    retire_password_reset_links(self, using=using)
+        else:
+            result = super().save(*args, **kwargs)
         if "config" not in self.get_deferred_fields() and (
             update_fields is None or "config" in update_fields
         ):
@@ -338,15 +381,24 @@ class User(AbstractBaseUser, PermissionsMixin):
         the other one's invite link is refused too.
         ``ever_activated_q`` is the same check as a filter.
         """
-        if self.activated_at is not None:
+        if (
+            self.activated_at is not None
+            or self.deactivation_source is not None
+            or self.last_login is not None
+        ):
             return True
         if self.invited_by_id is None and self.organization_id is not None:
             return True
-        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
         from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
         if AuthToken._base_manager.filter(
-            user_id=self.pk, auth_type=AuthTokenType.REFRESH.value
+            models.Q(auth_type=AuthTokenType.REFRESH.value)
+            | models.Q(
+                auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=AuthTokenOrigin.SAML.value,
+            ),
+            user_id=self.pk,
         ).exists():
             return True
         accepted_invites = OrganizationInvite._base_manager.filter(
@@ -357,17 +409,24 @@ class User(AbstractBaseUser, PermissionsMixin):
         if self.created_at is None or self.created_at >= ACTIVATED_AT_INTRODUCED:
             return False
         return accepted_invites.filter(
-            target_email__iexact=self.email, accepted_by__isnull=True
+            target_email__iexact=self.email,
+            accepted_by__isnull=True,
+            created_at__gte=self.created_at,
         ).exists()
 
     @classmethod
     def ever_activated_q(cls):
         """``ever_activated`` as a filter on User rows."""
-        from accounts.models.auth_token import AuthToken, AuthTokenType
+        from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
         from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 
-        refresh_tokens = AuthToken._base_manager.filter(
-            user_id=models.OuterRef("pk"), auth_type=AuthTokenType.REFRESH.value
+        sign_in_tokens = AuthToken._base_manager.filter(
+            models.Q(auth_type=AuthTokenType.REFRESH.value)
+            | models.Q(
+                auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=AuthTokenOrigin.SAML.value,
+            ),
+            user_id=models.OuterRef("pk"),
         )
         accepted_invites = OrganizationInvite._base_manager.filter(
             status=InviteStatus.ACCEPTED
@@ -378,14 +437,18 @@ class User(AbstractBaseUser, PermissionsMixin):
         unrecorded_accepted_invites = accepted_invites.filter(
             target_email__iexact=models.OuterRef("email"),
             accepted_by__isnull=True,
+            created_at__gte=models.OuterRef("created_at"),
         ).values("pk")
         return (
             models.Q(activated_at__isnull=False)
+            | models.Q(deactivation_source__isnull=False)
+            | models.Q(last_login__isnull=False)
             | models.Q(invited_by__isnull=True, organization__isnull=False)
-            | models.Q(models.Exists(refresh_tokens))
+            | models.Q(models.Exists(sign_in_tokens))
             | models.Q(models.Exists(own_accepted_invites))
             | (
-                models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
+                models.Q(created_at__isnull=False)
+                & models.Q(created_at__lt=ACTIVATED_AT_INTRODUCED)
                 & models.Q(models.Exists(unrecorded_accepted_invites))
             )
         )
@@ -428,9 +491,15 @@ class User(AbstractBaseUser, PermissionsMixin):
                 if locked is not None:
                     locked.is_active = False
                     locked.deactivation_source = str(source)
-                    locked.save(update_fields=["is_active", "deactivation_source"])
+                    update_fields = ["is_active", "deactivation_source"]
+                    if locked.activated_at is None:
+                        locked.activated_at = timezone.now()
+                        update_fields.append("activated_at")
+                    locked.save(update_fields=update_fields)
                     locked._disable_api_keys()
-        self.refresh_from_db(fields=["is_active", "deactivation_source"])
+        self.refresh_from_db(
+            fields=["is_active", "deactivation_source", "activated_at"]
+        )
         return locked is not None
 
     def _disable_api_keys(self):

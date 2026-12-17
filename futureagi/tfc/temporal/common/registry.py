@@ -30,6 +30,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.agent_prompt_optimiser.eval_activities",
     # Background tasks (post-registration, huggingface, etc.)
     "tfc.temporal.background_tasks.activities",
+    # Password reset emails
+    "accounts.services.password_reset",
     # agentcc gateway alert emails
     "agentcc.services.email_sender",
     # agentcc gateway config re-sync after a health check on a cold sync cache
@@ -97,6 +99,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "integrations.transformers.langfuse_transformer",
     # billing tasks (Phase 4.6 — budget catch-up)
     "tfc.temporal.schedules.billing",
+    "tfc.temporal.schedules.managed_tool_pricing",
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
     # Self-hosted deployment registration and usage heartbeat
@@ -958,7 +961,7 @@ def _ensure_activities_registered() -> None:
         )
         register_for_queues(
             queues=[QUEUE_RUNNER_LAUNCH],
-            activities=[launch_hosted_harness_job],
+            activities=[launch_hosted_harness_job, launch_agent_fix_sandbox],
         )
         register_for_queues(
             queues=[QUEUE_RUNNER_POLL],

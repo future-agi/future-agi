@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "nylas"
-version: "1.0.0"
+version: "1.0.1"
 name: "Nylas"
 description: "Unified communications API connecting Gmail, Outlook, IMAP mailboxes, threads, and calendars."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.nylas.com/docs/api/v3/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.nylas.com/docs/api/v3/"

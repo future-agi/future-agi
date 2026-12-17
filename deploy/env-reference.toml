@@ -1650,9 +1650,9 @@ values for these settings at startup. Deploy the backend and frontend together.
 
     [[part.section.row]]
     keys = ["VITE_AG_GRID_LICENSE_KEY"]
-    default = "empty"
+    default = "empty: AG Grid Community"
     setups = ["S", "D"]
-    text = "Optional AG Grid Enterprise license key injected into runtime config.js at container start."
+    text = "Optional AG Grid Enterprise licence key, read when the UI container starts (or baked in at build time). Empty, the tables run on AG Grid Community (MIT): no trial watermark and no licence messages in the browser console. Set your own key to use AG Grid Enterprise; the key is sent to every browser, as AG Grid keys always are."
 
     [[part.section.row]]
     keys = ["VITE_OMEGA_CONSOLE_URL"]
@@ -1803,18 +1803,19 @@ Defaults are the values the compose files and the app use when a key is unset.
   heading = "Images"
   body = '''
 Helm pins every image to the chart's `appVersion`; override it with the chart
-value `image.tag`. The keys below are the Compose equivalents.
+value `image.tag`. The keys below are the Compose equivalents. Every compose
+default is the release this checkout ships, never `latest`.
 '''
 
     [[part.section.row]]
     keys = ["FUTURE_AGI_VERSION"]
-    default = "`latest`"
+    default = "the release this checkout ships (`.release-please-manifest.json`)"
     setups = ["S", "D"]
     text = "Tag of the Future AGI images (`futureagi/standalone` in Standalone, built on the slim backend; `futureagi/future-agi`, the default backend, in Distributed; see [backend variants](/docs/self-hosting/images#backend-variants)). Pin a release such as `v1.42.0`; `local` means images built from this checkout by `./bin/install --from-source` (needed for a development branch: published images are built from `main`). Also reported as the version in telemetry."
 
     [[part.section.row]]
     keys = ["FRONTEND_VERSION", "AGENTCC_GATEWAY_VERSION", "SERVING_VERSION", "CODE_EXECUTOR_VERSION"]
-    default = "`latest`"
+    default = "the release this checkout ships (`.release-please-manifest.json`)"
     setups = ["S", "D"]
     text = "Tags of the UI, gateway, embedding-server and code-executor images. Standalone uses only `SERVING_VERSION` (`ml` profile) and `CODE_EXECUTOR_VERSION` (`sandbox` profile). Keep `AGENTCC_GATEWAY_VERSION` at the release `FUTURE_AGI_VERSION` names: the backend calls Jev evals through the gateway, and an older gateway fails every one (see `JEV_TRANSPORT`)."
 
@@ -1826,9 +1827,15 @@ value `image.tag`. The keys below are the Compose equivalents.
 
     [[part.section.row]]
     keys = ["SIMULATION_RUNNER_VERSION"]
-    default = "`latest`"
+    default = "the release this checkout ships (`.release-please-manifest.json`)"
     setups = ["D"]
     text = "Tag of the simulation runner image. Required by the production overlay."
+
+    [[part.section.row]]
+    keys = ["FI_ALLOW_FLOATING_IMAGES"]
+    default = "unset (refuse)"
+    setups = ["S", "D"]
+    text = "Set to `1`, `true` or `yes` (in the shell or `.env`) to let `./bin/install` pull, and `./bin/update apply` run, an image that is `latest` or has no tag. Without it they stop and name each such image: the registry, not the release, decides what a floating image runs. The compose files pin every image, so this only matters when an override file or a `*_VERSION` value selects `latest`. A rollback and an automatic update only warn."
 
   [[part.section]]
   heading = "Host ports"
@@ -2284,7 +2291,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["FI_REQUIRE_ID_TOKEN_SECRET"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` makes every backend process (API, workers, bootstrap jobs) refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning."
+    text = "`true` makes every backend process (API, workers, bootstrap jobs) and the collector refuse to start while `ID_TOKEN_SECRET` is empty. `false` or empty keeps starting on plain entity tokens with one warning."
+
+    [[part.section.row]]
+    keys = ["FI_PII_SCRUB"]
+    default = "`enforce`"
+    setups = ["S", "D", "H"]
+    text = "Collector trace redaction mode (`enforce` or `off`). `enforce` (the default when unset) applies each authenticated project's redaction settings; `off` stores incoming spans without redaction. Any other value makes the collector refuse to start. When `FI_REQUIRE_ID_TOKEN_SECRET=true`, the collector also requires `ID_TOKEN_SECRET` at start-up."
 
     [[part.section.row]]
     keys = ["ENV_TYPE"]
@@ -2966,8 +2979,9 @@ collected them can be indexed later with `fi-observed-catalog-backfill`
 - **UI limits.** The `VITE_*` timeouts and page sizes listed in
   `frontend/docker-entrypoint.sh`, with defaults in `frontend/.env.example`,
   are read when the UI container starts. Standalone takes them from `.env`;
-  Distributed passes only `VITE_HOST_API` and `VITE_HELP_LINK` to the
-  `frontend` container, so set others in a compose override. Out-of-range
+  Distributed passes only `VITE_HOST_API`, `VITE_HELP_LINK` and
+  `VITE_AG_GRID_LICENSE_KEY` to the `frontend` container, so set others in a
+  compose override. Out-of-range
   values fall back to the default.
 '''
 

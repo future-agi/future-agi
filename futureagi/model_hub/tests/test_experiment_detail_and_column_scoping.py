@@ -1,10 +1,11 @@
 """Regression tests for experiment detail template readability and experiment dataset column scoping."""
 
 import uuid
+from contextlib import contextmanager
 
 import pytest
 from rest_framework import status
-from rest_framework.test import APIClient, APIRequestFactory
+from rest_framework.test import APIRequestFactory
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
@@ -51,11 +52,21 @@ def _make_org_and_user(suffix: str, *, is_default_ws: bool = True):
     return org, ws, user
 
 
+@contextmanager
 def _auth_client(user, org, ws):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    client.credentials(HTTP_X_WORKSPACE_ID=str(ws.id))
-    return client
+    client.set_workspace(ws)
+    client.credentials(
+        HTTP_X_ORGANIZATION_ID=str(org.id),
+        HTTP_X_WORKSPACE_ID=str(ws.id),
+    )
+    try:
+        yield client
+    finally:
+        client.stop_workspace_injection()
 
 
 @pytest.mark.django_db
@@ -151,9 +162,9 @@ class TestExperimentDetailTemplateDescriptionsScoping:
         )
         experiment.user_eval_template_ids.add(m_sys, m_own, m_other_ws, m_foreign)
 
-        client = _auth_client(user_a, org_a, ws_a)
-        with restored_workspace_context(
-            workspace=ws_a, organization=org_a, user=user_a
+        with (
+            restored_workspace_context(workspace=ws_a, organization=org_a, user=user_a),
+            _auth_client(user_a, org_a, ws_a) as client,
         ):
             resp = client.get(
                 f"/model-hub/experiments/{experiment.id}/?column_config_only=false"
@@ -310,35 +321,34 @@ class TestExperimentDatasetColumnDetailScoping:
         exp_a.experiments_datasets.add(edt_a)
 
         # Same org + same workspace caller succeeds.
-        with restored_workspace_context(
-            workspace=ws_a, organization=org_a, user=user_a
+        with (
+            restored_workspace_context(workspace=ws_a, organization=org_a, user=user_a),
+            _auth_client(user_a, org_a, ws_a) as client_a,
         ):
-            resp_ok = _auth_client(user_a, org_a, ws_a).get(
-                f"/model-hub/dataset/columns/{edt_a.id}/"
-            )
+            resp_ok = client_a.get(f"/model-hub/dataset/columns/{edt_a.id}/")
         assert resp_ok.status_code == status.HTTP_200_OK
         col_names = {c["name"] for c in resp_ok.json()["result"]["columns"]}
         assert "org_a_output_col" in col_names
         assert "org_a_secret_col" in col_names
 
         # Foreign-org caller is refused with Dataset Not Found.
-        with restored_workspace_context(
-            workspace=ws_b, organization=org_b, user=user_b
+        with (
+            restored_workspace_context(workspace=ws_b, organization=org_b, user=user_b),
+            _auth_client(user_b, org_b, ws_b) as client_b,
         ):
-            resp_foreign = _auth_client(user_b, org_b, ws_b).get(
-                f"/model-hub/dataset/columns/{edt_a.id}/"
-            )
+            resp_foreign = client_b.get(f"/model-hub/dataset/columns/{edt_a.id}/")
         assert resp_foreign.status_code == status.HTTP_400_BAD_REQUEST
         assert "org_a_output_col" not in resp_foreign.content.decode()
         assert "org_a_secret_col" not in resp_foreign.content.decode()
 
         # Same-org, different-workspace caller is refused with Dataset Not Found.
-        with restored_workspace_context(
-            workspace=ws_a2, organization=org_a, user=user_a
+        with (
+            restored_workspace_context(
+                workspace=ws_a2, organization=org_a, user=user_a
+            ),
+            _auth_client(user_a, org_a, ws_a2) as client_a2,
         ):
-            resp_other_ws = _auth_client(user_a, org_a, ws_a2).get(
-                f"/model-hub/dataset/columns/{edt_a.id}/"
-            )
+            resp_other_ws = client_a2.get(f"/model-hub/dataset/columns/{edt_a.id}/")
         assert resp_other_ws.status_code == status.HTTP_400_BAD_REQUEST
         assert "org_a_output_col" not in resp_other_ws.content.decode()
         assert "org_a_secret_col" not in resp_other_ws.content.decode()
