@@ -35,6 +35,7 @@ def test_unsolicited_response_denied(
         },
     )
 
+    assert "sso_code" not in response["Location"]
     assert "sso_token" not in response["Location"]
     assert not AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).exists()
 
@@ -54,6 +55,7 @@ def test_mismatched_in_response_to_denied(
     )
     response = complete(api_client, candidate_key)
 
+    assert "sso_code" not in response["Location"]
     assert "sso_token" not in response["Location"]
     assert not AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).exists()
 
@@ -77,7 +79,8 @@ def test_replay_of_consumed_attempt_denied(
     )
 
     assert first.status_code == 303
-    assert "sso_token" in completion["Location"]
+    assert "sso_code" in completion["Location"]
+    assert "sso_token" not in completion["Location"]
     assert replay.status_code == 302
     assert AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).count() == 1
 
@@ -99,12 +102,15 @@ def test_initiating_jar_bound_two_jars(
     )
 
     assert candidate_response.status_code == 303
+    assert "sso_code" not in candidate_response["Location"]
     assert "sso_token" not in candidate_response["Location"]
     candidate_key = candidate_response["Location"].split("c=", maxsplit=1)[1]
     attacker_completion = complete(attacker, candidate_key)
+    assert "sso_code" not in attacker_completion["Location"]
     assert "sso_token" not in attacker_completion["Location"]
     initiator_completion = complete(initiator, candidate_key)
-    assert "sso_token" in initiator_completion["Location"]
+    assert "sso_code" in initiator_completion["Location"]
+    assert "sso_token" not in initiator_completion["Location"]
     assert AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).count() == 1
 
 
@@ -127,6 +133,7 @@ def test_losing_duplicate_completion_leaves_the_claimed_attempt_alone(
 
     denied = complete(api_client, loser)
 
+    assert "sso_code" not in denied["Location"]
     assert "sso_token" not in denied["Location"]
     assert SamlLoginAttempt.objects.get(relay_key=attempt.relay).state == "claimed"
 
