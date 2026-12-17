@@ -543,7 +543,7 @@ def test_the_upload_helper_still_fetches_an_external_url(network):
 
 
 def test_restricted_read_refuses_public_address_when_endpoint_lookup_times_out(
-    network, monkeypatch
+    network,
 ):
     gate = threading.Event()
 
@@ -553,19 +553,22 @@ def test_restricted_read_refuses_public_address_when_endpoint_lookup_times_out(
             return []
         return _answer(host, *args, **kwargs)
 
-    monkeypatch.setattr(storage_client, "_ENDPOINT_LOOKUP_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(storage_client.socket, "getaddrinfo", slow_storage_lookup)
-
     try:
-        with pytest.raises(ValueError, match="refused address") as exc:
-            _read(f"https://{STORAGE_ADDRESS}/{BUCKET}/{OTHER_KEY}")
-        assert isinstance(exc.value.__cause__, SsrfBlocked)
-        network.open_pool.assert_not_called()
-        network.client.get_object.assert_not_called()
+        with (
+            patch.object(storage_client, "_ENDPOINT_LOOKUP_TIMEOUT_SECONDS", 0.05),
+            patch.object(storage_client.socket, "getaddrinfo", slow_storage_lookup),
+        ):
+            with pytest.raises(ValueError, match="refused address") as exc:
+                _read(f"https://{STORAGE_ADDRESS}/{BUCKET}/{OTHER_KEY}")
+            assert isinstance(exc.value.__cause__, SsrfBlocked)
+            network.open_pool.assert_not_called()
+            network.client.get_object.assert_not_called()
 
-        # A different port than the timed-out storage listener is still allowed.
-        assert _read(f"https://cdn.example.test:8443/recordings/{UPLOAD}.wav") == AUDIO
-        network.open_pool.assert_called_once()
+            # A different port than the timed-out storage listener is still allowed.
+            assert (
+                _read(f"https://cdn.example.test:8443/recordings/{UPLOAD}.wav") == AUDIO
+            )
+            network.open_pool.assert_called_once()
     finally:
         gate.set()
 
