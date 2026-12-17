@@ -200,6 +200,8 @@ def test_a_rate_limit_deferral_after_a_lapse_keeps_the_place(org):
     job = _job(org)
     slot = _admit(job, enqueued_at=t0)
     _lapse(slot)
+    sandbox_admission._expire_stale_leases(timezone.now())
+    assert _rows(job, id=slot).get().release_reason == "lease_expired"
     sandbox_admission.defer_slot_for_rate_limit(slot, job=job, retry_after_seconds=2.0)
     row = _rows(job, state=SandboxSlot.State.WAITING).get()
     assert row.enqueued_at == t0

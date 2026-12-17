@@ -93,6 +93,13 @@ class SandboxSlot(BaseModel):
                 & ~Q(provider_ref=""),
                 name="idx_sandbox_slot_provider_ref",
             ),
+            # The newest released row of one job: the lapsed-lease carry reads it on
+            # every first-time admission, under the admission lock.
+            models.Index(
+                fields=["kind", "owner_id", "-released_at"],
+                condition=Q(deleted=False, state="released"),
+                name="idx_sandbox_slot_released_owner",
+            ),
             models.Index(
                 fields=["lease_expires_at"],
                 condition=Q(deleted=False, state__in=("acquiring", "active")),

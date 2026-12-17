@@ -14,7 +14,7 @@ from uuid import UUID
 import structlog
 from django.core.cache import cache
 from django.db import close_old_connections, connection, connections, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from simulate.models import HostedHarnessAttempt, HostedHarnessJob, SandboxSlot
@@ -180,6 +180,40 @@ def _fresh_waiting_q(now: datetime) -> Q:
     return Q(wait_heartbeat_at__gte=cutoff) | Q(
         wait_heartbeat_at__isnull=True, enqueued_at__gte=cutoff
     )
+
+
+def _carried_wait(owner_key: str) -> tuple[datetime | None, datetime | None]:
+    """The place a job keeps when its admission lease lapsed before it launched.
+
+    A hosted job admitted but not yet launched can lose its ACQUIRING row to the
+    75 s lease when the launch queue lags. Its next poll then finds no pending row.
+    Carry (enqueued_at, max_wait_alerted_at) from the job's newest released row
+    only when that row is a lease_expired one that never held a sandbox and no
+    later row of the job has run. There is no time window: launch-queue lag has
+    no bound, and "newest row only" already stops an old lapse reaching back.
+    """
+    prior = (
+        SandboxSlot.no_workspace_objects.filter(
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=owner_key,
+            state=SandboxSlot.State.RELEASED,
+        )
+        .order_by(F("released_at").desc(nulls_last=True), "-id")
+        .first()
+    )
+    if (
+        prior is None
+        or prior.release_reason != "lease_expired"
+        or prior.provider_ref
+        or SandboxSlot.no_workspace_objects.filter(
+            kind=SandboxSlot.Kind.HOSTED_JOB,
+            owner_id=owner_key,
+            state=SandboxSlot.State.ACTIVE,
+            created_at__gt=prior.created_at,
+        ).exists()
+    ):
+        return None, None
+    return prior.enqueued_at, prior.max_wait_alerted_at
 
 
 def pre_resolve_waiting_org_limits(
@@ -397,6 +431,10 @@ def try_acquire_hosted_job_slot(
             slot_retry_wait = (existing_pending.retry_after_at - now).total_seconds()
         rate_limited = cooldown > 0.0 or slot_retry_wait > 0.0
 
+        carried_enqueued_at, carried_max_wait_alerted_at = (
+            _carried_wait(owner_key) if existing_pending is None else (None, None)
+        )
+
         waiting_rows = _active_waiting_hosted_slots(now)
         candidates: list[_WaitCandidate] = []
         seen_self = False
@@ -424,7 +462,7 @@ def try_acquire_hosted_job_slot(
                     enqueued_at=(
                         existing_pending.enqueued_at
                         if existing_pending is not None
-                        else now
+                        else carried_enqueued_at or now
                     ),
                     slot_id=virtual_id,
                     wait_reason="",
@@ -475,7 +513,8 @@ def try_acquire_hosted_job_slot(
                     owner_id=owner_key,
                     is_fix_check_run=_job_is_fix_check_run(job),
                     state=SandboxSlot.State.ACQUIRING,
-                    enqueued_at=now,
+                    enqueued_at=carried_enqueued_at or now,
+                    max_wait_alerted_at=carried_max_wait_alerted_at,
                     acquired_at=now,
                     lease_expires_at=lease_exp,
                 )
@@ -543,7 +582,8 @@ def try_acquire_hosted_job_slot(
                 is_fix_check_run=_job_is_fix_check_run(job),
                 state=SandboxSlot.State.WAITING,
                 wait_reason=wait_reason,
-                enqueued_at=now,
+                enqueued_at=carried_enqueued_at or now,
+                max_wait_alerted_at=carried_max_wait_alerted_at,
                 wait_heartbeat_at=now,
             )
 
@@ -1148,6 +1188,9 @@ def defer_slot_for_rate_limit(
                 "acquired_at": None,
                 "lease_expires_at": None,
             }
+            carried_enqueued_at, carried_max_wait_alerted_at = _carried_wait(
+                str(locked.id)
+            )
             SandboxSlot.no_workspace_objects.update_or_create(
                 kind=SandboxSlot.Kind.HOSTED_JOB,
                 owner_id=str(locked.id),
@@ -1155,8 +1198,9 @@ def defer_slot_for_rate_limit(
                 defaults=shared_fields,
                 create_defaults={
                     **shared_fields,
-                    "enqueued_at": preserve_enqueued_at or now,
-                    "max_wait_alerted_at": preserve_max_wait_alerted_at,
+                    "enqueued_at": preserve_enqueued_at or carried_enqueued_at or now,
+                    "max_wait_alerted_at": preserve_max_wait_alerted_at
+                    or carried_max_wait_alerted_at,
                 },
             )
         if (
