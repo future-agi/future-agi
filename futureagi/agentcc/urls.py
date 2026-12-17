@@ -8,6 +8,7 @@ from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
 from agentcc.views.blocklist import AgentccBlocklistViewSet
+from agentcc.views.console_models import ConsoleModelsView
 from agentcc.views.custom_property import AgentccCustomPropertySchemaViewSet
 from agentcc.views.email_alert import AgentccEmailAlertViewSet
 from agentcc.views.gateway import AgentccGatewayViewSet
@@ -98,6 +99,11 @@ urlpatterns = [
         "org-configs/bulk/", OrgConfigBulkView.as_view(), name="agentcc-org-config-bulk"
     ),
     path("api-keys/bulk/", APIKeyBulkView.as_view(), name="agentcc-api-key-bulk"),
+    path(
+        "console-models/",
+        ConsoleModelsView.as_view(),
+        name="agentcc-console-models",
+    ),
     path("spend-summary/", SpendSummaryView.as_view(), name="agentcc-spend-summary"),
     path(
         "internal/mcp/tool-price-cards/",

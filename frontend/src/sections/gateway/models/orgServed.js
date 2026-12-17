@@ -109,6 +109,7 @@ export function extractGatewayModelPricing(gatewayModel) {
   const input =
     nonNegativeNumber(gatewayModel.input_per_mtok) ??
     nonNegativeNumber(gatewayModel.billed_input_per_mtok) ??
+    nonNegativeNumber(pricing?.input_per_m_tokens) ??
     nonNegativeNumber(pricing?.input_per_million) ??
     nonNegativeNumber(pricing?.input) ??
     perTokenToPerMillion(gatewayModel.input_cost_per_token) ??
@@ -116,6 +117,7 @@ export function extractGatewayModelPricing(gatewayModel) {
   const output =
     nonNegativeNumber(gatewayModel.output_per_mtok) ??
     nonNegativeNumber(gatewayModel.billed_output_per_mtok) ??
+    nonNegativeNumber(pricing?.output_per_m_tokens) ??
     nonNegativeNumber(pricing?.output_per_million) ??
     nonNegativeNumber(pricing?.output) ??
     perTokenToPerMillion(gatewayModel.output_cost_per_token) ??

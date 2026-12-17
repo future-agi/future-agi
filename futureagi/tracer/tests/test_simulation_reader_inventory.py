@@ -3298,6 +3298,9 @@ _RUN_TRACES_CALLERS = frozenset(
         "simulate/views/run_results_v3.py",
         # The worker record reads the traces of the one call it records, at most MAX_TRACES of them.
         "simulate/services/harness_workers.py",
+        # Imports model_hub.services.experiment_run_traces.list_run_traces, a
+        # different function of the same name; the scan matches by name only.
+        "model_hub/views/experiment_run_traces.py",
     }
 )
 # A fix reads its own check runs' and its source run's model calls.
@@ -3333,10 +3336,16 @@ ENTRY_POINTS = {
     "simulation_project_of": (None, frozenset({"simulate/services/run_traces_v3.py"})),
     # The launcher makes or reads the hidden project of the agent one run is bound
     # to, in that run's organisation, so it can send the project's name and find the
-    # agent's key by the project's workspace. It reads no span.
+    # agent's key by the project's workspace. It reads no span. A report over a
+    # run's calls is kept in that project and takes it here, reading no span.
     "ensure_simulation_project": (
         None,
-        frozenset({"simulate/services/hosted_harness_gateway.py"}),
+        frozenset(
+            {
+                "simulate/services/hosted_harness_gateway.py",
+                "tracer/services/run_insights.py",
+            }
+        ),
     ),
 }
 

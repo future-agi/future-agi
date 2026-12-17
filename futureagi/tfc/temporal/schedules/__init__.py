@@ -34,6 +34,7 @@ from tfc.temporal.schedules.outbox_cdc import OUTBOX_CDC_SCHEDULES
 from tfc.temporal.schedules.retention import RETENTION_SCHEDULES
 from tfc.temporal.schedules.saml import SAML_SCHEDULES
 from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
+from tfc.temporal.schedules.simulate_stranded import SIMULATE_STRANDED_SCHEDULES
 from tfc.temporal.schedules.sql_workbench import SQL_WORKBENCH_SCHEDULES
 from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
 from tfc.temporal.schedules.webhooks import (
@@ -49,6 +50,7 @@ ALL_SCHEDULES = [
     *MODEL_HUB_SCHEDULES,
     *TRACER_SCHEDULES,
     *SIMULATE_SCHEDULES,
+    *SIMULATE_STRANDED_SCHEDULES,
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
     *MANAGED_TOOL_PRICING_SCHEDULES,
@@ -105,12 +107,14 @@ def get_all_schedules(
 
 # Manager functions
 from tfc.temporal.schedules.manager import (  # noqa: E402  # Async + sync wrappers
+    STALE_TASK_RUNNER_PAUSE_MARKER,
     a_create_or_update_schedule,
     a_create_schedule,
     a_delete_schedule,
     a_describe_schedule,
     a_list_schedules,
     a_pause_schedule,
+    a_reconcile_stale_task_runner_schedules,
     a_register_schedules,
     a_schedule_exists,
     a_trigger_schedule,
@@ -123,6 +127,7 @@ from tfc.temporal.schedules.manager import (  # noqa: E402  # Async + sync wrapp
     list_schedules,
     list_schedules_async,
     pause_schedule,
+    reconcile_stale_task_runner_schedules,
     register_schedules,
     register_schedules_async,
     schedule_exists,
@@ -137,6 +142,7 @@ __all__ = [
     "MODEL_HUB_SCHEDULES",
     "TRACER_SCHEDULES",
     "SIMULATE_SCHEDULES",
+    "SIMULATE_STRANDED_SCHEDULES",
     "INTEGRATION_SCHEDULES",
     "BILLING_SCHEDULES",
     "MANAGED_TOOL_PRICING_SCHEDULES",
@@ -149,8 +155,10 @@ __all__ = [
     "ALL_SCHEDULES",
     "SAML_SCHEDULES",
     "SQL_WORKBENCH_SCHEDULES",
+    "STALE_TASK_RUNNER_PAUSE_MARKER",
     # Async functions (a_ prefix)
     "a_schedule_exists",
+    "a_reconcile_stale_task_runner_schedules",
     "a_create_schedule",
     "a_update_schedule",
     "a_delete_schedule",
@@ -171,6 +179,7 @@ __all__ = [
     "trigger_schedule",
     "describe_schedule",
     "list_schedules",
+    "reconcile_stale_task_runner_schedules",
     "register_schedules",
     # Legacy aliases
     "register_schedules_async",

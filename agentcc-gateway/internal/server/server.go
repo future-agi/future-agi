@@ -77,6 +77,7 @@ type Server struct {
 	keyHandlers          *KeyHandlers
 	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
 	metricsRegistry      *metrics.Registry
+	logFlusherDroppedFn  func() int64
 	batchProcessor       *batch.Processor
 	delegated            *auth.EnvelopeVerifier
 	clusterMgr           *cluster.Manager
@@ -553,6 +554,10 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	asyncInspection := s.registerInternalInspection("internal.async", "queued executor inspection is unsupported")
 	asyncProviderFn := func(ctx context.Context, req *models.ChatCompletionRequest, metadata map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
 		rc := models.AcquireRequestContext()
+		defer func() {
+			models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
+			rc.Release()
+		}()
 		// Never restore HTTP inspection receipts or creator verdicts from job
 		// metadata. Selected blocking policies refuse this unqualified executor.
 		rc.Inspection = models.NewInspectionState(asyncInspection)
@@ -572,7 +577,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			var bound bool
 			ctx, bound = authKeyStore.BindScheduledKey(ctx, ident)
 			if !bound {
-				rc.Release()
 				return nil, nil, models.ErrUnauthorized("Invalid or missing API key")
 			}
 			delete(rc.Metadata, "authorization")
@@ -581,6 +585,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 		handlers.peekKeyOrgID(rc)
 		orgID, orgCfg := handlers.resolveOrgConfig(rc)
+		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		if orgID != "" {
 			rc.Metadata["org_id"] = orgID
 		}
@@ -595,8 +600,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			// credits plugin in engine.Process below checks its balance first.
 			p, upstreamModel, err := handlers.queuedOrgProvider(ctx, rc, req.Model)
 			if err != nil {
-				models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
-				rc.Release()
 				return nil, nil, err
 			}
 			// Keep rc.Model as the requested model so policy plugins key on
@@ -611,7 +614,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			lockTarget := rc.Metadata["provider_lock_target"]
 			p, err := handlers.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
 			if err != nil {
-				rc.Release()
 				return nil, nil, err
 			}
 			rc.Provider = lockTarget
@@ -619,7 +621,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		} else {
 			p, upstreamModel, err := handlers.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, req.Model)
 			if err != nil {
-				rc.Release()
 				return nil, nil, err
 			}
 			if shouldApplyOrgProviderOverride(rc) {
@@ -646,14 +647,11 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		err := handlers.engine.Process(ctx, rc, providerCall)
-		models.AddContextLogSecrets(ctx, rc.LogSecrets()...)
 		meta := make(map[string]string, len(rc.Metadata))
 		for k, v := range rc.Metadata {
 			meta[k] = v
 		}
-		resp := rc.Response
-		rc.Release()
-		return resp, meta, err
+		return rc.Response, meta, err
 	}
 
 	workerCfg := asyncWorkerConfig(cfg)
@@ -900,6 +898,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if metricsRegistry != nil {
 		adminRouter.handleInspected("GET", metricsPath(cfg), "", s.metricsHandler, RouteInspection{Auth: inspectionAuthPublic})
 	}
+	adminRouter.Handle("GET", "/-/telemetry-drops", s.telemetryDropsHandler)
 
 	// A cluster node, named by its id to the other replicas.
 	if cfg.Cluster.Enabled {
@@ -1479,8 +1478,6 @@ func (s *Server) closeSteps() []closeStep {
 	}
 }
 
-
-
 // Health/ready handlers.
 
 func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
@@ -1821,9 +1818,10 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 		// fail_open and pipeline_mode apply when set; the console shows the
 		// org's stored value, or these when it set none.
 		"guardrail_pipeline": map[string]interface{}{
-			"enabled":   cfg.Guardrails.Enabled,
-			"fail_open": cfg.Guardrails.FailOpen,
-			"mode":      "sequential",
+			"enabled":         cfg.Guardrails.Enabled,
+			"fail_open":       cfg.Guardrails.FailOpen,
+			"mode":            "sequential",
+			"operator_checks": operatorGuardrailChecks(cfg),
 		},
 		// Which delegated calls this gateway serves, so the console offers
 		// only those: the playground calls (Try it, the Guardrail test) on
@@ -2387,9 +2385,20 @@ type mcpKeyAuth struct {
 // AuthenticateKey returns the key's identity, which owns the MCP sessions it
 // opens, and its tool lists.
 func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (mcp.KeyGrant, bool) {
-	key := a.keyStore.Snapshot(a.keyStore.Authenticate(rawKey))
+	grant, valid, _ := a.AuthenticateKeyContext(context.Background(), rawKey)
+	return grant, valid
+}
+
+// AuthenticateKeyContext is AuthenticateKey that reports a key store that
+// could not answer (auth.ErrAuthStoreUnavailable), so MCP answers 503.
+func (a *mcpKeyAuth) AuthenticateKeyContext(ctx context.Context, rawKey string) (mcp.KeyGrant, bool, error) {
+	authed, err := a.keyStore.AuthenticateContext(ctx, rawKey)
+	if err != nil {
+		return mcp.KeyGrant{}, false, err
+	}
+	key := a.keyStore.Snapshot(authed)
 	if key == nil || !key.IsActive() {
-		return mcp.KeyGrant{}, false
+		return mcp.KeyGrant{}, false, nil
 	}
 	id := a.keyStore.Identity(key)
 	// The key's MCP lists: mcp_allowed_tools / mcp_denied_tools,
@@ -2400,7 +2409,7 @@ func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (mcp.KeyGrant, bool) {
 		OrgID:        id.OrgID,
 		AllowedTools: allowed,
 		DeniedTools:  denied,
-	}, true
+	}, true, nil
 }
 
 // metricsPath is where the Prometheus metrics endpoint is served:
@@ -2449,6 +2458,56 @@ func (s *Server) releaseRegistries() {
 		}
 		globalRoutings.Delete(s.handlers)
 	}
+}
+
+// SetTelemetryDropSources wires live dropped-record counters for /-/telemetry-drops
+// so drop counts remain inspectable even when Prometheus scraping is off.
+func (s *Server) SetTelemetryDropSources(logFlusherDropped func() int64) {
+	s.logFlusherDroppedFn = logFlusherDropped
+}
+
+func (s *Server) telemetryDropsHandler(w http.ResponseWriter, r *http.Request) {
+	if !s.checkAdminAuth(w, r) {
+		return
+	}
+	var logDropped int64
+	if s.logFlusherDroppedFn != nil {
+		logDropped = s.logFlusherDroppedFn()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]int64{
+		"log_flusher_dropped_records": logDropped,
+	})
+}
+
+// operatorGuardrailChecks returns a secret-free summary of node-level
+// guardrails configured in config.yaml for GET /-/config.
+func operatorGuardrailChecks(cfg *config.Config) []map[string]interface{} {
+	checks := make([]map[string]interface{}, 0)
+	if cfg == nil {
+		return checks
+	}
+	for _, r := range cfg.Guardrails.Rules {
+		if r.Name == "" {
+			continue
+		}
+		stage := r.Stage
+		if stage == "" {
+			stage = "pre"
+		}
+		action := r.Action
+		if action == "" {
+			action = "block"
+		}
+		checks = append(checks, map[string]interface{}{
+			"name":    r.Name,
+			"stage":   stage,
+			"action":  action,
+			"enabled": cfg.Guardrails.Enabled,
+		})
+	}
+	return checks
 }
 
 func logMCPConnectError(serverID string, err error, secrets ...string) {

@@ -242,7 +242,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "openai-codex",
     oauthCta: "Sign in with OpenAI Codex",
-    cliCommand: "omega login codex",
     authBadge: "OAuth · API Key",
     placeholder: "sk-proj-...",
     defaultBase: "https://api.openai.com/v1",
@@ -263,7 +262,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "google-oauth",
     oauthCta: "Sign in with Google",
-    cliCommand: "omega login google --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "AIza...",
     defaultBase: "https://generativelanguage.googleapis.com/v1beta",
@@ -276,7 +274,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "github-models",
     oauthCta: "Sign in with GitHub",
-    cliCommand: "omega login github --gateway <url>",
     authBadge: "OAuth · PAT",
     placeholder: "ghp_... or github_pat_...",
     defaultBase: "https://models.inference.ai.azure.com",
@@ -289,7 +286,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "xai-oauth",
     oauthCta: "Continue with xAI OAuth",
-    cliCommand: "omega login xai --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "xai-...",
     defaultBase: "https://api.x.ai/v1",
@@ -302,7 +298,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "kimi-oauth",
     oauthCta: "Continue with Kimi OAuth",
-    cliCommand: "omega login kimi --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "sk-...",
     defaultBase: "https://api.moonshot.ai/v1",
@@ -315,7 +310,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "devin-oauth",
     oauthCta: "Continue with Devin OAuth",
-    cliCommand: "omega login devin --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "apk_user_...",
     defaultBase: "https://api.devin.ai/v1",
@@ -328,7 +322,6 @@ export const OFFICIAL_16_PROVIDERS = [
     authModes: ["oauth2", "api_key"],
     oauthProvider: "meta-oauth",
     oauthCta: "Continue with Meta OAuth",
-    cliCommand: "omega login meta --gateway <url>",
     authBadge: "OAuth · API Key",
     placeholder: "LLM|...",
     defaultBase: "https://api.llama.com/v1",
@@ -442,7 +435,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "openai-codex",
     oauthCta: "Sign in with OpenAI Codex",
     continueLabel: "Sign in with OpenAI Codex ↗",
-    cliCommand: "omega login codex",
     models: [
       "gpt-5.4",
       "gpt-5.3-codex",
@@ -462,7 +454,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "google-oauth",
     oauthCta: "Sign in with Google",
     continueLabel: "Continue to Google Sign-In ↗",
-    cliCommand: "omega login google",
     models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro"],
   },
   {
@@ -474,7 +465,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "github-models",
     oauthCta: "Sign in with GitHub",
     continueLabel: "Continue to GitHub Sign-In ↗",
-    cliCommand: "omega login github",
     models: ["openai/gpt-5", "openai/gpt-4.1", "meta/llama-4-maverick"],
   },
   {
@@ -486,7 +476,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "openrouter-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to OpenRouter Sign-In ↗",
-    cliCommand: "omega login openrouter",
     models: ["openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"],
   },
   {
@@ -498,7 +487,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "kimi-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Kimi Sign-In ↗",
-    cliCommand: "omega login kimi",
     models: ["kimi-k2", "kimi-k2-thinking", "moonshot-v1-128k"],
   },
   {
@@ -510,7 +498,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "qwen-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Qwen Sign-In ↗",
-    cliCommand: "omega login qwen",
     models: ["qwen3-235b-a22b", "qwen3-coder-plus", "qwen-max"],
   },
   {
@@ -522,7 +509,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "devin-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Devin Sign-In ↗",
-    cliCommand: "omega login devin",
     models: ["devin-2.0", "cognition-code-1"],
   },
   {
@@ -534,7 +520,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "meta-oauth",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Meta Sign-In ↗",
-    cliCommand: "omega login meta",
     models: ["llama-4-maverick", "llama-4-scout", "llama-3.3-70b-instruct"],
   },
   {
@@ -546,7 +531,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "azure-entra",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Azure Entra ID Sign-In ↗",
-    cliCommand: "omega login azure",
     models: ["gpt-5", "gpt-4.1", "gpt-4o", "o4-mini"],
   },
   {
@@ -558,7 +542,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "custom-oidc",
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to Custom OIDC Sign-In ↗",
-    cliCommand: "omega login custom",
     models: ["custom/default"],
   },
 ];
@@ -639,4 +622,46 @@ export function providerBrandAccent(brand, modeOrTheme = "light") {
     fallback = fallback?.[part];
   }
   return typeof fallback === "string" ? fallback : undefined;
+}
+
+// Omega OSS 1.0 CLI `omega login` supported vendors and flags
+// (omega packages/cli/src/auth-command.ts + connect/vendor-metadata.ts).
+// None of these currently provides a gateway subscription OAuth handoff token,
+// so OAUTH_SUBSCRIPTION_PROVIDERS omit `cliCommand` until a real handoff ships.
+export const OMEGA_CLI_SUPPORTED_VENDORS = Object.freeze([
+  "openai",
+  "codex",
+  "anthropic",
+  "claude",
+  "google",
+  "xai",
+  "moonshot",
+  "kimi",
+]);
+
+export const OMEGA_CLI_SUPPORTED_LOGIN_FLAGS = Object.freeze([
+  "--key",
+  "--api-key",
+  "--reuse",
+  "--oauth",
+  "--yes",
+  "--pair",
+  "--help",
+]);
+
+export function isSupportedOmegaCliLoginCommand(command) {
+  if (typeof command !== "string") return false;
+  const parts = command.trim().split(/\s+/);
+  if (parts.length < 3 || parts[0] !== "omega" || parts[1] !== "login") {
+    return false;
+  }
+  const vendor = parts[2];
+  if (!OMEGA_CLI_SUPPORTED_VENDORS.includes(vendor)) return false;
+  for (const token of parts.slice(3)) {
+    if (token.startsWith("-")) {
+      const flag = token.split("=")[0];
+      if (!OMEGA_CLI_SUPPORTED_LOGIN_FLAGS.includes(flag)) return false;
+    }
+  }
+  return true;
 }

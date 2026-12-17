@@ -10,6 +10,10 @@ import pytest
 from django.urls import resolve
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from agentcc.services.connector_catalog_filter import (
+    REST_RUNTIME_NOT_CONFIGURED_REASON,
+    filter_app_providers,
+)
 from agentcc.views.connector_catalog import (
     ConnectorCatalogAppView,
     ConnectorCatalogListView,
@@ -140,3 +144,285 @@ def test_connector_catalog_returns_empty_200_when_bundle_absent(tmp_path, monkey
     assert resp.status_code == 200
     assert resp.data["count"] == 0
     assert resp.data["results"] == []
+
+
+@pytest.mark.unit
+def test_connector_catalog_attaches_live_discovery_and_unreachable_state(
+    tmp_path, monkeypatch
+):
+    bundle_file = tmp_path / "catalog.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "2026.12.13",
+                "sha256": "def456",
+                "sourceCommit": "cafebabe",
+                "apps": [
+                    {
+                        "id": "aws-knowledge",
+                        "name": "AWS Knowledge",
+                        "category": "cloud",
+                        "tier": "official",
+                        "description": "AWS docs MCP",
+                    },
+                    {
+                        "id": "cloudflare-docs",
+                        "name": "Cloudflare Docs",
+                        "category": "cloud",
+                        "tier": "official",
+                        "description": "Cloudflare docs MCP",
+                    },
+                    {
+                        "id": "unreachable-docs",
+                        "name": "Unreachable Docs",
+                        "category": "cloud",
+                        "tier": "official",
+                        "description": "Broken public MCP",
+                    },
+                ],
+                "providers": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-live")
+
+    fake_cfg = SimpleNamespace(
+        mcp={
+            "enabled": True,
+            "servers": {
+                "aws-knowledge": {
+                    "enabled": True,
+                    "catalog_ref": "aws-knowledge/official@1.0.0",
+                    "credential_mode": "none",
+                },
+                "cloudflare-docs": {
+                    "enabled": True,
+                    "catalog_ref": "cloudflare-docs/official@1.0.0",
+                    "credential_mode": "none",
+                },
+                "unreachable-docs": {
+                    "enabled": True,
+                    "catalog_ref": "unreachable-docs/official@1.0.0",
+                    "credential_mode": "none",
+                },
+            },
+        }
+    )
+
+    class _FakeQS:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return fake_cfg
+
+    class _FakeGatewayClient:
+        def mcp_status(self, org_id=None):
+            assert org_id == "org-live"
+            return {
+                "enabled": True,
+                "servers": [
+                    {
+                        "server_id": "aws-knowledge",
+                        "healthy": True,
+                        "tool_count": 2,
+                        "last_refreshed_at": "2026-12-13T12:00:00Z",
+                    },
+                    {
+                        "server_id": "cloudflare-docs",
+                        "healthy": True,
+                        "tool_count": 3,
+                        "last_refreshed_at": "2026-12-13T12:00:00Z",
+                    },
+                    {
+                        "server_id": "unreachable-docs",
+                        "healthy": False,
+                        "tool_count": 0,
+                        "last_error": "dial tcp: connection refused",
+                    },
+                ],
+            }
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            return_value=_FakeQS(),
+        ),
+        patch(
+            "agentcc.views.connector_catalog.get_gateway_client",
+            return_value=_FakeGatewayClient(),
+        ),
+    ):
+        req = _make_request("/agentcc/connectors/catalog/?connected=true", org=org)
+        resp = ConnectorCatalogListView.as_view()(req)
+        assert resp.status_code == 200
+        ids = [item["id"] for item in resp.data["results"]]
+        assert sorted(ids) == ["aws-knowledge", "cloudflare-docs"]
+        by_id = {item["id"]: item for item in resp.data["results"]}
+        assert by_id["aws-knowledge"]["servers"][0]["reachable"] is True
+        assert by_id["aws-knowledge"]["servers"][0]["discovered"] is True
+        assert by_id["aws-knowledge"]["servers"][0]["tool_count"] == 2
+
+        detail_req = _make_request(
+            "/agentcc/connectors/catalog/unreachable-docs/", org=org
+        )
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            detail_req, app_id="unreachable-docs"
+        )
+        assert detail_resp.status_code == 200
+        unr = detail_resp.data["result"]
+        assert unr["connected"] is False
+        assert unr["servers"][0]["reachable"] is False
+        assert unr["servers"][0]["discovered"] is False
+        assert unr["servers"][0]["status"] == "unreachable"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("app_id", "app_name", "tenant_label"),
+    [
+        ("okta", "Okta", "Okta domain URL"),
+        ("jira", "Jira", "Jira site URL"),
+        ("confluence", "Confluence", "Confluence site URL"),
+    ],
+)
+def test_ome1791_rest_connectors_report_runtime_reason_and_unlock_with_env(
+    tmp_path, monkeypatch, app_id, app_name, tenant_label
+):
+    bundle_file = tmp_path / "catalog-runtime.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "2026.12.13",
+                "sha256": "abc123",
+                "sourceCommit": "deadbeef",
+                "apps": [
+                    {
+                        "id": app_id,
+                        "name": app_name,
+                        "category": "productivity",
+                        "tier": "verified",
+                        "description": f"{app_name} REST connector",
+                    },
+                    {
+                        "id": "local-stdio-app",
+                        "name": "Local Stdio App",
+                        "category": "developer-tools",
+                        "tier": "listed",
+                        "description": "Runs locally via stdio",
+                    },
+                ],
+                "providers": [
+                    {
+                        "id": "futureagi-rest",
+                        "app": app_id,
+                        "kind": "rest",
+                        "auth": {
+                            "kind": "api_key",
+                            "credentialParts": [
+                                {"kind": "host_selector", "label": tenant_label},
+                                {"kind": "secret", "label": "API token"},
+                            ],
+                        },
+                        "transport": {
+                            "kind": "http",
+                            "url": f"https://{{connectorsHost}}/{app_id}/mcp",
+                        },
+                    },
+                    {
+                        "id": "local-stdio",
+                        "app": "local-stdio-app",
+                        "kind": "vendor_local",
+                        "transport": {"kind": "stdio"},
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-runtime")
+
+    # 1. With AGENTCC_CONNECTORS_RUNTIME_URL unset in the backend process, the
+    # backend cannot tell whether the connectors runtime is wired (the variable
+    # belongs to the Go connectors service), so the catalog fails open: REST
+    # apps stay connectable and are never held as rest_runtime_not_configured.
+    monkeypatch.delenv("AGENTCC_CONNECTORS_RUNTIME_URL", raising=False)
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        assert detail_resp.status_code == 200
+        res = detail_resp.data["result"]
+        assert res.get("status") != "coming_soon"
+        assert res.get("unavailable_reason") is None
+        assert res["default_provider"] == "futureagi-rest"
+        assert res.get("local_only") is not True
+
+        list_resp = ConnectorCatalogListView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/?q={app_id}", org=org)
+        )
+        assert list_resp.status_code == 200
+        assert list_resp.data["results"][0].get("status") != "coming_soon"
+        assert list_resp.data["results"][0].get("unavailable_reason") is None
+
+        # Truly local/stdio app carries local_only=True and transport="stdio".
+        local_resp = ConnectorCatalogAppView.as_view()(
+            _make_request("/agentcc/connectors/catalog/local-stdio-app/", org=org),
+            app_id="local-stdio-app",
+        )
+        assert local_resp.status_code == 200
+        assert local_resp.data["result"]["local_only"] is True
+        assert local_resp.data["result"]["transport"] == "stdio"
+
+    # 2. With AGENTCC_CONNECTORS_RUNTIME_URL set: connectable with tenant URL fields.
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://connectors-runtime:8090"
+    )
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        unlocked_resp = ConnectorCatalogAppView.as_view()(
+            _make_request(f"/agentcc/connectors/catalog/{app_id}/", org=org),
+            app_id=app_id,
+        )
+        assert unlocked_resp.status_code == 200
+        unlocked = unlocked_resp.data["result"]
+        assert unlocked.get("status") != "coming_soon"
+        assert unlocked.get("unavailable_reason") is None
+        assert unlocked["default_provider"] == "futureagi-rest"
+        parts = unlocked["providers"][0]["auth"]["credentialParts"]
+        assert any(part.get("label") == tenant_label for part in parts)
+
+
+@pytest.mark.unit
+def test_ome1791_rest_app_held_only_when_runtime_known_absent():
+    """The hold fires only on an explicit False; unknown (None) fails open."""
+    app = {
+        "id": "okta",
+        "name": "Okta",
+        "providers": [
+            {
+                "id": "futureagi-rest",
+                "kind": "rest",
+                "auth": {"kind": "api_key"},
+                "transport": {
+                    "kind": "http",
+                    "url": "https://{connectorsHost}/okta/mcp",
+                },
+            }
+        ],
+    }
+    held = filter_app_providers(app, rest_runtime_configured=False)
+    assert held["status"] == "coming_soon"
+    assert held["unavailable_reason"] == REST_RUNTIME_NOT_CONFIGURED_REASON
+
+    for state in (None, True):
+        open_ = filter_app_providers(app, rest_runtime_configured=state)
+        assert open_.get("unavailable_reason") is None
+        assert open_["default_provider"] == "futureagi-rest"

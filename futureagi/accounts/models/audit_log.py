@@ -55,6 +55,8 @@ class AuditAction:
     DATASET_ACCESS_CHANGED = "dataset.access_changed"
     DATASET_ACCESS_REQUESTED = "dataset.access_requested"
     WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
+    WAITLIST_GRANTED = "waitlist.granted"
+    WAITLIST_REJECTED = "waitlist.rejected"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.
@@ -94,6 +96,8 @@ class AuditAction:
         (WS_MEMBER_ADDED, "Workspace Member Added"),
         (WS_MEMBER_REMOVED, "Workspace Member Removed"),
         (WS_MEMBER_ROLE_UPDATED, "Workspace Member Role Updated"),
+        (WAITLIST_GRANTED, "Waitlist Granted"),
+        (WAITLIST_REJECTED, "Waitlist Rejected"),
     ]
 
 

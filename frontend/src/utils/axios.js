@@ -2554,6 +2554,7 @@ export const endpoints = {
         entry_id: entryId,
       }),
     connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
+    connectorVirtualBundles: apiPath("/agentcc/connectors/virtual-bundles/"),
     connectorOAuthClients: uncontractedApiPath(
       "/agentcc/connectors/oauth-clients/",
     ),
