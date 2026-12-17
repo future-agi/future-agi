@@ -52229,7 +52229,7 @@ export const ModelHubSkillsWebhooksListResponse = zod.object({
   result: zod.object({
     results: zod.array(
       zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         url_display: zod
           .string()
           .min(1)
@@ -52244,11 +52244,11 @@ export const ModelHubSkillsWebhooksListResponse = zod.object({
         description: zod.string(),
         event_types: zod.array(zod.string().min(1)),
         enabled: zod.boolean(),
-        disabled_at: zod.string().datetime({ offset: true }).nullable(),
+        disabled_at: zod.iso.datetime({ offset: true }).nullable(),
         revision: zod.number().min(1),
         secret_hint: zod.string().min(1),
-        created_at: zod.string().datetime({ offset: true }),
-        updated_at: zod.string().datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
       }),
     ),
     count: zod.number(),
@@ -52295,7 +52295,7 @@ export const ModelHubSkillsWebhooksCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
     endpoint: zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       url_display: zod
         .string()
         .min(1)
@@ -52310,11 +52310,11 @@ export const ModelHubSkillsWebhooksCreateResponse = zod.object({
       description: zod.string(),
       event_types: zod.array(zod.string().min(1)),
       enabled: zod.boolean(),
-      disabled_at: zod.string().datetime({ offset: true }).nullable(),
+      disabled_at: zod.iso.datetime({ offset: true }).nullable(),
       revision: zod.number().min(1),
       secret_hint: zod.string().min(1),
-      created_at: zod.string().datetime({ offset: true }),
-      updated_at: zod.string().datetime({ offset: true }),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
     }),
     secret: zod
       .string()
@@ -52326,7 +52326,7 @@ export const ModelHubSkillsWebhooksCreateResponse = zod.object({
 });
 
 export const ModelHubSkillsWebhooksPartialUpdateParams = zod.object({
-  endpoint_id: zod.string().uuid(),
+  endpoint_id: zod.guid(),
 });
 
 export const ModelHubSkillsWebhooksPartialUpdateBody = zod.object({
@@ -52337,7 +52337,7 @@ export const ModelHubSkillsWebhooksPartialUpdateBody = zod.object({
 export const ModelHubSkillsWebhooksPartialUpdateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     url_display: zod
       .string()
       .min(1)
@@ -52352,16 +52352,16 @@ export const ModelHubSkillsWebhooksPartialUpdateResponse = zod.object({
     description: zod.string(),
     event_types: zod.array(zod.string().min(1)),
     enabled: zod.boolean(),
-    disabled_at: zod.string().datetime({ offset: true }).nullable(),
+    disabled_at: zod.iso.datetime({ offset: true }).nullable(),
     revision: zod.number().min(1),
     secret_hint: zod.string().min(1),
-    created_at: zod.string().datetime({ offset: true }),
-    updated_at: zod.string().datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
   }),
 });
 
 export const ModelHubSkillsWebhooksDeliveriesListParams = zod.object({
-  endpoint_id: zod.string().uuid(),
+  endpoint_id: zod.guid(),
 });
 
 export const modelHubSkillsWebhooksDeliveriesListQueryPageDefault = 1;
@@ -52388,10 +52388,10 @@ export const ModelHubSkillsWebhooksDeliveriesListResponse = zod.object({
   result: zod.object({
     results: zod.array(
       zod.object({
-        id: zod.string().uuid(),
-        event_id: zod.string().uuid(),
+        id: zod.guid(),
+        event_id: zod.guid(),
         event_type: zod.string().min(1),
-        skill_id: zod.string().uuid().nullable(),
+        skill_id: zod.guid().nullable(),
         label: zod.string().min(1).nullable(),
         status: zod.enum([
           "pending",
@@ -52415,10 +52415,10 @@ export const ModelHubSkillsWebhooksDeliveriesListResponse = zod.object({
           "secret_unavailable",
           "interrupted",
         ]),
-        next_attempt_at: zod.string().datetime({ offset: true }),
-        last_attempt_at: zod.string().datetime({ offset: true }).nullable(),
-        delivered_at: zod.string().datetime({ offset: true }).nullable(),
-        created_at: zod.string().datetime({ offset: true }),
+        next_attempt_at: zod.iso.datetime({ offset: true }),
+        last_attempt_at: zod.iso.datetime({ offset: true }).nullable(),
+        delivered_at: zod.iso.datetime({ offset: true }).nullable(),
+        created_at: zod.iso.datetime({ offset: true }),
       }),
     ),
     count: zod.number(),
