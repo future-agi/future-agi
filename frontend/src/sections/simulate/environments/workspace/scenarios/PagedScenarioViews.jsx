@@ -5,15 +5,17 @@ import {
   Stack,
   Typography,
   Pagination,
-  CircularProgress,
   Collapse,
   Button,
+  Checkbox,
+  Divider,
+  Skeleton,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import ScenarioTable from "./ScenarioTable";
 import GroupedScenarioList from "./GroupedScenarioList";
-import { TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 import ScenarioBatchContainer from "./ScenarioBatchContainer";
 import { useScenarioColumnWidths } from "./scenarioColumnWidths";
 import {
@@ -29,6 +31,8 @@ import {
 } from "./scenarios.constants";
 
 import { LIFECYCLE_STATE, isRunnable } from "./lifecycleView";
+
+const SKELETON_ROWS = 6;
 
 const VERSION_ORIGIN_TO_BATCH_SOURCE = Object.freeze({
   authoring: SCENARIO_BATCH_SOURCE.DERIVED,
@@ -108,8 +112,18 @@ export default function PagedScenarioViews({
     enabled: Boolean(env?.versioning?.enabled),
   });
   const batch = scenarioBatch(versions.data?.suite);
-  const { rows, total, pageCount, limit, pageGroups, pageIds, loading } =
-    pageData;
+  const {
+    rows,
+    total,
+    pageCount,
+    limit,
+    pageGroups,
+    pageIds,
+    loading,
+    switching,
+  } = pageData;
+  // No rows for this search, filter or suite yet: skeletons, never the last answer.
+  const pending = loading || switching;
 
   const shownGroups = pageGroups.filter((g) => !hiddenGroupIds.includes(g.id));
   const allHidden = shownGroups.length === 0 && pageGroups.length > 0;
@@ -225,24 +239,40 @@ export default function PagedScenarioViews({
           (in ScenariosStep) while a selection is active, so acting on rows
           never shifts this table down. */}
 
-      {/* Loading veil — a page fetch is a real round trip in the seam. */}
-      {loading && (
-        <Box
-          sx={{
-            position: "absolute",
-            inset: 0,
-            zIndex: 3,
-            display: "grid",
-            placeItems: "center",
-            bgcolor: (t) => `${t.palette.background.paper}99`,
-          }}
-        >
-          <CircularProgress size={22} />
-        </Box>
-      )}
-
       <Box ref={scrollRef} sx={scrollSx}>
-        {isEmpty ? (
+        {pending && view === "table" ? (
+          <ScenarioTable
+            rows={[]}
+            skeletonRows={SKELETON_ROWS}
+            selection={selection}
+            pageIds={[]}
+            onTogglePage={onTogglePage}
+            locked={locked}
+            rowHeight={rowHeight}
+            columnWidths={columnWidths}
+          />
+        ) : pending ? (
+          <Stack aria-busy="true" divider={<Divider />}>
+            {Array.from({ length: SKELETON_ROWS }, (_, index) => (
+              <Stack
+                key={index}
+                data-testid="scenario-skeleton-row"
+                direction="row"
+                alignItems="center"
+                spacing={1}
+                sx={{ px: 1.5, minHeight: ROW_HEIGHT.default }}
+              >
+                <Checkbox size="small" disabled />
+                <Skeleton
+                  variant="rounded"
+                  height={10}
+                  width={`${30 + ((index * 17) % 30)}%`}
+                  sx={{ bgcolor: "divider" }}
+                />
+              </Stack>
+            ))}
+          </Stack>
+        ) : isEmpty ? (
           <Box sx={{ px: 3, py: 6, textAlign: "center" }}>
             <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
               {allHidden ? SCENARIOS_COPY.allHidden : SCENARIOS_COPY.noMatch}
@@ -465,8 +495,8 @@ export default function PagedScenarioViews({
             flexShrink: 0,
           }}
         >
-          {readout && <FilterReadout {...readout} />}
-          {pageCount > 1 && (
+          {readout && <FilterReadout {...readout} pending={pending} />}
+          {!pending && pageCount > 1 && (
             <Typography
               sx={{
                 typography: "s3",
@@ -478,7 +508,7 @@ export default function PagedScenarioViews({
               of {total.toLocaleString()}
             </Typography>
           )}
-          {pageCount > 1 && (
+          {!pending && pageCount > 1 && (
             <Pagination
               sx={{ ml: "auto" }}
               size="small"
@@ -609,23 +639,39 @@ PagedScenarioViews.propTypes = {
 };
 
 // Restore hidden groups without changing the active search or filters.
-function FilterReadout({ shown, total, hiddenCount = 0, onShowAll, onClear }) {
+function FilterReadout({
+  shown,
+  total,
+  hiddenCount = 0,
+  onShowAll,
+  onClear,
+  pending = false,
+}) {
   const hiddenSuffix =
     hiddenCount > 0
       ? ` · ${hiddenCount} group${hiddenCount === 1 ? "" : "s"} hidden`
       : "";
   return (
     <Stack direction="row" alignItems="center" spacing={0.5}>
-      <Typography
-        sx={{
-          typography: "s3",
-          color: "text.subtitle",
-          whiteSpace: "nowrap",
-          fontVariantNumeric: "tabular-nums",
-        }}
-      >
-        {`${shown} of ${total} ${total === 1 ? "scenario" : "scenarios"}${hiddenSuffix}`}
-      </Typography>
+      {pending ? (
+        <Skeleton
+          variant="rounded"
+          width={96}
+          height={10}
+          sx={{ bgcolor: "divider" }}
+        />
+      ) : (
+        <Typography
+          sx={{
+            typography: "s3",
+            color: "text.subtitle",
+            whiteSpace: "nowrap",
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {`${shown} of ${total} ${total === 1 ? "scenario" : "scenarios"}${hiddenSuffix}`}
+        </Typography>
+      )}
       {hiddenCount > 0 && (
         <Button
           size="small"
@@ -655,4 +701,5 @@ FilterReadout.propTypes = {
   hiddenCount: PropTypes.number,
   onShowAll: PropTypes.func.isRequired,
   onClear: PropTypes.func,
+  pending: PropTypes.bool,
 };

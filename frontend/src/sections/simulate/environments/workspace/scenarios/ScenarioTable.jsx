@@ -19,6 +19,7 @@ import {
   IconButton,
   Tooltip,
   Checkbox,
+  Skeleton,
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -143,6 +144,7 @@ export default function ScenarioTable({
   stickyTop,
   hideBatchRow = false,
   columnWidths,
+  skeletonRows = 0,
 }) {
   const [batchOpen, setBatchOpen] = useState(true);
   const limits = ROW_HEIGHTS[rowHeight] || ROW_HEIGHTS.Short;
@@ -358,7 +360,42 @@ export default function ScenarioTable({
         </TableHead>
       )}
 
-      {!headerOnly && (
+      {!headerOnly && skeletonRows > 0 && (
+        <TableBody aria-busy="true">
+          {Array.from({ length: skeletonRows }, (_, rowIndex) => (
+            <TableRow
+              key={rowIndex}
+              data-testid="scenario-skeleton-row"
+              sx={{ height: limits.height }}
+            >
+              {columns.map((h, i) => (
+                <TableCell
+                  key={h || i}
+                  padding={h === "select" ? "checkbox" : "normal"}
+                  sx={{ borderBottom: "1px solid", borderColor: "divider" }}
+                >
+                  {h === "select" ? (
+                    <Checkbox size="small" disabled />
+                  ) : h === FILLER || h === "" ? null : (
+                    <Skeleton
+                      variant="rounded"
+                      height={10}
+                      width={
+                        h === "#"
+                          ? 16
+                          : `${60 + ((rowIndex * 7 + i * 13) % 30)}%`
+                      }
+                      sx={{ bgcolor: "divider" }}
+                    />
+                  )}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      )}
+
+      {!headerOnly && !skeletonRows && (
         <TableBody>
           {showLegacyBatchRow && (
             <ScenarioBatchRow
@@ -844,6 +881,7 @@ ScenarioTable.propTypes = {
   headerOnly: PropTypes.bool,
   stickyTop: PropTypes.number,
   hideBatchRow: PropTypes.bool,
+  skeletonRows: PropTypes.number,
   columnWidths: PropTypes.shape({
     widths: PropTypes.object.isRequired,
     resizeHandlers: PropTypes.object.isRequired,

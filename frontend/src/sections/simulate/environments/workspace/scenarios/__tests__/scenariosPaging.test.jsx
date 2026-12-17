@@ -106,6 +106,23 @@ describe("ScenariosStep — pagination", () => {
     expect(await screen.findByText(/Showing 26–50 of 60/)).toBeInTheDocument();
   });
 
+  it("shows skeleton rows, not the last answer, while a new search loads", async () => {
+    renderStep();
+    await screen.findByText(/Showing 1–25 of 60/);
+    listScenarios.mockImplementation((jobId, params) =>
+      params.search
+        ? new Promise(() => {})
+        : queryScenarioFixture(params, PAGING_ROWS),
+    );
+    fireEvent.change(screen.getByPlaceholderText(/Search scenarios/i), {
+      target: { value: "injection" },
+    });
+    expect(
+      await screen.findAllByTestId("scenario-skeleton-row"),
+    ).not.toHaveLength(0);
+    expect(screen.queryByText(/Showing 1–25 of 60/)).toBeNull();
+  });
+
   it("shows an error state, not the empty placeholder, when the list request fails", async () => {
     listScenarios.mockRejectedValue(new Error("boom"));
     renderStep();
