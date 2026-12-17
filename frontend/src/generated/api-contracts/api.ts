@@ -1152,6 +1152,21 @@ import type {
   ModelHubExperimentsReadParams,
   ModelHubExperimentsV2ListList200,
   ModelHubExperimentsV2ListListParams,
+  ModelHubExperimentsV2PairwiseCreateBody,
+  ModelHubExperimentsV2PairwiseJudgesCancelCreate200,
+  ModelHubExperimentsV2PairwiseJudgesCancelCreateBody,
+  ModelHubExperimentsV2PairwiseJudgesCreate200,
+  ModelHubExperimentsV2PairwiseJudgesCreate202,
+  ModelHubExperimentsV2PairwiseJudgesCreateBody,
+  ModelHubExperimentsV2PairwiseJudgesList200,
+  ModelHubExperimentsV2PairwiseJudgesListParams,
+  ModelHubExperimentsV2PairwiseJudgesRead200,
+  ModelHubExperimentsV2PairwiseJudgesReadParams,
+  ModelHubExperimentsV2PairwiseList200,
+  ModelHubExperimentsV2PairwiseListParams,
+  ModelHubExperimentsV2PairwiseSummaryCreateBody,
+  ModelHubExperimentsV2PairwiseSummaryList200,
+  ModelHubExperimentsV2PairwiseSummaryListParams,
   ModelHubExperimentsV2RowsListParams,
   ModelHubExperimentsV2RowsReadParams,
   ModelHubFeedbackGetFeedbackDetailsParams,
@@ -45488,6 +45503,674 @@ export const modelHubExperimentsV2JsonSchemaList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type modelHubExperimentsV2PairwiseListResponse200 = {
+  data: ModelHubExperimentsV2PairwiseList200;
+  status: 200;
+};
+
+export type modelHubExperimentsV2PairwiseListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2PairwiseListResponse401 = {
+  data: ModelHubErrorResponseApi;
+  status: 401;
+};
+
+export type modelHubExperimentsV2PairwiseListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2PairwiseListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2PairwiseListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2PairwiseListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2PairwiseListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubExperimentsV2PairwiseListResponseSuccess =
+  modelHubExperimentsV2PairwiseListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2PairwiseListResponseError = (
+  | modelHubExperimentsV2PairwiseListResponse400
+  | modelHubExperimentsV2PairwiseListResponse401
+  | modelHubExperimentsV2PairwiseListResponse403
+  | modelHubExperimentsV2PairwiseListResponse404
+  | modelHubExperimentsV2PairwiseListResponse409
+  | modelHubExperimentsV2PairwiseListResponse500
+  | modelHubExperimentsV2PairwiseListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2PairwiseListResponse =
+  | modelHubExperimentsV2PairwiseListResponseSuccess
+  | modelHubExperimentsV2PairwiseListResponseError;
+
+export const getModelHubExperimentsV2PairwiseListUrl = (
+  experimentId: string,
+  params: ModelHubExperimentsV2PairwiseListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiments/v2/${experimentId}/pairwise/?${stringifiedParams}`
+    : `/model-hub/experiments/v2/${experimentId}/pairwise/`;
+};
+
+/**
+ * Summarize human votes for this ordered run pair.
+ */
+export const modelHubExperimentsV2PairwiseList = async (
+  experimentId: string,
+  params: ModelHubExperimentsV2PairwiseListParams,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2PairwiseListResponse> => {
+  return apiMutator<modelHubExperimentsV2PairwiseListResponse>(
+    getModelHubExperimentsV2PairwiseListUrl(experimentId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubExperimentsV2PairwiseCreateResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubExperimentsV2PairwiseCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type modelHubExperimentsV2PairwiseCreateResponseSuccess =
+  modelHubExperimentsV2PairwiseCreateResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2PairwiseCreateResponseError =
+  modelHubExperimentsV2PairwiseCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubExperimentsV2PairwiseCreateResponse =
+  | modelHubExperimentsV2PairwiseCreateResponseSuccess
+  | modelHubExperimentsV2PairwiseCreateResponseError;
+
+export const getModelHubExperimentsV2PairwiseCreateUrl = (
+  experimentId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/pairwise/`;
+};
+
+/**
+ * Upsert this reviewer's human vote for a stable example_id.
+ */
+export const modelHubExperimentsV2PairwiseCreate = async (
+  experimentId: string,
+  modelHubExperimentsV2PairwiseCreateBody: ModelHubExperimentsV2PairwiseCreateBody,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2PairwiseCreateResponse> => {
+  return apiMutator<modelHubExperimentsV2PairwiseCreateResponse>(
+    getModelHubExperimentsV2PairwiseCreateUrl(experimentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(modelHubExperimentsV2PairwiseCreateBody),
+    },
+  );
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponse200 = {
+  data: ModelHubExperimentsV2PairwiseJudgesList200;
+  status: 200;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponse401 = {
+  data: ModelHubErrorResponseApi;
+  status: 401;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponseSuccess =
+  modelHubExperimentsV2PairwiseJudgesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2PairwiseJudgesListResponseError = (
+  | modelHubExperimentsV2PairwiseJudgesListResponse400
+  | modelHubExperimentsV2PairwiseJudgesListResponse401
+  | modelHubExperimentsV2PairwiseJudgesListResponse403
+  | modelHubExperimentsV2PairwiseJudgesListResponse404
+  | modelHubExperimentsV2PairwiseJudgesListResponse409
+  | modelHubExperimentsV2PairwiseJudgesListResponse500
+  | modelHubExperimentsV2PairwiseJudgesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesListResponse =
+  | modelHubExperimentsV2PairwiseJudgesListResponseSuccess
+  | modelHubExperimentsV2PairwiseJudgesListResponseError;
+
+export const getModelHubExperimentsV2PairwiseJudgesListUrl = (
+  experimentId: string,
+  params: ModelHubExperimentsV2PairwiseJudgesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiments/v2/${experimentId}/pairwise/judges/?${stringifiedParams}`
+    : `/model-hub/experiments/v2/${experimentId}/pairwise/judges/`;
+};
+
+export const modelHubExperimentsV2PairwiseJudgesList = async (
+  experimentId: string,
+  params: ModelHubExperimentsV2PairwiseJudgesListParams,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2PairwiseJudgesListResponse> => {
+  return apiMutator<modelHubExperimentsV2PairwiseJudgesListResponse>(
+    getModelHubExperimentsV2PairwiseJudgesListUrl(experimentId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse200 = {
+  data: ModelHubExperimentsV2PairwiseJudgesCreate200;
+  status: 200;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse202 = {
+  data: ModelHubExperimentsV2PairwiseJudgesCreate202;
+  status: 202;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse401 = {
+  data: ModelHubErrorResponseApi;
+  status: 401;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 202 | 400 | 401 | 403 | 404 | 409 | 500
+  >;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponseSuccess = (
+  | modelHubExperimentsV2PairwiseJudgesCreateResponse200
+  | modelHubExperimentsV2PairwiseJudgesCreateResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
+export type modelHubExperimentsV2PairwiseJudgesCreateResponseError = (
+  | modelHubExperimentsV2PairwiseJudgesCreateResponse400
+  | modelHubExperimentsV2PairwiseJudgesCreateResponse401
+  | modelHubExperimentsV2PairwiseJudgesCreateResponse403
+  | modelHubExperimentsV2PairwiseJudgesCreateResponse404
+  | modelHubExperimentsV2PairwiseJudgesCreateResponse409
+  | modelHubExperimentsV2PairwiseJudgesCreateResponse500
+  | modelHubExperimentsV2PairwiseJudgesCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCreateResponse =
+  | modelHubExperimentsV2PairwiseJudgesCreateResponseSuccess
+  | modelHubExperimentsV2PairwiseJudgesCreateResponseError;
+
+export const getModelHubExperimentsV2PairwiseJudgesCreateUrl = (
+  experimentId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/pairwise/judges/`;
+};
+
+export const modelHubExperimentsV2PairwiseJudgesCreate = async (
+  experimentId: string,
+  modelHubExperimentsV2PairwiseJudgesCreateBody: ModelHubExperimentsV2PairwiseJudgesCreateBody,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2PairwiseJudgesCreateResponse> => {
+  return apiMutator<modelHubExperimentsV2PairwiseJudgesCreateResponse>(
+    getModelHubExperimentsV2PairwiseJudgesCreateUrl(experimentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(modelHubExperimentsV2PairwiseJudgesCreateBody),
+    },
+  );
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponse200 = {
+  data: ModelHubExperimentsV2PairwiseJudgesRead200;
+  status: 200;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponse401 = {
+  data: ModelHubErrorResponseApi;
+  status: 401;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponseSuccess =
+  modelHubExperimentsV2PairwiseJudgesReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2PairwiseJudgesReadResponseError = (
+  | modelHubExperimentsV2PairwiseJudgesReadResponse400
+  | modelHubExperimentsV2PairwiseJudgesReadResponse401
+  | modelHubExperimentsV2PairwiseJudgesReadResponse403
+  | modelHubExperimentsV2PairwiseJudgesReadResponse404
+  | modelHubExperimentsV2PairwiseJudgesReadResponse409
+  | modelHubExperimentsV2PairwiseJudgesReadResponse500
+  | modelHubExperimentsV2PairwiseJudgesReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesReadResponse =
+  | modelHubExperimentsV2PairwiseJudgesReadResponseSuccess
+  | modelHubExperimentsV2PairwiseJudgesReadResponseError;
+
+export const getModelHubExperimentsV2PairwiseJudgesReadUrl = (
+  experimentId: string,
+  jobId: string,
+  params?: ModelHubExperimentsV2PairwiseJudgesReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiments/v2/${experimentId}/pairwise/judges/${jobId}/?${stringifiedParams}`
+    : `/model-hub/experiments/v2/${experimentId}/pairwise/judges/${jobId}/`;
+};
+
+export const modelHubExperimentsV2PairwiseJudgesRead = async (
+  experimentId: string,
+  jobId: string,
+  params?: ModelHubExperimentsV2PairwiseJudgesReadParams,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2PairwiseJudgesReadResponse> => {
+  return apiMutator<modelHubExperimentsV2PairwiseJudgesReadResponse>(
+    getModelHubExperimentsV2PairwiseJudgesReadUrl(experimentId, jobId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponse200 = {
+  data: ModelHubExperimentsV2PairwiseJudgesCancelCreate200;
+  status: 200;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponse401 = {
+  data: ModelHubErrorResponseApi;
+  status: 401;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponseSuccess =
+  modelHubExperimentsV2PairwiseJudgesCancelCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponseError = (
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponse400
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponse401
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponse403
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponse404
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponse409
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponse500
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2PairwiseJudgesCancelCreateResponse =
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponseSuccess
+  | modelHubExperimentsV2PairwiseJudgesCancelCreateResponseError;
+
+export const getModelHubExperimentsV2PairwiseJudgesCancelCreateUrl = (
+  experimentId: string,
+  jobId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/pairwise/judges/${jobId}/cancel/`;
+};
+
+export const modelHubExperimentsV2PairwiseJudgesCancelCreate = async (
+  experimentId: string,
+  jobId: string,
+  modelHubExperimentsV2PairwiseJudgesCancelCreateBody: ModelHubExperimentsV2PairwiseJudgesCancelCreateBody,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2PairwiseJudgesCancelCreateResponse> => {
+  return apiMutator<modelHubExperimentsV2PairwiseJudgesCancelCreateResponse>(
+    getModelHubExperimentsV2PairwiseJudgesCancelCreateUrl(experimentId, jobId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(modelHubExperimentsV2PairwiseJudgesCancelCreateBody),
+    },
+  );
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponse200 = {
+  data: ModelHubExperimentsV2PairwiseSummaryList200;
+  status: 200;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponse401 = {
+  data: ModelHubErrorResponseApi;
+  status: 401;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponseSuccess =
+  modelHubExperimentsV2PairwiseSummaryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2PairwiseSummaryListResponseError = (
+  | modelHubExperimentsV2PairwiseSummaryListResponse400
+  | modelHubExperimentsV2PairwiseSummaryListResponse401
+  | modelHubExperimentsV2PairwiseSummaryListResponse403
+  | modelHubExperimentsV2PairwiseSummaryListResponse404
+  | modelHubExperimentsV2PairwiseSummaryListResponse409
+  | modelHubExperimentsV2PairwiseSummaryListResponse500
+  | modelHubExperimentsV2PairwiseSummaryListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryListResponse =
+  | modelHubExperimentsV2PairwiseSummaryListResponseSuccess
+  | modelHubExperimentsV2PairwiseSummaryListResponseError;
+
+export const getModelHubExperimentsV2PairwiseSummaryListUrl = (
+  experimentId: string,
+  params: ModelHubExperimentsV2PairwiseSummaryListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiments/v2/${experimentId}/pairwise/summary/?${stringifiedParams}`
+    : `/model-hub/experiments/v2/${experimentId}/pairwise/summary/`;
+};
+
+/**
+ * Summarize human votes for this ordered run pair.
+ */
+export const modelHubExperimentsV2PairwiseSummaryList = async (
+  experimentId: string,
+  params: ModelHubExperimentsV2PairwiseSummaryListParams,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2PairwiseSummaryListResponse> => {
+  return apiMutator<modelHubExperimentsV2PairwiseSummaryListResponse>(
+    getModelHubExperimentsV2PairwiseSummaryListUrl(experimentId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubExperimentsV2PairwiseSummaryCreateResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type modelHubExperimentsV2PairwiseSummaryCreateResponseSuccess =
+  modelHubExperimentsV2PairwiseSummaryCreateResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2PairwiseSummaryCreateResponseError =
+  modelHubExperimentsV2PairwiseSummaryCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubExperimentsV2PairwiseSummaryCreateResponse =
+  | modelHubExperimentsV2PairwiseSummaryCreateResponseSuccess
+  | modelHubExperimentsV2PairwiseSummaryCreateResponseError;
+
+export const getModelHubExperimentsV2PairwiseSummaryCreateUrl = (
+  experimentId: string,
+) => {
+  return `/model-hub/experiments/v2/${experimentId}/pairwise/summary/`;
+};
+
+/**
+ * Upsert this reviewer's human vote for a stable example_id.
+ */
+export const modelHubExperimentsV2PairwiseSummaryCreate = async (
+  experimentId: string,
+  modelHubExperimentsV2PairwiseSummaryCreateBody: ModelHubExperimentsV2PairwiseSummaryCreateBody,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2PairwiseSummaryCreateResponse> => {
+  return apiMutator<modelHubExperimentsV2PairwiseSummaryCreateResponse>(
+    getModelHubExperimentsV2PairwiseSummaryCreateUrl(experimentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(modelHubExperimentsV2PairwiseSummaryCreateBody),
     },
   );
 };

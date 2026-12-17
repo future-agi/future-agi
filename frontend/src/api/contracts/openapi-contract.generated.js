@@ -20722,6 +20722,1283 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/": {
+      get: {
+        operationId: "model-hub_experiments_v2_pairwise_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_a: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          run_b: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          judge_job: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: [
+              "a_wins",
+              "b_wins",
+              "ties",
+              "rows_reviewed",
+              "rows_total",
+              "mine",
+            ],
+            type: "object",
+            properties: {
+              a_wins: {
+                title: "A wins",
+                type: "integer",
+              },
+              b_wins: {
+                title: "B wins",
+                type: "integer",
+              },
+              ties: {
+                title: "Ties",
+                type: "integer",
+              },
+              rows_reviewed: {
+                title: "Rows reviewed",
+                description: "Distinct reviewed rows.",
+                type: "integer",
+              },
+              rows_total: {
+                title: "Rows total",
+                description: "Rows shared by both versions.",
+                type: "integer",
+              },
+              human: {
+                title: "Human",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              judge: {
+                title: "Judge",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              agreement: {
+                required: ["matches", "compared", "rate"],
+                type: "object",
+                properties: {
+                  matches: {
+                    title: "Matches",
+                    type: "integer",
+                  },
+                  compared: {
+                    title: "Compared",
+                    type: "integer",
+                  },
+                  rate: {
+                    title: "Rate",
+                    type: "number",
+                    "x-nullable": true,
+                  },
+                },
+              },
+              mine: {
+                title: "Mine",
+                type: "object",
+                additionalProperties: {
+                  type: "string",
+                  enum: ["a", "b", "tie"],
+                },
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_experiments_v2_pairwise_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          required: ["run_a", "run_b", "row_id", "winner"],
+          type: "object",
+          properties: {
+            run_a: {
+              title: "Run a",
+              type: "string",
+              format: "uuid",
+            },
+            run_b: {
+              title: "Run b",
+              type: "string",
+              format: "uuid",
+            },
+            row_id: {
+              title: "Row id",
+              description: "Stable dataset-version example_id.",
+              type: "string",
+              format: "uuid",
+            },
+            winner: {
+              title: "Winner",
+              type: "string",
+              enum: ["a", "b", "tie"],
+            },
+            note: {
+              title: "Note",
+              type: "string",
+              default: "",
+              maxLength: 4000,
+            },
+          },
+          additionalProperties: false,
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/": {
+      get: {
+        operationId: "model-hub_experiments_v2_pairwise_judges_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+          run_a: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          run_b: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: ["jobs", "next_offset"],
+            type: "object",
+            properties: {
+              jobs: {
+                type: "array",
+                items: {
+                  required: [
+                    "id",
+                    "dataset_version",
+                    "source",
+                    "run_a",
+                    "run_b",
+                    "judge_version",
+                    "status",
+                    "counts",
+                    "total",
+                    "created_at",
+                    "finished_at",
+                  ],
+                  type: "object",
+                  properties: {
+                    id: {
+                      title: "Id",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    dataset_version: {
+                      title: "Dataset version",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    source: {
+                      title: "Source",
+                      type: "string",
+                      enum: ["judge"],
+                    },
+                    run_a: {
+                      title: "Run a",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    run_b: {
+                      title: "Run b",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    judge_version: {
+                      title: "Judge version",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    status: {
+                      title: "Status",
+                      type: "string",
+                      enum: [
+                        "queued",
+                        "running",
+                        "completed",
+                        "failed",
+                        "cancelled",
+                      ],
+                    },
+                    counts: {
+                      title: "Counts",
+                      type: "object",
+                      additionalProperties: {
+                        type: "integer",
+                      },
+                    },
+                    total: {
+                      title: "Total",
+                      type: "integer",
+                    },
+                    created_at: {
+                      title: "Created at",
+                      type: "string",
+                      format: "date-time",
+                    },
+                    finished_at: {
+                      title: "Finished at",
+                      type: "string",
+                      format: "date-time",
+                      "x-nullable": true,
+                    },
+                    items: {
+                      type: "array",
+                      items: {
+                        required: [
+                          "example_id",
+                          "trial_number",
+                          "status",
+                          "winner",
+                          "reason",
+                          "error",
+                          "log_id",
+                          "presentation_order",
+                          "finished_at",
+                        ],
+                        type: "object",
+                        properties: {
+                          example_id: {
+                            title: "Example id",
+                            type: "string",
+                            format: "uuid",
+                          },
+                          trial_number: {
+                            title: "Trial number",
+                            type: "integer",
+                          },
+                          status: {
+                            title: "Status",
+                            type: "string",
+                            minLength: 1,
+                          },
+                          winner: {
+                            title: "Winner",
+                            type: "string",
+                          },
+                          reason: {
+                            title: "Reason",
+                            type: "string",
+                          },
+                          error: {
+                            title: "Error",
+                            type: "string",
+                          },
+                          log_id: {
+                            title: "Log id",
+                            type: "string",
+                          },
+                          presentation_order: {
+                            title: "Presentation order",
+                            type: "string",
+                            enum: ["ab", "ba"],
+                          },
+                          finished_at: {
+                            title: "Finished at",
+                            type: "string",
+                            format: "date-time",
+                            "x-nullable": true,
+                          },
+                        },
+                      },
+                    },
+                    next_offset: {
+                      title: "Next offset",
+                      type: "integer",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              next_offset: {
+                title: "Next offset",
+                type: "integer",
+                "x-nullable": true,
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_experiments_v2_pairwise_judges_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          required: ["run_a", "run_b", "judge_version"],
+          type: "object",
+          properties: {
+            run_a: {
+              title: "Run a",
+              type: "string",
+              format: "uuid",
+            },
+            run_b: {
+              title: "Run b",
+              type: "string",
+              format: "uuid",
+            },
+            judge_version: {
+              title: "Judge version",
+              type: "string",
+              format: "uuid",
+            },
+          },
+          additionalProperties: false,
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            required: [
+              "id",
+              "dataset_version",
+              "source",
+              "run_a",
+              "run_b",
+              "judge_version",
+              "status",
+              "counts",
+              "total",
+              "created_at",
+              "finished_at",
+            ],
+            type: "object",
+            properties: {
+              id: {
+                title: "Id",
+                type: "string",
+                format: "uuid",
+              },
+              dataset_version: {
+                title: "Dataset version",
+                type: "string",
+                format: "uuid",
+              },
+              source: {
+                title: "Source",
+                type: "string",
+                enum: ["judge"],
+              },
+              run_a: {
+                title: "Run a",
+                type: "string",
+                format: "uuid",
+              },
+              run_b: {
+                title: "Run b",
+                type: "string",
+                format: "uuid",
+              },
+              judge_version: {
+                title: "Judge version",
+                type: "string",
+                format: "uuid",
+              },
+              status: {
+                title: "Status",
+                type: "string",
+                enum: ["queued", "running", "completed", "failed", "cancelled"],
+              },
+              counts: {
+                title: "Counts",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              total: {
+                title: "Total",
+                type: "integer",
+              },
+              created_at: {
+                title: "Created at",
+                type: "string",
+                format: "date-time",
+              },
+              finished_at: {
+                title: "Finished at",
+                type: "string",
+                format: "date-time",
+                "x-nullable": true,
+              },
+              items: {
+                type: "array",
+                items: {
+                  required: [
+                    "example_id",
+                    "trial_number",
+                    "status",
+                    "winner",
+                    "reason",
+                    "error",
+                    "log_id",
+                    "presentation_order",
+                    "finished_at",
+                  ],
+                  type: "object",
+                  properties: {
+                    example_id: {
+                      title: "Example id",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    trial_number: {
+                      title: "Trial number",
+                      type: "integer",
+                    },
+                    status: {
+                      title: "Status",
+                      type: "string",
+                      minLength: 1,
+                    },
+                    winner: {
+                      title: "Winner",
+                      type: "string",
+                    },
+                    reason: {
+                      title: "Reason",
+                      type: "string",
+                    },
+                    error: {
+                      title: "Error",
+                      type: "string",
+                    },
+                    log_id: {
+                      title: "Log id",
+                      type: "string",
+                    },
+                    presentation_order: {
+                      title: "Presentation order",
+                      type: "string",
+                      enum: ["ab", "ba"],
+                    },
+                    finished_at: {
+                      title: "Finished at",
+                      type: "string",
+                      format: "date-time",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              next_offset: {
+                title: "Next offset",
+                type: "integer",
+                "x-nullable": true,
+              },
+            },
+          },
+          202: {
+            required: [
+              "id",
+              "dataset_version",
+              "source",
+              "run_a",
+              "run_b",
+              "judge_version",
+              "status",
+              "counts",
+              "total",
+              "created_at",
+              "finished_at",
+            ],
+            type: "object",
+            properties: {
+              id: {
+                title: "Id",
+                type: "string",
+                format: "uuid",
+              },
+              dataset_version: {
+                title: "Dataset version",
+                type: "string",
+                format: "uuid",
+              },
+              source: {
+                title: "Source",
+                type: "string",
+                enum: ["judge"],
+              },
+              run_a: {
+                title: "Run a",
+                type: "string",
+                format: "uuid",
+              },
+              run_b: {
+                title: "Run b",
+                type: "string",
+                format: "uuid",
+              },
+              judge_version: {
+                title: "Judge version",
+                type: "string",
+                format: "uuid",
+              },
+              status: {
+                title: "Status",
+                type: "string",
+                enum: ["queued", "running", "completed", "failed", "cancelled"],
+              },
+              counts: {
+                title: "Counts",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              total: {
+                title: "Total",
+                type: "integer",
+              },
+              created_at: {
+                title: "Created at",
+                type: "string",
+                format: "date-time",
+              },
+              finished_at: {
+                title: "Finished at",
+                type: "string",
+                format: "date-time",
+                "x-nullable": true,
+              },
+              items: {
+                type: "array",
+                items: {
+                  required: [
+                    "example_id",
+                    "trial_number",
+                    "status",
+                    "winner",
+                    "reason",
+                    "error",
+                    "log_id",
+                    "presentation_order",
+                    "finished_at",
+                  ],
+                  type: "object",
+                  properties: {
+                    example_id: {
+                      title: "Example id",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    trial_number: {
+                      title: "Trial number",
+                      type: "integer",
+                    },
+                    status: {
+                      title: "Status",
+                      type: "string",
+                      minLength: 1,
+                    },
+                    winner: {
+                      title: "Winner",
+                      type: "string",
+                    },
+                    reason: {
+                      title: "Reason",
+                      type: "string",
+                    },
+                    error: {
+                      title: "Error",
+                      type: "string",
+                    },
+                    log_id: {
+                      title: "Log id",
+                      type: "string",
+                    },
+                    presentation_order: {
+                      title: "Presentation order",
+                      type: "string",
+                      enum: ["ab", "ba"],
+                    },
+                    finished_at: {
+                      title: "Finished at",
+                      type: "string",
+                      format: "date-time",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              next_offset: {
+                title: "Next offset",
+                type: "integer",
+                "x-nullable": true,
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/": {
+      get: {
+        operationId: "model-hub_experiments_v2_pairwise_judges_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          offset: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 0,
+              default: 0,
+            },
+          },
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 100,
+              default: 50,
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: [
+              "id",
+              "dataset_version",
+              "source",
+              "run_a",
+              "run_b",
+              "judge_version",
+              "status",
+              "counts",
+              "total",
+              "created_at",
+              "finished_at",
+            ],
+            type: "object",
+            properties: {
+              id: {
+                title: "Id",
+                type: "string",
+                format: "uuid",
+              },
+              dataset_version: {
+                title: "Dataset version",
+                type: "string",
+                format: "uuid",
+              },
+              source: {
+                title: "Source",
+                type: "string",
+                enum: ["judge"],
+              },
+              run_a: {
+                title: "Run a",
+                type: "string",
+                format: "uuid",
+              },
+              run_b: {
+                title: "Run b",
+                type: "string",
+                format: "uuid",
+              },
+              judge_version: {
+                title: "Judge version",
+                type: "string",
+                format: "uuid",
+              },
+              status: {
+                title: "Status",
+                type: "string",
+                enum: ["queued", "running", "completed", "failed", "cancelled"],
+              },
+              counts: {
+                title: "Counts",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              total: {
+                title: "Total",
+                type: "integer",
+              },
+              created_at: {
+                title: "Created at",
+                type: "string",
+                format: "date-time",
+              },
+              finished_at: {
+                title: "Finished at",
+                type: "string",
+                format: "date-time",
+                "x-nullable": true,
+              },
+              items: {
+                type: "array",
+                items: {
+                  required: [
+                    "example_id",
+                    "trial_number",
+                    "status",
+                    "winner",
+                    "reason",
+                    "error",
+                    "log_id",
+                    "presentation_order",
+                    "finished_at",
+                  ],
+                  type: "object",
+                  properties: {
+                    example_id: {
+                      title: "Example id",
+                      type: "string",
+                      format: "uuid",
+                    },
+                    trial_number: {
+                      title: "Trial number",
+                      type: "integer",
+                    },
+                    status: {
+                      title: "Status",
+                      type: "string",
+                      minLength: 1,
+                    },
+                    winner: {
+                      title: "Winner",
+                      type: "string",
+                    },
+                    reason: {
+                      title: "Reason",
+                      type: "string",
+                    },
+                    error: {
+                      title: "Error",
+                      type: "string",
+                    },
+                    log_id: {
+                      title: "Log id",
+                      type: "string",
+                    },
+                    presentation_order: {
+                      title: "Presentation order",
+                      type: "string",
+                      enum: ["ab", "ba"],
+                    },
+                    finished_at: {
+                      title: "Finished at",
+                      type: "string",
+                      format: "date-time",
+                      "x-nullable": true,
+                    },
+                  },
+                },
+              },
+              next_offset: {
+                title: "Next offset",
+                type: "integer",
+                "x-nullable": true,
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/":
+      {
+        post: {
+          operationId: "model-hub_experiments_v2_pairwise_judges_cancel_create",
+          runtimeRequestValidation: true,
+          runtimeResponseValidation: true,
+          requestBody: {
+            type: "object",
+            properties: {},
+          },
+          queryParameters: {},
+          responses: {
+            200: {
+              required: [
+                "id",
+                "dataset_version",
+                "source",
+                "run_a",
+                "run_b",
+                "judge_version",
+                "status",
+                "counts",
+                "total",
+                "created_at",
+                "finished_at",
+              ],
+              type: "object",
+              properties: {
+                id: {
+                  title: "Id",
+                  type: "string",
+                  format: "uuid",
+                },
+                dataset_version: {
+                  title: "Dataset version",
+                  type: "string",
+                  format: "uuid",
+                },
+                source: {
+                  title: "Source",
+                  type: "string",
+                  enum: ["judge"],
+                },
+                run_a: {
+                  title: "Run a",
+                  type: "string",
+                  format: "uuid",
+                },
+                run_b: {
+                  title: "Run b",
+                  type: "string",
+                  format: "uuid",
+                },
+                judge_version: {
+                  title: "Judge version",
+                  type: "string",
+                  format: "uuid",
+                },
+                status: {
+                  title: "Status",
+                  type: "string",
+                  enum: [
+                    "queued",
+                    "running",
+                    "completed",
+                    "failed",
+                    "cancelled",
+                  ],
+                },
+                counts: {
+                  title: "Counts",
+                  type: "object",
+                  additionalProperties: {
+                    type: "integer",
+                  },
+                },
+                total: {
+                  title: "Total",
+                  type: "integer",
+                },
+                created_at: {
+                  title: "Created at",
+                  type: "string",
+                  format: "date-time",
+                },
+                finished_at: {
+                  title: "Finished at",
+                  type: "string",
+                  format: "date-time",
+                  "x-nullable": true,
+                },
+                items: {
+                  type: "array",
+                  items: {
+                    required: [
+                      "example_id",
+                      "trial_number",
+                      "status",
+                      "winner",
+                      "reason",
+                      "error",
+                      "log_id",
+                      "presentation_order",
+                      "finished_at",
+                    ],
+                    type: "object",
+                    properties: {
+                      example_id: {
+                        title: "Example id",
+                        type: "string",
+                        format: "uuid",
+                      },
+                      trial_number: {
+                        title: "Trial number",
+                        type: "integer",
+                      },
+                      status: {
+                        title: "Status",
+                        type: "string",
+                        minLength: 1,
+                      },
+                      winner: {
+                        title: "Winner",
+                        type: "string",
+                      },
+                      reason: {
+                        title: "Reason",
+                        type: "string",
+                      },
+                      error: {
+                        title: "Error",
+                        type: "string",
+                      },
+                      log_id: {
+                        title: "Log id",
+                        type: "string",
+                      },
+                      presentation_order: {
+                        title: "Presentation order",
+                        type: "string",
+                        enum: ["ab", "ba"],
+                      },
+                      finished_at: {
+                        title: "Finished at",
+                        type: "string",
+                        format: "date-time",
+                        "x-nullable": true,
+                      },
+                    },
+                  },
+                },
+                next_offset: {
+                  title: "Next offset",
+                  type: "integer",
+                  "x-nullable": true,
+                },
+              },
+            },
+            400: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            401: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            403: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            404: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            409: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            500: {
+              $ref: "#/definitions/ModelHubErrorResponse",
+            },
+            default: {
+              $ref: "#/definitions/ManagementAPIErrorResponse",
+            },
+          },
+        },
+      },
+    "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/": {
+      get: {
+        operationId: "model-hub_experiments_v2_pairwise_summary_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          run_a: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          run_b: {
+            required: true,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+          judge_job: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            required: [
+              "a_wins",
+              "b_wins",
+              "ties",
+              "rows_reviewed",
+              "rows_total",
+              "mine",
+            ],
+            type: "object",
+            properties: {
+              a_wins: {
+                title: "A wins",
+                type: "integer",
+              },
+              b_wins: {
+                title: "B wins",
+                type: "integer",
+              },
+              ties: {
+                title: "Ties",
+                type: "integer",
+              },
+              rows_reviewed: {
+                title: "Rows reviewed",
+                description: "Distinct reviewed rows.",
+                type: "integer",
+              },
+              rows_total: {
+                title: "Rows total",
+                description: "Rows shared by both versions.",
+                type: "integer",
+              },
+              human: {
+                title: "Human",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              judge: {
+                title: "Judge",
+                type: "object",
+                additionalProperties: {
+                  type: "integer",
+                },
+              },
+              agreement: {
+                required: ["matches", "compared", "rate"],
+                type: "object",
+                properties: {
+                  matches: {
+                    title: "Matches",
+                    type: "integer",
+                  },
+                  compared: {
+                    title: "Compared",
+                    type: "integer",
+                  },
+                  rate: {
+                    title: "Rate",
+                    type: "number",
+                    "x-nullable": true,
+                  },
+                },
+              },
+              mine: {
+                title: "Mine",
+                type: "object",
+                additionalProperties: {
+                  type: "string",
+                  enum: ["a", "b", "tie"],
+                },
+              },
+            },
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_experiments_v2_pairwise_summary_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          required: ["run_a", "run_b", "row_id", "winner"],
+          type: "object",
+          properties: {
+            run_a: {
+              title: "Run a",
+              type: "string",
+              format: "uuid",
+            },
+            run_b: {
+              title: "Run b",
+              type: "string",
+              format: "uuid",
+            },
+            row_id: {
+              title: "Row id",
+              description: "Stable dataset-version example_id.",
+              type: "string",
+              format: "uuid",
+            },
+            winner: {
+              title: "Winner",
+              type: "string",
+              enum: ["a", "b", "tie"],
+            },
+            note: {
+              title: "Note",
+              type: "string",
+              default: "",
+              maxLength: 4000,
+            },
+          },
+          additionalProperties: false,
+        },
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/experiments/v2/{experiment_id}/rerun-cells/": {
       post: {
         operationId: "model-hub_experiments_v2_rerun-cells_create",
@@ -119369,6 +120646,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "prototype_run",
             "call_execution",
             "trace_session",
+            "pairwise",
           ],
         },
         source_id: {
@@ -124984,7 +126262,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
         key: {
           title: "Key",
           type: "string",
-          maxLength: 2500,
           "x-nullable": true,
         },
         created_at: {
