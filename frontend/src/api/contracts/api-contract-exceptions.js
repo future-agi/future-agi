@@ -103,8 +103,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/mcp-oauth/consent/{request_id}/": GATEWAY_MCP,
   "/agentcc/mcp-oauth/consents/": GATEWAY_MCP,
   "/agentcc/mcp-oauth/consents/{id}/": GATEWAY_MCP,
-  "/agentcc/mcp/revisions/": GATEWAY_MCP,
-  "/agentcc/mcp/revisions/{id}/{action}/": GATEWAY_MCP,
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
