@@ -142,6 +142,12 @@ describe("Gateway credits on a backend without the ledger", () => {
     expect(ledgerCalls()).toEqual([]);
   });
 
+  it("Usage Summary on cloud is titled with its Settings menu label", async () => {
+    state.isCloud = true;
+    renderUi(<UsageSummary />);
+    await waitFor(() => expect(document.title).toBe("Usage & Billing"));
+  });
+
   it("the Providers and Keys credit chip shows nothing, even to an Owner", () => {
     const { container } = render(
       <Providers>

@@ -174,7 +174,7 @@ function DetailBody({ id, tab }) {
               };
             }}
           />
-          <QuietTag>{deployment.region || "us-central1"}</QuietTag>
+          {deployment.region ? <QuietTag>{deployment.region}</QuietTag> : null}
           <QuietTag testId="deployment-replicas">{replicaSummary}</QuietTag>
           <QuietTag testId="live-revision">
             {deployment.liveRevision || deployment.revision || "—"}

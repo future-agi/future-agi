@@ -96,6 +96,9 @@ class HelmLaunchHardeningTests(unittest.TestCase):
 
         allowed = _code_executor_allowed_callers(docs)
         expected = _rendered_backend_and_worker_components(docs)
+        # `helm test` (component "test") checks code-executor health.
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(
             allowed,
             {"backend", "worker", "worker-exact-aggregation", "worker-sql-workbench"},
@@ -121,6 +124,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         )
         allowed = _code_executor_allowed_callers(docs)
         rendered_callers = _rendered_backend_and_worker_components(docs)
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(allowed, rendered_callers)
         self.assertEqual(
             allowed,
@@ -183,6 +188,8 @@ class HelmLaunchHardeningTests(unittest.TestCase):
         )
         allowed = _code_executor_allowed_callers(docs)
         rendered_callers = _rendered_backend_and_worker_components(docs)
+        self.assertIn("test", allowed)
+        allowed = allowed - {"test"}
         self.assertEqual(allowed, rendered_callers)
         self.assertEqual(
             allowed,
