@@ -726,6 +726,84 @@ class TestTracesOfSessionPagination:
             project_b: [str(label_b.id)],
         }
 
+    def test_content_hydration_keeps_the_state_its_sql_was_built_under(
+        self, monkeypatch
+    ):
+        """The read state flips to NOT_READY once the content SQL has run with
+        the pointers (an unlatched READY probed again). The rows are still
+        hydrated under the state that SQL was built under, never served as
+        their stored previews."""
+        from tracer.services.clickhouse.v2 import trajectory_hydration
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryReadState,
+        )
+
+        content_sql: list[str] = []
+        monkeypatch.setattr(
+            trajectory_hydration,
+            "_base_read_state",
+            lambda _probe: (
+                TrajectoryReadState.NOT_READY
+                if content_sql
+                else TrajectoryReadState.READY
+            ),
+        )
+        view = self._make_view()
+        request = self._make_request(page_size=5)
+        project_id = str(uuid.uuid4())
+        trace_rows = [{"project_id": project_id, "trace_id": str(uuid.uuid4())}]
+        analytics = self._routing_analytics(trace_rows=trace_rows)
+        route = analytics.execute_ch_query.side_effect
+
+        def execute(query, params=None, **kwargs):
+            if params and params.get("content_trace_ids"):
+                content_sql.append(query)
+            return route(query, params, **kwargs)
+
+        analytics.execute_ch_query.side_effect = execute
+
+        with (
+            mock.patch("tracer.views.trace.CustomEvalConfig") as mock_cfg,
+            mock.patch(
+                "tracer.views.trace.get_annotation_labels_for_project",
+                return_value=[],
+            ),
+            mock.patch(
+                "tracer.views.trace._build_annotation_map_from_scores",
+                return_value={},
+            ),
+            mock.patch(
+                "tracer.selectors.trace_filter_reads.read_bounded_filter_page",
+                return_value=self._bounded_page(trace_rows, total=1),
+            ),
+            mock.patch(
+                "tracer.services.clickhouse.v2.query_builders.trace_list."
+                "hydrate_trace_content_rows"
+            ) as hydrate,
+        ):
+            mock_cfg.objects.filter.return_value.select_related.return_value = []
+            status_name, _payload = view._list_traces_of_session_clickhouse(
+                request,
+                project_id=project_id,
+                validated_data={
+                    "filters": [],
+                    "page_number": 0,
+                    "page_size": 5,
+                    "allow_sampled": True,
+                },
+                analytics=analytics,
+                org_project_ids=None,
+                org=request.organization,
+            )
+
+        assert status_name == "ok"
+        assert len(content_sql) == 1
+        # Built under READY: the content SQL carries the pointers ...
+        assert "payload_encoding" in content_sql[0]
+        # ... and the rows are hydrated under that READY, not the later read.
+        hydrate.assert_called_once()
+        assert hydrate.call_args.kwargs["state"] is TrajectoryReadState.READY
+
     def test_content_shortfall_returns_retryable_error(self):
         """A latest-state content replay shortfall must fail closed."""
         view = self._make_view()

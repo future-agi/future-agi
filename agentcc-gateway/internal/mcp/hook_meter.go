@@ -152,6 +152,9 @@ func (c *recordCell) emit() {
 	}
 	rec := c.s.buildRecord(cc, respondedAt, now)
 	deps.Events(EventKindToolCall, rec)
+	if deps.UsageEvents != nil && (cc.Dispatched || cc.Executed) {
+		deps.UsageEvents(EventKindMCPCall, buildMCPCallUsageEvent(cc, rec, now))
+	}
 	meter.Default().Counters().Observe(counterKey(rec), rec.Outcome, rec.LatencyMs, now.UnixMilli())
 	deps.ToolStats.Observe(cc)
 }
