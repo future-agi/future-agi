@@ -903,20 +903,19 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "a2578aa4c6079969b537e5176921b951c231a389de4e220cc77a3a80ae69d326",
-      "after_sha256": "58a1d7cb08c0f1f666b81bdd90b2831ba9b6c40a5c3b14cb4c63eeecc84ee2b2",
+      "before_sha256": "58a1d7cb08c0f1f666b81bdd90b2831ba9b6c40a5c3b14cb4c63eeecc84ee2b2",
+      "after_sha256": "3c23a79a878e895c205dc957cd74b700668a580b0bb66bbe1f55e8e3effdd798",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
           "clickhouse_change"
         ],
         "tables": [
-          "clickhouse:model_hub_score",
           "clickhouse:model_hub_dataset"
         ],
-        "mitigation": "Fresh-install CREATE TABLE IF NOT EXISTS for CDC model_hub_score and model_hub_dataset gains the five columns cdc_006 adds (value_updated_at; description, metadata, tags, folder_id) so fresh installs match retained installs upgraded by cdc_006. Existing tables are untouched by IF NOT EXISTS.",
+        "mitigation": "Fresh-install CREATE TABLE IF NOT EXISTS for CDC model_hub_dataset gains status String and failure_reason Nullable(String), the two columns cdc_007 adds, so fresh installs match retained installs upgraded by cdc_007. Existing tables are untouched by IF NOT EXISTS; no other statement in the file changes.",
         "reviewer": "nik13",
-        "review": "https://github.com/future-agi/future-agi/pull/11906#discussion_r4958340567",
+        "review": "https://github.com/future-agi/future-agi/pull/10398#discussion_r4963335361",
         "large_volume_rehearsal": true
       }
     },
@@ -1138,6 +1137,43 @@
         "mitigation": "delete_kb_chunks adds one ALTER TABLE syn DELETE mutation, run only when a user deletes a whole knowledge base (remove_kb_files). It is scoped by eval_id (the KB id) and organization_id with both values bound as query parameters, the same mutation kind the existing per-file delete_chunks already issues on syn. Asynchronous (no mutations_sync): ClickHouse rewrites the parts holding that KB's chunks in the background. No schema change, no upgrade-time statement, no backfill; a missing table is a logged no-op. The other three statements are unchanged; the only other edit is a structured log event.",
         "reviewer": "nik13",
         "review": "https://github.com/future-agi/future-agi/pull/12384#discussion_r4959817372",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_007_dataset_status_and_failure_reason.sql",
+      "before_sha256": null,
+      "after_sha256": "92dc00eb67ebd95c27a314b289be6c0fc9bde50f6baa60ccaa263a36cadffabc",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:model_hub_dataset",
+          "clickhouse:schema_versions"
+        ],
+        "mitigation": "Adds status String and failure_reason Nullable(String) to model_hub_dataset with ADD COLUMN IF NOT EXISTS, matching the Django migration that adds Dataset.status (varchar NOT NULL, database default 'Completed') and Dataset.failure_reason (text NULL). Metadata-only: no mutation or part rewrite; a re-run is a no-op. Registered as cdc_007 in oss_cdc_upgrade with expected types, so a type mismatch stops before any write. No backfill: retained ClickHouse rows read status '' and failure_reason NULL until PeerDB next delivers the row, since the Postgres constant-default add rewrites no rows; no ClickHouse view, dictionary or reader selects either column. Rollback: DROP COLUMN IF EXISTS.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/10398#discussion_r4963335361",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/operator/_045_cdc_dataset_status_and_failure_reason.sql",
+      "before_sha256": null,
+      "after_sha256": "c2cd7618a5d5e1e60b36c4038df07564927c8e64dbb82a9929cc028ffa2c5354",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:model_hub_dataset"
+        ],
+        "mitigation": "Operator-run replicated equivalent of cdc_007: the same two ADD COLUMN IF NOT EXISTS statements on model_hub_dataset. Metadata-only (no part rewrite), repeatable, safe before or after the Django migration; Replicated tables propagate the ALTER through Keeper. Rollback: DROP COLUMN IF EXISTS.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/10398#discussion_r4963335361",
         "large_volume_rehearsal": true
       }
     }
