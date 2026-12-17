@@ -209,6 +209,7 @@ export default function RunDetail({
     trials: showTrials && selfImprovementOpen,
     analytics: true,
     evaluate: backed,
+    insights: backed,
     report: showReportTab,
     logs: true,
   };
