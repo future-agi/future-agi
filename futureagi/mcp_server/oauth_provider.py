@@ -175,9 +175,15 @@ def _grant_connection(
     from mcp_server.oauth_revocation import (
         ensure_active_grant_connection,
         ensure_connection_generation,
+        principal_revoked_since,
         resolve_accessible_workspace,
     )
     from mcp_server.oauth_utils import session_hash_matches
+
+    if principal_revoked_since(
+        user_id, organization_id, issued_at, fail_open_on_cache_error=True
+    ):
+        return None
 
     try:
         user = User.objects.filter(id=user_id).first()
@@ -290,9 +296,30 @@ def _access_hash_key(token_hash: str) -> str:
 
 
 def access_token_is_revoked(token: str) -> bool:
-    """Whether the access token was revoked. A cache error propagates, so a
-    request fails rather than authenticating unchecked."""
-    return cache.get(_revoked_access_key(token)) is not None
+    """Whether the access token was revoked or invalidated by a principal
+    deactivation cutoff. A cache error propagates, so a request fails rather
+    than authenticating unchecked."""
+    if cache.get(_revoked_access_key(token)) is not None:
+        return True
+    from datetime import datetime
+
+    from mcp_server.oauth_revocation import principal_revoked_since
+    from mcp_server.oauth_utils import decrypt_oauth_token
+
+    payload = decrypt_oauth_token(token)
+    if not isinstance(payload, dict) or payload.get("type") != "mcp_oauth":
+        return False
+    user_id = payload.get("user_id")
+    if not user_id:
+        return False
+    issued_at: Any = payload.get("issued_at")
+    if issued_at is None and isinstance(payload.get("expires_at"), str):
+        try:
+            exp_dt = datetime.fromisoformat(payload["expires_at"])
+            issued_at = exp_dt.timestamp() - ACCESS_TTL
+        except ValueError:
+            issued_at = None
+    return principal_revoked_since(user_id, payload.get("org_id"), issued_at)
 
 
 def access_token_is_active_in_cache(token: str) -> bool:

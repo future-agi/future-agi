@@ -126,7 +126,8 @@ def generate_oauth_token(
     db_backed=False,
 ):
     """Generate encrypted OAuth access token. Returns (token_str, expires_at)."""
-    expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(seconds=expires_in)
     payload = {
         "type": "mcp_oauth",
         "user_id": str(user_id),
@@ -134,6 +135,7 @@ def generate_oauth_token(
         "workspace_id": str(workspace_id) if workspace_id else None,
         "client_id": client_id,
         "scope": scope,
+        "issued_at": now.isoformat(),
         "expires_at": expires_at.isoformat(),
     }
     if session_hash:
