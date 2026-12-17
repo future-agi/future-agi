@@ -16036,6 +16036,200 @@ export interface CompositeEvalCreateResponseApi {
   result: CompositeEvalCreateResponseResultApi;
 }
 
+export type RemoteAuthApiKind =
+  (typeof RemoteAuthApiKind)[keyof typeof RemoteAuthApiKind];
+
+export const RemoteAuthApiKind = {
+  none: "none",
+  hmac: "hmac",
+  bearer: "bearer",
+  oauth: "oauth",
+  header: "header",
+} as const;
+
+export type RemoteAuthApiOauth = { [key: string]: string };
+
+export interface RemoteAuthApi {
+  kind?: RemoteAuthApiKind;
+  /**
+   * @minLength 16
+   * @maxLength 8192
+   */
+  token?: string;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @pattern ^[A-Za-z0-9-]+$
+   */
+  header_name?: string;
+  oauth?: RemoteAuthApiOauth;
+}
+
+export type RemoteOutputApiType =
+  (typeof RemoteOutputApiType)[keyof typeof RemoteOutputApiType];
+
+export const RemoteOutputApiType = {
+  score: "score",
+  pass_fail: "pass_fail",
+  choice: "choice",
+} as const;
+
+export type RemoteOutputApiChoicesItem = { [key: string]: string };
+
+export interface RemoteOutputApi {
+  type?: RemoteOutputApiType;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  score_field?: string;
+  /** @maxLength 200 */
+  reason_field?: string;
+  /** @maxItems 100 */
+  choices?: RemoteOutputApiChoicesItem[];
+}
+
+export type RemoteDefinitionApiRetryOnItem =
+  (typeof RemoteDefinitionApiRetryOnItem)[keyof typeof RemoteDefinitionApiRetryOnItem];
+
+export const RemoteDefinitionApiRetryOnItem = {
+  NUMBER_429: "429",
+  "5xx": "5xx",
+  timeout: "timeout",
+} as const;
+
+export type RemoteDefinitionApiSend =
+  (typeof RemoteDefinitionApiSend)[keyof typeof RemoteDefinitionApiSend];
+
+export const RemoteDefinitionApiSend = {
+  row: "row",
+  trace: "trace",
+} as const;
+
+export type RemoteDefinitionApiMapping = { [key: string]: string };
+
+export interface RemoteDefinitionApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  auth?: RemoteAuthApi;
+  mapping?: RemoteDefinitionApiMapping;
+  output?: RemoteOutputApi;
+  /**
+   * @minimum 5000
+   * @maximum 30000
+   */
+  timeout_ms?: number;
+  /**
+   * @minimum 0
+   * @maximum 3
+   */
+  retries?: number;
+  retry_on?: RemoteDefinitionApiRetryOnItem[];
+  /**
+   * @minimum 1
+   * @maximum 8
+   */
+  calls_at_a_time?: number;
+  send?: RemoteDefinitionApiSend;
+}
+
+export interface RemoteSaveApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 1000 */
+  description?: string;
+  remote?: RemoteDefinitionApi;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  rotate_secret?: boolean;
+}
+
+export type RemotePublicAuthApiOauth = { [key: string]: string };
+
+export interface RemotePublicAuthApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  header_name?: string;
+  /** @minLength 1 */
+  token_last4?: string;
+  client_secret_set?: boolean;
+  /** @minLength 1 */
+  previous_valid_until?: string;
+  oauth?: RemotePublicAuthApiOauth;
+}
+
+export type RemotePublicDefinitionApiMapping = { [key: string]: string };
+
+export type RemotePublicDefinitionApiOutput = { [key: string]: string };
+
+export interface RemotePublicDefinitionApi {
+  /** @minLength 1 */
+  url: string;
+  auth: RemotePublicAuthApi;
+  mapping: RemotePublicDefinitionApiMapping;
+  output: RemotePublicDefinitionApiOutput;
+  timeout_ms: number;
+  retries: number;
+  retry_on: string[];
+  calls_at_a_time: number;
+  /** @minLength 1 */
+  send: string;
+}
+
+export interface RemoteSigningApi {
+  /** @minLength 1 */
+  previous_valid_until: string;
+}
+
+export interface RemoteScoreRunCallsApi {
+  /** @minimum 0 */
+  calls: number;
+  /** @minimum 0 */
+  cells: number;
+}
+
+export type RemoteDetailApiScoreRunOptionsItem = { [key: string]: string };
+
+export type RemoteDetailApiTestRowsItem = { [key: string]: string };
+
+export interface RemoteDetailApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  /** @minLength 1 */
+  eval_type: string;
+  pass_threshold: number;
+  remote: RemotePublicDefinitionApi;
+  /** @minLength 1 */
+  version: string;
+  /** @minLength 1 */
+  host: string;
+  signing: RemoteSigningApi;
+  /**
+   * Shown once, when a signed scorer is created or its secret rotated.
+   * @minLength 1
+   */
+  signing_secret?: string;
+  score_run_options?: RemoteDetailApiScoreRunOptionsItem[];
+  score_run_calls?: RemoteScoreRunCallsApi;
+  test_rows?: RemoteDetailApiTestRowsItem[];
+}
+
+export interface RemoteDetailResponseApi {
+  result: RemoteDetailApi;
+}
+
 export type DagCreateRequestApiOutputType =
   (typeof DagCreateRequestApiOutputType)[keyof typeof DagCreateRequestApiOutputType];
 
@@ -16363,6 +16557,7 @@ export const EvalListFiltersApiEvalTypeItem = {
   code: "code",
   agent: "agent",
   dag: "dag",
+  remote: "remote",
 } as const;
 
 export type EvalListFiltersApiEvalTypeNotItem =
@@ -16373,6 +16568,7 @@ export const EvalListFiltersApiEvalTypeNotItem = {
   code: "code",
   agent: "agent",
   dag: "dag",
+  remote: "remote",
 } as const;
 
 export type EvalListFiltersApiOutputTypeItem =
@@ -16478,6 +16674,84 @@ export interface EvalTemplateListResponseResultApi {
 export interface EvalTemplateListResponseApi {
   status: boolean;
   result: EvalTemplateListResponseResultApi;
+}
+
+export type RemoteJobApiStatus =
+  (typeof RemoteJobApiStatus)[keyof typeof RemoteJobApiStatus];
+
+export const RemoteJobApiStatus = {
+  queued: "queued",
+  calling: "calling",
+  scoring: "scoring",
+  done: "done",
+  failed: "failed",
+} as const;
+
+export type RemoteJobApiResult = { [key: string]: string };
+
+export interface RemoteJobApi {
+  job_id: string;
+  status: RemoteJobApiStatus;
+  /** @minimum 0 */
+  sent: number;
+  /** @minimum 0 */
+  total: number;
+  /** @minimum 0 */
+  failed: number;
+  result: RemoteJobApiResult;
+  error: string;
+}
+
+export interface RemoteJobResponseApi {
+  result: RemoteJobApi;
+}
+
+export type RemoteTestApiInputs = { [key: string]: string };
+
+export type RemoteTestApiMapping = { [key: string]: string };
+
+export type RemoteTestApiOutput = { [key: string]: unknown };
+
+export interface RemoteTestApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+  /** @maxLength 1000 */
+  description?: string;
+  remote?: RemoteDefinitionApi;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  rotate_secret?: boolean;
+  template_id?: string;
+  dataset_id?: string;
+  row_id?: string;
+  inputs?: RemoteTestApiInputs;
+  mapping?: RemoteTestApiMapping;
+  output?: RemoteTestApiOutput;
+}
+
+export type RemoteTestResultApiRequest = { [key: string]: string };
+
+export type RemoteTestResultApiTriesItem = { [key: string]: string };
+
+export type RemoteTestResultApiVerdict = { [key: string]: string };
+
+export type RemoteTestResultApiResponse = { [key: string]: string };
+
+export interface RemoteTestResultApi {
+  request: RemoteTestResultApiRequest;
+  tries: RemoteTestResultApiTriesItem[];
+  verdict?: RemoteTestResultApiVerdict;
+  response?: RemoteTestResultApiResponse;
+}
+
+export interface RemoteTestResponseApi {
+  result: RemoteTestResultApi;
 }
 
 export interface CompositeEvalDetailResponseResultApi {
@@ -16977,6 +17251,22 @@ export interface JudgeAgreementResultApi {
 export interface JudgeAgreementResponseApi {
   status: boolean;
   result: JudgeAgreementResultApi;
+}
+
+export interface RemoteScoreRunApi {
+  run_id: string;
+  /** @maxItems 1000 */
+  row_ids?: string[];
+}
+
+export interface RemoteJobQueuedApi {
+  job_id: string;
+  /** @minLength 1 */
+  status: string;
+}
+
+export interface RemoteScoreRunResponseApi {
+  result: RemoteJobQueuedApi;
 }
 
 export type EvalTemplateUpdateV2RequestApiJevMapping = {
@@ -82838,6 +83128,29 @@ export type ModelHubEvalTemplatesJudgeAgreementListSource =
 export const ModelHubEvalTemplatesJudgeAgreementListSource = {
   dataset: "dataset",
   experiment: "experiment",
+} as const;
+
+export type EvalTemplateRemoteReadParams = {
+  run_id?: string;
+  /**
+   * Comma-separated row ids of the run (score-run-calls only).
+   * @minLength 1
+   * @maxLength 40000
+   */
+  row_ids?: string;
+  /**
+   * score-run: settled runs that can be scored; score-run-calls: the calls a run (or row_ids of it) would make; test: rows to test on.
+   */
+  for?: EvalTemplateRemoteReadFor;
+};
+
+export type EvalTemplateRemoteReadFor =
+  (typeof EvalTemplateRemoteReadFor)[keyof typeof EvalTemplateRemoteReadFor];
+
+export const EvalTemplateRemoteReadFor = {
+  "score-run": "score-run",
+  "score-run-calls": "score-run-calls",
+  test: "test",
 } as const;
 
 export type ModelHubEvalTemplatesUsageListParams = {

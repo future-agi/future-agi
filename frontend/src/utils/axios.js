@@ -1777,6 +1777,22 @@ export const endpoints = {
         apiPath("/model-hub/eval-templates/{template_id}/dag/paths/", {
           template_id: templateId,
         }),
+      // Remote scorers: create, GET · PATCH, Test on one row, Score a run,
+      // the job's progress
+      createRemote: apiPath("/model-hub/eval-templates/create-remote/"),
+      remote: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/remote/", {
+          template_id: templateId,
+        }),
+      remoteTest: apiPath("/model-hub/eval-templates/remote/test/"),
+      remoteScoreRun: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/remote/score-run/", {
+          template_id: templateId,
+        }),
+      remoteJob: (jobId) =>
+        apiPath("/model-hub/eval-templates/remote/jobs/{job_id}/", {
+          job_id: jobId,
+        }),
     },
   },
   stripe: {

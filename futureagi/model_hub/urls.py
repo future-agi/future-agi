@@ -1791,3 +1791,38 @@ urlpatterns += [
         name="dag-paths",
     ),
 ]
+
+# Remote scorers: author, test on one row, score a settled run in the background.
+from model_hub.views.remote_eval import (  # noqa: E402
+    RemoteCreateView,
+    RemoteDetailView,
+    RemoteJobView,
+    RemoteScoreRunView,
+    RemoteTestView,
+)
+
+urlpatterns += [
+    path(
+        "eval-templates/create-remote/",
+        RemoteCreateView.as_view(),
+        name="remote-eval-create",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/remote/",
+        RemoteDetailView.as_view(),
+        name="remote-eval-detail",
+    ),
+    path(
+        "eval-templates/remote/test/", RemoteTestView.as_view(), name="remote-eval-test"
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/remote/score-run/",
+        RemoteScoreRunView.as_view(),
+        name="remote-eval-score-run",
+    ),
+    path(
+        "eval-templates/remote/jobs/<uuid:job_id>/",
+        RemoteJobView.as_view(),
+        name="remote-eval-job",
+    ),
+]

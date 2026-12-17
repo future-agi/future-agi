@@ -723,6 +723,7 @@ import type {
   EvalTemplateListResponseApi,
   EvalTemplateNamesRequestApi,
   EvalTemplateNamesResponseApi,
+  EvalTemplateRemoteReadParams,
   EvalTemplateUpdateResponseApi,
   EvalTemplateUpdateV2RequestApi,
   EvalTemplateVersionCreateRequestApi,
@@ -1697,6 +1698,13 @@ import type {
   RecoveryCodesRemainingResponseApi,
   RefreshApi,
   ReliabilityApi,
+  RemoteDetailResponseApi,
+  RemoteJobResponseApi,
+  RemoteSaveApi,
+  RemoteScoreRunApi,
+  RemoteScoreRunResponseApi,
+  RemoteTestApi,
+  RemoteTestResponseApi,
   RenewGroupingFeatureApi,
   ReplaySessionApi,
   ReplaySessionListApi,
@@ -48697,6 +48705,82 @@ export const modelHubEvalTemplatesCreateCompositeCreate = async (
   );
 };
 
+export type evalTemplateRemoteCreateResponse200 = {
+  data: RemoteDetailResponseApi;
+  status: 200;
+};
+
+export type evalTemplateRemoteCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type evalTemplateRemoteCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type evalTemplateRemoteCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type evalTemplateRemoteCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type evalTemplateRemoteCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type evalTemplateRemoteCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type evalTemplateRemoteCreateResponseSuccess =
+  evalTemplateRemoteCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type evalTemplateRemoteCreateResponseError = (
+  | evalTemplateRemoteCreateResponse400
+  | evalTemplateRemoteCreateResponse403
+  | evalTemplateRemoteCreateResponse404
+  | evalTemplateRemoteCreateResponse409
+  | evalTemplateRemoteCreateResponse500
+  | evalTemplateRemoteCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type evalTemplateRemoteCreateResponse =
+  | evalTemplateRemoteCreateResponseSuccess
+  | evalTemplateRemoteCreateResponseError;
+
+export const getEvalTemplateRemoteCreateUrl = () => {
+  return `/model-hub/eval-templates/create-remote/`;
+};
+
+/**
+ * Create a remote scorer: an HTTPS service that scores one row. A signed scorer's secret is returned once.
+ */
+export const evalTemplateRemoteCreate = async (
+  remoteSaveApi: RemoteSaveApi,
+  options?: RequestInit,
+): Promise<evalTemplateRemoteCreateResponse> => {
+  return apiMutator<evalTemplateRemoteCreateResponse>(
+    getEvalTemplateRemoteCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(remoteSaveApi),
+    },
+  );
+};
+
 export type modelHubEvalTemplatesCreateDagCreateResponse200 = {
   data: DagCreateResponseApi;
   status: 200;
@@ -49150,6 +49234,156 @@ export const modelHubEvalTemplatesListCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(evalListRequestApi),
+    },
+  );
+};
+
+export type evalTemplateRemoteJobReadResponse200 = {
+  data: RemoteJobResponseApi;
+  status: 200;
+};
+
+export type evalTemplateRemoteJobReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type evalTemplateRemoteJobReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type evalTemplateRemoteJobReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type evalTemplateRemoteJobReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type evalTemplateRemoteJobReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type evalTemplateRemoteJobReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type evalTemplateRemoteJobReadResponseSuccess =
+  evalTemplateRemoteJobReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type evalTemplateRemoteJobReadResponseError = (
+  | evalTemplateRemoteJobReadResponse400
+  | evalTemplateRemoteJobReadResponse403
+  | evalTemplateRemoteJobReadResponse404
+  | evalTemplateRemoteJobReadResponse409
+  | evalTemplateRemoteJobReadResponse500
+  | evalTemplateRemoteJobReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type evalTemplateRemoteJobReadResponse =
+  | evalTemplateRemoteJobReadResponseSuccess
+  | evalTemplateRemoteJobReadResponseError;
+
+export const getEvalTemplateRemoteJobReadUrl = (jobId: string) => {
+  return `/model-hub/eval-templates/remote/jobs/${jobId}/`;
+};
+
+/**
+ * Progress of a remote scoring job; when done, the child run and each row's verdict.
+ */
+export const evalTemplateRemoteJobRead = async (
+  jobId: string,
+  options?: RequestInit,
+): Promise<evalTemplateRemoteJobReadResponse> => {
+  return apiMutator<evalTemplateRemoteJobReadResponse>(
+    getEvalTemplateRemoteJobReadUrl(jobId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type evalTemplateRemoteTestResponse200 = {
+  data: RemoteTestResponseApi;
+  status: 200;
+};
+
+export type evalTemplateRemoteTestResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type evalTemplateRemoteTestResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type evalTemplateRemoteTestResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type evalTemplateRemoteTestResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type evalTemplateRemoteTestResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type evalTemplateRemoteTestResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type evalTemplateRemoteTestResponseSuccess =
+  evalTemplateRemoteTestResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type evalTemplateRemoteTestResponseError = (
+  | evalTemplateRemoteTestResponse400
+  | evalTemplateRemoteTestResponse403
+  | evalTemplateRemoteTestResponse404
+  | evalTemplateRemoteTestResponse409
+  | evalTemplateRemoteTestResponse500
+  | evalTemplateRemoteTestResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type evalTemplateRemoteTestResponse =
+  | evalTemplateRemoteTestResponseSuccess
+  | evalTemplateRemoteTestResponseError;
+
+export const getEvalTemplateRemoteTestUrl = () => {
+  return `/model-hub/eval-templates/remote/test/`;
+};
+
+/**
+ * Call a saved or unsaved remote scorer once, on typed inputs or one dataset row, and show the redacted request, answer and verdict.
+ */
+export const evalTemplateRemoteTest = async (
+  remoteTestApi: RemoteTestApi,
+  options?: RequestInit,
+): Promise<evalTemplateRemoteTestResponse> => {
+  return apiMutator<evalTemplateRemoteTestResponse>(
+    getEvalTemplateRemoteTestUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(remoteTestApi),
     },
   );
 };
@@ -50127,6 +50361,254 @@ export const modelHubEvalTemplatesJudgeAgreementList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type evalTemplateRemoteReadResponse200 = {
+  data: RemoteDetailResponseApi;
+  status: 200;
+};
+
+export type evalTemplateRemoteReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type evalTemplateRemoteReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type evalTemplateRemoteReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type evalTemplateRemoteReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type evalTemplateRemoteReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type evalTemplateRemoteReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type evalTemplateRemoteReadResponseSuccess =
+  evalTemplateRemoteReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type evalTemplateRemoteReadResponseError = (
+  | evalTemplateRemoteReadResponse400
+  | evalTemplateRemoteReadResponse403
+  | evalTemplateRemoteReadResponse404
+  | evalTemplateRemoteReadResponse409
+  | evalTemplateRemoteReadResponse500
+  | evalTemplateRemoteReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type evalTemplateRemoteReadResponse =
+  | evalTemplateRemoteReadResponseSuccess
+  | evalTemplateRemoteReadResponseError;
+
+export const getEvalTemplateRemoteReadUrl = (
+  templateId: string,
+  params?: EvalTemplateRemoteReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/remote/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/remote/`;
+};
+
+/**
+ * A remote scorer's definition without credentials; ?for= adds the runs it can score, a run's call count, or rows to test on.
+ */
+export const evalTemplateRemoteRead = async (
+  templateId: string,
+  params?: EvalTemplateRemoteReadParams,
+  options?: RequestInit,
+): Promise<evalTemplateRemoteReadResponse> => {
+  return apiMutator<evalTemplateRemoteReadResponse>(
+    getEvalTemplateRemoteReadUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type evalTemplateRemoteUpdateResponse200 = {
+  data: RemoteDetailResponseApi;
+  status: 200;
+};
+
+export type evalTemplateRemoteUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type evalTemplateRemoteUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type evalTemplateRemoteUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type evalTemplateRemoteUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type evalTemplateRemoteUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type evalTemplateRemoteUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type evalTemplateRemoteUpdateResponseSuccess =
+  evalTemplateRemoteUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type evalTemplateRemoteUpdateResponseError = (
+  | evalTemplateRemoteUpdateResponse400
+  | evalTemplateRemoteUpdateResponse403
+  | evalTemplateRemoteUpdateResponse404
+  | evalTemplateRemoteUpdateResponse409
+  | evalTemplateRemoteUpdateResponse500
+  | evalTemplateRemoteUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type evalTemplateRemoteUpdateResponse =
+  | evalTemplateRemoteUpdateResponseSuccess
+  | evalTemplateRemoteUpdateResponseError;
+
+export const getEvalTemplateRemoteUpdateUrl = (templateId: string) => {
+  return `/model-hub/eval-templates/${templateId}/remote/`;
+};
+
+/**
+ * Edit a remote scorer or rotate its signing secret. A changed destination or identity needs its credential typed again.
+ */
+export const evalTemplateRemoteUpdate = async (
+  templateId: string,
+  remoteSaveApi: RemoteSaveApi,
+  options?: RequestInit,
+): Promise<evalTemplateRemoteUpdateResponse> => {
+  return apiMutator<evalTemplateRemoteUpdateResponse>(
+    getEvalTemplateRemoteUpdateUrl(templateId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(remoteSaveApi),
+    },
+  );
+};
+
+export type evalTemplateRemoteScoreRunResponse202 = {
+  data: RemoteScoreRunResponseApi;
+  status: 202;
+};
+
+export type evalTemplateRemoteScoreRunResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type evalTemplateRemoteScoreRunResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type evalTemplateRemoteScoreRunResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type evalTemplateRemoteScoreRunResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type evalTemplateRemoteScoreRunResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type evalTemplateRemoteScoreRunResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 202 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type evalTemplateRemoteScoreRunResponseSuccess =
+  evalTemplateRemoteScoreRunResponse202 & {
+    headers: ApiResponseHeaders;
+  };
+export type evalTemplateRemoteScoreRunResponseError = (
+  | evalTemplateRemoteScoreRunResponse400
+  | evalTemplateRemoteScoreRunResponse403
+  | evalTemplateRemoteScoreRunResponse404
+  | evalTemplateRemoteScoreRunResponse409
+  | evalTemplateRemoteScoreRunResponse500
+  | evalTemplateRemoteScoreRunResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type evalTemplateRemoteScoreRunResponse =
+  | evalTemplateRemoteScoreRunResponseSuccess
+  | evalTemplateRemoteScoreRunResponseError;
+
+export const getEvalTemplateRemoteScoreRunUrl = (templateId: string) => {
+  return `/model-hub/eval-templates/${templateId}/remote/score-run/`;
+};
+
+/**
+ * Queue a background job that scores a settled run's rows (all, or row_ids) with the remote scorer into a new child run. The source run is never modified.
+ */
+export const evalTemplateRemoteScoreRun = async (
+  templateId: string,
+  remoteScoreRunApi: RemoteScoreRunApi,
+  options?: RequestInit,
+): Promise<evalTemplateRemoteScoreRunResponse> => {
+  return apiMutator<evalTemplateRemoteScoreRunResponse>(
+    getEvalTemplateRemoteScoreRunUrl(templateId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(remoteScoreRunApi),
     },
   );
 };

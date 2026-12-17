@@ -2373,7 +2373,8 @@
                         "llm",
                         "code",
                         "agent",
-                        "dag"
+                        "dag",
+                        "remote"
                       ]
                     }
                   },
@@ -2385,7 +2386,8 @@
                         "llm",
                         "code",
                         "agent",
-                        "dag"
+                        "dag",
+                        "remote"
                       ]
                     }
                   },
