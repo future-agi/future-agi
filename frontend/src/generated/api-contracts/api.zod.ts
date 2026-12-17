@@ -11446,7 +11446,9 @@ export const ApiDeploymentInfoListResponse = zod.object({
   sampling does.
 - routing: per-query-type routing configuration
 
-No authentication required (intended for infrastructure monitoring).
+Unauthenticated readiness checks receive only the readiness status.
+Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
+receive the full replication and routing diagnostics.
  * @summary Health check endpoint for the ClickHouse analytics backend.
  */
 
@@ -21900,6 +21902,71 @@ export const ModelHubCustomModelsUpdateMetricCreateBody = zod.object({
 export const ModelHubCustomModelsUpdateMetricCreateResponse = zod.object({
   status: zod.string().min(1),
   message: zod.string().min(1),
+});
+
+/**
+ * Rows are append-only: a new price applies to spans that start at or after
+its effective_from; stored span costs are never re-priced.
+ * @summary Effective-dated prices of a custom model (USD per 1M tokens).
+ */
+export const ModelHubCustomModelsPricesListParams = zod.object({
+  id: zod.string(),
+});
+
+export const ModelHubCustomModelsPricesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.array(
+    zod.object({
+      id: zod.guid(),
+      effective_from: zod.iso.datetime({ offset: true }),
+      input_token_cost: zod.number(),
+      output_token_cost: zod.number(),
+      cache_read_token_cost: zod.number(),
+      cache_write_token_cost: zod.number(),
+      reasoning_token_cost: zod.number(),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * Rows are append-only: a new price applies to spans that start at or after
+its effective_from; stored span costs are never re-priced.
+ * @summary Effective-dated prices of a custom model (USD per 1M tokens).
+ */
+export const ModelHubCustomModelsPricesCreateParams = zod.object({
+  id: zod.string(),
+});
+
+export const modelHubCustomModelsPricesCreateBodyLateSpansOnlyDefault = false;
+
+export const ModelHubCustomModelsPricesCreateBody = zod.object({
+  effective_from: zod.iso.datetime({ offset: true }),
+  input_token_cost: zod.number(),
+  output_token_cost: zod.number(),
+  cache_read_token_cost: zod.number().optional(),
+  cache_write_token_cost: zod.number().optional(),
+  reasoning_token_cost: zod.number().optional(),
+  late_spans_only: zod
+    .boolean()
+    .default(modelHubCustomModelsPricesCreateBodyLateSpansOnlyDefault)
+    .describe(
+      "A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window.",
+    ),
+});
+
+export const ModelHubCustomModelsPricesCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    effective_from: zod.iso.datetime({ offset: true }),
+    input_token_cost: zod.number(),
+    output_token_cost: zod.number(),
+    cache_read_token_cost: zod.number(),
+    cache_write_token_cost: zod.number(),
+    reasoning_token_cost: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+  }),
 });
 
 export const ModelHubDatasetFoldersListResponse = zod.object({

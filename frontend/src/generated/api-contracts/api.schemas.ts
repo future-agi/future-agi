@@ -10398,6 +10398,38 @@ export interface CustomAIModelDefaultMetricRequestApi {
   metric_id: string;
 }
 
+export interface CustomAIModelPriceApi {
+  id: string;
+  effective_from: string;
+  input_token_cost: number;
+  output_token_cost: number;
+  cache_read_token_cost: number;
+  cache_write_token_cost: number;
+  reasoning_token_cost: number;
+  created_at: string;
+}
+
+export interface CustomAIModelPriceListResponseApi {
+  status: boolean;
+  result: CustomAIModelPriceApi[];
+}
+
+export interface CustomAIModelPriceRequestApi {
+  effective_from: string;
+  input_token_cost: number;
+  output_token_cost: number;
+  cache_read_token_cost?: number;
+  cache_write_token_cost?: number;
+  reasoning_token_cost?: number;
+  /** A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window. */
+  late_spans_only?: boolean;
+}
+
+export interface CustomAIModelPriceResponseApi {
+  status: boolean;
+  result: CustomAIModelPriceApi;
+}
+
 export interface FolderItemApi {
   id: string;
   /** @minLength 1 */

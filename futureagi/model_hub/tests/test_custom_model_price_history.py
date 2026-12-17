@@ -468,6 +468,9 @@ def test_organization_level_model_is_read_only_in_a_workspace(
     auth_client, organization, user
 ):
     org_model = _model(organization, None, user, name="org-level-model")
+    # Saving inside a workspace context assigns that workspace; an
+    # organization-level row has none.
+    CustomAIModel.all_objects.filter(pk=org_model.pk).update(workspace=None)
     response = auth_client.get(_prices_url(org_model.id))
     assert response.status_code == 200, response.data
     assert len(response.data["result"]) == 1

@@ -15445,6 +15445,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/custom_models/{id}/prices/": {
+      get: {
+        operationId: "model-hub_custom_models_prices_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CustomAIModelPriceListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "model-hub_custom_models_prices_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/CustomAIModelPriceRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/CustomAIModelPriceResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/dataset-folders/": {
       get: {
         operationId: "model-hub_dataset-folders_list",
@@ -91371,6 +91435,76 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CustomAIModelPriceListResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CustomAIModelPrice",
+          },
+        },
+      },
+    },
+    CustomAIModelPriceRequest: {
+      required: ["effective_from", "input_token_cost", "output_token_cost"],
+      type: "object",
+      properties: {
+        effective_from: {
+          title: "Effective from",
+          type: "string",
+          format: "date-time",
+        },
+        input_token_cost: {
+          title: "Input token cost",
+          type: "number",
+        },
+        output_token_cost: {
+          title: "Output token cost",
+          type: "number",
+        },
+        cache_read_token_cost: {
+          title: "Cache read token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        cache_write_token_cost: {
+          title: "Cache write token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        reasoning_token_cost: {
+          title: "Reasoning token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        late_spans_only: {
+          title: "Late spans only",
+          description:
+            "A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window.",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
+    CustomAIModelPriceResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/CustomAIModelPrice",
+        },
+      },
+    },
     CustomAIModelUpdateRequest: {
       type: "object",
       properties: {
@@ -153173,6 +153307,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
         config_json: {
           title: "Config json",
           type: "object",
+        },
+      },
+    },
+    CustomAIModelPrice: {
+      required: [
+        "id",
+        "effective_from",
+        "input_token_cost",
+        "output_token_cost",
+        "cache_read_token_cost",
+        "cache_write_token_cost",
+        "reasoning_token_cost",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        effective_from: {
+          title: "Effective from",
+          type: "string",
+          format: "date-time",
+        },
+        input_token_cost: {
+          title: "Input token cost",
+          type: "number",
+        },
+        output_token_cost: {
+          title: "Output token cost",
+          type: "number",
+        },
+        cache_read_token_cost: {
+          title: "Cache read token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        cache_write_token_cost: {
+          title: "Cache write token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        reasoning_token_cost: {
+          title: "Reasoning token cost",
+          type: "number",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
