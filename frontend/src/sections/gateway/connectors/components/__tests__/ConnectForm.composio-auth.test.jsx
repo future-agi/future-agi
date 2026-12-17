@@ -151,7 +151,11 @@ const STRIPE_KEY_ONLY_APP = {
   providers: [
     {
       id: "api-key",
-      credential: { mode: "shared", kind: "api_key", label: "Pinecone API key" },
+      credential: {
+        mode: "shared",
+        kind: "api_key",
+        label: "Pinecone API key",
+      },
     },
   ],
 };
@@ -215,9 +219,10 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
     expect(payload.credential).toBeUndefined();
 
     // Also verify addRequestBody never emits credential for managed_vendor.
-    expect(
-      addRequestBody(PARALLEL_MANAGED, {}, "should-never-send"),
-    ).toEqual({ provider: "managed", url_variables: {} });
+    expect(addRequestBody(PARALLEL_MANAGED, {}, "should-never-send")).toEqual({
+      provider: "managed",
+      url_variables: {},
+    });
 
     // Switch to BYO API key.
     await user.click(
@@ -226,9 +231,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
     expect(
       screen.getByPlaceholderText("Paste your Parallel Search API key"),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Connect" }),
-    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Connect" })).toBeDisabled();
 
     // Switch back to Instant Managed.
     await user.click(
@@ -292,7 +295,7 @@ describe("Composio-class ConnectForm — Instant Managed & OAuth Dual-Mode", () 
 describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
   const catalog = [PARALLEL_APP, GITHUB_APP, LINEAR_APP, STRIPE_KEY_ONLY_APP];
 
-  it("renders All | Instant Managed | 1-Click OAuth | API Key pills and updates filter", async () => {
+  it("renders All | Instant managed | 1-Click OAuth | API Key pills and updates filter", async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     renderMcp(
@@ -316,7 +319,7 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       "true",
     );
     await user.click(
-      within(bar).getByRole("button", { name: "Instant Managed" }),
+      within(bar).getByRole("button", { name: "Instant managed" }),
     );
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ auth: "managed_vendor" }),
@@ -366,12 +369,20 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       providers: [
         {
           id: "oauth",
-          credential: { mode: "per_user", kind: "oauth2", label: "Slack OAuth" },
+          credential: {
+            mode: "per_user",
+            kind: "oauth2",
+            label: "Slack OAuth",
+          },
           connect: {
             served: true,
             one_click_ready: false,
             state: "registration_required",
-            own_app: { client_group: "slack", redirect_uri: "", required: true },
+            own_app: {
+              client_group: "slack",
+              redirect_uri: "",
+              required: true,
+            },
           },
         },
         {
@@ -411,7 +422,11 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       providers: [
         {
           id: "mcp",
-          credential: { mode: "per_user", kind: "mcp_oauth", label: "Notion OAuth" },
+          credential: {
+            mode: "per_user",
+            kind: "mcp_oauth",
+            label: "Notion OAuth",
+          },
           connect: { served: true, configure_oauth: true },
         },
       ],
@@ -430,7 +445,11 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
       providers: [
         {
           id: "managed",
-          credential: { mode: "none", kind: "managed_vendor", label: "Managed" },
+          credential: {
+            mode: "none",
+            kind: "managed_vendor",
+            label: "Managed",
+          },
         },
       ],
     };
@@ -524,7 +543,10 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
         {
           id: "managed",
           managed_ready: false,
-          connect: { served: false, reason: "managed_vendor_key_not_configured" },
+          connect: {
+            served: false,
+            reason: "managed_vendor_key_not_configured",
+          },
           credential: {
             mode: "none",
             kind: "managed_vendor",
@@ -534,7 +556,11 @@ describe("IntegrationsFilterBar Auth-Mode Pills & Catalog Filtering", () => {
         },
         {
           id: "api-key",
-          credential: { mode: "shared", kind: "api_key", label: "Tavily API key" },
+          credential: {
+            mode: "shared",
+            kind: "api_key",
+            label: "Tavily API key",
+          },
         },
       ],
     };

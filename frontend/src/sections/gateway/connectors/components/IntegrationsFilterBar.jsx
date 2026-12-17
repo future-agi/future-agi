@@ -54,9 +54,15 @@ const VIEW_BUTTON = {
 };
 // The unselected category pill's surface, shared by "More categories".
 const pillSurface = (theme) =>
-  alpha(theme.palette.text.primary, theme.palette.mode === "dark" ? 0.04 : 0.025);
+  alpha(
+    theme.palette.text.primary,
+    theme.palette.mode === "dark" ? 0.04 : 0.025,
+  );
 const pillHover = (theme) =>
-  alpha(theme.palette.text.primary, theme.palette.mode === "dark" ? 0.09 : 0.06);
+  alpha(
+    theme.palette.text.primary,
+    theme.palette.mode === "dark" ? 0.09 : 0.06,
+  );
 const MENU_OPTION = {
   ...CONTROL,
   whiteSpace: "normal",
@@ -342,7 +348,10 @@ export default function IntegrationsFilterBar({
                       ml: -1,
                       mr: 0.25,
                       color: "text.tertiary",
-                      "&:hover": { bgcolor: "transparent", color: "text.primary" },
+                      "&:hover": {
+                        bgcolor: "transparent",
+                        color: "text.primary",
+                      },
                     }}
                   >
                     <Iconify icon="solar:magnifer-linear" width={16} />
@@ -424,7 +433,7 @@ export default function IntegrationsFilterBar({
         </Box>
       </Box>
 
-      {/* Auth-mode filter pills: All | Instant Managed | 1-Click OAuth | API Key */}
+      {/* Auth-mode filter pills: All | Instant managed | 1-Click OAuth | API Key */}
       <Box
         role="group"
         aria-label="Auth mode"
@@ -446,9 +455,9 @@ export default function IntegrationsFilterBar({
         </Typography>
         {[
           { id: null, label: "All" },
-          { id: "managed_vendor", label: "Instant Managed" },
+          { id: "managed_vendor", label: "Instant managed" },
           { id: "oauth", label: "1-Click OAuth" },
-          { id: "byo_oauth", label: "Bring Your Own OAuth App" },
+          { id: "byo_oauth", label: "Bring your own OAuth app" },
           { id: "api_key", label: "API Key" },
         ]
           .filter(
@@ -458,20 +467,20 @@ export default function IntegrationsFilterBar({
               (authOptions || []).some((opt) => opt.id === item.id),
           )
           .map((item) => {
-          const selected = (filters.auth || null) === item.id;
-          return (
-            <CategoryPill
-              key={item.id ?? "all"}
-              label={item.label}
-              selected={selected}
-              onClick={() =>
-                set({
-                  auth: item.id === null ? null : selected ? null : item.id,
-                })
-              }
-            />
-          );
-        })}
+            const selected = (filters.auth || null) === item.id;
+            return (
+              <CategoryPill
+                key={item.id ?? "all"}
+                label={item.label}
+                selected={selected}
+                onClick={() =>
+                  set({
+                    auth: item.id === null ? null : selected ? null : item.id,
+                  })
+                }
+              />
+            );
+          })}
       </Box>
 
       {/* Modern pill category filter strip */}
@@ -631,7 +640,14 @@ export default function IntegrationsFilterBar({
           pt: 0.25,
         }}
       >
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.25, flexWrap: "wrap" }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.25,
+            flexWrap: "wrap",
+          }}
+        >
           <Typography
             typography="s2"
             color="text.secondary"

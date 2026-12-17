@@ -211,18 +211,21 @@ describe("Marketplace vendor variant grouping and header counts", () => {
     };
   });
 
-  it("shows separate unique-app and connection-method counts in header and groups Grafana variants into one ready-first card on search", async () => {
+  it("shows separate unique-app and connection-method counts once, in the metric strip, and groups Grafana variants into one ready-first card on search", async () => {
     renderCatalog();
 
     await screen.findByTestId("row-grafana");
 
+    // The counts show once: in the metric strip, not again in the subtitle.
     const header = screen.getByTestId("integrations-page");
-    expect(header).toHaveTextContent("3 unique apps");
-    expect(header).toHaveTextContent("5 connection methods");
+    expect(header).not.toHaveTextContent("unique apps");
 
     const metricsStrip = screen.getByTestId("connectors-metrics-strip");
-    expect(metricsStrip).toHaveTextContent("3 unique apps");
-    expect(metricsStrip).toHaveTextContent("3 ready · 5 connection methods");
+    const metric = (label) =>
+      within(metricsStrip).getByText(label).closest("dt").nextElementSibling;
+    expect(metric("Apps")).toHaveTextContent("3");
+    expect(metric("Connection methods")).toHaveTextContent("5");
+    expect(metricsStrip).toHaveTextContent("3 ready");
 
     const searchInput = screen.getByRole("textbox", { name: "Search apps" });
     await userEvent.type(searchInput, "Grafana");
@@ -250,7 +253,9 @@ describe("Marketplace vendor variant grouping and header counts", () => {
       within(grafanaCard).getByRole("button", { name: /Grafana Cloud/i }),
     );
 
-    const drawerMethods = await screen.findByTestId("drawer-connection-methods");
+    const drawerMethods = await screen.findByTestId(
+      "drawer-connection-methods",
+    );
     const drawerItems = within(drawerMethods).getAllByTestId(
       /^drawer-connection-method-/,
     );
@@ -265,7 +270,9 @@ describe("Marketplace vendor variant grouping and header counts", () => {
   it("opens the grouped app drawer when deep-linked by a variant slug (?app=linear_mcp)", async () => {
     renderCatalog("/dashboard/gateway/connectors?app=linear_mcp");
 
-    const drawerMethods = await screen.findByTestId("drawer-connection-methods");
+    const drawerMethods = await screen.findByTestId(
+      "drawer-connection-methods",
+    );
     expect(drawerMethods).toHaveTextContent("Linear MCP");
     expect(drawerMethods).toHaveTextContent("Linear");
     expect(drawerMethods).toHaveTextContent(/connectors runtime/i);

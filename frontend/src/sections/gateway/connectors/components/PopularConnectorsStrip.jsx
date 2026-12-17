@@ -4,6 +4,7 @@ import Box from "@mui/material/Box";
 import ButtonBase from "@mui/material/ButtonBase";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
+import MetricStrip from "src/components/metric-strip";
 
 import { GatewayIcon } from "../../shell/gateway-icons";
 import { APP_STATUS, appToolCount, categoryLabel } from "../catalog-model";
@@ -29,6 +30,12 @@ const POPULAR_SLUGS = [
 
 const MAX_POPULAR = 10;
 
+const readyHint = (ready, total) =>
+  typeof ready === "number" && ready >= 0 && ready < total
+    ? `${ready.toLocaleString()} ready`
+    : undefined;
+
+// The catalog's real numbers, once, in the design system's metric strip.
 export function MarketplaceMetricsStrip({
   totalApps,
   uniqueApps = null,
@@ -38,137 +45,67 @@ export function MarketplaceMetricsStrip({
   verifiedCount = 0,
   totalTools,
   connectedCount = 0,
-  upstreamOAuth = true,
 }) {
   if (!totalApps) return null;
-  const appTotal = typeof uniqueApps === "number" && uniqueApps > 0 ? uniqueApps : totalApps;
-  const appNoun = appTotal === 1 ? "unique app" : "unique apps";
-  const connectorLabel =
-    typeof connectableApps === "number" &&
-    connectableApps >= 0 &&
-    connectableApps < appTotal
-      ? `${connectableApps.toLocaleString()} ready · ${appTotal.toLocaleString()} ${appNoun}`
-      : `${appTotal.toLocaleString()} ${appNoun}`;
+  const appTotal =
+    typeof uniqueApps === "number" && uniqueApps > 0 ? uniqueApps : totalApps;
   const methodTotal =
     typeof connectionMethods === "number" && connectionMethods > 0
       ? connectionMethods
       : 0;
-  const methodNoun =
-    methodTotal === 1 ? "connection method" : "connection methods";
-  const methodLabel =
-    methodTotal > 0
-      ? typeof readyConnectionMethods === "number" &&
-        readyConnectionMethods >= 0 &&
-        readyConnectionMethods < methodTotal
-        ? `${readyConnectionMethods.toLocaleString()} ready · ${methodTotal.toLocaleString()} ${methodNoun}`
-        : `${methodTotal.toLocaleString()} ${methodNoun}`
-      : null;
   const items = [
     {
-      icon: "integrations",
-      label: connectorLabel,
-      tone: "primary",
+      key: "apps",
+      label: "Apps",
+      value: appTotal.toLocaleString(),
+      hint: readyHint(connectableApps, appTotal),
     },
-    ...(methodLabel
+    ...(methodTotal > 0
       ? [
           {
-            icon: "routing",
-            label: methodLabel,
-            tone: "info",
+            key: "methods",
+            label: "Connection methods",
+            value: methodTotal.toLocaleString(),
+            hint: readyHint(readyConnectionMethods, methodTotal),
           },
         ]
       : []),
     ...(verifiedCount > 0
       ? [
           {
-            icon: "guardrails",
-            label: `${verifiedCount.toLocaleString()} verified`,
-            tone: "success",
+            key: "verified",
+            label: "Verified",
+            value: verifiedCount.toLocaleString(),
           },
         ]
       : []),
     ...(totalTools > 0
       ? [
           {
-            icon: "cache",
-            label: `${totalTools.toLocaleString()} catalog tool schemas`,
-            tone: "success",
+            key: "tools",
+            label: "Tool schemas",
+            value: totalTools.toLocaleString(),
           },
         ]
       : []),
-    {
-      icon: "keys",
-      label: upstreamOAuth ? "OAuth 2.0 + API key" : "Encrypted API key vault",
-      tone: "info",
-    },
-    {
-      icon: "routing",
-      label: "Virtual MCP",
-      tone: "secondary",
-    },
     ...(connectedCount > 0
       ? [
           {
-            icon: "guardrails",
-            label: `${connectedCount} connected`,
-            tone: "success",
+            key: "connected",
+            label: "Connected",
+            value: connectedCount.toLocaleString(),
           },
         ]
       : []),
   ];
 
-  // A compact inline row under the page subtitle: no frame of its own. Each
-  // pill is text.primary on a neutral text.primary tint (the label reads at
-  // full contrast in light and dark); only the icon carries the tone, as
-  // its `main` shade, which reads on both themes.
   return (
     <Box
-      component="ul"
       aria-label="Catalog at a glance"
+      role="group"
       data-testid="connectors-metrics-strip"
-      sx={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: 0.75,
-        m: 0,
-        mt: -0.5,
-        p: 0,
-        listStyle: "none",
-      }}
     >
-      {items.map((item) => (
-        <Box
-          component="li"
-          key={item.label}
-          sx={(theme) => ({
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 0.625,
-            height: 24,
-            px: 1.125,
-            borderRadius: "9999px",
-            bgcolor: alpha(theme.palette.text.primary, 0.06),
-            color: "text.primary",
-          })}
-        >
-          <GatewayIcon
-            name={item.icon}
-            size={13}
-            sx={{ color: `${item.tone}.main`, flexShrink: 0 }}
-            aria-hidden
-          />
-          <Typography
-            component="span"
-            typography="s3"
-            fontWeight={500}
-            color="text.primary"
-            sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}
-          >
-            {item.label}
-          </Typography>
-        </Box>
-      ))}
+      <MetricStrip items={items} wrap />
     </Box>
   );
 }
@@ -182,7 +119,6 @@ MarketplaceMetricsStrip.propTypes = {
   verifiedCount: PropTypes.number,
   totalTools: PropTypes.number.isRequired,
   connectedCount: PropTypes.number,
-  upstreamOAuth: PropTypes.bool,
 };
 
 export default function PopularConnectorsStrip({
@@ -195,7 +131,8 @@ export default function PopularConnectorsStrip({
     for (const app of apps || []) {
       if (!app) continue;
       if (app.id && !byId.has(app.id)) byId.set(app.id, app);
-      if (app.canonicalId && !byId.has(app.canonicalId)) byId.set(app.canonicalId, app);
+      if (app.canonicalId && !byId.has(app.canonicalId))
+        byId.set(app.canonicalId, app);
       for (const vid of app.variantIds || []) {
         if (vid && !byId.has(vid)) byId.set(vid, app);
       }
@@ -277,7 +214,8 @@ export default function PopularConnectorsStrip({
                 bgcolor: "background.paper",
                 textAlign: "left",
                 minWidth: 0,
-                transition: "border-color 140ms ease, background-color 140ms ease",
+                transition:
+                  "border-color 140ms ease, background-color 140ms ease",
                 "&:hover": {
                   borderColor: "text.secondary",
                   bgcolor: alpha(
