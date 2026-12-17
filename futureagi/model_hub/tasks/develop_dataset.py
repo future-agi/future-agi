@@ -374,6 +374,7 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
 
     from model_hub.services.knowledge_base_scope import (
         KnowledgeBaseUnavailable,
+        knowledge_base_has_indexed_content,
         resolve_scoped_knowledge_base,
     )
 
@@ -388,6 +389,8 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
         organization_id=dataset.organization_id,
         workspace_id=dataset.workspace_id,
     )
+    if not knowledge_base_has_indexed_content(kb):
+        raise KnowledgeBaseUnavailable()
     return str(kb.pk)
 
 
