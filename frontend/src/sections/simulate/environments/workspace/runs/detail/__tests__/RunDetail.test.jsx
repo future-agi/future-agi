@@ -367,7 +367,7 @@ vi.mock("../evaluate/EvaluateTab", () => ({
 // What a finding's Improve agent hands RunDetail, set by the test that clicks it.
 const insightsImprove = vi.hoisted(() => ({ args: null }));
 vi.mock("../insights/RunInsightsTab", () => ({
-  default: ({ onImproveAgent }) => (
+  default: ({ onImproveAgent, onShowCalls }) => (
     <div>
       insights tab
       {onImproveAgent ? (
@@ -378,6 +378,9 @@ vi.mock("../insights/RunInsightsTab", () => ({
           improve-agent
         </button>
       ) : null}
+      <button type="button" onClick={() => onShowCalls(["c1", "c2"])}>
+        show-category-calls
+      </button>
     </div>
   ),
 }));
@@ -2368,6 +2371,33 @@ describe("RunDetail", () => {
   // A finding's Improve agent opens the launch form on the finding's cases. Only a case that
   // failed can be a target: a passing one is also a must-pass case, and the server refuses a
   // fix whose targets all passed.
+  describe("Insights opening calls", () => {
+    const openInsights = async () => {
+      const user = userEvent.setup();
+      insightsAllowed.mockReturnValue(true);
+      useRunDetail.mockReturnValue({
+        identity: IDENTITY,
+        stats: STATS,
+        isLoading: false,
+      });
+      renderDetail();
+      await user.click(screen.getByRole("tab", { name: "Insights" }));
+      return user;
+    };
+
+    it("shows a category's trials in the calls table", async () => {
+      const user = await openInsights();
+
+      await user.click(
+        screen.getByRole("button", { name: "show-category-calls" }),
+      );
+
+      expect(
+        screen.getByText('run-trace-table:{"callExecutionId":["c1","c2"]}'),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe("Improve agent from an Insights finding", () => {
     const scenario = (key, failing) => ({
       key,
