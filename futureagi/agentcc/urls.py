@@ -126,6 +126,14 @@ urlpatterns = [
     path("api-keys/bulk/", APIKeyBulkView.as_view(), name="agentcc-api-key-bulk"),
     path("spend-summary/", SpendSummaryView.as_view(), name="agentcc-spend-summary"),
     path("caps/daily/", CapDailyView.as_view(), name="agentcc-cap-daily"),
+    # The staff/admin-token view of the verified catalog owns this path. It
+    # comes before the console includes so that the same path routed by
+    # urls_mcp_connect cannot shadow it.
+    path(
+        "internal/mcp/tool-price-cards/",
+        ManagedToolPriceCardsInternalView.as_view(),
+        name="agentcc-internal-mcp-tool-price-cards",
+    ),
     # One module per console concern. They come before the router so that a
     # detail route such as analytics/<pk>/ cannot shadow an explicit path.
     path("", include("agentcc.urls_billing")),
@@ -165,14 +173,5 @@ urlpatterns = [
     path("", include("agentcc.urls_connector_oauth_clients")),
     # Connected Accounts (BYO API-key + OAuth2 account pools) proxy to Go Gateway.
     path("", include("agentcc.urls_account_pools")),
-    # The gateway polls the live (database-backed) feed routed by
-    # urls_mcp_connect above, authenticated by X-Agentcc-MCP-Internal. This
-    # staff/admin-token view of the verified code catalog keeps its route name
-    # and contract entry but resolves after it.
-    path(
-        "internal/mcp/tool-price-cards/",
-        ManagedToolPriceCardsInternalView.as_view(),
-        name="agentcc-internal-mcp-tool-price-cards",
-    ),
     *router.urls,
 ]
