@@ -11519,7 +11519,9 @@ export const ApiDeploymentInfoListResponse = zod.object({
   sampling does.
 - routing: per-query-type routing configuration
 
-No authentication required (intended for infrastructure monitoring).
+Unauthenticated readiness checks receive only the readiness status.
+Internal monitoring callers authenticated with ``INTERNAL_API_SECRET``
+receive the full replication and routing diagnostics.
  * @summary Health check endpoint for the ClickHouse analytics backend.
  */
 
