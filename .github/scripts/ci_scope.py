@@ -51,6 +51,7 @@ BACKEND_READS = (
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
+    "frontend/src/sections/omega/embed/reauth-stepup.js",
     # tracer/tests/test_why_tool_lane.py checks its tool proof against it.
     "frontend/src/sections/topics/why/__tests__/toolControl.json",
 )

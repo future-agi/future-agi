@@ -1258,6 +1258,62 @@ export interface SignupResponseApi {
   result: SignupResultApi;
 }
 
+export type StepUpPasskeyVerifyRequestApiCredential = {
+  [key: string]: unknown;
+};
+
+export interface StepUpPasskeyVerifyRequestApi {
+  credential: StepUpPasskeyVerifyRequestApiCredential;
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  session_id: string;
+}
+
+export interface StepUpResponseApi {
+  stepped_up_until: string;
+}
+
+export type StepUpErrorResponseApiErrorCode =
+  (typeof StepUpErrorResponseApiErrorCode)[keyof typeof StepUpErrorResponseApiErrorCode];
+
+export const StepUpErrorResponseApiErrorCode = {
+  step_up_invalid: "step_up_invalid",
+  step_up_unavailable: "step_up_unavailable",
+  step_up_rate_limited: "step_up_rate_limited",
+} as const;
+
+export interface StepUpErrorResponseApi {
+  /** @minLength 1 */
+  error: string;
+  error_code: StepUpErrorResponseApiErrorCode;
+}
+
+export interface StepUpPasswordRequestApi {
+  /** @maxLength 1024 */
+  password: string;
+}
+
+export interface StepUpSSOStartResponseApi {
+  /** @minLength 1 */
+  url: string;
+  expires_in: number;
+}
+
+export interface StepUpMethodsApi {
+  password: boolean;
+  passkey: boolean;
+  sso: boolean;
+}
+
+export interface StepUpStatusResponseApi {
+  stepped_up: boolean;
+  stepped_up_until: string;
+  window_seconds: number;
+  methods: StepUpMethodsApi;
+}
+
 export interface AccountOrganizationDetailApi {
   id: string;
   created_at?: string;
@@ -5137,6 +5193,7 @@ export const AuditLogApiAction = {
   workspace_memberrole_updated: "workspace_member.role_updated",
   waitlistgranted: "waitlist.granted",
   waitlistrejected: "waitlist.rejected",
+  step_upverified: "step_up.verified",
 } as const;
 
 export type AuditLogApiScope =
@@ -78473,6 +78530,21 @@ export const AccountsOrganizationMembersListSort = {
   org_level: "org_level",
   "-org_level": "-org_level",
 } as const;
+
+export type AccountsStepUpSsoCallbackListParams = {
+  /**
+   * @maxLength 4096
+   */
+  code?: string;
+  /**
+   * @maxLength 128
+   */
+  state?: string;
+  /**
+   * @maxLength 256
+   */
+  error?: string;
+};
 
 export type AccountsUserListListParams = {
   /**

@@ -1581,6 +1581,152 @@ export const AccountsSignupCreateResponse = zod.object({
   }),
 });
 
+export const accountsStepUpPasskeyCreateBodySessionIdMax = 64;
+
+export const AccountsStepUpPasskeyCreateBody = zod.object({
+  credential: zod.looseObject({}),
+  session_id: zod
+    .string()
+    .min(1)
+    .max(accountsStepUpPasskeyCreateBodySessionIdMax),
+});
+
+export const AccountsStepUpPasskeyCreateResponse = zod.object({
+  stepped_up_until: zod.iso.datetime({ offset: true }),
+});
+
+export const AccountsStepUpPasskeyOptionsCreateBody = zod.object({});
+
+export const AccountsStepUpPasskeyOptionsCreateResponse = zod.object({
+  challenge: zod.string().min(1),
+  timeout: zod.number().optional(),
+  rp: zod
+    .object({
+      id: zod.string().min(1).optional(),
+      name: zod.string().min(1).optional(),
+    })
+    .optional(),
+  user: zod
+    .object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      displayName: zod.string().min(1).optional(),
+    })
+    .optional(),
+  pubKeyCredParams: zod
+    .array(
+      zod.object({
+        type: zod.string().min(1),
+        alg: zod.number(),
+      }),
+    )
+    .optional(),
+  excludeCredentials: zod
+    .array(
+      zod.object({
+        type: zod.string().min(1),
+        id: zod.string().min(1),
+        transports: zod.array(zod.string().min(1)).optional(),
+      }),
+    )
+    .optional(),
+  allowCredentials: zod
+    .array(
+      zod.object({
+        type: zod.string().min(1),
+        id: zod.string().min(1),
+        transports: zod.array(zod.string().min(1)).optional(),
+      }),
+    )
+    .optional(),
+  authenticatorSelection: zod
+    .object({
+      authenticatorAttachment: zod.string().min(1).optional(),
+      residentKey: zod.string().min(1).optional(),
+      requireResidentKey: zod.boolean().optional(),
+      userVerification: zod.string().min(1).optional(),
+    })
+    .optional(),
+  attestation: zod.string().min(1).optional(),
+  rpId: zod.string().min(1).optional(),
+  userVerification: zod.string().min(1).optional(),
+  extensions: zod
+    .object({
+      appid: zod.string().min(1).optional(),
+      credProps: zod.boolean().optional(),
+      uvm: zod.boolean().optional(),
+    })
+    .optional(),
+  session_id: zod.guid().optional(),
+});
+
+export const accountsStepUpPasskeyVerifyCreateBodySessionIdMax = 64;
+
+export const AccountsStepUpPasskeyVerifyCreateBody = zod.object({
+  credential: zod.looseObject({}),
+  session_id: zod
+    .string()
+    .min(1)
+    .max(accountsStepUpPasskeyVerifyCreateBodySessionIdMax),
+});
+
+export const AccountsStepUpPasskeyVerifyCreateResponse = zod.object({
+  stepped_up_until: zod.iso.datetime({ offset: true }),
+});
+
+export const accountsStepUpPasswordCreateBodyPasswordMax = 1024;
+
+export const AccountsStepUpPasswordCreateBody = zod.object({
+  password: zod.string().max(accountsStepUpPasswordCreateBodyPasswordMax),
+});
+
+export const AccountsStepUpPasswordCreateResponse = zod.object({
+  stepped_up_until: zod.iso.datetime({ offset: true }),
+});
+
+/**
+ * The IdP redirect. It carries no bearer, so it is authenticated by the
+one-time state plus the starting browser's binding cookie.
+ */
+export const accountsStepUpSsoCallbackListQueryCodeMax = 4096;
+
+export const accountsStepUpSsoCallbackListQueryStateMax = 128;
+
+export const accountsStepUpSsoCallbackListQueryErrorMax = 256;
+
+export const AccountsStepUpSsoCallbackListQueryParams = zod.object({
+  code: zod.string().max(accountsStepUpSsoCallbackListQueryCodeMax).optional(),
+  state: zod
+    .string()
+    .max(accountsStepUpSsoCallbackListQueryStateMax)
+    .optional(),
+  error: zod
+    .string()
+    .max(accountsStepUpSsoCallbackListQueryErrorMax)
+    .optional(),
+});
+
+/**
+ * Start an SSO step-up for the person's own session. Nothing is stamped
+ */
+export const AccountsStepUpSsoStartCreateBody = zod.object({});
+
+export const AccountsStepUpSsoStartCreateResponse = zod.object({
+  url: zod.string().min(1),
+  expires_in: zod.number(),
+});
+
+export const AccountsStepUpStatusListResponse = zod.object({
+  stepped_up: zod.boolean(),
+  stepped_up_until: zod.iso.datetime({ offset: true }),
+  window_seconds: zod.number(),
+  methods: zod.object({
+    password: zod.boolean(),
+    passkey: zod.boolean(),
+    sso: zod.boolean(),
+  }),
+});
+
 export const AccountsTeamUsersListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -11539,6 +11685,7 @@ export const ApiAuditLogsListResponse = zod.object({
           "workspace_member.role_updated",
           "waitlist.granted",
           "waitlist.rejected",
+          "step_up.verified",
         ])
         .optional(),
       scope: zod.enum(["organization", "workspace"]).optional(),
