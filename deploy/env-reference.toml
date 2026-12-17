@@ -2349,6 +2349,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Query types served only from the v2 schema. Do not change."
 
     [[part.section.row]]
+    keys = ["TRACE_RETENTION_DAYS"]
+    default = "`0`: keep every trace"
+    setups = ["S", "D", "H"]
+    text = "Days of ClickHouse trace data to keep, 1 to 3650. Nothing is deleted automatically: `python manage.py ch_trace_retention` prints what would go, and only `--apply` drops whole partitions older than this window plus `TRACE_RETENTION_GRACE_DAYS`. Deleted data cannot be recovered, so back ClickHouse up first. Helm: `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["TRACE_RETENTION_GRACE_DAYS"]
+    default = "`90`"
+    setups = ["S", "D", "H"]
+    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365, so a plan change or a mistaken window can still be undone. With the defaults, data with a 30-day window goes after 120 days."
+
+    [[part.section.row]]
+    keys = ["TRACE_RETENTION_CH_CLUSTER"]
+    default = "empty: single node"
+    setups = ["D", "H"]
+    text = "ClickHouse cluster whose replicas `ch_trace_retention` checks for pending mutations and free disk before each delete; the name `ch25_apply_schema --cluster` uses. Leave empty on a single node."
+
+    [[part.section.row]]
     keys = ["MINIO_ROOT_USER"]
     default = "`futureagi`"
     setups = ["S", "D", "H"]
