@@ -24,6 +24,7 @@ const TOKEN_PATH_SHARED = /^(\/shared)\/([^/]+)(?=\/|$)/i;
 const CAPABILITY_KEYS = new Set([
   "saml_code",
   "oauth_code",
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -96,7 +97,7 @@ const URL_FIELDS = [
   "lcp.url",
 ];
 const MARKER =
-  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate|aws_link_code|onboarding_token|onboarding_gcp_token)=/i;
+  /[?#&](?:saml_code|oauth_code|sso_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate|aws_link_code|onboarding_token|onboarding_gcp_token)=/i;
 const escapeText = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alternatives = (names) => names.map(escapeText).join("|");
 const ONE_TIME_NAMES = alternatives([

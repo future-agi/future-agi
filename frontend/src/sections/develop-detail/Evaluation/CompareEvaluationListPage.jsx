@@ -18,10 +18,10 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import LoadingButton from "@mui/lab/LoadingButton";
 import ConfirmRunEvaluations from "../Common/AddEvaluation/ConfirmRunEvaluations";
 import { ShowComponent } from "src/components/show";
+import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
 import { camelCaseToTitleCase } from "src/utils/utils";
 import PromptEvaluationListPage from "./PromptEvaluationListPage";
 import HelperText from "../Common/HelperText";
-import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
 
 const CompareEvaluationListPage = ({
   onClose,

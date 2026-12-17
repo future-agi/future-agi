@@ -412,10 +412,12 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # measured on 9 Dec, plus the release's deferred-slice and opt-in skips
         # measured on 12 and 14 Dec, less the 24 Billing V2 made run (see
         # test_retired_measured_skips_have_no_rule), plus its 2 loader skips
-        # measured on 15 Dec. Each is under an exact, ticketed,
+        # measured on 15 Dec, less the 320 the 17 Dec integration merges made
+        # run, plus the 216 lifecycle skips that now wait for the route test
+        # support. Each is under an exact, ticketed,
         # owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
-        self.assertEqual(self.MEASURED["total"], 727)
+        self.assertEqual(self.MEASURED["total"], 623)
         self.assertEqual(
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],
@@ -477,10 +479,12 @@ class RuntimeSkipRulesTest(unittest.TestCase):
 
     def test_retired_measured_skips_have_no_rule(self):
         # Billing V2 (#10222) ships the three modules these TH-13800 skips waited
-        # for, so their 24 tests run. Their files keep other rules, so the skip
-        # itself, by file and reason, must be unexpected again.
+        # for, so their 24 tests run. On 17 Dec #12171 and #11921 ship three
+        # more and #11019 drops one import, so 320 more run. Their files may
+        # keep other rules, so the skip itself, by file and reason, must be
+        # unexpected again.
         retired = self.MEASURED["retired"]["pairs"]
-        self.assertEqual(sum(pair["tests"] for pair in retired), 24)
+        self.assertEqual(sum(pair["tests"] for pair in retired), 344)
         self.assertFalse(
             {(p["file"], p["reason"]) for p in retired}
             & {(p["file"], p["reason"]) for p in self.MEASURED["pairs"]}
@@ -494,7 +498,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             files={pair["file"] for pair in retired},
             partial=True,
         )
-        self.assertEqual(len(report["tests"]), 24)
+        self.assertEqual(len(report["tests"]), 344)
         self.assertEqual(report["allowed"], [])
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):

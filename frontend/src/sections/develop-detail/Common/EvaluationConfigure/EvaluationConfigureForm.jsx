@@ -246,9 +246,9 @@ const EvaluationConfigureFormChild = ({
   setIsFormDirty,
   isPhone = false,
 }) => {
-  // Prompt, compare, and experiment configs are not dataset bindings. Leave
-  // their config JSON alone instead of writing a blank description key.
-  const showInstanceDescription =
+  // Dataset bindings persist "" so an edit can clear a saved note. Prompt,
+  // compare, and experiment hosts send a note only when non-empty.
+  const persistEmptyDescription =
     module !== "prompt" && module !== "observe" && !experimentEval;
   const allowedColumns = useMemo(
     () => allowedColumnFilter(evalConfig, allColumns),
@@ -340,7 +340,10 @@ const EvaluationConfigureFormChild = ({
       config: {
         ...configRest,
         // Instance notes belong to the binding, not the shared eval template.
-        ...configDescriptionField(description, showInstanceDescription),
+        ...configDescriptionField(
+          description,
+          persistEmptyDescription || Boolean(description),
+        ),
         ...(reasonColumn !== undefined && { reason_column: reasonColumn }),
       },
     };
@@ -423,7 +426,10 @@ const EvaluationConfigureFormChild = ({
       mapping: data.config.mapping,
       id: selectedEval?.id,
       name: data.name,
-      ...configDescriptionField(data.description, showInstanceDescription),
+      ...configDescriptionField(
+        data.description,
+        persistEmptyDescription || Boolean(data.description),
+      ),
     };
     setEvalsConfigs([...evalsConfigs, config]);
     if (handleLabelsAdd) handleLabelsAdd(null);
@@ -509,17 +515,15 @@ const EvaluationConfigureFormChild = ({
           />
         }
       />
-      {showInstanceDescription && (
-        <FormTextFieldV2
-          fieldName="description"
-          control={control}
-          label="Description"
-          placeholder="Describe this evaluation (optional)"
-          helperText="Optional. Saved with this evaluation."
-          multiline
-          minRows={3}
-        />
-      )}
+      <FormTextFieldV2
+        fieldName="description"
+        control={control}
+        label="Description"
+        placeholder="Describe this evaluation (optional)"
+        helperText="Optional. Saved with this evaluation."
+        multiline
+        minRows={3}
+      />
       <ShowComponent condition={requiredKeys?.length > 0}>
         <Box sx={isPhone ? { ...inputsSx, ...phoneMappingRowsSx } : inputsSx}>
           <Typography color="text.secondary" fontWeight={600} fontSize="12px">
@@ -828,7 +832,7 @@ const EvaluationConfigureFormChild = ({
                         ...formData.config,
                         ...configDescriptionField(
                           description,
-                          showInstanceDescription,
+                          persistEmptyDescription || Boolean(description),
                         ),
                       },
                       selectedEval,
@@ -862,7 +866,7 @@ const EvaluationConfigureFormChild = ({
                         ...formData.config,
                         ...configDescriptionField(
                           description,
-                          showInstanceDescription,
+                          persistEmptyDescription || Boolean(description),
                         ),
                       },
                       selectedEval,

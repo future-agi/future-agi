@@ -18,6 +18,7 @@ export const TOKEN_PAGE_PATTERNS = [
 // authorization request, removed from every address. Compared in lower case.
 // index.html keeps a copy for its Tag Manager check; a test compares the two.
 export const ONE_TIME_PARAMS = new Set([
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
@@ -62,6 +63,7 @@ export const isOneTimeParam = (name) => {
 
 // Secrets masked inside text and URL properties sent to analytics; ONE_TIME_PARAMS stays the list removed from analytics page addresses.
 export const ONE_TIME_SECRET_PARAMS = new Set([
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",
