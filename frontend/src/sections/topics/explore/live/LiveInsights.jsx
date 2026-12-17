@@ -1956,7 +1956,11 @@ function SpendView({ data, items, open }) {
               go={openGo(item.name)}
             >
               <ButtonBase
-                onClick={() => open(item)}
+                // Could run cheaper opens the topic's plan at its Cheaper
+                // model step (topic.js:1494).
+                onClick={() =>
+                  open(item, item.could_run_cheaper ? "route" : undefined)
+                }
                 aria-label={`${item.name}: ${amount(spendOf(item))}, ${formatPercent(item.spend_share)} of ${what} for ${formatPercent(item.session_share)} of sessions`}
                 sx={rowStyle(SPEND_COLUMNS)}
               >

@@ -1609,14 +1609,25 @@ describe("Where the money goes, row by row", () => {
         voice: false,
       },
     });
-    setup("spend");
+    const { onOpen } = setup("spend");
     const address = screen.getByRole("button", {
       name: /^Change delivery address/,
     });
     expect(within(address).getByText("Costs 3x its traffic")).toBeVisible();
-    // A cheaper model that would do is named on its row.
+    // A cheaper model that would do is named on its row, and the row opens
+    // the topic's plan at its Cheaper model step.
     const track = screen.getByRole("button", { name: /^Track an order/ });
     expect(within(track).getByText("Could run cheaper")).toBeVisible();
+    fireEvent.click(track);
+    expect(onOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topic_id: "track" }),
+      "route",
+    );
+    fireEvent.click(address);
+    expect(onOpen).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topic_id: "address" }),
+      undefined,
+    );
   });
 
   it("names the most escalated topic on a voice project", () => {
