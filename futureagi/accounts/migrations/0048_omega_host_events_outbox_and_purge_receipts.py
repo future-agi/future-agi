@@ -1,61 +1,11 @@
-"""The Future AGI -> Omega EE host-events outbox, its capture triggers, and EE's purge receipts.
+"""The Future AGI -> Omega EE host-events outbox and EE's purge receipts.
 
-Membership and user changes (accounts.host_events.capture_sql) and workspace and organization
-deletions (accounts.lifecycle.capture_sql) are captured by Postgres triggers in the writer's
-transaction; the relay (accounts.host_events.relay) delivers them and records EE's receipts.
+Both tables are new and empty. 0049 installs the triggers that fill the outbox.
 """
 
 import uuid
 
 from django.db import migrations, models
-
-from tfc.migration_database import executor_alias_scope
-
-UPDATE_SAFETY = {
-    "schema_version": 1,
-    "risk_classes": ["data_migration"],
-    "tables": [
-        "postgres:accounts_host_event_outbox",
-        "postgres:accounts_omega_purge_receipt",
-        "postgres:accounts_organization_membership",
-        "postgres:accounts_workspacemembership",
-        "postgres:accounts_user",
-        "postgres:accounts_workspace",
-        "postgres:accounts_organization",
-    ],
-    "mitigation": (
-        "Creates accounts_host_event_outbox (two indexes) and accounts_omega_purge_receipt, "
-        "both new and empty, and installs nine AFTER ... FOR EACH ROW triggers on Postgres "
-        "only. No existing row is read or rewritten. Each DROP TRIGGER IF EXISTS / CREATE "
-        "TRIGGER pair runs in its own savepoint with a 500ms lock timeout and is retried "
-        "twice on a lock timeout or deadlock, so writers never queue behind it for long. "
-        "Re-runnable; reverse drops the triggers, the functions and both tables. After it, "
-        "an access change to a membership or user, and a workspace or organization "
-        "deletion, also inserts one outbox row in the same transaction; the rehearsal "
-        "must measure membership and account write latency with the triggers on."
-    ),
-    "reviewer": "",
-    "review": "",
-    "large_volume_rehearsal": True,
-}
-
-
-def install_capture(apps, schema_editor):
-    with executor_alias_scope(schema_editor):
-        from accounts.host_events.capture_sql import install
-        from accounts.lifecycle.capture_sql import install as install_lifecycle
-
-        install(schema_editor)
-        install_lifecycle(schema_editor)
-
-
-def uninstall_capture(apps, schema_editor):
-    with executor_alias_scope(schema_editor):
-        from accounts.host_events.capture_sql import uninstall
-        from accounts.lifecycle.capture_sql import uninstall as uninstall_lifecycle
-
-        uninstall_lifecycle(schema_editor)
-        uninstall(schema_editor)
 
 
 class Migration(migrations.Migration):
@@ -137,5 +87,4 @@ class Migration(migrations.Migration):
                 "db_table": "accounts_omega_purge_receipt",
             },
         ),
-        migrations.RunPython(install_capture, uninstall_capture),
     ]
