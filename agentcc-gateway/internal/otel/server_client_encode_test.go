@@ -51,3 +51,16 @@ func TestEncodeServerSpanWithClientChild(t *testing.T) {
 		t.Fatalf("child agentcc.trace_id = %v", attr(c.Attributes, "agentcc.trace_id"))
 	}
 }
+
+// A SERVER span that answered a 4xx is UNSET on the wire (HTTP semantic
+// conventions), not ERROR and not OK.
+func TestEncodeUnsetStatus(t *testing.T) {
+	s := NewSpan("chat gpt-4o", "agentcc-gateway")
+	s.Kind = KindServer
+	s.Status = StatusUnset.String()
+	s.SetAttribute("error.message", "invalid_api_key")
+	s.End()
+	if got := encodeSpan(s).Status.Code; got != tracepb.Status_STATUS_CODE_UNSET {
+		t.Fatalf("status = %v, want UNSET", got)
+	}
+}

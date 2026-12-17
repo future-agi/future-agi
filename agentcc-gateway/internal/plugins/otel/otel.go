@@ -39,6 +39,9 @@ type Plugin struct {
 	bodyAttributes bool
 	redactor       *privacy.Redactor
 	tenantStore    *tenant.Store
+	// refusals caps the spans exported for requests refused before tracing
+	// (refusal_spans_per_second); nil exports every sampled refusal.
+	refusals *refusalLimiter
 
 	// spans stores in-flight spans keyed by request ID.
 	spans sync.Map
@@ -105,6 +108,7 @@ func New(cfg config.OTelConfig) *Plugin {
 		metadataAttributes: cfg.MetadataAttributes == nil || *cfg.MetadataAttributes,
 		bodyAttributes:     cfg.BodyAttributes == nil || *cfg.BodyAttributes,
 		captureHeaders:     newHeaderMatcher(cfg.CaptureHeaders),
+		refusals:           newRefusalLimiter(cfg.RefusalSpansPerSecond),
 	}
 }
 
@@ -130,10 +134,10 @@ func NewWithExporter(exp otelpkg.SpanExporter, sampleRate float64, enabled bool)
 
 func (p *Plugin) Name() string { return "otel" }
 
-// Priority places tracing after ipacl (10), auth (20), and rbac (30), and
-// before cache (35), so nothing an unauthorized caller sent is captured.
-// Those three early refusals still get a span, built in the response hook
-// (refusedBeforeTrace). Later refusals and cache hits get the full span.
+// Priority places tracing after ipacl (10), auth (20), rbac (30) and quota
+// (33), and before cache (37), so nothing an unauthorized caller sent is
+// captured. Those early refusals still get a span, built in the response
+// hook (refusedBeforeTrace). Later refusals and cache hits get the full span.
 func (p *Plugin) Priority() int        { return 34 }
 func (p *Plugin) IsPostParallel() bool { return true } // Span export, safe to parallelize.
 
@@ -255,7 +259,7 @@ func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext)
 		if contentMode != pending.contentMode {
 			p.attachDimensions(span, pending.dimensions, contentMode)
 		}
-	} else if p.refusedBeforeTrace(rc) {
+	} else if p.refusedBeforeTrace(rc) && p.refusals.Allow() {
 		span = p.startSpan(ctx, rc, true)
 		refusedBeforeTrace = true
 	} else {
@@ -351,27 +355,26 @@ func (p *Plugin) ProcessResponse(ctx context.Context, rc *models.RequestContext)
 		}
 	}
 
-	// Errors.
+	// Errors. A request refused before tracing exports the refusal's code,
+	// as a key-gate refusal does (ObserveGateRefusal): its caller may not be
+	// authenticated. Any other failure exports its redacted message.
 	if len(rc.Errors) > 0 {
-		errMsg := privacy.RedactCredentials(spanError(rc), func(string) string { return "[REDACTED]" })
-		if redactor := p.redactorFor(rc); redactor != nil && redactor.ShouldRedact() {
-			errMsg = redact(errMsg, redactor, privacyMode(rc))
+		var errMsg string
+		if refusedBeforeTrace {
+			errMsg = refusalMessage(rc.Errors[len(rc.Errors)-1])
+		} else {
+			errMsg = privacy.RedactCredentials(spanError(rc), func(string) string { return "[REDACTED]" })
+			if redactor := p.redactorFor(rc); redactor != nil && redactor.ShouldRedact() {
+				errMsg = redact(errMsg, redactor, privacyMode(rc))
+			}
 		}
-		span.SetError(errMsg)
+		span.SetAttribute("error.message", errMsg)
 		p.metrics.ErrorCount.Add(1)
 	}
 
-	// HTTP status the gateway answered with. A failed request is ERROR, as
-	// above, whatever its status; a 5xx is ERROR even with no recorded error
-	// (a pass-through endpoint relaying the provider's own 5xx).
-	status := responseStatus(rc)
-	span.SetAttribute("http.response.status_code", status)
-	if status >= 400 {
-		span.SetAttribute("error.type", strconv.Itoa(status))
-	}
-	if status >= 500 && span.Status != otelpkg.StatusError.String() {
-		span.Status = otelpkg.StatusError.String()
-	}
+	// HTTP status the gateway answered with, as the request log records it
+	// (models.ResponseStatus), and the span status it implies.
+	setServerStatus(span, responseStatus(rc), len(rc.Errors) > 0)
 
 	// Warn and log actions set GuardrailTriggered but refuse nothing, so a
 	// cache hit they flag keeps its caller attributes.

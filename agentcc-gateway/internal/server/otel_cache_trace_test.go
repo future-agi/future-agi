@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -318,8 +319,13 @@ func TestOTelTracesAuthorizedCacheHitsBeforeCacheLookup(t *testing.T) {
 		if span == nil {
 			t.Fatalf("%s request exported no SERVER span", refused.name)
 		}
-		if span.Status.GetCode() != tracepb.Status_STATUS_CODE_ERROR {
-			t.Errorf("%s span status = %v, want ERROR", refused.name, span.Status.GetCode())
+		// A 4xx is the client's error: UNSET per the HTTP semantic
+		// conventions; the status code and error.type mark it.
+		if span.Status.GetCode() != tracepb.Status_STATUS_CODE_UNSET {
+			t.Errorf("%s span status = %v, want UNSET", refused.name, span.Status.GetCode())
+		}
+		if v := spanAttr(span.Attributes, "error.type"); v.GetStringValue() != strconv.FormatInt(refused.status, 10) {
+			t.Errorf("%s span error.type = %v, want %d", refused.name, v, refused.status)
 		}
 		if v := spanAttr(span.Attributes, "http.response.status_code"); v.GetIntValue() != refused.status {
 			t.Errorf("%s span http.response.status_code = %v, want %d", refused.name, v, refused.status)
@@ -427,8 +433,8 @@ func TestOTelTracesIPACLBlockedRequests(t *testing.T) {
 		t.Fatalf("exported OTLP spans for IP-blocked request = %d, want 1", len(spans))
 	}
 	span := spans[0]
-	if span.Kind != tracepb.Span_SPAN_KIND_SERVER || span.Status.GetCode() != tracepb.Status_STATUS_CODE_ERROR {
-		t.Fatalf("IP-blocked span kind/status = %v/%v, want SERVER/ERROR", span.Kind, span.Status.GetCode())
+	if span.Kind != tracepb.Span_SPAN_KIND_SERVER || span.Status.GetCode() != tracepb.Status_STATUS_CODE_UNSET {
+		t.Fatalf("IP-blocked span kind/status = %v/%v, want SERVER/UNSET", span.Kind, span.Status.GetCode())
 	}
 	if v := spanAttr(span.Attributes, "http.response.status_code"); v.GetIntValue() != http.StatusForbidden {
 		t.Errorf("IP-blocked span http.response.status_code = %v, want 403", v)

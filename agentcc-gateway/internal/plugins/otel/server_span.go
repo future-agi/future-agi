@@ -52,21 +52,59 @@ func attachHTTPRequest(ctx context.Context, span *otelpkg.Span) {
 	}
 }
 
-// responseStatus is the HTTP status the gateway answered the request with:
-// the failing error's status when the request failed (as the request log
-// records it), the status a pass-through handler recorded, else 200.
+// responseStatus is the HTTP status the gateway answered the request with.
+// It is the request log's status (models.ResponseStatus, one derivation for
+// both, so a span never says 500 for a request the log calls
+// client-cancelled, or 200 for one that timed out). A request that holds no
+// answer and recorded no failure, which the log leaves at 0, was answered
+// 200 as far as the span can tell.
 func responseStatus(rc *models.RequestContext) int {
-	if len(rc.Errors) > 0 {
-		var apiErr *models.APIError
-		if errors.As(rc.Errors[len(rc.Errors)-1], &apiErr) && apiErr.Status > 0 {
-			return apiErr.Status
-		}
-		return http.StatusInternalServerError
-	}
-	if status, err := strconv.Atoi(rc.Metadata[models.ResponseStatusMetadataKey]); err == nil && status > 0 {
+	if status := models.ResponseStatus(rc); status > 0 {
 		return status
 	}
 	return http.StatusOK
+}
+
+// setServerStatus records the status a SERVER span answered with and the
+// span status it implies, per the OpenTelemetry HTTP semantic conventions:
+// ERROR for a 5xx; UNSET for a 4xx, which is the client's error, not the
+// server's (http.response.status_code and error.type still mark it for
+// filtering); OK otherwise, unless the request recorded a failure its status
+// does not show (failed), which is ERROR.
+func setServerStatus(span *otelpkg.Span, status int, failed bool) {
+	span.SetAttribute("http.response.status_code", status)
+	if status >= 400 {
+		span.SetAttribute("error.type", strconv.Itoa(status))
+	}
+	switch {
+	case status >= 500:
+		span.Status = otelpkg.StatusError.String()
+	case status >= 400:
+		span.Status = otelpkg.StatusUnset.String()
+	case failed:
+		span.Status = otelpkg.StatusError.String()
+	default:
+		span.Status = otelpkg.StatusOK.String()
+	}
+}
+
+// refusalMessage is what a span for a request refused before tracing says
+// about the refusal: its error code, never its message, since the caller may
+// not be authenticated. The key gate's refusals (ObserveGateRefusal) and the
+// pipeline's refusals ahead of tracing (refusedBeforeTrace) both use it.
+func refusalMessage(err error) string {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		return http.StatusText(http.StatusInternalServerError)
+	}
+	if apiErr.Code != "" {
+		return apiErr.Code
+	}
+	status := apiErr.Status
+	if status <= 0 {
+		status = http.StatusInternalServerError
+	}
+	return http.StatusText(status)
 }
 
 // cacheType is the cache layer that served a hit ("exact", "semantic",
@@ -119,6 +157,12 @@ func attemptSpans(parent *otelpkg.Span, operation string, attempts []models.Atte
 		if id, ok := parent.Attributes["agentcc.request_id"]; ok {
 			child.SetAttribute("agentcc.request_id", id)
 		}
+		// Filed as INTERNAL, not as an LLM span of its own: the parent is
+		// the request's LLM span and carries its tokens and cost, so an
+		// attempt filed as LLM would count every call twice in Observe.
+		// Without an explicit kind the platform's GenAI adapter files any
+		// span with gen_ai.operation.name "chat" as LLM.
+		child.SetAttribute("gen_ai.span.kind", "internal")
 		child.SetAttribute("gen_ai.operation.name", operation)
 		if a.Provider != "" {
 			child.SetAttribute("gen_ai.provider.name", a.Provider)
@@ -172,7 +216,7 @@ func (p *Plugin) ObserveGateRefusal(r *http.Request, traceID string, apiErr *mod
 		return
 	}
 	requestID := models.GetRequestID(r.Context())
-	if !p.shouldSample(requestID) {
+	if !p.shouldSample(requestID) || !p.refusals.Allow() {
 		return
 	}
 	span := otelpkg.NewSpan(r.Method, p.serviceName)
@@ -198,13 +242,8 @@ func (p *Plugin) ObserveGateRefusal(r *http.Request, traceID string, apiErr *mod
 	if status <= 0 {
 		status = http.StatusInternalServerError
 	}
-	span.SetAttribute("http.response.status_code", status)
-	span.SetAttribute("error.type", strconv.Itoa(status))
-	code := apiErr.Code
-	if code == "" {
-		code = http.StatusText(status)
-	}
-	span.SetError(code)
+	span.SetAttribute("error.message", refusalMessage(apiErr))
+	setServerStatus(span, status, true)
 	for k, v := range p.attributes {
 		span.SetAttribute("resource."+k, v)
 	}

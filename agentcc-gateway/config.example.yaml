@@ -914,6 +914,12 @@ guardrails:
 #                                      # privacy.trace_content (default false), full
 #                                      # content mode and permitted retention.
 #   sample_rate: 0.1                   # 10% of requests
+#   refusal_spans_per_second: 10       # default (burst 20). Cap on spans for
+#                                      # requests refused before tracing (key
+#                                      # gate, IP ACL, auth, RBAC), applied
+#                                      # after sampling, so a key-scanning burst
+#                                      # cannot crowd real traffic out of the
+#                                      # export queue. Negative = no cap.
 #   trace_propagation: false           # honour an inbound W3C `traceparent`:
 #                                      # adopt its trace id and nest this span
 #                                      # under the caller's span instead of

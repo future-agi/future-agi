@@ -1693,6 +1693,15 @@ type OTelConfig struct {
 	// someone passes service-account JSON through extra_body — is never
 	// exported. Values are redacted with the privacy config. nil = default true.
 	BodyAttributes *bool `yaml:"body_attributes" json:"body_attributes"`
+
+	// RefusalSpansPerSecond caps the SERVER spans exported for requests
+	// refused before tracing (the key gate, IP ACL, auth and RBAC refusals),
+	// after sampling. Their callers are often unauthenticated, so a
+	// key-scanning burst would otherwise fill the export queue and push out
+	// spans for real traffic. 0 = the default, 10 per second with a burst of
+	// 20; negative = no cap. Refusals past the cap are still counted in the
+	// request log and metrics, they only get no span.
+	RefusalSpansPerSecond float64 `yaml:"refusal_spans_per_second" json:"refusal_spans_per_second"`
 }
 
 // PrometheusConfig controls the Prometheus metrics endpoint.
