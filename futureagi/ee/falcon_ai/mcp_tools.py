@@ -6,10 +6,17 @@ servers, so the agent can call them just like built-in tools.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import logging
 import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
+
+import httpx
+from django.db import DatabaseError
 
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import create_model
@@ -448,3 +455,397 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
     except Exception as e:
         logger.error("Failed to load MCP tools (%s)", type(e).__name__)
         return []
+
+
+@dataclass(frozen=True)
+class GatewayConnectorRef:
+    """Lightweight metadata handle for a Gateway-managed MCP server."""
+
+    id: str
+    pk: str
+    name: str
+    organization_id: str
+    catalog_app_id: str = ""
+    source: str = "gateway"
+
+
+def _organization_id_value(organization: object) -> str:
+    """Return a normalized non-empty organization identifier, or empty string."""
+    if organization is None:
+        return ""
+    raw = getattr(organization, "id", None)
+    if raw is None:
+        raw = getattr(organization, "pk", None)
+    return str(raw).strip() if raw is not None else ""
+
+
+def _extract_catalog_app_id(catalog_ref: object) -> str:
+    """Extract the catalog app identifier from a server's catalog_ref field."""
+    if isinstance(catalog_ref, dict):
+        raw = catalog_ref.get("app") or catalog_ref.get("app_id") or ""
+        return str(raw).strip()
+    if isinstance(catalog_ref, str):
+        raw = catalog_ref.strip()
+        if "/" in raw:
+            return raw.split("/", 1)[0].strip()
+        return raw
+    return ""
+
+
+def _caller_has_gateway_org_access(
+    organization: object, user: object, workspace: object = None
+) -> bool:
+    """Verify the caller is active and authorized for the org and workspace."""
+    from accounts.models.user import User
+    from ee.falcon_ai.tool_scope import workspace_access_allowed
+    from sockets.org_scope import organization_membership_is_active
+
+    org_id = _organization_id_value(organization)
+    user_pk = getattr(user, "pk", None)
+    if not org_id or user_pk is None:
+        return False
+    if not User.objects.filter(pk=user_pk, is_active=True).exists():
+        return False
+    if not organization_membership_is_active(user_pk, org_id):
+        return False
+    if workspace is not None:
+        return workspace_access_allowed(
+            ToolContext(user, organization, workspace), workspace
+        )
+    return True
+
+
+def _active_gateway_mcp_servers(org_id: str) -> dict[str, dict[str, object]]:
+    """Return enabled Gateway MCP server configs for an organization."""
+    if not org_id:
+        return {}
+    from agentcc.models.org_config import AgentccOrgConfig
+
+    config_row = (
+        AgentccOrgConfig.no_workspace_objects.filter(
+            organization_id=org_id, is_active=True, deleted=False
+        )
+        .order_by("-version")
+        .first()
+    )
+    if config_row is None or not isinstance(config_row.mcp, dict):
+        return {}
+    if config_row.mcp.get("enabled") is not True:
+        return {}
+    raw_servers = config_row.mcp.get("servers")
+    if not isinstance(raw_servers, dict):
+        return {}
+    enabled_servers: dict[str, dict[str, object]] = {}
+    for server_id, server_cfg in raw_servers.items():
+        if not isinstance(server_id, str) or not server_id:
+            continue
+        cfg = server_cfg if isinstance(server_cfg, dict) else {}
+        if cfg.get("enabled", True) is False:
+            continue
+        enabled_servers[server_id] = cfg
+    return enabled_servers
+
+
+def _format_gateway_tool_result(payload: Mapping[str, object]) -> ToolResult:
+    """Convert a gateway MCP tool execution response into a ToolResult."""
+    error_text = str(payload.get("error") or "").strip()
+    raw_content = payload.get("content")
+    content_blocks = raw_content if isinstance(raw_content, list) else []
+    text_parts = [
+        str(block.get("text", ""))
+        for block in content_blocks
+        if isinstance(block, dict) and block.get("type") == "text"
+    ]
+    text_content = "\n".join(part for part in text_parts if part)
+    is_error = bool(payload.get("is_error")) or bool(error_text)
+    if is_error:
+        return ToolResult.error(
+            error_text or text_content or "Gateway connector tool call failed."
+        )
+    if text_content:
+        return ToolResult(content=text_content)
+    if content_blocks:
+        return ToolResult(content=json.dumps(content_blocks))
+    return ToolResult(content="No response")
+
+
+def disambiguate_mcp_tool_names(
+    tools: Sequence[MCPToolWrapper],
+) -> list[MCPToolWrapper]:
+    """Disambiguate colliding model-facing names across MCP tool wrappers."""
+    result = list(tools)
+    name_counts: dict[str, int] = {}
+    for wrapper in result:
+        name_counts[wrapper.name] = name_counts.get(wrapper.name, 0) + 1
+    if not any(count > 1 for count in name_counts.values()):
+        return result
+    for wrapper in result:
+        if name_counts.get(wrapper.name, 0) <= 1:
+            continue
+        raw_connector_id = getattr(wrapper._connector, "id", None)
+        source = getattr(wrapper._connector, "source", "")
+        connector_key = (
+            f"gateway:{raw_connector_id}" if source == "gateway" else raw_connector_id
+        )
+        wrapper.name = _model_tool_name(
+            wrapper._connector.name,
+            wrapper._remote_tool_name,
+            connector_id=connector_key,
+        )
+    return result
+
+
+class GatewayMCPToolWrapper(MCPToolWrapper):
+    """MCPToolWrapper-compatible tool backed by the organization's AI Gateway."""
+
+    def __init__(
+        self,
+        connector: GatewayConnectorRef,
+        tool_schema: Mapping[str, object],
+        *,
+        gateway_tool_name: str,
+    ) -> None:
+        super().__init__(connector, dict(tool_schema))
+        self._organization_id = connector.organization_id
+        self._server_id = connector.id
+        self._gateway_tool_name = gateway_tool_name
+
+    def _authorize_execution(self, context: ToolContext) -> ToolResult | None:
+        """Recheck org, caller, and live Gateway server state before execution."""
+        from ee.falcon_ai._compat import background_tool_denial
+
+        refusal = ToolResult.background_refusal(context)
+        if refusal is not None:
+            return refusal
+        denial = background_tool_denial(self, context)
+        if denial is not None:
+            return denial
+        guard = getattr(context, "background_analysis", None)
+        if guard is not None:
+            guard.check()
+
+        ctx_org = getattr(context, "organization", None)
+        ctx_org_id = _organization_id_value(ctx_org)
+        if not ctx_org_id or ctx_org_id != self._organization_id:
+            return ToolResult.permission_denied(
+                f"Tool '{self._remote_tool_name}' is no longer available in this organization."
+            )
+
+        ctx_user = getattr(context, "user", None)
+        ctx_workspace = getattr(context, "workspace", None)
+        if getattr(context, "interactive_falcon_socket", False) and ctx_user is None:
+            return ToolResult.permission_denied(
+                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
+            )
+        if ctx_user is not None and not _caller_has_gateway_org_access(
+            ctx_org, ctx_user, ctx_workspace
+        ):
+            return ToolResult.permission_denied(
+                f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
+            )
+
+        if self._server_id not in _active_gateway_mcp_servers(self._organization_id):
+            return ToolResult.permission_denied(
+                f"Tool '{self._remote_tool_name}' is no longer available in this organization."
+            )
+        return None
+
+    def _call_gateway_sync(self, raw_params: dict[str, object]) -> ToolResult:
+        """Invoke the gateway's org-scoped MCP tool execution endpoint."""
+        from agentcc.services.gateway_client import (
+            GatewayClientError,
+            get_gateway_client,
+        )
+
+        try:
+            payload = get_gateway_client().mcp_call_tool(
+                org_id=self._organization_id,
+                name=self._gateway_tool_name,
+                arguments=raw_params,
+            )
+        except (GatewayClientError, httpx.HTTPError, ValueError, TypeError) as exc:
+            logger.warning(
+                "Gateway MCP tool call failed for server %s tool %s (%s)",
+                self._server_id,
+                self._remote_tool_name,
+                type(exc).__name__,
+            )
+            return ToolResult.error("Gateway connector tool call failed.")
+        return _format_gateway_tool_result(payload)
+
+    def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
+        """Execute the Gateway MCP tool synchronously."""
+        denial = self._authorize_execution(context)
+        if denial is not None:
+            return denial
+        raw_params = (
+            params.model_dump(exclude_none=True)
+            if hasattr(params, "model_dump")
+            else {}
+        )
+        raw_params = {k: v for k, v in raw_params.items() if v is not None}
+        result = self._call_gateway_sync(raw_params)
+        guard = getattr(context, "background_analysis", None)
+        if guard is not None:
+            guard.check()
+        return result
+
+    async def async_execute(
+        self, params: PydanticBaseModel, context: ToolContext
+    ) -> ToolResult:
+        """Execute the Gateway MCP tool asynchronously without blocking the loop."""
+        from channels.db import database_sync_to_async
+
+        from ee.falcon_ai._compat import background_tool_denial
+
+        refusal = ToolResult.background_refusal(context)
+        if refusal is not None:
+            return refusal
+        denial = background_tool_denial(self, context)
+        if denial is not None:
+            return denial
+
+        auth_denial = await database_sync_to_async(self._authorize_execution)(context)
+        if auth_denial is not None:
+            return auth_denial
+
+        guard = getattr(context, "background_analysis", None)
+        if guard is not None:
+            await guard.checkpoint()
+
+        raw_params = (
+            params.model_dump(exclude_none=True)
+            if hasattr(params, "model_dump")
+            else {}
+        )
+        raw_params = {k: v for k, v in raw_params.items() if v is not None}
+        result = await asyncio.to_thread(self._call_gateway_sync, raw_params)
+        if guard is not None:
+            await guard.checkpoint()
+        return result
+
+
+def _build_gateway_tool_wrapper(
+    raw_tool: object,
+    enabled_servers: Mapping[str, Mapping[str, object]],
+    org_id: str,
+) -> GatewayMCPToolWrapper | None:
+    """Validate and wrap one gateway tool entry, or return None to skip."""
+    if not isinstance(raw_tool, dict) or raw_tool.get("quarantined") is True:
+        return None
+    server_id = raw_tool.get("server_id") or raw_tool.get("server")
+    if not isinstance(server_id, str) or server_id not in enabled_servers:
+        return None
+    gateway_tool_name = raw_tool.get("name")
+    upstream_name = raw_tool.get("upstream_name") or gateway_tool_name
+    if (
+        not isinstance(gateway_tool_name, str)
+        or not gateway_tool_name.strip()
+        or not isinstance(upstream_name, str)
+        or not upstream_name.strip()
+    ):
+        return None
+
+    server_cfg = enabled_servers[server_id]
+    display_name = str(
+        server_cfg.get("name") or server_cfg.get("display_name") or server_id
+    )
+    connector_ref = GatewayConnectorRef(
+        id=server_id,
+        pk=server_id,
+        name=display_name,
+        organization_id=org_id,
+        catalog_app_id=_extract_catalog_app_id(server_cfg.get("catalog_ref")),
+    )
+    raw_input_schema = raw_tool.get("input_schema") or raw_tool.get("inputSchema")
+    tool_schema: dict[str, object] = {
+        "name": upstream_name,
+        "description": str(raw_tool.get("description") or upstream_name),
+        "inputSchema": raw_input_schema if isinstance(raw_input_schema, dict) else {},
+    }
+    raw_annotations = raw_tool.get("annotations")
+    if isinstance(raw_annotations, dict):
+        tool_schema["annotations"] = dict(raw_annotations)
+
+    try:
+        return GatewayMCPToolWrapper(
+            connector_ref,
+            tool_schema,
+            gateway_tool_name=gateway_tool_name,
+        )
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        logger.warning(
+            "Failed to wrap Gateway MCP tool %s from server %s (%s)",
+            upstream_name,
+            server_id,
+            type(exc).__name__,
+        )
+        return None
+
+
+def load_gateway_mcp_tools(
+    organization: object, workspace: object = None, *, user: object = None
+) -> list[GatewayMCPToolWrapper]:
+    """Load enabled Gateway MCP connector tools for the given organization.
+
+    Reads the active organization Gateway config, fetches discovered tools
+    scoped to that organization, skips quarantined or disabled servers, and
+    returns MCPToolWrapper-compatible wrappers that execute via the Gateway.
+    """
+    from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+    from tfc.middleware.workspace_context import (
+        get_current_organization,
+        get_current_user,
+    )
+
+    org_id = _organization_id_value(organization)
+    ambient_org_id = _organization_id_value(get_current_organization())
+    if not org_id or (ambient_org_id and ambient_org_id != org_id):
+        return []
+
+    try:
+        effective_user = user if user is not None else get_current_user()
+        if effective_user is not None and not _caller_has_gateway_org_access(
+            organization, effective_user, workspace
+        ):
+            return []
+
+        enabled_servers = _active_gateway_mcp_servers(org_id)
+        if not enabled_servers:
+            return []
+
+        payload = get_gateway_client().mcp_tools(org_id=org_id)
+    except (
+        GatewayClientError,
+        httpx.HTTPError,
+        ValueError,
+        TypeError,
+        DatabaseError,
+        RuntimeError,
+    ) as exc:
+        logger.warning(
+            "Failed to load Gateway MCP tools for org (%s)",
+            type(exc).__name__,
+        )
+        return []
+
+    raw_tools = (
+        payload.get("tools") or []
+        if isinstance(payload, dict)
+        else payload
+        if isinstance(payload, list)
+        else []
+    )
+    tools = [
+        wrapper
+        for raw_tool in raw_tools
+        if (wrapper := _build_gateway_tool_wrapper(raw_tool, enabled_servers, org_id))
+        is not None
+    ]
+    disambiguate_mcp_tool_names(tools)
+    logger.info(
+        "Loaded %d Gateway MCP tools from %d configured servers",
+        len(tools),
+        len(enabled_servers),
+    )
+    return tools

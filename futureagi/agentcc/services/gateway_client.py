@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime
 from urllib.parse import quote
 
@@ -99,11 +100,19 @@ class GatewayClient:
             headers["Authorization"] = f"Bearer {self.admin_token}"
         return headers
 
-    def _request(self, method, path, params=None, json_body=None, extra_headers=None):
+    def _request(
+        self,
+        method,
+        path,
+        params=None,
+        json_body=None,
+        extra_headers=None,
+        timeout=DEFAULT_TIMEOUT,
+    ):
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
-            with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+            with httpx.Client(timeout=timeout) as client:
                 resp = client.request(
                     method,
                     url,
@@ -343,6 +352,32 @@ class GatewayClient:
             "/-/mcp/test",
             json_body={"name": name, "arguments": arguments or {}},
         )
+
+    def mcp_call_tool(
+        self,
+        *,
+        org_id: str,
+        name: str,
+        arguments: Mapping[str, object] | None = None,
+        vs: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, object]:
+        """Execute an org-scoped MCP tool call through the gateway."""
+        normalized_org_id = str(org_id or "").strip()
+        normalized_name = str(name or "").strip()
+        if not normalized_org_id:
+            raise ValueError("org_id is required")
+        if not normalized_name:
+            raise ValueError("tool name is required")
+        body: dict[str, object] = {
+            "org_id": normalized_org_id,
+            "name": normalized_name,
+            "arguments": dict(arguments) if arguments else {},
+        }
+        if vs:
+            body["vs"] = vs
+        result = self._request("POST", "/-/mcp/test", json_body=body, timeout=timeout)
+        return result if isinstance(result, dict) else {}
 
     def mcp_resources(self):
         """Get all registered MCP resources."""

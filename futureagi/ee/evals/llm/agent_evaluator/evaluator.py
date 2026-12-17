@@ -3030,7 +3030,11 @@ class AgentEvaluator:
                     from accounts.models.organization import Organization
                     from accounts.models.workspace import Workspace
                     from ee.falcon_ai.agent import _is_connector_write_tool
-                    from ee.falcon_ai.mcp_tools import load_mcp_tools
+                    from ee.falcon_ai.mcp_tools import (
+                        disambiguate_mcp_tool_names,
+                        load_gateway_mcp_tools,
+                        load_mcp_tools,
+                    )
 
                     org = Organization.objects.get(id=self.organization_id)
                     ws = None
@@ -3038,12 +3042,25 @@ class AgentEvaluator:
                         ws = Workspace.objects.filter(
                             id=self.workspace_id, organization=org
                         ).first()
-                    mcp_tools = load_mcp_tools(organization=org, workspace=ws)
+                    mcp_tools = disambiguate_mcp_tool_names(
+                        [
+                            *load_mcp_tools(organization=org, workspace=ws),
+                            *load_gateway_mcp_tools(
+                                organization=org,
+                                workspace=ws,
+                                user=getattr(tool_context, "user", None),
+                            ),
+                        ]
+                    )
                     requested_ids = {str(cid) for cid in connector_ids}
                     for mcp_tool in mcp_tools:
-                        connector_id = str(mcp_tool._connector.id)
+                        connector = mcp_tool._connector
+                        candidate_ids = {str(connector.id)}
+                        catalog_app_id = getattr(connector, "catalog_app_id", "")
+                        if catalog_app_id:
+                            candidate_ids.add(str(catalog_app_id))
                         if (
-                            connector_id in requested_ids
+                            candidate_ids & requested_ids
                             and not _is_connector_write_tool(mcp_tool)
                             and mcp_tool not in eval_tools
                         ):

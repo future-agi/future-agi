@@ -797,3 +797,151 @@ describe("ModelSelector union — Jev with Falcon unavailable", () => {
     },
   );
 });
+
+
+describe("ModelSelector — Gateway connectors and saved Falcon chips", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.history.pushState({}, "", "/dashboard/evaluations");
+  });
+
+  it("lists Gateway connections without a Falcon license gate and keeps saved Falcon chips removable", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/api/capabilities/") {
+        return Promise.resolve({
+          data: {
+            features: {
+              falcon_ai: { allowed: false, reason_code: "LICENSE_REQUIRED" },
+            },
+          },
+        });
+      }
+      if (url === "/agentcc/connectors/catalog/") {
+        return Promise.resolve({
+          data: {
+            results: [
+              {
+                id: "github",
+                name: "GitHub Gateway",
+                connected: true,
+                servers: [{ server_id: "github-gw", connected: true }],
+              },
+            ],
+          },
+        });
+      }
+      if (url === "/agentcc/org-configs/active/") {
+        return Promise.resolve({ data: { result: { mcp: { enabled: true, servers: {} } } } });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    const onConnectorsChange = vi.fn();
+    function Wrapper() {
+      const [activeIds, setActiveIds] = useState(["saved-falcon-uuid-1"]);
+      return (
+        <ModelSelector
+          model=""
+          onModelChange={vi.fn()}
+          activeConnectorIds={activeIds}
+          onActiveConnectorIdsChange={(next) => {
+            setActiveIds(next);
+            onConnectorsChange(next);
+          }}
+        />
+      );
+    }
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <Wrapper />
+      </QueryClientProvider>,
+    );
+
+    // Saved Falcon id stays visible as a removable chip even when Falcon is denied.
+    expect(screen.getByText("saved-falcon-uuid-1")).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Configure evaluation" }),
+    );
+    await userEvent.click(await screen.findByText("Connectors"));
+    expect(await screen.findByText("GitHub Gateway")).toBeInTheDocument();
+    expect(screen.queryByText("Manage connectors")).not.toBeInTheDocument();
+    expect(
+      mockGet.mock.calls.some(([url]) => url === "/falcon-ai/connectors/"),
+    ).toBe(false);
+
+    // Selecting the Gateway connection adds it alongside the saved Falcon id.
+    await userEvent.click(screen.getByText("GitHub Gateway"));
+    expect(onConnectorsChange).toHaveBeenLastCalledWith([
+      "saved-falcon-uuid-1",
+      "github-gw",
+    ]);
+
+    // Close the configuration menu, then remove the saved Falcon chip via Delete.
+    await userEvent.keyboard("{Escape}");
+    const savedChip = screen
+      .getByText("saved-falcon-uuid-1")
+      .closest(".MuiChip-root");
+    savedChip.focus();
+    await userEvent.keyboard("{Delete}");
+    expect(onConnectorsChange).toHaveBeenLastCalledWith(["github-gw"]);
+    expect(screen.queryByText("saved-falcon-uuid-1")).not.toBeInTheDocument();
+  });
+
+  it("displays saved Falcon connector names even when sharing a display name with a Gateway connector", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/api/capabilities/") {
+        return Promise.resolve({
+          data: {
+            features: {
+              falcon_ai: { allowed: true, reason_code: null },
+            },
+          },
+        });
+      }
+      if (url === "/agentcc/connectors/catalog/") {
+        return Promise.resolve({
+          data: {
+            results: [
+              {
+                id: "slack",
+                name: "Slack",
+                connected: true,
+                servers: [{ server_id: "slack-gw", connected: true }],
+              },
+            ],
+          },
+        });
+      }
+      if (url === "/agentcc/org-configs/active/") {
+        return Promise.resolve({ data: { result: { mcp: { enabled: true, servers: {} } } } });
+      }
+      if (url === "/falcon-ai/connectors/") {
+        return Promise.resolve({
+          data: {
+            results: [
+              { id: "legacy-slack-uuid", name: "Slack", is_verified: true },
+            ],
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ModelSelector
+          model=""
+          onModelChange={vi.fn()}
+          activeConnectorIds={["legacy-slack-uuid"]}
+          onActiveConnectorIdsChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Slack")).toBeInTheDocument();
+  });
+});
