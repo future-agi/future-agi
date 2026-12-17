@@ -1141,3 +1141,802 @@ class TestCompositeViewsWiringAndBoundaries:
         assert edited.status_code == 200, edited.data
         assert find_calls == [[str(first.id)], [str(first.id), str(second.id)]]
         assert snap_calls == [1, 2]
+
+
+_ABSENT = object()
+
+
+def _non_savepoint_sql(ctx: CaptureQueriesContext) -> list[str]:
+    return [
+        q["sql"]
+        for q in ctx.captured_queries
+        if not q["sql"].lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestCompositePatchPinPreservation:
+    """Composite PATCH pin preservation, partial merge, dead-pin validation, and lock order."""
+
+    @staticmethod
+    def _make_child_with_versions(
+        organization, workspace, user, prefix: str, version_count: int = 1
+    ):
+        child = EvalTemplate.no_workspace_objects.create(
+            name=f"{prefix}-{uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            owner=OwnerChoices.USER.value,
+            config={"output": "Pass/Fail"},
+            output_type_normalized="pass_fail",
+            eval_tags=["llm"],
+            visible_ui=True,
+        )
+        versions = []
+        for idx in range(version_count):
+            ver = EvalTemplateVersion.objects.create_version(
+                eval_template=child,
+                prompt_messages=[],
+                config_snapshot={"output": "Pass/Fail", "rev": idx + 1},
+                criteria=f"criteria-{idx + 1}",
+                model="turing_large",
+                user=user,
+                organization=organization,
+                workspace=workspace,
+                output_type_normalized="pass_fail",
+                make_default=True,
+            )
+            versions.append(ver)
+        return child, versions
+
+    @staticmethod
+    def _create_composite(auth_client, name_prefix: str, children_and_pins):
+        payload: dict[str, object] = {
+            "name": f"{name_prefix}-{uuid.uuid4().hex[:6]}",
+            "child_template_ids": [str(c.id) for c, _ in children_and_pins],
+        }
+        pins = {str(c.id): str(v.id) for c, v in children_and_pins if v is not None}
+        if pins:
+            payload["child_pinned_versions"] = pins
+        resp = auth_client.post(CREATE_URL, payload, format="json")
+        assert resp.status_code == 200, resp.data
+        return resp.data["result"]["id"]
+
+    @staticmethod
+    def _live_child_pins(comp_id):
+        return [
+            (link.child_id, link.pinned_version_id, link.order)
+            for link in CompositeEvalChild.objects.filter(
+                parent_id=comp_id, deleted=False
+            ).order_by("order")
+        ]
+
+    @staticmethod
+    def _response_child_pins(resp):
+        return [
+            (
+                item["child_id"],
+                item["pinned_version_id"],
+                item["pinned_version_number"],
+                item["order"],
+            )
+            for item in resp.data["result"]["children"]
+        ]
+
+    @pytest.mark.parametrize(
+        "pins_field", [_ABSENT, None, {}], ids=["absent", "null", "empty"]
+    )
+    def test_patch_child_list_preserves_retained_pins_when_pins_absent_null_or_empty(
+        self, auth_client, organization, workspace, user, pins_field
+    ):
+        child_a, [va1] = self._make_child_with_versions(
+            organization, workspace, user, "pin-a"
+        )
+        child_b, [vb1] = self._make_child_with_versions(
+            organization, workspace, user, "pin-b"
+        )
+        child_c, _ = self._make_child_with_versions(
+            organization, workspace, user, "pin-c", version_count=0
+        )
+        child_d, [vd1] = self._make_child_with_versions(
+            organization, workspace, user, "pin-d"
+        )
+
+        comp_id = self._create_composite(
+            auth_client,
+            "preserve-pins",
+            [(child_a, va1), (child_b, vb1), (child_d, vd1)],
+        )
+
+        patch_body: dict[str, object] = {
+            "child_template_ids": [str(child_b.id), str(child_a.id), str(child_c.id)]
+        }
+        if pins_field is not _ABSENT:
+            patch_body["child_pinned_versions"] = pins_field
+
+        patched = auth_client.patch(_composite_url(comp_id), patch_body, format="json")
+        assert patched.status_code == 200, patched.data
+        assert self._response_child_pins(patched) == [
+            (str(child_b.id), str(vb1.id), vb1.version_number, 0),
+            (str(child_a.id), str(va1.id), va1.version_number, 1),
+            (str(child_c.id), None, None, 2),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_b.id, vb1.id, 0),
+            (child_a.id, va1.id, 1),
+            (child_c.id, None, 2),
+        ]
+        assert not CompositeEvalChild.objects.filter(
+            parent_id=comp_id, child=child_d, deleted=False
+        ).exists()
+        assert CompositeEvalChild.all_objects.filter(
+            parent_id=comp_id, child=child_d, deleted=True
+        ).exists()
+
+        v2 = EvalTemplateVersion.objects.get(eval_template_id=comp_id, version_number=2)
+        assert [
+            (entry["child_id"], entry["pinned_version_id"], entry["order"])
+            for entry in v2.config_snapshot["children"]
+        ] == [
+            (str(child_b.id), str(vb1.id), 0),
+            (str(child_a.id), str(va1.id), 1),
+            (str(child_c.id), None, 2),
+        ]
+
+        readd_body: dict[str, object] = {
+            "child_template_ids": [
+                str(child_b.id),
+                str(child_a.id),
+                str(child_c.id),
+                str(child_d.id),
+            ]
+        }
+        if pins_field is not _ABSENT:
+            readd_body["child_pinned_versions"] = pins_field
+
+        readded = auth_client.patch(_composite_url(comp_id), readd_body, format="json")
+        assert readded.status_code == 200, readded.data
+        assert self._response_child_pins(readded) == [
+            (str(child_b.id), str(vb1.id), vb1.version_number, 0),
+            (str(child_a.id), str(va1.id), va1.version_number, 1),
+            (str(child_c.id), None, None, 2),
+            (str(child_d.id), None, None, 3),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_b.id, vb1.id, 0),
+            (child_a.id, va1.id, 1),
+            (child_c.id, None, 2),
+            (child_d.id, None, 3),
+        ]
+        v3 = EvalTemplateVersion.objects.get(eval_template_id=comp_id, version_number=3)
+        assert [
+            (entry["child_id"], entry["pinned_version_id"], entry["order"])
+            for entry in v3.config_snapshot["children"]
+        ] == [
+            (str(child_b.id), str(vb1.id), 0),
+            (str(child_a.id), str(va1.id), 1),
+            (str(child_c.id), None, 2),
+            (str(child_d.id), None, 3),
+        ]
+
+    def test_patch_child_list_with_partial_pins_merges_and_keeps_unmentioned_children(
+        self, auth_client, organization, workspace, user
+    ):
+        child_a, [va1] = self._make_child_with_versions(
+            organization, workspace, user, "merge-a"
+        )
+        child_b, [vb1] = self._make_child_with_versions(
+            organization, workspace, user, "merge-b"
+        )
+        child_c, [vc1, vc2] = self._make_child_with_versions(
+            organization, workspace, user, "merge-c", version_count=2
+        )
+
+        comp_id = self._create_composite(
+            auth_client, "partial-merge", [(child_a, va1), (child_b, vb1)]
+        )
+        all_three = [str(child_a.id), str(child_b.id), str(child_c.id)]
+
+        resp_a = auth_client.patch(
+            _composite_url(comp_id),
+            {
+                "child_template_ids": all_three,
+                "child_pinned_versions": {str(child_c.id): str(vc1.id)},
+            },
+            format="json",
+        )
+        assert resp_a.status_code == 200, resp_a.data
+        assert self._response_child_pins(resp_a) == [
+            (str(child_a.id), str(va1.id), va1.version_number, 0),
+            (str(child_b.id), str(vb1.id), vb1.version_number, 1),
+            (str(child_c.id), str(vc1.id), vc1.version_number, 2),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_a.id, va1.id, 0),
+            (child_b.id, vb1.id, 1),
+            (child_c.id, vc1.id, 2),
+        ]
+
+        resp_b = auth_client.patch(
+            _composite_url(comp_id),
+            {
+                "child_template_ids": all_three,
+                "child_pinned_versions": {str(child_a.id): None},
+            },
+            format="json",
+        )
+        assert resp_b.status_code == 200, resp_b.data
+        assert self._response_child_pins(resp_b) == [
+            (str(child_a.id), None, None, 0),
+            (str(child_b.id), str(vb1.id), vb1.version_number, 1),
+            (str(child_c.id), str(vc1.id), vc1.version_number, 2),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_a.id, None, 0),
+            (child_b.id, vb1.id, 1),
+            (child_c.id, vc1.id, 2),
+        ]
+
+        resp_c = auth_client.patch(
+            _composite_url(comp_id),
+            {
+                "child_template_ids": all_three,
+                "child_pinned_versions": {
+                    str(child_b.id): "",
+                    str(child_c.id): str(vc2.id),
+                },
+            },
+            format="json",
+        )
+        assert resp_c.status_code == 200, resp_c.data
+        assert self._response_child_pins(resp_c) == [
+            (str(child_a.id), None, None, 0),
+            (str(child_b.id), None, None, 1),
+            (str(child_c.id), str(vc2.id), vc2.version_number, 2),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_a.id, None, 0),
+            (child_b.id, None, 1),
+            (child_c.id, vc2.id, 2),
+        ]
+
+    def test_patch_child_list_refuses_soft_deleted_or_mismatched_retained_pin_without_writing_and_allows_removal_or_override(
+        self, auth_client, organization, workspace, user
+    ):
+        from accounts.models.organization import Organization
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
+        from conftest import WorkspaceAwareAPIClient
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        child_a, [va1, va2] = self._make_child_with_versions(
+            organization, workspace, user, "deadpin-a", version_count=2
+        )
+        child_b, [vb1] = self._make_child_with_versions(
+            organization, workspace, user, "deadpin-b"
+        )
+
+        comp_id = self._create_composite(
+            auth_client, "deadpin-comp", [(child_a, va1), (child_b, vb1)]
+        )
+        EvalTemplateVersion.all_objects.filter(pk=va1.pk).update(deleted=True)
+
+        links_before = self._live_child_pins(comp_id)
+        description_before = EvalTemplate.objects.get(pk=comp_id).description
+        versions_before = EvalTemplateVersion.objects.filter(
+            eval_template_id=comp_id, deleted=False
+        ).count()
+
+        refused_dead = auth_client.patch(
+            _composite_url(comp_id),
+            {
+                "description": "must-not-persist",
+                "child_template_ids": [str(child_a.id), str(child_b.id)],
+            },
+            format="json",
+        )
+        assert refused_dead.status_code == 400, refused_dead.data
+        assert str(va1.id) in str(refused_dead.data.get("message", ""))
+        assert str(child_a.id) in str(refused_dead.data.get("message", ""))
+        assert self._live_child_pins(comp_id) == links_before
+        assert EvalTemplate.objects.get(pk=comp_id).description == description_before
+        assert (
+            EvalTemplateVersion.objects.filter(
+                eval_template_id=comp_id, deleted=False
+            ).count()
+            == versions_before
+        )
+
+        # Tenancy check must still reject another org's caller with 404 (never 400).
+        suffix = uuid.uuid4().hex[:8]
+        other_org = Organization.objects.create(name=f"Other Org {suffix}")
+        other_user = User.objects.create_user(
+            email=f"other-{suffix}@futureagi.com",
+            password="testpassword123",
+            name="Other User",
+            organization=other_org,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        other_org_membership, _ = (
+            OrganizationMembership.no_workspace_objects.get_or_create(
+                user=other_user,
+                organization=other_org,
+                defaults={
+                    "role": OrganizationRoles.OWNER,
+                    "level": Level.OWNER,
+                    "is_active": True,
+                },
+            )
+        )
+        other_ws = Workspace.objects.create(
+            name=f"Other WS {suffix}",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=other_user,
+        )
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=other_user,
+            workspace=other_ws,
+            defaults={
+                "role": "Workspace Owner",
+                "level": Level.OWNER,
+                "is_active": True,
+                "organization_membership": other_org_membership,
+            },
+        )
+        other_client = WorkspaceAwareAPIClient()
+        other_client.force_authenticate(user=other_user)
+        other_client.set_workspace(other_ws)
+        cross_org = other_client.patch(
+            _composite_url(comp_id),
+            {"child_template_ids": [str(child_a.id), str(child_b.id)]},
+            format="json",
+        )
+        assert cross_org.status_code == 404, cross_org.data
+        assert self._live_child_pins(comp_id) == links_before
+        assert (
+            EvalTemplateVersion.objects.filter(
+                eval_template_id=comp_id, deleted=False
+            ).count()
+            == versions_before
+        )
+
+        override_ok = auth_client.patch(
+            _composite_url(comp_id),
+            {
+                "child_template_ids": [str(child_a.id), str(child_b.id)],
+                "child_pinned_versions": {str(child_a.id): None},
+            },
+            format="json",
+        )
+        assert override_ok.status_code == 200, override_ok.data
+        assert self._response_child_pins(override_ok) == [
+            (str(child_a.id), None, None, 0),
+            (str(child_b.id), str(vb1.id), vb1.version_number, 1),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_a.id, None, 0),
+            (child_b.id, vb1.id, 1),
+        ]
+
+        va_dead = EvalTemplateVersion.objects.create_version(
+            eval_template=child_a,
+            prompt_messages=[],
+            config_snapshot={"output": "Pass/Fail", "rev": 3},
+            criteria="criteria-3",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            output_type_normalized="pass_fail",
+            make_default=False,
+        )
+        comp_remove_id = self._create_composite(
+            auth_client, "deadpin-remove", [(child_a, va_dead), (child_b, vb1)]
+        )
+        EvalTemplateVersion.all_objects.filter(pk=va_dead.pk).update(deleted=True)
+        removed_ok = auth_client.patch(
+            _composite_url(comp_remove_id),
+            {"child_template_ids": [str(child_b.id)]},
+            format="json",
+        )
+        assert removed_ok.status_code == 200, removed_ok.data
+        assert self._response_child_pins(removed_ok) == [
+            (str(child_b.id), str(vb1.id), vb1.version_number, 0),
+        ]
+        assert self._live_child_pins(comp_remove_id) == [(child_b.id, vb1.id, 0)]
+
+        comp_mismatch_id = self._create_composite(
+            auth_client, "mismatch-pin", [(child_a, va2), (child_b, vb1)]
+        )
+        CompositeEvalChild.objects.filter(
+            parent_id=comp_mismatch_id, child=child_a, deleted=False
+        ).update(pinned_version=vb1)
+        mismatch_links_before = self._live_child_pins(comp_mismatch_id)
+        mismatch_description_before = EvalTemplate.objects.get(
+            pk=comp_mismatch_id
+        ).description
+        mismatch_versions_before = EvalTemplateVersion.objects.filter(
+            eval_template_id=comp_mismatch_id, deleted=False
+        ).count()
+
+        refused_mismatch = auth_client.patch(
+            _composite_url(comp_mismatch_id),
+            {
+                "description": "must-not-persist",
+                "child_template_ids": [str(child_a.id), str(child_b.id)],
+            },
+            format="json",
+        )
+        assert refused_mismatch.status_code == 400, refused_mismatch.data
+        assert str(vb1.id) in str(refused_mismatch.data.get("message", ""))
+        assert str(child_a.id) in str(refused_mismatch.data.get("message", ""))
+        assert self._live_child_pins(comp_mismatch_id) == mismatch_links_before
+        assert (
+            EvalTemplate.objects.get(pk=comp_mismatch_id).description
+            == mismatch_description_before
+        )
+        assert (
+            EvalTemplateVersion.objects.filter(
+                eval_template_id=comp_mismatch_id, deleted=False
+            ).count()
+            == mismatch_versions_before
+        )
+
+    def test_patch_without_child_list_refuses_soft_deleted_or_mismatched_retained_pin_without_writing_and_allows_override(
+        self, auth_client, organization, workspace, user
+    ):
+        child_a, [va1, va2] = self._make_child_with_versions(
+            organization, workspace, user, "pinonly-a", version_count=2
+        )
+        child_b, [vb1, vb2] = self._make_child_with_versions(
+            organization, workspace, user, "pinonly-b", version_count=2
+        )
+
+        comp_id = self._create_composite(
+            auth_client, "pinonly-dead", [(child_a, va1), (child_b, vb1)]
+        )
+        EvalTemplateVersion.all_objects.filter(pk=va1.pk).update(deleted=True)
+
+        links_before = self._live_child_pins(comp_id)
+        weights_before = list(
+            CompositeEvalChild.objects.filter(parent_id=comp_id, deleted=False)
+            .order_by("order")
+            .values_list("child_id", "weight")
+        )
+        description_before = EvalTemplate.objects.get(pk=comp_id).description
+        versions_before = EvalTemplateVersion.objects.filter(
+            eval_template_id=comp_id, deleted=False
+        ).count()
+
+        for payload in (
+            {
+                "description": "must-not-persist",
+                "child_weights": {str(child_b.id): 3.0},
+                "child_pinned_versions": {str(child_b.id): str(vb2.id)},
+            },
+            {
+                "description": "must-not-persist",
+                "child_pinned_versions": {},
+            },
+            {
+                "description": "must-not-persist",
+            },
+        ):
+            refused = auth_client.patch(_composite_url(comp_id), payload, format="json")
+            assert refused.status_code == 400, refused.data
+            assert str(va1.id) in str(refused.data.get("message", ""))
+            assert str(child_a.id) in str(refused.data.get("message", ""))
+            assert self._live_child_pins(comp_id) == links_before
+            assert (
+                list(
+                    CompositeEvalChild.objects.filter(parent_id=comp_id, deleted=False)
+                    .order_by("order")
+                    .values_list("child_id", "weight")
+                )
+                == weights_before
+            )
+            assert (
+                EvalTemplate.objects.get(pk=comp_id).description == description_before
+            )
+            assert (
+                EvalTemplateVersion.objects.filter(
+                    eval_template_id=comp_id, deleted=False
+                ).count()
+                == versions_before
+            )
+
+        override_ok = auth_client.patch(
+            _composite_url(comp_id),
+            {"child_pinned_versions": {str(child_a.id): None}},
+            format="json",
+        )
+        assert override_ok.status_code == 200, override_ok.data
+        assert self._response_child_pins(override_ok) == [
+            (str(child_a.id), None, None, 0),
+            (str(child_b.id), str(vb1.id), vb1.version_number, 1),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_a.id, None, 0),
+            (child_b.id, vb1.id, 1),
+        ]
+
+        comp_mismatch_id = self._create_composite(
+            auth_client, "pinonly-mismatch", [(child_a, va2), (child_b, vb1)]
+        )
+        CompositeEvalChild.objects.filter(
+            parent_id=comp_mismatch_id, child=child_a, deleted=False
+        ).update(pinned_version=vb1)
+
+        mismatch_links_before = self._live_child_pins(comp_mismatch_id)
+        mismatch_weights_before = list(
+            CompositeEvalChild.objects.filter(parent_id=comp_mismatch_id, deleted=False)
+            .order_by("order")
+            .values_list("child_id", "weight")
+        )
+        mismatch_description_before = EvalTemplate.objects.get(
+            pk=comp_mismatch_id
+        ).description
+        mismatch_versions_before = EvalTemplateVersion.objects.filter(
+            eval_template_id=comp_mismatch_id, deleted=False
+        ).count()
+
+        for payload in (
+            {
+                "description": "must-not-persist",
+                "child_weights": {str(child_b.id): 3.0},
+                "child_pinned_versions": {str(child_b.id): str(vb2.id)},
+            },
+            {
+                "description": "must-not-persist",
+            },
+        ):
+            refused_mismatch = auth_client.patch(
+                _composite_url(comp_mismatch_id), payload, format="json"
+            )
+            assert refused_mismatch.status_code == 400, refused_mismatch.data
+            assert str(vb1.id) in str(refused_mismatch.data.get("message", ""))
+            assert str(child_a.id) in str(refused_mismatch.data.get("message", ""))
+            assert self._live_child_pins(comp_mismatch_id) == mismatch_links_before
+            assert (
+                list(
+                    CompositeEvalChild.objects.filter(
+                        parent_id=comp_mismatch_id, deleted=False
+                    )
+                    .order_by("order")
+                    .values_list("child_id", "weight")
+                )
+                == mismatch_weights_before
+            )
+            assert (
+                EvalTemplate.objects.get(pk=comp_mismatch_id).description
+                == mismatch_description_before
+            )
+            assert (
+                EvalTemplateVersion.objects.filter(
+                    eval_template_id=comp_mismatch_id, deleted=False
+                ).count()
+                == mismatch_versions_before
+            )
+
+        repair_ok = auth_client.patch(
+            _composite_url(comp_mismatch_id),
+            {"child_pinned_versions": {str(child_a.id): str(va2.id)}},
+            format="json",
+        )
+        assert repair_ok.status_code == 200, repair_ok.data
+        assert self._response_child_pins(repair_ok) == [
+            (str(child_a.id), str(va2.id), va2.version_number, 0),
+            (str(child_b.id), str(vb1.id), vb1.version_number, 1),
+        ]
+        assert self._live_child_pins(comp_mismatch_id) == [
+            (child_a.id, va2.id, 0),
+            (child_b.id, vb1.id, 1),
+        ]
+
+    def test_patch_child_list_omitting_pins_reads_live_pins_after_parent_lock(
+        self, auth_client, organization, workspace, user, monkeypatch
+    ):
+        child_a, [va1, va2] = self._make_child_with_versions(
+            organization, workspace, user, "lock-a", version_count=2
+        )
+        child_b, [vb1] = self._make_child_with_versions(
+            organization, workspace, user, "lock-b"
+        )
+        comp_id = self._create_composite(
+            auth_client, "lock-order", [(child_a, va1), (child_b, vb1)]
+        )
+
+        real_select_for_update = EvalTemplate.no_workspace_objects.select_for_update
+        hook_calls = 0
+
+        def mutate_pin_on_first_lock(*args, **kwargs):
+            nonlocal hook_calls
+            if hook_calls == 0:
+                hook_calls += 1
+                CompositeEvalChild.objects.filter(
+                    parent_id=comp_id, child=child_a, deleted=False
+                ).update(pinned_version=va2)
+            return real_select_for_update(*args, **kwargs)
+
+        monkeypatch.setattr(
+            EvalTemplate.no_workspace_objects,
+            "select_for_update",
+            mutate_pin_on_first_lock,
+        )
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.patch(
+                _composite_url(comp_id),
+                {"child_template_ids": [str(child_b.id), str(child_a.id)]},
+                format="json",
+            )
+
+        assert resp.status_code == 200, resp.data
+        assert hook_calls == 1
+
+        queries = _non_savepoint_sql(ctx)
+        first_lock_idx = next(
+            idx
+            for idx, sql in enumerate(queries)
+            if '"model_hub_evaltemplate"' in sql.lower() and "for update" in sql.lower()
+        )
+        child_select_indices = [
+            idx
+            for idx, sql in enumerate(queries)
+            if sql.lstrip().upper().startswith("SELECT")
+            and '"model_hub_composite_eval_child"' in sql.lower()
+        ]
+        assert child_select_indices, queries
+        assert all(idx > first_lock_idx for idx in child_select_indices), (
+            first_lock_idx,
+            child_select_indices,
+            queries,
+        )
+
+        assert self._response_child_pins(resp) == [
+            (str(child_b.id), str(vb1.id), vb1.version_number, 0),
+            (str(child_a.id), str(va2.id), va2.version_number, 1),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_b.id, vb1.id, 0),
+            (child_a.id, va2.id, 1),
+        ]
+
+    def test_patch_child_list_omitting_pins_uses_constant_query_count_across_child_counts(
+        self, auth_client, organization, workspace, user
+    ):
+        def _measure(count: int) -> int:
+            pairs = []
+            for idx in range(count):
+                child, [ver] = self._make_child_with_versions(
+                    organization, workspace, user, f"qcount-{count}-{idx}"
+                )
+                pairs.append((child, ver))
+            comp_id = self._create_composite(auth_client, f"qcount-comp-{count}", pairs)
+            reversed_pairs = list(reversed(pairs))
+
+            with CaptureQueriesContext(connection) as ctx:
+                resp = auth_client.patch(
+                    _composite_url(comp_id),
+                    {"child_template_ids": [str(c.id) for c, _ in reversed_pairs]},
+                    format="json",
+                )
+            assert resp.status_code == 200, resp.data
+            assert self._response_child_pins(resp) == [
+                (str(c.id), str(v.id), v.version_number, idx)
+                for idx, (c, v) in enumerate(reversed_pairs)
+            ]
+            return len(_non_savepoint_sql(ctx))
+
+        _measure(2)
+        queries_2 = _measure(2)
+        queries_4 = _measure(4)
+        assert queries_2 == queries_4
+
+    def test_pin_full_map_explicit_clear_and_replace_match_frontend_contract(
+        self, auth_client, organization, workspace, user
+    ):
+        child_a, [va1, va2] = self._make_child_with_versions(
+            organization, workspace, user, "fullmap-a", version_count=2
+        )
+        child_b, [vb1] = self._make_child_with_versions(
+            organization, workspace, user, "fullmap-b"
+        )
+        comp_id = self._create_composite(
+            auth_client, "fullmap-comp", [(child_a, va1), (child_b, vb1)]
+        )
+
+        with CaptureQueriesContext(connection) as clear_ctx:
+            cleared = auth_client.patch(
+                _composite_url(comp_id),
+                {
+                    "child_template_ids": [str(child_a.id), str(child_b.id)],
+                    "child_pinned_versions": {
+                        str(child_a.id): None,
+                        str(child_b.id): None,
+                    },
+                },
+                format="json",
+            )
+        assert cleared.status_code == 200, cleared.data
+        assert self._response_child_pins(cleared) == [
+            (str(child_a.id), None, None, 0),
+            (str(child_b.id), None, None, 1),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_a.id, None, 0),
+            (child_b.id, None, 1),
+        ]
+        assert not [
+            sql
+            for sql in _non_savepoint_sql(clear_ctx)
+            if sql.lstrip().upper().startswith("SELECT")
+            and '"model_hub_composite_eval_child"' in sql.lower()
+        ]
+
+        with CaptureQueriesContext(connection) as replace_ctx:
+            replaced = auth_client.patch(
+                _composite_url(comp_id),
+                {
+                    "child_template_ids": [str(child_a.id), str(child_b.id)],
+                    "child_pinned_versions": {
+                        str(child_a.id): str(va2.id),
+                        str(child_b.id): None,
+                    },
+                },
+                format="json",
+            )
+        assert replaced.status_code == 200, replaced.data
+        assert self._response_child_pins(replaced) == [
+            (str(child_a.id), str(va2.id), va2.version_number, 0),
+            (str(child_b.id), None, None, 1),
+        ]
+        assert self._live_child_pins(comp_id) == [
+            (child_a.id, va2.id, 0),
+            (child_b.id, None, 1),
+        ]
+        assert not [
+            sql
+            for sql in _non_savepoint_sql(replace_ctx)
+            if sql.lstrip().upper().startswith("SELECT")
+            and '"model_hub_composite_eval_child"' in sql.lower()
+        ]
+
+    def test_pin_invalid_explicit_pin_leaves_live_pins_untouched(
+        self, auth_client, organization, workspace, user
+    ):
+        child_a, [va1] = self._make_child_with_versions(
+            organization, workspace, user, "invpin-a"
+        )
+        child_b, [vb1] = self._make_child_with_versions(
+            organization, workspace, user, "invpin-b"
+        )
+        comp_id = self._create_composite(
+            auth_client, "invpin-comp", [(child_a, va1), (child_b, vb1)]
+        )
+        links_before = self._live_child_pins(comp_id)
+        versions_before = EvalTemplateVersion.objects.filter(
+            eval_template_id=comp_id, deleted=False
+        ).count()
+
+        resp = auth_client.patch(
+            _composite_url(comp_id),
+            {
+                "child_template_ids": [str(child_a.id), str(child_b.id)],
+                "child_pinned_versions": {str(child_a.id): str(uuid.uuid4())},
+            },
+            format="json",
+        )
+        assert resp.status_code == 400, resp.data
+        assert self._live_child_pins(comp_id) == links_before
+        assert (
+            EvalTemplateVersion.objects.filter(
+                eval_template_id=comp_id, deleted=False
+            ).count()
+            == versions_before
+        )
