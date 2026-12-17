@@ -9,6 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, useTheme } from "@mui/material/styles";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { formatCount, formatShare, isYesNo, resolveFocus } from "./askAnswers";
 import {
@@ -461,9 +462,7 @@ function Panel({
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {entry
-            ? `${formatShare(entry.share)} · ${formatCount(entry.count)}`
-            : ""}
+          {entry ? `${entry.shareText} · ${formatCount(entry.count)}` : ""}
         </Typography>
       </Stack>
       {cellW > 0 && (
@@ -618,10 +617,15 @@ SmallMultiples.propTypes = {
 /**
  * The answers as grids. Day × Hour by default (GitHub-contribution style):
  * for a category question with no answer in focus, one small grid per answer
- * on its own hue; otherwise one grid shaded by the answer in focus. Also
- * Weekday × Hour, Model × Day, and answers by user, model or turn count, with
- * the cells that stand out outlined. (One question against another is its
- * own card, AskCrossTab.)
+ * on its own hue; otherwise one grid shaded by the answer in focus, or by the
+ * problem answer (`problemAnswer`, "No" unless told otherwise) of a Yes/No
+ * question. Also Weekday × Hour, Model × Day, and answers by user, model or
+ * turn count, with the cells that stand out outlined. (One question against
+ * another is its own card, AskCrossTab.)
+ *
+ * Inside the Insights hub the card starts collapsed to its title, since the
+ * timeline above already shows the same answers; it draws its grids only
+ * once opened.
  */
 export default function AskHeatmap({
   summary: given,
@@ -635,6 +639,7 @@ export default function AskHeatmap({
   unit: unitProp,
   onReadMore,
   readingMore,
+  problemAnswer = "No",
 }) {
   const { summary, questions, sample, unit } = useRunData({
     summary: given,
@@ -645,6 +650,10 @@ export default function AskHeatmap({
     running,
     defer: true,
   });
+  const { inHub } = useInsightsHub();
+  const [open, setOpen] = useState(false);
+  // Outside the hub the card is always open.
+  const drawn = !inHub || open;
   const [pivotKey, setPivotKey] = useState("dayHour");
   // Redrawn for a new focus in a background render (see AskPatterns).
   const shownFocus = useDeferredValue(focus);
@@ -677,10 +686,16 @@ export default function AskHeatmap({
   const kind = PIVOTS.find((p) => p.value === pivot)?.kind;
   const category = question && !isYesNo(question);
   const each = kind === "time" && category && !explicit;
-  const shown = each ? null : explicit ? answer : category ? null : "No";
+  const shown = each
+    ? null
+    : explicit
+      ? answer
+      : category
+        ? null
+        : problemAnswer;
   const grid = useMemo(
     () =>
-      kind === "time" && question
+      kind === "time" && question && drawn
         ? pivot === "modelDay"
           ? buildModelDayGrid({ summary, question, window })
           : buildTimeGrid({
@@ -691,11 +706,11 @@ export default function AskHeatmap({
               resolution: each ? "dense" : undefined,
             })
         : null,
-    [kind, summary, question, pivot, window, each],
+    [kind, summary, question, pivot, window, each, drawn],
   );
   const matrix = useMemo(
     () =>
-      kind === "matrix" && question
+      kind === "matrix" && question && drawn
         ? buildMatrix({
             summary,
             questions,
@@ -704,12 +719,23 @@ export default function AskHeatmap({
             maxRows: MAX_USERS,
           })
         : null,
-    [kind, summary, questions, question, pivot],
+    [kind, summary, questions, question, pivot, drawn],
   );
   if (!question) return null;
   const plural = (UNITS[unit] || UNITS.sessions).plural;
+  // In the hub: a disclosure title, naming the grid while it is shut
+  // ("Heatmap: day × hour"); the Rows select names it once open.
+  const pivotLabel = PIVOTS.find((p) => p.value === pivot)?.label || "";
+  const card = inHub
+    ? {
+        title: open ? "Heatmap" : `Heatmap: ${pivotLabel.toLowerCase()}`,
+        open,
+        onToggle: () => setOpen((value) => !value),
+      }
+    : { title: "Heatmap" };
   if (
     pivot === "dayHour" &&
+    grid &&
     !grid.rows.some((row) =>
       grid.columns.some(
         (column) =>
@@ -719,7 +745,7 @@ export default function AskHeatmap({
     )
   )
     return (
-      <VizCard title="Heatmap" label="Heatmap of answers">
+      <VizCard {...card} label="Heatmap of answers">
         <Stack spacing={1} alignItems="flex-start">
           <Typography variant="subtitle2">
             Not enough answers for time patterns
@@ -812,7 +838,7 @@ export default function AskHeatmap({
 
   return (
     <VizCard
-      title="Heatmap"
+      {...card}
       label="Heatmap of answers"
       caption={caption}
       action={
@@ -882,4 +908,7 @@ AskHeatmap.propTypes = {
   window: PropTypes.array,
   onReadMore: PropTypes.func,
   readingMore: PropTypes.bool,
+  // The answer that means something went wrong on a Yes/No question, shaded
+  // when no answer is in focus. Runs carry no such field yet, so "No".
+  problemAnswer: PropTypes.string,
 };

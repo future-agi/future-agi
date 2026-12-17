@@ -25,6 +25,7 @@ import {
   Skeleton,
   Stack,
   Tab,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
@@ -38,11 +39,20 @@ import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { insightsReportLink } from "src/sections/projects/observeHandoff";
+import { HUB_TABS, hubPath } from "src/sections/insights-hub/insightsHubLinks";
+import {
+  HUB_TARGET,
+  insightsReportLink,
+} from "src/sections/projects/observeHandoff";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
+import {
+  TrackAsTopicMenuItems,
+  useTrackAsTopicDone,
+  useTrackAsTopicShown,
+} from "src/sections/topics/explore/track/TrackAsTopicMenuItems";
 import { ANSWER_TYPES, readOption } from "../instantEvalPayloads";
 import { answerText, quoted } from "../instantEvalAnswers";
 import { formatCount, formatWhen, unitMeta } from "../instantEvalUnits";
@@ -57,6 +67,8 @@ import {
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
+import { formatShares } from "./viz/askAnswers";
+import { InfoTip } from "./viz/vizParts";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -80,6 +92,7 @@ import { RERUNNABLE_STATES, SUMMARY_POLL_MS, isNotFound } from "./useAskRun";
 import {
   GRID_LINK_MAX,
   answerGridLink,
+  hubAskLink,
   rowsGridLink,
   sourceViewLink,
   sourceViewTitle,
@@ -127,6 +140,10 @@ const cancelWords = (answers) =>
   answers
     ? `Stop this run? The ${answers.toLocaleString()} ${answers === 1 ? "answer" : "answers"} so far ${answers === 1 ? "is" : "are"} kept; it can't be resumed.`
     : "Stop this run? Nothing has been answered yet, and it can't be resumed.";
+
+// How a user question's answers are counted.
+const USERS_VOTE_WORDS =
+  "Each user counts once, with the most common answer across their answered sessions. Ties use the latest session among the tied answers and count as low-confidence. Unanswered sessions do not vote. Users wait while sessions are pending; a cancelled run uses only the sessions already answered. Confidence is the mean for sessions with the winning answer, scaled by its share of the sessions when tied.";
 
 // "2 of 49 sessions done with both questions": with several questions a row
 // is done once each has its answer, so the progress says so beside the
@@ -336,6 +353,136 @@ function QuestionTabLabel({ label }) {
 }
 
 QuestionTabLabel.propTypes = { label: PropTypes.string.isRequired };
+
+// One big number and its word: "708 Yes".
+function BigNumber({ value, label }) {
+  return (
+    <Box
+      component="span"
+      sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.75 }}
+    >
+      <Typography
+        component="span"
+        variant="l3"
+        sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
+      >
+        {value.toLocaleString()}
+      </Typography>{" "}
+      <Typography component="span" variant="s1" color="text.secondary">
+        {label}
+      </Typography>
+    </Box>
+  );
+}
+
+BigNumber.propTypes = {
+  value: PropTypes.number.isRequired,
+  label: PropTypes.string.isRequired,
+};
+
+/**
+ * Inside the hub the answers read as big numbers, "708 Yes  292 No  incl. 21
+ * unsure": a Yes/No question counts each answer, a Categories question the
+ * rows answered (each answer's count in its tooltip). Unsure answers are
+ * already in those counts. What the numbers mean sits in the ⓘ (`detail`,
+ * one line each), not in lines under them.
+ */
+function HubAnswerNumbers({ question, split, unsure, detail }) {
+  const yesNo = question.answerType !== ANSWER_TYPES.CATEGORY;
+  const countOf = new Map(
+    split.labels.map((entry) => [entry.label, entry.count]),
+  );
+  // Both answers of a Yes/No question, even one nobody gave; a label the
+  // question no longer lists still shows when it was given.
+  const labels = yesNo
+    ? [
+        ...new Set([
+          ...(question.labels || []),
+          ...split.labels.map((entry) => entry.label),
+        ]),
+      ]
+    : [];
+  return (
+    <Stack
+      direction="row"
+      alignItems="baseline"
+      flexWrap="wrap"
+      useFlexGap
+      columnGap={2.5}
+      rowGap={0.5}
+      role="group"
+      aria-label="Answer summary"
+    >
+      {yesNo ? (
+        labels.map((label) => (
+          <BigNumber
+            key={label}
+            value={countOf.get(label) || 0}
+            label={answerText(label)}
+          />
+        ))
+      ) : (
+        <Tooltip
+          arrow
+          describeChild
+          title={split.labels
+            .map(
+              (entry) =>
+                `${entry.count.toLocaleString()} ${answerText(entry.label)}`,
+            )
+            .join(" · ")}
+        >
+          <Box component="span" tabIndex={0} sx={{ cursor: "help" }}>
+            <BigNumber value={split.answered} label="answered" />
+          </Box>
+        </Tooltip>
+      )}
+      {unsure > 0 && (
+        <Tooltip
+          arrow
+          describeChild
+          title="Already in the counts · confidence below 60%"
+        >
+          <Typography
+            component="span"
+            variant="s1"
+            color="text.secondary"
+            tabIndex={0}
+            sx={{
+              cursor: "help",
+              borderBottom: "1px dotted",
+              borderColor: "text.disabled",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            incl. {unsure.toLocaleString()} unsure
+          </Typography>
+        </Tooltip>
+      )}
+      {detail.length > 0 && (
+        <Box component="span" sx={{ alignSelf: "center", display: "flex" }}>
+          <InfoTip
+            name="About these numbers"
+            tip={
+              <Stack spacing={0.5}>
+                {detail.map((line) => (
+                  <span key={line}>{line}</span>
+                ))}
+              </Stack>
+            }
+          />
+        </Box>
+      )}
+    </Stack>
+  );
+}
+
+HubAnswerNumbers.propTypes = {
+  question: PropTypes.object.isRequired,
+  split: PropTypes.object.isRequired,
+  unsure: PropTypes.number.isRequired,
+  detail: PropTypes.arrayOf(PropTypes.string).isRequired,
+};
 
 // Pause, resume, stop and retry the failed rows of a run. A stopped run is
 // over: it is asked again (Run again), not resumed or retried, so Stop asks
@@ -832,6 +979,40 @@ export default function AskRunView({
   const split = question
     ? answeredSplit(question, summary?.counts?.[question.configId])
     : null;
+  // Track as topic (the hub, with Topics live): the question in focus, the
+  // answer in focus (else its "No"), and the topic the run asked about.
+  const askedTopic = summary?.scope?.topic || null;
+  const focusAnswer =
+    question && focus.configId === question.configId ? focus.answer : null;
+  const focused = split?.labels.find((entry) => entry.label === focusAnswer);
+  const trackTask = question
+    ? {
+        ...question,
+        problem: focusAnswer
+          ? { answer: focusAnswer, count: focused?.count || 0 }
+          : undefined,
+        topic: askedTopic
+          ? {
+              id: askedTopic.topic_id,
+              name: askedTopic.name,
+              lens: askedTopic.lens,
+            }
+          : undefined,
+      }
+    : null;
+  // Outside the hub no Topics settings are read for it.
+  const trackProjectId = inHub ? projectId : null;
+  const trackShown = useTrackAsTopicShown({
+    projectId: trackProjectId,
+    run,
+    task: trackTask,
+  });
+  const trackDone = useTrackAsTopicDone({
+    projectId: trackProjectId,
+    run,
+    task: trackTask,
+  });
+  const [trackAnchor, setTrackAnchor] = useState(null);
   const lowConfidence = Object.values(
     summary?.unsure?.[question?.configId] || {},
   ).reduce((sum, count) => sum + count, 0);
@@ -854,6 +1035,28 @@ export default function AskRunView({
           run.total === 1 ? meta.noun : meta.plural
         } answered${live || PAUSED_STATES.has(run.status) ? " so far" : ""}.`
       : null;
+  // Inside the hub the numbers stand alone; what they mean sits in their ⓘ:
+  // each answer's share (shown side by side, so they add up to 100%), which
+  // question they count, and how a user's answer is decided.
+  const splitShares = split
+    ? formatShares(
+        split.labels.map((entry) => entry.count),
+        split.answered,
+      )
+    : [];
+  const numbersDetail =
+    inHub && split
+      ? [
+          split.answered > 0 &&
+            `${split.labels
+              .map(
+                (entry, at) => `${splitShares[at]} ${answerText(entry.label)}`,
+              )
+              .join(" · ")} · ${split.answered.toLocaleString()} answered`,
+          countsFor,
+          unit === "users" && USERS_VOTE_WORDS,
+        ].filter(Boolean)
+      : [];
   // Inside the hub the answer type is a chip at the start of the meta line.
   const answerTypeChip =
     inHub && question
@@ -1013,7 +1216,12 @@ export default function AskRunView({
     unit === "spans" || !tableTotal || !question
       ? null
       : insightsDenied
-        ? () => navigate(`/dashboard/observe/${projectId}/insights`)
+        ? () =>
+            navigate(
+              inHub
+                ? hubPath(projectId, HUB_TABS.REPORTS)
+                : `/dashboard/observe/${projectId}/insights`,
+            )
         : async () => {
             setRefused(null);
             setHanding(true);
@@ -1029,19 +1237,23 @@ export default function AskRunView({
               const subject =
                 rows.length === 1 ? `this ${noun}` : `these ${noun}`;
               navigate(
-                insightsReportLink(projectId, {
-                  unit,
-                  population: rows.map((record) => ({
-                    id: record.id,
-                    time: record.time || "",
-                    user_id: record.user_id || "",
-                  })),
-                  question: focus.answer
-                    ? `Why did ${subject} get ${quoted(answerText(focus.answer))} for ${quoted(question.question)}?`
-                    : `What do ${subject} have in common?`,
-                  label: filterLabel || question.question,
-                  source: `Instant eval: ${question.question}`,
-                }),
+                insightsReportLink(
+                  projectId,
+                  {
+                    unit,
+                    population: rows.map((record) => ({
+                      id: record.id,
+                      time: record.time || "",
+                      user_id: record.user_id || "",
+                    })),
+                    question: focus.answer
+                      ? `Why did ${subject} get ${quoted(answerText(focus.answer))} for ${quoted(question.question)}?`
+                      : `What do ${subject} have in common?`,
+                    label: filterLabel || question.question,
+                    source: `Instant eval: ${question.question}`,
+                  },
+                  inHub ? { target: HUB_TARGET } : undefined,
+                ),
               );
             } catch (error) {
               setActionError(
@@ -1115,11 +1327,11 @@ export default function AskRunView({
   };
 
   // Keep answering reads the run's view filters: those it was started with
-  // here, else those the server kept with it. Rows handed over by id have no
-  // view to keep answering.
-  const liveFilters = summary?.scope?.ids?.length
-    ? null
-    : scope?.filters ?? summary?.scope?.filters ?? null;
+  // here, else those the server kept with it. Rows handed over by id, and a
+  // topic's units, have no view to keep answering.
+  const askedFilters = scope?.filters ?? summary?.scope?.filters ?? null;
+  const liveFilters =
+    summary?.scope?.ids?.length || askedTopic ? null : askedFilters;
 
   // Inside the hub, a live task already answering these questions over this
   // view shows as a Live dot. Only trace and span runs have live tasks.
@@ -1228,16 +1440,23 @@ export default function AskRunView({
     <Box sx={{ px: 3, pt: 2.5, pb: 4, maxWidth: CONTENT_WIDTH, mx: "auto" }}>
       <Stack spacing={2.5}>
         <Box>
+          {/* Inside the hub the way back stays in the hub: a new question on
+              its Ask tab. On Observe it is the view the rows came from. */}
           <Link
             component={RouterLink}
-            to={sourceViewLink(projectId, unit)}
+            to={
+              inHub
+                ? hubAskLink(projectId, unit)
+                : sourceViewLink(projectId, unit)
+            }
+            title={inHub ? "Back to a new question" : undefined}
             underline="hover"
             color="text.secondary"
             variant="body2"
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
             <Iconify icon="solar:arrow-left-linear" width={16} />
-            {sourceViewTitle(unit)}
+            {inHub ? "Ask" : sourceViewTitle(unit)}
           </Link>
           <Stack
             direction="row"
@@ -1319,6 +1538,44 @@ export default function AskRunView({
                         ? "Retry"
                         : "Run again"}
                 </Button>
+              )}
+              {trackShown && (
+                <>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    aria-haspopup="menu"
+                    aria-expanded={Boolean(trackAnchor)}
+                    startIcon={
+                      <Iconify
+                        icon={
+                          trackDone
+                            ? "solar:check-circle-linear"
+                            : "solar:widget-4-linear"
+                        }
+                        width={16}
+                      />
+                    }
+                    onClick={(event) => setTrackAnchor(event.currentTarget)}
+                  >
+                    {trackDone || "Track as topic"}
+                  </Button>
+                  <Menu
+                    anchorEl={trackAnchor}
+                    open={Boolean(trackAnchor)}
+                    onClose={() => setTrackAnchor(null)}
+                    anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                    transformOrigin={{ vertical: "top", horizontal: "right" }}
+                  >
+                    <TrackAsTopicMenuItems
+                      projectId={trackProjectId}
+                      run={run}
+                      task={trackTask}
+                      onDone={() => setTrackAnchor(null)}
+                    />
+                  </Menu>
+                </>
               )}
               {(unit === "traces" || unit === "spans") &&
                 liveFilters &&
@@ -1419,7 +1676,19 @@ export default function AskRunView({
           )}
         </Box>
 
-        {answerHeadline.length > 0 && !failedBeforeAnswering && (
+        {answerHeadline.length > 0 &&
+          !failedBeforeAnswering &&
+          inHub &&
+          question &&
+          split && (
+            <HubAnswerNumbers
+              question={question}
+              split={split}
+              unsure={lowConfidence}
+              detail={numbersDetail}
+            />
+          )}
+        {answerHeadline.length > 0 && !failedBeforeAnswering && !inHub && (
           <Box>
             <Typography variant="h5" component="p" aria-label="Answer summary">
               {answerHeadline.join(" · ")}
@@ -1441,13 +1710,7 @@ export default function AskRunView({
             )}
             {unit === "users" && (
               <Typography variant="body2" color="text.secondary">
-                Each user counts once, with the most common answer across their
-                answered sessions. Ties use the latest session among the tied
-                answers and count as low-confidence. Unanswered sessions do not
-                vote. Users wait while sessions are pending; a cancelled run
-                uses only the sessions already answered. Confidence is the mean
-                for sessions with the winning answer, scaled by its share of the
-                sessions when tied.
+                {USERS_VOTE_WORDS}
               </Typography>
             )}
           </Box>

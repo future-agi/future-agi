@@ -5,6 +5,11 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 
+vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFeatureAllowed: () => ({ allowed: true }),
+}));
+
 const history = vi.hoisted(() => ({ runs: [], error: null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
@@ -17,6 +22,9 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     refetch: vi.fn(),
   }),
 }));
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
+import { setWhyExplainerOverride } from "src/sections/topics/why/whyExplainerFlag";
 import AskRail from "../AskRail";
 import { historyRun } from "../../useInstantEval";
 
@@ -42,20 +50,22 @@ const item = (extra = {}) => ({
   counts: {},
   ...extra,
 });
-function renderRail(onRecreate = vi.fn(), props = {}) {
+function renderRail(onRecreate = vi.fn(), props = {}, inHub = false, hub = {}) {
   const onOpen = vi.fn();
   render(
     <MemoryRouter>
       <ThemeProvider theme={theme}>
-        <AskRail
-          projectId="p1"
-          configsById={{}}
-          onToggle={vi.fn()}
-          onNew={vi.fn()}
-          onOpen={onOpen}
-          onRecreate={onRecreate}
-          {...props}
-        />
+        <InsightsHubContext.Provider value={{ inHub, projectId: "p1", ...hub }}>
+          <AskRail
+            projectId="p1"
+            configsById={{}}
+            onToggle={vi.fn()}
+            onNew={vi.fn()}
+            onOpen={onOpen}
+            onRecreate={onRecreate}
+            {...props}
+          />
+        </InsightsHubContext.Provider>
       </ThemeProvider>
     </MemoryRouter>,
   );
@@ -67,6 +77,15 @@ beforeEach(() => {
 });
 
 describe("history recovery", () => {
+  it.each([
+    [true, "Questions"],
+    [false, "Instant eval"],
+  ])("uses the correct history title in the hub (%s)", (inHub, title) => {
+    renderRail(vi.fn(), {}, inHub);
+    expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New question" })).toBeEnabled();
+  });
+
   it("names a failure before any answers and links directly to fixing the evaluator", () => {
     history.runs = [
       historyRun(
@@ -229,6 +248,37 @@ describe("the open run's card while it is answered", () => {
       openProgress: { taskId: "other-task", settled: 2, total: 49 },
     });
     expect(screen.getByText(/8 of 49 answered/)).toBeInTheDocument();
+  });
+});
+
+describe("the change template under the history", () => {
+  beforeEach(() => {
+    setTopicsTabOverride(true);
+    setWhyExplainerOverride(true);
+  });
+  afterEach(() => {
+    setTopicsTabOverride(null);
+    setWhyExplainerOverride(null);
+  });
+
+  it("sits under its own heading in the hub, as the Reports rail writes it", () => {
+    renderRail(vi.fn(), {}, true, { hasReports: true });
+    expect(
+      screen.getByRole("heading", { name: "Start from a template" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Why did a number change?" }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no template outside the hub", () => {
+    renderRail(vi.fn(), {}, false, { hasReports: true });
+    expect(
+      screen.queryByRole("heading", { name: "Start from a template" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: "Why did a number change?" }),
+    ).toBeNull();
   });
 });
 

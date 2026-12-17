@@ -1,4 +1,4 @@
-from django.urls import path  # type: ignore
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from tracer.views.alerts import (
@@ -63,8 +63,9 @@ from tracer.views.insights import (
     InsightRunStopView,
     InsightRunUnitsView,
 )
+from tracer.views.insights_bridge import InsightRunEvalsView, InsightRunSliceView
 from tracer.views.insights_evidence import InsightEvidenceView
-from tracer.views.instant_eval import InstantEvalRunsView
+from tracer.views.instant_eval import InstantEvalRecentView, InstantEvalRunsView
 from tracer.views.instant_eval_scale import (
     InstantEvalControlView,
     InstantEvalEstimateView,
@@ -137,11 +138,22 @@ from tracer.views.trace_severity import (
 )
 from tracer.views.trace_skills import TraceSkillsView
 from tracer.views.why import (
+    WhyBehaviourView,
     WhyChangePointsView,
     WhyCompareView,
+    WhyDecomposeView,
     WhyEventsView,
+    WhyExplanationDetailView,
+    WhyExplanationExpectedView,
+    WhyExplanationSavedView,
+    WhyExplanationsView,
+    WhyMarkerDetailView,
+    WhyMarkersView,
     WhySeriesView,
 )
+from tracer.views.why_actions import WhyGuardView, WhyRevertEvalView
+from tracer.views.why_entry import WhyChangesSummaryView, WhyLookupView
+from tracer.views.why_replay import WhyReplayView
 
 router = DefaultRouter()
 
@@ -177,6 +189,20 @@ router.register(
 )
 
 urlpatterns = [
+    path("", include("tracer.topics_urls")),
+    path("why/lookup/", WhyLookupView.as_view(), name="why-lookup"),
+    path(
+        "why/changes-summary/",
+        WhyChangesSummaryView.as_view(),
+        name="why-changes-summary",
+    ),
+    path("why/replay/", WhyReplayView.as_view(), name="why-replay"),
+    path(
+        "why/actions/revert-eval/",
+        WhyRevertEvalView.as_view(),
+        name="why-actions-revert-eval",
+    ),
+    path("why/actions/guard/", WhyGuardView.as_view(), name="why-actions-guard"),
     path(
         "trace/skill-projection/",
         TraceSkillsView.as_view(),
@@ -422,6 +448,16 @@ urlpatterns = [
         name="insight-run-units",
     ),
     path(
+        "insights/runs/<uuid:run_id>/slice/",
+        InsightRunSliceView.as_view(),
+        name="insight-run-slice",
+    ),
+    path(
+        "insights/runs/<uuid:run_id>/evals/",
+        InsightRunEvalsView.as_view(),
+        name="insight-run-evals",
+    ),
+    path(
         "insights/runs/<uuid:run_id>/media/",
         InsightRunMediaView.as_view(),
         name="insight-run-media",
@@ -445,6 +481,11 @@ urlpatterns = [
         "instant-eval/runs/",
         InstantEvalRunsView.as_view(),
         name="instant-eval-runs",
+    ),
+    path(
+        "instant-eval/recent/",
+        InstantEvalRecentView.as_view(),
+        name="instant-eval-recent",
     ),
     path(
         "instant-eval/estimate/",
@@ -633,6 +674,30 @@ urlpatterns = [
         name="why-change-points",
     ),
     path("why/compare/", WhyCompareView.as_view(), name="why-compare"),
+    path("why/decompose/", WhyDecomposeView.as_view(), name="why-decompose"),
+    path("why/behaviour/", WhyBehaviourView.as_view(), name="why-behaviour"),
+    path("why/explanations/", WhyExplanationsView.as_view(), name="why-explanations"),
+    path(
+        "why/explanations/<uuid:explanation_id>/",
+        WhyExplanationDetailView.as_view(),
+        name="why-explanation-detail",
+    ),
+    path(
+        "why/explanations/<uuid:explanation_id>/expected/",
+        WhyExplanationExpectedView.as_view(),
+        name="why-explanation-expected",
+    ),
+    path(
+        "why/explanations/<uuid:explanation_id>/saved/",
+        WhyExplanationSavedView.as_view(),
+        name="why-explanation-saved",
+    ),
+    path("why/markers/", WhyMarkersView.as_view(), name="why-markers"),
+    path(
+        "why/markers/<uuid:marker_id>/",
+        WhyMarkerDetailView.as_view(),
+        name="why-marker-detail",
+    ),
     # Omega deployment Observe link and run-event intake. The view module owns
     # the paths and the role/ownership checks; mounting them here makes them live.
     *omega_deployment_urlpatterns,

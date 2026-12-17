@@ -5,6 +5,7 @@ import {
   Box,
   Button,
   CircularProgress,
+  Divider,
   IconButton,
   ListItemIcon,
   ListItemText,
@@ -27,11 +28,17 @@ import { useNavigate } from "react-router";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
+  HUB_TARGET,
   askLink,
   insightsReportLink,
 } from "src/sections/projects/observeHandoff";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
+import {
+  CategoryTracking,
+  TrackCategoryMenuItem,
+} from "src/sections/topics/explore/track/TrackCategoryMenuItem";
 import { CitationChip, EvidenceQuote } from "./Citation";
 import { UNITS_PAGE, collectRunUnits, useRunUnits } from "./insightsApi";
 import { isMutedCategory, sortCategoryTree } from "./insightsDistribution";
@@ -874,8 +881,16 @@ ItemsTable.propTypes = {
 
 // ─── Explorer ───────────────────────────────────────────────────────────────
 
-function MoreMenu({ disabled, busy, onPatterns, onGrid, canGrid }) {
+function MoreMenu({
+  disabled,
+  busy,
+  onPatterns,
+  onGrid,
+  canGrid,
+  track = null,
+}) {
   const [anchor, setAnchor] = useState(null);
+  const close = () => setAnchor(null);
   return (
     <>
       <IconButton
@@ -930,6 +945,22 @@ function MoreMenu({ disabled, busy, onPatterns, onGrid, canGrid }) {
             />
           </MenuItem>
         )}
+        {track && <Divider />}
+        {track && (
+          <TrackCategoryMenuItem
+            projectId={track.projectId}
+            config={{ id: track.reportId }}
+            run={track.run}
+            category={track.category}
+            lensId={track.tracking.lensId}
+            lensName={track.tracking.lensName}
+            unitOne={track.tracking.unitOne}
+            tracked={
+              track.tracking.byCategory.get(String(track.category.id)) || null
+            }
+            onClose={close}
+          />
+        )}
       </Menu>
     </>
   );
@@ -941,6 +972,9 @@ MoreMenu.propTypes = {
   onPatterns: PropTypes.func.isRequired,
   onGrid: PropTypes.func.isRequired,
   canGrid: PropTypes.bool,
+  // Track the category as a topic: {projectId, reportId, run, category,
+  // tracking}, while Topics can take it.
+  track: PropTypes.object,
 };
 
 /**
@@ -950,12 +984,16 @@ MoreMenu.propTypes = {
  */
 export default function CategoryExplorer({
   categoryId,
+  reportId,
   reportName,
   run,
   lens,
+  reportLens,
   onBack,
 }) {
   const navigate = useNavigate();
+  const { inHub } = useInsightsHub();
+  const handoff = inHub ? { target: HUB_TARGET } : undefined;
   const report = useReport();
   const category = report.categoriesById.get(categoryId);
   const parent = category?.parent_id
@@ -1005,35 +1043,43 @@ export default function CategoryExplorer({
   // moved to now).
   const measure = () =>
     navigate(
-      askLink(report.projectId, {
-        ...askSeed(run.scope, unit),
-        unit,
-        source: `the report “${reportName}”`,
-        questions: [
-          {
-            question:
-              `Is this an example of “${category.name}”? ${category.description || ""}`.trim(),
-            answerType: "yes_no",
-          },
-        ],
-      }),
+      askLink(
+        report.projectId,
+        {
+          ...askSeed(run.scope, unit),
+          unit,
+          source: `the report “${reportName}”`,
+          questions: [
+            {
+              question:
+                `Is this an example of “${category.name}”? ${category.description || ""}`.trim(),
+              answerType: "yes_no",
+            },
+          ],
+        },
+        handoff,
+      ),
     );
 
   const findPatterns = () =>
     collecting.run(async (signal) => {
       const all = await collectRunUnits(run.id, params, signal);
       navigate(
-        insightsReportLink(report.projectId, {
-          unit,
-          population: all.map((row) => ({
-            id: row.unit_id,
-            time: row.time || "",
-            user_id: row.user_id || "",
-          })),
-          question: `Within “${category.name}”, what distinct patterns are there and what causes them?`,
-          label: `${category.name} · ${reportName}`,
-          source: reportName,
-        }),
+        insightsReportLink(
+          report.projectId,
+          {
+            unit,
+            population: all.map((row) => ({
+              id: row.unit_id,
+              time: row.time || "",
+              user_id: row.user_id || "",
+            })),
+            question: `Within “${category.name}”, what distinct patterns are there and what causes them?`,
+            label: `${category.name} · ${reportName}`,
+            source: reportName,
+          },
+          handoff,
+        ),
       );
       return all.length;
     });
@@ -1269,13 +1315,30 @@ export default function CategoryExplorer({
               Measure with Jev
             </Button>
           </Tooltip>
-          <MoreMenu
-            disabled={!stats.count || collecting.state.status === "busy"}
-            busy={collecting.state.status === "busy"}
-            onPatterns={findPatterns}
-            onGrid={openGrid}
-            canGrid={unit !== "users"}
-          />
+          <CategoryTracking
+            projectId={report.projectId}
+            configId={reportId}
+            reportLens={reportLens || lens}
+          >
+            {(tracking) => (
+              <MoreMenu
+                disabled={!stats.count || collecting.state.status === "busy"}
+                busy={collecting.state.status === "busy"}
+                onPatterns={findPatterns}
+                onGrid={openGrid}
+                canGrid={unit !== "users"}
+                track={
+                  tracking && {
+                    projectId: report.projectId,
+                    reportId,
+                    run,
+                    category,
+                    tracking,
+                  }
+                }
+              />
+            )}
+          </CategoryTracking>
         </Stack>
         {collecting.state.status === "error" && (
           <Alert severity="error" onClose={collecting.reset} sx={{ mb: 1.25 }}>
@@ -1336,8 +1399,12 @@ export default function CategoryExplorer({
 
 CategoryExplorer.propTypes = {
   categoryId: PropTypes.string.isRequired,
+  // The report (its config id), whose categories can be tracked as topics.
+  reportId: PropTypes.string,
   reportName: PropTypes.string,
   run: PropTypes.object.isRequired,
   lens: PropTypes.string,
+  // The report's lens: the Topics lens a tracked category goes to.
+  reportLens: PropTypes.string,
   onBack: PropTypes.func.isRequired,
 };

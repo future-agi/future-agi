@@ -47,12 +47,15 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
 )
 from model_hub.models.score import Score
 from model_hub.utils.eval_list import derive_output_type
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -67,6 +70,7 @@ from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.renderers import TraceDetailJSONRenderer
 from tracer.selectors.trace_filter_reads import (
     CURSOR_REQUIRED_CODE,
@@ -84,18 +88,22 @@ from tracer.serializers.filters import (
     ObserveGraphDataResponseSerializer,
     PageDepthExceededErrorSerializer,
 )
+from tracer.serializers.topics_assignments import (
+    TraceListTopicQuerySerializer,
+    TraceObserveListTopicQuerySerializer,
+)
 from tracer.serializers.trace import (
     TraceAgentGraphQuerySerializer,
     TraceAgentGraphResponseSerializer,
     TraceDetailQuerySerializer,
     TraceDetailResponseSerializer,
+    TraceEvalNamesQuerySerializer,
+    TraceEvalNamesResponseSerializer,
     TraceExportQuerySerializer,
     TraceGraphDataRequestSerializer,
     TraceIndexQuerySerializer,
-    TraceListQuerySerializer,
     TraceNavigationResponseSerializer,
     TraceObserveIndexQuerySerializer,
-    TraceObserveListQuerySerializer,
     TraceObserveListResponseSerializer,
     TracePropertiesResponseSerializer,
     TracePrototypeListResponseSerializer,
@@ -227,6 +235,12 @@ from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_ONLY,
     resolve_simulation_filter,
 )
+from tracer.services.topics.observe_filter import (
+    apply_topic_filter,
+    attach_topic_meta,
+    project_of_query,
+    project_of_version,
+)
 from tracer.services.trace_source_navigation import classify_trace_source
 from tracer.services.users_list_manager import USER_EXPORT_PAGE_SIZE, UsersListManager
 from tracer.utils.annotations import (
@@ -280,6 +294,11 @@ _TRAJECTORY_READ_ERRORS = (
     _trajectory_hydration.TrajectoryHydrationUnavailable,
     _trajectory_hydration.TrajectoryContentUnavailable,
 )
+
+# Leaves out a Why re-score's own pinned copies of an eval (configs holding
+# the re-score key), which the custom eval config views never show either: the
+# eval picker and the eval columns list the project's own evals only.
+_NOT_A_RESCORE_COPY = Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY)
 
 # All trace-list reads share a 9.5-second interactive ceiling.
 # Every candidate and enrichment statement receives only the request's
@@ -1324,6 +1343,33 @@ def _collector_trace_project(request, trace_id: Any) -> Project | None:
         str(parsed), projects.values_list("id", flat=True)
     )
     return projects.filter(id=project_id).first() if project_id else None
+
+
+def _eval_catalog_projects(request):
+    organization = getattr(request, "organization", None)
+    workspace = getattr(request, "workspace", None)
+    if organization is None:
+        return Project.no_workspace_objects.none()
+    if workspace is not None:
+        if workspace.organization_id != organization.pk or not workspace.is_active:
+            return Project.no_workspace_objects.none()
+    elif not (
+        OrganizationMembership.no_workspace_objects.using("default")
+        .filter(
+            Q(level__in=(Level.ADMIN, Level.OWNER))
+            | Q(
+                level__isnull=True,
+                role__in=(OrganizationRoles.ADMIN, OrganizationRoles.OWNER),
+            ),
+            user=request.user,
+            organization=organization,
+            is_active=True,
+            deleted=False,
+        )
+        .exists()
+    ):
+        return Project.no_workspace_objects.none()
+    return _project_queryset_for_request(request)
 
 
 def _has_voice_conversation_roots(
@@ -2902,6 +2948,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
     def get_eval_configs(self, project_id, base_query):
         eval_configs = CustomEvalConfig.objects.filter(
+            _NOT_A_RESCORE_COPY,
             id__in=EvalLogger.objects.filter(
                 trace_id__in=Trace.objects.filter(project_id=project_id).values("id")
             )
@@ -3145,32 +3192,29 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             return self._gm.bad_request("Trace properties could not be loaded")
 
     @validated_request(
+        query_serializer=TraceEvalNamesQuerySerializer,
         responses={
+            200: TraceEvalNamesResponseSerializer,
             400: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
-        }
+        },
     )
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], pagination_class=None)
     def get_eval_names(self, request, *args, **kwargs):
-        """
-        Fetch all evaluation template names.
-        """
+        """List matching evaluation options for an observe project."""
         project_id = None
         try:
-            project_id = self.request.query_params.get("project_id", None)
-            project = (
-                _project_queryset_for_request(self.request)
-                .filter(id=project_id)
-                .first()
-            )
+            query = request.validated_query_data
+            project_id = query["project_id"]
+            project = _eval_catalog_projects(request).filter(id=project_id).first()
 
-            if not project_id or not project or project.trace_type != "observe":
+            if not project or project.trace_type != "observe":
                 return self._gm.bad_request(
                     "Project id is required and project should be of type observe"
                 )
 
-            name = self.request.query_params.get("name", None)
+            name = query.get("name")
 
             # ClickHouse dispatch: resolve which eval config IDs have data
             # Eval results live on CH25, while their physical table name is an
@@ -3188,11 +3232,13 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # listable. The custom_eval_config_id IN (…) scope hits the eval
             # table's leading sort key, so unbounded-in-time stays memory-safe
             # (no OOM) unlike the old trace-join discovery.
+            project_configs = CustomEvalConfig.objects.filter(
+                _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
+            )
+            if eval_id := query.get("eval_id"):
+                project_configs = project_configs.filter(pk=eval_id)
             project_config_ids = [
-                str(cid)
-                for cid in CustomEvalConfig.objects.filter(
-                    project_id=project_id, deleted=False
-                ).values_list("id", flat=True)
+                str(cid) for cid in project_configs.values_list("id", flat=True)
             ]
             eval_config_ids = (
                 analytics.get_eval_config_ids_with_data_ch(
@@ -3206,10 +3252,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # Config lookup always from PG (small config table)
             configs = (
-                CustomEvalConfig.objects.filter(
+                project_configs.filter(
                     id__in=eval_config_ids,
-                    deleted=False,
-                    eval_template__config__output__in=["score", "Pass/Fail", "choices"],
+                    eval_template__config__output__in=EvalOutputType.values,
                 )
                 .select_related("eval_template")
                 .values(
@@ -3222,9 +3267,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             )
             if name:
                 configs = configs.filter(name__icontains=name)
-                return self._gm.success_response(configs)
-
-            return self._gm.success_response(configs)
+            return self._gm.success_response(list(configs))
 
         except Exception as exc:
             if is_clickhouse_api_read_unavailable_error(exc):
@@ -3255,7 +3298,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     )
     @validated_request(
         read_post=True,
-        query_serializer=TraceListQuerySerializer,
+        query_serializer=TraceListTopicQuerySerializer,
         responses={
             200: TracePrototypeListResponseSerializer,
             400: ApiErrorResponseSerializer,
@@ -3270,6 +3313,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         List traces filtered by project ID and project version ID with optimized queries.
         """
         try:
+            topic_meta = apply_topic_filter(request, project_of_version)
             query_params = request.validated_query_data
             project_version_id = str(query_params["project_version_id"])
             # Tenant gate via PG (org/workspace-scoped ProjectVersion).
@@ -3291,13 +3335,14 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # the matching V2 service explicitly: routing configuration must
             # never send authoritative telemetry reads to the legacy cluster.
             analytics = V2AnalyticsQueryService()
-            return self._list_traces_clickhouse(
+            trace_page = self._list_traces_clickhouse(
                 request,
                 project_version_id,
                 analytics,
                 query_params,
                 read_deadline=kwargs.get("read_deadline"),
             )
+            return attach_topic_meta(trace_page, topic_meta)
 
         except UnsupportedFilterShapeError:
             return self._gm.bad_request("Trace filter configuration is invalid")
@@ -4037,6 +4082,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             # Get all eval configs from the project version
             eval_configs = CustomEvalConfig.objects.filter(
+                _NOT_A_RESCORE_COPY,
                 id__in=EvalLogger.objects.filter(
                     trace_id__in=Trace.objects.filter(
                         project_version_id=project_version_id
@@ -4247,7 +4293,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     )
     @validated_request(
         read_post=True,
-        query_serializer=TraceObserveListQuerySerializer,
+        query_serializer=TraceObserveListTopicQuerySerializer,
         responses={
             200: TraceObserveListResponseSerializer,
             **ERROR_RESPONSES,
@@ -4261,6 +4307,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         List traces filtered by project ID with optimized queries.
         """
         try:
+            topic_meta = apply_topic_filter(request, project_of_query)
             export = kwargs.get("export", False) if kwargs else False
             # CH-only path doesn't honor export=True (no unbounded-walk
             # surface in TraceListQueryBuilder yet). Fail loud rather
@@ -4329,7 +4376,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # is unsupported post-migration — feature parity tracked as a
             # follow-up if needed.)
             analytics = V2AnalyticsQueryService()
-            return self._list_traces_of_session_clickhouse(
+            trace_page = self._list_traces_of_session_clickhouse(
                 request,
                 project_id,
                 validated_data,
@@ -4339,6 +4386,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 read_deadline=kwargs.get("read_deadline"),
                 bounded_export=bool(kwargs.get("bounded_export")),
             )
+            return attach_topic_meta(trace_page, topic_meta)
 
         except ListCursorError as exc:
             return self._gm.custom_error_response(
@@ -5565,6 +5613,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         eval_config_ids = []
         if org_scope:
             eval_configs = CustomEvalConfig.objects.filter(
+                _NOT_A_RESCORE_COPY,
                 project_id__in=org_project_ids,
                 deleted=False,
             ).select_related("eval_template")
@@ -5578,7 +5627,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             # finite by trace IDs + this finite config set.
             eval_configs = list(
                 CustomEvalConfig.objects.filter(
-                    project_id=project_id, deleted=False
+                    _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
                 ).select_related("eval_template")
             )
             eval_config_ids = [str(c.id) for c in eval_configs]
@@ -8215,7 +8264,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
         # without page data simply render empty cells.
         project_configs = list(
             CustomEvalConfig.objects.filter(
-                project_id=project_id, deleted=False
+                _NOT_A_RESCORE_COPY, project_id=project_id, deleted=False
             ).select_related("eval_template")
         )
         eval_configs = project_configs

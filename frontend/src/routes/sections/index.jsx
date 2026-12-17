@@ -20,6 +20,7 @@ import {
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
+import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
 
 // Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
 // on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
@@ -61,15 +62,26 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  // The change explainer route exists only while its flag is on (or its
+  // PostHog answer is still on the way).
+  const whyExplainer = useWhyExplainerRoute();
   const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
     () =>
       dashboardRoutes(user, currentWorkspaceRole, {
         isCloud,
+        whyExplainer,
         omega: { enabled: omegaEnabled, pending: omegaPending },
       }),
-    [user, currentWorkspaceRole, isCloud, omegaEnabled, omegaPending],
+    [
+      user,
+      currentWorkspaceRole,
+      isCloud,
+      whyExplainer,
+      omegaEnabled,
+      omegaPending,
+    ],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 

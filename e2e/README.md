@@ -236,8 +236,23 @@ and `e2e-stack-profile.yml` pass `VITE_INSIGHTS_HUB=on` into the container at ru
 writing `/config.js`), so the `flows/insights-hub/` specs (`INSIGHTSHUB-E2E-nnn`) run in the
 ordinary suite. Local `bin/e2e build frontend` and `bin/e2e build standalone` also bake both
 flags on as build-time defaults; `bin/install --from-source` and production builds keep the
-Dockerfile default, `off`. With the flag on, hand-off links still open the Observe Insights and
-Ask pages, so the existing Observe flows keep their URLs.
+Dockerfile default, `off`. Existing Observe links keep their project-level Insights and Ask
+URLs. The Insights hub opens Topics before Ask and Reports when Topics is enabled.
+
+**Topics inside Insights.** The ordinary E2E jobs set `VITE_TOPICS_TAB=on` and
+`VITE_TOPICS_EXPLORE=on`. A new visitor opens Observe → Insights at
+`/dashboard/insights/topics` and picks a project. Returning visitors open their last project
+on Topics. Use the View menu for Map. The Ask and Reports tabs keep the selected project.
+`VITE_TOPICS_LIVE=off` is the default for saved reports. Project changes requires
+`VITE_WHY_EXPLAINER=on` on the frontend and `WHY_EXPLAINER=on` on the backend and worker.
+
+Run `bin/e2e test flows/insights-hub/` to exercise the shared navigation and all three tabs.
+
+| Flow | What it checks |
+| --- | --- |
+| `INSIGHTSHUB-E2E-003` | An unlicensed user can choose a project but the upgrade gate prevents reads of reports, topics and change explanations. |
+| `INSIGHTSHUB-E2E-024` | A completed report keeps its topic totals after session details expire. Map shows no points. The topic opens the exact run in Reports. Switching tabs preserves the project and its original Observe Insights URL still opens the report. |
+| `INSIGHTSHUB-E2E-022` | Twelve hourly traces drive an error-rate change. The flow starts an explanation, checks the saved result and reopens it from Project changes. |
 
 **Which one to use when.**
 

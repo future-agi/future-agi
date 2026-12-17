@@ -12,6 +12,7 @@ import {
 } from "@mui/material";
 import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { EvidenceQuote } from "./Citation";
 import SideDrawer from "src/components/side-drawer";
@@ -112,6 +113,31 @@ function withSpeakers(text, brokeAt) {
   parts.push(text.slice(at));
   return parts;
 }
+
+// A "[Turn 2]" marker at the start of a line.
+const TURN_MARK = /(^|\n)\[Turn (\d+)\]/g;
+
+// The turns the content holds: its "[Turn N]" markers or, without any, the
+// lines of its most frequent speaker. A speaker can take more than one line
+// in a turn, so a whole conversation is never counted short. Null when it
+// has neither, so there is nothing to count.
+function turnsShown(content) {
+  const marked = [...content.matchAll(TURN_MARK)].length;
+  if (marked) return marked;
+  const lines = new Map();
+  for (const match of content.matchAll(SPEAKER)) {
+    lines.set(match[4], (lines.get(match[4]) || 0) + 1);
+  }
+  return lines.size ? Math.max(...lines.values()) : null;
+}
+
+// Content with fewer turns than the unit has is an excerpt of it; content
+// whose turns can't be counted is not called one.
+const isExcerpt = (content, turns) => {
+  if (!Number.isFinite(turns)) return false;
+  const shown = turnsShown(content);
+  return shown !== null && shown < turns;
+};
 
 // A long conversation opens with the end of the turn before the one where it
 // broke still in view, so it reads as the middle of something.
@@ -328,6 +354,7 @@ CitedImage.propTypes = {
 export default function ExamplePanel({ open, unitId, onClose }) {
   const navigate = useNavigate();
   const report = useReport();
+  const { inHub } = useInsightsHub();
   const query = useRunUnit(report.runId, open ? unitId : null, {
     content: true,
   });
@@ -353,6 +380,10 @@ export default function ExamplePanel({ open, unitId, onClose }) {
     (data?.summary ? highlightTitle({ summary: data.summary }) : "") ||
     data?.unit_id;
   const content = typeof data?.content === "string" ? data.content : "";
+  // In the hub, content holding fewer turns than the unit has is called an
+  // excerpt, not the conversation.
+  const excerpt =
+    inHub && unit !== "traces" && isExcerpt(content, data?.metrics?.turns);
   // Quotes are marked in the content where they are found and listed when
   // not; an image (v2 media evidence) is always shown on its own.
   const quotes = evidence.filter((item) => item?.quote);
@@ -549,7 +580,11 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                     justifyContent="space-between"
                   >
                     <Label>
-                      {unit === "traces" ? "Trace" : "Conversation"}
+                      {unit === "traces"
+                        ? "Trace"
+                        : excerpt
+                          ? "Excerpt"
+                          : "Conversation"}
                     </Label>
                     {quotes.length > loose.length && (
                       <Typography variant="caption" color="text.secondary">
