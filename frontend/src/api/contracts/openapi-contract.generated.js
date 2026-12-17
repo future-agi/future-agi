@@ -2101,7 +2101,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     "DatasetAddColumnsRequest": {"required":["new_columns_data"],"type":"object","properties":{"new_columns_data":{"type":"array","items":{"type":"object"}}}},
     "DatasetAddEmptyColumnsRequest": {"type":"object","properties":{"num_cols":{"type":"integer","default":0,"minimum":0}}},
     "DatasetAddEmptyRowsRequest": {"type":"object","properties":{"num_rows":{"type":"integer","default":1,"minimum":1}}},
-    "DatasetAddRowsFromExistingRequest": {"required":["source_dataset_id","column_mapping"],"type":"object","properties":{"source_dataset_id":{"type":"string","format":"uuid"},"column_mapping":{"type":"object","additionalProperties":{"type":"string","format":"uuid"}}}},
+    "DatasetAddRowsFromExistingRequest": {"required":["source_dataset_id","column_mapping"],"type":"object","properties":{"source_dataset_id":{"type":"string","format":"uuid"},"column_mapping":{"type":"object","additionalProperties":{"type":"string","format":"uuid"}},"num_rows":{"type":"integer","minimum":1}}},
     "DatasetAddRowsRequest": {"required":["rows"],"type":"object","properties":{"rows":{"type":"array","items":{"$ref":"#/definitions/DatasetRowRequest"}}},"additionalProperties":false},
     "DatasetBehaviorRequest": {"type":"object","properties":{"dataset_name":{"type":"string"},"column_order":{"type":"array","items":{"type":"string","format":"uuid"},"default":[]},"column_config":{"type":"object","default":{}},"dataset_config":{"type":"object","default":{}}}},
     "DatasetCellDataRequest": {"required":["row_ids","column_ids"],"type":"object","properties":{"row_ids":{"type":"array","items":{"type":"string","format":"uuid"}},"column_ids":{"type":"array","items":{"type":"string","format":"uuid"}}}},

@@ -25200,6 +25200,7 @@ export const ModelHubDevelopsAddRowsFromExistingDatasetCreateParams =
 export const ModelHubDevelopsAddRowsFromExistingDatasetCreateBody = zod.object({
   source_dataset_id: zod.guid(),
   column_mapping: zod.record(zod.string(), zod.guid()),
+  num_rows: zod.number().min(1).optional(),
 });
 
 export const ModelHubDevelopsAddRowsFromExistingDatasetCreateResponse =
