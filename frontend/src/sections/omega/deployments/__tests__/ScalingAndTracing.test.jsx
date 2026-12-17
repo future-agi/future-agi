@@ -15,6 +15,7 @@ import {
   capacityRateSummary,
   formatSampleRate,
   scalingProblems,
+  normalizeScaling,
   tracingProblems,
 } from "../lib/scalingTracing";
 import { settingsProblems } from "../lib/settingsForm";
@@ -424,6 +425,45 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
         dep.id,
         expect.objectContaining({ max: 12 }),
       ),
+    );
+  });
+
+  it("reads EE's scale {min, max, generation} in Settings and saves with that generation", async () => {
+    expect(normalizeScaling({ min: 2, max: 7, generation: 3 })).toMatchObject({
+      minReplicas: 2,
+      maxReplicas: 7,
+      generation: 3,
+    });
+    // The FA form shape still wins when both are present.
+    expect(
+      normalizeScaling({ minReplicas: 1, maxReplicas: 4, min: 2, max: 7 }),
+    ).toMatchObject({ minReplicas: 1, maxReplicas: 4 });
+
+    const { scaling: _omit, ...base } = detailView({});
+    const dep = { ...base, scale: { min: 2, max: 7, generation: 3 } };
+    const api = fakeApi({
+      updateScaling: vi.fn(async () => dep),
+      updateTracing: vi.fn(async () => dep),
+    });
+
+    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, { api });
+
+    expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(2);
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(7);
+    // EE's scaling route takes {min, max, expectedGeneration} only, so the
+    // Settings card does not offer per-replica inputs it would drop.
+    expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("scaling-max-replicas"), {
+      target: { value: "6" },
+    });
+    await userEvent.click(screen.getByTestId("scaling-save-btn"));
+    await waitFor(() =>
+      expect(api.updateScaling).toHaveBeenCalledWith(dep.id, {
+        min: 2,
+        max: 6,
+        expectedGeneration: 3,
+      }),
     );
   });
 

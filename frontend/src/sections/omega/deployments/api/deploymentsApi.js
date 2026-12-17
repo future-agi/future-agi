@@ -55,6 +55,19 @@ export const deploymentRoutes = {
   tracing: (id) => `${ROOT}/${segment(id)}/tracing`,
 };
 
+function ensureIdempotencyKey(idempotencyKey) {
+  if (typeof idempotencyKey === "string" && idempotencyKey.trim()) {
+    return idempotencyKey.trim();
+  }
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 /**
  * The workspace vault (EE `omega-workspace-credentials/v1`). Admins write,
  * everyone reads names only. A value goes in once and never comes back: no
@@ -202,15 +215,39 @@ export function createDeploymentsApi({
         method: "POST",
         json: payload,
       }).then((body) => body?.deployment || body),
-    rollbackLive: (id, revision, reason) =>
-      omegaJson(deploymentRoutes.rollbackLive(id), {
-        method: "POST",
-        json: { revision, ...(reason ? { reason } : {}) },
-      }).then((body) => body?.deployment || body),
-    updateScaling: (id, scaling) =>
+    rollbackLive: (
+      id,
+      revision,
+      reason,
+      { expectedRevision, idempotencyKey } = {},
+    ) => {
+      const parsedRev =
+        typeof revision === "number"
+          ? revision
+          : Number.parseInt(String(revision).replace(/^[^0-9]*/, ""), 10);
+      if (Number.isSafeInteger(parsedRev) && parsedRev >= 1) {
+        return omegaJson(deploymentRoutes.rollback(id, parsedRev), {
+          method: "POST",
+          json: {
+            ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+            ...(reason ? { reason } : {}),
+          },
+          headers: keyed(ensureIdempotencyKey(idempotencyKey)),
+        }).then((body) => body?.deployment || body);
+      }
+      // POST {D}/rollback is not an admitted route: refuse instead of calling
+      // it when the revision has no numeric id.
+      return Promise.reject(
+        new Error(
+          `Cannot roll back: revision "${String(revision)}" has no revision number.`,
+        ),
+      );
+    },
+    updateScaling: (id, scaling, { idempotencyKey } = {}) =>
       omegaJson(deploymentRoutes.scaling(id), {
         method: "PUT",
         json: scaling,
+        headers: keyed(ensureIdempotencyKey(idempotencyKey)),
       }).then((body) => body?.deployment || body),
     updateTracing: (id, tracing) =>
       omegaJson(deploymentRoutes.tracing(id), {
