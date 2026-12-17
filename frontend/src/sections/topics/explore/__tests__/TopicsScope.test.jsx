@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import PropTypes from "prop-types";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "src/utils/test-utils";
 import {
@@ -79,6 +80,11 @@ function Scope({ rows = ROWS, filters = FILTERS, onApply = vi.fn(), ...rest }) {
     </>
   );
 }
+Scope.propTypes = {
+  rows: PropTypes.array,
+  filters: PropTypes.array,
+  onApply: PropTypes.func,
+};
 
 describe("the Filter pill", () => {
   it("shows a red dot while filters apply, and no count text", () => {
