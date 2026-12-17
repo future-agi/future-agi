@@ -98,13 +98,17 @@ const compactCount = (n) => {
   return COMPACT[lead >= 100 ? 0 : 1].format(n).toLowerCase();
 };
 
-const WINDOW_MS = 30000;
+// The page's reads ask for windows that end on the next whole hour, so every
+// read of a scope within the hour, by anyone, is one the server keeps a copy
+// of (it reads again when new sessions are sorted or the topics change). A
+// manual refresh reads to the moment.
+const HOUR_MS = 3600000;
 // A window read in the last two minutes (the cache keeps a read that long)
 // is read again when the page opens, so a return shows the cached topics at
 // once instead of waiting for a window no cache holds.
 const KEEP_WINDOW_MS = 120000;
 const lastWindow = new Map();
-const currentWindow = () => Math.floor(Date.now() / WINDOW_MS) * WINDOW_MS;
+const currentWindow = () => Math.ceil(Date.now() / HOUR_MS) * HOUR_MS;
 function openingWindow(projectId) {
   const kept = lastWindow.get(projectId);
   return Number.isFinite(kept) && Date.now() - kept < KEEP_WINDOW_MS
@@ -530,11 +534,13 @@ function ReadyDashboard({
     }
   };
   const [applied, setApplied] = useState(rows);
-  // Align each auto-refresh to a shared 30-second window. Different
-  // viewers can reuse one overview while manual refresh remains immediate.
-  // Opening the page again soon keeps the window it read last.
+  // Every read ends on the hour, so different viewers reuse one copy while
+  // a manual refresh stays immediate. Opening the page again soon keeps the
+  // window it read last.
   const [stamp, setStamp] = useState(() => openingWindow(projectId));
+  const stampRef = useRef(stamp);
   useEffect(() => {
+    stampRef.current = stamp;
     lastWindow.set(projectId, stamp);
   }, [projectId, stamp]);
   const client = useQueryClient();
@@ -542,13 +548,25 @@ function ReadyDashboard({
   const top = useRef(null);
   const interval = useTopicsRefetchInterval(projectId);
   const refreshEvery = interval;
+  // Auto refresh: a new hour moves the window; within the hour the topics
+  // and what changed are read again on the same window, which the server
+  // answers from its copy until new sessions are sorted.
   useEffect(() => {
     if (!refreshEvery) return undefined;
     const timer = setInterval(() => {
-      if (!document.hidden) setStamp(currentWindow());
+      if (document.hidden) return;
+      const next = currentWindow();
+      if (next !== stampRef.current) {
+        setStamp(next);
+        return;
+      }
+      for (const kind of ["overview", "changes"])
+        client.invalidateQueries({
+          queryKey: [...topicsKeys.all, projectId, kind],
+        });
     }, refreshEvery);
     return () => clearInterval(timer);
-  }, [refreshEvery]);
+  }, [refreshEvery, client, projectId]);
   useEffect(() => {
     if (!rows.length) {
       setApplied(rows);

@@ -732,9 +732,7 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
             users=Count("user_id", distinct=True, filter=~Q(user_id="")),
             escalated=_count_if(Q(outcome="escalated")),
             model_read=_count_if(~Q(reading_mode="basic")),
-            erroring=_count_if(
-                Q(failure_present=True) | Q(metrics__error_count__gt=0)
-            ),
+            erroring=_count_if(Q(failure_present=True) | Q(metrics__error_count__gt=0)),
         )
     counts = list(annotations)
     measured, plans = _measure_plan(measure_ids, "")

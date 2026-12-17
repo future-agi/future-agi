@@ -18,11 +18,14 @@ thresholds marked "new" are this chunk's (tune them on real data).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from datetime import timedelta
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 from django.db.models import Count, F, Q, Sum
 from django.db.models.fields.json import KeyTextTransform
 
@@ -31,6 +34,9 @@ from tracer.services.topics import analytics, measures, stats
 logger = structlog.get_logger(__name__)
 
 MAX_CARDS = 3
+# Kept as long as the Topics list's copy, keyed the same way.
+CARDS_CACHE_S = analytics.OVERVIEW_CACHE_S
+CARDS_CACHE_PREFIX = "topics-changes:v1"
 MIN_N = 30
 DROP_POINTS = 0.03  # overview.js:1369
 COUNT_RATIO = 1.5  # new
@@ -403,7 +409,91 @@ def cards(
     unit_ids,
     filters: list[dict],
 ) -> dict:
-    """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2)."""
+    """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2).
+
+    Kept CARDS_CACHE_S per exact window and request, keyed as the Topics
+    list's copy is (the newest read, the taxonomy version and
+    ``analytics.topics_stamp``); the page reads both beside each other on
+    one window. A drop's why link is looked up on every read, outside the
+    copy."""
+    measure_id = measures.parse_id(measure_id)
+    key = _cards_key(
+        project,
+        lens,
+        window=window,
+        compare=compare,
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        filters=filters,
+    )
+    try:
+        cached = cache.get(key)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        cached = None
+    if isinstance(cached, dict) and "result" in cached:
+        result: dict = cached["result"]
+        rows = cached.get("why_rows") or []
+        refs = (
+            analytics.why_refs(project, lens, rows, window, measure_id) if rows else {}
+        )
+        for card in result["cards"]:
+            if card["kind"] == "regression":
+                card["why"] = refs.get(card["topic_id"])
+        return result
+    why_rows: list[dict] = []
+    result = _cards_body(
+        project,
+        lens,
+        window=window,
+        compare=compare,
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        filters=filters,
+        why_rows=why_rows,
+    )
+    try:
+        cache.set(key, {"result": result, "why_rows": why_rows}, CARDS_CACHE_S)
+    except Exception:  # noqa: BLE001 - a cache outage only costs a read
+        logger.warning("topics_changes_cache_unwritable", exc_info=True)
+    return result
+
+
+def _cards_key(project, lens, *, window, compare, measure_id, unit_ids, filters) -> str:
+    ids = (
+        None
+        if unit_ids is None
+        else hashlib.sha1(
+            "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
+        ).hexdigest()
+    )
+    payload = {
+        "window": [analytics._iso(window[0]), analytics._iso(window[1])],
+        "compare": compare,
+        "measure": measure_id,
+        "ids": ids,
+        "filters": filters or [],
+        "read": analytics._iso(analytics._latest_read(project)),
+        "version": analytics._taxonomy_version(project, lens),
+        "topics": analytics.topics_stamp(project, lens),
+    }
+    raw = json.dumps(payload, sort_keys=True, default=str)
+    digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    return f"{CARDS_CACHE_PREFIX}:{project.id}:{lens}:{digest}"
+
+
+def _cards_body(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids,
+    filters: list[dict],
+    why_rows: list[dict],
+) -> dict:
+    """The cards (``cards``); ``why_rows`` gets the drops' rows the why
+    lookup reads, so a copy can look their links up again."""
     from tracer.models.topics import Topic, TopicConfig
 
     measure_id = measures.parse_id(measure_id)
@@ -951,6 +1041,9 @@ def cards(
         take("most_unresolved")
 
     regression_rows = [c["_row"] for c in chosen if c["kind"] == "regression"]
+    why_rows.extend(
+        {"id": row["id"], "measure": row["measure"]} for row in regression_rows
+    )
     refs = (
         analytics.why_refs(project, lens, regression_rows, window, measure_id)
         if regression_rows

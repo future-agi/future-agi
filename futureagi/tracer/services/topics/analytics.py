@@ -843,10 +843,11 @@ def topics_stamp(project, lens: str) -> str:
     """A digest of everything about the lens's topics a cached read shows:
     each topic's name, status, parent, merge, position, hand-off, origin,
     first seen and sorting progress, plus the newest edit (a session moved
-    by hand changes no topic row) and the project's settings. It is read
-    from the rows, so it catches changes however they were written,
-    queryset.update() included."""
+    by hand changes no topic row), the project's settings and its releases
+    (a compare names one). It is read from the rows, so it catches changes
+    however they were written, queryset.update() included."""
     from tracer.models.topics import Topic, TopicConfig, TopicEdit
+    from tracer.models.why import ChangeMarker
 
     digest = hashlib.sha1(usedforsecurity=False)
     rows = (
@@ -879,7 +880,10 @@ def topics_stamp(project, lens: str) -> str:
         .values_list("updated_at", flat=True)
         .first()
     )
-    digest.update(json.dumps([edit, config], default=str).encode())
+    releases = ChangeMarker.no_workspace_objects.filter(project=project).aggregate(
+        n=Count("id"), at=Max("updated_at")
+    )
+    digest.update(json.dumps([edit, config, releases], default=str).encode())
     return digest.hexdigest()
 
 

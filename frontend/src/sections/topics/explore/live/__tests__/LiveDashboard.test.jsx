@@ -662,8 +662,8 @@ describe("Opening Topics again", () => {
     await table();
     expect(await lead("Refunds dropped")).toBeVisible();
     first.unmount();
-    // Back five minutes later: a newer window, which takes a while to read.
-    ahead(5 * 60000);
+    // Back two hours later: a newer window, which takes a while to read.
+    ahead(2 * 3600000);
     serve({ overview: never, changes: never });
     setup({ client });
     await waitFor(() => expect(readsOf("overview")).toBe(2));
@@ -674,6 +674,25 @@ describe("Opening Topics again", () => {
     expect(
       screen.getByRole("heading", { name: "Refunds dropped" }),
     ).toBeVisible();
+  });
+
+  it("asks every read for a window that ends on the next whole hour", async () => {
+    // Hours after any window an earlier test read, so none is kept.
+    ahead(5 * 3600000);
+    setup();
+    await waitFor(() => expect(readsOf("overview")).toBeGreaterThan(0));
+    await waitFor(() => expect(readsOf("changes")).toBeGreaterThan(0));
+    const sent = (kind) =>
+      state.get.mock.calls.findLast(([url]) => url.endsWith(`/${kind}/`))[1]
+        .params;
+    for (const kind of ["overview", "changes"]) {
+      const { start, end } = sent(kind);
+      const at = Date.parse(end);
+      expect(at % 3600000).toBe(0);
+      expect(at - Date.now()).toBeGreaterThanOrEqual(0);
+      expect(at - Date.now()).toBeLessThanOrEqual(3600000);
+      expect(at - Date.parse(start)).toBe(7 * 86400000);
+    }
   });
 
   it("waits with a skeleton for a period it has not read", async () => {

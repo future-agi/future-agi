@@ -24,7 +24,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from tracer.models.topics import Topic, TopicStatus
-from tracer.services.topics import analytics, store, topic_detail
+from tracer.services.topics import analytics, changes, store, topic_detail
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -353,9 +353,7 @@ def detail(world, name="refunds", **kwargs):
     kwargs.setdefault("compare", "prev7")
     kwargs.setdefault("measure_id", "resolution_rate")
     kwargs.setdefault("unit_ids", None)
-    return topic_detail.detail(
-        world["project"], world[name], window=WINDOW, **kwargs
-    )
+    return topic_detail.detail(world["project"], world[name], window=WINDOW, **kwargs)
 
 
 def cell(result, cell_id):
@@ -464,6 +462,26 @@ def test_a_new_name_is_read_again_at_once(world):
     Topic.objects.filter(pk=world["refunds"].pk).update(name="Refund requests")
 
     assert "Refund requests" in by_name(overview(world))
+
+
+def test_what_changed_is_read_from_its_copy(world):
+    def read():
+        return changes.cards(
+            world["project"],
+            "want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            filters=[],
+        )
+
+    first = read()
+    with CaptureQueriesContext(connection) as warm:
+        second = read()
+
+    assert fact_reads(warm) == 1
+    assert second == first
 
 
 def test_a_topic_page_is_read_from_its_copy(world):
