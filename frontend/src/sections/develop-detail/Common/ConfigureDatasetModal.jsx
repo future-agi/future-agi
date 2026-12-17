@@ -75,7 +75,9 @@ const ConfigureDatasetModal = ({
   );
   const editReason = access.can.edit ? null : access.reason("edit");
   // Delete needs Manage (owner, admin or a Manage grant), not Edit.
-  const deleteReason = deleteReasonFor(access.view);
+  const deleteReason = access.can.manage
+    ? null
+    : deleteReasonFor(access.view) ?? access.reason("manage");
   const [tagInput, setTagInput] = useState("");
   const { control, handleSubmit, reset, watch, setValue } = useForm({
     defaultValues: {

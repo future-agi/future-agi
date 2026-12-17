@@ -301,6 +301,28 @@ def persist_oauth_client_config(
     return cfg
 
 
+def list_persisted_oauth_client_configs(org_id):
+    """Return bounded, secret-free saved OAuth client app configs for ``org_id``."""
+    rows = (
+        AgentccAccountPoolOAuthConfig.objects.filter(
+            organization_id=org_id, deleted=False
+        )
+        .only("provider", "client_id", "redirect_uri", "encrypted_client_secret")
+        .order_by("provider")[:50]
+    )
+    return [
+        {
+            "provider": str(cfg.provider or "").strip().lower(),
+            "client_id": str(cfg.client_id or "").strip(),
+            "redirect_uri": str(cfg.redirect_uri or "").strip(),
+            "configured": bool(str(cfg.client_id or "").strip()),
+            "has_secret": bool(cfg.encrypted_client_secret),
+        }
+        for cfg in rows
+        if str(cfg.client_id or "").strip()
+    ]
+
+
 def get_persisted_pool_policy(org_id):
     policy = AgentccAccountPoolPolicy.objects.filter(
         organization_id=org_id, deleted=False

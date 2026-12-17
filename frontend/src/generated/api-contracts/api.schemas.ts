@@ -3430,6 +3430,8 @@ export interface GatewaySummaryResultApi {
   last_health_check: string;
   provider_count?: number;
   model_count?: number;
+  /** Whether this console can submit a batch job through the gateway. */
+  delegated_batch_available?: boolean;
 }
 
 export interface GatewayListResponseApi {
@@ -3891,6 +3893,15 @@ export const GatewayMCPStatusResultApiDeploymentProfile = {
   "self-hosted": "self-hosted",
 } as const;
 
+export interface GatewayMCPFeaturesApi {
+  approvals?: boolean;
+  /** Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks). */
+  virtual_servers: boolean;
+  catalog?: boolean;
+  credential_vault?: boolean;
+  client_oauth?: boolean;
+}
+
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
 
 export interface GatewayMCPStatusResultApi {
@@ -3908,6 +3919,7 @@ export interface GatewayMCPStatusResultApi {
   gateway_mcp_enabled?: boolean;
   gateway_tools_enabled?: boolean;
   gateway_triggers_enabled?: boolean;
+  features?: GatewayMCPFeaturesApi;
 }
 
 export interface GatewayMCPStatusResponseApi {
@@ -21577,6 +21589,10 @@ export type RuntimeComparisonResultApiChangedSkillsItem = {
 
 export type RuntimeComparisonResultApiLinks = { [key: string]: string | null };
 
+export type RuntimeComparisonResultApiConsequence = {
+  [key: string]: string | null;
+} | null;
+
 export interface RuntimeComparisonResultApi {
   event_id: string | null;
   /** @minLength 1 */
@@ -21609,6 +21625,7 @@ export interface RuntimeComparisonResultApi {
   truncated: boolean;
   /** @minLength 1 */
   totals_note: string;
+  consequence?: RuntimeComparisonResultApiConsequence;
 }
 
 export interface SkillsRuntimeComparisonResultResponseApi {
@@ -25913,6 +25930,186 @@ export interface SkillsImportResultResponseApi {
   result: SkillsHubImportResultApi;
 }
 
+export interface SkillsContextIntakeFileApi {
+  /** @minLength 1 */
+  path: string;
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  sha256: string;
+  /** @minimum 0 */
+  size_bytes: number;
+}
+
+export type SkillsContextUploadItemApiStatus =
+  (typeof SkillsContextUploadItemApiStatus)[keyof typeof SkillsContextUploadItemApiStatus];
+
+export const SkillsContextUploadItemApiStatus = {
+  new: "new",
+  changed: "changed",
+  unchanged: "unchanged",
+  invalid: "invalid",
+} as const;
+
+export interface SkillsHubIntakeFindingApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minLength 1 */
+  reason: string;
+  /** @minLength 1 */
+  source?: string;
+}
+
+export interface SkillsContextUploadRenameApi {
+  /** @minLength 1 */
+  from: string;
+  /** @minLength 1 */
+  to: string;
+}
+
+export interface SkillsContextUploadItemApi {
+  /** @minLength 1 */
+  key: string;
+  root: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  filename: string;
+  /** @minLength 1 */
+  upload_source: string;
+  /** @minimum 0 */
+  file_count: number;
+  /** @minimum 0 */
+  total_bytes: number;
+  files: SkillsContextIntakeFileApi[];
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  digest: string;
+  status: SkillsContextUploadItemApiStatus;
+  destination_id: string | null;
+  /** @minLength 1 */
+  destination_name: string | null;
+  expected_head_version: number | null;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_head_digest: string | null;
+  checks: SkillsHubChecksResultApi;
+  blockers: SkillsHubIntakeFindingApi[];
+  rename?: SkillsContextUploadRenameApi;
+  parent_plan_id?: string;
+}
+
+export interface SkillsContextUploadInventoryApi {
+  items: SkillsContextUploadItemApi[];
+  rejected: SkillsHubIntakeFindingApi[];
+  skipped: string[];
+}
+
+export interface SkillsContextUploadPlanApi {
+  id: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  fingerprint: string;
+  inventory: SkillsContextUploadInventoryApi;
+  expires_at: string;
+}
+
+export interface SkillsUploadPlanResponseApi {
+  status: boolean;
+  result: SkillsContextUploadPlanApi;
+}
+
+export interface SkillsContextUploadPublishInputApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  item_key: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_fingerprint: string;
+  /** @minimum 1 */
+  expected_head_version: number | null;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_head_digest: string | null;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_digest: string;
+  acknowledge_warnings?: boolean;
+  /** @maxItems 20 */
+  labels?: string[];
+  /** @minimum 0 */
+  expected_release_revision?: number;
+}
+
+export type SkillsContextUploadPublishResultApiStatus =
+  (typeof SkillsContextUploadPublishResultApiStatus)[keyof typeof SkillsContextUploadPublishResultApiStatus];
+
+export const SkillsContextUploadPublishResultApiStatus = {
+  created: "created",
+  updated: "updated",
+  unchanged: "unchanged",
+} as const;
+
+export interface SkillsContextUploadPublishResultApi {
+  /** @minLength 1 */
+  item_key: string;
+  status: SkillsContextUploadPublishResultApiStatus;
+  resource_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minimum 1 */
+  version: number;
+  version_id: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  digest: string;
+  labels_moved: string[];
+}
+
+export interface SkillsUploadPublishResultResponseApi {
+  status: boolean;
+  result: SkillsContextUploadPublishResultApi;
+}
+
+export interface SkillsContextUploadReviseItemApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  item_key: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name?: string;
+}
+
+export interface SkillsContextUploadReviseInputApi {
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_fingerprint: string;
+  items: SkillsContextUploadReviseItemApi[];
+}
+
 export type SkillsHubImportBundleApiStatus =
   (typeof SkillsHubImportBundleApiStatus)[keyof typeof SkillsHubImportBundleApiStatus];
 
@@ -26017,27 +26214,6 @@ export type SkillsContextIntakeItemApiKind =
 export const SkillsContextIntakeItemApiKind = {
   skill: "skill",
 } as const;
-
-export interface SkillsContextIntakeFileApi {
-  /** @minLength 1 */
-  path: string;
-  /**
-   * @minLength 1
-   * @pattern ^[a-f0-9]{64}$
-   */
-  sha256: string;
-  /** @minimum 0 */
-  size_bytes: number;
-}
-
-export interface SkillsHubIntakeFindingApi {
-  /** @minLength 1 */
-  path: string;
-  /** @minLength 1 */
-  reason: string;
-  /** @minLength 1 */
-  source?: string;
-}
 
 export interface SkillsContextIntakeComparisonFileApi {
   /** @minLength 1 */
@@ -26441,6 +26617,13 @@ export interface SkillsGuestObservationAcceptedResponseApi {
   result: SkillsContextGuestObservationAcceptedApi;
 }
 
+export interface SkillsHubPushFileInputApi {
+  path: string;
+  content?: string;
+  /** Bare 64-character lowercase hex SHA-256 of the file content, as a manifest lists it. Names a file that an earlier published version of this skill holds; send it instead of content, never with it. */
+  sha256?: string;
+}
+
 export interface SkillsHubPushRequestApi {
   /**
    * @minLength 1
@@ -26450,7 +26633,7 @@ export interface SkillsHubPushRequestApi {
   /** @minimum 0 */
   expected_release_revision?: number;
   evidence_run_id?: string;
-  files: SkillsHubFileInputApi[];
+  files: SkillsHubPushFileInputApi[];
   /** @maxLength 2000 */
   note?: string;
   /** @maxItems 20 */
@@ -26576,8 +26759,17 @@ export const SkillsUnprocessableErrorApiType = {
 
 export type SkillsUnprocessableErrorApiDetails = { [key: string]: string[] };
 
+export interface SkillsHubMissingFileRefApi {
+  path: string;
+  /** @minLength 1 */
+  sha256: string;
+}
+
 export type SkillsHubUnprocessableDetailApi =
   | SkillsHubChecksResultApi
+  | {
+      missing: SkillsHubMissingFileRefApi[];
+    }
   | { [key: string]: unknown };
 
 export interface SkillsUnprocessableErrorApi {
@@ -28229,6 +28421,26 @@ export type SkillsHubLabelEventApiActor = {
   kind: "user" | "api_key";
 } | null;
 
+export type SkillsHubLabelEventApiConsequence = {
+  outcome: "regressed" | "held" | "insufficient_evidence";
+  /** @minLength 1 */
+  verdict: string;
+  window_hours: number;
+  window_complete: boolean;
+  trigger: {
+    /** @minLength 1 */
+    metric: string;
+    agents: number;
+  } | null;
+  evidence: {
+    before_traces: number;
+    after_traces: number;
+    agents: number;
+    truncated: boolean;
+  };
+  evaluated_at: string;
+} | null;
+
 export interface SkillsHubLabelEventApi {
   readonly event_id?: string;
   release_revision: number | null;
@@ -28239,6 +28451,7 @@ export interface SkillsHubLabelEventApi {
   readonly actor?: SkillsHubLabelEventApiActor;
   note: string;
   created_at: string;
+  readonly consequence?: SkillsHubLabelEventApiConsequence;
 }
 
 export interface SkillsHubHistoryPageApi {
@@ -28282,6 +28495,147 @@ export interface SkillsHubRemoveLabelRequestApi {
   expected_release_revision?: number;
   /** @minimum 1 */
   expected_version?: number | null;
+}
+
+export type SkillsHubLabelRollbackPreviewApiPath =
+  (typeof SkillsHubLabelRollbackPreviewApiPath)[keyof typeof SkillsHubLabelRollbackPreviewApiPath];
+
+export const SkillsHubLabelRollbackPreviewApiPath = {
+  label_move: "label_move",
+  release_request: "release_request",
+} as const;
+
+export type SkillsHubLabelRollbackPreviewApiConsequence = {
+  outcome: "regressed" | "held" | "insufficient_evidence";
+  /** @minLength 1 */
+  verdict: string;
+  window_hours: number;
+  window_complete: boolean;
+  trigger: {
+    /** @minLength 1 */
+    metric: string;
+    agents: number;
+  } | null;
+  evidence: {
+    before_traces: number;
+    after_traces: number;
+    agents: number;
+    truncated: boolean;
+  };
+  evaluated_at: string;
+} | null;
+
+export type SkillsHubLabelRollbackPreviewApiRelease = {
+  packet: SkillsContextReleasePacketApi;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  fingerprint: string;
+} | null;
+
+export type SkillsHubLabelRollbackPreviewApiFrom = {
+  version: number;
+  version_id: string;
+  /** @minLength 1 */
+  digest: string;
+};
+
+export type SkillsHubLabelRollbackPreviewApiTo = {
+  version: number;
+  version_id: string;
+  /** @minLength 1 */
+  digest: string;
+};
+
+export interface SkillsHubLabelRollbackPreviewApi {
+  event_id: string;
+  /** @minLength 1 */
+  label: string;
+  is_protected: boolean;
+  path: SkillsHubLabelRollbackPreviewApiPath;
+  expected_version: number;
+  release_revision: number;
+  consequence: SkillsHubLabelRollbackPreviewApiConsequence;
+  can_rollback: boolean;
+  /** @minLength 1 */
+  reason: string | null;
+  release: SkillsHubLabelRollbackPreviewApiRelease;
+  from: SkillsHubLabelRollbackPreviewApiFrom;
+  to: SkillsHubLabelRollbackPreviewApiTo;
+}
+
+export interface SkillsLabelRollbackPreviewResponseApi {
+  status: boolean;
+  result: SkillsHubLabelRollbackPreviewApi;
+}
+
+export interface SkillsHubLabelRollbackRequestApi {
+  event_id: string;
+  /** @minimum 1 */
+  expected_version: number;
+  /** @minimum 0 */
+  expected_release_revision: number;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[0-9a-f]{64}$
+   */
+  expected_digest: string;
+  /** @maxLength 500 */
+  note?: string;
+  packet?: SkillsContextReleasePacketApi;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  expected_fingerprint?: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  recipient_ids?: string[];
+}
+
+export type SkillsHubLabelRollbackResultApiPath =
+  (typeof SkillsHubLabelRollbackResultApiPath)[keyof typeof SkillsHubLabelRollbackResultApiPath];
+
+export const SkillsHubLabelRollbackResultApiPath = {
+  label_move: "label_move",
+  release_request: "release_request",
+} as const;
+
+export interface SkillsHubLabelRollbackResultApi {
+  path: SkillsHubLabelRollbackResultApiPath;
+  label?: SkillsHubLabelOutApi;
+  event_id?: string;
+  request?: SkillsContextRequestReceiptApi;
+}
+
+export interface SkillsLabelRollbackResultResponseApi {
+  status: boolean;
+  result: SkillsHubLabelRollbackResultApi;
+}
+
+export type SkillsHubLabelRollbackReceiptApiPath =
+  (typeof SkillsHubLabelRollbackReceiptApiPath)[keyof typeof SkillsHubLabelRollbackReceiptApiPath];
+
+export const SkillsHubLabelRollbackReceiptApiPath = {
+  label_move: "label_move",
+  release_request: "release_request",
+} as const;
+
+export interface SkillsHubLabelRollbackReceiptApi {
+  path: SkillsHubLabelRollbackReceiptApiPath;
+  operation_key: string;
+  rolled_back_event_id: string;
+  event_id?: string;
+  request?: SkillsContextRequestReceiptApi;
+  recipient_ids?: string[];
+}
+
+export interface SkillsLabelRollbackReceiptResponseApi {
+  status: boolean;
+  result: SkillsHubLabelRollbackReceiptApi;
 }
 
 export type SkillsHubV11GitHubSourceOutApiProvider =
@@ -29100,6 +29454,30 @@ export interface SkillsHubFileChunkApi {
 export interface SkillsFileChunkResponseApi {
   status: boolean;
   result: SkillsHubFileChunkApi;
+}
+
+export interface SkillsHubFileByHashApi {
+  /** @minLength 1 */
+  sha256: string;
+  size_bytes: number;
+  /** Every path in this version that holds these bytes. */
+  paths: string[];
+  content: string;
+}
+
+export interface SkillsHubFilesByHashResultApi {
+  skill_id: string;
+  version: number;
+  /** @minLength 1 */
+  digest: string;
+  files: SkillsHubFileByHashApi[];
+  /** Requested hashes that no file of this version holds. */
+  missing: string[];
+}
+
+export interface SkillsFilesByHashResultResponseApi {
+  status: boolean;
+  result: SkillsHubFilesByHashResultApi;
 }
 
 export interface SkillsHubRestoreRequestApi {
@@ -36449,7 +36827,10 @@ export interface HarnessJobEventApi {
   emitted_at: string;
 }
 
-export type HarnessStageOutputApiData = { [key: string]: unknown };
+/**
+ * Any valid JSON value.
+ */
+export type HarnessStageOutputApiData = JsonValueApi;
 
 export interface HarnessStageOutputApi {
   id: string;
@@ -36458,6 +36839,7 @@ export interface HarnessStageOutputApi {
   summary: string;
   /** @minLength 1 */
   kind: string;
+  /** Any valid JSON value. */
   data: HarnessStageOutputApiData;
 }
 
@@ -69406,8 +69788,14 @@ export interface TraceVoiceCallDetailResponseApi {
   result: TraceVoiceCallDetailResultApi;
 }
 
+/**
+ * A tag name, or a {name, color} object.
+ */
+export type TraceTagsUpdateApiTagsItem = { [key: string]: unknown };
+
 export interface TraceTagsUpdateApi {
-  tags: string[];
+  /** @maxItems 50 */
+  tags: TraceTagsUpdateApiTagsItem[];
 }
 
 export type UserAlertMonitorLogApiType =
@@ -77221,6 +77609,11 @@ export type ModelHubSkillsImportCreateBody = {
   acknowledged_omissions?: string;
 };
 
+export type ModelHubSkillsImportPlansCreateBody = {
+  /** Repeat this multipart part for each file. Filename is its relative POSIX path. */
+  files: Blob;
+};
+
 export type ModelHubSkillsImportPreviewCreateBody = {
   /** Repeat this multipart part for each file. Filename is its relative POSIX path. */
   files: Blob;
@@ -77579,6 +77972,10 @@ export type ModelHubSkillsLabelsHistoryListParams = {
   label?: string;
 };
 
+export type ModelHubSkillsLabelsRollbackListParams = {
+  event_id: string;
+};
+
 export type ModelHubSkillsTestEvidenceListParams = {
   candidate: ModelHubSkillsTestEvidenceListCandidate;
   /**
@@ -77712,6 +78109,14 @@ export type ModelHubSkillsVersionsFilesListParams = {
    * @maximum 49152
    */
   max_bytes?: number;
+};
+
+export type ModelHubSkillsVersionsFilesByHashListParams = {
+  /**
+   * Comma-separated SHA-256 hashes of files in this version: 1 to 25, each 64 lowercase hex characters, as a manifest lists them. Repeated hashes count once.
+   * @minLength 1
+   */
+  hashes: string;
 };
 
 export type ModelHubTagsListParams = {

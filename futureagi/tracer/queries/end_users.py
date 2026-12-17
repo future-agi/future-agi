@@ -131,11 +131,12 @@ def build_users_aggregate_graph_pg(
         lambda: {"users": set(), "traces": set()}
     )
     for row in spans.values("end_user_id", "trace_id", "start_time", "created_at"):
+        end_user_id = row.get("end_user_id")
         ts = row.get("start_time") or row.get("created_at")
-        if not ts:
+        if not ts or not end_user_id:
             continue
         bucket = _bucket(ts, interval)
-        buckets[bucket]["users"].add(str(row["end_user_id"]))
+        buckets[bucket]["users"].add(str(end_user_id))
         if row.get("trace_id"):
             buckets[bucket]["traces"].add(str(row["trace_id"]))
 
@@ -370,7 +371,10 @@ def _aggregate_span_metrics(spans) -> dict[str, dict[str, Any]]:
         "prompt_tokens",
         "completion_tokens",
     ):
-        user_metrics = metrics[str(row["end_user_id"])]
+        end_user_id = row.get("end_user_id")
+        if not end_user_id:
+            continue
+        user_metrics = metrics[str(end_user_id)]
         user_metrics["total_cost"] += float(row.get("cost") or 0)
         user_metrics["total_tokens"] += int(row.get("total_tokens") or 0)
         user_metrics["input_tokens"] += int(row.get("prompt_tokens") or 0)

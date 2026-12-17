@@ -92,6 +92,10 @@ class UnitText:
     metrics: dict = field(default_factory=dict)
     # The unit's last answer: its (last) trace's root output.
     output: str = ""
+    # A root's full input or output could not be read (lost or corrupt
+    # trajectory items, the kill switch): the unit holds no text at all,
+    # never a preview, and is skipped with that reason.
+    content_unavailable: bool = False
 
 
 @dataclass
@@ -277,6 +281,36 @@ def _io(span) -> tuple[str, str]:
     text_in = _readable(attrs.get("input.value") or span.input)
     text_out = _readable(attrs.get("output.value") or span.output, _agent_text)
     return text_in, text_out
+
+
+UNITS_CONSUMER = "insights_units"
+
+
+def _content_unavailable(spans) -> bool:
+    """Whether any root's text would be built from a preview: a side whose
+    full content could not be read and that no exact attribute replaces
+    (``_io`` prefers ``input.value`` / ``output.value``)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    for span in spans:
+        attrs = span.attrs_string or {}
+        used = [
+            side
+            for side, key in (("input", "input.value"), ("output", "output.value"))
+            if not attrs.get(key)
+        ]
+        try:
+            require_full_content(span, consumer=UNITS_CONSUMER, sides=used)
+        except TrajectoryContentUnavailable:
+            logger.warning(
+                "insight_unit_content_unavailable",
+                trace_id=str(getattr(span, "trace_id", "") or ""),
+            )
+            return True
+    return False
 
 
 def _is_error(span) -> bool:
@@ -539,6 +573,9 @@ def load_traces(
     labels = _user_labels(s.end_user_id for s in latest.values())
     units = {}
     for trace_id, span in latest.items():
+        if _content_unavailable([span]):
+            units[trace_id] = UnitText(unit_id=trace_id, content_unavailable=True)
+            continue
         text_in, text_out = _io(span)
         readable = text_in.strip() or text_out.strip()
         if not (keep_empty or readable):
@@ -610,6 +647,9 @@ def load_sessions(
     units = {}
     for session_id, traces in by_session.items():
         spans = sorted(traces.values(), key=lambda s: s.start_time)
+        if _content_unavailable(spans):
+            units[session_id] = UnitText(unit_id=session_id, content_unavailable=True)
+            continue
         texts = [_io(s) for s in spans]
         readable = any(u.strip() or a.strip() for u, a in texts)
         if not (keep_empty or readable):
@@ -715,6 +755,12 @@ def load_users(
     for end_user_id, ordered in grouped.items():
         spans = sorted(by_user[end_user_id].values(), key=lambda s: s.start_time)
         recent = ordered[-USER_SESSIONS:]
+        # The roots whose text the unit holds: the shown turns, the first
+        # input and the last output.
+        read = [span for group in recent for span in group[:USER_TURNS_PER_SESSION]]
+        if _content_unavailable([ordered[0][0], *read, spans[-1]]):
+            units[end_user_id] = UnitText(unit_id=end_user_id, content_unavailable=True)
+            continue
         blocks = []
         for index, group in enumerate(recent, start=len(ordered) - len(recent) + 1):
             seen: dict[str, int] = {}
