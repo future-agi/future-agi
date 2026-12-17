@@ -5685,8 +5685,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         """
         return query, params
 
-    @staticmethod
-    def _trace_tags_select_sql() -> str:
+    def _trace_tags_select_sql(self) -> str:
         """Return the legacy trace-tag projection used outside CH25."""
 
         return (

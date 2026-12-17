@@ -333,6 +333,40 @@ oldest-first build is rejected rather than resumed in the wrong direction.
 
 A fresh install needs none of this: there is no history to recover.
 
+### Saved tags (041, off by default)
+
+Tag edits in Observe can be kept in their own ClickHouse table, `saved_tags`
+(`futureagi/tracer/services/clickhouse/v2/schema/041_saved_tags.sql`), so a span
+or trace that exists only in ClickHouse can be tagged too. The backend uses the
+table only while `FI_SAVED_TAGS_ENABLED=true` (set it on the backend and worker
+services alike). It is off by default, and while it
+is off no reader queries the table and both tag endpoints edit Postgres only, as
+in earlier releases.
+
+Create the table before you turn the flag on:
+
+- **Standalone and Helm (OSS bootstrap):** the native bootstrap creates the empty
+  `saved_tags` table, also on an install that already holds spans.
+- **Any other ClickHouse (hosted, or a cluster you manage):** no migration creates
+  it. Apply 041 alone, on every replica the backend reads:
+
+```bash
+# single node
+python manage.py ch25_apply_schema --files 041_saved_tags.sql
+# replicated cluster (ON CLUSTER)
+python manage.py ch25_apply_schema --files 041_saved_tags.sql \
+  --replicated --cluster <cluster> --zk-table-path-prefix <prefix>
+```
+
+Keep `--files`: a plain `ch25_apply_schema` also applies every other pending file,
+including 040's `ALTER TABLE spans` on a cluster that does not have it yet.
+
+With the flag on and the table missing, reads show the ingested tags (one
+warning is logged) and a tag edit is saved to Postgres, when the span or trace
+has a Postgres row, and then answers 500. Turning the flag off again hides the
+saved tags of spans and traces that exist only in ClickHouse; nothing is
+deleted.
+
 ## Claude Agent SDK authoring through hosted AgentCC
 
 For hosted ALK jobs, the Claude Agent SDK talks to AgentCC's Anthropic-compatible endpoint;

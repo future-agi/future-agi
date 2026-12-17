@@ -52,7 +52,7 @@
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
       "before_sha256": "10accacc01d7a4b7bdde3041f4a0e33d24937393d102e471dc14279e3f9bdc5c",
-      "after_sha256": "ac8436b732a4d8543c6f3af92ca772554b3e2cea6f3ef45262d655377074815c",
+      "after_sha256": "fa124d0f614f2d72ed037999d86695cfc749c4eabfa5d979318ae1170c8338f4",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -84,9 +84,10 @@
           "clickhouse:tables",
           "clickhouse:columns",
           "clickhouse:storage_policies",
-          "clickhouse:trajectory_items"
+          "clickhouse:trajectory_items",
+          "clickhouse:saved_tags"
         ],
-        "mitigation": "QA review under owner delegation 12-14. Adds one named retained-layout upgrade, native:040_trajectory_store: only the packaged 040 statements still missing, database-qualified (CREATE TABLE IF NOT EXISTS trajectory_items when absent, then the six-column ALTER TABLE spans ADD COLUMN IF NOT EXISTS with constant defaults); other column types/defaults are refused and nothing else in a retained layout is written. Fresh spans carry the same six columns. Rehearsed 14 Dec 2026 on ClickHouse 25.3.14.14 with 10M spans in a dev-created native layout: upgrade 0.98 s with writers stopped and 0.30 s with a previous-release writer inserting throughout (26/26 batches ok); spans checksum, part names and bytes unchanged, 0 mutations, old rows read payload_encoding inline, rerun a no-op, and the previous release's inspector still accepts the upgraded layout. Earlier reviewed change, unchanged here: inspect the destination; CREATE IF NOT EXISTS only into a compatible empty selected layout; no POPULATE or automatic DDL rollback. Rollback: previous release boots on the upgraded layout while no span references items (collector dormant-mode refusal); for a failed transition use the sealed cold backup, not blanket drops. Re-pinned 15 Dec 2026 after merging dev, whose change to this file (the 039 environment/release index extras, reviewed in #9917) is now the base: this PR's delta to the file is unchanged. Re-pinned 17 Dec 2026 at the round-7 integration: dev's change to this file (#11906: incompatible native errors carry the BootstrapError detail and _check_view_columns raises NativeBootstrapError; no statement change; reviewed there) is now the base; this PR's delta to the file is unchanged.",
+        "mitigation": "Combined row at the round-7 integration; it needs re-signing there. Both PRs change this file against dev blob 10accacc. (1) #9905 (pull/9905#discussion_r4910126816): one named retained-layout upgrade, native:040_trajectory_store, runs only the packaged 040 statements still missing, database-qualified (CREATE TABLE IF NOT EXISTS trajectory_items when absent, then the six-column ALTER TABLE spans ADD COLUMN IF NOT EXISTS with constant defaults); other column types/defaults are refused and nothing else in a retained layout is written; fresh spans carry the same six columns. Rehearsed on ClickHouse 25.3.14.14 with 10M spans: upgrade 0.98 s with writers stopped and 0.30 s with a previous-release writer inserting (26/26 batches ok); spans checksum, parts and bytes unchanged, 0 mutations, rerun a no-op, and the previous inspector accepts the upgraded layout. (2) #10824 (pull/10824#discussion_r4961812140): 041 saved_tags is the last native CREATE TABLE IF NOT EXISTS, TTL stripped; an install whose only missing objects are the additive tables (saved_tags, trajectory_items) is not refused over retained rows, and any other missing object still refuses; no existing table, dictionary or view statement changes. Rehearsed on ClickHouse 25.3.14 over 2,000,000 retained spans: with only saved_tags missing it was created alone in 2.1 s (spans rows and parts unchanged, 0 mutations); with a dictionary also missing it refused and created nothing. Merged: a missing trajectory_items next to spans goes to the 040 upgrade, and a missing saved_tags alone skips the refusal. No POPULATE and no automatic DDL rollback. Rollback: the previous release boots on the upgraded layout while no span references items (collector dormant-mode refusal); turn FI_SAVED_TAGS_ENABLED off and drop saved_tags only if stored tag edits may be discarded; for a failed transition use the sealed cold backup, not blanket drops.",
         "review": "https://github.com/future-agi/future-agi/pull/9905#discussion_r4910126816",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
@@ -1235,6 +1236,24 @@
         ],
         "mitigation": "QA review under owner delegation 12-14. File selection only: a plain apply_schema run now skips the gated 040_trajectory_items.sql (empty trajectory_items table plus six constant-default spans columns); naming it needs --allow-trajectory-store-schema, or FI_ALLOW_TRAJECTORY_STORE_SCHEMA=1 for a named file, and is refused before connecting otherwise. The file's own statements (schema_versions ledger, catalog topology guard read) are unchanged. Rehearsed 14 Dec 2026 on ClickHouse 25.3.14.14 with 10M spans and 10M trajectory_items: on an install that already has 040 the new plain run changes no rows, parts, mutations or ledger rows (0.22 s); on a pre-040 install it applies nothing, and the explicit flagged apply is metadata only (0.27 s, spans checksum, part names and bytes unchanged, no mutation). Roll back by reverting the runner code; an already applied 040 stays and is dropped only by a separate operator step. Combined at the round-7 integration with the integration's earlier reviewed change to this file (https://github.com/future-agi/future-agi/pull/12493#discussion_r4962240544), unchanged here: Adds one CREATE DATABASE IF NOT EXISTS for the target v2 database, run on a client bound to no database before the bound client connects, skipped for default. The name must match ^[A-Za-z_][A-Za-z0-9_]*$ and is backtick-quoted; in replicated mode it runs ON CLUSTER with the cluster name SchemaTopology already validated. No table DDL, data write, mutation, lock or scan: existing tables and schema_versions rows are untouched, so volume does not matter. A failed create (no grant on a pre-provisioned database) is logged and the bound client then fails loudly if the database is missing. Reverting the code is the rollback; at most an empty database was created.",
         "review": "https://github.com/future-agi/future-agi/pull/9905#discussion_r4909955686",
+        "reviewer": "nik13",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/041_saved_tags.sql",
+      "before_sha256": null,
+      "after_sha256": "44e10248616b4cc2c53caef12ad194e7467d5784675d929ef164fcc256bc425d",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:saved_tags"
+        ],
+        "mitigation": "One statement: CREATE TABLE IF NOT EXISTS saved_tags, a new, empty ReplacingMergeTree(version, is_deleted) ordered by (project_id, entity_type, entity_id), with no TTL and no partition. No ALTER, DROP, INSERT or mutation on any existing table and no backfill; apply time does not depend on spans or traces volume and a re-run is a no-op. FI_SAVED_TAGS_ENABLED is off by default and nothing reads or writes the table while it is off; hosted clusters apply 041 alone (ch25_apply_schema --files 041_saved_tags.sql, plus --replicated --cluster when replicated) before turning the flag on, as deploy/README.md says. Rehearsed on ClickHouse 25.3.14: the CREATE took 0.28 s and a re-run 0.006 s; ch25_apply_schema applied 1 statement and the second run skipped it as already applied. Rollback: turn the flag off; drop the table only if the stored tag edits may be discarded.",
+        "review": "https://github.com/future-agi/future-agi/pull/10824#discussion_r4961812128",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
