@@ -4,7 +4,21 @@ import json
 import logging
 import math
 
-from django.db import migrations
+from django.db import OperationalError, migrations, transaction
+
+
+def _is_lock_not_available(exc: BaseException | None) -> bool:
+    """Return True iff ``exc`` or its cause is PostgreSQL 55P03 (lock_timeout)."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        for attr in ("sqlstate", "pgcode"):
+            if getattr(exc, attr, None) == "55P03":
+                return True
+        if type(exc).__name__ == "LockNotAvailable":
+            return True
+        exc = exc.__cause__
+    return False
 
 
 def version_equals_what_grades(parent, version, live_links) -> bool:
@@ -90,9 +104,7 @@ def version_equals_what_grades(parent, version, live_links) -> bool:
         link_pin = (
             None if link.pinned_version_id is None else str(link.pinned_version_id)
         )
-        if snap_pin is None and link_pin is None:
-            pass
-        elif snap_pin is None or link_pin is None or snap_pin != link_pin:
+        if snap_pin != link_pin:
             return False
 
     if "aggregation_enabled" in snapshot:
@@ -149,10 +161,6 @@ def move_composite_default_mark(apps, schema_editor):
     CompositeEvalChild = apps.get_model("model_hub", "CompositeEvalChild")
     alias = schema_editor.connection.alias
 
-    if schema_editor.connection.vendor == "postgresql":
-        with schema_editor.connection.cursor() as cursor:
-            cursor.execute("SET LOCAL lock_timeout = '20s'")
-
     # Deterministic PK order avoids cross-composite lock inversion.
     composite_ids = list(
         EvalTemplate._base_manager.using(alias)
@@ -165,100 +173,119 @@ def move_composite_default_mark(apps, schema_editor):
     already_true = 0
     no_version_equals: list[str] = []
     could_not_be_compared: list[str] = []
+    lock_timed_out: list[str] = []
 
-    def _safe_equals(parent, version, live_links) -> bool:
+    def _safe_equals(parent, version, live_links) -> bool | None:
         try:
             return version_equals_what_grades(parent, version, live_links)
         except Exception:
             could_not_be_compared.append(str(version.pk))
-            return False
+            return None
 
     for composite_id in composite_ids:
-        # _base_manager avoids workspace outer joins that Postgres refuses to lock.
-        parent = (
-            EvalTemplate._base_manager.using(alias)
-            .select_for_update(no_key=True)
-            .filter(
-                pk=composite_id,
-                template_type="composite",
-                owner="user",
-                deleted=False,
-            )
-            .only(
-                "pk",
-                "aggregation_enabled",
-                "aggregation_function",
-                "composite_child_axis",
-                "pass_threshold",
-            )
-            .first()
-        )
-        if parent is None:
-            continue
+        move_entry: dict | None = None
+        try:
+            with transaction.atomic(using=alias):
+                if schema_editor.connection.vendor == "postgresql":
+                    with schema_editor.connection.cursor() as cursor:
+                        cursor.execute("SET LOCAL lock_timeout = '20s'")
 
-        versions = list(
-            EvalTemplateVersion._base_manager.using(alias)
-            .filter(eval_template_id=parent.pk, deleted=False)
-            .only(
-                "pk",
-                "version_number",
-                "is_default",
-                "config_snapshot",
-                "pass_threshold",
-            )
-            .order_by("-version_number", "-pk")
-        )
-        marked = next((v for v in versions if v.is_default), None)
-        if marked is None:
-            continue
+                # _base_manager avoids workspace outer joins that Postgres refuses to lock.
+                parent = (
+                    EvalTemplate._base_manager.using(alias)
+                    .select_for_update(no_key=True)
+                    .filter(
+                        pk=composite_id,
+                        template_type="composite",
+                        owner="user",
+                        deleted=False,
+                    )
+                    .only(
+                        "pk",
+                        "aggregation_enabled",
+                        "aggregation_function",
+                        "composite_child_axis",
+                        "pass_threshold",
+                    )
+                    .order_by()
+                    .first()
+                )
+                if parent is None:
+                    continue
 
-        live_links = list(
-            CompositeEvalChild._base_manager.using(alias)
-            .filter(parent_id=parent.pk, deleted=False)
-            .only(
-                "pk",
-                "child_id",
-                "order",
-                "weight",
-                "config",
-                "pinned_version_id",
-            )
-            .order_by("order", "pk")
-        )
+                versions = list(
+                    EvalTemplateVersion._base_manager.using(alias)
+                    .filter(eval_template_id=parent.pk, deleted=False)
+                    .only(
+                        "pk",
+                        "version_number",
+                        "is_default",
+                        "config_snapshot",
+                        "pass_threshold",
+                    )
+                    .order_by("-version_number", "-pk")
+                )
+                marked = next((v for v in versions if v.is_default), None)
+                if marked is None:
+                    continue
 
-        if _safe_equals(parent, marked, live_links):
-            already_true += 1
-            continue
+                live_links = list(
+                    CompositeEvalChild._base_manager.using(alias)
+                    .filter(parent_id=parent.pk, deleted=False)
+                    .only(
+                        "pk",
+                        "child_id",
+                        "order",
+                        "weight",
+                        "config",
+                        "pinned_version_id",
+                    )
+                    .order_by("order", "pk")
+                )
 
-        target = next(
-            (
-                candidate
-                for candidate in versions
-                if candidate.version_number > marked.version_number
-                and _safe_equals(parent, candidate, live_links)
-            ),
-            None,
-        )
-        if target is None:
-            no_version_equals.append(str(parent.pk))
-            continue
+                marked_eq = _safe_equals(parent, marked, live_links)
+                if marked_eq is True:
+                    already_true += 1
+                    continue
+                if marked_eq is None:
+                    continue
 
-        # Clear old mark before setting new one for unique_default_version_per_template.
-        EvalTemplateVersion._base_manager.using(alias).filter(pk=marked.pk).update(
-            is_default=False
-        )
-        EvalTemplateVersion._base_manager.using(alias).filter(pk=target.pk).update(
-            is_default=True
-        )
-        moved.append(
-            {
-                "composite_id": str(parent.pk),
-                "old_version_id": str(marked.pk),
-                "old_version_number": marked.version_number,
-                "new_version_id": str(target.pk),
-                "new_version_number": target.version_number,
-            }
-        )
+                target = None
+                for candidate in versions:
+                    if candidate.version_number <= marked.version_number:
+                        continue
+                    cand_eq = _safe_equals(parent, candidate, live_links)
+                    if cand_eq is True:
+                        target = candidate
+                        break
+                    if cand_eq is None:
+                        target = None
+                        break
+                if target is None:
+                    no_version_equals.append(str(parent.pk))
+                    continue
+
+                # Clear old mark before setting new one for unique_default_version_per_template.
+                EvalTemplateVersion._base_manager.using(alias).filter(
+                    pk=marked.pk
+                ).update(is_default=False)
+                EvalTemplateVersion._base_manager.using(alias).filter(
+                    pk=target.pk
+                ).update(is_default=True)
+                move_entry = {
+                    "composite_id": str(parent.pk),
+                    "old_version_id": str(marked.pk),
+                    "old_version_number": marked.version_number,
+                    "new_version_id": str(target.pk),
+                    "new_version_number": target.version_number,
+                }
+        except OperationalError as exc:
+            if not _is_lock_not_available(exc):
+                raise
+            lock_timed_out.append(str(composite_id))
+        else:
+            if move_entry is not None:
+                moved.append(move_entry)
 
     result = {
         "moved_count": len(moved),
@@ -267,6 +294,7 @@ def move_composite_default_mark(apps, schema_editor):
         "moved": moved,
         "no_version_equals": no_version_equals,
         "could_not_be_compared": could_not_be_compared,
+        "lock_timed_out": lock_timed_out,
     }
     logging.getLogger(__name__).warning(
         "move_composite_default_mark: %s",
@@ -276,6 +304,8 @@ def move_composite_default_mark(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    atomic = False
+
     dependencies = [
         ("model_hub", "0137_merge_20261217_0524"),
     ]
@@ -284,5 +314,6 @@ class Migration(migrations.Migration):
         migrations.RunPython(
             move_composite_default_mark,
             reverse_code=migrations.RunPython.noop,
+            atomic=False,
         ),
     ]

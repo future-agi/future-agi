@@ -5,13 +5,16 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from django.apps import apps as django_apps
-from django.db import connection, migrations
+from django.db import OperationalError, connection, connections, migrations, transaction
+from django.db.migrations.loader import MigrationLoader
 from django.db.models import Q
 from django.test.utils import CaptureQueriesContext
 
@@ -988,6 +991,62 @@ def test_7_version_equals_what_grades_equal_edge_cases_zero_queries(
         pass_threshold=None,
     )
 
+    # Reversed snapshot["children"] order + permuted JSON keys (in-memory).
+    reordered_link_cfg_1 = {"b": 2, "a": {"y": 1, "x": 0}}
+    reordered_link_cfg_2 = {"z": True, "a": "ok"}
+    reordered_snap_cfg_1 = {"a": {"x": 0, "y": 1}, "b": 2}
+    reordered_snap_cfg_2 = {"a": "ok", "z": True}
+    assert list(reordered_snap_cfg_1.keys()) != list(reordered_link_cfg_1.keys())
+    assert list(reordered_snap_cfg_1["a"].keys()) != list(
+        reordered_link_cfg_1["a"].keys()
+    )
+    assert list(reordered_snap_cfg_2.keys()) != list(reordered_link_cfg_2.keys())
+
+    reordered_parent = SimpleNamespace(
+        aggregation_enabled=True,
+        aggregation_function="weighted_avg",
+        composite_child_axis="pass_fail",
+        pass_threshold=0.5,
+    )
+    reordered_links = [
+        SimpleNamespace(
+            child_id=child_1.id,
+            order=0,
+            weight=1.0,
+            config=reordered_link_cfg_1,
+            pinned_version_id=None,
+        ),
+        SimpleNamespace(
+            child_id=child_2.id,
+            order=1,
+            weight=2.0,
+            config=reordered_link_cfg_2,
+            pinned_version_id=None,
+        ),
+    ]
+    reordered_version = SimpleNamespace(
+        config_snapshot={
+            "aggregation_enabled": True,
+            "aggregation_function": "weighted_avg",
+            "composite_child_axis": "pass_fail",
+            "children": [
+                {
+                    "child_id": str(child_2.id),
+                    "order": 1,
+                    "weight": 2.0,
+                    "config": reordered_snap_cfg_2,
+                },
+                {
+                    "child_id": str(child_1.id),
+                    "order": 0,
+                    "weight": 1.0,
+                    "config": reordered_snap_cfg_1,
+                },
+            ],
+        },
+        pass_threshold=0.5,
+    )
+
     with CaptureQueriesContext(connection) as ctx:
         assert (
             migration.version_equals_what_grades(
@@ -1004,6 +1063,12 @@ def test_7_version_equals_what_grades_equal_edge_cases_zero_queries(
         assert (
             migration.version_equals_what_grades(
                 reverse_parent, reverse_version, [reverse_link]
+            )
+            is True
+        )
+        assert (
+            migration.version_equals_what_grades(
+                reordered_parent, reordered_version, reordered_links
             )
             is True
         )
@@ -1481,6 +1546,7 @@ def test_13_single_post_loop_canonical_json_warning_log(
     assert payload == {
         "already_true_count": 1,
         "could_not_be_compared": [],
+        "lock_timed_out": [],
         "moved": [
             {
                 "composite_id": str(comp_move.pk),
@@ -1498,11 +1564,12 @@ def test_13_single_post_loop_canonical_json_warning_log(
 
 
 def test_14_migration_class_metadata_and_safety():
-    assert getattr(migration.Migration, "atomic", True) is not False
+    assert migration.Migration.atomic is False
     assert migration.Migration.dependencies == [EXPECTED_DEPENDENCY]
     assert len(migration.Migration.operations) == 1
     op = migration.Migration.operations[0]
     assert isinstance(op, migrations.RunPython)
+    assert op.atomic is False
     assert op.code is migration.move_composite_default_mark
     assert op.reverse_code is migrations.RunPython.noop
 
@@ -1606,4 +1673,300 @@ def test_16_workspace_context_isolation_and_lock_timeout(organization, workspace
 
     sqls = [entry["sql"] for entry in ctx]
     assert any("SET LOCAL lock_timeout = '20s'" in sql for sql in sqls)
-    assert any("FOR NO KEY UPDATE" in sql.upper() for sql in sqls)
+    lock_sqls = [sql for sql in sqls if "FOR NO KEY UPDATE" in sql.upper()]
+    assert len(lock_sqls) == 1
+    assert "created_at" not in lock_sqls[0].lower()
+
+
+@pytest.mark.django_db
+def test_17_marked_compare_exception_fails_closed_without_moving(
+    organization, workspace, caplog
+):
+    child = _make_child(organization, workspace, prefix="marked-err-child")
+    parent = _make_composite(organization, workspace, prefix="marked-err-comp")
+    link = CompositeEvalChild._base_manager.create(
+        parent=parent, child=child, order=0, weight=1.0, config={}
+    )
+    v1_exploding = _make_version(
+        parent,
+        version_number=1,
+        is_default=True,
+        config_snapshot={"children": []},
+    )
+    v2_matches = _make_version(
+        parent,
+        version_number=2,
+        is_default=False,
+        config_snapshot=_snapshot_for_links(parent, [link]),
+    )
+    sibling, sib_v1, sib_v2 = _make_movable_sibling(
+        organization, workspace, prefix="marked-err-sib"
+    )
+
+    real_compare = migration.version_equals_what_grades
+
+    def _boom_on_marked(p, ver, links):
+        if ver.pk == v1_exploding.pk:
+            raise RuntimeError("boom")
+        return real_compare(p, ver, links)
+
+    with (
+        caplog.at_level(logging.WARNING, logger=MIGRATION_MODULE),
+        patch.object(
+            migration, "version_equals_what_grades", side_effect=_boom_on_marked
+        ),
+    ):
+        result = _run_migration()
+
+    v1_exploding.refresh_from_db()
+    v2_matches.refresh_from_db()
+    assert v1_exploding.is_default is True
+    assert v2_matches.is_default is False
+    assert result["could_not_be_compared"] == [str(v1_exploding.pk)]
+    assert result["no_version_equals"] == []
+    assert result["no_version_equals_count"] == 0
+    assert result["already_true_count"] == 0
+    assert result["lock_timed_out"] == []
+    assert result["moved_count"] == 1
+    _assert_sibling_moved(result, sibling, sib_v1, sib_v2)
+
+    payload = _parse_single_warning_json(caplog.records)
+    assert payload == result
+
+
+@pytest.mark.django_db
+def test_18_higher_candidate_compare_exception_fails_closed_over_lower_match(
+    organization, workspace, caplog
+):
+    child = _make_child(organization, workspace, prefix="cand-err-child")
+    parent = _make_composite(organization, workspace, prefix="cand-err-comp")
+    link = CompositeEvalChild._base_manager.create(
+        parent=parent, child=child, order=0, weight=1.0, config={}
+    )
+    matching = _snapshot_for_links(parent, [link])
+    v1_marked = _make_version(
+        parent,
+        version_number=1,
+        is_default=True,
+        config_snapshot={"children": []},
+    )
+    v2_matches = _make_version(
+        parent,
+        version_number=2,
+        is_default=False,
+        config_snapshot=matching,
+    )
+    v3_exploding = _make_version(
+        parent,
+        version_number=3,
+        is_default=False,
+        config_snapshot=matching,
+    )
+    sibling, sib_v1, sib_v2 = _make_movable_sibling(
+        organization, workspace, prefix="cand-err-sib"
+    )
+
+    real_compare = migration.version_equals_what_grades
+
+    def _boom_on_v3(p, ver, links):
+        if ver.pk == v3_exploding.pk:
+            raise RuntimeError("boom")
+        return real_compare(p, ver, links)
+
+    with (
+        caplog.at_level(logging.WARNING, logger=MIGRATION_MODULE),
+        patch.object(migration, "version_equals_what_grades", side_effect=_boom_on_v3),
+    ):
+        result = _run_migration()
+
+    for ver in (v1_marked, v2_matches, v3_exploding):
+        ver.refresh_from_db()
+    assert v1_marked.is_default is True
+    assert v2_matches.is_default is False
+    assert v3_exploding.is_default is False
+    assert result["could_not_be_compared"] == [str(v3_exploding.pk)]
+    assert result["no_version_equals"] == [str(parent.pk)]
+    assert result["no_version_equals_count"] == 1
+    assert result["already_true_count"] == 0
+    assert result["lock_timed_out"] == []
+    assert result["moved_count"] == 1
+    _assert_sibling_moved(result, sibling, sib_v1, sib_v2)
+
+    payload = _parse_single_warning_json(caplog.records)
+    assert payload == result
+
+
+@pytest.mark.django_db(transaction=True)
+def test_19_lock_timeout_skips_locked_composite_preserves_prior_and_continues(
+    organization, workspace, caplog
+):
+    if connection.vendor != "postgresql":
+        pytest.skip("requires PostgreSQL row lock modes")
+
+    triples = sorted(
+        [
+            _make_movable_sibling(organization, workspace, prefix=f"lock-{idx}")
+            for idx in range(3)
+        ],
+        key=lambda item: item[0].pk,
+    )
+    (
+        (first_comp, first_v1, first_v2),
+        (locked_comp, locked_v1, locked_v2),
+        (last_comp, last_v1, last_v2),
+    ) = triples
+
+    lock_acquired = threading.Event()
+    release_lock = threading.Event()
+
+    def _hold_row_lock():
+        try:
+            with transaction.atomic():
+                row = (
+                    EvalTemplate._base_manager.select_for_update()
+                    .filter(pk=locked_comp.pk)
+                    .order_by()
+                    .first()
+                )
+                assert row is not None
+                lock_acquired.set()
+                release_lock.wait(timeout=15)
+        finally:
+            connections.close_all()
+
+    lock_timeout_calls: list[str] = []
+
+    def _shorten_lock_timeout(execute, sql, params, many, context):
+        if "SET LOCAL lock_timeout = '20s'" in sql:
+            lock_timeout_calls.append(sql)
+            return execute("SET LOCAL lock_timeout = '200ms'", params, many, context)
+        return execute(sql, params, many, context)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(_hold_row_lock)
+        try:
+            assert lock_acquired.wait(timeout=10)
+            with (
+                caplog.at_level(logging.WARNING, logger=MIGRATION_MODULE),
+                connection.execute_wrapper(_shorten_lock_timeout),
+            ):
+                result = _run_migration()
+
+            assert len(lock_timeout_calls) == 3
+            for ver in (first_v1, first_v2, locked_v1, locked_v2, last_v1, last_v2):
+                ver.refresh_from_db()
+            assert first_v1.is_default is False
+            assert first_v2.is_default is True
+            assert locked_v1.is_default is True
+            assert locked_v2.is_default is False
+            assert last_v1.is_default is False
+            assert last_v2.is_default is True
+            assert result["lock_timed_out"] == [str(locked_comp.pk)]
+            assert result["moved_count"] == 2
+            assert result["already_true_count"] == 0
+            assert result["no_version_equals_count"] == 0
+            _assert_sibling_moved(result, first_comp, first_v1, first_v2)
+            _assert_sibling_moved(result, last_comp, last_v1, last_v2)
+            assert _parse_single_warning_json(caplog.records) == result
+        finally:
+            release_lock.set()
+            future.result(timeout=10)
+
+    rerun = _run_migration()
+    locked_v1.refresh_from_db()
+    locked_v2.refresh_from_db()
+    assert locked_v1.is_default is False
+    assert locked_v2.is_default is True
+    assert rerun["moved_count"] == 1
+    assert rerun["already_true_count"] == 2
+    assert rerun["lock_timed_out"] == []
+    _assert_sibling_moved(rerun, locked_comp, locked_v1, locked_v2)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_20_non_lock_operational_error_reraises_while_prior_commit_persists(
+    organization, workspace
+):
+    if connection.vendor != "postgresql":
+        pytest.skip("requires PostgreSQL row lock modes")
+
+    pairs = sorted(
+        [
+            _make_movable_sibling(organization, workspace, prefix=f"operr-{idx}")
+            for idx in range(2)
+        ],
+        key=lambda item: item[0].pk,
+    )
+    (_first_comp, first_v1, first_v2), (_second_comp, second_v1, second_v2) = pairs
+
+    lock_attempts = 0
+
+    def _fail_second_lock(execute, sql, params, many, context):
+        nonlocal lock_attempts
+        if "FOR NO KEY UPDATE" in sql.upper():
+            lock_attempts += 1
+            if lock_attempts == 2:
+                raise OperationalError("connection reset by peer")
+        return execute(sql, params, many, context)
+
+    with (
+        connection.execute_wrapper(_fail_second_lock),
+        pytest.raises(OperationalError, match="connection reset by peer"),
+    ):
+        _run_migration()
+
+    for ver in (first_v1, first_v2, second_v1, second_v2):
+        ver.refresh_from_db()
+    assert first_v1.is_default is False
+    assert first_v2.is_default is True
+    assert second_v1.is_default is True
+    assert second_v2.is_default is False
+
+
+@pytest.mark.django_db
+def test_21_runs_against_historical_project_state_apps(organization, workspace):
+    movable, move_v1, move_v2 = _make_movable_sibling(
+        organization, workspace, prefix="hist-move"
+    )
+
+    child_ok = _make_child(organization, workspace, prefix="hist-ok-child")
+    comp_ok = _make_composite(organization, workspace, prefix="hist-ok")
+    link_ok = CompositeEvalChild._base_manager.create(
+        parent=comp_ok, child=child_ok, order=0, weight=1.0, config={}
+    )
+    ok_v1 = _make_version(
+        comp_ok,
+        version_number=1,
+        is_default=True,
+        config_snapshot=_snapshot_for_links(comp_ok, [link_ok]),
+    )
+
+    historical_apps = (
+        MigrationLoader(connection).project_state([EXPECTED_DEPENDENCY]).apps
+    )
+    assert historical_apps.get_model("model_hub", "EvalTemplate") is not EvalTemplate
+    assert (
+        historical_apps.get_model("model_hub", "EvalTemplateVersion")
+        is not EvalTemplateVersion
+    )
+    assert (
+        historical_apps.get_model("model_hub", "CompositeEvalChild")
+        is not CompositeEvalChild
+    )
+
+    result = migration.move_composite_default_mark(
+        historical_apps, SimpleNamespace(connection=connection)
+    )
+
+    move_v1.refresh_from_db()
+    move_v2.refresh_from_db()
+    ok_v1.refresh_from_db()
+    assert move_v1.is_default is False
+    assert move_v2.is_default is True
+    assert ok_v1.is_default is True
+    _assert_sibling_moved(result, movable, move_v1, move_v2)
+    assert result["moved_count"] == 1
+    assert result["already_true_count"] == 1
+    assert result["no_version_equals_count"] == 0
+    assert result["could_not_be_compared"] == []
+    assert result["lock_timed_out"] == []
