@@ -1358,8 +1358,11 @@ def _resolve_active_contract_retention_days(
     data_type: str,
     *,
     plan_cfg: PlanRetentionConfig | None = None,
+    strict: bool = False,
 ) -> int | None:
     """Return retention days granted by an active, non-expired billing contract.
+
+    ``strict`` re-raises a failed lookup instead of returning None.
 
     - Orders active contracts deterministically by ``(-contract_start_date, -created_at)``.
     - Reads per-stream ``extra_limits.retention_days[data_type]`` for any canonical stream.
@@ -1409,6 +1412,8 @@ def _resolve_active_contract_retention_days(
                     parsed = min(parsed, _max_allowed_days(resolved_plan))
                 return parsed
     except Exception:  # noqa: BLE001 - best-effort contract lookup
+        if strict:
+            raise
         logger.debug("effective_retention_contract_lookup_failed", exc_info=True)
     return None
 

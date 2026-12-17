@@ -3,7 +3,9 @@
 Run only by ``manage.py ch_trace_retention`` (a dry run unless ``--apply``).
 A partition is dropped when every project in it has expired; otherwise one
 delete mutation, scoped to that partition, removes the expired projects' rows.
-Anything that cannot be resolved strictly is kept.
+Anything that cannot be resolved strictly is kept. The grace counts from the
+data's age, not from a plan change: after a downgrade, data older than the new
+window plus the grace goes on the next ``--apply``.
 """
 
 from __future__ import annotations
@@ -27,6 +29,8 @@ Resolver = Callable[[str], "int | None"]
 ProjectOrgs = Callable[[Iterable[str]], Mapping[str, str]]
 
 UNLIMITED = -1
+# Org column of a fixed-window action, which applies to every org.
+ALL_ORGS = "*"
 # Free space a classic mutation may need on every replica (projections included).
 DISK_HEADROOM = 3
 # Expired project ids are inlined into the SQL; the server default is 256 KiB.
@@ -62,6 +66,10 @@ class RetentionRefused(RuntimeError):
     """A guard refused to start or finish a partition action."""
 
 
+class RetentionUnresolved(LookupError):
+    """The org's window cannot be read strictly; its data is kept."""
+
+
 @dataclass(frozen=True)
 class PartitionAction:
     table: RetentionTable
@@ -73,6 +81,8 @@ class PartitionAction:
     projects: frozenset[str] = frozenset()
     predicate: str = ""
     params: Mapping[str, Any] = field(default_factory=dict)
+    # (org, window days, UTC cutoff) of every org whose data the action removes.
+    windows: tuple[tuple[str, int, str], ...] = ()
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -110,28 +120,51 @@ def enforcement_mode() -> Mode:
     return "fixed" if settings.TRACE_RETENTION_DAYS > 0 else "off"
 
 
-def policy_window(org_id: str) -> int | None:
-    """The org's plan window, uncached; None when it is not strictly configured.
+def subscription_plan(org_id: str) -> str | None:
+    """The org's subscription plan from the primary, or None without one."""
+    from ee.usage.models.usage import OrganizationSubscription
 
-    An active billing contract's window only ever lengthens it.
+    return (
+        OrganizationSubscription.objects.using("default")
+        .filter(organization_id=org_id, deleted=False)
+        .values_list("plan", flat=True)
+        .first()
+    )
+
+
+def policy_window(org_id: str) -> int | None:
+    """The longest of the org's entitlement, plan and active-contract windows.
+
+    Uncached. None when the entitlement is not strictly configured; raises
+    ``RetentionUnresolved`` without a subscription or a known plan, and lets
+    lookup errors through, so the org is kept.
     """
     from ee.usage.models.retention_policy import RetentionDataTypeChoices
     from ee.usage.services.entitlements import Entitlements
     from ee.usage.services.retention_policy import (
+        PLAN_RETENTION_CONFIGS,
+        PLAN_TO_RETENTION_TIER,
         _resolve_active_contract_retention_days,
     )
 
+    plan = subscription_plan(org_id)
+    if not plan:
+        raise RetentionUnresolved("no subscription")
+    tier = PLAN_TO_RETENTION_TIER.get(plan)
+    if tier is None:
+        raise RetentionUnresolved("unknown plan")
     days = Entitlements.get_limit(org_id, "retention_traces_days", use_cache=False)
     if type(days) is not int or days == 0 or days < UNLIMITED:
         return None
     if days == UNLIMITED:
         return days
+    windows = [days, PLAN_RETENTION_CONFIGS[tier].included_days]
     contract = _resolve_active_contract_retention_days(
-        org_id, RetentionDataTypeChoices.TRACES
+        org_id, RetentionDataTypeChoices.TRACES, strict=True
     )
-    if type(contract) is int and contract > days:
-        return contract
-    return days
+    if type(contract) is int:
+        windows.append(contract)
+    return max(windows)
 
 
 def project_organizations(project_ids: Iterable[str]) -> dict[str, str]:
@@ -184,6 +217,7 @@ class Planner:
         fixed_days: int,
         resolver: Resolver,
         project_orgs: ProjectOrgs,
+        org: str | None = None,
     ) -> None:
         self.client = client
         self.mode = mode
@@ -192,6 +226,7 @@ class Planner:
         self.fixed_days = fixed_days
         self.resolver = resolver
         self.project_orgs = project_orgs
+        self.org = org
         self.stats = PlanStats()
         self._windows: dict[str, int | None] = {}
 
@@ -236,14 +271,24 @@ class Planner:
         end: datetime,
     ) -> PartitionAction | None:
         if table.fixed_days is not None or self.mode == "fixed":
+            # A fixed window drops whole partitions, so it cannot keep to one org.
             days = table.fixed_days or self.fixed_days
-            if days < 1:
+            if days < 1 or self.org is not None:
                 return None
+            fixed_window = days
             if table.fixed_days is None:
                 days += self.grace_days
-            if end > self.now - timedelta(days=days):
+            cutoff = self.now - timedelta(days=days)
+            if end > cutoff:
                 return None
-            return PartitionAction(table, partition_id, "drop", size, org_count=0)
+            return PartitionAction(
+                table,
+                partition_id,
+                "drop",
+                size,
+                org_count=0,
+                windows=((ALL_ORGS, fixed_window, _ch_time(cutoff)),),
+            )
         # Policy mode: nothing can have expired before the shortest window.
         if start >= self.now - timedelta(days=1 + self.grace_days):
             return None
@@ -253,11 +298,14 @@ class Planner:
         orgs = self.project_orgs([p for p in projects if p is not None])
         keep = False
         expired: dict[int, list[str]] = {}
-        expired_orgs: set[str] = set()
+        expired_orgs: dict[str, int] = {}
         for project in projects:
             org = orgs.get(project) if project is not None else None
             if project is None or org is None:
                 self.stats.unknown_projects.add(str(project))
+                keep = True
+                continue
+            if self.org is not None and org != self.org:
                 keep = True
                 continue
             window = self._window(org)
@@ -271,9 +319,17 @@ class Planner:
             if cutoff < end:
                 keep = True
             expired.setdefault(window, []).append(project)
-            expired_orgs.add(org)
+            expired_orgs[org] = window
         if not expired:
             return None
+        windows = tuple(
+            (
+                org,
+                window,
+                _ch_time(self.now - timedelta(days=window + self.grace_days)),
+            )
+            for org, window in sorted(expired_orgs.items())
+        )
         if not keep:
             return PartitionAction(
                 table,
@@ -282,6 +338,7 @@ class Planner:
                 size,
                 org_count=len(expired_orgs),
                 projects=frozenset(p for p in projects if p is not None),
+                windows=windows,
             )
         clauses = []
         params: dict[str, Any] = {}
@@ -310,6 +367,7 @@ class Planner:
             org_count=len(expired_orgs),
             predicate=predicate,
             params=params,
+            windows=windows,
         )
 
     def _projects(self, table: RetentionTable, partition_id: str) -> list[str | None]:
@@ -322,6 +380,19 @@ class Planner:
             (None if row[0] is None else str(row[0]) for row in rows),
             key=lambda value: value or "",
         )
+
+    def still_due(self, action: PartitionAction) -> bool:
+        """Re-read each org's window, uncached; False if any changed or fails."""
+        for org, window, _ in action.windows:
+            if org == ALL_ORGS:
+                continue
+            try:
+                current = self.resolver(org)
+            except Exception:  # noqa: BLE001 - an unresolved org is kept
+                return False
+            if current != window:
+                return False
+        return True
 
     def _window(self, org_id: str) -> int | None:
         if org_id in self._windows:
@@ -471,6 +542,7 @@ def run(
     max_bytes: int,
     tables: Iterable[RetentionTable] = TABLES,
     partition: str | None = None,
+    org: str | None = None,
     oldest_first: bool = False,
     cluster: str | None = None,
     client: Any = None,
@@ -480,7 +552,10 @@ def run(
     project_orgs: ProjectOrgs | None = None,
     executor: Callable[..., None] = execute,
 ) -> dict[str, Any]:
-    """Plan every table; with ``apply`` run the actions one at a time."""
+    """Plan every table; with ``apply`` run the actions one at a time.
+
+    ``max_bytes`` bounds the bytes removed by drops and deletes together.
+    """
     owned = client is None
     if client is None:
         client = v2_client()
@@ -495,6 +570,7 @@ def run(
             fixed_days=settings.TRACE_RETENTION_DAYS,
             resolver=resolver or policy_window,
             project_orgs=project_orgs or project_organizations,
+            org=org,
         )
         actions = [
             action
@@ -505,8 +581,11 @@ def run(
             actions.sort(key=lambda a: partition_bounds(a.table, a.partition_id)[0])
         summary: dict[str, Any] = {
             "mode": mode,
-            "actions": [action.describe() for action in actions],
+            "actions": [
+                {**action.describe(), "windows": action.windows} for action in actions
+            ],
             "applied": 0,
+            "skipped": 0,
             "stopped": None,
             **planner.stats.counts(),
         }
@@ -519,19 +598,23 @@ def run(
         )
         if not apply:
             return summary
-        rewritten = 0
+        removed = 0
         for action in actions:
-            if action.kind == "delete" and rewritten + action.bytes_on_disk > max_bytes:
+            if removed + action.bytes_on_disk > max_bytes:
                 summary["stopped"] = "budget"
                 break
+            # A delete can run for hours, so each window is re-read just before.
+            if not planner.still_due(action):
+                logger.warning("ch_trace_retention_window_changed", **action.describe())
+                summary["skipped"] += 1
+                continue
             try:
                 executor(client, action, cluster=cluster)
             except RetentionRefused as exc:
                 logger.warning("ch_trace_retention_refused", reason=str(exc))
                 summary["stopped"] = str(exc)
                 break
-            if action.kind == "delete":
-                rewritten += action.bytes_on_disk
+            removed += action.bytes_on_disk
             summary["applied"] += 1
         return summary
     finally:

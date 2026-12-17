@@ -447,7 +447,7 @@ def test_budget_stops_the_run_before_an_oversized_delete():
         project_orgs=lambda ids: {"p1": "o1", "keep": "o2"},
         cluster="",
         apply=True,
-        max_bytes=10 * GIB,
+        max_bytes=12 * GIB,
         tables=[TRACES],
         executor=executor,
     )
@@ -527,6 +527,7 @@ def test_policy_window_is_a_strict_plan_read(limit, expected):
     with (
         mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}),
         mock.patch(CONTRACT_DAYS, return_value=None),
+        mock.patch.object(retention, "subscription_plan", return_value="free"),
     ):
         assert retention.policy_window("org") == expected
     entitlements.get_limit.assert_called_once_with(
@@ -552,10 +553,145 @@ def test_policy_window_keeps_the_longer_of_plan_and_contract(plan, contract, exp
     with (
         mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}),
         mock.patch(CONTRACT_DAYS, return_value=contract) as contract_days,
+        mock.patch.object(retention, "subscription_plan", return_value="free"),
     ):
         assert retention.policy_window("org") == expected
     if plan > 0:
-        contract_days.assert_called_once_with("org", "traces")
+        contract_days.assert_called_once_with("org", "traces", strict=True)
+
+
+def _window(*, plan="free", limit=30, contract=None):
+    entitlements = mock.Mock()
+    entitlements.get_limit.return_value = limit
+    module = mock.Mock(Entitlements=entitlements)
+    contract_mock = (
+        mock.patch(CONTRACT_DAYS, side_effect=contract)
+        if isinstance(contract, Exception)
+        else mock.patch(CONTRACT_DAYS, return_value=contract)
+    )
+    with (
+        mock.patch.dict("sys.modules", {"ee.usage.services.entitlements": module}),
+        contract_mock,
+        mock.patch.object(retention, "subscription_plan", return_value=plan),
+    ):
+        return retention.policy_window("org")
+
+
+def test_a_grandfathered_row_never_beats_a_longer_plan_window():
+    # A free org kept its grandfathered 30 days, then upgraded to Business (90).
+    assert _window(plan="free", limit=30) == 30
+    assert _window(plan="business", limit=30) == 90
+    assert _window(plan="business", limit=30, contract=365) == 365
+
+
+@pytest.mark.parametrize("plan", [None, "", "no-such-plan"])
+def test_no_subscription_or_unknown_plan_is_unresolved(plan):
+    with pytest.raises(retention.RetentionUnresolved):
+        _window(plan=plan)
+
+
+def test_a_failed_contract_lookup_is_not_swallowed():
+    with pytest.raises(RuntimeError):
+        _window(plan="team", contract=RuntimeError("db down"))
+    ch = FakeCH(
+        partitions={"spans": [("20250101", 100)]},
+        projects={("spans", "20250101"): ["p1"]},
+    )
+    plan = Planner(
+        ch,
+        mode="policy",
+        now=NOW,
+        grace_days=90,
+        fixed_days=0,
+        resolver=lambda org: _window(plan="team", contract=RuntimeError("db down")),
+        project_orgs=lambda ids: {"p1": "o1"},
+    )
+    assert plan.plan(SPANS) == []
+    assert plan.stats.counts()["unresolved_orgs"] == 1
+
+
+def test_strict_contract_lookup_reraises():
+    from ee.usage.models.custom_billing import OrganizationBillingContract
+    from ee.usage.services.retention_policy import (
+        _resolve_active_contract_retention_days,
+    )
+
+    with mock.patch.object(
+        OrganizationBillingContract,
+        "objects",
+        mock.Mock(**{"filter.side_effect": RuntimeError}),
+    ):
+        assert _resolve_active_contract_retention_days("org", "traces") is None
+        with pytest.raises(RuntimeError):
+            _resolve_active_contract_retention_days("org", "traces", strict=True)
+
+
+def test_actions_carry_org_window_and_cutoff():
+    ch = FakeCH(
+        partitions={"spans": [("20260801", 100)]},
+        projects={("spans", "20260801"): ["p1", "p2"]},
+    )
+    (action,) = planner(
+        ch, windows={"o1": 30, "o2": 365}, orgs={"p1": "o1", "p2": "o2"}
+    ).plan(SPANS)
+    assert action.windows == (("o1", 30, "2026-08-17 12:00:00.000000"),)
+    (fixed,) = planner(
+        FakeCH(partitions={"spans": [("20250101", 1)]}), mode="fixed", fixed=30, grace=0
+    ).plan(SPANS)
+    assert fixed.windows == (("*", 30, "2026-11-15 12:00:00.000000"),)
+
+
+def test_org_filter_only_removes_that_orgs_rows():
+    ch = FakeCH(
+        partitions={"spans": [("20250101", 100)]},
+        projects={("spans", "20250101"): ["p1", "p2"]},
+    )
+    plan = planner(ch, windows={"o1": 30, "o2": 30}, orgs={"p1": "o1", "p2": "o2"})
+    plan.org = "o1"
+    (action,) = plan.plan(SPANS)
+    assert action.kind == "delete" and action.params["p0"] == ("p1",)
+    assert [org for org, _, _ in action.windows] == ["o1"]
+    fixed = planner(
+        FakeCH(partitions={"spans": [("20250101", 1)]}), mode="fixed", fixed=30
+    )
+    fixed.org = "o1"
+    assert fixed.plan(SPANS) == [] and fixed.plan(DEAD) == []
+
+
+def test_a_window_changed_since_planning_skips_the_action():
+    ch = FakeCH(
+        partitions={"spans": [("20250101", 1), ("20250102", 1)]},
+        projects={("spans", "20250101"): ["p1"], ("spans", "20250102"): ["p2"]},
+    )
+    reads = {"o1": [30, 365], "o2": [30, 30]}
+    executor = mock.Mock()
+    summary = run(
+        client=ch,
+        now=NOW,
+        mode="policy",
+        resolver=lambda org: reads[org].pop(0),
+        project_orgs=lambda ids: {"p1": "o1", "p2": "o2"},
+        cluster="",
+        apply=True,
+        max_bytes=GIB,
+        tables=[SPANS],
+        executor=executor,
+    )
+    assert summary["skipped"] == 1 and summary["applied"] == 1
+    (((_, action), _),) = executor.call_args_list
+    assert action.partition_id == "20250102"
+
+
+def test_budget_also_covers_drops():
+    ch = FakeCH(
+        partitions={"spans": [("20250101", 6 * GIB), ("20250102", 6 * GIB)]},
+        projects={("spans", "20250101"): ["p1"], ("spans", "20250102"): ["p1"]},
+    )
+    executor = mock.Mock()
+    summary = _run(
+        ch, apply=True, max_bytes=10 * GIB, tables=[SPANS], executor=executor
+    )
+    assert summary["stopped"] == "budget" and summary["applied"] == 1
 
 
 def test_policy_run_never_reads_the_metrics_provider(settings):

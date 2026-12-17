@@ -2264,7 +2264,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["TRACE_RETENTION_GRACE_DAYS"]
     default = "`90`"
     setups = ["S", "D", "H"]
-    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365, so a plan change or a mistaken window can still be undone. With the defaults, data with a 30-day window goes after 120 days."
+    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365. The grace counts from the data's age, not from a plan change: after a downgrade (say 365 to 30 days), data older than the new window plus the grace goes on the next `--apply`, so check recent downgrades before running it. With the defaults, data with a 30-day window goes after 120 days."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_CH_CLUSTER"]
