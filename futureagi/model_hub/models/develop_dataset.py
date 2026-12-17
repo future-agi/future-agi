@@ -281,6 +281,10 @@ class ColumnMetadataSchema(pydantic.BaseModel):
     audio_duration_seconds: float = pydantic.Field(..., ge=0.0)
 
 
+class ExpressionColumnMetadataSchema(pydantic.BaseModel):
+    expression_input: str = pydantic.Field(..., strict=True, pattern=r"^[0-9a-f]{64}$")
+
+
 def validate_column_metadata(value):
     """Validator function for JSONField"""
     try:
@@ -290,7 +294,11 @@ def validate_column_metadata(value):
         else:
             json_data = value
 
-        # Other metadata can remain after an audio duration is cleared.
+        if isinstance(json_data, dict) and "expression_input" in json_data:
+            ExpressionColumnMetadataSchema(**json_data)
+        # Other metadata can remain after an audio duration is cleared, and
+        # expression provenance needs no audio field; supplied audio still
+        # validates.
         if isinstance(json_data, dict) and "audio_duration_seconds" not in json_data:
             return
 

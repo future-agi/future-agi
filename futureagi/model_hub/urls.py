@@ -1411,3 +1411,12 @@ urlpatterns += [
     ),
     path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
 ]
+from model_hub.views.expression_columns import ExpressionColumnView  # noqa: E402
+
+urlpatterns += [
+    path(
+        "develops/<uuid:dataset_id>/add_expression_column/",
+        ExpressionColumnView.as_view(),
+        name="add-expression-column",
+    ),
+]

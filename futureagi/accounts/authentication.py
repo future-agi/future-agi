@@ -157,6 +157,20 @@ def workspace_read_only(view_cls):
     return view_cls
 
 
+def workspace_read_only_when(predicate):
+    """Authorize only matching POST bodies as reads; keep workspace selection strict.
+
+    The predicate must validate the same read/write discriminator as the handler.
+    Unlike workspace_read_only, this never exempts the whole view.
+    """
+
+    def decorate(handler):
+        handler._workspace_write_exempt_when = predicate
+        return handler
+
+    return decorate
+
+
 class ViewerReadOnly(PermissionDenied):
     default_code = VIEWER_READ_ONLY_CODE
 
