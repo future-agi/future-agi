@@ -1830,8 +1830,19 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
         log_and_deduct_cost_for_api_request = None
 
     try:
-        # Skip if no service_provider_call_id for VOICE agents
-        if (
+        from simulate.services.livekit_tool_evaluation import (
+            is_livekit_voice_call,
+            livekit_tool_input,
+            store_livekit_tools,
+        )
+
+        livekit = is_livekit_voice_call(call_execution, test_execution)
+        if livekit:
+            prepared = livekit_tool_input(call_execution, test_execution)
+            if prepared is None:
+                return
+            reset, messages = prepared
+        elif (
             call_execution.simulation_call_type != CallExecution.SimulationCallType.TEXT
             and not call_execution.service_provider_call_id
         ):
@@ -1848,14 +1859,6 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
         agent_definition = test_execution.agent_definition
         if not agent_definition:
             agent_definition = test_execution.run_test.agent_definition
-        selected_version = test_execution.agent_version
-        agent_version = None
-        if not selected_version:
-            agent_version = agent_definition.latest_version
-        else:
-            agent_version = agent_definition.get_version(selected_version.id)
-
-        snapshot = agent_version.configuration_snapshot
         agent_type = agent_definition.agent_type
         is_text_agent = agent_type == AgentDefinition.AgentTypeChoices.TEXT
 
@@ -1879,7 +1882,14 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
             except Exception as e:
                 logger.error(f"Error fetching chat data from database: {str(e)}")
                 return
-        else:
+        elif not livekit:
+            selected_version = test_execution.agent_version
+            agent_version = (
+                agent_definition.get_version(selected_version.id)
+                if selected_version
+                else agent_definition.latest_version
+            )
+            snapshot = agent_version.configuration_snapshot if agent_version else {}
             # VOICE agent — use customer_call_id already set by Phase 5
             try:
                 from ee.agenthub.tool_eval_agent.adapters import (
@@ -1891,6 +1901,12 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
                         "Could not import ee.agenthub.tool_eval_agent.adapters",
                         exc_info=True,
                     )
+                return
+
+            # Only VAPI fetches a customer call. A different recorded target
+            # must not fall through to a LiveKit snapshot on a partial rerun.
+            customer_provider = snapshot.get("provider", ProviderChoices.VAPI)
+            if customer_provider != ProviderChoices.VAPI:
                 return
 
             customer_api_key = resolve_api_key_for_version(agent_version)
@@ -1916,21 +1932,8 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
 
             logger.info(f"Using customer_call_id: {customer_call_id}")
 
-            customer_provider = snapshot.get("provider", ProviderChoices.VAPI)
-            from simulate.semantics import ToolCallingSupportedProviders
-
-            provider_value = getattr(customer_provider, "value", customer_provider)
-            if provider_value not in [p.value for p in ToolCallingSupportedProviders]:
-                # Only some providers have a tool-call adapter; gate here so an
-                # unsupported provider (e.g. Bland) skips cleanly instead of
-                # raising into the broad except and silently no-op'ing.
-                logger.info(
-                    f"Tool evaluation not supported for provider "
-                    f"'{provider_value}' (call {call_execution.id}), skipping"
-                )
-                return
-            adapter = get_tool_call_adapter(customer_provider)
-            messages = adapter.get_tool_call_transcript(
+            voice_adapter = get_tool_call_adapter(customer_provider)
+            messages = voice_adapter.get_tool_call_transcript(
                 call_execution=call_execution,
                 customer_call_id=customer_call_id,
                 api_key=customer_api_key,
@@ -1946,7 +1949,10 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
             if not call_execution.evaluation_data:
                 call_execution.evaluation_data = {}
             call_execution.evaluation_data["tool_column_order"] = []
-            call_execution.save(update_fields=["evaluation_data"])
+            if livekit:
+                store_livekit_tools(call_execution, expected_reset=reset)
+            else:
+                call_execution.save(update_fields=["evaluation_data"])
             return
 
         # Initialize tool_outputs
@@ -2040,13 +2046,22 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
                     exception_traceback=sanitized_exception_traceback(e),
                 )
 
-        if new_tool_columns:
+        if new_tool_columns and not livekit:
             append_tool_columns_to_execution_metadata(test_execution, new_tool_columns)
 
         if not call_execution.evaluation_data:
             call_execution.evaluation_data = {}
         call_execution.evaluation_data["tool_column_order"] = call_column_order
-        call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
+        if livekit:
+            if not store_livekit_tools(call_execution, expected_reset=reset):
+                return
+            running = dict(call_execution.tool_outputs)
+            if new_tool_columns:
+                append_tool_columns_to_execution_metadata(
+                    test_execution, new_tool_columns
+                )
+        else:
+            call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
 
         # PHASE 2: Evaluate each tool call
         for idx, tool_eval_info in tool_eval_ids_map.items():
@@ -2229,7 +2244,13 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
                     }
 
         # Save all results
-        call_execution.save(update_fields=["tool_outputs"])
+        if livekit:
+            if not store_livekit_tools(
+                call_execution, expected_reset=reset, running=running
+            ):
+                return
+        else:
+            call_execution.save(update_fields=["tool_outputs"])
         logger.info(
             f"Successfully completed tool evaluation for call {call_execution.id} "
             f"- evaluated {len(tool_calls_data)} tool call(s)"

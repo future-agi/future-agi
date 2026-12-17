@@ -3919,3 +3919,213 @@ def test_concurrent_single_eval_writes_do_not_clobber_sibling_eval_output(
     assert str(ec_denied.id) in call_execution.eval_outputs
     assert str(ec_missing.id) in call_execution.eval_outputs
     assert str(ec_harness.id) in call_execution.eval_outputs
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("provider", ["livekit", "livekit_bridge"])
+def test_livekit_voice_tools_reach_judge_once(
+    call_execution, test_execution, agent_version, run_test, legacy, provider
+):
+    from simulate.temporal.activities.xl import _run_tool_evaluation_standalone
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    agent_version.configuration_snapshot = {"provider": provider}
+    agent_version.save(update_fields=["configuration_snapshot"])
+    call_execution.transcripts.create(speaker_role="user", content="Track parcel")
+    rows = [
+        {
+            "name": "lookup",
+            "tool_call_id": f"lookup-{index}",
+            "arguments": {"parcel": index},
+            "result": {"state": state},
+            "start_time_ms": index * 1000,
+            "at": 1700000000 + index,
+            "ended_at": 1700000000.5 + index,
+        }
+        for index, state in enumerate(["sent", "received"], 1)
+    ]
+    call_execution.provider_call_data = {"livekit": {"tool_calls": rows}}
+    call_execution.tool_outputs = {}
+    call_execution.save(update_fields=["provider_call_data", "tool_outputs"])
+    stale = CallExecution.objects.get(pk=call_execution.pk)
+    evaluate = (
+        TestExecutor(initialize_voice_service=False)._run_tool_evaluation
+        if legacy
+        else _run_tool_evaluation_standalone
+    )
+    billing = (
+        "simulate.services.test_executor" if legacy else "ee.usage.utils.usage_entries"
+    )
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            f"{billing}.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status=APICallStatusChoices.PROCESSING.value),
+        ) as charge,
+        patch("ee.usage.services.emitter.emit"),
+    ):
+        model.return_value.model_name = "test-judge"
+        model.return_value.cost = {}
+        completion = model.return_value._get_completion_content
+        completion.return_value = '{"result":true,"summary":"matched"}'
+        evaluate(call_execution, test_execution)
+        evaluate(stale, test_execution)
+    assert charge.call_count == 2
+    assert completion.call_count == 6
+    for index, state in enumerate(["sent", "received"], 1):
+        prompt = completion.call_args_list[(index - 1) * 3].kwargs["messages"][0][
+            "content"
+        ]
+        assert f"Tool Call ID: lookup-{index}" in prompt
+        assert f'"parcel": {index}' in prompt
+        assert f'"state": "{state}"' in prompt
+        assert "Execution Time: 500 ms" in prompt
+        assert "Track parcel" in prompt
+    call_execution.refresh_from_db()
+    columns = call_execution.evaluation_data["tool_column_order"]
+    assert [column["column_name"] for column in columns] == ["lookup #1", "lookup #2"]
+    for column in columns:
+        output = call_execution.tool_outputs[column["id"]]
+        assert output["status"] == "completed"
+        assert output["value"] is True
+        assert output["reason"] == "matched"
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    "rows",
+    [
+        None,
+        [],
+        "bad",
+        [None, {}, {"name": " "}, {"name": "other", "call_execution_id": "foreign"}],
+    ],
+)
+def test_livekit_empty_or_invalid_trace_is_not_scored(call_execution, rows):
+    from ee.agenthub.tool_eval_agent.adapters import get_tool_call_adapter
+
+    call_execution.provider_call_data = {"livekit": {"tool_calls": rows}}
+    assert (
+        get_tool_call_adapter("livekit").get_tool_call_transcript(call_execution) == []
+    )
+
+
+@pytest.mark.requires_ee
+def test_livekit_trace_keeps_empty_failed_and_missing_results_distinct(call_execution):
+    from ee.agenthub.tool_eval_agent.adapters import get_tool_call_adapter
+    from ee.agenthub.tool_eval_agent.tool_eval_agent import ToolEvalAgent
+
+    first = {"span_id": "a", "name": "lookup", "arguments": '{"n":1}', "result": ""}
+    rows = [
+        first,
+        first,
+        {"name": "lookup", "arguments": {"n": 2}, "ok": False, "error": "timeout"},
+        {"name": "lookup", "arguments": {"n": 3}},
+        {"name": "lookup", "arguments": {"n": 4}, "result": False},
+    ]
+    call_execution.provider_call_data = {"livekit": {"tool_calls": rows}}
+    messages = get_tool_call_adapter("livekit_bridge").get_tool_call_transcript(
+        call_execution
+    )
+    calls = ToolEvalAgent(llm=Mock()).evaluate_tool_calls(messages)["tool_calls_data"]
+    assert [row["arguments"]["n"] for row in calls] == [1, 2, 3, 4]
+    assert calls[0]["tool_call_id"] == "a"
+    assert len({row["tool_call_id"] for row in calls}) == 4
+    assert calls[0]["result"] == ""
+    assert calls[1]["result"] == {"ok": False, "error": "timeout"}
+    assert calls[2]["result"] is None
+    assert calls[2]["result_timestamp_ms"] is None
+    assert calls[3]["result"] is False
+
+
+@pytest.mark.requires_ee
+def test_livekit_voice_rerun_ignores_stale_call(
+    call_execution, test_execution, run_test
+):
+    from simulate.temporal.activities.xl import _run_tool_evaluation_standalone
+    from tfc.constants.api_calls import APICallStatusChoices
+
+    run_test.enable_tool_evaluation = True
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.tool_outputs = {}
+    call_execution.call_metadata = {"hosted_target_provider": "livekit"}
+    call_execution.provider_call_data = {
+        "livekit": {"tool_calls": [{"name": "previous"}]}
+    }
+    call_execution.save()
+    stale = CallExecution.objects.get(pk=call_execution.pk)
+    call_execution.reset_to_default()
+    call_execution.provider_call_data = {
+        "livekit": {"tool_calls": [{"name": "current", "result": "done"}]}
+    }
+    call_execution.status = CallExecution.CallStatus.COMPLETED
+    call_execution.save()
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.log_and_deduct_cost_for_api_request",
+            return_value=SimpleNamespace(status=APICallStatusChoices.PROCESSING.value),
+        ) as charge,
+        patch("ee.usage.services.emitter.emit"),
+    ):
+        model.return_value.model_name = "test-judge"
+        model.return_value.cost = {}
+        model.return_value._get_completion_content.return_value = (
+            '{"result":true,"summary":"matched"}'
+        )
+        _run_tool_evaluation_standalone(stale, test_execution)
+        charge.assert_not_called()
+        test_execution.refresh_from_db()
+        assert not (test_execution.execution_metadata or {}).get("column_order")
+        _run_tool_evaluation_standalone(call_execution, test_execution)
+        charge.assert_called_once()
+        assert charge.call_args.kwargs["config"]["tool_name"] == "current"
+    call_execution.refresh_from_db()
+    assert [item["name"] for item in call_execution.tool_outputs.values()] == [
+        "current #1"
+    ]
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize("case", ["disabled", "wrong_room", "empty", "other_target"])
+def test_livekit_voice_tool_gates(call_execution, test_execution, run_test, case):
+    from simulate.temporal.activities.xl import _run_tool_evaluation_standalone
+
+    run_test.enable_tool_evaluation = case != "disabled"
+    run_test.save(update_fields=["enable_tool_evaluation"])
+    call_execution.tool_outputs = {}
+    call_execution.call_metadata = {
+        "hosted_target_provider": "retell" if case == "other_target" else "livekit"
+    }
+    call_execution.service_provider_call_id = "room"
+    call_execution.provider_call_data = {
+        "livekit": {
+            "room_name": "different" if case == "wrong_room" else "room",
+            "tool_calls": [] if case == "empty" else [{"name": "lookup"}],
+        }
+    }
+    call_execution.save()
+    with (
+        patch("ee.agenthub.tool_eval_agent.tool_eval_agent.LLM") as model,
+        patch("ee.usage.services.metering.check_usage") as usage,
+    ):
+        _run_tool_evaluation_standalone(call_execution, test_execution)
+        usage.assert_not_called()
+        model.return_value._get_completion_content.assert_not_called()
+    call_execution.refresh_from_db()
+    assert call_execution.tool_outputs == {}
+    if case == "empty":
+        assert call_execution.evaluation_data["tool_column_order"] == []
+    else:
+        assert "tool_column_order" not in (call_execution.evaluation_data or {})

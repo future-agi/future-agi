@@ -6731,8 +6731,23 @@ class TestExecutor:
                 )
                 return
 
-            # Skip if no service_provider_call_id
-            if (
+            from simulate.services.livekit_tool_evaluation import (
+                is_livekit_voice_call,
+                livekit_tool_input,
+                store_livekit_tools,
+            )
+
+            livekit = is_livekit_voice_call(call_execution, test_execution)
+            if livekit:
+                prepared = livekit_tool_input(
+                    call_execution,
+                    test_execution,
+                    getattr(self, "_eval_expected_reset", None),
+                )
+                if prepared is None:
+                    return
+                reset, messages = prepared
+            elif (
                 call_execution.simulation_call_type
                 != CallExecution.SimulationCallType.TEXT
                 and not call_execution.service_provider_call_id
@@ -6751,23 +6766,14 @@ class TestExecutor:
 
             # Get API key and customer info from agent definition for customer call evaluation
             agent_definition = test_execution.run_test.agent_definition
-            selected_version = test_execution.agent_version
-            agent_version = None
-            if not selected_version:
-                agent_version = agent_definition.latest_version
-            else:
-                agent_version = agent_definition.get_version(selected_version.id)
-
-            # A harness `AgentDefinition` has no `AgentVersion`, so
-            # `latest_version` is None. Only the voice branch reads
-            # `snapshot`, and it already treats `{}` as absent.
-            snapshot = agent_version.configuration_snapshot if agent_version else {}
-            # Check if this is a TEXT (chat) agent
             agent_type = agent_definition.agent_type
             is_text_agent = agent_type == AgentDefinition.AgentTypeChoices.TEXT
 
             # Handle TEXT (chat) agents differently
-            if is_text_agent:
+            if livekit:
+                call_data = agent.evaluate_tool_calls(messages)
+                tool_calls_data = call_data["tool_calls_data"]
+            elif is_text_agent:
                 logger.info("Processing TEXT agent - using chat session data")
 
                 # Get chat data from database (ChatMessageModel)
@@ -6780,6 +6786,13 @@ class TestExecutor:
                 # Extract tool calls from chat messages
                 tool_calls_data = agent._extract_tool_calls(call_data)
             else:
+                selected_version = test_execution.agent_version
+                agent_version = (
+                    agent_definition.get_version(selected_version.id)
+                    if selected_version
+                    else agent_definition.latest_version
+                )
+                snapshot = agent_version.configuration_snapshot if agent_version else {}
                 if not snapshot:
                     logger.info(
                         f"Skipping tool evaluation for voice call {call_execution.id} - "
@@ -6894,7 +6907,10 @@ class TestExecutor:
                 if not call_execution.evaluation_data:
                     call_execution.evaluation_data = {}
                 call_execution.evaluation_data["tool_column_order"] = []
-                call_execution.save(update_fields=["evaluation_data"])
+                if livekit:
+                    store_livekit_tools(call_execution, expected_reset=reset)
+                else:
+                    call_execution.save(update_fields=["evaluation_data"])
                 return
 
             # Initialize tool_outputs if it doesn't exist
@@ -7004,7 +7020,7 @@ class TestExecutor:
 
             # Merge new tool columns into the locked row's execution_metadata
             # so concurrent keys and columns are never overwritten.
-            if new_tool_columns:
+            if new_tool_columns and not livekit:
                 append_tool_columns_to_execution_metadata(
                     test_execution, new_tool_columns
                 )
@@ -7016,7 +7032,16 @@ class TestExecutor:
             call_execution.evaluation_data["tool_column_order"] = call_column_order
 
             # Save call_execution with tool_outputs and evaluation_data
-            call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
+            if livekit:
+                if not store_livekit_tools(call_execution, expected_reset=reset):
+                    return
+                running = dict(call_execution.tool_outputs)
+                if new_tool_columns:
+                    append_tool_columns_to_execution_metadata(
+                        test_execution, new_tool_columns
+                    )
+            else:
+                call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
 
             # PHASE 2: Now run the evaluations and update status to "completed" or "error"
             from simulate.services.scoring_status import mark_eval_progress
@@ -7177,7 +7202,14 @@ class TestExecutor:
 
             # Save all results in tool_outputs
             expected_reset = getattr(self, "_eval_expected_reset", None)
-            if expected_reset is not None and isinstance(call_execution, CallExecution):
+            if livekit:
+                if not store_livekit_tools(
+                    call_execution, expected_reset=reset, running=running
+                ):
+                    return
+            elif expected_reset is not None and isinstance(
+                call_execution, CallExecution
+            ):
                 from simulate.services.scoring_status import locked_call_fields_update
 
                 new_tool_outputs = dict(call_execution.tool_outputs or {})
