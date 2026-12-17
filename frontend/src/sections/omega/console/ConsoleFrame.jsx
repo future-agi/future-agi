@@ -15,6 +15,7 @@ import { Helmet } from "react-helmet-async";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
+import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import {
   badgeText,
   readConsoleInbox,
@@ -128,6 +129,9 @@ export default function ConsoleFrame({
     expectedOrigin,
     enabled: connected,
   });
+  // The bridge the Console uses to open the app palette (mounted once for the
+  // whole route by its layout) and to hand it its commands.
+  useConsolePaletteBridge({ containerRef, expectedOrigin, enabled: connected });
 
   useEffect(() => {
     setFrameShown(connected);
