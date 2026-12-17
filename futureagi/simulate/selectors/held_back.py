@@ -19,6 +19,11 @@ from uuid import UUID
 
 from accounts.authentication import is_coding_agent_key
 from accounts.models import OrgApiKey
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import HostedHarnessExecution, HostedHarnessJob
 from simulate.models.harness_versioning import HarnessLockedVersion
 from simulate.pydantic_schemas.agent_fix import (
@@ -379,6 +384,7 @@ CAUSE_WORDS = {
         "noninteractive chat entrypoint. Expose an HTTP endpoint, callable, or noninteractive "
         "CLI command, then push a new agent version."
     ),
+    FailureCause.EGRESS_BLOCKED: egress_blocked_message(),
     FailureCause.VOICE_TRANSPORT_UNSUPPORTED: (
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
@@ -408,7 +414,7 @@ def has_plain_words(failure: Mapping[str, Any]) -> bool:
     """Whether a person's failure gets product wording instead of the recorded diagnostic."""
     return (
         failure_cause(failure) is not None
-        or failure.get("code") == START_TIMEOUT_CODE
+        or failure.get("code") in (START_TIMEOUT_CODE, EGRESS_BLOCKED)
         or (
             failure.get("domain") == "infrastructure"
             and failure.get("retryable") is not False
@@ -420,9 +426,14 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
     """A failure's message as a coding agent and a call row read it: when the failure has a
     cause, what it means and what to do, with a named cause's code last; otherwise fixed text
     for its code. An unknown cause reads as words only: the machine field still says it."""
+    if failure.get("code") == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     cause = failure_cause(failure)
     if cause == UNKNOWN_FAILURE_CAUSE:
         return CAUSE_WORDS[cause]
+    if cause == FailureCause.EGRESS_BLOCKED:
+        words = egress_blocked_message(blocked_hosts_from(failure))
+        return f"{words} (cause: {cause})"
     if cause is not None:
         return f"{CAUSE_WORDS[cause]} (cause: {cause})"
     code = str(failure.get("code") or "failed")
@@ -451,6 +462,11 @@ def person_failure_message(
 
     if attribution_enabled() and audience != "staff":
         return public_sentence_for_failure(failure)
+    if (
+        failure.get("code") == EGRESS_BLOCKED
+        or failure_cause(failure) == EGRESS_BLOCKED
+    ):
+        return egress_blocked_message(blocked_hosts_from(failure))
     if failure.get("code") in ("reading_job_invalid", "job_validation_failed"):
         match = _VALIDATION_LOCATION.search(str(failure.get("message") or ""))
         if match:
@@ -493,17 +509,21 @@ def coding_agent_run(read: Mapping[str, Any]) -> dict[str, Any]:
             trimmed_status["failure_summary"] = None
         failure = trimmed_status.get("failure")
         if isinstance(failure, Mapping):
+            cause = failure_cause(failure)
+            hosts = (
+                blocked_hosts_from(failure)
+                if failure.get("code") == EGRESS_BLOCKED
+                or cause == FailureCause.EGRESS_BLOCKED
+                else []
+            )
             trimmed_status["failure"] = {
                 **{
                     name: failure[name]
                     for name in _RUN_FAILURE_FIELDS
                     if name in failure
                 },
-                **(
-                    {"cause": cause}
-                    if (cause := failure_cause(failure)) is not None
-                    else {}
-                ),
+                **({"cause": cause} if cause is not None else {}),
+                **({"details": {"blocked_hosts": hosts}} if hosts else {}),
                 "message": coding_agent_failure_message(failure),
             }
         shown["status"] = trimmed_status

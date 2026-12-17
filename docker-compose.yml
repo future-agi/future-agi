@@ -228,6 +228,10 @@ services:
       FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
       FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
       FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
+      # Trajectory store dedup (off, canary, on). Off in this release: the
+      # collector refuses to start otherwise. The one collector here keeps
+      # its seen store in memory (FI_TRAJECTORY_SEEN_REDIS=off, supervisord).
+      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct

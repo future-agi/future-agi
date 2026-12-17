@@ -7190,6 +7190,19 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     gateway_mcp_enabled: zod.boolean().optional(),
     gateway_tools_enabled: zod.boolean().optional(),
     gateway_triggers_enabled: zod.boolean().optional(),
+    features: zod
+      .object({
+        approvals: zod.boolean().optional(),
+        virtual_servers: zod
+          .boolean()
+          .describe(
+            "Whether this deployment saves and serves Virtual MCP servers (the switch the virtual-bundle save checks).",
+          ),
+        catalog: zod.boolean().optional(),
+        credential_vault: zod.boolean().optional(),
+        client_oauth: zod.boolean().optional(),
+      })
+      .optional(),
   }),
 });
 
@@ -109137,7 +109150,7 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
       title: zod.string().min(1),
       summary: zod.string(),
       kind: zod.string().min(1),
-      data: zod.looseObject({}),
+      data: jsonValueSchema.describe("Any valid JSON value."),
     }),
   ),
   scenarios: zod.array(
@@ -111472,7 +111485,7 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
       title: zod.string().min(1),
       summary: zod.string(),
       kind: zod.string().min(1),
-      data: zod.looseObject({}),
+      data: jsonValueSchema.describe("Any valid JSON value."),
     }),
   ),
   scenarios: zod.array(
@@ -112152,7 +112165,7 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
       title: zod.string().min(1),
       summary: zod.string(),
       kind: zod.string().min(1),
-      data: zod.looseObject({}),
+      data: jsonValueSchema.describe("Any valid JSON value."),
     }),
   ),
   scenarios: zod.array(
@@ -172482,12 +172495,24 @@ export const TracerTraceUpdateTagsParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerTraceUpdateTagsBodyTagsMax = 50;
+
 export const TracerTraceUpdateTagsBody = zod.object({
-  tags: zod.array(zod.string().min(1)),
+  tags: zod
+    .array(
+      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+    )
+    .max(tracerTraceUpdateTagsBodyTagsMax),
 });
 
+export const tracerTraceUpdateTagsResponseTagsMax = 50;
+
 export const TracerTraceUpdateTagsResponse = zod.object({
-  tags: zod.array(zod.string().min(1)),
+  tags: zod
+    .array(
+      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+    )
+    .max(tracerTraceUpdateTagsResponseTagsMax),
 });
 
 export const TracerUserAlertLogsListQueryParams = zod.object({

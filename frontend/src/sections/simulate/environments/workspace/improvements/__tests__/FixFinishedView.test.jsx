@@ -134,8 +134,8 @@ describe("FixVerdict", () => {
   it("says it was proven on the targets only when nothing was held back", () => {
     renderUi(<FixVerdict fix={fixOf("fix-ready-no-held")} />);
     expect(screen.getByText("Proven on the targets only")).toBeInTheDocument();
-    expect(screen.queryByTestId("verdict-row-held")).toBeNull();
-    expect(screen.getByTestId("verdict-row-target")).toBeInTheDocument();
+    expect(screen.queryByTestId("verdict-card-held")).toBeNull();
+    expect(screen.getByTestId("verdict-card-target")).toBeInTheDocument();
     expect(screen.queryByText(/new cases/)).toBeNull();
     expect(screen.queryByText("Limited validation")).toBeNull();
     expect(listResult(fixOf("fix-ready-no-held")).note).toMatch(
@@ -252,29 +252,30 @@ describe("FixVerdict", () => {
     return fix;
   };
 
-  it("shows cost per run, latency and checks beside the bars, and no cost or latency without a ceilings check", async () => {
+  it("shows the winner's cost per run and latency as cards, and none without a ceilings check", async () => {
     const { unmount } = renderUi(<FixVerdict fix={withCeilingParts()} />);
-    const fact = (id) => within(screen.getByTestId(`verdict-fact-${id}`));
-    expect(fact("cost").getByText("Cost per run")).toBeInTheDocument();
-    expect(fact("cost").getByText("Not measured")).toBeInTheDocument();
-    expect(fact("latency").getByText("Latency")).toBeInTheDocument();
-    expect(fact("latency").getByText("+10%")).toBeInTheDocument();
-    expect(fact("checks").getByText("Checks")).toBeInTheDocument();
-    expect(fact("checks").getByText(/^\d+ of \d+ passed/)).toBeInTheDocument();
-    const latency = screen.getByTestId("verdict-fact-latency");
-    // What the number was decided on reads on hover.
-    await userEvent.setup().hover(latency);
+    const latency = within(screen.getByTestId("verdict-card-latency"));
+    expect(latency.getByText("Latency")).toBeInTheDocument();
+    expect(latency.getByText("+10%")).toBeInTheDocument();
+    // Two lines a card; what the number was decided on reads on hover.
+    expect(
+      latency.queryByText("1.10 s against 1.00 s on the current version"),
+    ).toBeNull();
+    await userEvent.setup().hover(screen.getByTestId("verdict-card-latency"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "1.10 s against 1.00 s on the current version",
     );
+    const cost = within(screen.getByTestId("verdict-card-cost"));
+    expect(cost.getByText("Cost per run")).toBeInTheDocument();
+    expect(cost.getByText("Not measured")).toBeInTheDocument();
     // The old names are gone.
     expect(screen.queryByText(/Reply time|Cost \/ conversation/)).toBeNull();
     unmount();
 
     renderUi(<FixVerdict fix={fixOf("fix-ready-archive")} />);
-    expect(screen.queryByTestId("verdict-fact-latency")).toBeNull();
-    expect(screen.queryByTestId("verdict-fact-cost")).toBeNull();
-    expect(screen.getByTestId("verdict-row-held")).toBeInTheDocument();
+    expect(screen.queryByTestId("verdict-card-latency")).toBeNull();
+    expect(screen.queryByTestId("verdict-card-cost")).toBeNull();
+    expect(screen.getByTestId("verdict-card-held")).toBeInTheDocument();
   });
 
   it("shows each ceiling's own status in the verdict's full list of checks", async () => {
@@ -355,7 +356,7 @@ describe("FixVerdict", () => {
     expect(screen.getByTestId("verdict-sentence")).toHaveTextContent(
       "Better on tests it never saw.",
     );
-    expect(screen.queryByTestId("verdict-fact-checks")).toBeNull();
+    expect(screen.queryByText(/^Checks ·/)).toBeNull();
     unmount();
     renderUi(<FixDecisionDrawer fix={fix} open onClose={vi.fn()} />);
     expect(screen.getByText("How it was decided")).toBeInTheDocument();
@@ -1213,32 +1214,17 @@ describe("FixFinishedView, candidates", () => {
     expect(screen.queryByTestId("finished-diagnosis")).toBeNull();
   });
 
-  it("shows the live and proposed versions as bars, with a legend and each change", () => {
+  it("shows each pass rate as a card from live to proposed, in the new words", () => {
     renderUi(<FixVerdict fix={fixOf("fix-ready-archive")} />);
-    const legend = within(screen.getByTestId("verdict-legend"));
-    expect(legend.getByText("Live version")).toBeInTheDocument();
-    expect(legend.getByText("Proposed version")).toBeInTheDocument();
-
-    const held = within(screen.getByTestId("verdict-row-held"));
-    expect(
-      held.getByText("Pass rate on tests it never saw", { exact: false }),
-    ).toBeInTheDocument();
+    const held = within(screen.getByTestId("verdict-card-held"));
+    expect(held.getByText("Tests it never saw")).toBeInTheDocument();
+    expect(held.getByText("17% → 83%")).toBeInTheDocument();
     expect(held.getByText("↑ 66 pts")).toBeInTheDocument();
-    expect(held.getByRole("meter", { name: "Live version" })).toHaveAttribute(
-      "aria-valuenow",
-      "17",
-    );
-    expect(
-      held.getByRole("meter", { name: "Proposed version" }),
-    ).toHaveAttribute("aria-valuenow", "83");
-    expect(held.getByText("17%")).toBeInTheDocument();
-    expect(held.getByText("83%")).toBeInTheDocument();
-
-    const target = within(screen.getByTestId("verdict-row-target"));
-    expect(
-      target.getByText("Pass rate on tests it practised on", { exact: false }),
-    ).toBeInTheDocument();
-    expect(target.getByText("↑ 67 pts")).toBeInTheDocument();
+    const target = within(screen.getByTestId("verdict-card-target"));
+    expect(target.getByText("Tests it practised on")).toBeInTheDocument();
+    expect(target.getByText("33% → 100%")).toBeInTheDocument();
+    // Two lines a card: no note repeating the label or the Verified badge.
+    expect(screen.queryByText(/tuned on|re-run after the pick/)).toBeNull();
     // None of the old names are left on the strip.
     expect(screen.queryByText(/Held back|Overfit gap|^Target$/)).toBeNull();
   });
@@ -1249,10 +1235,10 @@ describe("FixFinishedView, candidates", () => {
     winner.verdict.target_pass_rate = [0.3, 0.71];
     winner.verdict.held_back_pass_rate = [0.2, 0.8];
     const { unmount } = renderUi(<FixVerdict fix={fix} />);
-    const answer = within(screen.getByTestId("verdict-fact-new-cases"));
+    const answer = within(screen.getByTestId("verdict-card-new-cases"));
     expect(answer.getByText("Works on new cases?")).toBeInTheDocument();
     expect(answer.getByText("Yes")).toBeInTheDocument();
-    await userEvent.setup().hover(screen.getByTestId("verdict-fact-new-cases"));
+    await userEvent.setup().hover(screen.getByTestId("verdict-card-new-cases"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Unseen tests did 9 pts better than practised ones.",
     );
@@ -1262,11 +1248,11 @@ describe("FixFinishedView, candidates", () => {
     winner.verdict.target_pass_rate = [0.3, 0.9];
     winner.verdict.held_back_pass_rate = [0.6, 0.4];
     renderUi(<FixVerdict fix={fix} />);
-    expect(screen.getByTestId("verdict-change-held")).toHaveTextContent(
-      "↓ 20 pts",
-    );
     expect(
-      within(screen.getByTestId("verdict-fact-new-cases")).getByText("No"),
+      within(screen.getByTestId("verdict-card-held")).getByText("↓ 20 pts"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("verdict-card-new-cases")).getByText("No"),
     ).toBeInTheDocument();
     expect(screen.getByTestId("verdict-sentence")).toHaveTextContent(
       "Worse on tests it never saw.",
