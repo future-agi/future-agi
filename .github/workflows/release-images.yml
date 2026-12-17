@@ -496,7 +496,7 @@ jobs:
       release-image-scan-enforce: false
       environment: production-auto
       build-args: |
-        TORCH_BACKEND=cu124
+        TORCH_BACKEND=cu126
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -504,8 +504,9 @@ jobs:
   # futureagi/code-executor builds FROM the base image its Dockerfile pins
   # (ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:vX.Y.Z). Base tags
   # are immutable and bumped by hand when Dockerfile.base changes (backend-ci
-  # refuses a Dockerfile.base change whose pin names a published tag), so a
-  # release publishes the pinned tag only when it does not exist yet.
+  # requires the pin of a Dockerfile.base change to be unpublished, or
+  # published first from that change; see scripts/code-executor-base-pin-check.py),
+  # so a release publishes the pinned tag only when it does not exist yet.
   code-executor-base-pin:
     needs: [guard, approve, backend_tests]
     if: contains(needs.guard.outputs.components, '"code-executor"')

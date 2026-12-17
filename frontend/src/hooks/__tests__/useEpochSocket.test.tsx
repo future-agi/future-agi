@@ -96,6 +96,7 @@ describe("useEpochSocket", () => {
     sessionStorage.clear();
     // The signed-in tab knows its account, so its socket opens at once.
     sessionStorage.setItem("currentUserId", "u1");
+    sessionStorage.setItem("wsAuthUidSupported", "1");
     mocks.get.mockReset();
     mocks.auth = {
       user: { id: "u1", accessToken: "tok-1==", organization: { id: "org-1" } },

@@ -15,7 +15,7 @@ import json
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import pairwise
@@ -1362,6 +1362,7 @@ def create_alk_sim_test_execution(
     agent_version: AgentVersion | None = None,
     result_sink: str | None = None,
     idempotency_key: str | None = None,
+    admit: Callable[[], None] | None = None,
 ) -> TestExecution:
     """Create a TestExecution shell for an ALK-owned run.
 
@@ -1370,7 +1371,9 @@ def create_alk_sim_test_execution(
     into the CallExecution rows created by ``create_alk_sim_call_execution_batch``.
 
     ``result_sink`` names who records the execution's call results (see
-    ``RESULT_SINK_KEY``); none is recorded when it is not given.
+    ``RESULT_SINK_KEY``); none is recorded when it is not given. ``admit`` runs
+    only when a new execution would be created, not on an idempotent replay, and
+    refuses the start by raising.
     """
     norm_key = _normalize_idempotency_key(idempotency_key)
     fingerprint = (
@@ -1426,6 +1429,9 @@ def create_alk_sim_test_execution(
                 )
                 if existing is not None:
                     return existing
+
+        if admit is not None:
+            admit()
 
         active = run_test.scenarios.filter(deleted=False)
         active_scenario_ids = list(active.values_list("id", flat=True))

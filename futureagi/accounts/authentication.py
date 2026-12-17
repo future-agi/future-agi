@@ -39,6 +39,7 @@ from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_ORIGIN,
     SOS_ORIGIN,
+    SOS_SESSION_LIFETIME_MINUTES,
     AuthToken,
     AuthTokenOrigin,
     AuthTokenType,
@@ -52,6 +53,7 @@ from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.auth_security_rate import admission_route, admit
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
+from accounts.services.org_api_key_secret import get_org_api_key_for_secret
 from accounts.services.scope_selection import (
     credential_organization_id,
     explicit_scope_id,
@@ -183,6 +185,14 @@ WORKSPACE_WRITE_EXEMPT_PATHS = (
 )
 _WRITE_METHODS = ("post", "put", "patch", "delete")
 NO_ORGANIZATION_WRITE_DENIED = "You're not a member of any organization."
+# Codes the web app reads to recover a tab whose scope was taken away while it
+# was open: ``workspace_unavailable`` moves the tab to a workspace the user can
+# still use, and ``no_active_organization`` opens the organization-removed
+# screen (frontend/src/utils/axios.js).
+NO_ACTIVE_ORGANIZATION_CODE = "no_active_organization"
+WORKSPACE_UNAVAILABLE_CODE = "workspace_unavailable"
+WORKSPACE_ACCESS_DENIED = "Access denied to this workspace"
+WORKSPACE_STARTUP_READ_PATH = "/accounts/user-info/"
 ORGANIZATION_MEMBERSHIP_DENIED = "You're not a member of this organization."
 NO_ORGANIZATION_WRITE_PATHS = (
     "/accounts/organizations/create/",
@@ -547,12 +557,12 @@ class APIKeyAuthentication(BaseAuthentication):
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
         try:
-            org_api_key = OrgApiKey.no_workspace_objects.select_related(
-                "organization", "workspace", "minted_by"
-            ).get(
-                api_key=api_key,
-                secret_key=secret_key,
-                deleted=False,
+            org_api_key = get_org_api_key_for_secret(
+                OrgApiKey.no_workspace_objects.select_related(
+                    "organization", "workspace", "minted_by"
+                ),
+                api_key,
+                secret_key,
             )
 
             self._reject_if_expired(org_api_key)
@@ -629,7 +639,9 @@ class APIKeyAuthentication(BaseAuthentication):
                     path=request.path,
                     method=request.method,
                 )
-                raise PermissionDenied(NO_ORGANIZATION_WRITE_DENIED)
+                raise PermissionDenied(
+                    NO_ORGANIZATION_WRITE_DENIED, code=NO_ACTIVE_ORGANIZATION_CODE
+                )
             self._refuse_selection_without_organization(request)
             self._bind_request_scope(
                 request,
@@ -688,7 +700,7 @@ class APIKeyAuthentication(BaseAuthentication):
             and workspace
             and not self._user_has_workspace_access(user, workspace)
         ):
-            raise PermissionDenied("Access denied to this workspace")
+            raise PermissionDenied(WORKSPACE_ACCESS_DENIED)
 
         # A marked request reads only the routes on NO_WORKSPACE_ALLOWED_URL_NAMES
         # and writes only the routes on NO_WORKSPACE_ALLOWED_WRITE_URL_NAMES
@@ -894,13 +906,30 @@ class APIKeyAuthentication(BaseAuthentication):
         if workspace is None:
             raise selection_denied(request, "workspace")
         if not self._user_has_workspace_access(user, workspace):
-            if getattr(
-                request, "auth_scope", None
-            ) is not None or self._is_seatless_sub_admin(user, organization):
-                raise selection_denied(request, "workspace")
-            # A live workspace with no membership is not a stale tab selection.
-            raise PermissionDenied("Access denied to this workspace")
+            raise self._unseated_workspace_refusal(request, user, organization)
         return workspace
+
+    def _unseated_workspace_refusal(self, request, user, organization):
+        """The 403 for a live workspace, named by ``request``, in which ``user``
+        holds no seat.
+
+        A browser session gets ``workspace_unavailable``: its seat was most
+        likely removed while the tab was open, and the web app moves the tab to
+        a workspace the user can still use. The start-up read (user-info) keeps
+        the answers the web app's start-up handles, and API keys keep theirs.
+        """
+        if getattr(request, "auth_scope", None) is not None:
+            return selection_denied(request, "workspace")
+        if getattr(request, "org_api_key", None) is None and not (
+            request.path.startswith(WORKSPACE_STARTUP_READ_PATH)
+        ):
+            return PermissionDenied(
+                WORKSPACE_ACCESS_DENIED, code=WORKSPACE_UNAVAILABLE_CODE
+            )
+        if self._is_seatless_sub_admin(user, organization):
+            return selection_denied(request, "workspace")
+        # A live workspace with no membership is not a stale tab selection.
+        return PermissionDenied(WORKSPACE_ACCESS_DENIED)
 
     @staticmethod
     def _is_seatless_sub_admin(user, organization) -> bool:
@@ -963,7 +992,7 @@ class APIKeyAuthentication(BaseAuthentication):
         )
         if workspace is not None:
             if workspace.organization_id != organization.pk:
-                raise PermissionDenied("Access denied to this workspace")
+                raise PermissionDenied(WORKSPACE_ACCESS_DENIED)
             grants = WorkspaceMembership.no_workspace_objects.filter(
                 Q(organization_membership=OuterRef("pk"))
                 | Q(organization_membership__isnull=True),
@@ -993,7 +1022,7 @@ class APIKeyAuthentication(BaseAuthentication):
         # The queryset annotation above; None means no grant row.
         grant_writable = getattr(membership, "grant_writable", None)
         if org_level < Level.ADMIN and grant_writable is None:
-            raise PermissionDenied("Access denied to this workspace")
+            raise PermissionDenied(WORKSPACE_ACCESS_DENIED)
         can_write = org_level in (Level.ADMIN, Level.OWNER) or bool(grant_writable)
         return org_level, can_write
 
@@ -1135,7 +1164,10 @@ class APIKeyAuthentication(BaseAuthentication):
                     organization, created_by=user
                 )
             except Exception as e:  # noqa: BLE001 - auth falls back to no workspace
-                logger.error(f"Failed to create default workspace: {e}")
+                logger.error(
+                    "default_workspace_create_failed",
+                    error_type=type(e).__name__,
+                )
                 return None
 
             if not WorkspaceMembership.no_workspace_objects.filter(
@@ -1239,12 +1271,10 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         # Look up OrgApiKey using the Langfuse credentials
         try:
-            org_api_key = OrgApiKey.objects.select_related(
-                "organization", "workspace"
-            ).get(
-                api_key=public_key,
-                secret_key=secret_key,
-                deleted=False,
+            org_api_key = get_org_api_key_for_secret(
+                OrgApiKey.objects.select_related("organization", "workspace"),
+                public_key,
+                secret_key,
             )
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e
@@ -1556,11 +1586,18 @@ def decrypt_message(encrypted_message: str) -> dict[str, Any]:
         raise AuthenticationFailed("Invalid token format") from ex
 
 
+def _sos_session_cutoff(now):
+    """Support session rows created before this no longer authenticate."""
+    return now - timedelta(minutes=SOS_SESSION_LIFETIME_MINUTES)
+
+
 def _touch_non_saml_access_token(token_id, user_id, now):
     """One-query liveness check; even a poisoned cache cannot authorize SAML.
 
     A row backing a password reset link is never a session, so it neither
-    passes here nor has its ``last_used_at`` moved forward."""
+    passes here nor has its ``last_used_at`` moved forward. A support session
+    passes only within ``SOS_SESSION_LIFETIME_MINUTES`` of its creation, on
+    the cached path as on the database one, however recently it was used."""
     return (
         AuthToken.objects.filter(
             id=token_id,
@@ -1573,6 +1610,7 @@ def _touch_non_saml_access_token(token_id, user_id, now):
         )
         .exclude(auth_origin=AuthTokenOrigin.SAML)
         .exclude(auth_origin=PASSWORD_RESET_ORIGIN)
+        .exclude(auth_origin=SOS_ORIGIN, created_at__lt=_sos_session_cutoff(now))
         .update(last_used_at=now)
         == 1
     )
@@ -1766,6 +1804,16 @@ def decode_token(token: str, *, transport: str = "http", touch: bool = True):
             raise AuthenticationFailed(
                 f"Access token expired due to inactivity since {AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES} minutes"
             )
+        if (
+            token_row["auth_origin"] == SOS_ORIGIN
+            and not AuthToken.objects.filter(
+                id=token_row["id"], created_at__gte=_sos_session_cutoff(now)
+            ).exists()
+        ):
+            # A read-only no-touch check refuses it but cleans nothing up.
+            if touch:
+                AuthToken.objects.filter(id=token_row["id"]).update(is_active=False)
+            raise AuthenticationFailed("Support session expired")
 
         user = User.objects.select_related("organization").get(
             id=user_id, is_active=True
@@ -1887,7 +1935,24 @@ def custom_exception_handler(exc, context):
 
     API errors return the same public envelope:
     {status: false, type, code, detail, message, result, attr?, details?}.
+    Credentials in the error text are always masked (``sk-proj-***``); field
+    names and the envelope's shape are kept.
     """
+    from tfc.logging.credential_scrub import scrub_error_payload
+
+    response = _error_response(exc, context)
+    if response is not None:
+        try:
+            response.data = scrub_error_payload(response.data)
+        except Exception:  # noqa: BLE001 - fail closed: never send unchecked text
+            logger.warning("api_error_scrub_failed", status_code=response.status_code)
+            response.data = build_error_envelope(
+                "Request failed.", status_code=response.status_code
+            )
+    return response
+
+
+def _error_response(exc, context):
     from rest_framework.views import exception_handler
 
     from tfc.ee_gating import FeatureUnavailable

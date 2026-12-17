@@ -1,4 +1,5 @@
 import copy
+from typing import Any
 
 import structlog
 from django.db import DatabaseError, transaction
@@ -41,6 +42,7 @@ from agentcc.serializers.org_config import (
     InvalidKeyPolicy,
     MissingEvalId,
     futureagi_checks,
+    mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
     validate_inline_key_policies,
@@ -48,13 +50,26 @@ from agentcc.serializers.org_config import (
 from agentcc.services.config_push import (
     GATEWAY_SYNC_WARNING,
     error_log_fields,
+    lock_org_payload,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import (
+    UI_GUARDRAILS_POLICY_NAME,
     ActiveVersionConflictError,
+    SecretRotation,
+    has_encrypted_guardrail_sentinel,
+    has_plaintext_guardrail_secret,
     lock_active_org_config,
+    lookup_preserved_owner,
     org_config_versions,
+    preserve_checks_list_policy_refs,
+    preserved_policy_owners,
     push_active_org_config,
+    seed_preserved_secrets_for_rotation,
+    strip_internal_check_keys,
+)
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_servers_write_error,
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -74,6 +89,7 @@ from agentcc.services.settings_errors import (
     READ_FAILED,
     SAVE_FAILED,
     WORDED_ERRORS,
+    SettingsRefused,
     failure_response,
     log_failure,
 )
@@ -278,17 +294,33 @@ class AgentccOrgConfigViewSet(
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}
-            checks_list_input = raw_checks if isinstance(raw_checks, list) else []
-            rules_list_input = raw_rules if isinstance(raw_rules, list) else []
+            checks_list_input = (
+                raw_checks if isinstance(raw_checks, list) and raw_checks else None
+            )
+            list_has_secrets = bool(
+                checks_list_input
+                and any(
+                    has_plaintext_guardrail_secret(item) for item in checks_list_input
+                )
+            )
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 policy = None
-                if checks_map or checks_list_input or rules_list_input:
+                if (
+                    checks_map
+                    or (
+                        not checks_list_input
+                        and isinstance(raw_rules, list)
+                        and raw_rules
+                    )
+                    or list_has_secrets
+                ):
                     # Keep the same lock order as policy saves: policy, then config.
                     policy, _ = (
                         AgentccGuardrailPolicy.no_workspace_objects.select_for_update().get_or_create(
                             organization=org,
-                            name="__ui_guardrails__",
+                            name=UI_GUARDRAILS_POLICY_NAME,
                             deleted=False,
                             defaults={
                                 "checks": [],
@@ -318,6 +350,14 @@ class AgentccOrgConfigViewSet(
                 mcp = mcp_with_saved_credentials(
                     restore_mcp_secrets(data.get("mcp", {}), saved_mcp), saved_mcp
                 )
+                if reason := mcp_server_id_error(mcp, stored_mcp=saved_mcp):
+                    raise SettingsRefused(reason)
+                if reason := mcp_managed_servers_write_error(
+                    data.get("mcp", {}),
+                    stored_mcp=saved_mcp,
+                    allow_unchanged_saved=True,
+                ):
+                    raise SettingsRefused(reason)
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One
                 # with nothing stored, or whose address changes, raises, and
@@ -333,55 +373,152 @@ class AgentccOrgConfigViewSet(
                 )
                 prepare_inline_policy_eval_ids(previous, guardrails)
 
-                if policy is not None:
-                    # The checks map key is the name the gateway and validation use.
-                    if checks_map:
-                        checks_list = [
-                            {**copy.deepcopy(cd), "name": name}
-                            for name, cd in checks_map.items()
-                        ]
-                    elif checks_list_input:
-                        checks_list = copy.deepcopy(checks_list_input)
-                    else:
-                        checks_list = copy.deepcopy(rules_list_input)
-                    policy_serializer = AgentccGuardrailPolicySerializer(
-                        policy,
-                        data={"checks": checks_list},
-                        partial=True,
-                        context={
-                            "org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT,
-                            "lookups": lookups,
-                        },
-                    )
-                    policy_serializer.is_valid(raise_exception=True)
-                    policy_serializer.save()
+                if policy is not None and (checks_map or not checks_list_input):
                     policy_id = str(policy.id)
+                    external_owners = preserved_policy_owners(
+                        org, previous, exclude_policy_id=policy_id
+                    )
+                    ui_checks_list: list[Any] = []
+                    rotations: list[SecretRotation] = []
 
                     if checks_map:
-                        sanitized = {}
+                        # The checks map key is the name the gateway and validation use.
+                        preserved_map: dict[str, dict[str, Any]] = {}
+                        for name, cd in checks_map.items():
+                            clean_cd = (
+                                strip_internal_check_keys(copy.deepcopy(cd))
+                                if isinstance(cd, dict)
+                                else copy.deepcopy(cd)
+                            )
+                            owner = (
+                                lookup_preserved_owner(external_owners, name)
+                                if isinstance(name, str) and name
+                                else None
+                            )
+                            if (
+                                owner is not None
+                                and isinstance(clean_cd, dict)
+                                and not has_plaintext_guardrail_secret(clean_cd)
+                            ):
+                                preserved_entry = dict(clean_cd)
+                                if (
+                                    "threshold" in preserved_entry
+                                    and "confidence_threshold" not in preserved_entry
+                                ):
+                                    preserved_entry["confidence_threshold"] = (
+                                        preserved_entry.pop("threshold")
+                                    )
+                                preserved_map[name] = {
+                                    **preserved_entry,
+                                    **owner.metadata,
+                                }
+                                continue
+                            if (
+                                owner is not None
+                                and isinstance(clean_cd, dict)
+                                and has_encrypted_guardrail_sentinel(clean_cd)
+                            ):
+                                rotations.append((name, clean_cd, owner))
+                            ui_checks_list.append(
+                                {**clean_cd, "name": name}
+                                if isinstance(clean_cd, dict)
+                                else clean_cd
+                            )
+
+                        seed_preserved_secrets_for_rotation(policy, rotations)
+                        policy_serializer = AgentccGuardrailPolicySerializer(
+                            policy,
+                            data={"checks": ui_checks_list},
+                            partial=True,
+                            context={
+                                "org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT,
+                                "lookups": lookups,
+                            },
+                        )
+                        policy_serializer.is_valid(raise_exception=True)
+                        policy_serializer.save()
+
+                        ui_by_name: dict[str, dict[str, Any]] = {}
                         for check in policy.checks:
                             check_copy = dict(check)
                             name = check_copy.pop("name", None)
                             if name:
-                                sanitized[name] = {**check_copy, "_policy": policy_id}
+                                ui_by_name[name] = {**check_copy, "_policy": policy_id}
+                        sanitized: dict[str, Any] = {}
+                        for name in checks_map:
+                            if name in preserved_map:
+                                sanitized[name] = preserved_map[name]
+                            elif name in ui_by_name:
+                                sanitized[name] = ui_by_name[name]
                         data["guardrails"] = {**guardrails, "checks": sanitized}
-                    elif checks_list_input:
-                        has_policy_secrets = bool(policy.encrypted_check_configs)
-                        sanitized_checks = [
-                            (
-                                {**check, "_policy": policy_id}
-                                if has_policy_secrets
-                                else dict(check)
+                    elif isinstance(raw_rules, list) and raw_rules:
+                        # rules list — keep external refs, encrypt UI checks
+                        preserved_rules: dict[int, dict[str, Any]] = {}
+                        for idx, rule in enumerate(raw_rules):
+                            clean_rule = (
+                                strip_internal_check_keys(copy.deepcopy(rule))
+                                if isinstance(rule, dict)
+                                else copy.deepcopy(rule)
                             )
-                            for check in policy.checks
-                        ]
-                        data["guardrails"] = {**guardrails, "checks": sanitized_checks}
-                    else:
-                        # rules list — inject _policy metadata into each rule
-                        sanitized_rules = []
-                        for check in policy.checks:
-                            sanitized_rules.append({**check, "_policy": policy_id})
+                            rule_name = (
+                                clean_rule.get("name")
+                                if isinstance(clean_rule, dict)
+                                else None
+                            )
+                            owner = (
+                                lookup_preserved_owner(external_owners, rule_name)
+                                if isinstance(rule_name, str) and rule_name
+                                else None
+                            )
+                            if (
+                                owner is not None
+                                and isinstance(clean_rule, dict)
+                                and not has_plaintext_guardrail_secret(clean_rule)
+                            ):
+                                preserved_rules[idx] = {**clean_rule, **owner.metadata}
+                                continue
+                            if (
+                                owner is not None
+                                and isinstance(clean_rule, dict)
+                                and isinstance(rule_name, str)
+                                and has_encrypted_guardrail_sentinel(clean_rule)
+                            ):
+                                rotations.append((rule_name, clean_rule, owner))
+                            ui_checks_list.append(clean_rule)
+
+                        seed_preserved_secrets_for_rotation(policy, rotations)
+                        policy_serializer = AgentccGuardrailPolicySerializer(
+                            policy,
+                            data={"checks": ui_checks_list},
+                            partial=True,
+                            context={
+                                "org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT,
+                                "lookups": lookups,
+                            },
+                        )
+                        policy_serializer.is_valid(raise_exception=True)
+                        policy_serializer.save()
+
+                        ui_iter = iter(policy.checks)
+                        sanitized_rules: list[Any] = []
+                        for idx in range(len(raw_rules)):
+                            if idx in preserved_rules:
+                                sanitized_rules.append(preserved_rules[idx])
+                            else:
+                                sanitized_rules.append(
+                                    {**next(ui_iter), "_policy": policy_id}
+                                )
                         data["guardrails"] = {**guardrails, "rules": sanitized_rules}
+                elif checks_list_input is not None:
+                    data["guardrails"] = {
+                        **guardrails,
+                        "checks": preserve_checks_list_policy_refs(
+                            org,
+                            checks_list_input,
+                            previous,
+                            ui_policy=policy,
+                        ),
+                    }
 
                 # Compute next version number
                 max_version = versions.aggregate(Max("version"))["version__max"] or 0
@@ -506,9 +643,6 @@ class AgentccOrgConfigViewSet(
             reason = reason or guardrails_remediation_error(instance.guardrails or {})
             if reason:
                 return self._gm.bad_request(reason)
-            # Fail closed: an older version can hold keys the gateway contract
-            # no longer accepts.
-            validate_org_config(instance)
             # The key-policy rules a save applies: an older version can hold an
             # inline key policy the key-policy API refuses, or one that names
             # a key the gateway will not match.
@@ -520,6 +654,11 @@ class AgentccOrgConfigViewSet(
                 return self._gm.bad_request(exc.detail)
 
             with transaction.atomic():
+                lock_org_payload(org.id)
+                # Fail closed: an older version can hold keys the gateway
+                # contract no longer accepts, or exceed the org size limit
+                # alongside concurrent writes.
+                validate_org_config(instance)
                 active = lock_active_org_config(org)
                 # Compare with what runs now. The version is pushed as stored,
                 # so a selection that only works once rewritten is refused.

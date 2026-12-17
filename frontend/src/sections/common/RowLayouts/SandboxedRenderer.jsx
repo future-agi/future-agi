@@ -289,7 +289,7 @@ export const RendererEditor = ({ draft, onDraft }) => {
             <Button
               size="small"
               color="inherit"
-              startIcon={<Iconify icon="mdi:delete-outline" width={16} />}
+              startIcon={<Iconify icon="solar:trash-bin-trash-linear" width={16} />}
               onClick={() => onDraft(setRenderer(draft, null))}
             >
               Remove
@@ -299,7 +299,7 @@ export const RendererEditor = ({ draft, onDraft }) => {
       ) : (
         <Button
           size="small"
-          startIcon={<Iconify icon="mdi:plus" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={16} />}
           onClick={() =>
             onDraft(
               setRenderer(draft, {

@@ -544,6 +544,13 @@ _SOURCE_REPORT_ERROR_MESSAGES: dict[str, str] = {
     ),
 }
 
+_GITHUB_SOURCE_REPORT_ERROR_MESSAGES: dict[str, str] = {
+    "source_archive_too_large": (
+        "The GitHub repository exceeds the hosted source size limit."
+        " Upload only the agent's folder as an archive."
+    ),
+}
+
 _NON_RETRYABLE_REPORT_ERRORS: frozenset[str] = frozenset(
     {
         *CONNECTION_ERRORS,
@@ -615,12 +622,18 @@ def preflight_failure_message(
     report: Mapping[str, Any] | None,
     *,
     failed_check: Mapping[str, Any] | None = None,
+    source_kind: str = "",
 ) -> str:
     """Human-readable failure message for a failed preflight report, using only
     secret-safe fields (never echoing positive check labels like 'Provider agent reachable')."""
     data = report or {}
     error_code = str(data.get("error") or "")
     if error_code:
+        if (
+            source_kind == SourceKind.GITHUB
+            and error_code in _GITHUB_SOURCE_REPORT_ERROR_MESSAGES
+        ):
+            return _GITHUB_SOURCE_REPORT_ERROR_MESSAGES[error_code]
         return _REPORT_ERROR_MESSAGES.get(
             error_code, "The agent check couldn't complete. Retry the check."
         )
@@ -797,7 +810,9 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
         error_code = str(report["error"])
         return {
             "code": error_code,
-            "message": preflight_failure_message(report),
+            "message": preflight_failure_message(
+                report, source_kind=str(runtime.source_kind or "")
+            ),
             "retryable": error_code not in _NON_RETRYABLE_REPORT_ERRORS,
         }
     missing = sorted(str(name) for name in report.get("missing") or [])

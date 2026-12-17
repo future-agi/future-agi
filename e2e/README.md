@@ -391,8 +391,10 @@ test(
   fixture it uses now.
 - **The licensed page sign-in `test`** (`lib/licensed-page-sign-in.ts`) — the page sign-in `test`
   with its worker `actor` replaced by a licensed customer, whose email starts with `e2e-licensed-`,
-  so the test image allows Instant eval, Insights and the Turing models for its organization
-  (`stack/backend/settings_e2e.py`). The browser still starts signed out and the flow calls
+  so the test image allows Instant eval, Insights, the Turing models, Error Feed and Epoch
+  for its organization (`stack/backend/settings_e2e.py`); every other organization gets the
+  unlicensed answer. `lib/licensed-customer.ts` also gives `licensedScopeTest`, the
+  `lib/scope-actors.ts` test with licensed owners. The browser still starts signed out and the flow calls
   `signInThroughPage(page, actor)`. Use it for a browser flow on a licensed feature, such as the
   Insights hub; `lib/licensed-customer.ts` stays the choice for a browserless test.
   `harness/licensed-page-sign-in.spec.ts` pins it.
@@ -560,6 +562,31 @@ so the continuation cannot pass merely by hitting a fresh ref cache. This models
 a later user check without sleeps, SQL changes or treating `unchanged_commit` as
 proof of replacement. Only the E2E overlay installs the clock/cache adapters; the
 normal image and the disabled overlay retain the original clock and cache policy.
+
+### Skills label consequences
+
+The bootstrap registers `record-skill-label-consequences` along with every other schedule. It
+fires every 900 s, epoch-aligned, on `tasks_l`, which the `ALL_QUEUES` worker serves. Its job does
+nothing unless `SKILLS_LABEL_CONSEQUENCES_ENABLED` is on (off in `settings.py` until a deploy turns
+it on). Both overlays set it to `true` on the processes that run Skills: Distributed `backend`,
+`worker` and `worker-tasks-l`, and the Standalone `app`.
+
+A move settles early only as `regressed`, which needs at least 30 traces from one agent on each
+side. `SKILLS-E2E-154` sends that evidence as OTLP `skill.load` spans and then starts the
+registered schedule with the operator command
+(`python manage.py register_temporal_schedules --trigger record-skill-label-consequences`) in the
+backend container, and the worker runs the real activity. Like `./bin/dev manage`, that one `docker
+exec` sets `NO_STARTUP_DB_MUTATIONS=false`, which local stacks need for an explicit management
+command; the container's own processes keep it `true`. The flow triggers once per attempt, at
+most twice, and between triggers only reads the move's consequence row. A run that reads the move
+before its after-move traces are readable parks it for an hour. To avoid that, the flow moves the
+label and sends those traces inside one gap between scheduled runs: at least 120 s after a slot,
+which covers a run that starts up to 120 s late, and with 95 s left before the next. Each side's
+sends and reads must finish within 90 s, so the after-move deadline ends at least 5 s before the
+next slot. Before the first trigger the flow checks that no run has read the move yet, unless a
+scheduled run has already recorded the expected regression, in which case it does not trigger. If
+a run parks the move, or settles it with any other outcome, the flow fails at once with its state;
+for a parked move that includes the time of its next attempt.
 
 ### Harness self-tests
 
@@ -1333,7 +1360,8 @@ ephemeral runner, all seven in parallel:
 
 The override is for occasional, explicitly chosen runs only. If hosted runners
 stop being free or stop fitting, the next tier is the GCP test project, not
-Blacksmith. While set, the override applies to every journey of every run and
+Blacksmith. Runs there set `CTXHUB_GCP_PROJECT` to that project; while it is
+unset, the runner approves no GCP host. While set, the override applies to every journey of every run and
 nothing caps it, so clear it afterwards: total Blacksmith spend must stay within
 $10 per day. Actions expression comparison ignores case, so `Blacksmith`
 also selects it. Both runners share the same 185-minute job limit (170 minutes

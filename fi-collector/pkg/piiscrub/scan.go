@@ -23,6 +23,7 @@ const (
 	scanID
 	scanIDContentPhones // declared phones and leaves of structured IDs
 	scanMetadataName    // flattened user.metadata.* suffixes and top-level user.metadata keys
+	scanNoPhones        // identifier tokens without the unvalidated phone matcher
 	scanModeCount
 )
 
@@ -145,6 +146,10 @@ func (c *Cache) ScanText(text string, strict bool) (string, error) {
 	return c.scanText(text, strict, scanContent)
 }
 
+func (c *Cache) scanTextWithoutPhones(text string, strict bool) (string, error) {
+	return c.scanText(text, strict, scanNoPhones)
+}
+
 func (c *Cache) scanText(text string, strict bool, mode scanMode) (string, error) {
 	if text == "" {
 		return text, nil
@@ -230,6 +235,8 @@ func scanTextOnce(text string, strict bool, mode scanMode, budget *recognize.Fin
 		out, limit = budget.RedactIDWithContentPhones(text, sign)
 	case scanMetadataName:
 		out, limit = budget.RedactMetadataName(text)
+	case scanNoPhones:
+		out, limit = budget.RedactWithoutPhones(text)
 	default:
 		out, limit = budget.Redact(text)
 	}

@@ -31,6 +31,52 @@ from model_hub.views.run_prompt import populate_placeholders
 from tfc.temporal import temporal_activity
 from tfc.utils.error_codes import get_error_message
 
+_EVAL_RESULT_SOURCES = frozenset(
+    {
+        SourceChoices.EVALUATION.value,
+        SourceChoices.EXPERIMENT_EVALUATION.value,
+        SourceChoices.OPTIMISATION_EVALUATION.value,
+    }
+)
+
+
+def _finalize_stale_running_columns(column_ids, *, context_label: str) -> None:
+    """Finalize RUNNING columns that have no remaining RUNNING cells."""
+    if not column_ids:
+        return
+    running_columns = list(
+        Column.objects.filter(
+            id__in=column_ids, status=StatusType.RUNNING.value, deleted=False
+        ).only("id", "source")
+    )
+    for col in running_columns:
+        running_cells = Cell.objects.filter(
+            column_id=col.id, deleted=False, status=CellStatus.RUNNING.value
+        ).exists()
+        if running_cells:
+            continue
+        next_status = StatusType.COMPLETED.value
+        if col.source in _EVAL_RESULT_SOURCES:
+            counts = Cell.objects.filter(column_id=col.id, deleted=False).aggregate(
+                total=Count("id"),
+                error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+            )
+            total = counts["total"] or 0
+            error = counts["error"] or 0
+            if total > 0 and error == total:
+                next_status = StatusType.FAILED.value
+            elif total > 0 and error > 0:
+                next_status = StatusType.PARTIAL_COMPLETED.value
+        Column.objects.filter(
+            id=col.id, status=StatusType.RUNNING.value, deleted=False
+        ).update(status=next_status)
+        logger.info(
+            "experiment_column_status_updated",
+            column_id=str(col.id),
+            status=next_status,
+            context=context_label,
+        )
+
 
 def _get_or_create_eval_column(
     dataset,
@@ -385,50 +431,9 @@ def check_and_update_experiment_dataset_status(experiment_dataset_id: uuid.UUID)
         # CRITICAL FIX: Before checking column statuses, update any columns that have
         # status=RUNNING but no running cells. This handles reason columns and other
         # columns whose status wasn't properly updated after their cells completed.
-        running_columns = list(
-            Column.objects.filter(
-                id__in=all_column_ids, status=StatusType.RUNNING.value, deleted=False
-            ).values_list("id", flat=True)
+        _finalize_stale_running_columns(
+            all_column_ids, context_label=f"experiment_dataset:{experiment_dataset_id}"
         )
-
-        if running_columns:
-            # For each running column, check if it actually has running cells
-            # and resolve terminal status from non-deleted cell outcomes.
-            eval_result_sources = {
-                SourceChoices.EVALUATION.value,
-                SourceChoices.EXPERIMENT_EVALUATION.value,
-                SourceChoices.OPTIMISATION_EVALUATION.value,
-            }
-            for col in Column.objects.filter(
-                id__in=running_columns, deleted=False
-            ).only("id", "source"):
-                col_id = col.id
-                running_cells = Cell.objects.filter(
-                    column_id=col_id, deleted=False, status=CellStatus.RUNNING.value
-                ).exists()
-                if not running_cells:
-                    next_status = StatusType.COMPLETED.value
-                    if col.source in eval_result_sources:
-                        counts = Cell.objects.filter(
-                            column_id=col_id, deleted=False
-                        ).aggregate(
-                            total=Count("id"),
-                            error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
-                        )
-                        total = counts["total"] or 0
-                        error = counts["error"] or 0
-                        if total > 0 and error == total:
-                            next_status = StatusType.FAILED.value
-                        elif total > 0 and error > 0:
-                            next_status = StatusType.PARTIAL_COMPLETED.value
-                    Column.objects.filter(
-                        id=col_id, status=StatusType.RUNNING.value, deleted=False
-                    ).update(status=next_status)
-                    logger.info(
-                        "experiment_column_status_updated",
-                        column_id=str(col_id),
-                        status=next_status,
-                    )
 
         # Re-check: Single bulk query to check if any columns are still RUNNING
         running_count = Column.objects.filter(
@@ -565,26 +570,9 @@ def check_and_update_experiment_status(experiment_id: uuid.UUID):
         # status=RUNNING but no running cells. This handles reason columns and other
         # columns whose status wasn't properly updated after their cells completed.
         if all_column_ids:
-            running_columns = list(
-                Column.objects.filter(
-                    id__in=all_column_ids,
-                    status=StatusType.RUNNING.value,
-                    deleted=False,
-                ).values_list("id", flat=True)
+            _finalize_stale_running_columns(
+                all_column_ids, context_label=f"experiment:{experiment_id}"
             )
-
-            if running_columns:
-                for col_id in running_columns:
-                    running_cells = Cell.objects.filter(
-                        column_id=col_id, deleted=False, status=CellStatus.RUNNING.value
-                    ).exists()
-                    if not running_cells:
-                        Column.objects.filter(
-                            id=col_id, status=StatusType.RUNNING.value, deleted=False
-                        ).update(status=StatusType.COMPLETED.value)
-                        logger.info(
-                            f"Updated column {col_id} to COMPLETED (no running cells) for experiment {experiment_id}"
-                        )
 
             # Re-check if any columns are still RUNNING after fixing
             running_column_count = Column.objects.filter(
@@ -626,26 +614,9 @@ def check_and_update_experiment_status(experiment_id: uuid.UUID):
         # CRITICAL FIX: Check if any base eval columns are still RUNNING
         # First, fix any columns that have status=RUNNING but no running cells
         if eval_column_ids:
-            running_eval_columns = list(
-                Column.objects.filter(
-                    id__in=eval_column_ids,
-                    status=StatusType.RUNNING.value,
-                    deleted=False,
-                ).values_list("id", flat=True)
+            _finalize_stale_running_columns(
+                eval_column_ids, context_label=f"experiment_base_eval:{experiment_id}"
             )
-
-            if running_eval_columns:
-                for col_id in running_eval_columns:
-                    running_cells = Cell.objects.filter(
-                        column_id=col_id, deleted=False, status=CellStatus.RUNNING.value
-                    ).exists()
-                    if not running_cells:
-                        Column.objects.filter(
-                            id=col_id, status=StatusType.RUNNING.value, deleted=False
-                        ).update(status=StatusType.COMPLETED.value)
-                        logger.info(
-                            f"Updated base eval column {col_id} to COMPLETED (no running cells) for experiment {experiment_id}"
-                        )
 
             # Re-check if any base eval columns are still RUNNING
             running_column_count = Column.objects.filter(
@@ -1616,6 +1587,59 @@ def _resolve_row_trace_id(value_info, fallback_trace_id: str) -> str:
     except (ImportError, AttributeError, ValueError, TypeError) as exc:
         logger.debug("experiment_row_otel_trace_id_unavailable", error=str(exc))
     return fallback_trace_id
+
+
+def _native_dispatch(
+    experiment_id,
+    context,
+    *,
+    dataset_id=None,
+    column_id=None,
+    row_id=None,
+    full_plan=False,
+):
+    """Resolve only the admitted native context; no latest-run guessing.
+
+    The persisted execution plan is re-read at every entry. A row entry must be
+    one of that plan's rows; setup and acknowledgement (full_plan) additionally
+    re-derive the plan target from the canonical bound run.
+    """
+    from django.db import transaction
+
+    from model_hub.services.experiment_run_writes import RunWriteError, _digest
+    from model_hub.services.experiment_submit import validate_execution_plan
+    from model_hub.services.native_run_recording import _bound_run
+    from tfc.routers import force_primary
+
+    with force_primary(), transaction.atomic():
+        experiment = ExperimentsTable.no_workspace_objects.select_related(
+            "dataset"
+        ).get(
+            pk=experiment_id,
+            deleted=False,
+        )
+        if not isinstance(context, dict) or not context.get("run_id"):
+            raise RunWriteError("native dispatch context is missing")
+        dataset, run, binding = _bound_run(experiment.dataset, context["run_id"])
+        if (
+            str(binding.snapshot.experiment_id) != str(experiment_id)
+            or str(binding.execution_id) != context.get("execution_id")
+            or str(binding.native_config_id) != context.get("config_id")
+            or (
+                dataset_id is not None
+                and str(binding.snapshot.snapshot_dataset_id) != str(dataset_id)
+            )
+            or (
+                column_id is not None
+                and str(binding.output_column_id) != str(column_id)
+            )
+            or (run.metadata or {}).get("native_dispatch_hash") != _digest(context)
+        ):
+            raise RunWriteError("native dispatch does not match the admitted execution")
+        validate_execution_plan(
+            experiment, context, run, binding, row_id=row_id, full=full_plan
+        )
+        return dataset, run, binding
 
 
 # Standalone functions for Celery tasks

@@ -68,7 +68,8 @@ test('AUTH-E2E-005: Google sign-in accepts only verified identities including ro
           const location = response.headers().location;
           const query = new URL(location).searchParams;
           if (succeeds) {
-            expect(query.has('sso_token')).toBe(true);
+            expect(query.has('sso_code')).toBe(true);
+            expect(query.has('sso_token')).toBe(false);
             expect(query.get('is_new_user')).toBe('false');
             const identity = await (await userInfo!).json();
             expect(identity.organization.id).toBe(actor.organizationId);
@@ -78,6 +79,7 @@ test('AUTH-E2E-005: Google sign-in accepts only verified identities including ro
             expect((await tokens()).length - before.length, 'successful callback AuthToken delta').toBe(1);
           } else {
             expect(query.get('denied')).toBe('true');
+            expect(query.has('sso_code')).toBe(false);
             expect(query.has('sso_token')).toBe(false);
             await expect(page.getByText('Unable to process OAuth callback', { exact: true })).toBeVisible({ timeout: UI_READY });
             expect(await page.evaluate(() => localStorage.getItem('accessToken'))).toBeNull();

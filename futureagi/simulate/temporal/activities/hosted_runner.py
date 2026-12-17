@@ -46,6 +46,7 @@ from simulate.temporal.types.hosted_runner import (
     RunHostedJobInput,
     RunHostedJobOutput,
 )
+from tfc.ee_loader import is_cloud_env
 
 logger = structlog.get_logger(__name__)
 
@@ -82,6 +83,10 @@ def _customer_provider_env_keys() -> frozenset[str]:
     return frozenset(
         p["api_key_env"] for p in _PROVIDER_PROFILES.values() if p.get("api_key_env")
     )
+
+
+def _is_customer_provider_env_key(name: str) -> bool:
+    return name in _customer_provider_env_keys() or name == "VAPI_PUBLIC_API_KEY"
 
 
 _CHILD_SLOT_HEARTBEAT_SECONDS = float(
@@ -460,6 +465,34 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
     which we trigger here so it settles even if the last PATCH already fired.
     """
     from simulate.models.test_execution import CallExecution, TestExecution
+    from simulate.services.alk_simulate_ingestion import (
+        PLATFORM_RESULT_SINKS,
+        RESULT_SINK_KEY,
+        SDK_RESULT_SINK,
+    )
+
+    def _is_sdk_sink_execution(execution: TestExecution | None) -> bool:
+        if execution is None:
+            return False
+        metadata = execution.execution_metadata
+        return isinstance(metadata, dict) and metadata.get(RESULT_SINK_KEY) == (
+            SDK_RESULT_SINK
+        )
+
+    def _runner_owned_calls(execution_id, *, statuses, sdk_sink: bool):
+        qs = CallExecution.objects.filter(
+            test_execution_id=execution_id,
+            status__in=statuses,
+            deleted=False,
+        )
+        if sdk_sink:
+            # On an SDK-started execution, a hosted-runner job only owns calls
+            # explicitly handed over to the platform; never sweep the SDK's own
+            # in-flight calls.
+            qs = qs.filter(
+                **{f"call_metadata__{RESULT_SINK_KEY}__in": PLATFORM_RESULT_SINKS}
+            )
+        return qs
 
     if input.job_phase == "completed":
         from simulate.tasks.chat_sim import monitor_test_execution_for_chat
@@ -470,10 +503,15 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
             # result PATCH) — fail it so it can't display "ongoing" forever.
             # PENDING rows (never started — e.g. an over-provisioned batch) are
             # left untouched, unchanged from before this transition existed.
-            CallExecution.objects.filter(
-                test_execution_id=input.test_execution_id,
-                status=CallExecution.CallStatus.ONGOING,
-                deleted=False,
+            execution = (
+                TestExecution.no_workspace_objects.filter(id=input.test_execution_id)
+                .only("execution_metadata")
+                .first()
+            )
+            _runner_owned_calls(
+                input.test_execution_id,
+                statuses=[CallExecution.CallStatus.ONGOING],
+                sdk_sink=_is_sdk_sink_execution(execution),
             ).update(
                 status=CallExecution.CallStatus.FAILED,
                 completed_at=timezone.now(),
@@ -486,33 +524,36 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
 
     def _mark_terminal() -> str:
         execution = TestExecution.no_workspace_objects.get(id=input.test_execution_id)
+        sdk_sink = _is_sdk_sink_execution(execution)
+        open_statuses = [
+            CallExecution.CallStatus.PENDING,
+            CallExecution.CallStatus.ONGOING,
+        ]
         if input.job_phase == "cancelled":
-            execution.status = TestExecution.ExecutionStatus.CANCELLED
-            execution.save(update_fields=["status"])
-            _record_status_reason(execution.id, input.status_reason or "stopped")
-            CallExecution.objects.filter(
-                test_execution=execution,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-                deleted=False,
+            _runner_owned_calls(
+                execution.id,
+                statuses=open_statuses,
+                sdk_sink=sdk_sink,
             ).update(
                 status=CallExecution.CallStatus.CANCELLED,
                 completed_at=timezone.now(),
             )
+            if (
+                sdk_sink
+                and CallExecution.objects.filter(
+                    test_execution=execution,
+                    status__in=open_statuses,
+                    deleted=False,
+                ).exists()
+            ):
+                return "cancelled"
+            execution.status = TestExecution.ExecutionStatus.CANCELLED
+            execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason or "stopped")
             return "cancelled"
         # A run already scoring is not turned failed by a failed runner
         # child: its finished calls are being graded, and the settle ends it.
         scoring = execution.status == TestExecution.ExecutionStatus.EVALUATING
-        if execution.status not in (
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.CANCELLED,
-            TestExecution.ExecutionStatus.EVALUATING,
-        ):
-            execution.status = TestExecution.ExecutionStatus.FAILED
-            execution.save(update_fields=["status"])
-            _record_status_reason(execution.id, input.status_reason)
         if execution.status not in (
             TestExecution.ExecutionStatus.COMPLETED,
             TestExecution.ExecutionStatus.CANCELLED,
@@ -521,17 +562,30 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
             # open. A scoring run can hold such calls too (an eval rerun of a
             # finished call moves a run still in transport into scoring), and
             # nothing would ever end the run while they stay open.
-            CallExecution.objects.filter(
-                test_execution=execution,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-                deleted=False,
+            _runner_owned_calls(
+                execution.id,
+                statuses=open_statuses,
+                sdk_sink=sdk_sink,
             ).update(
                 status=CallExecution.CallStatus.FAILED,
                 completed_at=timezone.now(),
             )
+        has_sdk_in_flight = (
+            sdk_sink
+            and CallExecution.objects.filter(
+                test_execution=execution,
+                status__in=open_statuses,
+                deleted=False,
+            ).exists()
+        )
+        if not has_sdk_in_flight and execution.status not in (
+            TestExecution.ExecutionStatus.COMPLETED,
+            TestExecution.ExecutionStatus.CANCELLED,
+            TestExecution.ExecutionStatus.EVALUATING,
+        ):
+            execution.status = TestExecution.ExecutionStatus.FAILED
+            execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason)
         if scoring:
             from simulate.services.scoring_status import settle_run
 
@@ -1013,6 +1067,8 @@ def _child_environment(job: dict[str, Any]) -> dict[str, str]:
     # runtime values reach the child only through the job's secret_env refs.
     for name in _customer_provider_env_keys():
         env.pop(name, None)
+    if is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        env.pop("VAPI_PUBLIC_API_KEY", None)
     # A job-declared secret ref (provider key, sink/target secret) must never
     # be satisfied by simply inheriting the worker's own value for that name —
     # pop it here so only a successful resolution (below, or the metadata
@@ -1139,7 +1195,7 @@ def _refuse_unlisted_secret_env_setting(ref: dict[str, Any]) -> None:
     A ref for a customer provider key is left to the customer-key rule in
     _resolve_voice_secret_env, which refuses it before any setting is read.
     """
-    if str(ref.get("key") or "") in _customer_provider_env_keys():
+    if _is_customer_provider_env_key(str(ref.get("key") or "")):
         return
     name = ref.get("setting")
     if isinstance(name, str) and name in _SECRET_ENV_SETTING_NAMES:
@@ -1160,7 +1216,7 @@ def _refuse_unlisted_secret_env_passthrough(ref: dict[str, Any]) -> None:
     given. A ref for a customer provider key is left to the customer-key rule
     there, which refuses it before any worker env var is read.
     """
-    if str(ref.get("key") or "") in _customer_provider_env_keys():
+    if _is_customer_provider_env_key(str(ref.get("key") or "")):
         return
     name = ref.get("source") or ref.get("key")
     if isinstance(name, str) and name in _SECRET_ENV_PASSTHROUGH_NAMES:
@@ -1206,6 +1262,7 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             )
             if value:
                 resolved[str(key)] = str(value)
+        _refuse_missing_vapi_public_control_key(job, resolved, cache)
         return resolved
 
     return await _run_db(_resolve)
@@ -1268,7 +1325,7 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
             # vars, which are the platform's key by design, so raise
             # unconditionally rather than only when unset.
             if (
-                str(key) in _customer_provider_env_keys()
+                _is_customer_provider_env_key(str(key))
                 and manager != "provider_credentials"
             ):
                 source = str(ref.get("source") or ref.get("setting") or key)
@@ -1306,6 +1363,51 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
     return await _run_db(_resolve)
 
 
+def _refuse_missing_vapi_public_control_key(
+    job: dict[str, Any], resolved: dict[str, str], cache: dict[str, Any]
+) -> None:
+    """Cloud runs of an authenticated Vapi assistant require its saved public
+    control key before spawn, even if an old payload omits its ref."""
+    if not is_cloud_env(getattr(settings, "CLOUD_DEPLOYMENT", "") or ""):
+        return
+    refs = (job.get("metadata") or {}).get("secret_env") or []
+    credential_ids = {
+        ref.get("credential_id")
+        for ref in refs
+        if ref.get("key") == "VAPI_API_KEY"
+        and ref.get("manager") == "provider_credentials"
+    }
+    requires_key = False
+    for credential_id in credential_ids:
+        credential = cache.get(credential_id)
+        if credential is not None and credential.provider_type == "vapi":
+            config = credential.config_json or {}
+            plan = config.get("monitorPlan") if isinstance(config, dict) else None
+            requires_key = requires_key or (
+                isinstance(plan, dict)
+                and plan.get("controlAuthenticationEnabled") is True
+            )
+            if (
+                len(credential_ids) == 1
+                and resolved.get("VAPI_PUBLIC_API_KEY")
+                and any(
+                    ref.get("key") == "VAPI_PUBLIC_API_KEY"
+                    and ref.get("manager") == "provider_credentials"
+                    and ref.get("credential_id") == credential_id
+                    for ref in refs
+                )
+            ):
+                return
+    if not requires_key:
+        return
+    raise ApplicationError(
+        "This Vapi assistant has authentication on. Save its Vapi public key on "
+        "the agent's Vapi connection to test it here. No call was started.",
+        type="vapi_public_control_key_required",
+        non_retryable=True,
+    )
+
+
 def _resolve_provider_credential(
     ref: dict[str, Any],
     cache: dict[str, Any],
@@ -1340,11 +1442,54 @@ def _resolve_provider_credential(
     if organization_id is not None:
         _require_credential_organization(credentials, credential_id, organization_id)
     field = ref.get("field")
-    value = (
-        credentials.get_api_secret()
-        if field == "api_secret"
-        else credentials.get_api_key()
-    )
+    if env_key == "VAPI_PUBLIC_API_KEY" or field == "public_api_key":
+        # The public control key is saved in this customer's target config,
+        # not the worker environment, private API key or LiveKit api_secret.
+        if (
+            env_key != "VAPI_PUBLIC_API_KEY"
+            or field != "public_api_key"
+            or credentials.provider_type != "vapi"
+        ):
+            raise ApplicationError(
+                "Invalid Vapi public control credential reference",
+                type="provider_credentials_missing",
+                non_retryable=True,
+            )
+        config = credentials.config_json or {}
+        plan = config.get("monitorPlan", {}) if isinstance(config, dict) else None
+        authenticated = (
+            plan.get("controlAuthenticationEnabled", False)
+            if isinstance(plan, dict)
+            else None
+        )
+        if type(authenticated) is not bool:
+            raise ApplicationError(
+                "Invalid Vapi control authentication configuration",
+                type="provider_credentials_missing",
+                non_retryable=True,
+            )
+        if not authenticated:
+            return None
+        # The key saved on the agent's Vapi connection is the row's encrypted
+        # api_secret; a plaintext config_json key is a read fallback only.
+        saved_key = credentials.get_api_secret()
+        value = saved_key.strip() if isinstance(saved_key, str) else None
+        if not value:
+            public_key = config.get("public_api_key")
+            value = public_key.strip() if isinstance(public_key, str) else None
+        if not value:
+            raise ApplicationError(
+                "This Vapi assistant has authentication on. Save its Vapi public key "
+                "on the agent's Vapi connection to test it here. No call was started.",
+                type="vapi_public_control_key_required",
+                non_retryable=True,
+            )
+    else:
+        value = (
+            credentials.get_api_secret()
+            if field == "api_secret"
+            else credentials.get_api_key()
+        )
     if not value:
         raise ApplicationError(
             f"provider credential {credential_id} has no {field or 'api_key'} "

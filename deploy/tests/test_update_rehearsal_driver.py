@@ -157,7 +157,10 @@ class RehearsalDriverTests(unittest.TestCase):
 
     def test_every_container_operation_payload_compiles_without_executing_on_host(self):
         for name in ('S3_OPERATION','TEMPORAL_OPERATION','SPOOL_OPERATION','REFERENCE_SEED','REDIS_OPERATION',
-                     'ERROR_FEED_REFERENCE_PREPARE','ERROR_FEED_REFERENCE_CHUNK','ERROR_FEED_REFERENCE_VERIFY'):
+                     'ERROR_FEED_REFERENCE_PREPARE','ERROR_FEED_REFERENCE_CHUNK','ERROR_FEED_REFERENCE_VERIFY',
+                     'MODEL_HUB_ROW_REFERENCE_PREPARE','MODEL_HUB_ROW_REFERENCE_CHUNK','MODEL_HUB_ROW_REFERENCE_VERIFY',
+                     'MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE','MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK','MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY',
+                     'MODEL_HUB_SCORE_REFERENCE_PREPARE','MODEL_HUB_SCORE_REFERENCE_CHUNK','MODEL_HUB_SCORE_REFERENCE_VERIFY'):
             with self.subTest(name=name): compile(getattr(shipping,name),'<fixed-product-operation>','exec')
 
     def test_call_snapshot_dispatches_at_registered_scale(self):
@@ -295,6 +298,125 @@ class RehearsalDriverTests(unittest.TestCase):
                 with self.subTest(revision=revision,table=entry['table']):
                     driver.seed_reference_table(copy.deepcopy(entry),rehearsal.REFERENCE_ROWS)
 
+
+    def test_model_hub_reference_dispatches_and_rejects_mismatches(self):
+        registry = rehearsal.load_high_volume_registry()
+        tables = ('model_hub_score', 'model_hub_queueitem', 'model_hub_row')
+        entries = [next(r for r in registry if r['database'] == 'postgres' and r.get('table') == t) for t in tables]
+        score, queueitem, row = entries
+        self.assertLess(registry.index(score), registry.index(queueitem))
+        self.assertLess(registry.index(queueitem), registry.index(row))
+
+        driver = object.__new__(shipping.ShippingRehearsal)
+        order = mock.Mock()
+        driver.seed_model_hub_row_reference = order.row
+        driver.seed_model_hub_queueitem_reference = order.queueitem
+        driver.seed_model_hub_score_reference = order.score
+        driver.seed_reference_table(score, 100000)
+        self.assertEqual(order.mock_calls, [mock.call.row(100000), mock.call.score(100000)])
+        order.reset_mock()
+        driver.seed_reference_table(queueitem, 100000)
+        self.assertEqual(order.mock_calls, [mock.call.row(100000), mock.call.queueitem(100000)])
+        order.reset_mock()
+        driver.seed_reference_table(row, 100000)
+        self.assertEqual(order.mock_calls, [mock.call.row(100000)])
+        for entry, mismatch in (
+            (row, dict(row, database='clickhouse', app_label=None, model=None)),
+            (queueitem, dict(queueitem, model='Row')),
+            (score, dict(score, table='model_hub_row')),
+        ):
+            with self.subTest(table=entry['table']), self.assertRaisesRegex(
+                rehearsal.ManualRelease, 'high_volume_reference_unavailable'
+            ):
+                driver.seed_reference_table(mismatch, 100000)
+
+    def test_model_hub_fixtures_never_write_an_already_measured_table(self):
+        registry = rehearsal.load_high_volume_registry()
+        entries = tuple(
+            next(r for r in registry if r['database'] == 'postgres' and r.get('table') == t)
+            for t in ('model_hub_score', 'model_hub_queueitem', 'model_hub_row')
+        )
+        writes = {
+            'seed_model_hub_row_reference': {'model_hub_row'},
+            'seed_model_hub_queueitem_reference': {'model_hub_queueitem'},
+            'seed_model_hub_score_reference': {'model_hub_score'},
+        }
+        for subset in (entries, entries[:2], (entries[0], entries[2]), (entries[1], entries[2])):
+            driver = object.__new__(shipping.ShippingRehearsal)
+            measured, seeded = [], set()
+            def make_seed(name):
+                def seed(rows):
+                    if name in seeded:
+                        return
+                    seeded.add(name)
+                    touched = writes[name] & set(measured)
+                    if touched:
+                        raise AssertionError(name + ' wrote measured ' + ','.join(sorted(touched)))
+                return seed
+            for name in writes:
+                setattr(driver, name, make_seed(name))
+            def measure(entry):
+                measured.append(entry['table'])
+                return dict(engine='postgres', table='public.' + entry['table'], rows=100000, bytes=1)
+            rehearsal.seed_reference_tables(subset, driver.seed_reference_table, measure)
+            self.assertEqual(measured, [r['table'] for r in subset])
+
+    def test_model_hub_plans_and_programs_are_self_consistent(self):
+        for rows in (100000, 100007):
+            row_plan = shipping.model_hub_row_reference_plan(rows)
+            qi_plan = shipping.model_hub_queueitem_reference_plan(rows)
+            sc_plan = shipping.model_hub_score_reference_plan(rows)
+            for plan in (row_plan, qi_plan, sc_plan):
+                self.assertEqual(sum(plan.values()), rows)
+                self.assertTrue(all(v > 0 for v in plan.values()))
+        from scripts import update_rehearsal_model_hub_reference as model_hub_reference
+        for name in ('ROW', 'QUEUEITEM', 'SCORE'):
+            verify = getattr(shipping, f'MODEL_HUB_{name}_REFERENCE_VERIFY')[len(model_hub_reference._MODEL_HUB_REFERENCE_COMMON):]
+            self.assertIn('with transaction.atomic():\n    read_only()', verify)
+            self.assertLess(verify.index('read_only()'), verify.index('instances('))
+            for token in ('write_chunk(', 'bulk_create', 'bulk_update', '.save(', '.create(', '.update(', '.delete('):
+                self.assertNotIn(token, verify)
+
+    def test_model_hub_seeders_run_prepare_chunks_verify_and_idempotent_reverify(self):
+        driver = object.__new__(shipping.ShippingRehearsal)
+        driver.corpus = {}
+        driver.witnesses = SimpleNamespace(
+            namespaces={'source': {'namespace': 'ns-mh', 'headers': {'X-Organization-Id': 'org', 'X-Workspace-Id': 'ws'}}}
+        )
+        calls = []
+        plans = {
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_ROW_REFERENCE_VERIFY: shipping.model_hub_row_reference_plan,
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY: shipping.model_hub_queueitem_reference_plan,
+            shipping.DJANGO_PREFIX + shipping.MODEL_HUB_SCORE_REFERENCE_VERIFY: shipping.model_hub_score_reference_plan,
+        }
+        def fake_app_python(program, arguments):
+            calls.append((program, dict(arguments)))
+            if program in plans:
+                start, stop = arguments['start'], arguments['stop']
+                plan_fn = plans[program]
+                hi = plan_fn(stop)
+                lo = plan_fn(start)
+                return {'cohorts': {k: hi[k] - lo.get(k, 0) for k in hi if hi[k] - lo.get(k, 0) > 0}}
+            if 'start' not in arguments:
+                return {'ready': True}
+            return {'skipped': False}
+        driver.app_python = fake_app_python
+        driver.reference_registry = tuple(
+            next(r for r in rehearsal.load_high_volume_registry() if r['database'] == 'postgres' and r.get('table') == t)
+            for t in ('model_hub_score', 'model_hub_queueitem', 'model_hub_row')
+        )
+        for entry in driver.reference_registry:
+            driver.seed_reference_table(copy.deepcopy(entry), 100002)
+        ops = driver.corpus['reference_seed_operations']
+        self.assertEqual([op['table'] for op in ops], ['model_hub_row', 'model_hub_score', 'model_hub_queueitem'])
+        self.assertTrue(all(op['chunks'] == 41 for op in ops))
+        calls.clear()
+        driver.seed_model_hub_row_reference(100002)
+        self.assertEqual(len(calls), 41)
+        self.assertTrue(all(prog == shipping.DJANGO_PREFIX + shipping.MODEL_HUB_ROW_REFERENCE_VERIFY for prog, _ in calls))
+        self.assertEqual(driver.verify_model_hub_queueitem_reference(), shipping.model_hub_queueitem_reference_plan(100002))
+        self.assertEqual(driver.verify_model_hub_score_reference(), shipping.model_hub_score_reference_plan(100002))
+
     def test_missing_reference_workload_cannot_seed_arbitrary_defaults(self):
         driver=object.__new__(shipping.ShippingRehearsal)
         driver.app_python=mock.Mock()
@@ -302,6 +424,10 @@ class RehearsalDriverTests(unittest.TestCase):
         reviewed=(shipping.USAGE_REFERENCE_MODELS.keys() | shipping.TRACE_REFERENCE_MODELS.keys()
                   | shipping.ERROR_FEED_REFERENCE_MODELS.keys() | shipping.EVAL_TASK_REFERENCE_MODELS.keys()
                   | shipping.INVESTIGATION_REFERENCE_MODELS.keys() | shipping.APPEND_ONLY_MODELS
+                  | shipping.MODEL_HUB_ROW_REFERENCE_MODELS.keys()
+                  | shipping.MODEL_HUB_QUEUEITEM_REFERENCE_MODELS.keys()
+                  | shipping.MODEL_HUB_SCORE_REFERENCE_MODELS.keys()
+                  | shipping.MODEL_HUB_CELL_REFERENCE_MODELS.keys()
                   | {('simulate','CallExecutionSnapshot'),('simulate','TestExecution'),('simulate','CallExecution')})
         unavailable=[r for r in registry if r['database']!='postgres'
                      or (r.get('app_label'),r.get('model')) not in reviewed]
@@ -338,6 +464,10 @@ class RehearsalDriverTests(unittest.TestCase):
         self.assertEqual(inventory['scripts/update_rehearsal_call_snapshot_reference.py'],hashlib.sha256(Path(snapshot_reference.__file__).read_bytes()).hexdigest())
         from scripts import update_rehearsal_test_execution_reference as execution_reference
         self.assertEqual(inventory['scripts/update_rehearsal_test_execution_reference.py'],hashlib.sha256(Path(execution_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_model_hub_reference as model_hub_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_model_hub_reference.py'],hashlib.sha256(Path(model_hub_reference.__file__).read_bytes()).hexdigest())
+        from scripts import update_rehearsal_model_hub_cell_reference as model_hub_cell_reference
+        self.assertEqual(inventory['scripts/update_rehearsal_model_hub_cell_reference.py'],hashlib.sha256(Path(model_hub_cell_reference.__file__).read_bytes()).hexdigest())
 
     def test_failure_counts_are_only_completed_assertions_not_an_adapter_verdict(self):
         class IncompleteExecutor:

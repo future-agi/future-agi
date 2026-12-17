@@ -6,6 +6,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.serializers.contracts import (
@@ -23,6 +26,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 )
 from model_hub.services.knowledge_base_scope import (
     KnowledgeBaseUnavailable,
+    knowledge_base_has_indexed_content,
     resolve_request_knowledge_base,
 )
 from model_hub.tasks.develop_dataset import (
@@ -36,8 +40,6 @@ from model_hub.views.utils.dataset_limit import (
     dataset_row_limit_reached_response,
 )
 from model_hub.views.utils.synthetic_data import determine_data_type_syn_data
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
@@ -100,9 +102,13 @@ def _knowledge_base_refusal(gm, request, validated_data):
     if not kb_id:
         return None
     try:
-        resolve_request_knowledge_base(kb_id, request)
+        kb = resolve_request_knowledge_base(kb_id, request)
     except KnowledgeBaseUnavailable:
         return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
+    if not knowledge_base_has_indexed_content(kb):
+        return gm.bad_request(
+            "Knowledge base has no indexed files available for synthetic data generation."
+        )
     return None
 
 

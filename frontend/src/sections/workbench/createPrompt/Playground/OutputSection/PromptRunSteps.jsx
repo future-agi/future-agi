@@ -25,10 +25,10 @@ import Iconify from "src/components/iconify";
 import { toolChoiceLabel } from "../ToolChoiceSelect";
 
 const KIND = {
-  model: { icon: "mdi:robot-outline", label: "Model" },
-  tool_call: { icon: "mdi:wrench-outline", label: "Tool call" },
-  tool_result: { icon: "mdi:keyboard-return", label: "Result" },
-  final: { icon: "mdi:message-reply-text-outline", label: "Final answer" },
+  model: { icon: "solar:bot-linear", label: "Model" },
+  tool_call: { icon: "solar:toolbox-linear", label: "Tool call" },
+  tool_result: { icon: "solar:reply-bold", label: "Result" },
+  final: { icon: "solar:chat-round-line-linear", label: "Final answer" },
 };
 
 const orList = (xs) =>
@@ -315,7 +315,7 @@ export default function PromptRunSteps({
         }}
       >
         <Iconify
-          icon="mdi:information-outline"
+          icon="solar:info-circle-linear"
           width={16}
           sx={{ color: "warning.main", flexShrink: 0, mt: "3px" }}
         />

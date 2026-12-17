@@ -1291,16 +1291,28 @@ def sweep() -> dict[str, int]:
             forgotten += _forgotten(evidence_import)
             continue
         command = _drafting_command(conversation)
+        case_ids = ((command.payload or {}) if command else {}).get("_case_ids") or []
         waiting = evidence_import.cases.filter(
-            id__in=((command.payload or {}) if command else {}).get("_case_ids") or [],
+            id__in=case_ids,
             status=EvidenceImportCase.Status.QUEUED,
         )
         if waiting.exists():
             job = evidence_import.drafting_job
             if job is None or job.created_at > stale_before:
                 continue
-            _block(list(waiting), TIMED_OUT)
-            timed_out += 1
+            with transaction.atomic():
+                still_waiting = list(
+                    EvidenceImportCase.objects.select_for_update()
+                    .filter(
+                        evidence_import_id=evidence_import.id,
+                        id__in=case_ids,
+                        status=EvidenceImportCase.Status.QUEUED,
+                    )
+                    .order_by("id")
+                )
+                if still_waiting:
+                    _block(still_waiting, TIMED_OUT)
+                    timed_out += 1
         forgotten += _forgotten(evidence_import)
     pending_cutoff = timezone.now() - timedelta(minutes=2)
     stalled_reproduce = (

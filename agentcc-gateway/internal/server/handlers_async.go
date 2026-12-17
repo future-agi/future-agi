@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -107,10 +108,25 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		rc.Metadata[metaQueuedOrgProvider] = rc.Provider
 	}
 
+	queuedReq := rc.Request
+	if rc.Model != "" && rc.Request.Model != rc.Model {
+		// Preserve the requested model so async policy checks key on the same
+		// requested model as the synchronous path and re-resolve overrides and
+		// fallbacks cleanly at execution time.
+		reqCopy := *rc.Request
+		reqCopy.Model = rc.Model
+		queuedReq = &reqCopy
+	}
+
 	now := time.Now()
 	jobMeta := jobMetadata(rc.Metadata)
 	if jobMeta == nil {
 		jobMeta = make(map[string]string, 1)
+	}
+	if rc.FallbackModel != "" {
+		delete(jobMeta, "original_model")
+		delete(jobMeta, "fallback_model")
+		delete(jobMeta, "org_provider_model_match")
 	}
 	// Async jobs always produce full stored responses; never replay HTTP
 	// conditional revalidation headers into the background worker.
@@ -124,7 +140,7 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		SubmitterOrgID:     caller.identity.OrgID,
 		SubmitterHash:      caller.keyHash,
 		EndpointType:       rc.EndpointType,
-		Request:            rc.Request,
+		Request:            queuedReq,
 		Metadata:           jobMeta,
 		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
 		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),
@@ -170,6 +186,9 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 // admitted the request. It never resolves a provider itself.
 func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) async.Executor {
 	jobRC := rc.CloneRequest()
+	if orgCfg != nil {
+		jobRC.AddLogSecrets(orgCfg.ProviderSecrets()...)
+	}
 	// Async results are JSON, and only a non-stream request runs the
 	// post-plugins (cost, credits, logging) inside the pipeline.
 	jobRC.IsStream = false
@@ -182,6 +201,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 
 	return func(ctx context.Context) (*async.Execution, error) {
 		jobRC.StartTime = time.Now()
+		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
 		jobCtx := withAsyncJobContext(routing.WithRetryOverrides(middleware.WithAuthorizationOf(ctx, admitted), retries))
 		// A key rotation promoted since the job was queued: run on the
 		// instance serving now (an org's own provider stays as captured).
@@ -197,6 +217,7 @@ func (h *Handlers) asyncExecutor(reqCtx context.Context, header http.Header, rc 
 				jobRC.Response = nil
 			}
 		}
+		models.AddContextLogSecrets(ctx, jobRC.LogSecrets()...)
 		result := &async.Execution{
 			Response:         jobRC.Response,
 			Provider:         jobRC.Provider,
@@ -368,7 +389,12 @@ func (h *Handlers) asyncCaller(w http.ResponseWriter, r *http.Request) (asyncCal
 			caller.identity = k.ScheduledIdentity()
 			caller.keyHash = k.KeyHash
 		} else if caller.rawKey != "" {
-			if k := h.keyStore.Authenticate(caller.rawKey); k != nil {
+			k, authErr := h.keyStore.AuthenticateContext(r.Context(), caller.rawKey)
+			if errors.Is(authErr, auth.ErrAuthStoreUnavailable) {
+				models.WriteError(w, middleware.ErrAuthStoreUnavailable())
+				return asyncCallerInfo{}, false
+			}
+			if k != nil {
 				caller.identity = k.ScheduledIdentity()
 				caller.keyHash = k.KeyHash
 			}

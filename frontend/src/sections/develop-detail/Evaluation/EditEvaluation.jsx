@@ -9,6 +9,7 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import { useSearchParams } from "react-router-dom";
 import EvalPickerDrawer from "src/sections/common/EvalPicker/EvalPickerDrawer";
 import { enqueueSnackbar } from "notistack";
+import { readInstanceDescription } from "../Common/EvaluationConfigure/instanceDescription";
 
 const EditEvaluation = ({
   module = "dataset-update",
@@ -31,14 +32,26 @@ const EditEvaluation = ({
     data: evalConfig,
     isError,
   } = useQuery({
-    queryKey: ["develop", "eval-template-config", configureEval?.id],
+    queryKey: [
+      "develop",
+      "eval-template-config",
+      configureEval?.id,
+      isExperimentPage ? experimentId : null,
+    ],
     queryFn: () =>
       axios.get(
         endpoints.develop.eval.getPreviouslyConfiguredEvalTemplateConfig(
           dataset,
           configureEval?.id,
         ),
-        { params: { eval_type: "user" } },
+        {
+          params: {
+            eval_type: "user",
+            ...(isExperimentPage && experimentId
+              ? { experiment_id: experimentId }
+              : {}),
+          },
+        },
       ),
     select: (d) => {
       if (d.data?.status === false) return null;
@@ -118,6 +131,7 @@ const EditEvaluation = ({
       // edit form pre-fills with the correct name and the edit endpoint
       // receives the right value.
       name: evalConfig.name,
+      instance_description: readInstanceDescription(evalConfig),
       evalType: evalConfig.eval_type || evalConfig.evalType,
       // API returns saved model as selected_model; fall back to model field
       model: evalConfig.selected_model || evalConfig.model,
@@ -172,6 +186,7 @@ const EditEvaluation = ({
       config: {
         mapping: cfg.mapping || {},
         config: cfg.config || {},
+        description: cfg.description ?? "",
         ...(cfg.params && Object.keys(cfg.params).length ? { params: cfg.params } : {}),
         ...(Object.keys(runConfig).length ? { run_config: runConfig } : {}),
       },
