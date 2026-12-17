@@ -80,9 +80,10 @@ def _ephemeral_keys_enabled() -> bool:
 
 def _ephemeral_keys_required() -> bool:
     # Off by default: a gateway that loads its keys from the control plane
-    # creates only keys that name an org_id and a user_id, and a key minted
-    # without an organization names neither, so there the launch uses the
-    # shared harness key.
+    # creates only keys that name an org_id and a user_id, a key minted
+    # without an organization names neither, and a key is bound to an
+    # organization only when the gateway serves it on managed models, so
+    # otherwise the launch uses the shared harness key.
     return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
 
 
@@ -128,6 +129,42 @@ def _build_gateway_admin_client():
         base_url=resolve_gateway_internal_url(),
         admin_token=admin_token,
     )
+
+
+def _org_served_by_managed_route(client, organization_id: object) -> bool:
+    """Whether a key bound to ``organization_id`` gets the gateway's managed route.
+
+    Reads the org config the gateway itself routes with. A bound key's call
+    goes to the org's own provider account when the org holds credentials for
+    it, to the managed route only when managed models are on, and is refused
+    otherwise (``providerForKey``). So the key is bound only when managed
+    models are on and the org holds no credentials of its own.
+    """
+    from agentcc.services.console_models import _has_credentials
+
+    try:
+        config = client.get_org_config(str(organization_id))
+    except Exception as exc:
+        logger.info(
+            "sandbox_ephemeral_key_org_config_unavailable",
+            organization_id=str(organization_id),
+            error_type=type(exc).__name__,
+        )
+        return False
+    if not isinstance(config, dict):
+        return False
+    managed = config.get("managed_models")
+    if not isinstance(managed, dict) or managed.get("enabled") is not True:
+        return False
+    providers = config.get("providers")
+    for provider in (providers if isinstance(providers, dict) else {}).values():
+        if (
+            isinstance(provider, dict)
+            and provider.get("enabled") is True
+            and _has_credentials(provider)
+        ):
+            return False
+    return True
 
 
 def _remember_key_id(run_id: str, key_id: str, ttl_seconds: int) -> None:
@@ -217,7 +254,9 @@ def issue_ephemeral_sandbox_key(
     The key stops working at ``expires_at``, even if it is never revoked.
     With ``organization_id``, the key is bound to that organization and to
     ``user_id`` (the organization's id when no person is recorded for the
-    run), and is billed ``platform_funded``.
+    run), and is billed ``platform_funded``. It is minted only when the
+    gateway serves that org on the managed route
+    (``_org_served_by_managed_route``); otherwise no key is minted.
     Returns ``None`` when the key cannot be created and
     ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default), so the
     caller keeps the deployment's ``AGENTCC_HARNESS_API_KEY``. Raises
@@ -240,6 +279,22 @@ def issue_ephemeral_sandbox_key(
         logger.warning(
             "sandbox_ephemeral_key_admin_token_missing",
             run_id=str(run_id),
+        )
+        return None
+
+    if organization_id and not _org_served_by_managed_route(client, organization_id):
+        # The launch keeps the shared harness key, which the gateway routes
+        # to its own providers whatever the org's settings are.
+        if _ephemeral_keys_required():
+            raise HostedHarnessError(
+                "sandbox_ephemeral_key_unavailable",
+                "sandbox runs require per-run ephemeral gateway keys, but the gateway does not serve this organization on Future AGI managed models",
+                status_code=503,
+            )
+        logger.info(
+            "sandbox_ephemeral_key_org_not_managed",
+            run_id=str(run_id),
+            organization_id=str(organization_id),
         )
         return None
 

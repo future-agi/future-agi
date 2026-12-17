@@ -51,22 +51,15 @@ func (h *KeyHandlers) SetKeyScopeSpend(spend *keyscope.Spend) {
 	h.spend = spend
 }
 
-// keyBudgetReport is a budgeted key's budget and its spend this period.
+// budgetReport is a budgeted key's budget and its spend this period.
 // State is "ok" with SpentUSD, "unreadable" when the spend store cannot be
 // read, or "invalid" when the key's budget entries do not parse.
-type keyBudgetReport struct {
-	LimitUSD *float64 `json:"limit_usd,omitempty"`
-	Period   string   `json:"period"`
-	SpentUSD *float64 `json:"spent_usd,omitempty"`
-	State    string   `json:"state"`
-}
-
-func (h *KeyHandlers) budgetReport(key *auth.APIKey) (keyBudgetReport, bool) {
+func (h *KeyHandlers) budgetReport(key *auth.APIKey) (gatewayadmin.KeyBudgetReport, bool) {
 	b, ok := keyscope.ParseBudget(key.Metadata)
 	if !ok {
-		return keyBudgetReport{}, false
+		return gatewayadmin.KeyBudgetReport{}, false
 	}
-	report := keyBudgetReport{Period: b.Period, State: "invalid"}
+	report := gatewayadmin.KeyBudgetReport{Period: b.Period, State: "invalid"}
 	if !b.Valid() {
 		return report, true
 	}
