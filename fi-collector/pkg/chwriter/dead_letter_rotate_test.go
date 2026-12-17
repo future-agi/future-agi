@@ -36,7 +36,7 @@ func TestDeadLetterReopensAfterRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	if err := w.appendDeadLetter([]map[string]any{{"id": "a"}, {"id": "b"}}); err != nil {
+	if err := w.appendDeadLetter([]map[string]any{{"id": "a"}, {"id": "b"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.deadLetterCurated("traces", []map[string]any{{"id": "c"}}, nil); errors.Is(err, ErrDeadLetterWrite) {
@@ -50,7 +50,7 @@ func TestDeadLetterReopensAfterRename(t *testing.T) {
 	if err := os.Rename(w.curatedDeadLetterFile(), curatedSnap); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.appendDeadLetter([]map[string]any{{"id": "d"}}); err != nil {
+	if err := w.appendDeadLetter([]map[string]any{{"id": "d"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.deadLetterCurated("traces", []map[string]any{{"id": "e"}}, nil); errors.Is(err, ErrDeadLetterWrite) {
@@ -84,7 +84,7 @@ func TestDeadLetterReopenRefusesPlantedSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	if err := w.appendDeadLetter([]map[string]any{{"id": "a"}}); err != nil {
+	if err := w.appendDeadLetter([]map[string]any{{"id": "a"}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(path, path+".old"); err != nil {
@@ -97,7 +97,7 @@ func TestDeadLetterReopenRefusesPlantedSymlink(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.appendDeadLetter([]map[string]any{{"id": "b"}}); err == nil {
+	if err := w.appendDeadLetter([]map[string]any{{"id": "b"}}, nil); err == nil {
 		t.Fatal("append followed a symlink planted at the dead-letter path")
 	}
 	if info, err := os.Stat(target); err != nil || info.Size() != 0 {
