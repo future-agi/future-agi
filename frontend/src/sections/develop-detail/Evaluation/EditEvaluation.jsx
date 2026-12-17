@@ -9,6 +9,10 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import { useSearchParams } from "react-router-dom";
 import EvalPickerDrawer from "src/sections/common/EvalPicker/EvalPickerDrawer";
 import { enqueueSnackbar } from "notistack";
+import {
+  configDescriptionField,
+  readInstanceDescription,
+} from "../Common/EvaluationConfigure/instanceDescription";
 
 const EditEvaluation = ({
   module = "dataset-update",
@@ -118,6 +122,7 @@ const EditEvaluation = ({
       // edit form pre-fills with the correct name and the edit endpoint
       // receives the right value.
       name: evalConfig.name,
+      instance_description: readInstanceDescription(evalConfig),
       evalType: evalConfig.eval_type || evalConfig.evalType,
       // API returns saved model as selected_model; fall back to model field
       model: evalConfig.selected_model || evalConfig.model,
@@ -172,6 +177,10 @@ const EditEvaluation = ({
       config: {
         mapping: cfg.mapping || {},
         config: cfg.config || {},
+        // The dataset picker sends a string (including "") so a note can be
+        // cleared. Experiment edits and any host that omits the key must not
+        // gain a blank description.
+        ...configDescriptionField(cfg.description, !isExperimentPage),
         ...(cfg.params && Object.keys(cfg.params).length ? { params: cfg.params } : {}),
         ...(Object.keys(runConfig).length ? { run_config: runConfig } : {}),
       },

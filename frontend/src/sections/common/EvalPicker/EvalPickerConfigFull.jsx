@@ -91,6 +91,7 @@ import {
   normalizeEvalPickerEval,
 } from "./evalPickerValue";
 import { getEvalBaseName } from "src/sections/common/EvaluationDrawer/common";
+import { readInstanceDescription } from "src/sections/develop-detail/Common/EvaluationConfigure/instanceDescription";
 import {
   canonicalEntries,
   extractVariablesFromMessages,
@@ -432,6 +433,10 @@ const EvalPickerConfigFull = ({
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
   const [evalName, setEvalName] = useState("");
+  // Instance note on UserEvalMetric.config.description. Only dataset bindings
+  // have this field; other hosts keep their config free of a blank key.
+  const showInstanceDescription = source === "dataset";
+  const [evalDescription, setEvalDescription] = useState("");
   // A saved eval can be renamed only where its edit saves through
   // edit_and_run_user_eval, which validates the name and renames the eval's
   // columns with it. Other hosts drop the name on edit or rename the eval
@@ -1185,6 +1190,12 @@ const EvalPickerConfigFull = ({
     );
 
     if (isEditMode) setEvalName(evalData?.name || fullEval?.name || "");
+    setEvalDescription(
+      isEditMode && showInstanceDescription
+        ? readInstanceDescription(evalData) ||
+            readInstanceDescription(normalizedEvalData)
+        : "",
+    );
     setIsDirty(false);
     setDataReady(true);
     setHydratedVersionId(selectedVersionId);
@@ -1202,6 +1213,7 @@ const EvalPickerConfigFull = ({
     normalizedFullEval,
     normalizedEvalData,
     isEditMode,
+    showInstanceDescription,
     evalData,
     versionSelectionChanged,
     loadedVersion,
@@ -1507,6 +1519,12 @@ const EvalPickerConfigFull = ({
           [truncatedBase, sourceSlug, stamp].filter(Boolean).join("_"),
         );
       }
+      setEvalDescription(
+        isEditMode && showInstanceDescription
+          ? readInstanceDescription(evalData) ||
+              readInstanceDescription(normalizedEvalData)
+          : "",
+      );
 
       initialLoadDone.current = true;
       setDataReady(true);
@@ -1683,6 +1701,7 @@ const EvalPickerConfigFull = ({
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
         composite_weight_overrides: compositeChildWeights,
+        ...(showInstanceDescription ? { description: evalDescription } : {}),
       };
     }
 
@@ -1748,6 +1767,7 @@ const EvalPickerConfigFull = ({
       knowledge_bases: knowledgeBaseIds,
       data_injection: dataInjection,
       error_localizer_enabled: errorLocalizerActive,
+      ...(showInstanceDescription ? { description: evalDescription } : {}),
     };
   }, [
     templateId,
@@ -1755,6 +1775,8 @@ const EvalPickerConfigFull = ({
     selectedBaseConfig,
     evalData,
     evalName,
+    evalDescription,
+    showInstanceDescription,
     isEditMode,
     model,
     sourceMapping,
@@ -2677,6 +2699,27 @@ const EvalPickerConfigFull = ({
           sx={{ "& .MuiInputBase-root": { fontSize: "12px", height: 32 } }}
         />
       </Box>
+
+      {showInstanceDescription && (
+        <Box sx={{ pb: 1.5, flexShrink: 0 }}>
+          <Typography variant="subtitle2" sx={{ mb: 0.5 }}>
+            Description
+          </Typography>
+          <TextField
+            fullWidth
+            size="small"
+            multiline
+            minRows={3}
+            placeholder="Describe this evaluation (optional)"
+            value={evalDescription}
+            onChange={(e) => {
+              setEvalDescription(e.target.value);
+              setIsDirty(true);
+            }}
+            helperText="Optional. Saved with this evaluation."
+          />
+        </Box>
+      )}
 
       <Divider />
 

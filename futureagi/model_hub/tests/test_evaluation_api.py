@@ -266,6 +266,92 @@ class TestAddUserEvalView:
 
         assert response.status_code == status.HTTP_200_OK
 
+    def test_add_user_eval_persists_instance_description(
+        self, auth_client, dataset, eval_template
+    ):
+        """Instance notes travel inside config and come back apart from the template."""
+        eval_template.description = "Template blurb"
+        eval_template.config = {"config": {}, "required_keys": []}
+        eval_template.save(update_fields=["description", "config"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "noted-eval",
+                "template_id": str(eval_template.id),
+                "config": {
+                    "mapping": {},
+                    "config": {},
+                    "description": "Checks this dataset's replies",
+                    "reason_column": False,
+                },
+                "run": False,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+
+        metric = UserEvalMetric.objects.get(name="noted-eval", dataset=dataset)
+        assert metric.config["description"] == "Checks this dataset's replies"
+
+        structure = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_eval_structure/{metric.id}/",
+            {"eval_type": "user"},
+        )
+        assert structure.status_code == status.HTTP_200_OK, structure.data
+        eval_payload = structure.data["result"]["eval"]
+        assert eval_payload["description"] == "Template blurb"
+        assert eval_payload["instance_description"] == "Checks this dataset's replies"
+
+        edited = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {
+                "name": "noted-eval",
+                "config": {
+                    "mapping": {},
+                    "config": {},
+                    "description": "",
+                    "reason_column": False,
+                },
+                "run": False,
+            },
+            format="json",
+        )
+        assert edited.status_code == status.HTTP_200_OK, edited.data
+        metric.refresh_from_db()
+        assert metric.config["description"] == ""
+
+        listed = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/",
+            {"eval_type": "user"},
+        )
+        assert listed.status_code == status.HTTP_200_OK, listed.data
+        match = next(
+            item
+            for item in listed.data["result"]["evals"]
+            if item["name"] == "noted-eval"
+        )
+        assert match["description"] == "Template blurb"
+        assert match["instance_description"] == ""
+
+    def test_add_user_eval_without_description_leaves_config_key_absent(
+        self, auth_client, dataset, eval_template
+    ):
+        """A save that omits the note must not invent a blank description key."""
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "plain-eval",
+                "template_id": str(eval_template.id),
+                "config": {"mapping": {}, "config": {}, "reason_column": False},
+                "run": False,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(name="plain-eval", dataset=dataset)
+        assert "description" not in (metric.config or {})
+
     def test_add_user_eval_with_template(
         self, auth_client, dataset, output_column, eval_template
     ):

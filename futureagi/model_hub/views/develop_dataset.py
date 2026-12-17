@@ -305,6 +305,7 @@ from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
     grid_eval_column_status,
+    instance_description_from_config,
 )
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
@@ -8946,6 +8947,7 @@ class GetEvalStructureView(APIView):
             "reason_column": eval.config.get("reason_column", False),
             "eval_tags": template.eval_tags,
             "description": template.description,
+            "instance_description": instance_description_from_config(eval.config),
             "required_keys": template.config.get("required_keys", []),
             "optional_keys": template.config.get("optional_keys", []),
             "variable_keys": template.config.get("variable_keys", []),
@@ -17069,6 +17071,9 @@ class GetCompareEvalsListView(APIView):
                         "eval_required_keys": template.config.get("required_keys", []),
                         "eval_template_tags": template.eval_tags,
                         "description": template.description,
+                        "instance_description": instance_description_from_config(
+                            eval.config
+                        ),
                         "model": eval.config.get("config", {}).get("model", ""),
                         "column_id": column_map.get(str(eval.id), None),
                         "last_updated": eval.updated_at,

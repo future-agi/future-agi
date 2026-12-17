@@ -136,7 +136,6 @@ describe("evaluation instance description", () => {
   it.each([
     ["dataset Save", {}, "Save", "/eval/add", false],
     ["dataset Save and Run", {}, "Save and Run", "/eval/add", true],
-    ["experiment Save and Run", { experimentEval: { experimentId: "experiment-1" } }, "Save and Run", "/experiment/eval/add", true],
     ["dataset edit", { selectedEval: { id: "eval-1", evalType: "user" } }, "Save", "/eval/edit", false],
   ])("includes instance notes in the persisted config for %s", async (_name, props, button, endpoint, run) => {
     renderForm(props);
@@ -154,14 +153,23 @@ describe("evaluation instance description", () => {
     expect(payload).not.toHaveProperty("description");
   });
 
+  it("does not write a description key for experiment evaluations", async () => {
+    renderForm({ experimentEval: { experimentId: "experiment-1" } });
+    await screen.findByRole("textbox", { name: "Name" });
+    expect(screen.queryByRole("textbox", { name: "Description" })).not.toBeInTheDocument();
+    const [url, payload] = await save("Save and Run");
+    expect(url).toBe("/experiment/eval/add");
+    expect(payload.run).toBe(true);
+    expect(payload.config).toEqual({ mapping: {}, config: {}, reason_column: true });
+    expect(payload.config).not.toHaveProperty("description");
+    expect(payload).not.toHaveProperty("description");
+  });
+
   describe.each([
     ["Save", false],
     ["Save and Run", true],
   ])("compare evaluation %s", (button, run) => {
-    it.each([
-      ["multiline", description],
-      ["empty", ""],
-    ])("includes %s instance notes in the observe callback config", async (_name, notes) => {
+    it("omits instance notes from the observe callback", async () => {
       const onFormSave = vi.fn();
       const selectedEval = { id: "template-1", name: "quality-eval", evalType: "preset" };
       axios.get.mockResolvedValue({
@@ -172,29 +180,27 @@ describe("evaluation instance description", () => {
         },
       });
       renderForm({ module: "observe", onFormSave, selectedEval });
-      fireEvent.change(await screen.findByRole("textbox", { name: "Description" }), {
-        target: { value: notes },
-      });
+      await screen.findByRole("textbox", { name: "Name" });
+      expect(screen.queryByRole("textbox", { name: "Description" })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: button, exact: true }));
       await waitFor(() => expect(onFormSave).toHaveBeenCalledTimes(1));
       // Compare saves keep the payload they sent before the description field
       // (form keys saveAsTemplate and config.reasonColumn as the form holds
-      // them) and only add the notes inside config.
+      // them) and do not add a description key.
       expect(onFormSave).toHaveBeenCalledWith({
         name: "quality-eval",
-        description: notes,
         selectedEval,
         run,
         saveAsTemplate: false,
         config: {
-          description: notes,
           mapping: {},
           config: { enabled: false },
           reasonColumn: true,
         },
       });
       const [payload] = onFormSave.mock.calls[0];
-      expect(payload.config.description).toBe(notes);
+      expect(payload).not.toHaveProperty("description");
+      expect(payload.config).not.toHaveProperty("description");
       expect(payload).not.toHaveProperty("save_as_template");
       expect(payload.config).not.toHaveProperty("reason_column");
       expect(axios.post).not.toHaveBeenCalled();
@@ -231,16 +237,17 @@ describe("evaluation instance description", () => {
     });
   });
 
-  it("retains notes in the prompt evaluation selection callback", async () => {
+  it("does not attach a description to a prompt evaluation selection", async () => {
     const setEvalsConfigs = vi.fn();
     renderForm({ module: "prompt", evalsConfigs: [], setEvalsConfigs });
-    fireEvent.change(await screen.findByRole("textbox", { name: "Description" }), {
-      target: { value: description },
-    });
+    await screen.findByRole("textbox", { name: "Name" });
+    expect(screen.queryByRole("textbox", { name: "Description" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
     await waitFor(() => expect(setEvalsConfigs).toHaveBeenCalledWith([
-      { id: "template-1", name: "quality-eval", mapping: {}, config: {}, description },
+      { id: "template-1", name: "quality-eval", mapping: {}, config: {} },
     ]));
+    const [saved] = setEvalsConfigs.mock.calls[0][0];
+    expect(saved).not.toHaveProperty("description");
     expect(axios.post).not.toHaveBeenCalled();
   });
 });

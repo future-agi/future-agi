@@ -35,6 +35,10 @@ import RulePromptInput from "./RulePromptInput";
 import ListInput from "./ListInput";
 import EvaluationTest from "./EvaluationTest";
 import { generateValidationSchema } from "./validation";
+import {
+  configDescriptionField,
+  readInstanceDescription,
+} from "./instanceDescription";
 import ModelSelectInput from "./ModelSelectInput";
 import {
   allowedColumnFilter,
@@ -204,7 +208,8 @@ def main():
   return {
     // Auto-generate name from eval template
     name: editMode ? evalConfig?.name : getEvalBaseName(evalConfig),
-    description: editMode ? evalConfig?.instance_description ?? "" : "",
+    // Instance note only. The template description stays helper text on Name.
+    description: editMode ? readInstanceDescription(evalConfig) : "",
     saveAsTemplate: false,
     config: {
       mapping,
@@ -241,6 +246,10 @@ const EvaluationConfigureFormChild = ({
   setIsFormDirty,
   isPhone = false,
 }) => {
+  // Prompt, compare, and experiment configs are not dataset bindings. Leave
+  // their config JSON alone instead of writing a blank description key.
+  const showInstanceDescription =
+    module !== "prompt" && module !== "observe" && !experimentEval;
   const allowedColumns = useMemo(
     () => allowedColumnFilter(evalConfig, allColumns),
     [allColumns, evalConfig],
@@ -331,7 +340,7 @@ const EvaluationConfigureFormChild = ({
       config: {
         ...configRest,
         // Instance notes belong to the binding, not the shared eval template.
-        ...(description !== undefined && { description }),
+        ...configDescriptionField(description, showInstanceDescription),
         ...(reasonColumn !== undefined && { reason_column: reasonColumn }),
       },
     };
@@ -414,7 +423,7 @@ const EvaluationConfigureFormChild = ({
       mapping: data.config.mapping,
       id: selectedEval?.id,
       name: data.name,
-      description: data.description,
+      ...configDescriptionField(data.description, showInstanceDescription),
     };
     setEvalsConfigs([...evalsConfigs, config]);
     if (handleLabelsAdd) handleLabelsAdd(null);
@@ -500,14 +509,17 @@ const EvaluationConfigureFormChild = ({
           />
         }
       />
-      <FormTextFieldV2
-        fieldName="description"
-        control={control}
-        label="Description"
-        placeholder="Describe this evaluation (optional)"
-        multiline
-        minRows={3}
-      />
+      {showInstanceDescription && (
+        <FormTextFieldV2
+          fieldName="description"
+          control={control}
+          label="Description"
+          placeholder="Describe this evaluation (optional)"
+          helperText="Optional. Saved with this evaluation."
+          multiline
+          minRows={3}
+        />
+      )}
       <ShowComponent condition={requiredKeys?.length > 0}>
         <Box sx={isPhone ? { ...inputsSx, ...phoneMappingRowsSx } : inputsSx}>
           <Typography color="text.secondary" fontWeight={600} fontSize="12px">
@@ -808,19 +820,21 @@ const EvaluationConfigureFormChild = ({
                   return;
                 }
                 if (module === "observe" && onFormSave) {
-                  handleSubmit((formData) =>
+                  handleSubmit((formData) => {
+                    const { description, ...formRest } = formData;
                     onFormSave({
-                      ...formData,
+                      ...formRest,
                       config: {
                         ...formData.config,
-                        ...(formData.description !== undefined && {
-                          description: formData.description,
-                        }),
+                        ...configDescriptionField(
+                          description,
+                          showInstanceDescription,
+                        ),
                       },
                       selectedEval,
                       run: false,
-                    }),
-                  )();
+                    });
+                  })();
                   return;
                 }
                 editMode
@@ -840,19 +854,21 @@ const EvaluationConfigureFormChild = ({
               color="primary"
               onClick={() => {
                 if (module === "observe" && onFormSave) {
-                  handleSubmit((formData) =>
+                  handleSubmit((formData) => {
+                    const { description, ...formRest } = formData;
                     onFormSave({
-                      ...formData,
+                      ...formRest,
                       config: {
                         ...formData.config,
-                        ...(formData.description !== undefined && {
-                          description: formData.description,
-                        }),
+                        ...configDescriptionField(
+                          description,
+                          showInstanceDescription,
+                        ),
                       },
                       selectedEval,
                       run: true,
-                    }),
-                  )();
+                    });
+                  })();
                   return;
                 }
                 editMode
