@@ -90,13 +90,14 @@ export const deploymentRequest = {
     path: deploymentRoutes.one(id),
     destructive: true,
   }),
-  updateScaling: (id, scaling) => ({
+  updateScaling: (id, { min, max, expectedGeneration } = {}) => ({
     id: "deployments.updateScaling",
-    title: "Update scaling and concurrency limits",
+    title: "Update replica scaling limits",
     route: `PUT ${DEPLOYMENT}/scaling`,
     method: "PUT",
     path: deploymentRoutes.scaling(id),
-    json: scaling,
+    json: { min, max, expectedGeneration },
+    idempotent: "scaling",
   }),
   updateTracing: (id, tracing) => ({
     id: "deployments.updateTracing",

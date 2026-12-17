@@ -35,6 +35,10 @@ from simulate.models import (
     SimulationRunPolicy,
     TestExecution,
 )
+from simulate.services.credit_cap_migration import (
+    RUN_BUDGET_UNIT_USD,
+    job_dollar_cap,
+)
 from simulate.services.harness_environment import _VOICE_CONNECTORS
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
@@ -690,10 +694,11 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=attempt.job_id
         )
+        max_credits = job_dollar_cap(job)
         limit_hit = False
         if (
             decision["allowed"]
-            and job.max_credits is not None
+            and max_credits is not None
             and is_cloud_billing_active()
         ):
             try:
@@ -716,16 +721,16 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
                     "reason": "Unable to verify run credit limit right now.",
                 }
             else:
-                if projected_credits >= job.max_credits:
+                if projected_credits >= max_credits:
                     limit_hit = True
                     decision = {
                         "allowed": False,
                         "error_code": "RUN_CREDIT_LIMIT",
                         "reason": (
-                            f"This run reached its limit of {job.max_credits} credits."
+                            f"This run reached its limit of {max_credits} credits."
                         ),
                         "current_usage": spent_credits,
-                        "limit": float(job.max_credits),
+                        "limit": float(max_credits),
                     }
         metadata = dict(job.payload.get("metadata") or {})
         update_fields: list[str] = []
@@ -855,7 +860,11 @@ def record_native_org_usage_refusal(
                     budget = (
                         dict(existing_budget)
                         if isinstance(existing_budget, dict)
-                        else {"max_credits": None, "eval_cost_usd": "0.0000"}
+                        else {
+                            "max_credits": None,
+                            "eval_cost_usd": "0.0000",
+                            "unit": RUN_BUDGET_UNIT_USD,
+                        }
                     )
                     budget["usage_limit"] = {
                         "allowed": False,
@@ -3013,7 +3022,8 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
     validate_cancellation_reason(RUN_CREDIT_LIMIT_CANCEL_REASON)
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
-        if job.max_credits is None:
+        max_credits = job_dollar_cap(job)
+        if max_credits is None:
             return False
         try:
             with transaction.atomic():
@@ -3027,15 +3037,15 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
         except Exception:
             logger.exception("sandbox_tick_cap_check_failed job_id=%s", job.id)
             return False
-        if projected_credits < job.max_credits:
+        if projected_credits < max_credits:
             return False
         metadata = dict((job.payload or {}).get("metadata") or {})
         metadata["usage_limit"] = {
             "allowed": False,
             "error_code": "RUN_CREDIT_LIMIT",
-            "reason": f"This run reached its limit of {job.max_credits} credits.",
+            "reason": f"This run reached its limit of {max_credits} credits.",
             "current_usage": spent_credits,
-            "limit": float(job.max_credits),
+            "limit": float(max_credits),
         }
         job.payload = {**(job.payload or {}), "metadata": metadata}
         update_fields = ["payload", "updated_at"]
