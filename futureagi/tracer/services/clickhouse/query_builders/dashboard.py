@@ -4237,34 +4237,50 @@ class DashboardQueryBuilder:
 
                 # Scope the eval rows to the workspace (or organization when no
                 # workspace is set) and skip deleted rows, like the other eval
-                # joins.
+                # joins. Restrict the physical read to the immutable tenant,
+                # template, and time dimensions before collapsing row versions
+                # with LIMIT 1 BY id so ClickHouse avoids an unbounded FINAL
+                # merge across the tenant's full usage_apicalllog history.
                 params["organization_id"] = self.organization_id
                 params["workspace_id"] = self.workspace_id
+                if "start_date" not in params or "end_date" not in params:
+                    start_date, end_date = self.parse_time_range()
+                    params.setdefault("start_date", start_date)
+                    params.setdefault("end_date", end_date)
                 eval_scope = (
                     f"{alias}.workspace_id = toUUID(%(workspace_id)s)"
                     if self.workspace_id
                     else f"{alias}.organization_id = toUUID(%(organization_id)s)"
                 )
                 scan_alias = f"usage_{alias}_scan"
+                latest_alias = f"usage_{alias}_latest"
                 scan_scope = (
                     f"{scan_alias}.workspace_id = toUUID(%(workspace_id)s)"
                     if self.workspace_id
                     else f"{scan_alias}.organization_id = toUUID(%(organization_id)s)"
                 )
-                # The tombstone predicate stays on the scan alias: the v2
-                # builder keeps ``_peerdb_is_deleted`` only on ``usage_*``
-                # aliases and on aliases written right after the table name.
+                # Keep the CDC columns on ``usage_*`` aliases so the v2
+                # builder preserves ``_peerdb_version`` and
+                # ``_peerdb_is_deleted``. Live/status predicates deliberately
+                # stay outside LIMIT 1 BY so a tombstone cannot resurrect an
+                # older successful version.
                 eval_rows = (
                     "(SELECT "
-                    "toUInt8(1) AS eval_matched, "
-                    f"{_usage_eval_latest_projection(scan_alias)} "
-                    f"FROM usage_apicalllog AS {scan_alias} FINAL "
-                    f"WHERE {scan_scope} "
-                    f"AND eval_project_id != toUUID('{NIL_UUID}') "
+                    f"toUInt8(1) AS eval_matched, {latest_alias}.* "
+                    "FROM ("
+                    f"SELECT {_usage_eval_latest_projection(scan_alias)} "
+                    f"FROM usage_apicalllog AS {scan_alias} "
+                    f"PREWHERE {scan_scope} "
                     f"AND {scan_alias}.source_id = %({param_key})s "
-                    f"AND {scan_alias}.status = 'success' "
-                    f"AND {scan_alias}._peerdb_is_deleted = 0 "
-                    f"AND {scan_alias}.deleted = 0)"
+                    f"AND {scan_alias}.created_at >= %(start_date)s "
+                    f"AND {scan_alias}.created_at < %(end_date)s "
+                    f"ORDER BY {scan_alias}._peerdb_version DESC "
+                    f"LIMIT 1 BY {scan_alias}.id"
+                    f") AS {latest_alias} "
+                    f"WHERE {latest_alias}._peerdb_is_deleted = 0 "
+                    f"AND {latest_alias}.deleted = 0 "
+                    f"AND {latest_alias}.status = 'success' "
+                    f"AND {latest_alias}.eval_project_id != toUUID('{NIL_UUID}'))"
                 )
                 join_clause = (
                     f"LEFT JOIN {eval_rows} AS {alias} "

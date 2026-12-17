@@ -6760,10 +6760,20 @@ class TestDashboardQueryBuilder:
         assert "ev0.organization_id" not in join
         assert "usage_ev0_scan.workspace_id = toUUID(%(workspace_id)s) " in join
         assert "usage_ev0_scan.organization_id =" not in join
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
+        assert "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+        assert "AND usage_ev0_scan.created_at < %(end_date)s " in join
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in join
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["workspace_id"] == workspace_id
         assert params["organization_id"] == org_id
+        assert "start_date" in params
+        assert "end_date" in params
 
         join, params = _breakdown_join({"organization_id": org_id})
         assert project_and_trace in join
@@ -6771,9 +6781,19 @@ class TestDashboardQueryBuilder:
         assert "ev0.workspace_id" not in join
         assert "usage_ev0_scan.organization_id = toUUID(%(organization_id)s) " in join
         assert "usage_ev0_scan.workspace_id =" not in join
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in join
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
+        assert "AND usage_ev0_scan.created_at >= %(start_date)s " in join
+        assert "AND usage_ev0_scan.created_at < %(end_date)s " in join
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in join
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in join
         assert join.endswith("AND ev0.deleted = 0")
         assert params["organization_id"] == org_id
+        assert "start_date" in params
+        assert "end_date" in params
 
     def test_eval_metric_breakdown_join_reads_project_from_eval_config_sql(self):
         """SQL shape only: the eval side of the join names its project with the
@@ -6812,11 +6832,12 @@ class TestDashboardQueryBuilder:
         # with toUUIDOrZero.
         assert (
             f"toUUIDOrZero({_SOURCE_PROJECT_EXPR}) AS eval_project_id "
-            "FROM usage_apicalllog AS usage_ev0_scan FINAL "
+            "FROM usage_apicalllog AS usage_ev0_scan PREWHERE "
         ) in join
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in join
         assert (
-            "AND eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
-            in join
+            "AND usage_ev0_latest.eval_project_id != "
+            "toUUID('00000000-0000-0000-0000-000000000000')" in join
         )
         assert (
             " AS ev0 ON ev0.eval_project_id = s.project_id "
@@ -7010,8 +7031,9 @@ class TestDashboardQueryBuilder:
             "if(ifNull(ev0.eval_matched, 0) = 0, '(not set)', "
         )
         assert "ev0.id IS NULL" not in info["expr"]
-        assert "toUInt8(1) AS eval_matched, " in info["join"]
-        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL " in info["join"]
+        assert "toUInt8(1) AS eval_matched, usage_ev0_latest.* " in info["join"]
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in info["join"]
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in info["join"]
 
     @pytest.mark.integration
     def test_eval_metric_breakdown_label_is_not_set_for_unmatched_spans(
@@ -11402,10 +11424,18 @@ class TestDashboardV2RewriteRouting:
             "AS ev0 ON ev0.eval_project_id = s.project_id "
             "AND ev0.eval_trace_id = s.trace_id "
         ) in sql
-        assert "FROM usage_apicalllog AS usage_ev0_scan FINAL" in sql
+        assert "FROM usage_apicalllog AS usage_ev0_scan PREWHERE " in sql
+        assert "usage_apicalllog AS usage_ev0_scan FINAL" not in sql
+        assert "AND usage_ev0_scan.created_at >= %(start_date)s " in sql
+        assert "AND usage_ev0_scan.created_at < %(end_date)s " in sql
+        assert (
+            "ORDER BY usage_ev0_scan._peerdb_version DESC "
+            "LIMIT 1 BY usage_ev0_scan.id) AS usage_ev0_latest "
+        ) in sql
         # The usage table keeps its CDC column names under the v2 rewrite.
-        assert "AND usage_ev0_scan._peerdb_is_deleted = 0 " in sql
+        assert "WHERE usage_ev0_latest._peerdb_is_deleted = 0 " in sql
         assert "usage_ev0_scan.is_deleted" not in sql
+        assert "usage_ev0_latest.is_deleted" not in sql
         assert "ev0.is_deleted" not in sql
 
     @pytest.mark.parametrize("mode", ["legacy", "v2-physical", "v2-latest"])
