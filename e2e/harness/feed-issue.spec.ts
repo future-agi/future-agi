@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+// The feed reads are Enterprise-only: the licensed customer's org may use them (lib/licensed-customer.ts).
 import { test, expect } from '../lib/licensed-customer';
 
 // Test-image-only E2EIssueRequest; production never registers this endpoint.

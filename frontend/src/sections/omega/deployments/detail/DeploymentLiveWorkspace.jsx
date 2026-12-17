@@ -266,7 +266,7 @@ export function TestEndpointPanel({
                 bgcolor: "background.neutral",
                 color: "text.primary",
                 fontFamily: MONO,
-                fontSize: 11.5,
+                fontSize: 11,
                 overflowX: "auto",
                 maxHeight: 200,
               }}
@@ -334,7 +334,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
   const metrics = deployment.metrics || {};
   const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
-  const scaling = normalizeScaling(deployment.scaling);
+  const scaling = normalizeScaling(deployment.scale ?? deployment.scaling);
   const tracing = normalizeTracing(deployment.tracing, deployment.observe);
 
   const hasLatency =
@@ -623,14 +623,14 @@ export function DeploymentLiveLogs({ deployment }) {
           bgcolor: "background.neutral",
           color: "text.primary",
           fontFamily: MONO,
-          fontSize: 12.5,
+          fontSize: 12,
           display: "flex",
           flexDirection: "column",
           gap: 0.75,
         }}
       >
         {logs.length === 0 ? (
-          <Typography sx={{ fontFamily: MONO, fontSize: 12.5, color: "text.secondary" }}>
+          <Typography sx={{ fontFamily: MONO, fontSize: 12, color: "text.secondary" }}>
             No matching log entries. Use Test Endpoint to generate live invocations.
           </Typography>
         ) : (
@@ -641,7 +641,7 @@ export function DeploymentLiveLogs({ deployment }) {
             >
               <Typography
                 component="span"
-                sx={{ fontFamily: MONO, fontSize: 11.5, color: "text.tertiary", flexShrink: 0 }}
+                sx={{ fontFamily: MONO, fontSize: 11, color: "text.tertiary", flexShrink: 0 }}
               >
                 {entry.ts ? new Date(entry.ts).toLocaleTimeString() : "--:--:--"}
               </Typography>
@@ -665,14 +665,14 @@ export function DeploymentLiveLogs({ deployment }) {
               {entry.revision && (
                 <Typography
                   component="span"
-                  sx={{ fontFamily: MONO, fontSize: 11.5, color: "status.info.fg", flexShrink: 0 }}
+                  sx={{ fontFamily: MONO, fontSize: 11, color: "status.info.fg", flexShrink: 0 }}
                 >
                   [{entry.revision}]
                 </Typography>
               )}
               <Typography
                 component="span"
-                sx={{ fontFamily: MONO, fontSize: 12.5, color: "text.primary", wordBreak: "break-word" }}
+                sx={{ fontFamily: MONO, fontSize: 12, color: "text.primary", wordBreak: "break-word" }}
               >
                 {entry.message}
               </Typography>
@@ -1181,8 +1181,8 @@ export function DeploymentEnvSecretsPane({ deployment }) {
   const scope = useScope();
 
   const savedScaling = useMemo(
-    () => normalizeScaling(deployment.scaling),
-    [deployment.scaling],
+    () => normalizeScaling(deployment.scale ?? deployment.scaling),
+    [deployment.scale, deployment.scaling],
   );
   const savedTracing = useMemo(
     () => normalizeTracing(deployment.tracing, deployment.observe),
@@ -1219,7 +1219,16 @@ export function DeploymentEnvSecretsPane({ deployment }) {
     setScalingError("");
     setScalingNotice("");
     try {
-      const updated = await api.updateScaling(deployment.id, nextScaling);
+      const expectedGeneration =
+        nextScaling.generation ??
+        deployment.scale?.generation ??
+        deployment.generation;
+      const scalePayload = {
+        min: nextScaling.minReplicas,
+        max: nextScaling.maxReplicas,
+        ...(expectedGeneration !== undefined ? { expectedGeneration } : {}),
+      };
+      const updated = await api.updateScaling(deployment.id, scalePayload);
       if (updated?.id) {
         queryClient.setQueryData(deploymentKeys.one(scope, deployment.id), updated);
       }
@@ -1295,6 +1304,7 @@ export function DeploymentEnvSecretsPane({ deployment }) {
         <ScalingControlsSection
           value={scalingDraft}
           onChange={setScalingDraft}
+          editableReplicaPolicy={false}
           onSave={handleSaveScaling}
           saving={scalingSaving}
           dirty={scalingDirty}

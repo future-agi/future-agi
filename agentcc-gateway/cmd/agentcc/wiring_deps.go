@@ -9,6 +9,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -70,6 +71,7 @@ type wiringDeps struct {
 
 	// Set before the afterServer callbacks run. main remains the OTel shutdown owner.
 	otelPlugin *otelplugin.Plugin
+	metrics    *metrics.Registry
 	engine     *pipeline.Engine
 	server     *server.Server
 	handlers   *server.Handlers

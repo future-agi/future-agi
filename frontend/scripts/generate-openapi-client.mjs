@@ -345,6 +345,8 @@ const NULLABLE_FIELDS_ONLY = {
   EvalBindingSummary: ["name", "avg_score"],
   // A template reports no total when none of its bindings has anything graded.
   EvalTemplateSummary: ["total_pass_rate", "total_avg", "total_choices_avg"],
+  // A run with no optimiser analysis yet returns { response: null, status: "completed" }.
+  OptimiserAnalysisResultPayload: ["response"],
 };
 const NULLABLE_REFS = {
   // A checking or paused adaptation has no final proof, failure, or composition yet.
