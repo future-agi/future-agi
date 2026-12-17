@@ -13,6 +13,18 @@ from rest_framework.views import APIView
 from agentcc.services.managed_tool_pricing import get_managed_tool_price_cards_payload
 
 
+def _matches_mcp_internal_secret(request) -> bool:
+    from agentcc.services.managed_connector_catalog import internal_mcp_secret
+
+    expected = internal_mcp_secret()
+    if not expected:
+        return False
+    provided = (request.headers.get("X-Agentcc-MCP-Internal") or "").strip()
+    if not provided:
+        return False
+    return hmac.compare_digest(provided, expected)
+
+
 def _is_authorized_gateway_or_staff(request) -> bool:
     user = getattr(request, "user", None)
     if (
@@ -21,15 +33,7 @@ def _is_authorized_gateway_or_staff(request) -> bool:
         and getattr(user, "is_staff", False)
     ):
         return True
-    from agentcc.services.managed_connector_catalog import internal_mcp_secret
-
-    mcp_secret = internal_mcp_secret()
-    sent_internal = (request.headers.get("X-Agentcc-MCP-Internal") or "").strip()
-    if (
-        mcp_secret is not None
-        and sent_internal
-        and hmac.compare_digest(sent_internal, mcp_secret)
-    ):
+    if _matches_mcp_internal_secret(request):
         return True
     expected = (os.environ.get("AGENTCC_ADMIN_TOKEN") or "").strip()
     if not expected:

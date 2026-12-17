@@ -2822,6 +2822,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ).first()
         mcp = (cfg.mcp or {}) if cfg else {}
         servers = mcp.get("servers") or {}
+
+        def _env_flag(name: str, default: bool = True) -> bool:
+            raw = os.environ.get(name)
+            if raw is None or not raw.strip():
+                return default
+            return raw.strip().lower() not in {"0", "false", "no", "off"}
+
         payload: dict[str, Any] = {
             "enabled": mcp.get("enabled") is True,
             "sessions": 0,
@@ -2829,6 +2836,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "resources": 0,
             "prompts": 0,
             "servers": [{"id": sid, "status": "configured"} for sid in servers],
+            "features": {
+                "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
+                "virtual_servers": _env_flag(
+                    "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED", True
+                ),
+                "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
+                "credential_vault": _env_flag(
+                    "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
+                ),
+                "client_oauth": _env_flag("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", True),
+            },
         }
         caps = probe_gateway_runtime_capabilities()
         profile = caps.get("deployment_profile")
