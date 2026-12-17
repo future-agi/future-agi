@@ -35,6 +35,10 @@ import { useGenerateRows } from "src/sections/common/AddData/GenerateRowsDialog"
 import SyntheticMoreAction from "src/sections/common/AddData/SyntheticMoreAction";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import {
+  DynamicColumnOriginTypes,
+  DynamicColumnOriginTypeToOperationType,
+} from "../DataTab/common";
 import { getCreatedRowsDatasetId } from "./createDatasetRowsResponse";
 import CustomTooltip from "src/components/tooltip";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
@@ -117,6 +121,8 @@ const StyledButton = styled(Button)(({ theme }) => ({
     backgroundColor: theme.palette.action.hover,
   },
 }));
+
+const getOriginType = (item) => item?.originType ?? item?.origin_type;
 
 const LatestSelectionBar = () => {
   const { dataset } = useParams();
@@ -412,14 +418,18 @@ const LatestSelectionBar = () => {
   const { mutate: onRunEvals, isPending: runEvalsLoading } = useMutation({
     mutationFn: () =>
       withIds((selectedIds) => {
-        const selectedEvalIds = gridRef.current?.api?.getSelectedRows();
+        const selectedEvalIds = gridRef.current?.api?.getSelectedRows() ?? [];
 
         const evalIds = selectedEvalIds
-          .filter((item) => item?.originType == "eval")
+          .filter((item) => getOriginType(item) === "eval")
           .map((row) => row.field);
         const runPromptIds = selectedEvalIds
-          .filter((item) => item?.originType == "run_prompt")
+          .filter((item) => getOriginType(item) === "run_prompt")
           .map((row) => row.field);
+        const dynamicColumns = selectedEvalIds.filter((item) => {
+          const originType = getOriginType(item);
+          return DynamicColumnOriginTypes.includes(originType);
+        });
 
         const requests = [];
         if (evalIds.length) {
@@ -440,10 +450,37 @@ const LatestSelectionBar = () => {
             }),
           );
         }
+        const uniqueDynamicColumns = dynamicColumns.reduce((acc, column) => {
+          if (
+            column?.field &&
+            !acc.some((item) => item.field === column.field)
+          ) {
+            acc.push(column);
+          }
+          return acc;
+        }, []);
+
+        uniqueDynamicColumns.forEach((column) => {
+          const originType = getOriginType(column);
+          const operationType =
+            DynamicColumnOriginTypeToOperationType[originType];
+          if (!operationType || !column?.field) {
+            return;
+          }
+          requests.push(
+            axios.post(
+              endpoints.develop.addColumns.updateDynamicColumn(column.field),
+              {
+                operation_type: operationType,
+              },
+            ),
+          );
+        });
         trackEvent(Events.rowEvaluationsRunSuccessful, {
           [PropertyName.rowEval]: {
             user_eval_metric_ids: evalIds,
             run_prompt_ids: runPromptIds,
+            dynamic_column_ids: uniqueDynamicColumns.map((item) => item.field),
             row_ids: selectedIds,
           },
         });
