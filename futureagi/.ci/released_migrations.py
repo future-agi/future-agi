@@ -247,6 +247,10 @@ def check(repo, event, target, merge_group_base, head_sha):
     return 0, out
 
 
+def say(text):
+    sys.stdout.write(text + "\n")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--event")
@@ -258,20 +262,20 @@ def main(argv):
     if unknown:
         # Workflows pass the options of the checked-out copy to the base
         # commit's copy of this file: ignore what an older copy does not know.
-        print(f"warning: ignoring unknown option(s): {' '.join(unknown)}")
+        say(f"warning: ignoring unknown option(s): {' '.join(unknown)}")
     if not args.event:
-        print("error: --event is required; no verdict")
+        say("error: --event is required; no verdict")
         return 2
     try:
         code, lines = check(
             args.repo, args.event, args.target, args.merge_group_base, args.head_sha
         )
     except NoVerdict as exc:
-        print(f"error: released migrations: no verdict: {exc}")
+        say(f"error: released migrations: no verdict: {exc}")
         return 2
-    print("\n".join(lines))
+    say("\n".join(lines))
     if code and os.environ.get("GITHUB_ACTIONS") == "true":
-        print(
+        say(
             f"::error title=Released migrations::{lines[1] if len(lines) > 1 else lines[0]}"
         )
     return code
