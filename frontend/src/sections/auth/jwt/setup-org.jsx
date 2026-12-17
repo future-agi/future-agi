@@ -177,19 +177,26 @@ const placeholderMembers = (seed) =>
 // with an empty email fails validation with nothing on screen to fix.
 const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
   const { enqueueSnackbar } = useSnackbar();
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(isOwner);
   const [initialData, setInitialData] = useState(null);
 
   useEffect(() => {
+    if (!isOwner) {
+      setIsLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
     const fetchOrgDetails = async () => {
       setIsLoading(true);
       try {
         const response = await axios.get(endpoints.auth.create_org);
+        if (cancelled) return;
         const orgDetails = response?.data?.result;
 
         const prefilledMembers =
           orgDetails.results.length > 0
-            ? orgDetails?.results?.reverse().map((member) => ({
+            ? [...orgDetails.results].reverse().map((member) => ({
                 email: member.email,
                 name: member.name,
                 organization_role: member.organization_role,
@@ -203,6 +210,7 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
           members: prefilledMembers,
         });
       } catch (error) {
+        if (cancelled) return;
         enqueueSnackbar("Failed to fetch organization details", {
           variant: "error",
         });
@@ -212,15 +220,17 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
           members: placeholderMembers(seedPlaceholderMember),
         });
       } finally {
-        setIsLoading(false);
+        if (!cancelled) {
+          setIsLoading(false);
+        }
       }
     };
-    if (!isOwner) {
-      return;
-    }
 
     fetchOrgDetails();
-  }, [enqueueSnackbar]);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwner, seedPlaceholderMember, enqueueSnackbar]);
 
   return { initialData, isLoading };
 };
@@ -353,10 +363,7 @@ const SetupOrganization = ({ getStarted = false }) => {
     },
   });
 
-  const {
-    setError,
-    formState: { isValid: IsOrgFormValid },
-  } = orgForm;
+  const { setError } = orgForm;
 
   const { fields, append, remove } = useFieldArray({
     control: orgForm.control,
@@ -771,7 +778,6 @@ const SetupOrganization = ({ getStarted = false }) => {
             type="submit"
             color="primary"
             variant="contained"
-            disabled={!IsOrgFormValid}
             loading={isFetchingInitialData || isCreating}
             sx={{
               mx: getStarted && "auto",
@@ -937,15 +943,18 @@ const SetupOrganization = ({ getStarted = false }) => {
                         />
                       )}
                     />
-                    <button
-                      type="button"
-                      className="sg-icon-btn"
-                      aria-label="Remove"
-                      disabled={member.organization_role === "Owner"}
-                      onClick={() => removeMember(index)}
-                    >
-                      {Ic.trash(14)}
-                    </button>
+                    {member.organization_role !== "Owner" ? (
+                      <button
+                        type="button"
+                        className="sg-icon-btn"
+                        aria-label="Remove"
+                        onClick={() => removeMember(index)}
+                      >
+                        {Ic.trash(14)}
+                      </button>
+                    ) : (
+                      <span />
+                    )}
                   </div>
                   {err && <div className="sg-help err sg-inv-err">{err}</div>}
                 </React.Fragment>
@@ -962,7 +971,6 @@ const SetupOrganization = ({ getStarted = false }) => {
       )}
       <SgButton
         type="submit"
-        disabled={!IsOrgFormValid}
         busy={isFetchingInitialData || isCreating}
         busyLabel={isCreating ? "Saving" : "Loading"}
       >
