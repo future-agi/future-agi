@@ -1,6 +1,6 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "src/utils/test-utils";
+import { cleanup, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import IntegrationsSection from "../IntegrationsSection";
@@ -101,8 +101,10 @@ describe("the catalogue UI under the catalog, vault and virtual server switches"
       };
       render(tree());
       if (catalog) {
+        expect(await screen.findByTestId("catalogue-grid")).toBeTruthy();
+        fireEvent.click(screen.getByTestId("connectors-more-actions-btn"));
         expect(
-          await screen.findByRole("link", { name: "Custom MCP server" }),
+          await screen.findByRole("menuitem", { name: "Custom MCP server" }),
         ).toBeVisible();
         expect(screen.getByText("personal static account")).toBeVisible();
         await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
@@ -147,8 +149,9 @@ describe("the catalogue UI under the catalog, vault and virtual server switches"
         "The MCP catalog is off or its status is unavailable.",
       ),
     ).toBeNull();
+    fireEvent.click(screen.getByTestId("connectors-more-actions-btn"));
     expect(
-      screen.getByRole("link", { name: "Custom MCP server" }),
+      screen.getByRole("menuitem", { name: "Custom MCP server" }),
     ).toBeTruthy();
   });
 });
