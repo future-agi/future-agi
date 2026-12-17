@@ -18,7 +18,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.models import (
     AgentccAPIKey,
     AgentccOrgConfig,
@@ -39,6 +39,7 @@ from agentcc.services.managed_tool_price_rates import (
     seed_default_managed_tool_rates,
 )
 from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 
 def _make_org_and_workspace(suffix: str) -> tuple[Organization, Workspace]:
@@ -50,13 +51,28 @@ def _make_org_and_workspace(suffix: str) -> tuple[Organization, Workspace]:
 def _make_member(
     org: Organization, workspace: Workspace, email: str, level: int
 ) -> User:
-    user = User.objects.create_user(email=email, password="TestPassword123!")
+    user: User = User.objects.create_user(email=email, password="TestPassword123!")
     user.organization = org
     user.save(update_fields=["organization"])
     OrganizationMembership.no_workspace_objects.create(
         user=user, organization=org, level=level, is_active=True
     )
     return user
+
+
+def _grant_workspace_access(
+    user: User, org: Organization, workspace: Workspace
+) -> WorkspaceMembership:
+    return WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
+        organization_membership=OrganizationMembership.no_workspace_objects.get(
+            user=user, organization=org
+        ),
+        is_active=True,
+    )
 
 
 def _authed_client(user: User, org: Organization, workspace: Workspace) -> APIClient:
@@ -144,7 +160,7 @@ def test_resolve_rate_precedence_and_expiry():
 
     builtin = resolve_managed_tool_price_rate("firecrawl", now=now)
     assert builtin is not None
-    assert builtin.source == "builtin_default"
+    assert builtin.source == "code_default"
     assert builtin.markup_bps == 0
     assert resolve_managed_tool_price_rate("nonexistent-vendor", now=now) is None
 
@@ -344,6 +360,7 @@ def test_managed_tool_settings_permissions_updates_and_isolation():
     org_b, ws_b = _make_org_and_workspace("settings-b")
     admin_a = _make_member(org_a, ws_a, "admin-a@example.com", Level.ADMIN)
     member_a = _make_member(org_a, ws_a, "member-a@example.com", Level.MEMBER)
+    _grant_workspace_access(member_a, org_a, ws_a)
 
     admin_client = _authed_client(admin_a, org_a, ws_a)
     member_client = _authed_client(member_a, org_a, ws_a)
@@ -407,3 +424,50 @@ def test_managed_tool_settings_permissions_updates_and_isolation():
         format="json",
     )
     assert cross.status_code == 404
+
+
+@pytest.mark.django_db
+def test_workspace_member_cannot_read_another_workspace_usage_or_settings(monkeypatch):
+    org, ws_a = _make_org_and_workspace("ws-scope")
+    ws_b = Workspace.objects.create(name="WS-ws-scope-b", organization=org)
+    member = _make_member(org, ws_a, "scoped-member@example.com", Level.MEMBER)
+    _grant_workspace_access(member, org, ws_a)
+
+    key_b = AgentccAPIKey.no_workspace_objects.create(
+        organization=org,
+        workspace=ws_b,
+        name="key-ws-b",
+        key_prefix="sk-wb",
+        key_hash="hash-wb-" + uuid.uuid4().hex,
+        gateway_key_id="gw-key-ws-b",
+    )
+    AgentccToolCall.objects.create(
+        organization=org,
+        event_id="evt-ws-b-only",
+        tool_call_id="tc-ws-b-1",
+        api_key_id=key_b.gateway_key_id,
+        server_id="exa",
+        tool="web_search",
+        billing_mode=AgentccToolCall.BillingMode.MANAGED,
+        credential_type="managed",
+        billed_cost_micros=7_000,
+        cost_source="price_card",
+        started_at=datetime(2026, 12, 17, 10, 0, 0, tzinfo=UTC),
+    )
+    monkeypatch.setattr(managed_tool_usage, "is_booked", lambda keys: set(keys))
+
+    client = _authed_client(member, org, ws_a)
+
+    own_usage = client.get(f"/agentcc/managed-tools/usage/?workspace={ws_a.pk}")
+    assert own_usage.status_code == 200
+    assert own_usage.json()["results"] == []
+    own_settings = client.get(f"/agentcc/managed-tools/settings/?workspace={ws_a.pk}")
+    assert own_settings.status_code == 200
+    assert own_settings.json()["workspace_id"] == str(ws_a.pk)
+
+    other_usage = client.get(f"/agentcc/managed-tools/usage/?workspace={ws_b.pk}")
+    other_settings = client.get(f"/agentcc/managed-tools/settings/?workspace={ws_b.pk}")
+    assert other_usage.status_code == 404
+    assert other_settings.status_code == 404
+    assert "evt-ws-b-only" not in other_usage.content.decode()
+    assert str(ws_b.pk) not in other_settings.content.decode()

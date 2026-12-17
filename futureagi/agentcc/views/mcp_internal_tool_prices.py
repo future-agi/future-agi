@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from agentcc.services.managed_tool_price_rates import build_tool_price_cards_payload
+from tfc.utils.api_errors import ApiErrorCode, build_error_envelope
 
 SECRET_HEADER = "X-Agentcc-MCP-Internal"
 
@@ -66,6 +67,11 @@ class ManagedToolPriceRatesInternalView(APIView):
         sent = str(request.headers.get(SECRET_HEADER, ""))
         if secret is None or not hmac.compare_digest(sent.encode(), secret.encode()):
             return Response(
-                {"error": "unauthorized"}, status=status.HTTP_401_UNAUTHORIZED
+                build_error_envelope(
+                    "Unauthorized.",
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    code=ApiErrorCode.NOT_AUTHENTICATED,
+                ),
+                status=status.HTTP_401_UNAUTHORIZED,
             )
         return Response(build_tool_price_cards_payload(), status=status.HTTP_200_OK)

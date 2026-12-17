@@ -5,12 +5,15 @@ from __future__ import annotations
 import uuid
 
 from rest_framework import serializers, status
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
+from accounts.models import User
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from agentcc.permissions import IsOrganizationAdminOrAbove
 from agentcc.services import managed_tool_usage as usage
@@ -82,49 +85,38 @@ def _resolve_organization(request: Request):
     return org
 
 
-def _resolve_workspace(request: Request) -> tuple[Workspace | None, Response | None]:
+def _resolve_scope(request: Request) -> tuple[Organization, Workspace]:
+    """Return the caller's organization and a workspace they may access.
+
+    Raises ``PermissionDenied`` without an organization context, ``ValidationError``
+    for a missing or malformed ``workspace``, and ``NotFound`` when the workspace
+    is outside the organization or the caller has no access to it.
+    """
     org = _resolve_organization(request)
     if org is None:
-        return None, Response(
-            {
-                "error": "organization_required",
-                "detail": "Organization context is required.",
-            },
-            status=status.HTTP_403_FORBIDDEN,
-        )
+        raise PermissionDenied("Organization context is required.")
     raw_ws = request.query_params.get("workspace")
     if not raw_ws:
         workspace = getattr(request, "workspace", None)
-        if workspace is not None and workspace.organization_id == org.pk:
-            return workspace, None
-        return None, Response(
-            {
-                "error": "invalid",
-                "attr": "workspace",
-                "detail": "workspace is required.",
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    try:
-        ws_uuid = uuid.UUID(str(raw_ws))
-    except ValueError:
-        return None, Response(
-            {
-                "error": "invalid",
-                "attr": "workspace",
-                "detail": "workspace must be a valid UUID.",
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    workspace = Workspace.objects.filter(
-        pk=ws_uuid, organization=org, deleted=False
-    ).first()
-    if workspace is None:
-        return None, Response(
-            {"error": "not_found", "detail": "Workspace not found."},
-            status=status.HTTP_404_NOT_FOUND,
-        )
-    return workspace, None
+        if workspace is None or workspace.organization_id != org.pk:
+            raise ValidationError({"workspace": ["workspace is required."]})
+    else:
+        try:
+            ws_uuid = uuid.UUID(str(raw_ws))
+        except ValueError:
+            raise ValidationError(
+                {"workspace": ["workspace must be a valid UUID."]}
+            ) from None
+        workspace = Workspace.objects.filter(
+            pk=ws_uuid, organization=org, deleted=False
+        ).first()
+    if (
+        workspace is None
+        or not isinstance(request.user, User)
+        or not request.user.can_access_workspace(workspace)
+    ):
+        raise NotFound("Workspace not found.")
+    return org, workspace
 
 
 class ManagedToolUsageView(APIView):
@@ -140,16 +132,14 @@ class ManagedToolUsageView(APIView):
         operation_id="agentcc_managed_tools_usage_list",
     )
     def get(self, request: Request) -> Response:
-        workspace, err = _resolve_workspace(request)
-        if err is not None:
-            return err
+        org, workspace = _resolve_scope(request)
         params = request.query_params
         try:
             limit = usage.parse_limit(params.get("limit"))
             start = usage.parse_time("from", params.get("from"))
             end = usage.parse_time("to", params.get("to"))
             page = usage.usage_page(
-                _resolve_organization(request),
+                org,
                 workspace,
                 start=start,
                 end=end,
@@ -157,10 +147,7 @@ class ManagedToolUsageView(APIView):
                 limit=limit,
             )
         except usage.UsageQueryError as exc:
-            return Response(
-                {"error": "invalid", "attr": exc.attr, "detail": exc.message},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise ValidationError({exc.attr: [exc.message]}) from exc
         return Response(
             {"results": page.rows, "next_cursor": page.next_cursor},
             status=status.HTTP_200_OK,
@@ -185,11 +172,9 @@ class ManagedToolSettingsView(APIView):
         operation_id="agentcc_managed_tools_settings_read",
     )
     def get(self, request: Request) -> Response:
-        workspace, err = _resolve_workspace(request)
-        if err is not None:
-            return err
+        org, workspace = _resolve_scope(request)
         return Response(
-            usage.settings_for(_resolve_organization(request), workspace),
+            usage.settings_for(org, workspace),
             status=status.HTTP_200_OK,
         )
 
@@ -201,27 +186,22 @@ class ManagedToolSettingsView(APIView):
         operation_id="agentcc_managed_tools_settings_update",
     )
     def put(self, request: Request) -> Response:
-        workspace, err = _resolve_workspace(request)
-        if err is not None:
-            return err
+        org, workspace = _resolve_scope(request)
         body = request.data if isinstance(request.data, dict) else {}
         try:
             change = usage.parse_settings_change(body)
         except usage.UsageQueryError as exc:
-            return Response(
-                {"error": "invalid", "attr": exc.attr, "detail": exc.message},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise ValidationError({exc.attr: [exc.message]}) from exc
         actor = (
             request.user if getattr(request.user, "is_authenticated", False) else None
         )
         usage.apply_settings_change(
-            _resolve_organization(request),
+            org,
             workspace,
             change,
             actor,  # type: ignore[arg-type]
         )
         return Response(
-            usage.settings_for(_resolve_organization(request), workspace),
+            usage.settings_for(org, workspace),
             status=status.HTTP_200_OK,
         )

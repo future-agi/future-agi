@@ -10,30 +10,32 @@ from __future__ import annotations
 import ipaddress
 import json
 import socket
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from decimal import Decimal
+from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
 from urllib.parse import urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import structlog
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError
 from django.utils import timezone
 
 from agentcc.models.managed_tool_price_rate import (
-    DEFAULT_MANAGED_TOOL_MARKUP_BPS,
     ManagedToolPriceRate,
     ToolPriceCardPayloadItem,
     apply_markup_micros,
     micros_to_usd,
-    usd_to_micros,
 )
 from agentcc.services.managed_tool_pricing import (
     VERIFIED_MANAGED_TOOL_CARDS,
     ManagedToolPriceCard,
+    SyncRatesSummary,
+    ToolRateEntry,
+    active_rate_rows,
+    is_rate_row_expired,
+    sync_managed_tool_rates,
 )
 
 logger = structlog.get_logger(__name__)
@@ -49,27 +51,6 @@ _BLOCKED_FEED_HOSTS = frozenset(
 )
 _FEED_TIMEOUT_SECONDS = 15
 _MAX_FEED_BYTES = 2 * 1024 * 1024
-
-
-class ToolRateEntry(TypedDict, total=False):
-    app_id: str
-    tool_name: str
-    unit: str
-    upstream_usd_per_unit: Decimal | int | float | str
-    markup_bps: int
-    free_on_failure: bool
-    max_usd_per_call: Decimal | int | float | str | None
-    vendor_pricing_url: str
-    last_verified_at: datetime | str | None
-    price_effective_until: datetime | str | None
-    notes: str
-
-
-class SyncRatesSummary(TypedDict):
-    created: int
-    updated: int
-    skipped_custom: int
-    stale: list[str]
 
 
 class ToolPriceCardsFeedPayload(TypedDict):
@@ -155,12 +136,8 @@ def _from_verified_card(card: ManagedToolPriceCard) -> ResolvedToolPrice:
         vendor_pricing_url=card.source_url,
         last_verified_at=card.last_verified_at,
         price_effective_until=None,
-        source="builtin_default",
+        source="code_default",
     )
-
-
-def _is_row_expired(row: ManagedToolPriceRate, now: datetime) -> bool:
-    return row.price_effective_until is not None and row.price_effective_until <= now
 
 
 def resolve_managed_tool_price_rate(
@@ -182,23 +159,7 @@ def resolve_managed_tool_price_rate(
     clean_tool = (tool_name or "").strip()
     effective_now = now or timezone.now()
 
-    tool_keys = [clean_tool, ""] if clean_tool else [""]
-    rows_by_tool: dict[str, ManagedToolPriceRate] = {}
-    try:
-        rows = ManagedToolPriceRate.objects.filter(
-            app_id=clean_app,
-            tool_name__in=tool_keys,
-            is_active=True,
-        )
-        for row in rows:
-            if not _is_row_expired(row, effective_now):
-                rows_by_tool[row.tool_name] = row
-    except DatabaseError:
-        logger.exception(
-            "managed_tool_rate_db_lookup_failed",
-            app_id=clean_app,
-            tool_name=clean_tool,
-        )
+    rows_by_tool = active_rate_rows(clean_app, clean_tool, now=effective_now)
 
     if clean_tool and clean_tool in rows_by_tool:
         return _from_row(rows_by_tool[clean_tool], "db_tool_override")
@@ -228,7 +189,7 @@ def build_tool_price_cards_payload(
         for row in ManagedToolPriceRate.objects.filter(is_active=True).order_by(
             "app_id", "tool_name"
         ):
-            if _is_row_expired(row, effective_now):
+            if is_rate_row_expired(row, effective_now):
                 logger.warning(
                     "managed_tool_rate_expired",
                     app_id=row.app_id,
@@ -252,15 +213,6 @@ def build_tool_price_cards_payload(
         "count": len(cards),
         "cards": cards,
     }
-
-
-def _parse_optional_dt(value: datetime | str | None) -> datetime | None:
-    if not value:
-        return None
-    if isinstance(value, datetime):
-        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):
@@ -346,117 +298,6 @@ def load_rates_from_json_source(source: str) -> list[ToolRateEntry]:
             raise ValueError("Each pricing feed entry must be a JSON object.")
         out.append(dict(item))  # type: ignore[arg-type]
     return out
-
-
-def sync_managed_tool_rates(
-    entries: Iterable[ToolRateEntry],
-    *,
-    force: bool = False,
-    now: datetime | None = None,
-) -> SyncRatesSummary:
-    """Atomically upsert ``ManagedToolPriceRate`` rows from ``entries``.
-
-    Preserves rows with ``is_custom_override=True`` unless ``force=True``.
-    """
-    effective_now = now or timezone.now()
-    valid_units = set(ManagedToolPriceRate.Unit.values)
-    created = 0
-    updated = 0
-    skipped_custom = 0
-
-    with transaction.atomic():
-        for raw in entries:
-            app_id = str(raw.get("app_id") or "").strip().lower()
-            if not app_id:
-                continue
-            tool_name = str(raw.get("tool_name") or "").strip()
-            unit = (
-                str(raw.get("unit") or ManagedToolPriceRate.Unit.CALL).strip().lower()
-            )
-            if unit not in valid_units:
-                unit = ManagedToolPriceRate.Unit.CALL
-
-            upstream_raw = raw.get("upstream_usd_per_unit", Decimal("0"))
-            upstream_usd = micros_to_usd(usd_to_micros(upstream_raw))
-            markup_bps = int(raw.get("markup_bps", DEFAULT_MANAGED_TOOL_MARKUP_BPS))
-            if markup_bps < 0 or markup_bps > 50000:
-                raise ValueError(
-                    f"markup_bps out of range (0..50000) for {app_id}/{tool_name}: {markup_bps}"
-                )
-
-            max_usd_raw = raw.get("max_usd_per_call")
-            max_usd = (
-                None
-                if max_usd_raw is None
-                else micros_to_usd(usd_to_micros(max_usd_raw))
-            )
-            free_on_failure = bool(raw.get("free_on_failure", True))
-            vendor_url = str(raw.get("vendor_pricing_url") or "").strip()
-            verified_at = (
-                _parse_optional_dt(raw.get("last_verified_at")) or effective_now
-            )
-            effective_until = _parse_optional_dt(raw.get("price_effective_until"))
-            notes = str(raw.get("notes") or "")
-
-            existing = (
-                ManagedToolPriceRate.objects.select_for_update()
-                .filter(app_id=app_id, tool_name=tool_name)
-                .first()
-            )
-            if existing is None:
-                ManagedToolPriceRate.objects.create(
-                    app_id=app_id,
-                    tool_name=tool_name,
-                    unit=unit,
-                    upstream_usd_per_unit=upstream_usd,
-                    markup_bps=markup_bps,
-                    free_on_failure=free_on_failure,
-                    max_usd_per_call=max_usd,
-                    vendor_pricing_url=vendor_url,
-                    last_verified_at=verified_at,
-                    price_effective_until=effective_until,
-                    is_active=True,
-                    is_custom_override=False,
-                    notes=notes,
-                )
-                created += 1
-                continue
-
-            if existing.is_custom_override and not force:
-                skipped_custom += 1
-                continue
-
-            existing.unit = unit
-            existing.upstream_usd_per_unit = upstream_usd
-            existing.markup_bps = markup_bps
-            existing.free_on_failure = free_on_failure
-            existing.max_usd_per_call = max_usd
-            existing.vendor_pricing_url = vendor_url
-            existing.last_verified_at = verified_at
-            existing.price_effective_until = effective_until
-            existing.is_active = True
-            if force:
-                existing.is_custom_override = False
-            if notes:
-                existing.notes = notes
-            existing.save()
-            updated += 1
-
-        stale = [
-            f"{row.app_id}/{row.tool_name}" if row.tool_name else row.app_id
-            for row in ManagedToolPriceRate.objects.filter(
-                is_active=True,
-                price_effective_until__isnull=False,
-                price_effective_until__lte=effective_now,
-            ).order_by("app_id", "tool_name")
-        ]
-
-    return {
-        "created": created,
-        "updated": updated,
-        "skipped_custom": skipped_custom,
-        "stale": stale,
-    }
 
 
 def seed_default_managed_tool_rates(*, force: bool = False) -> SyncRatesSummary:

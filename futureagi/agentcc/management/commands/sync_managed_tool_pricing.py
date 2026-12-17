@@ -9,8 +9,8 @@ from django.core.management.base import BaseCommand, CommandError
 from agentcc.services.managed_tool_price_rates import (
     load_rates_from_json_source,
     seed_default_managed_tool_rates,
-    sync_managed_tool_rates,
 )
+from agentcc.services.managed_tool_pricing import sync_managed_tool_rates
 
 
 class Command(BaseCommand):

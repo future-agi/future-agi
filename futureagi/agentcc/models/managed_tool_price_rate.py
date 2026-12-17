@@ -154,7 +154,7 @@ class ManagedToolPriceRate(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(upstream_usd_per_unit__gte=Decimal("0")),
-                name="agentcc_mtpr_upstream_nonneg",
+                name="agentcc_mtpr_upstream_gte_0",
             ),
             models.CheckConstraint(
                 condition=models.Q(markup_bps__gte=0, markup_bps__lte=50000),

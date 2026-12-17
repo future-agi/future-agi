@@ -10,7 +10,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("prism", "0040_merge_round2_prism_leaves"),
+        ("prism", "0041_merge_r5_prism"),
     ]
 
     operations = [
@@ -158,7 +158,7 @@ class Migration(migrations.Migration):
                         condition=models.Q(
                             ("upstream_usd_per_unit__gte", Decimal("0"))
                         ),
-                        name="agentcc_mtpr_upstream_nonneg",
+                        name="agentcc_mtpr_upstream_gte_0",
                     ),
                     models.CheckConstraint(
                         condition=models.Q(
