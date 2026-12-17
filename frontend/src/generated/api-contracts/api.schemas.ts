@@ -2968,6 +2968,25 @@ export interface ConnectorCatalogAppResponseApi {
   result: ConnectorCatalogAppResponseApiResult;
 }
 
+export type _ConsoleModelsResultApiSources = { [key: string]: string };
+
+export type _ConsoleModelsResultApiModelsItem = { [key: string]: unknown };
+
+export type _ConsoleModelsResultApiAttestation = { [key: string]: unknown };
+
+export interface _ConsoleModelsResultApi {
+  sources: _ConsoleModelsResultApiSources;
+  models: _ConsoleModelsResultApiModelsItem[];
+  total: number;
+  truncated: boolean;
+  attestation: _ConsoleModelsResultApiAttestation;
+}
+
+export interface ConsoleModelsResponseApi {
+  status?: boolean;
+  result: _ConsoleModelsResultApi;
+}
+
 export type AgentccCustomPropertySchemaApiPropertyType =
   (typeof AgentccCustomPropertySchemaApiPropertyType)[keyof typeof AgentccCustomPropertySchemaApiPropertyType];
 

@@ -10721,6 +10721,49 @@
                 }
             ]
         },
+        "/agentcc/console-models/": {
+            "get": {
+                "operationId": "agentcc_console-models_list",
+                "description": "The org's Console model list.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConsoleModelsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
         "/agentcc/custom-properties/": {
             "get": {
                 "operationId": "agentcc_custom-properties_list",
@@ -142736,6 +142779,61 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                }
+            }
+        },
+        "_ConsoleModelsResult": {
+            "required": [
+                "sources",
+                "models",
+                "total",
+                "truncated",
+                "attestation"
+            ],
+            "type": "object",
+            "properties": {
+                "sources": {
+                    "title": "Sources",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "type": "boolean"
+                },
+                "attestation": {
+                    "title": "Attestation",
+                    "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ConsoleModelsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/_ConsoleModelsResult"
                 }
             }
         },

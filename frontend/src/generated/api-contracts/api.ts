@@ -397,6 +397,7 @@ import type {
   ConnectedAgentResponseApi,
   ConnectorCatalogAppResponseApi,
   ConnectorCatalogListResponseApi,
+  ConsoleModelsResponseApi,
   ConversationCreateRequestApi,
   ConversationDetailResponseApi,
   ConversationEvidenceRequestApi,
@@ -14452,6 +14453,67 @@ export const agentccConnectorsCatalogRead = async (
 ): Promise<agentccConnectorsCatalogReadResponse> => {
   return apiMutator<agentccConnectorsCatalogReadResponse>(
     getAgentccConnectorsCatalogReadUrl(appId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConsoleModelsListResponse200 = {
+  data: ConsoleModelsResponseApi;
+  status: 200;
+};
+
+export type agentccConsoleModelsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConsoleModelsListResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConsoleModelsListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConsoleModelsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 502 | 503>;
+};
+
+export type agentccConsoleModelsListResponseSuccess =
+  agentccConsoleModelsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConsoleModelsListResponseError = (
+  | agentccConsoleModelsListResponse400
+  | agentccConsoleModelsListResponse502
+  | agentccConsoleModelsListResponse503
+  | agentccConsoleModelsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConsoleModelsListResponse =
+  | agentccConsoleModelsListResponseSuccess
+  | agentccConsoleModelsListResponseError;
+
+export const getAgentccConsoleModelsListUrl = () => {
+  return `/agentcc/console-models/`;
+};
+
+/**
+ * The org's Console model list.
+ */
+export const agentccConsoleModelsList = async (
+  options?: RequestInit,
+): Promise<agentccConsoleModelsListResponse> => {
+  return apiMutator<agentccConsoleModelsListResponse>(
+    getAgentccConsoleModelsListUrl(),
     {
       ...options,
       method: "GET",
