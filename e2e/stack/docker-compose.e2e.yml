@@ -1,6 +1,19 @@
 # Overlay on docker-compose.distributed.yml (the distributed topology) for the futureagi-e2e stack.
 services:
+  # The E2E stack pulls docker-compose.distributed.yml's Docker Hub images
+  # through Google's Docker Hub mirror (mirror.gcr.io: same tags and digests,
+  # no registry login). These stanzas and the mirror.gcr.io image: lines below
+  # only change the registry; docker-compose.distributed.yml keeps Docker Hub.
+  property-catalog-clickhouse-bootstrap:
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
+  property-catalog-kafka-volume-init:
+    image: mirror.gcr.io/apache/kafka:4.1.0
+  property-catalog-runtime-volume-init:
+    image: mirror.gcr.io/library/alpine:3.21
+  property-catalog-topic-init:
+    image: mirror.gcr.io/apache/kafka:4.1.0
   postgres:
+    image: mirror.gcr.io/library/postgres:16
     # Preserves docker-compose.distributed.yml's CDC/connection settings and
     # disables crash-safety fsyncs: E2E Postgres is throwaway per run, and
     # Postgres 16 otherwise fsyncs every DDL/index across 880+ migrations.
@@ -23,6 +36,7 @@ services:
       start_period: 30s
       start_interval: 1s
   redis:
+    image: mirror.gcr.io/library/redis:7-alpine
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -33,6 +47,7 @@ services:
       start_period: 30s
       start_interval: 1s
   clickhouse:
+    image: mirror.gcr.io/clickhouse/clickhouse-server:25.3-alpine
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
     volumes:
@@ -42,9 +57,11 @@ services:
       start_period: 30s
       start_interval: 1s
   property-catalog-kafka:
+    image: mirror.gcr.io/apache/kafka:4.1.0
     healthcheck:
       start_interval: 1s
   temporal:
+    image: mirror.gcr.io/temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
     # Temporal opens a pool per internal service. Its default 20/10 pools can
     # exhaust the shared 100-connection test Postgres alongside CDC and the API.
     environment:
@@ -56,6 +73,7 @@ services:
       interval: 5s
       start_interval: 1s
   peerdb-catalog:
+    image: mirror.gcr.io/library/postgres:16-alpine
     healthcheck:
       interval: 5s
       start_period: 30s
@@ -67,6 +85,7 @@ services:
       start_interval: 1s
   # A live process is not namespace readiness; the one-shot must not race it.
   peerdb-temporal:
+    image: mirror.gcr.io/temporalio/auto-setup:1.29.7@sha256:f14912b699cf73015ad5c4fc18d522d4b014db90e794039214dfb7c022c2644f
     healthcheck:
       test:
         [
@@ -346,7 +365,7 @@ services:
         condition: service_started
     healthcheck: *worker-health
   mock-daytona:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     environment:
       # A reading session makes one model call on its run's token, at the backend as the
@@ -428,7 +447,7 @@ services:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   skills-fakes:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/skills-fakes/server.mjs:/srv/server.mjs:ro
@@ -436,7 +455,7 @@ services:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
   mock-llm:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       # Compose resolves paths in an override file against the project
@@ -445,7 +464,7 @@ services:
       - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
   mock-slack:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/mock-slack/server.mjs:/srv/server.mjs:ro
@@ -496,7 +515,7 @@ services:
       - "private.example:172.30.91.10"
     restart: "no"
   link-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
@@ -520,7 +539,7 @@ services:
   # Separate listeners identify browser versus Temporal regressions; both
   # journals must stay empty because the shipped link evaluators are offline.
   link-worker-canary:
-    image: node:22-alpine
+    image: mirror.gcr.io/library/node:22-alpine
     command: ["node", "/srv/server.mjs"]
     volumes:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
