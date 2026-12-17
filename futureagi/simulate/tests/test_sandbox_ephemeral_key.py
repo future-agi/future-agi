@@ -15,7 +15,9 @@ from simulate.services.sandbox_ephemeral_key import (
     _ACTIVE_KEY_IDS,
     _CACHE_KEY_PREFIX,
     issue_ephemeral_sandbox_key,
+    remember_ephemeral_sandbox_key_alias,
     revoke_ephemeral_sandbox_key,
+    revoke_ephemeral_sandbox_key_by_ref,
 )
 
 
@@ -573,3 +575,211 @@ def test_a_failed_revoke_leaves_no_entry_in_process_memory(monkeypatch):
     # The cached id stays (it expires with the key) for a later attempt.
     cached = cache.get(f"{_CACHE_KEY_PREFIX}attempt-revoke-memory")
     assert cached == "key-attempt-revoke-memory"
+
+
+def test_remember_ephemeral_sandbox_key_alias_uses_cache_only_and_clamps_ttl():
+    recorded: list[tuple[str, str, int]] = []
+    real_set = cache.set
+
+    def _capture_set(key, value, timeout=None, *args, **kwargs):
+        recorded.append((key, value, timeout))
+        return real_set(key, value, timeout=timeout, *args, **kwargs)
+
+    with patch.object(cache, "set", side_effect=_capture_set):
+        remember_ephemeral_sandbox_key_alias("sbx-clamp", "key-clamp", ttl_seconds=5)
+
+    assert _ACTIVE_KEY_IDS == {}
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-clamp") == "key-clamp"
+    assert recorded == [(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-clamp", "key-clamp", 3660)]
+
+
+def test_revoke_by_ref_explicit_key_clears_alias_only_when_cached_value_matches(
+    monkeypatch,
+):
+    from agentcc.services.gateway_client import GatewayClientError
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-explicit-alias")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    alias_key = f"{_CACHE_KEY_PREFIX}chat-ref-sbx-shared"
+
+    # When the alias already points at a newer key, revoking an older key_id leaves it intact.
+    remember_ephemeral_sandbox_key_alias("sbx-shared", "key-newer", ttl_seconds=600)
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-1",
+                "sbx-shared",
+                key_id="key-old",
+                has_other_live_lease=lambda: False,
+            )
+            is True
+        )
+    fake_client.revoke_key.assert_called_once_with("key-old")
+    assert cache.get(alias_key) == "key-newer"
+
+    # When revocation fails, even a matching alias stays cached for retry.
+    fake_client.revoke_key.reset_mock()
+    fake_client.revoke_key.side_effect = GatewayClientError(
+        "Gateway returned 503", status_code=503
+    )
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-1",
+                "sbx-shared",
+                key_id="key-newer",
+                has_other_live_lease=lambda: False,
+            )
+            is False
+        )
+    assert cache.get(alias_key) == "key-newer"
+
+    # Once revocation succeeds for the matching key_id, the alias is cleared.
+    fake_client.revoke_key.reset_mock()
+    fake_client.revoke_key.side_effect = None
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-1",
+                "sbx-shared",
+                key_id="key-newer",
+                has_other_live_lease=lambda: False,
+            )
+            is True
+        )
+    fake_client.revoke_key.assert_called_once_with("key-newer")
+    assert cache.get(alias_key) is None
+
+
+def test_revoke_by_ref_alias_hit_revokes_only_old_key_and_handles_transient_failure(
+    monkeypatch,
+):
+    from agentcc.services.gateway_client import GatewayClientError
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-alias-hit")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-old-1", "key": "sk-old-1"},
+        {"id": "key-new-2", "key": "sk-new-2"},
+    ]
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        first = issue_ephemeral_sandbox_key(
+            run_id="chat-conv-2", models=["openai/gpt-4o-mini"], ttl_seconds=600
+        )
+        assert first is not None
+        remember_ephemeral_sandbox_key_alias("sbx-old", first.key_id, ttl_seconds=600)
+
+        second = issue_ephemeral_sandbox_key(
+            run_id="chat-conv-2", models=["openai/gpt-4o-mini"], ttl_seconds=600
+        )
+        assert second is not None
+        remember_ephemeral_sandbox_key_alias("sbx-new", second.key_id, ttl_seconds=600)
+
+        # Transient failure keeps the old alias cached and preserves the newer key in memory.
+        fake_client.revoke_key.side_effect = GatewayClientError(
+            "Gateway returned 503", status_code=503
+        )
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-2", "sbx-old", has_other_live_lease=lambda: True
+            )
+            is False
+        )
+        assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-old") == "key-old-1"
+        assert _ACTIVE_KEY_IDS.get("chat-conv-2") == "key-new-2"
+        assert cache.get(f"{_CACHE_KEY_PREFIX}chat-conv-2") == "key-new-2"
+
+        # Retry succeeds, clears only the old alias, and keeps the new key untouched.
+        fake_client.revoke_key.side_effect = None
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-2", "sbx-old", has_other_live_lease=lambda: True
+            )
+            is True
+        )
+
+    assert [c.args for c in fake_client.revoke_key.call_args_list] == [
+        ("key-old-1",),
+        ("key-old-1",),
+    ]
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-old") is None
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-new") == "key-new-2"
+    assert _ACTIVE_KEY_IDS.get("chat-conv-2") == "key-new-2"
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-conv-2") == "key-new-2"
+
+
+def test_revoke_by_ref_cache_miss_checks_other_lease_and_avoids_check_then_act_race(
+    monkeypatch,
+):
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-cache-miss")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-predeploy-1", "key": "sk-predeploy-1"},
+        {"id": "key-concurrent-2", "key": "sk-concurrent-2"},
+    ]
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        # Empty tracking short-circuits before checking leases.
+        lease_checked = []
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-empty",
+                "sbx-none",
+                has_other_live_lease=lambda: lease_checked.append(True) or False,
+            )
+            is False
+        )
+        assert lease_checked == []
+
+        first = issue_ephemeral_sandbox_key(
+            run_id="chat-conv-3", models=["openai/gpt-4o-mini"], ttl_seconds=600
+        )
+        assert first is not None
+
+        # Another live lease skips fallback revocation.
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-3", "sbx-old", has_other_live_lease=lambda: True
+            )
+            is False
+        )
+        fake_client.revoke_key.assert_not_called()
+        assert _ACTIVE_KEY_IDS.get("chat-conv-3") == "key-predeploy-1"
+
+        # If a successor mints a new key while has_other_live_lease() runs, only the
+        # pre-captured fallback_id is revoked and the successor key stays tracked.
+        def _concurrent_mint_then_false() -> bool:
+            issue_ephemeral_sandbox_key(
+                run_id="chat-conv-3", models=["openai/gpt-4o-mini"], ttl_seconds=600
+            )
+            return False
+
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-3", "sbx-old", has_other_live_lease=_concurrent_mint_then_false
+            )
+            is True
+        )
+
+    fake_client.revoke_key.assert_called_once_with("key-predeploy-1")
+    assert _ACTIVE_KEY_IDS.get("chat-conv-3") == "key-concurrent-2"
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-conv-3") == "key-concurrent-2"

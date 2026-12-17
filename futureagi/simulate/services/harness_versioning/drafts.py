@@ -434,7 +434,13 @@ def retire_chat_runtime(
     conversation: HostedHarnessConversation | None = None,
 ) -> int:
     """Expire the idle chat sandboxes of one conversation or of all the environment's,
-    so the next turn starts from the current files. A running turn keeps its sandbox."""
+    so the next turn starts from the current files, and delete each stopped one after
+    commit. A running turn or a fresh runtime start keeps its sandbox."""
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_START_SECONDS,
+        stop_chat_sandboxes_after_commit,
+    )
+
     conversations = (
         HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id)
         if conversation is not None
@@ -443,17 +449,41 @@ def retire_chat_runtime(
     idle = [one.id for one in conversations if not _in_flight(one)]
     if not idle:
         return 0
-    return HostedHarnessConversationLease.no_workspace_objects.filter(
+    State = HostedHarnessConversationLease.State
+    now = timezone.now()
+    cutoff = now - timedelta(seconds=RUNTIME_START_SECONDS)
+    retireable = HostedHarnessConversationLease.no_workspace_objects.filter(
         conversation_id__in=idle,
         attempt__isnull=True,
-        state__in=(
-            HostedHarnessConversationLease.State.STARTING,
-            HostedHarnessConversationLease.State.ACTIVE,
-        ),
-    ).update(
-        state=HostedHarnessConversationLease.State.EXPIRED,
-        updated_at=timezone.now(),
+    ).filter(
+        Q(state=State.ACTIVE)
+        | Q(state=State.STARTING, heartbeat_at__lte=cutoff)
+        | Q(state=State.STARTING, heartbeat_at__isnull=True)
     )
+    running = list(
+        retireable.exclude(provider_ref="")
+        .exclude(provider_ref__startswith="pending:")
+        .values_list("id", "conversation_id", "state", "provider_ref")
+    )
+    expired = 0
+    stops: list[tuple[Any, str]] = []
+    for lease_id, conversation_id, lease_state, ref in running:
+        # Only the lease as it was read: one restarted meanwhile is left alone.
+        update_qs = HostedHarnessConversationLease.no_workspace_objects.filter(
+            id=lease_id, state=lease_state, provider_ref=ref
+        )
+        if lease_state == State.STARTING:
+            update_qs = update_qs.filter(
+                Q(heartbeat_at__lte=cutoff) | Q(heartbeat_at__isnull=True)
+            )
+        if update_qs.update(state=State.EXPIRED, updated_at=now):
+            expired += 1
+            stops.append((conversation_id, ref))
+    stop_chat_sandboxes_after_commit(stops)
+    expired += retireable.exclude(
+        id__in=[lease_id for lease_id, _, _, _ in running]
+    ).update(state=State.EXPIRED, updated_at=now)
+    return expired
 
 
 # --- archives -----------------------------------------------------------------------

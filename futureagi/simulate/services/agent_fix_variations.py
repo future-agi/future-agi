@@ -1048,6 +1048,7 @@ def stop_writing(fix_run: AgentFixRun) -> None:
 def _hand_back(environment_id: str) -> None:
     """Stop the builder's sandbox that ran the withdrawn turn, and start one for the
     messages that wait behind it."""
+    from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
     from simulate.tasks.harness_nudges import schedule_sandbox_stop
     from simulate.tasks.hosted_harness_conversation import (
         schedule_conversation_runtime,
@@ -1059,7 +1060,15 @@ def _hand_back(environment_id: str) -> None:
             return
         conversation_id, ref, waiting = handed
         if ref:
-            schedule_sandbox_stop(conversation_id, ref)
+            try:
+                schedule_sandbox_stop(conversation_id, ref)
+            except Exception:  # noqa: BLE001 - durable marker covers the stop
+                logger.exception(
+                    "agent_fix_variations_sandbox_stop_failed",
+                    environment=environment_id,
+                    conversation=conversation_id,
+                )
+                retain_pending_sandbox_stop(conversation_id, ref)
         if waiting:
             schedule_conversation_runtime(conversation_id, _public_base_url(None))
     except Exception:  # noqa: BLE001 - the chat's recovery sweep restarts it
