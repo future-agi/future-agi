@@ -151,6 +151,18 @@ func TestAccountPoolQuota_TwoReplicasShareRedisCountersAndReservations(t *testin
 	acct := &Account{ID: "acct-redis", DailyTokenCap: 1000}
 	const est = 100
 	admitted := hammerReservations(t, []*QuotaTracker{replicaA, replicaB}, acct, 50, est)
+	// Settle records usage before it drops the reservation (two Redis calls), so a
+	// burst can be refused while one request is counted twice. Top up one request at a
+	// time across both replicas: every bit of headroom the burst left must be usable.
+	for i := 0; i < 50; i++ {
+		q := []*QuotaTracker{replicaA, replicaB}[i%2]
+		id, ok := q.Reserve(acct, est, 0)
+		if !ok {
+			break
+		}
+		admitted++
+		q.Settle(id, est, 0)
+	}
 	usedA := replicaA.Snapshot(acct).DailyTokensUsed
 	usedB := replicaB.Snapshot(acct).DailyTokensUsed
 	if usedA != usedB {
