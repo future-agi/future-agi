@@ -783,6 +783,7 @@ export function MapView({
   readings = null,
   range = null,
   releasesOf = null,
+  baseline = null,
 }) {
   const { days } = model;
   const theme = useTheme();
@@ -915,13 +916,25 @@ export function MapView({
     () => new Set(days.slice(win.start, win.start + win.len)),
     [days, win],
   );
-  const ghostDays = useMemo(
-    () =>
-      compare && win.len === WEEK
-        ? new Set(days.slice(Math.max(0, win.start - WEEK), win.start))
-        : null,
-    [compare, days, win],
-  );
+  // The hub's Compare set to a release draws the week before that release
+  // as the rings ("Before Prompt v2.4"); otherwise the week before the one
+  // shown.
+  const release = useMemo(() => {
+    if (!baseline?.startsWith("release:")) return null;
+    const releases = meta.releases ?? [];
+    const found = releases.find(
+      (r) => `release:${r.id}` === baseline && Number.isInteger(r.day),
+    );
+    return found ?? null;
+  }, [baseline, meta.releases]);
+  const ghostDays = useMemo(() => {
+    if (!compare) return null;
+    if (release && release.day > 0)
+      return new Set(days.slice(Math.max(0, release.day - WEEK), release.day));
+    return win.len === WEEK
+      ? new Set(days.slice(Math.max(0, win.start - WEEK), win.start))
+      : null;
+  }, [compare, release, days, win]);
   // This week drawn: exactly the last seven days, the server's own week.
   const thisWeek =
     win.len === Math.min(WEEK, days.length) &&
@@ -1371,12 +1384,16 @@ export function MapView({
       {dimToggle}
       {!focusId && selectButton}
       <Tooltip
-        title="Compare with last week: last week shows as faint rings"
+        title={
+          release
+            ? `Compare with the week before ${release.name}: it shows as faint rings`
+            : "Compare with last week: last week shows as faint rings"
+        }
         describeChild
         arrow
       >
         <FormControlLabel
-          label="Compare"
+          label={release ? `Before ${release.name}` : "Compare"}
           labelPlacement="start"
           slotProps={{ typography: { variant: "s1" } }}
           sx={{ ml: 0.5, mr: 0, gap: 0.5 }}
@@ -1957,6 +1974,8 @@ MapView.propTypes = {
     start: PropTypes.string,
     end: PropTypes.string,
   }),
+  // The hub's Compare: "release:<id>" compares with the week before it.
+  baseline: PropTypes.string,
 };
 
 // The existing Explore hook fetches the bounded report sample, 200 rows per

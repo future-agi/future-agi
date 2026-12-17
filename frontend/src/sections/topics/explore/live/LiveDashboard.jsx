@@ -1293,6 +1293,9 @@ function ReadyDashboard({
             onNavigate={navigate}
             onLens={chooseGrouping}
             onWhy={whyOn ? (t) => open(t, "why") : undefined}
+            // Compare set to a release: the map's rings are the week
+            // before it.
+            baseline={compare.id}
           />
         </Suspense>
         {explore}

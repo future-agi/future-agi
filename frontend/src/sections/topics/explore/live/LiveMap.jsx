@@ -44,6 +44,7 @@ export default function LiveMap({
   onNavigate,
   onLens,
   onWhy,
+  baseline = null,
 }) {
   // Map layout is explicitly limited to the most recent two weeks, even
   // when the table is on a longer window. Label the narrower range.
@@ -222,6 +223,7 @@ export default function LiveMap({
         // The project's recorded releases in the map's days, on its
         // scrubber.
         releasesOf={{ projectId: project_id, start, end }}
+        baseline={baseline}
       />
     </Stack>
   );
@@ -248,4 +250,7 @@ LiveMap.propTypes = {
   onLens: PropTypes.func,
   // Why a topic is different (shown only where it can answer).
   onWhy: PropTypes.func,
+  // The hub's Compare ("release:<id>": the map compares with the week
+  // before that release).
+  baseline: PropTypes.string,
 };

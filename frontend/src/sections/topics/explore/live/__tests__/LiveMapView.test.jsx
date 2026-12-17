@@ -1180,6 +1180,21 @@ describe("the map's days", () => {
     ).toBeInTheDocument();
   });
 
+  it("compares with the week before a release the hub compares to", () => {
+    const meta = {
+      ...payload.meta,
+      releases: [{ id: "r1", name: "Prompt v2.4", at: "", day: 9 }],
+    };
+    const released = semanticCloud({ ...payload, meta }, 7);
+    view({
+      model: released,
+      shown: released.groups.map((g) => g.topic),
+      baseline: "release:r1",
+    });
+    fireEvent.click(screen.getByLabelText("Before Prompt v2.4"));
+    expect(screen.getByText("Before")).toBeInTheDocument();
+  });
+
   it("fades the dots the hub's filters leave out, where they sit", () => {
     const filtered = semanticCloud(
       {
