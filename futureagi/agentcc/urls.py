@@ -13,6 +13,7 @@ from agentcc.urls_mcp_registry import urlpatterns as mcp_registry_urlpatterns
 from agentcc.urls_mcp_revisions import urlpatterns as mcp_revisions_urlpatterns
 from agentcc.urls_mcp_toolcalls import urlpatterns as mcp_toolcalls_urlpatterns
 from agentcc.urls_mcp_vendors import urlpatterns as mcp_vendors_urlpatterns
+from agentcc.urls_siem import urlpatterns as siem_urlpatterns
 from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
@@ -146,6 +147,7 @@ urlpatterns = [
     *connector_oauth_clients_urlpatterns,
     *mcp_vendors_urlpatterns,
     *account_pools_urlpatterns,
+    *siem_urlpatterns,
     path("", include("agentcc.urls_billing")),
     *router.urls,
 ]

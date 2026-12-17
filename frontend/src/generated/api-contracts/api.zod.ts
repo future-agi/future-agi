@@ -13381,6 +13381,356 @@ export const AgentccShadowResultsReadResponse = zod.object({
   created_at: zod.iso.datetime({ offset: true }).optional(),
 });
 
+export const AgentccSiemDeliveriesListQueryParams = zod.object({
+  status: zod
+    .enum(["pending", "delivered", "dead_letter", "discarded"])
+    .optional(),
+  destination_id: zod.guid().optional(),
+});
+
+export const AgentccSiemDeliveriesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deliveries: zod.array(
+      zod.object({
+        id: zod.guid(),
+        destination_id: zod.guid(),
+        destination_name: zod.string().min(1),
+        stream: zod.enum(["audit_events", "spans"]),
+        event_count: zod.number(),
+        status: zod.enum(["pending", "delivered", "dead_letter", "discarded"]),
+        attempts: zod.number(),
+        max_attempts: zod.number(),
+        last_response_code: zod.number(),
+        last_error: zod
+          .string()
+          .describe(
+            "A status line or an error class only, never a response body.",
+          ),
+        last_attempt_at: zod.iso.datetime({ offset: true }),
+        next_retry_at: zod.iso.datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        delivered_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+  }),
+});
+
+export const AgentccSiemDeliveriesDiscardCreateParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccSiemDeliveriesDiscardCreateBody = zod.object({});
+
+export const AgentccSiemDeliveriesDiscardCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    destination_id: zod.guid(),
+    destination_name: zod.string().min(1),
+    stream: zod.enum(["audit_events", "spans"]),
+    event_count: zod.number(),
+    status: zod.enum(["pending", "delivered", "dead_letter", "discarded"]),
+    attempts: zod.number(),
+    max_attempts: zod.number(),
+    last_response_code: zod.number(),
+    last_error: zod
+      .string()
+      .describe("A status line or an error class only, never a response body."),
+    last_attempt_at: zod.iso.datetime({ offset: true }),
+    next_retry_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    delivered_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+export const AgentccSiemDeliveriesRetryCreateParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccSiemDeliveriesRetryCreateBody = zod.object({});
+
+export const AgentccSiemDeliveriesRetryCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    destination_id: zod.guid(),
+    destination_name: zod.string().min(1),
+    stream: zod.enum(["audit_events", "spans"]),
+    event_count: zod.number(),
+    status: zod.enum(["pending", "delivered", "dead_letter", "discarded"]),
+    attempts: zod.number(),
+    max_attempts: zod.number(),
+    last_response_code: zod.number(),
+    last_error: zod
+      .string()
+      .describe("A status line or an error class only, never a response body."),
+    last_attempt_at: zod.iso.datetime({ offset: true }),
+    next_retry_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    delivered_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+export const AgentccSiemDestinationsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    can_manage: zod.boolean(),
+    export_available: zod
+      .boolean()
+      .describe("Whether this deployment's SIEM export switch is on."),
+    destinations: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        kind: zod.enum(["webhook", "otlp_http", "hec"]),
+        url: zod.string().min(1),
+        streams: zod.array(zod.enum(["audit_events", "spans"])),
+        enabled: zod.boolean(),
+        auth_header: zod.string(),
+        has_secret: zod.boolean(),
+        secret_hint: zod.string(),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        last_delivered_at: zod.iso.datetime({ offset: true }),
+        last_failed_at: zod.iso.datetime({ offset: true }),
+        pending_count: zod.number(),
+        dead_letter_count: zod.number(),
+      }),
+    ),
+  }),
+});
+
+export const agentccSiemDestinationsCreateBodyTokenMax = 1024;
+
+export const agentccSiemDestinationsCreateBodyNameMax = 120;
+
+export const agentccSiemDestinationsCreateBodyUrlMax = 2048;
+
+export const agentccSiemDestinationsCreateBodyStreamsMax = 2;
+
+export const agentccSiemDestinationsCreateBodyAuthHeaderMax = 64;
+
+export const agentccSiemDestinationsCreateBodyAuthValueMax = 1024;
+
+export const AgentccSiemDestinationsCreateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsCreateBodyTokenMax)
+    .optional()
+    .describe("HEC write-only token; never returned."),
+  name: zod.string().min(1).max(agentccSiemDestinationsCreateBodyNameMax),
+  kind: zod
+    .enum(["webhook", "otlp_http", "hec"])
+    .describe(
+      "webhook: a Standard Webhooks-signed HTTPS endpoint; otlp_http: an OTLP/HTTP collector's base URL (JSON encoding); hec: an HTTP Event Collector endpoint.",
+    ),
+  url: zod.string().min(1).max(agentccSiemDestinationsCreateBodyUrlMax),
+  streams: zod
+    .array(zod.enum(["audit_events", "spans"]))
+    .min(1)
+    .max(agentccSiemDestinationsCreateBodyStreamsMax),
+  auth_header: zod
+    .string()
+    .max(agentccSiemDestinationsCreateBodyAuthHeaderMax)
+    .optional()
+    .describe("otlp_http only: the header that carries auth_value."),
+  auth_value: zod
+    .string()
+    .max(agentccSiemDestinationsCreateBodyAuthValueMax)
+    .optional()
+    .describe("otlp_http only: the auth header's value. Write-only."),
+});
+
+export const agentccSiemDestinationsTestConnectionCreateBodyUrlMax = 2048;
+
+export const agentccSiemDestinationsTestConnectionCreateBodyTokenMax = 1024;
+
+export const AgentccSiemDestinationsTestConnectionCreateBody = zod.object({
+  url: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsTestConnectionCreateBodyUrlMax),
+  token: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsTestConnectionCreateBodyTokenMax),
+});
+
+export const AgentccSiemDestinationsTestConnectionCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    connected: zod.boolean(),
+    message: zod.string().min(1),
+  }),
+});
+
+export const AgentccSiemDestinationsReadParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccSiemDestinationsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    kind: zod.enum(["webhook", "otlp_http", "hec"]),
+    url: zod.string().min(1),
+    streams: zod.array(zod.enum(["audit_events", "spans"])),
+    enabled: zod.boolean(),
+    auth_header: zod.string(),
+    has_secret: zod.boolean(),
+    secret_hint: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
+    pending_count: zod.number(),
+    dead_letter_count: zod.number(),
+  }),
+});
+
+export const AgentccSiemDestinationsPartialUpdateParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccSiemDestinationsPartialUpdateBodyTokenMax = 1024;
+
+export const agentccSiemDestinationsPartialUpdateBodyNameMax = 120;
+
+export const agentccSiemDestinationsPartialUpdateBodyUrlMax = 2048;
+
+export const agentccSiemDestinationsPartialUpdateBodyStreamsMax = 2;
+
+export const agentccSiemDestinationsPartialUpdateBodyAuthHeaderMax = 64;
+
+export const agentccSiemDestinationsPartialUpdateBodyAuthValueMax = 1024;
+
+export const AgentccSiemDestinationsPartialUpdateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsPartialUpdateBodyTokenMax)
+    .optional()
+    .describe("HEC write-only token; never returned."),
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsPartialUpdateBodyNameMax)
+    .optional(),
+  url: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsPartialUpdateBodyUrlMax)
+    .optional(),
+  streams: zod
+    .array(zod.enum(["audit_events", "spans"]))
+    .min(1)
+    .max(agentccSiemDestinationsPartialUpdateBodyStreamsMax)
+    .optional(),
+  enabled: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Turning a destination on needs the deployment's SIEM export switch; both directions are audited.",
+    ),
+  auth_header: zod
+    .string()
+    .max(agentccSiemDestinationsPartialUpdateBodyAuthHeaderMax)
+    .optional(),
+  auth_value: zod
+    .string()
+    .max(agentccSiemDestinationsPartialUpdateBodyAuthValueMax)
+    .optional(),
+});
+
+export const AgentccSiemDestinationsPartialUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    kind: zod.enum(["webhook", "otlp_http", "hec"]),
+    url: zod.string().min(1),
+    streams: zod.array(zod.enum(["audit_events", "spans"])),
+    enabled: zod.boolean(),
+    auth_header: zod.string(),
+    has_secret: zod.boolean(),
+    secret_hint: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
+    pending_count: zod.number(),
+    dead_letter_count: zod.number(),
+  }),
+});
+
+export const AgentccSiemDestinationsDeleteParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccSiemDestinationsDeleteBody = zod.object({});
+
+export const AgentccSiemDestinationsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted: zod.boolean(),
+  }),
+});
+
+export const AgentccSiemDestinationsRotateSecretCreateParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccSiemDestinationsRotateSecretCreateBodyTokenMax = 1024;
+
+export const agentccSiemDestinationsRotateSecretCreateBodyAuthValueMax = 1024;
+
+export const AgentccSiemDestinationsRotateSecretCreateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsRotateSecretCreateBodyTokenMax)
+    .optional()
+    .describe("HEC write-only token; never returned."),
+  auth_value: zod
+    .string()
+    .max(agentccSiemDestinationsRotateSecretCreateBodyAuthValueMax)
+    .optional()
+    .describe(
+      "otlp_http only: the new auth header value. A webhook gets a new signing secret instead.",
+    ),
+});
+
+export const AgentccSiemDestinationsRotateSecretCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    kind: zod.enum(["webhook", "otlp_http", "hec"]),
+    url: zod.string().min(1),
+    streams: zod.array(zod.enum(["audit_events", "spans"])),
+    enabled: zod.boolean(),
+    auth_header: zod.string(),
+    has_secret: zod.boolean(),
+    secret_hint: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
+    pending_count: zod.number(),
+    dead_letter_count: zod.number(),
+    signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "A webhook's new signing secret (whsec_ + base64), in this answer only.",
+      ),
+  }),
+});
+
 /**
  * Returns aggregated spend data so the gateway can seed budget counters
 on startup.  Authenticated by admin token (not user JWT).
