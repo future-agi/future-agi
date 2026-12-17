@@ -126,7 +126,7 @@ def _asks_for_access(request):
     return request.method == "POST"
 
 
-DatasetAccessView.post._workspace_write_exempt_when = _asks_for_access  # type: ignore[attr-defined]
+DatasetAccessView.post._workspace_write_exempt_when = _asks_for_access
 
 
 class WorkspaceSharingPolicyView(SharingView):
