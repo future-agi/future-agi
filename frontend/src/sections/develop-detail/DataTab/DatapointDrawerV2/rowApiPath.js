@@ -28,10 +28,13 @@ export function rowReadRequest(datasetId, rowId) {
   if (!getContractedApiMethods(ROW_READ_TEMPLATE).includes("get")) return null;
   return {
     method: "GET",
-    path: uncontractedApiPath("/model-hub/datasets/{dataset_id}/rows/{row_id}/", {
-      dataset_id: datasetId,
-      row_id: rowId,
-    }),
+    path: uncontractedApiPath(
+      "/model-hub/datasets/{dataset_id}/rows/{row_id}/",
+      {
+        dataset_id: datasetId,
+        row_id: rowId,
+      },
+    ),
   };
 }
 
