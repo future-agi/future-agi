@@ -3118,10 +3118,8 @@ def _ingest_hosted_visual_artifacts(
             "object_key": rlds_art.object_key,
             "sha256": rlds_art.sha256,
             "format": "parquet" if is_parquet else "jsonl",
+            "size": rlds_art.size,
         }
-        rlds_size = getattr(rlds_art, "size", None)
-        if rlds_size is not None:
-            rlds_meta["size"] = rlds_size
         visual["rlds_trajectory"] = rlds_meta
     timeline_steps = (
         visual.get("timeline", {}).get("steps")
