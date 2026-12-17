@@ -581,7 +581,7 @@ export default function ChatInput({
               <MenuItem
                 onClick={() => {
                   handlePlusClose();
-                  router.push(paths.dashboard.settings.falconAIConnectors);
+                  router.push(paths.dashboard.gateway.connectors);
                 }}
                 sx={{ gap: 1.5, py: 1 }}
               >
