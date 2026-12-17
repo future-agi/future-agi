@@ -58,7 +58,7 @@ export const CustomExperimentColumnHeader = (props) => {
     } else if (originType === "evaluation") {
       return (
         <Iconify
-          icon="material-symbols:check-circle-outline"
+          icon="solar:check-circle-linear"
           sx={{ color: "info.success" }}
         />
       );
@@ -73,23 +73,23 @@ export const CustomExperimentColumnHeader = (props) => {
         />
       );
     } else if (originType === "annotation_label") {
-      return <Iconify icon="jam:write" sx={iconStyle} />;
+      return <Iconify icon="solar:pen-linear" sx={iconStyle} />;
     } else if (dataType === "text") {
-      return <Iconify icon="material-symbols:notes" sx={iconStyle} />;
+      return <Iconify icon="solar:notes-linear" sx={iconStyle} />;
     } else if (dataType === "array") {
-      return <Iconify icon="material-symbols:data-array" sx={iconStyle} />;
+      return <Iconify icon="solar:brackets-linear" sx={iconStyle} />;
     } else if (dataType === "integer") {
-      return <Iconify icon="material-symbols:tag" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "float") {
-      return <Iconify icon="tabler:decimal" sx={iconStyle} />;
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
     } else if (dataType === "boolean") {
       return (
-        <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
+        <Iconify icon="solar:tuning-2-linear" sx={iconStyle} />
       );
     } else if (dataType === "datetime") {
-      return <Iconify icon="tabler:calendar" sx={iconStyle} />;
+      return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
     } else if (dataType === "json") {
-      return <Iconify icon="material-symbols:data-object" sx={iconStyle} />;
+      return <Iconify icon="solar:braces-linear" sx={iconStyle} />;
     } else if (dataType === "image") {
       return (
         <SvgColor
@@ -131,7 +131,7 @@ export const CustomExperimentColumnHeader = (props) => {
       >
         {renderIcon()}
         <Typography
-          fontWeight={700}
+          fontWeight={600}
           fontSize="13px"
           color={"text.secondary"}
           sx={{
@@ -145,7 +145,7 @@ export const CustomExperimentColumnHeader = (props) => {
       </Box>
       {!hideMenu && (
         <IconButton size="small" ref={refButton} onClick={onMenuClicked}>
-          <Iconify icon="mdi:dots-vertical" />
+          <Iconify icon="solar:menu-dots-vertical-linear" />
         </IconButton>
       )}
       {/* L3: dev's column-level Re run dialog (rerun-cells source_ids) is not

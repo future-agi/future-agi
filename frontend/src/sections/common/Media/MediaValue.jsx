@@ -269,7 +269,9 @@ function AudioBlock({ item }) {
           href={seekable.urls[0] ?? undefined}
           download={item.name ?? "audio.wav"}
           disabled={!seekable.ready}
-          startIcon={<Iconify icon="mdi:download" width={14} />}
+          startIcon={
+            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+          }
           sx={{ typography: "s3" }}
         >
           Download
@@ -302,7 +304,9 @@ function DocumentBlock({ item, maxHeight }) {
             href={item.url}
             target="_blank"
             rel="noreferrer"
-            startIcon={<Iconify icon="mdi:open-in-new" width={14} />}
+            startIcon={
+              <Iconify icon="solar:square-top-down-linear" width={14} />
+            }
             sx={{ typography: "s3" }}
           >
             Open in new tab
