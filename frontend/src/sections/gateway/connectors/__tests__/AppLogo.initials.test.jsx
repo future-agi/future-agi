@@ -2,14 +2,16 @@ import React from "react";
 import { describe, expect, it } from "vitest";
 
 import { renderMcp } from "../../mcp/testing/renderMcp";
+import { LogoMark } from "../../components/frame";
 import { APP_LOGOS } from "../app-logos.generated";
 import AppLogo from "../components/AppLogo";
 
 // An app with no bundled logo shows initials that tell it apart from its
 // neighbours in the catalog: a one-word name takes its first letter and the
 // letter that opens its second syllable (Mailgun MG, Mailjet MJ), a
-// CamelCase name its capitals (MailerLite ML), and the tile takes a tint
-// chosen by the app's id, the same on every render.
+// CamelCase name its capitals (MailerLite ML). The tile itself is the plain
+// neutral LogoMark tile (no per-app or per-category tint), the same on every
+// render, so the initials alone tell the apps apart.
 
 const tileOf = (app, options) => {
   const { container } = renderMcp(<AppLogo app={app} />, options);
@@ -41,16 +43,28 @@ describe("initials for an app with no bundled logo", () => {
   });
 
   it.each(["light", "dark"])(
-    "tints Mailgun and Mailjet differently, and each the same every time (%s)",
+    "puts Mailgun and Mailjet on the neutral tile, told apart by initials, the same every time (%s)",
     (mode) => {
+      const MAILGUN = { id: "custom-mailgun", name: "Mailgun" };
+      const MAILJET = { id: "custom-mailjet", name: "Mailjet" };
       const colour = (app) =>
         getComputedStyle(tileOf(app, { mode })).backgroundColor;
-      const mailgun = colour({ id: "custom-mailgun", name: "Mailgun" });
-      const mailjet = colour({ id: "custom-mailjet", name: "Mailjet" });
-      expect(mailgun).toBeTruthy();
-      expect(mailjet).toBeTruthy();
-      expect(mailgun).not.toBe(mailjet);
-      expect(colour({ id: "custom-mailgun", name: "Mailgun" })).toBe(mailgun);
+      const { container } = renderMcp(
+        <LogoMark name="Plain" initials="PL" size={32} framed />,
+        { mode },
+      );
+      const neutral = getComputedStyle(
+        container.querySelector("[aria-hidden]"),
+      ).backgroundColor;
+      const mailgun = colour(MAILGUN);
+      const mailjet = colour(MAILJET);
+      expect(neutral).toBeTruthy();
+      expect(mailgun).toBe(neutral);
+      expect(mailjet).toBe(neutral);
+      expect(tileOf(MAILGUN, { mode }).textContent).not.toBe(
+        tileOf(MAILJET, { mode }).textContent,
+      );
+      expect(colour(MAILGUN)).toBe(mailgun);
     },
   );
 
