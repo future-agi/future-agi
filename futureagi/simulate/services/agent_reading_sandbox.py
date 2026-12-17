@@ -400,10 +400,18 @@ def capacity_wait_mode(
     yield_on_capacity: bool = False,
     environment_id: str | None = None,
     deadline_monotonic: float | None = None,
+    caller_enqueued_at: datetime | None = None,
 ):
+    """``caller_enqueued_at`` is when the reading first began to wait, carried by
+    the workflow across turns; the launch loop uses it as its place in the queue."""
     state = _capacity_wait_locals()
     prev = getattr(state, "config", None)
-    state.config = (yield_on_capacity, environment_id, deadline_monotonic)
+    state.config = (
+        yield_on_capacity,
+        environment_id,
+        deadline_monotonic,
+        caller_enqueued_at,
+    )
     try:
         yield
     finally:
@@ -478,9 +486,12 @@ def _sandbox(
     spec, env, material, timeout, token = _launch_spec(
         provider, labels, organization_id
     )
-    yield_on_capacity, environment_id, deadline_monotonic = getattr(
-        _capacity_wait_locals(), "config", None
-    ) or (False, None, None)
+    (
+        yield_on_capacity,
+        environment_id,
+        deadline_monotonic,
+        carried_wait_started_at,
+    ) = getattr(_capacity_wait_locals(), "config", None) or (False, None, None, None)
 
     call_hex = uuid_mod.uuid4().hex[:12]
     owner_id = (
@@ -489,6 +500,12 @@ def _sandbox(
         else str(uuid_mod.uuid4())
     )
     loop_started_at = timezone.now()
+    # Keep the first wait's place across workflow turns; never a time in the future.
+    wait_started_at = (
+        min(carried_wait_started_at, loop_started_at)
+        if carried_wait_started_at is not None
+        else loop_started_at
+    )
     attempt_wait = 0
     sandbox = None
     slot = None
@@ -502,7 +519,7 @@ def _sandbox(
                 owner_id,
                 organization_id=None,
                 lease_seconds=ACQUIRING_LEASE_SECONDS,
-                caller_enqueued_at=loop_started_at,
+                caller_enqueued_at=wait_started_at,
             )
             if slot is None:
                 if yield_on_capacity:
