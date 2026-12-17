@@ -748,6 +748,41 @@ describe("BuilderConsole", () => {
     expect(onSend).toHaveBeenCalledWith("keep this draft", []);
   });
 
+  it("keeps the composer disabled for a chat that is permanently unavailable", () => {
+    const onSend = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={onSend}
+        frozen
+        unavailable
+        frozenReason="No saved workspace"
+      />,
+    );
+    const field = screen.getByPlaceholderText("No saved workspace");
+    expect(field).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("starts from the draft it is given and reports every change", () => {
+    const onDraftChange = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={vi.fn()}
+        initialDraft="carried over"
+        onDraftChange={onDraftChange}
+      />,
+    );
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(field).toHaveValue("carried over");
+    fireEvent.change(field, { target: { value: "carried over, plus more" } });
+    expect(onDraftChange).toHaveBeenLastCalledWith("carried over, plus more");
+  });
+
   it("shows the default building message when sending during a running build", () => {
     const onSend = vi.fn();
     render(<BuilderConsole turns={[]} running onSend={onSend} />);

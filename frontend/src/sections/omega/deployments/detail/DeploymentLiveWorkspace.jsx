@@ -23,11 +23,21 @@ import { alpha } from "@mui/material/styles";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link as RouterLink } from "react-router-dom";
 
+import Link from "@mui/material/Link";
+
 import { ClosableDialog } from "src/components/custom-dialog";
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
 
 import { useDeploymentsApi } from "../api/DeploymentsApiContext";
+import {
+  formatTraceLatency,
+  formatTraceTimestamp,
+  isObserveTracesSupported,
+  observeTracesKey,
+  useDeploymentObserveTraces,
+} from "../api/observeTracesApi";
 import { deploymentKeys, newIdempotencyKey, useScope } from "../api/queries";
+import { useSecrets } from "../secrets/useSecrets";
 import ObserveTracingSection, {
   TracingProjectAndSamplingFields,
 } from "../components/ObserveTracingSection";
@@ -90,7 +100,7 @@ export function TestEndpointPanel({
       setResult({
         status: data?.status ?? 200,
         latencyMs: data?.latency_ms ?? data?.latencyMs ?? elapsed,
-        model: data?.model || deployment.runtime || "openai/gpt-4o-mini",
+        model: data?.model || deployment.runtime || null,
         revision: data?.revision || deployment.liveRevision || deployment.revision,
         output:
           data?.output ||
@@ -101,6 +111,9 @@ export function TestEndpointPanel({
       });
       queryClient.invalidateQueries({
         queryKey: ["deployment-logs-live", scope, deployment.id],
+      });
+      queryClient.invalidateQueries({
+        queryKey: ["omega-deployment-observe-traces", scope, deployment.id],
       });
       queryClient.invalidateQueries({
         queryKey: deploymentKeys.one(scope, deployment.id),
@@ -215,7 +228,7 @@ export function TestEndpointPanel({
           </LoadingButton>
           {result && (
             <Typography typography="s3" color="success.main" fontWeight={600}>
-              HTTP {result.status} OK · {result.latencyMs} ms · {result.model}
+              HTTP {result.status} OK · {result.latencyMs} ms{result.model ? ` · ${result.model}` : ""}
             </Typography>
           )}
         </Box>
@@ -251,7 +264,7 @@ export function TestEndpointPanel({
               200 OK · Live Response ({result.revision})
             </Typography>
             <Typography typography="s3" color="text.secondary" sx={{ fontFamily: MONO }}>
-              {result.latencyMs}ms · {result.model}
+              {result.latencyMs}ms{result.model ? ` · ${result.model}` : ""}
             </Typography>
           </Box>
           <Box sx={{ p: 1.5, bgcolor: "background.default" }}>
@@ -359,7 +372,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
       value: hasLatency
         ? `${metrics.p50Ms} ms / ${metrics.p95Ms ?? "—"} ms`
         : "—",
-      sub: deployment.healthProbe || "/healthz",
+      sub: deployment.healthProbe || (hasLatency ? "Observed response latency" : "No latency telemetry yet"),
     },
     {
       label: "Error Rate",
@@ -375,7 +388,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
     {
       label: "Active Revision",
       value: String(deployment.liveRevision || deployment.revision || "—"),
-      sub: `${replicaSummary} · ${deployment.strategy || "zero-downtime"}`,
+      sub: deployment.strategy ? `${replicaSummary} · ${deployment.strategy}` : replicaSummary,
     },
   ];
 
@@ -831,18 +844,15 @@ export function DeploymentTracesPane({ deployment }) {
     });
   }, [deployment.id, tracing]);
 
-  const logsQuery = useQuery({
-    queryKey: ["deployment-logs-live", scope, deployment.id],
-    queryFn: () => api.logsList(deployment.id),
+  const observeSupported = isObserveTracesSupported();
+  const tracesQuery = useDeploymentObserveTraces({
+    projectId: tracing.projectId,
+    deploymentId: deployment.id,
     enabled: isTracingActive,
   });
-
-  const invocations = (logsQuery.data ?? deployment.logs ?? []).filter(
-    (l) =>
-      l.status ||
-      String(l.message || "").includes("POST") ||
-      String(l.message || "").includes("invoke"),
-  );
+  const tracesUnavailable =
+    !observeSupported || tracesQuery.data?.supported === false;
+  const traces = tracesQuery.data?.traces ?? [];
 
   const persistTracing = async (payload, successMsg) => {
     setSaving(true);
@@ -859,7 +869,7 @@ export function DeploymentTracesPane({ deployment }) {
         }),
         queryClient.invalidateQueries({ queryKey: deploymentKeys.list(scope) }),
         queryClient.invalidateQueries({
-          queryKey: ["deployment-logs-live", scope, deployment.id],
+          queryKey: observeTracesKey(scope, deployment.id, tracing.projectId),
         }),
       ]);
       setNotice(successMsg);
@@ -1107,6 +1117,12 @@ export function DeploymentTracesPane({ deployment }) {
       {error && <Alert severity="error">{error}</Alert>}
       {notice && <Alert severity="success">{notice}</Alert>}
 
+      {tracesQuery.isError && !tracesUnavailable && (
+        <Alert severity="error" data-testid="traces-error-alert">
+          {tracesQuery.error?.message || "Could not load Observe traces for this deployment."}
+        </Alert>
+      )}
+
       {/* Traces table */}
       <Box
         sx={{
@@ -1124,47 +1140,89 @@ export function DeploymentTracesPane({ deployment }) {
               <TableCell>Status</TableCell>
               <TableCell>Revision</TableCell>
               <TableCell>Latency</TableCell>
-              <TableCell>Invocation</TableCell>
+              <TableCell>Trace</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {invocations.length === 0 ? (
-              <TableRow>
+            {tracesUnavailable ? (
+              <TableRow data-testid="traces-unsupported-state">
                 <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
-                  No invocations recorded yet — click Test Endpoint to run a live trace.
+                  Live trace rows could not be loaded here — use Open in Observe to inspect runs.
+                </TableCell>
+              </TableRow>
+            ) : tracesQuery.isLoading ? (
+              <TableRow data-testid="traces-loading-state">
+                <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
+                  Loading Observe traces…
+                </TableCell>
+              </TableRow>
+            ) : traces.length === 0 ? (
+              <TableRow data-testid="traces-empty-state">
+                <TableCell colSpan={5} sx={{ py: 3, textAlign: "center", color: "text.secondary" }}>
+                  No invocations recorded yet — run a request in Test Endpoint or inspect Observe.
                 </TableCell>
               </TableRow>
             ) : (
-              invocations.map((item, idx) => (
-                <TableRow key={idx} hover>
-                  <TableCell sx={{ fontFamily: MONO, fontSize: 12, whiteSpace: "nowrap" }}>
-                    {item.ts ? new Date(item.ts).toLocaleTimeString() : "—"}
-                  </TableCell>
-                  <TableCell>
-                    <Chip
-                      size="small"
-                      color={(item.status ?? 200) < 400 ? "success" : "error"}
-                      label={`HTTP ${item.status ?? 200}`}
-                    />
-                  </TableCell>
-                  <TableCell sx={{ fontFamily: MONO, fontSize: 12 }}>
-                    {item.revision || deployment.liveRevision || "rev_04"}
-                  </TableCell>
-                  <TableCell
-                    sx={{
-                      fontFamily: MONO,
-                      fontSize: 12,
-                      fontVariantNumeric: "tabular-nums",
-                      whiteSpace: "nowrap",
-                    }}
+              traces.map((trace, idx) => {
+                const traceHref = buildObserveLink({
+                  projectId: tracing.projectId,
+                  deploymentId: deployment.id,
+                  deploymentName: deployment.name,
+                  ...(trace.traceId ? { traceId: trace.traceId } : {}),
+                  ...(trace.revision ? { revision: trace.revision } : {}),
+                  returnTo: deploymentPath(deployment.id, "runs"),
+                });
+                return (
+                  <TableRow
+                    key={trace.traceId || `trace-${idx}`}
+                    data-testid={`trace-row-${idx}`}
+                    hover
                   >
-                    {item.latency_ms ? `${item.latency_ms} ms` : "—"}
-                  </TableCell>
-                  <TableCell sx={{ fontFamily: MONO, fontSize: 12 }}>
-                    {item.message}
-                  </TableCell>
-                </TableRow>
-              ))
+                    <TableCell sx={{ fontFamily: MONO, fontSize: 12, whiteSpace: "nowrap" }}>
+                      {formatTraceTimestamp(trace.timestamp)}
+                    </TableCell>
+                    <TableCell>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        color={trace.statusColor}
+                        label={trace.statusLabel}
+                        data-testid={`trace-status-${idx}`}
+                      />
+                    </TableCell>
+                    <TableCell
+                      sx={{ fontFamily: MONO, fontSize: 12 }}
+                      data-testid={`trace-revision-${idx}`}
+                    >
+                      {trace.revision ?? "—"}
+                    </TableCell>
+                    <TableCell
+                      sx={{
+                        fontFamily: MONO,
+                        fontSize: 12,
+                        fontVariantNumeric: "tabular-nums",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {formatTraceLatency(trace.latencyMs)}
+                    </TableCell>
+                    <TableCell sx={{ fontFamily: MONO, fontSize: 12 }}>
+                      {traceHref ? (
+                        <Link
+                          component={RouterLink}
+                          to={traceHref}
+                          underline="hover"
+                          data-testid={`trace-row-link-${idx}`}
+                        >
+                          {trace.label}
+                        </Link>
+                      ) : (
+                        trace.label
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })
             )}
           </TableBody>
         </Table>
@@ -1327,19 +1385,29 @@ export function DeploymentEnvSecretsPane({ deployment }) {
     }
   };
 
-  const envPairs = Object.entries(
-    deployment.env || {
-      OMEGA_RUNTIME: deployment.runtime || "omega-agent-py",
-      DEPLOY_REGION: deployment.region || "us-central1",
-      ROLLOUT_STRATEGY: deployment.strategy || "zero-downtime",
-      CANARY_TRAFFIC_PCT: String(deployment.canaryPct ?? 100),
-      HEALTH_PROBE_PATH: "/healthz",
-    },
-  );
+  const envSource =
+    effectiveDeployment.env && typeof effectiveDeployment.env === "object"
+      ? effectiveDeployment.env
+      : {};
+  const envPairs = Object.entries(envSource);
   const injectedOtlp = autoInjectedOtlpVars(savedTracing);
-  const secrets = deployment.secretRefs?.length
-    ? deployment.secretRefs
-    : ["FUTUREAGI_GATEWAY_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"];
+  const activeRevisionRecord =
+    (effectiveDeployment.revisions || []).find(
+      (rev) =>
+        rev.revision ===
+        (effectiveDeployment.liveRevision ?? effectiveDeployment.revision),
+    ) ?? null;
+  const rawSecretRefs = Array.isArray(effectiveDeployment.secretRefs)
+    ? effectiveDeployment.secretRefs
+    : Array.isArray(activeRevisionRecord?.secretRefs)
+      ? activeRevisionRecord.secretRefs
+      : [];
+  const secrets = rawSecretRefs.filter(Boolean);
+  const vaultQuery = useSecrets(
+    secrets.length > 0 && typeof api?.credentials === "function",
+  );
+  const hasVaultSnapshot =
+    vaultQuery.isSuccess && Array.isArray(vaultQuery.data);
 
   return (
     <Box
@@ -1409,60 +1477,66 @@ export function DeploymentEnvSecretsPane({ deployment }) {
           <Typography typography="s1" fontWeight={600} sx={{ mb: 1.5 }}>
             Environment Variables
           </Typography>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {envPairs.map(([k, v]) => (
-              <Box
-                key={k}
-                sx={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 2,
-                  py: 0.75,
-                  borderBottom: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
-                  {k}
-                </Typography>
-                <Typography
-                  typography="s2"
-                  color="text.secondary"
-                  sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+          {envPairs.length === 0 && injectedOtlp.length === 0 ? (
+            <Typography typography="s2" color="text.secondary" data-testid="env-empty-state">
+              No environment variables configured.
+            </Typography>
+          ) : (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {envPairs.map(([k, v]) => (
+                <Box
+                  key={k}
+                  sx={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 2,
+                    py: 0.75,
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
                 >
-                  {String(v)}
-                </Typography>
-              </Box>
-            ))}
-            {injectedOtlp.map((v) => (
-              <Box
-                key={v.key}
-                sx={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 2,
-                  py: 0.75,
-                  borderBottom: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
                   <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
-                    {v.key}
+                    {k}
                   </Typography>
-                  <Chip size="small" label="Auto-injected" variant="outlined" />
+                  <Typography
+                    typography="s2"
+                    color="text.secondary"
+                    sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+                  >
+                    {String(v)}
+                  </Typography>
                 </Box>
-                <Typography
-                  typography="s2"
-                  color="text.secondary"
-                  sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+              ))}
+              {injectedOtlp.map((v) => (
+                <Box
+                  key={v.key}
+                  sx={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    gap: 2,
+                    py: 0.75,
+                    borderBottom: "1px solid",
+                    borderColor: "divider",
+                  }}
                 >
-                  {v.value}
-                </Typography>
-              </Box>
-            ))}
-          </Box>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                    <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
+                      {v.key}
+                    </Typography>
+                    <Chip size="small" label="Auto-injected" variant="outlined" />
+                  </Box>
+                  <Typography
+                    typography="s2"
+                    color="text.secondary"
+                    sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
+                  >
+                    {v.value}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
+          )}
         </Box>
 
         <Box
@@ -1481,28 +1555,62 @@ export function DeploymentEnvSecretsPane({ deployment }) {
             Injected at container boot from the encrypted Workspace Vault (values never leave the
             deployment service).
           </Typography>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            {secrets.map((name) => (
-              <Box
-                key={name}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  px: 1.25,
-                  py: 0.875,
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: 1,
-                }}
-              >
-                <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
-                  {name}
-                </Typography>
-                <Chip size="small" label="•••••••• (Mounted)" variant="outlined" />
-              </Box>
-            ))}
-          </Box>
+          {vaultQuery.isError && secrets.length > 0 && (
+            <Box sx={{ mb: 1.5 }}>
+              <Alert severity="warning" data-testid="secrets-vault-error">
+                Could not verify secret references against the workspace vault.
+              </Alert>
+            </Box>
+          )}
+          {secrets.length === 0 ? (
+            <Typography typography="s2" color="text.secondary" data-testid="secrets-empty-state">
+              No vault secrets bound to this deployment.
+            </Typography>
+          ) : (
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+              {secrets.map((name) => {
+                const isMissing = hasVaultSnapshot && !vaultQuery.activeNames.has(name);
+                const isPresent = hasVaultSnapshot && vaultQuery.activeNames.has(name);
+                return (
+                  <Box
+                    key={name}
+                    data-testid={`bound-secret-${name}`}
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 1,
+                      px: 1.25,
+                      py: 0.875,
+                      border: "1px solid",
+                      borderColor: "divider",
+                      borderRadius: 1,
+                    }}
+                  >
+                    <Typography typography="s2" sx={{ fontFamily: MONO, fontWeight: 600 }}>
+                      {name}
+                    </Typography>
+                    {isMissing ? (
+                      <Chip
+                        size="small"
+                        color="warning"
+                        variant="outlined"
+                        label="Missing from vault"
+                        data-testid={`secret-missing-${name}`}
+                      />
+                    ) : isPresent ? (
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label="In vault"
+                        data-testid={`secret-in-vault-${name}`}
+                      />
+                    ) : null}
+                  </Box>
+                );
+              })}
+            </Box>
+          )}
         </Box>
       </Box>
     </Box>
