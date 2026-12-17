@@ -1562,6 +1562,15 @@ export const endpoints = {
       update: apiPath("/model-hub/api-keys/"),
       delete: (id) => apiPath("/model-hub/api-keys/{id}/", { id: id }),
     },
+    // Served r4 routes only (src/api/develop/r4.js).
+    r4: {
+      runPaths: (runId) =>
+        apiPath("/model-hub/r4/runs/{run_id}/paths/", { run_id: runId }),
+      voiceSummary: (datasetId) =>
+        apiPath("/model-hub/r4/datasets/{dataset_id}/voice-summary/", {
+          dataset_id: datasetId,
+        }),
+    },
   },
   stripe: {
     createCheckoutSession: apiPath("/usage/create-checkout-session/"),

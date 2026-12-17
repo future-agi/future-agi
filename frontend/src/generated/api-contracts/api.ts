@@ -490,6 +490,8 @@ import type {
   DatasetUpdateCellValueRequestApi,
   DatasetUpdateColumnNameRequestApi,
   DatasetUpdateColumnTypeRequestApi,
+  DatasetVoiceSummaryReadParams,
+  DatasetVoiceSummaryResponseApi,
   DeactivateUserApi,
   DeactivateUserResponseApi,
   DeepAnalysisApiResponseApi,
@@ -1546,6 +1548,8 @@ import type {
   RunLimitRefusalApi,
   RunNewEvalsOnTestExecutionApi,
   RunNewEvalsResponseApi,
+  RunPathsReadParams,
+  RunPathsResponseApi,
   RunPromptColumnConfigResponseApi,
   RunPromptColumnPreviewResponseApi,
   RunPromptForRowsRequestApi,
@@ -57064,6 +57068,205 @@ export const modelHubPromptSpanMetricsList = async (
       method: "GET",
     },
   );
+};
+
+export type datasetVoiceSummaryReadResponse200 = {
+  data: DatasetVoiceSummaryResponseApi;
+  status: 200;
+};
+
+export type datasetVoiceSummaryReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetVoiceSummaryReadResponse401 = {
+  data: ModelHubErrorResponseApi;
+  status: 401;
+};
+
+export type datasetVoiceSummaryReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetVoiceSummaryReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetVoiceSummaryReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetVoiceSummaryReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetVoiceSummaryReadResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type datasetVoiceSummaryReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 401 | 403 | 404 | 409 | 500 | 503
+  >;
+};
+
+export type datasetVoiceSummaryReadResponseSuccess =
+  datasetVoiceSummaryReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetVoiceSummaryReadResponseError = (
+  | datasetVoiceSummaryReadResponse400
+  | datasetVoiceSummaryReadResponse401
+  | datasetVoiceSummaryReadResponse403
+  | datasetVoiceSummaryReadResponse404
+  | datasetVoiceSummaryReadResponse409
+  | datasetVoiceSummaryReadResponse500
+  | datasetVoiceSummaryReadResponse503
+  | datasetVoiceSummaryReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetVoiceSummaryReadResponse =
+  | datasetVoiceSummaryReadResponseSuccess
+  | datasetVoiceSummaryReadResponseError;
+
+export const getDatasetVoiceSummaryReadUrl = (
+  datasetId: string,
+  params?: DatasetVoiceSummaryReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/r4/datasets/${datasetId}/voice-summary/?${stringifiedParams}`
+    : `/model-hub/r4/datasets/${datasetId}/voice-summary/`;
+};
+
+/**
+ * Stored call facts and voice metrics. Read-only.
+ */
+export const datasetVoiceSummaryRead = async (
+  datasetId: string,
+  params?: DatasetVoiceSummaryReadParams,
+  options?: RequestInit,
+): Promise<datasetVoiceSummaryReadResponse> => {
+  return apiMutator<datasetVoiceSummaryReadResponse>(
+    getDatasetVoiceSummaryReadUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type runPathsReadResponse200 = {
+  data: RunPathsResponseApi;
+  status: 200;
+};
+
+export type runPathsReadResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type runPathsReadResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type runPathsReadResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type runPathsReadResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type runPathsReadResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type runPathsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type runPathsReadResponseSuccess = runPathsReadResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type runPathsReadResponseError = (
+  | runPathsReadResponse400
+  | runPathsReadResponse403
+  | runPathsReadResponse404
+  | runPathsReadResponse409
+  | runPathsReadResponse500
+  | runPathsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type runPathsReadResponse =
+  | runPathsReadResponseSuccess
+  | runPathsReadResponseError;
+
+export const getRunPathsReadUrl = (
+  runId: string,
+  params?: RunPathsReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/r4/runs/${runId}/paths/?${stringifiedParams}`
+    : `/model-hub/r4/runs/${runId}/paths/`;
+};
+
+/**
+ * Aggregate persisted run paths, repeated steps, failure shares, examples and graph metrics. Reads only traces joined to the run in authorized projects. Optional compare returns a second visible run on the same dataset. Unknown/unscored tries are excluded; incomplete trace reads return 503, never partial path distributions. No writes.
+ */
+export const runPathsRead = async (
+  runId: string,
+  params?: RunPathsReadParams,
+  options?: RequestInit,
+): Promise<runPathsReadResponse> => {
+  return apiMutator<runPathsReadResponse>(getRunPathsReadUrl(runId, params), {
+    ...options,
+    method: "GET",
+  });
 };
 
 export type modelHubResponseSchemaListResponse200 = {

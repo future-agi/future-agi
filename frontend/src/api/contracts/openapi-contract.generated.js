@@ -27173,6 +27173,101 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/r4/datasets/{dataset_id}/voice-summary/": {
+      get: {
+        operationId: "dataset_voice_summary_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          runs: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 19000,
+              default: "",
+            },
+          },
+          baseline: {
+            required: false,
+            schema: {
+              type: "string",
+              maxLength: 36,
+              default: "none",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/DatasetVoiceSummaryResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/r4/runs/{run_id}/paths/": {
+      get: {
+        operationId: "run_paths_read",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          compare: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RunPathsResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/response_schema/": {
       get: {
         operationId: "model-hub_response_schema_list",
@@ -91281,6 +91376,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetVoiceSummaryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/DatasetVoiceSummaryResult",
+        },
+      },
+    },
     DeactivateUser: {
       required: ["user_id"],
       type: "object",
@@ -122914,6 +123022,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunPathsResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/RunPathsResult",
+        },
+      },
+    },
     RunPromptColumnConfigResponse: {
       required: ["status", "result"],
       type: "object",
@@ -151614,6 +151735,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    DatasetVoiceSummaryResult: {
+      required: [
+        "dataset_id",
+        "voice",
+        "thresholds",
+        "personas",
+        "runs",
+        "sources",
+      ],
+      type: "object",
+      properties: {
+        dataset_id: {
+          title: "Dataset id",
+          type: "string",
+          format: "uuid",
+        },
+        voice: {
+          title: "Voice",
+          type: "boolean",
+        },
+        thresholds: {
+          $ref: "#/definitions/VoiceThresholds",
+        },
+        personas: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoicePersona",
+          },
+        },
+        runs: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoiceRun",
+          },
+        },
+        sources: {
+          $ref: "#/definitions/VoiceSources",
+        },
+      },
+    },
     DeactivateUserResult: {
       required: ["message", "user_id", "user_email", "user_name"],
       type: "object",
@@ -178676,6 +178837,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RunPathsResult: {
+      required: [
+        "run_id",
+        "label",
+        "scored",
+        "attempts",
+        "failed",
+        "node_source",
+        "paths",
+        "graph",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        scored: {
+          title: "Scored",
+          type: "integer",
+          minimum: 0,
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        node_source: {
+          title: "Node source",
+          type: "string",
+          enum: ["graph_nodes", "span_names"],
+        },
+        paths: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExecutionPath",
+          },
+        },
+        graph: {
+          $ref: "#/definitions/PathGraph",
+        },
+        compare: {
+          $ref: "#/definitions/PathAggregate",
+        },
+      },
+    },
     RunPromptColumnConfigResult: {
       required: ["config"],
       type: "object",
@@ -198892,6 +199111,155 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    VoicePersona: {
+      required: ["key", "p", "label", "short"],
+      type: "object",
+      properties: {
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        p: {
+          title: "P",
+          type: "integer",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        short: {
+          title: "Short",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
+    VoiceRun: {
+      required: ["run_id", "label", "name", "tries", "voice"],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          "x-nullable": true,
+        },
+        tries: {
+          $ref: "#/definitions/VoiceTries",
+        },
+        voice: {
+          title: "Voice",
+          type: "boolean",
+        },
+        depth: {
+          title: "Depth",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        provider: {
+          title: "Provider",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        provider_source: {
+          $ref: "#/definitions/VoiceProviderSource",
+        },
+        task_completion: {
+          $ref: "#/definitions/VoiceCompletion",
+        },
+        latency_ms: {
+          $ref: "#/definitions/VoiceLatency",
+        },
+        latency_source: {
+          title: "Latency source",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        latency_sources: {
+          $ref: "#/definitions/VoiceSources",
+        },
+        stage_p50_ms: {
+          $ref: "#/definitions/VoiceStages",
+        },
+        interruptions: {
+          $ref: "#/definitions/VoiceInterruptions",
+        },
+        wer: {
+          title: "Wer",
+          type: "number",
+          "x-nullable": true,
+        },
+        cost_per_call: {
+          title: "Cost per call",
+          type: "number",
+          "x-nullable": true,
+        },
+        duration_p50_ms: {
+          title: "Duration p50 ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        calls: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoiceCall",
+          },
+        },
+      },
+    },
+    VoiceSources: {
+      required: ["recording", "provider"],
+      type: "object",
+      properties: {
+        recording: {
+          title: "Recording",
+          type: "integer",
+        },
+        provider: {
+          title: "Provider",
+          type: "integer",
+        },
+      },
+    },
+    VoiceThresholds: {
+      required: ["latency_p90_ms", "kept_talking_ms", "wer", "talk_ratio"],
+      type: "object",
+      properties: {
+        latency_p90_ms: {
+          title: "Latency p90 ms",
+          type: "integer",
+        },
+        kept_talking_ms: {
+          title: "Kept talking ms",
+          type: "integer",
+        },
+        wer: {
+          title: "Wer",
+          type: "number",
+        },
+        talk_ratio: {
+          type: "array",
+          items: {
+            type: "number",
+          },
+        },
+      },
+    },
     Recommendation: {
       required: [
         "id",
@@ -213164,6 +213532,162 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ExecutionPath: {
+      required: [
+        "id",
+        "key",
+        "steps",
+        "attempts",
+        "failed",
+        "share",
+        "fail_share",
+        "example_rows",
+        "example_labels",
+        "example_count",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        key: {
+          title: "Key",
+          type: "string",
+          minLength: 1,
+        },
+        steps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PathStep",
+          },
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        share: {
+          title: "Share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        fail_share: {
+          title: "Fail share",
+          type: "number",
+          maximum: 1,
+          minimum: 0,
+        },
+        example_rows: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 6,
+        },
+        example_labels: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+            "x-nullable": true,
+          },
+          maxItems: 6,
+        },
+        example_count: {
+          title: "Example count",
+          type: "integer",
+          minimum: 0,
+        },
+      },
+    },
+    PathAggregate: {
+      required: [
+        "run_id",
+        "label",
+        "scored",
+        "attempts",
+        "failed",
+        "node_source",
+        "paths",
+        "graph",
+      ],
+      type: "object",
+      properties: {
+        run_id: {
+          title: "Run id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        scored: {
+          title: "Scored",
+          type: "integer",
+          minimum: 0,
+        },
+        attempts: {
+          title: "Attempts",
+          type: "integer",
+          minimum: 0,
+        },
+        failed: {
+          title: "Failed",
+          type: "integer",
+          minimum: 0,
+        },
+        node_source: {
+          title: "Node source",
+          type: "string",
+          enum: ["graph_nodes", "span_names"],
+        },
+        paths: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ExecutionPath",
+          },
+        },
+        graph: {
+          $ref: "#/definitions/PathGraph",
+        },
+      },
+    },
+    PathGraph: {
+      required: ["nodes", "edges", "path_edges"],
+      type: "object",
+      properties: {
+        nodes: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PathNode",
+          },
+        },
+        edges: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PathEdge",
+          },
+        },
+        path_edges: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/PathEdge",
+          },
+        },
+      },
+    },
     RunPromptChoiceOption: {
       required: ["value", "label"],
       type: "object",
@@ -223836,6 +224360,252 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    VoiceCall: {
+      required: [
+        "row_id",
+        "row_no",
+        "trial",
+        "scenario",
+        "persona",
+        "call_id",
+        "depth",
+        "acoustic_available",
+        "trials",
+        "gaps",
+        "barge_in_stops_ms",
+        "wer_words",
+        "wer_edits",
+        "cost_usd",
+        "duration_ms",
+        "talk_agent",
+        "ended_reason",
+        "recording_status",
+        "latency_source",
+        "failed_tool",
+      ],
+      type: "object",
+      properties: {
+        row_id: {
+          title: "Row id",
+          type: "string",
+          format: "uuid",
+        },
+        row_no: {
+          title: "Row no",
+          type: "integer",
+        },
+        trial: {
+          title: "Trial",
+          type: "integer",
+        },
+        scenario: {
+          title: "Scenario",
+          type: "object",
+          "x-nullable": true,
+        },
+        persona: {
+          title: "Persona",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        call_id: {
+          title: "Call id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        depth: {
+          title: "Depth",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        acoustic_available: {
+          title: "Acoustic available",
+          type: "boolean",
+        },
+        trials: {
+          type: "array",
+          items: {
+            type: "object",
+            "x-nullable": true,
+          },
+        },
+        gaps: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoiceGap",
+          },
+        },
+        barge_in_stops_ms: {
+          type: "array",
+          items: {
+            type: "number",
+            "x-nullable": true,
+          },
+        },
+        wer_words: {
+          title: "Wer words",
+          type: "integer",
+          "x-nullable": true,
+        },
+        wer_edits: {
+          title: "Wer edits",
+          type: "integer",
+          "x-nullable": true,
+        },
+        cost_usd: {
+          $ref: "#/definitions/VoiceCost",
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "number",
+          "x-nullable": true,
+        },
+        talk_agent: {
+          title: "Talk agent",
+          type: "number",
+          "x-nullable": true,
+        },
+        ended_reason: {
+          title: "Ended reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        recording_status: {
+          title: "Recording status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        latency_source: {
+          title: "Latency source",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failed_tool: {
+          title: "Failed tool",
+          type: "boolean",
+        },
+      },
+    },
+    VoiceCompletion: {
+      required: ["k", "n"],
+      type: "object",
+      properties: {
+        k: {
+          title: "K",
+          type: "integer",
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+      },
+    },
+    VoiceInterruptions: {
+      required: ["caller_barge_ins", "agent_kept_talking", "avg_stop_ms"],
+      type: "object",
+      properties: {
+        caller_barge_ins: {
+          title: "Caller barge ins",
+          type: "integer",
+        },
+        agent_kept_talking: {
+          title: "Agent kept talking",
+          type: "integer",
+        },
+        avg_stop_ms: {
+          title: "Avg stop ms",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    VoiceLatency: {
+      required: ["p50", "p90", "p99", "n"],
+      type: "object",
+      properties: {
+        p50: {
+          title: "P50",
+          type: "number",
+          "x-nullable": true,
+        },
+        p90: {
+          title: "P90",
+          type: "number",
+          "x-nullable": true,
+        },
+        p99: {
+          title: "P99",
+          type: "number",
+          "x-nullable": true,
+        },
+        n: {
+          title: "N",
+          type: "integer",
+        },
+      },
+      "x-nullable": true,
+    },
+    VoiceProviderSource: {
+      required: ["text", "preview"],
+      type: "object",
+      properties: {
+        text: {
+          title: "Text",
+          type: "string",
+          minLength: 1,
+        },
+        preview: {
+          title: "Preview",
+          type: "boolean",
+        },
+      },
+      "x-nullable": true,
+    },
+    VoiceStages: {
+      required: ["stt", "llm", "tts"],
+      type: "object",
+      properties: {
+        stt: {
+          title: "Stt",
+          type: "number",
+          "x-nullable": true,
+        },
+        llm: {
+          title: "Llm",
+          type: "number",
+          "x-nullable": true,
+        },
+        tts: {
+          title: "Tts",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    VoiceTries: {
+      required: ["total", "by_sha"],
+      type: "object",
+      properties: {
+        total: {
+          title: "Total",
+          type: "integer",
+        },
+        by_sha: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/VoiceSha",
+          },
+        },
+      },
+    },
     EmbeddingConfigOption: {
       required: ["type", "required", "description"],
       type: "object",
@@ -226558,6 +227328,160 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    PathStep: {
+      required: ["name", "repeat"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        repeat: {
+          title: "Repeat",
+          type: "integer",
+          minimum: 1,
+        },
+        failing_checks: {
+          title: "Failing checks",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+      },
+    },
+    PathEdge: {
+      required: [
+        "source",
+        "target",
+        "transition_count",
+        "avg_latency_ms",
+        "total_tokens",
+        "total_cost",
+        "error_count",
+        "trace_count",
+        "is_self_loop",
+      ],
+      type: "object",
+      properties: {
+        source: {
+          title: "Source",
+          type: "string",
+          minLength: 1,
+        },
+        target: {
+          title: "Target",
+          type: "string",
+          minLength: 1,
+        },
+        transition_count: {
+          title: "Transition count",
+          type: "integer",
+          minimum: 0,
+        },
+        avg_latency_ms: {
+          title: "Avg latency ms",
+          type: "number",
+          minimum: 0,
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "number",
+          minimum: 0,
+        },
+        total_cost: {
+          title: "Total cost",
+          type: "number",
+          minimum: 0,
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+          minimum: 0,
+        },
+        trace_count: {
+          title: "Trace count",
+          type: "integer",
+          minimum: 0,
+        },
+        is_self_loop: {
+          title: "Is self loop",
+          type: "boolean",
+        },
+      },
+    },
+    PathNode: {
+      required: [
+        "id",
+        "name",
+        "type",
+        "span_count",
+        "avg_latency_ms",
+        "total_tokens",
+        "total_cost",
+        "error_count",
+        "trace_count",
+        "failing_checks",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          minLength: 1,
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        span_count: {
+          title: "Span count",
+          type: "integer",
+          minimum: 0,
+        },
+        avg_latency_ms: {
+          title: "Avg latency ms",
+          type: "number",
+          minimum: 0,
+        },
+        total_tokens: {
+          title: "Total tokens",
+          type: "number",
+          minimum: 0,
+        },
+        total_cost: {
+          title: "Total cost",
+          type: "number",
+          minimum: 0,
+        },
+        error_count: {
+          title: "Error count",
+          type: "integer",
+          minimum: 0,
+        },
+        trace_count: {
+          title: "Trace count",
+          type: "integer",
+          minimum: 0,
+        },
+        failing_checks: {
+          title: "Failing checks",
+          type: "object",
+          additionalProperties: {
+            type: "integer",
+            minimum: 0,
+          },
+        },
+      },
+    },
     RunUnfinishedReason: {
       type: "object",
       properties: {
@@ -228597,6 +229521,85 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           enum: ["queued", "running", "complete", "failed"],
           readOnly: true,
+        },
+      },
+    },
+    VoiceCost: {
+      required: ["stt", "llm", "tts", "total", "telephony"],
+      type: "object",
+      properties: {
+        stt: {
+          title: "Stt",
+          type: "number",
+          "x-nullable": true,
+        },
+        llm: {
+          title: "Llm",
+          type: "number",
+          "x-nullable": true,
+        },
+        tts: {
+          title: "Tts",
+          type: "number",
+          "x-nullable": true,
+        },
+        total: {
+          title: "Total",
+          type: "number",
+        },
+        telephony: {
+          title: "Telephony",
+          type: "number",
+          "x-nullable": true,
+        },
+      },
+    },
+    VoiceGap: {
+      required: ["stt", "llm", "tts", "ms", "tool", "turn"],
+      type: "object",
+      properties: {
+        stt: {
+          title: "Stt",
+          type: "number",
+          "x-nullable": true,
+        },
+        llm: {
+          title: "Llm",
+          type: "number",
+          "x-nullable": true,
+        },
+        tts: {
+          title: "Tts",
+          type: "number",
+          "x-nullable": true,
+        },
+        ms: {
+          title: "Ms",
+          type: "number",
+        },
+        tool: {
+          title: "Tool",
+          type: "boolean",
+        },
+        turn: {
+          title: "Turn",
+          type: "integer",
+          "x-nullable": true,
+        },
+      },
+    },
+    VoiceSha: {
+      required: ["sha", "n"],
+      type: "object",
+      properties: {
+        sha: {
+          title: "Sha",
+          type: "string",
+          minLength: 1,
+        },
+        n: {
+          title: "N",
+          type: "integer",
         },
       },
     },
