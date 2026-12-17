@@ -29,9 +29,6 @@ class WorkspaceEvalBlockNotification(models.Model):
     )
     cause = models.CharField(max_length=32, choices=EvalBlockCause.choices)
     last_notified_at = models.DateTimeField(null=True, blank=True)
-    # Preserves the earliest blocked eval timestamp when a first delivery fails
-    # (recipient lookup or send error) so the next 15-minute tick retries those
-    # evals instead of aging them out of the first-run lookback window.
     pending_since = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

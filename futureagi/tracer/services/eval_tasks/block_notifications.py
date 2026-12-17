@@ -116,7 +116,6 @@ def _classify_composite_children(metadata: Any) -> str | None:
 
     if len(causes) == 1:
         return next(iter(causes))
-    # Mixed rate-limit and insufficient-credits child refusals: surface credits.
     return EvalBlockCause.INSUFFICIENT_CREDITS
 
 
@@ -295,7 +294,6 @@ def resolve_workspace_recipients(
             return
         seen.setdefault(cleaned.lower(), cleaned)
 
-    # 1. Active organization Owners
     org_memberships = OrganizationMembership.no_workspace_objects.select_related(
         "user"
     ).filter(
@@ -307,7 +305,6 @@ def resolve_workspace_recipients(
         if membership.level_or_legacy >= Level.OWNER:
             _add(membership.user.email)
 
-    # 2. Active workspace Admins
     ws_memberships = list(
         WorkspaceMembership.no_workspace_objects.select_related("user").filter(
             workspace_id=workspace.id,
@@ -321,7 +318,6 @@ def resolve_workspace_recipients(
         if seat_admits_workspace_admin(seat):
             _add(seat.user.email)
 
-    # 3. Active project creators who are still active members of the workspace
     for creator_id in affected_project_creator_ids:
         if creator_id in active_ws_user_ids:
             _add(active_ws_user_ids[creator_id])
@@ -396,7 +392,6 @@ def check_and_notify_blocked_continuous_evals(
     ).rstrip("/")
     pricing_url = f"{app_base_url}/dashboard/settings/pricing"
 
-    # Load all active continuous eval tasks grouped by workspace.
     continuous_tasks = list(
         EvalTask.no_workspace_objects.select_related(
             "project",
@@ -439,7 +434,6 @@ def check_and_notify_blocked_continuous_evals(
             plan_value, plan_label = _org_plan_info(org.id)
             is_enterprise_or_custom = _is_enterprise_or_custom_plan(plan_value)
 
-            # Compute per-cause eligibility and lower timestamp bound.
             eligible_bounds: dict[str, tuple[datetime, bool]] = {}
             causes: tuple[str, ...] = (
                 EvalBlockCause.RATE_LIMIT,
@@ -451,7 +445,7 @@ def check_and_notify_blocked_continuous_evals(
                 state = existing_state.get((workspace_id, cause))
                 if state is not None and state.last_notified_at is not None:
                     if state.last_notified_at > renotify_cutoff:
-                        continue  # still inside 7-day cooldown
+                        continue
                     eligible_bounds[cause] = (state.last_notified_at, True)
                 elif state is not None and state.pending_since is not None:
                     eligible_bounds[cause] = (
@@ -483,7 +477,6 @@ def check_and_notify_blocked_continuous_evals(
                 )
             )
 
-            # Group blocked timestamps by (cause, task_id).
             blocked_by_cause: dict[str, dict[str, list[datetime]]] = defaultdict(
                 lambda: defaultdict(list)
             )

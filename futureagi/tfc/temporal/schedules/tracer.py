@@ -58,7 +58,7 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
     ScheduleConfig(
         schedule_id="check-continuous-eval-block-alerts",
         activity_name="check_continuous_eval_block_alerts",
-        interval_seconds=900,  # 15 minutes
+        interval_seconds=900,
         queue="tasks_s",
         description="Email workspaces when continuous evals are blocked by plan rate limits or credits",
     ),
