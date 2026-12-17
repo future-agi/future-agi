@@ -315,6 +315,7 @@ describe("Live Topics workspace", () => {
       if (path.endsWith("/review/")) return ok({ items: [] });
       if (path.endsWith("/pricing/"))
         return ok({ billed: false, per_1k: { topics: {} }, cap: {} });
+      if (path.endsWith("/edits/")) return ok({ version: 2, edits: [] });
       throw new Error("Unexpected eager request " + path);
     });
   };
@@ -326,8 +327,11 @@ describe("Live Topics workspace", () => {
     );
   const MORE = { name: "More topic actions" };
   const openMenu = () => fireEvent.click(screen.getByRole("button", MORE));
-  const menuItems = () =>
-    screen.getAllByRole("menuitem").map((item) => item.textContent);
+  // Each item by its name: an item with a line under it is named by its
+  // label alone.
+  const itemName = (item) =>
+    item.getAttribute("aria-label") ?? item.textContent;
+  const menuItems = () => screen.getAllByRole("menuitem").map(itemName);
   const gone = (name) =>
     expect(screen.queryByRole("button", { name })).toBeNull();
   it("keeps report data out of a live project and fetches expensive views only on selection", async () => {
@@ -405,7 +409,7 @@ describe("Live Topics workspace", () => {
       /^184k sessions$/,
     );
   });
-  it("holds New topics, Settings, Refresh and Export CSV in one ⋯ menu", async () => {
+  it("holds New topics, Edit topics, Settings, Refresh and Export CSV in one ⋯ menu", async () => {
     serveLive();
     setup();
     await ready();
@@ -415,10 +419,15 @@ describe("Live Topics workspace", () => {
     openMenu();
     expect(menuItems()).toEqual([
       "New topics",
+      "Edit topics",
       "Settings",
       "Refresh",
       "Export CSV",
     ]);
+    // Each opens with a line saying what it is for.
+    expect(
+      screen.getByRole("menuitem", { name: "Settings" }),
+    ).toHaveTextContent("What to read, coverage, groupings, privacy");
     expect(
       screen.getByRole("menuitem", { name: "Export CSV" }),
     ).not.toHaveAttribute("aria-disabled", "true");
@@ -450,6 +459,28 @@ describe("Live Topics workspace", () => {
     expect(
       await screen.findByRole("dialog", { name: "Live Topics" }),
     ).toBeVisible();
+  });
+  it("turns the list into Edit topics from the ⋯ menu, and leaves it on Done", async () => {
+    serveLive();
+    setup();
+    await ready();
+    await screen.findAllByRole("link", { name: /^Refunds/ });
+    openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit topics" }));
+    expect(
+      await screen.findByRole("region", { name: "Edit topics" }),
+    ).toBeVisible();
+    expect(screen.getByText("Editing What users want")).toBeVisible();
+    expect(
+      screen.getByRole("checkbox", { name: "Select Refunds" }),
+    ).toBeVisible();
+    // In edit mode a row selects; it no longer opens the topic.
+    expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(
+      await screen.findAllByRole("link", { name: /^Refunds/ }),
+    ).not.toHaveLength(0);
+    expect(screen.queryByRole("region", { name: "Edit topics" })).toBeNull();
   });
   it("leaves Settings out of a viewer's ⋯ menu", async () => {
     state.canWrite = false;

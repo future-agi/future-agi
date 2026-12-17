@@ -28,7 +28,7 @@ import {
 import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import { paths } from "src/routes/paths";
-import { enqueueSnackbar } from "notistack";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "./liveCohort";
 import {
   formatCount,
@@ -76,6 +76,9 @@ import LiveSplitView from "./LiveSplitView";
 import { rowsWithoutSplitKey } from "./splitView";
 import { useCarriedFilters } from "./useCarriedFilters";
 import { propertyFromSuggestion } from "../api/splitApi";
+import EditTopics from "./customize/EditTopics";
+import TopicHistory from "./customize/TopicHistory";
+import { POSITION_SORT, doneText, sortChoices } from "./customize/editModel";
 
 // A suggested split ({key, label}) as the split it starts: attribute keys
 // read raw, as the picker lists them.
@@ -421,6 +424,7 @@ function liveMenuItems({
   config,
   canWrite,
   onReview,
+  onEdit,
   onSettings,
   onRefresh,
   onExport,
@@ -432,13 +436,23 @@ function liveMenuItems({
       label: "New topics",
       icon: "solar:stars-minimalistic-linear",
       count: waiting ? formatCount(waiting) : null,
+      detail: waiting ? "Add, merge or ignore" : "Nothing waiting",
       disabled: !onReview || config.status !== "live",
       onClick: onReview,
+    },
+    canWrite && {
+      id: "edit",
+      label: "Edit topics",
+      icon: "solar:pen-2-linear",
+      detail: "Rename, merge, split or hide",
+      disabled: !onEdit || config.status !== "live",
+      onClick: onEdit,
     },
     canWrite && {
       id: "settings",
       label: "Settings",
       icon: "solar:settings-linear",
+      detail: "What to read, coverage, groupings, privacy",
       onClick: onSettings,
     },
     {
@@ -469,6 +483,7 @@ PageMenu.propTypes = {
   config: PropTypes.object.isRequired,
   canWrite: PropTypes.bool,
   onReview: PropTypes.func,
+  onEdit: PropTypes.func,
   onSettings: PropTypes.func.isRequired,
   onRefresh: PropTypes.func.isRequired,
   onExport: PropTypes.func,
@@ -547,6 +562,9 @@ function ReadyDashboard({
   const navigate = useNavigate();
   const why = useWhyInTopics();
   const [review, setReview] = useState(false);
+  // Edit topics (the list in edit mode) and the topic list's history.
+  const [editing, setEditing] = useState(false);
+  const [history, setHistory] = useState(false);
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [split, setSplit] = useState(null);
@@ -618,7 +636,9 @@ function ReadyDashboard({
   const lens = selected(lenses, params.get("lens"));
   const lensId = lens?.id;
   const compare = selected(BASELINES, params.get("compare"));
-  const sort = selected(LIVE_SORTS, params.get("sort")) ?? DEFAULT_SORT;
+  const sort =
+    selected([...LIVE_SORTS, POSITION_SORT], params.get("sort")) ??
+    DEFAULT_SORT;
   const options = [
     ...VIEWS.filter((v) => v.id !== "map" || fields(config)).map((v) =>
       basic && v.id === "bars" ? { ...v, label: "Session bars" } : v,
@@ -693,7 +713,8 @@ function ReadyDashboard({
     JSON.stringify([sameScope, sort.id, why.on ? 1 : 0]),
     () => cachedRead(client, "overview", overviewParams),
   );
-  const showHero = view === "bars" && !split && !topicQuery(query);
+  const showHero =
+    view === "bars" && !split && !topicQuery(query) && !editing;
   // Basic error counts already rank the attention cards from the overview,
   // so the change read stays off there.
   const changesOff = basic && measure === "error_share";
@@ -791,7 +812,40 @@ function ReadyDashboard({
     setSplit(null);
     setQuery("");
     setFinding(false);
+    setEditing(false);
     top.current?.scrollIntoView?.({ block: "start" });
+  };
+  // Edit topics draws the list as bars, with no split.
+  const startEditing = () => {
+    change({ view: null });
+    setSplit(null);
+    setEditing(true);
+  };
+  const editFromRow = () => {
+    startEditing();
+    enqueueSnackbar(
+      "Edit mode is on. Use the row controls to rename, merge or split.",
+      { variant: "info" },
+    );
+  };
+  // Done: whether the list changed and its version, with its history.
+  const finishEditing = (summary) => {
+    setEditing(false);
+    enqueueSnackbar(doneText(summary), {
+      variant: summary.changed ? "success" : "info",
+      action: (key) => (
+        <Button
+          color="inherit"
+          size="small"
+          onClick={() => {
+            closeSnackbar(key);
+            setHistory(true);
+          }}
+        >
+          View history
+        </Button>
+      ),
+    });
   };
   const topicPath = (topic) =>
     liveTopicPath({ ...scope, basic, cohort }, topic);
@@ -830,6 +884,8 @@ function ReadyDashboard({
     check: (topic) => open(topic, "fix"),
     // Explain in Reports: the topic page hands its sessions to a report.
     report: (topic) => open(topic, "report"),
+    // Rename, merge or split…: the list in edit mode.
+    edit: canWrite && config.status === "live" ? editFromRow : undefined,
   };
   const jump = () => {
     section.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -889,6 +945,23 @@ function ReadyDashboard({
   if (!lens)
     body = <Alert severity="info">There are no active groupings.</Alert>;
   else if (filtering) body = loading;
+  else if (editing && grid && source)
+    body = (
+      <EditTopics
+        key={lensId}
+        projectId={projectId}
+        lens={lens}
+        topics={shown}
+        measure={model.measure}
+        units={counted}
+        labels={source.outcome_labels}
+        // An order needs every topic: none while a search or filters
+        // narrow the list.
+        canReorder={!topicQuery(query) && !filters.length}
+        onOrder={() => change({ sort: POSITION_SORT.id })}
+        onDone={finishEditing}
+      />
+    );
   else if (map)
     body = (
       <>
@@ -1142,7 +1215,7 @@ function ReadyDashboard({
           {grid && (
             <SortButton
               sort={sort}
-              options={LIVE_SORTS}
+              options={sortChoices(LIVE_SORTS, topics, sort.id)}
               onSort={(id) => change({ sort: id })}
             />
           )}
@@ -1167,6 +1240,7 @@ function ReadyDashboard({
               onRefresh();
             }}
             onReview={() => setReview(true)}
+            onEdit={lens && !editing ? startEditing : undefined}
             onExport={exportable ? download : undefined}
           />
         </Stack>
@@ -1185,6 +1259,13 @@ function ReadyDashboard({
       {body}
       {review && (
         <LiveReview projectId={projectId} onClose={() => setReview(false)} />
+      )}
+      {history && lens && (
+        <TopicHistory
+          projectId={projectId}
+          lens={lens}
+          onClose={() => setHistory(false)}
+        />
       )}
     </Stack>
   );

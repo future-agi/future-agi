@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Divider,
   IconButton,
   ListItemIcon,
   ListItemText,
@@ -26,6 +27,7 @@ export default function TopicRowMenu({
   onExplain,
   onCheck,
   onReport,
+  onEdit,
   unitsWord = "sessions",
   live = false,
   whyOn = true,
@@ -134,6 +136,17 @@ export default function TopicRowMenu({
           </ListItemText>
           {askDenied && <EnterpriseMark compact />}
         </MenuItem>
+        {/* Live rows open Edit topics, where the row's own controls
+            rename, merge, split or hide it. */}
+        {live && onEdit && <Divider />}
+        {live && onEdit && (
+          <MenuItem onClick={choose(onEdit)}>
+            <ListItemIcon>
+              <Iconify icon="solar:pen-2-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText>Rename, merge or split…</ListItemText>
+          </MenuItem>
+        )}
       </Menu>
     </>
   );
@@ -155,6 +168,8 @@ TopicRowMenu.propTypes = {
   onCheck: PropTypes.func.isRequired,
   // A live row's Explain in Reports: a new report on the topic's sessions.
   onReport: PropTypes.func,
+  // A live row's way into Edit topics.
+  onEdit: PropTypes.func,
   // What the project's units are called ("sessions", "calls").
   unitsWord: PropTypes.string,
   // Called with true when the menu opens and false when it closes.

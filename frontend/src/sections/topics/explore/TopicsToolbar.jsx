@@ -169,6 +169,8 @@ export function MoreMenu({ onExport, items }) {
     children.push(
       <MenuItem
         key={item.id}
+        // The item is named by its label; the line under it describes it.
+        aria-label={item.detail ? item.label : undefined}
         disabled={item.disabled || !item.onClick}
         onClick={() => {
           setAnchor(null);
@@ -178,7 +180,7 @@ export function MoreMenu({ onExport, items }) {
         <ListItemIcon>
           <Iconify icon={item.icon} width={16} />
         </ListItemIcon>
-        <ListItemText>{item.label}</ListItemText>
+        <ListItemText secondary={item.detail}>{item.label}</ListItemText>
         {item.count != null && (
           <Typography
             variant="s1"
@@ -226,6 +228,8 @@ MoreMenu.propTypes = {
       onClick: PropTypes.func,
       disabled: PropTypes.bool,
       count: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+      // A line under the label saying what the item opens.
+      detail: PropTypes.string,
       divider: PropTypes.bool,
     }),
   ),
