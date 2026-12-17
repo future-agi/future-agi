@@ -698,7 +698,7 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "1f59ef14518fb058b150942ef8014d304f212e4bb0b6b408cca9d5fead83aace",
+      "before_sha256": "be6ff2dfc399be84ad20796c9ad3a7f6d91d455db3256ddc05010427aea7e8a6",
       "after_sha256": "1192cdc40c9a19733eb25e93efb81166e75c61c25f27a223085b10bac7d8e2e5",
       "declaration": {
         "schema_version": 1,
@@ -1147,7 +1147,7 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/v2/apply_schema.py",
-      "before_sha256": "0c54101366fd01369d4de1aeb6f831bae70676269ad67081c00cb9fae77baabd",
+      "before_sha256": "0ad8a2b947ca1a8edd5d9a6851b6221f5c324042fd2cd36ab01d7708cb4c0c83",
       "after_sha256": "19119803e2cfbc121b51a73895a34f85298a976545de98498bab50dfdad5ee82",
       "declaration": {
         "schema_version": 1,
