@@ -116,3 +116,17 @@ def test_a_refused_save_returns_to_the_list_without_a_success_message():
     model_admin.message_user.assert_called_once_with(
         request, DELETED_WHILE_OPEN, messages.ERROR
     )
+
+
+def test_org_api_key_admin_masks_secret_and_hides_form_field():
+    from accounts import api_secrets
+
+    key, model_admin = _key_and_admin()
+    form = OrgApiKeyAdminForm(instance=key)
+    assert "secret_key" not in form.fields
+    assert "secret_key" not in model_admin.get_readonly_fields(MagicMock(), key)
+    assert model_admin.masked_secret_key(key) == api_secrets.secret_hint(key.secret_key)
+
+    key.secret_key_hint = None
+    key.secret_key = None
+    assert model_admin.masked_secret_key(key) == "****"

@@ -9,10 +9,10 @@ from django.db.migrations.executor import MigrationExecutor
 from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 
 migration = importlib.import_module(
-    "agentcc.migrations.0037_codex_accounts_personal_scope"
+    "agentcc.migrations.0041_codex_accounts_personal_scope"
 )
 
-TARGET_MIGRATION = ("prism", "0037_codex_accounts_personal_scope")
+TARGET_MIGRATION = ("prism", "0041_codex_accounts_personal_scope")
 
 
 @pytest.mark.django_db(transaction=True)

@@ -73,7 +73,7 @@ export default function DagNodeCard({
       }}
     >
       <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1 }}>
-        <Typography typography="s2" fontWeight={700} color="primary.main">
+        <Typography typography="s2" fontWeight={600} color="primary.main">
           {node.kind === "leaf" ? "Score" : `#${nums[node.id]}`}
         </Typography>
         {isRoot ? <Chip size="small" label="First question" /> : null}
@@ -286,7 +286,7 @@ export default function DagNodeCard({
                   disabled={disabled}
                   onClick={() => onChange(removeOption(dag, node.id, i))}
                 >
-                  <Iconify icon="mingcute:close-line" width={14} />
+                  <Iconify icon="solar:close-linear" width={14} />
                 </IconButton>
               ) : null}
             </Stack>

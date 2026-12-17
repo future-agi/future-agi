@@ -1478,6 +1478,10 @@ ALK_HOSTED_BUILDER_SESSION = os.getenv(
 )
 # Development only: an ALK source tree a chat sandbox runs instead of the one in its image.
 ALK_HOSTED_SOURCE_OVERLAY = os.getenv("ALK_HOSTED_SOURCE_OVERLAY", "")
+ALK_RUNNER_PYTHON = os.getenv("ALK_RUNNER_PYTHON", "")
+AGENTCC_BASE_URL = os.getenv("AGENTCC_BASE_URL", "")
+AGENTCC_API_KEY = os.getenv("AGENTCC_API_KEY", "")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 DAYTONA_API_KEY = os.getenv("DAYTONA_API_KEY", "")
 DAYTONA_API_URL = os.getenv("DAYTONA_API_URL") or None
 DAYTONA_TARGET = os.getenv("DAYTONA_TARGET") or None
@@ -1540,9 +1544,23 @@ AGENT_FIX_MAX_RUNNING_PER_ORG = _env_int("AGENT_FIX_MAX_RUNNING_PER_ORG", 3)
 # Per-org Epoch defaults when PlanEntitlement has no value (OSS, self-hosted, or pre-sync; -1 = unlimited).
 AGENT_FIX_MAX_QUEUED_PER_ORG = _env_int("AGENT_FIX_MAX_QUEUED_PER_ORG", 10)
 AGENT_FIX_MONTHLY_RUNS_PER_ORG = _env_int("AGENT_FIX_MONTHLY_RUNS_PER_ORG", -1)
-AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
-    os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
-)
+# Monthly Epoch spend per org in $1.00 credits (-1 = unlimited). Set it with
+# AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG. The older AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG
+# was in $0.01 credits; when only it is set, it is read in those units (1500 = $15),
+# rounded down to whole credits with at least 1 for a positive cap.
+if os.getenv("AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG", "").strip():
+    AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = int(
+        os.environ["AGENT_FIX_MONTHLY_SPEND_USD_PER_ORG"]
+    )
+else:
+    _legacy_epoch_spend_cents = int(
+        os.getenv("AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG", "-1")
+    )
+    AGENT_FIX_MONTHLY_SPEND_CREDITS_PER_ORG = (
+        _legacy_epoch_spend_cents
+        if _legacy_epoch_spend_cents <= 0
+        else max(1, _legacy_epoch_spend_cents // 100)
+    )
 AGENT_FIX_START_RATE_PER_HOUR = _env_int("AGENT_FIX_START_RATE_PER_HOUR", 30)
 # Optional emergency ops ceiling on how long a queued fix waits for capacity (0 = never
 # times out in queue). When positive, a fix whose time limit plus
@@ -1831,6 +1849,14 @@ RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = _rl_flag(
 # When False, /health still refuses missing or "unavailable" isolation while allowing
 # "fixed_user" on templates that report it; True requires "per_user" isolation.
 RL_SESSION_REQUIRE_ISOLATION = _rl_flag("RL_SESSION_REQUIRE_ISOLATION", False)
+# RL episode metering (OME-2660): each session's simulator calls go through its own gateway key
+# in the platform's organization and are charged what the gateway logged. The organization is
+# this one when set, else the one holding AGENTCC_HARNESS_API_KEY; with neither, episodes are
+# charged the sandbox's own usage record. The settle waits this long for the gateway's log flush.
+RL_METERING_PLATFORM_ORG_ID = os.getenv("RL_METERING_PLATFORM_ORG_ID", "").strip()
+RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
+    "RL_METERING_SETTLE_DELAY_SECONDS", 120
+)
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]
@@ -2456,6 +2482,24 @@ if (
         _secrets.token_bytes(32)
     ).decode()
     INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+# Two-phase rolling-deploy switch for Model Hub credential Fernet writes:
+# - false (default, Phase 1 rolling deploy): read both enc:: Fernet ciphertext
+#   and legacy salted-base64/plaintext, while writing legacy salted-base64 so
+#   old pods and rollbacks remain compatible.
+# - true (Phase 2, after all pods run this release): write enc:: Fernet
+#   ciphertext and allow post-rollout backfill to upgrade legacy rows.
+FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET = os.getenv(
+    "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", "false"
+).strip().lower() in ("1", "true", "yes", "on")
+
+# HMAC-SHA256 pepper(s) shared with fi-collector for verifying OrgApiKey secrets.
+API_SECRET_PEPPER = os.getenv(
+    "FI_API_SECRET_PEPPER",
+    "test-only-api-secret-pepper-for-ci-0123456789abcdef"
+    if os.environ.get("DJANGO_SETTINGS_MODULE") == "tfc.settings.test"
+    else "",
+)
+API_SECRET_PEPPERS_RETIRED = os.getenv("FI_API_SECRET_PEPPERS_RETIRED", "")
 ENABLE_INTEGRATIONS = os.getenv("ENABLE_INTEGRATIONS", "false").lower() == "true"
 PROVIDER_KEY_AUTH_EMAIL_ENABLED = (
     os.getenv("PROVIDER_KEY_AUTH_EMAIL_ENABLED", "false").lower() == "true"

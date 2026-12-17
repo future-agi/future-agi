@@ -8,6 +8,7 @@ https://docs.djangoproject.com/en/4.2/howto/deployment/asgi/
 """
 
 import asyncio
+import gc
 import json
 import os
 
@@ -59,6 +60,7 @@ from django.conf import settings  # noqa: E402
 # Import necessary modules AFTER setting up Django
 from django.core.asgi import get_asgi_application  # noqa: E402
 
+from mcp_server.oauth_body_limit import OAuthBodyLimit  # noqa: E402
 from model_hub.views.skills_uploads_asgi import SkillsImportBodyLimit  # noqa: E402
 from omega_hub.body_limit import HubBodyLimit  # noqa: E402
 from simulate.views.alk_recording_upload_asgi import RecordingBodyLimit  # noqa: E402
@@ -79,6 +81,11 @@ _django_app = HubBodyLimit(
 warm_http_urlconf()
 if settings.STARTUP_SCHEMA_GUARD_ENABLED:
     warm_migration_modules()
+if not getattr(settings, "TESTING", False) and hasattr(gc, "freeze"):
+    # Exclude immortalized Django/URLconf startup objects from future cyclic GC
+    # sweeps so generation-2 collections do not stall the GIL under load.
+    gc.collect()
+    gc.freeze()
 
 # MCP Streamable HTTP app - lazy loaded to avoid import errors if mcp not installed
 _mcp_app = None
@@ -139,6 +146,9 @@ def _get_oauth_app():
 
             logging.getLogger(__name__).warning("MCP OAuth routes not available")
             _oauth_app = _django_app  # Fallback to Django
+        # GHSA-82w8-qh3p-5jfq: these root paths are unauthenticated, so a body over
+        # MCP_OAUTH_MAX_BODY_BYTES gets 413 before Starlette parses it.
+        _oauth_app = OAuthBodyLimit(_oauth_app)
     return _oauth_app
 
 

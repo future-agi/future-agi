@@ -247,9 +247,16 @@ export default function ClassificationView({ datasetId, runs, onOpenRows }) {
                 <Box component="td" sx={cellSx}>
                   <Button
                     size="small"
-                    variant={id === runId ? "contained" : "text"}
+                    variant="text"
+                    aria-pressed={id === runId}
                     onClick={() => setPick(id)}
-                    sx={{ minWidth: 0 }}
+                    sx={{
+                      minWidth: 0,
+                      ...(id === runId && {
+                        bgcolor: "action.selected",
+                        color: "text.primary",
+                      }),
+                    }}
                   >
                     {labelOf(id)}
                   </Button>
