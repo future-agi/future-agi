@@ -518,9 +518,9 @@ def _check_spans(row, columns, ddl, database):
             allow_additions=True,
             additions=_TRAJECTORY_ADDITIONS,
         )
-    except core.BootstrapError:
+    except core.BootstrapError as exc:
         raise NativeBootstrapError(
-            "spans: incompatible native table contract"
+            f"spans: incompatible native table contract ({exc})"
         ) from None
     return tuple(column for column in _TRAJECTORY_COLUMNS if column not in columns)
 
