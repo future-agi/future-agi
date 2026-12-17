@@ -189,7 +189,7 @@ what breaks.
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_API_TOKEN"]
-    default = { S = "a random one on every start for the built-in sandbox; with the `sandbox` profile empty, and the nsjail sandbox refuses every code eval", D = "empty, and `code-executor` refuses every code eval (`CODE_EXECUTOR_API_TOKEN is not set on the code executor`)" }
+    default = { S = "empty, and `code-executor` refuses every code eval until `./bin/install` or `.env` supplies one", D = "empty, and `code-executor` refuses every code eval (`CODE_EXECUTOR_API_TOKEN is not set on the code executor`)" }
     setups = ["S", "D", "H"]
     text = "Bearer token `code-executor` requires on every run; the backend and the workers send it. Set the same value for all of them: both read it on start, so it can change at any time. An install updated with `./bin/update` keeps working only once it is set: run `./bin/install` again, or add it to `.env` (`deploy/.env.production` for a production install) and run `docker compose up -d`. Helm: generated in the chart's Secret, or the key of that name in `secrets.existingSecret` when that is set (optional: without it the pods start and code evals are refused)."
 
@@ -458,7 +458,7 @@ Each of these is off until you set it.
     keys = ["COMPOSE_PROFILES"]
     default = "empty"
     setups = ["S", "D"]
-    text = "Read by Docker Compose, comma-separated. Standalone: `sandbox` starts the privileged nsjail `code-executor` container for multi-tenant isolation or JavaScript code evals instead of the built-in Python sandbox (set it in `.env` or export it in your shell; `docker-compose.yml` forwards `COMPOSE_PROFILES` to the app); `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers, the Temporal UI and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each."
+    text = "Read by Docker Compose, comma-separated (both Standalone and Distributed start the nsjail `code-executor` by default with `privileged: false`, non-root, init-only `NET_ADMIN`, read-only root, and named seccomp and AppArmor profiles; the host must allow unprivileged user namespaces). Standalone: `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers, the Temporal UI and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each."
 
   [[part.section]]
   heading = "Google Cloud and Vertex AI"
@@ -1817,7 +1817,7 @@ default is the release this checkout ships, never `latest`.
     keys = ["FRONTEND_VERSION", "AGENTCC_GATEWAY_VERSION", "SERVING_VERSION", "CODE_EXECUTOR_VERSION"]
     default = "the release this checkout ships (`.release-please-manifest.json`)"
     setups = ["S", "D"]
-    text = "Tags of the UI, gateway, embedding-server and code-executor images. Standalone uses only `SERVING_VERSION` (`ml` profile) and `CODE_EXECUTOR_VERSION` (`sandbox` profile). Keep `AGENTCC_GATEWAY_VERSION` at the release `FUTURE_AGI_VERSION` names: the backend calls Jev evals through the gateway, and an older gateway fails every one (see `JEV_TRANSPORT`)."
+    text = "Tags of the UI, gateway, embedding-server and code-executor images. Standalone uses `SERVING_VERSION` (`ml` profile) and `CODE_EXECUTOR_VERSION`. Keep `AGENTCC_GATEWAY_VERSION` at the release `FUTURE_AGI_VERSION` names: the backend calls Jev evals through the gateway, and an older gateway fails every one (see `JEV_TRANSPORT`)."
 
     [[part.section.row]]
     keys = ["FI_COLLECTOR_VERSION"]
@@ -1849,7 +1849,7 @@ listen on all interfaces too.
 '''
   after = '''
 Standalone publishes no Postgres, ClickHouse, Redis, Temporal or code-eval
-sandbox port, and its `ml` and `sandbox` profiles publish none either.
+executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` `ml` option sit behind local defaults).
 '''
 
     [[part.section.row]]
@@ -1904,7 +1904,7 @@ sandbox port, and its `ml` and `sandbox` profiles publish none either.
     keys = ["CODE_EXECUTOR_PORT"]
     default = "`8060`"
     setups = ["D"]
-    text = "Code executor, `127.0.0.1`: it runs any code it is sent, without authentication."
+    text = "Code executor, `127.0.0.1`: requires `CODE_EXECUTOR_API_TOKEN` bearer authentication on every execution request."
 
     [[part.section.row]]
     keys = ["PG_PORT"]
@@ -2637,21 +2637,39 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_URL"]
-    default = "`http://code-executor:8060` (the app's built-in sandbox; `sandbox` profile: the nsjail container)"
+    default = "`http://code-executor:8060` (dedicated nsjail container)"
     setups = ["S"]
-    text = "Where code evals run. The built-in sandbox runs Python only; JavaScript evals need the `sandbox` profile. Point it at your own executor only if you run one."
+    text = "Where code evals run. Defaults to the dedicated non-privileged `code-executor` container (which runs Python and JavaScript). Point it at your own executor only if you run one."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_EGRESS_PORTS"]
     default = "`80,443`"
-    setups = ["S"]
-    text = "TCP ports code evals in the built-in sandbox may connect to, comma-separated; they can listen on none. Landlock enforces it where the Docker host runs Linux 6.7 or later; on older kernels evals reach every port, and the app's log says so at start. A malformed list stops the sandbox. The nsjail sandbox (`sandbox` profile) does not apply it. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
+    setups = ["S", "D"]
+    text = "TCP ports code evals in `code-executor` may connect to when `CODE_EXECUTOR_ALLOW_NETWORK=true`, comma-separated; they can listen on none. Enforced by the nftables egress policy installed at container init. A malformed list stops the executor at start. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_INTERNAL_CIDRS"]
+    default = "empty (the built-in deny list only)"
+    setups = ["S", "D", "H"]
+    text = "Deployment internal IPv4 or IPv6 CIDRs, comma-separated, blocked in addition to the built-in private, loopback, metadata and reserved deny list inside `code-executor`. Only the nsjail `code-executor` reads this variable."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_APPARMOR_PROFILE"]
+    default = "`fa-code-executor`"
+    setups = ["S", "D"]
+    text = "AppArmor profile the nsjail `code-executor` container runs under (`deploy/apparmor/fa-code-executor` on AppArmor 4 / `fa-code-executor-abi3` on AppArmor 3, `fa-code-executor-relaxed` opt-out, or `unconfined`)."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_SECCOMP_PROFILE"]
+    default = "`./deploy/seccomp/fa-code-executor.json`"
+    setups = ["S", "D"]
+    text = "Seccomp profile of the nsjail `code-executor` container (`deploy/seccomp/fa-code-executor.json` by default, or `unconfined`)."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_LOCAL_FALLBACK"]
-    default = "`false` (Standalone: always `false`)"
+    default = "`false` (fixed `false`)"
     setups = ["D", "H"]
-    text = "`true` allows Distributed/Helm workers to run code evals in-process when `code-executor` cannot be reached (next to the platform's secrets). Off by default, failing closed with `Code executor unavailable`. Standalone always uses the built-in sandbox or the `sandbox` profile nsjail executor and never falls back in-process. Ignored on Future AGI Cloud. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-fail-with-code-executor-unavailable). Helm: `codeExecutor.localFallback`."
+    text = "Has no effect: code evals never run inside the backend or worker processes and always require the `code-executor` service (failing closed with `Code executor unavailable` when unreachable). Helm: `codeExecutor.localFallback`."
 
     [[part.section.row]]
     keys = ["MODEL_SERVING_URL"]

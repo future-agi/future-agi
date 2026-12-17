@@ -47,6 +47,7 @@ PERCENT_OR_EMPTY = {
 # path pattern -> schema fragment merged over the one derived from the default.
 RULES: list[tuple[str, dict]] = [
     ("*.mode", {"enum": ["external", "bundled"]}),
+    ("codeExecutor.confinement", {"enum": ["profiles", "relaxed"]}),
     ("objectStorage.backend", {"enum": ["s3", "gcs", "minio"]}),
     ("config.envType", {"enum": ["production", "local"]}),
     ("config.cdcMode", {"enum": ["outbox", "off"]}),

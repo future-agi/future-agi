@@ -1463,6 +1463,53 @@ def check_external_secrets(docs: list[dict]) -> list[str]:
     return failed
 
 
+
+EXECUTOR_APPARMOR = "container.apparmor.security.beta.kubernetes.io/code-executor"
+# codeExecutor.confinement: the named profiles by default (the node-installed
+# seccomp JSON and AppArmor profile), Unconfined only with "relaxed".
+EXECUTOR_CONFINEMENT = {
+    "profiles": (
+        {"type": "Localhost", "localhostProfile": "futureagi/fa-code-executor.json"},
+        "localhost/fa-code-executor",
+    ),
+    "relaxed": ({"type": "Unconfined"}, "unconfined"),
+}
+
+
+def check_executor_confinement(name: str, docs: list[dict]) -> list[str]:
+    """The code executor runs non-privileged under the named seccomp and AppArmor
+    profiles, except in the executor-relaxed render (codeExecutor.confinement=relaxed)."""
+    failed = []
+    mode = "relaxed" if name == "executor-relaxed" else "profiles"
+    seccomp, apparmor = EXECUTOR_CONFINEMENT[mode]
+    executors = [
+        d for d in docs if d["kind"] == "Deployment" and component(d) == "code-executor"
+    ]
+    if name in ("all-components", "executor-relaxed") and not executors:
+        failed.append(f"{name}: no code executor Deployment rendered")
+    for doc in executors:
+        annotations = doc["spec"]["template"]["metadata"].get("annotations") or {}
+        if annotations.get(EXECUTOR_APPARMOR) != apparmor:
+            failed.append(
+                f"{name}: code executor AppArmor is {annotations.get(EXECUTOR_APPARMOR)!r}, "
+                f"expected {apparmor!r} ({mode})"
+            )
+        spec = pod_spec(doc)
+        if (spec.get("securityContext") or {}).get("seccompProfile"):
+            failed.append(f"{name}: the code executor pod sets a pod-level seccompProfile")
+        for container in containers(doc):
+            sc = container.get("securityContext") or {}
+            if sc.get("privileged") is not False:
+                failed.append(f"{name}: code executor {container['name']} privileged={sc.get('privileged')!r}")
+            got = sc.get("seccompProfile")
+            if got != seccomp:
+                failed.append(
+                    f"{name}: code executor container {container['name']} seccompProfile is "
+                    f"{got}, expected {seccomp} ({mode})"
+                )
+    return failed
+
+
 def check_openshift(name: str, docs: list[dict]) -> list[str]:
     """No fixed IDs or seccomp profile anywhere; datastore overrides apply."""
     failed = []
