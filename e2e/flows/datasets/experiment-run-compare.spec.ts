@@ -16,7 +16,7 @@ from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 
 args = json.loads(os.environ["SEED_ARGS"])
 dataset = Dataset.no_workspace_objects.create(
-    name=f"e2e-cmp-{args["suffix"]}",
+    name="e2e-cmp-" + args["suffix"],
     organization_id=args["organizationId"],
     workspace_id=args["workspaceId"],
     column_order=[],
