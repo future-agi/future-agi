@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
   create: vi.fn(),
   save: vi.fn(),
   remove: vi.fn(),
+  alerts: vi.fn(),
   sessions: vi.fn(),
   linked: vi.fn(),
   handoff: vi.fn(),
@@ -87,6 +88,7 @@ vi.mock("../../sessionTasks", () => ({
 vi.mock("../../../api/alertsApi", () => ({
   useSaveTopicAlert: () => ({ mutateAsync: h.save }),
   useDeleteTopicAlert: () => ({ mutateAsync: h.remove }),
+  useTopicAlerts: (...args) => h.alerts(...args),
 }));
 vi.mock("../../../api/topicSessionsApi", () => ({
   useTopicSessions: (...args) => h.sessions(...args),
@@ -190,6 +192,7 @@ beforeEach(() => {
   h.create.mockResolvedValue({ id: TASK });
   h.save.mockResolvedValue({ alert: { id: "a1" } });
   h.remove.mockResolvedValue({ deleted: true });
+  h.alerts.mockReturnValue({ data: undefined });
   h.cases.mockResolvedValue({
     wrong: ["w1", "w2", "w3"],
     right: ["r1"],
@@ -606,6 +609,40 @@ describe("Watch after release", () => {
       "Alert saved: we will tell me@example.com when Refund status is back above 90%.",
     );
     expect(options.variant).toBe("success");
+  });
+
+  it("keeps a saved alert's recipients when it is changed", async () => {
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            ...ON,
+            threshold: 0.85,
+            send_to: { slack: true, emails: ["ops@example.com"] },
+          },
+        ],
+      },
+    });
+    mount({ alert: { ...ON, threshold: 0.85 } });
+    fireEvent.click(tile("Watch after release"));
+    const view = await drawer("Alert: Refund status is back above 85%");
+    fireEvent.click(
+      within(view).getByRole("button", { name: "Change alert" }),
+    );
+    const panel = await drawer("Watch after release");
+    // Where it goes now, not the person signed in.
+    expect(within(panel).getByLabelText("Email recipient")).toHaveValue(
+      "ops@example.com",
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    const { alertId, body } = h.save.mock.calls[0][0];
+    expect(alertId).toBe("a1");
+    // Untouched, the recipients stay as they are: no emails are sent over.
+    expect(body).not.toHaveProperty("emails");
+    expect(lastToast()[0]).toBe(
+      "Alert saved: we will tell ops@example.com and Slack when Refund status is back above 85%.",
+    );
   });
 
   it("opens by address when Alert me asks for it", async () => {
