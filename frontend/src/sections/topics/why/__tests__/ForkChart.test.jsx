@@ -1246,7 +1246,7 @@ describe("ForkChart", () => {
     });
   });
 
-  it("puts a release beside the onset right of its line, and drops After for it", () => {
+  it("puts a release beside the onset right of its line, and moves After to the far end for it", () => {
     const near = { id: "r1", name: "v1.4.2", t: ONSET - 60 * 1000 };
     const far = { id: "r2", name: "v1.4.1", t: at(23) + 6 * 3600 * 1000 };
     const draw = (releases) =>
@@ -1267,13 +1267,19 @@ describe("ForkChart", () => {
     measure();
     expect(label("v1.4.2")).toMatchObject({ textAnchor: "start", offsetX: 6 });
     expect(label("v1.4.1").textAnchor).toBeUndefined();
-    expect(screen.queryByTestId("why-fork-after")).toBeNull();
+    // "After" stays, at the after side's far end, clear of the release.
+    const moved = screen.getByTestId("why-fork-after");
+    expect(moved).toHaveAttribute("data-place", "end");
+    expect(px(moved, "left")).toBeCloseTo(40 + 360 - 4);
     expect(screen.getByTestId("why-fork-before")).toBeInTheDocument();
     unmount();
-    // A release away from the onset leaves After in place.
+    // A release away from the onset leaves After beside the onset.
     draw([far]);
     measure();
-    expect(screen.getByTestId("why-fork-after")).toBeInTheDocument();
+    expect(screen.getByTestId("why-fork-after")).toHaveAttribute(
+      "data-place",
+      "onset",
+    );
     // The rollout's label starts right of the band's edge, off the axis.
     const rollout = annotations().find((a) => a.x2);
     expect(rollout.label).toMatchObject({

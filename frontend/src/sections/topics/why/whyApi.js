@@ -2494,6 +2494,22 @@ const RULED_OUT = [STATE.NOT_IT, STATE.AFTER];
  * The snapshot keeps one row per lane, not a role per change, so a second
  * change in the same lane is not listed.
  */
+/**
+ * The release a change was folded with, as one line under its name:
+ * "Released as Prompt v2.4 · Dec 10, 23:59 UTC". The version is saved in
+ * Prompts at one time and shipped by a release at another, so the chart
+ * and Compare, which name the release, read the same change. "" when no
+ * release named it.
+ */
+export function releasedAs(event) {
+  const release = event?.release;
+  if (!isRow(release) || !isText(release.label)) return "";
+  const when = formatWhen(release.at);
+  const name = release.label.trim();
+  if (when === formatWhen(event.at) && name === textOf(event.label)) return "";
+  return when ? `Released as ${name} · ${when}` : `Released as ${name}`;
+}
+
 // A version's own name at the end of a prompt change's label: "v2.4" from
 // "Prompt v2.4" or "support-agent system prompt v2.4".
 const VERSION_TAIL = /(?:^|\s)(v?\d+(?:\.\d+)*[a-z]?)$/i;
@@ -2573,7 +2589,10 @@ export function ruledOutRows(result, sources = stripSources(result)) {
           comparison: comparisonFor(result, source.eventId),
           grid: after ? null : interactionGridOf(result, source.eventId),
           reason,
-          notes: after ? releaseNotes(event) : [],
+          // A release's notes and the tools it added or removed, as its
+          // own row would show them.
+          notes: after || source.lane === "agent" ? releaseNotes(event) : [],
+          tools: releaseTools(event),
         };
       }),
   );

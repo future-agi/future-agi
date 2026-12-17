@@ -15,6 +15,7 @@ import {
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import InteractionGrid from "./InteractionGrid";
+import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
 import ToolSpeedProof from "./ToolSpeedProof";
 import { connectPage, openInPage } from "./whyEntry";
 import {
@@ -35,6 +36,8 @@ import {
   lowerIsWorse,
   partDigits,
   releaseNotes,
+  releaseTools,
+  releasedAs,
   templateIdOf,
   timeOf,
   toolProofOf,
@@ -633,6 +636,7 @@ export default function ChipPopover({
       ? `${LANE_LABEL[source.lane]} · ${STATE_WORD[source.state]}`
       : "";
   const origin = event?.origin || source?.origin || "";
+  const released = releasedAs(event);
   return (
     <Popover
       open={open}
@@ -666,6 +670,17 @@ export default function ChipPopover({
               {title}
             </Typography>
           </Stack>
+          {/* One change, two records: the version saved in Prompts, and
+              the release that shipped it, at its own time. */}
+          {released && (
+            <Typography
+              variant="s3"
+              data-testid="why-chip-released"
+              sx={{ color: "text.secondary", mt: -0.5 }}
+            >
+              {released}
+            </Typography>
+          )}
           {compared && !oneProof ? (
             <>
               <PairedBars
@@ -702,6 +717,9 @@ export default function ChipPopover({
               noun={noun}
             />
           )}
+          {/* A release: what its marker says it shipped. */}
+          <ReleaseNotes notes={releaseNotes(event)} />
+          <ReleaseTools tools={releaseTools(event)} />
           <Typography variant="s3" sx={{ color: "text.tertiary" }}>
             {unconnected
               ? "No data source is connected for this yet."

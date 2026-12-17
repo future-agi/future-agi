@@ -3271,6 +3271,40 @@ describe("A strip chip's way to its change", () => {
     expect(notes).toHaveAttribute("rel", "noopener noreferrer");
   });
 
+  it("shows what a release shipped in its chip's popover: its notes and tools", () => {
+    const base = explanation().result;
+    const release = {
+      ...AGENT_AFTER_EVENT,
+      metadata: {
+        summary: "New dependency resolver.",
+        tools_added: "code_search",
+        tools_removed: "docs_lookup",
+      },
+    };
+    state.query = loaded(
+      explanation({
+        result: {
+          events: [...base.events, release],
+          sources: base.sources.map((row) =>
+            row.source === "agent" ? AGENT_AFTER_SOURCE : row,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    fireEvent.click(chipOf("agent"));
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(within(popover).getByTestId("why-release-notes")).toHaveTextContent(
+      "summaryNew dependency resolver.",
+    );
+    const tools = within(popover).getByRole("list", { name: "Tools changed" });
+    expect(
+      within(tools)
+        .getAllByRole("listitem")
+        .map((chip) => chip.textContent),
+    ).toEqual(["− docs_lookup", "+ code_search"]);
+  });
+
   it("offers no link to a change for a lane with none, only where to connect it", () => {
     renderPage();
     fireEvent.click(chipOf("kb"));

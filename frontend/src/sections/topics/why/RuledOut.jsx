@@ -2,7 +2,7 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { ReleaseNotes } from "./CauseRows";
+import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
 import { BalanceNote, PairedBars } from "./ChipPopover";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
@@ -50,6 +50,8 @@ function RuledOutRow({
   const proof = Boolean(row.comparison);
   const grid = row.grid ?? null;
   const notes = row.notes ?? [];
+  const tools = row.tools ?? null;
+  const toolCount = (tools?.added?.length ?? 0) + (tools?.removed?.length ?? 0);
   // One that came after keeps to when it landed, as its chip does.
   const toolProof =
     row.lane === "tool" && row.state !== STATE.AFTER
@@ -60,6 +62,7 @@ function RuledOutRow({
     Boolean(grid) ||
     Boolean(row.reason) ||
     notes.length > 0 ||
+    toolCount > 0 ||
     Boolean(toolProof);
   const { ref, flash } = useLeadFocus(
     focus,
@@ -175,8 +178,13 @@ function RuledOutRow({
             </Typography>
           )}
           {notes.length > 0 && (
-            <Box sx={{ mb: proof || toolProof ? 0.5 : 0 }}>
+            <Box sx={{ mb: proof || toolProof || toolCount ? 0.5 : 0 }}>
               <ReleaseNotes notes={notes} />
+            </Box>
+          )}
+          {toolCount > 0 && (
+            <Box sx={{ mb: proof || toolProof ? 0.5 : 0 }}>
+              <ReleaseTools tools={tools} />
             </Box>
           )}
           {proof && (
@@ -275,6 +283,7 @@ RuledOut.propTypes = {
       grid: PropTypes.object,
       reason: PropTypes.string,
       notes: PropTypes.array,
+      tools: PropTypes.object,
     }),
   ).isRequired,
   unit: PropTypes.string,

@@ -1109,11 +1109,14 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
     color: "text.tertiary",
     pointerEvents: "none",
   };
+  // A release labelled beside the onset takes the space right of it, so
+  // "After" moves to the after side's far end instead of going.
+  const crowded = releases.some((release) =>
+    nearOnset(model, release.t, plot.width),
+  );
   const fits = {
     before: x - plot.left >= SIDE_ROOM.before,
-    after:
-      plot.left + plot.width - x >= SIDE_ROOM.after &&
-      !releases.some((release) => nearOnset(model, release.t, plot.width)),
+    after: plot.left + plot.width - x >= SIDE_ROOM.after * (crowded ? 3 : 1),
   };
   return (
     <>
@@ -1130,7 +1133,16 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
         <Typography
           variant="s3"
           data-testid="why-fork-after"
-          sx={{ ...sx, left: x + 6 }}
+          data-place={crowded ? "end" : "onset"}
+          sx={
+            crowded
+              ? {
+                  ...sx,
+                  left: plot.left + plot.width - 4,
+                  transform: "translateX(-100%)",
+                }
+              : { ...sx, left: x + 6 }
+          }
         >
           After
         </Typography>

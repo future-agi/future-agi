@@ -21,6 +21,7 @@ import {
   promptDiffLines,
   promptDiffTitle,
   releaseNotes,
+  releasedAs,
   releaseTools,
   reportQuestion,
   reportSeed,
@@ -1024,8 +1025,34 @@ describe("ruledOutRows", () => {
         reason:
           "On the same days: 60% with it, 61% for other models. It does not show the drop.",
         notes: [],
+        tools: { added: [], removed: [] },
       },
     ]);
+  });
+
+  it("names the release a prompt version shipped in, at the release's own time", () => {
+    const event = {
+      kind: "prompt",
+      label: "support-agent system prompt v2.4",
+      at: "2026-12-10T21:59:00+00:00",
+      release: {
+        kind: "agent",
+        label: "Prompt v2.4",
+        at: "2026-12-10T23:59:00+00:00",
+      },
+    };
+    expect(releasedAs(event)).toBe(
+      "Released as Prompt v2.4 · Dec 10, 23:59 UTC",
+    );
+    expect(releasedAs({ ...event, release: null })).toBe("");
+    // The same name at the same time says nothing new.
+    expect(
+      releasedAs({
+        ...event,
+        label: "Prompt v2.4",
+        at: "2026-12-10T23:59:00+00:00",
+      }),
+    ).toBe("");
   });
 
   it("says why a compared change is not it, and only the sides when nothing moved", () => {
@@ -1090,6 +1117,26 @@ describe("ruledOutRows", () => {
       grid: null,
       reason: "Tone v4, Nov 27, after it started",
       notes: [],
+      tools: { added: [], removed: [] },
+    });
+  });
+
+  it("keeps the tools a release added and removed on its row", () => {
+    const base = explanation().result;
+    const [row] = ruledOutRows({
+      ...base,
+      events: [
+        ...base.events,
+        {
+          ...AGENT_AFTER_EVENT,
+          metadata: { tools_added: "code_search", tools_removed: "docs_lookup" },
+        },
+      ],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(row.tools).toEqual({
+      added: ["code_search"],
+      removed: ["docs_lookup"],
     });
   });
 
