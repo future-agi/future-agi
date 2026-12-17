@@ -596,6 +596,25 @@ which Standalone's app image leaves out; see
     text = "Starts the singleton Temporal billing consumer workflow when the default worker boots so Redis usage events are processed automatically. Set to `false` to disable automatic startup; on OSS or deployments without EE usage billing it is a no-op."
 
   [[part.section]]
+  heading = "Omega EE (optional)"
+  body = """
+Internal connectivity between Future AGI and an accompanying Omega EE deployment
+for verifying workspace deployment ownership before linking Observe monitors.
+"""
+
+    [[part.section.row]]
+    keys = ["OMEGA_EE_INTERNAL_URL"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Internal HTTP(S) base URL of Omega EE used to verify deployment ownership (`/workspace/deployments/<id>`). Helm: `config.omegaEeInternalUrl`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_EE_INTERNAL_TOKEN"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Shared bearer/service token authenticating internal deployment-ownership checks and service-to-service ensure requests with Omega EE. Helm: `secrets.omegaEeInternalToken` (or `secrets.extra.OMEGA_EE_INTERNAL_TOKEN`)."
+
+  [[part.section]]
   heading = "Agent simulations in hosted sandboxes"
   body = '''
 Agent simulations can build and run the agent under test in a remote sandbox
