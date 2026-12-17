@@ -218,7 +218,7 @@ export default function ScalingControlsSection({
         />
 
         {/* Concurrency per replica */}
-        {editableReplicaPolicy ? (
+        {editableReplicaPolicy && (
           <TextField
             size="small"
             type="number"
@@ -240,32 +240,6 @@ export default function ScalingControlsSection({
             }}
             sx={{ "& input": { fontVariantNumeric: "tabular-nums" } }}
           />
-        ) : (
-          <Box
-            data-testid="scaling-concurrency-default"
-            sx={{
-              px: 1.5,
-              py: 1,
-              borderRadius: 1,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: "background.default",
-            }}
-          >
-            <Typography typography="s3" color="text.secondary">
-              Concurrency per replica (server default)
-            </Typography>
-            <Typography
-              typography="s1"
-              fontWeight={600}
-              sx={{ fontVariantNumeric: "tabular-nums" }}
-            >
-              {DEFAULT_SCALING.concurrencyPerReplica} concurrent calls / replica
-            </Typography>
-            <Typography typography="s3" color="text.secondary">
-              Managed by the deployment runtime; replica min/max is submitted on create.
-            </Typography>
-          </Box>
         )}
 
         {/* Idle scale-to-zero timeout (shown when minReplicas === 0) */}
@@ -316,33 +290,7 @@ export default function ScalingControlsSection({
                 })}
               </Box>
             </Box>
-          ) : (
-            <Box
-              data-testid="scaling-idle-default"
-              sx={{
-                px: 1.5,
-                py: 1,
-                borderRadius: 1,
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.default",
-              }}
-            >
-              <Typography typography="s3" color="text.secondary">
-                Idle scale-to-zero (server default)
-              </Typography>
-              <Typography
-                typography="s1"
-                fontWeight={600}
-                sx={{ fontVariantNumeric: "tabular-nums" }}
-              >
-                {DEFAULT_SCALING.idleScaleToZeroSeconds}s idle shutdown
-              </Typography>
-              <Typography typography="s3" color="text.secondary">
-                Applies automatically when min replicas is 0.
-              </Typography>
-            </Box>
-          ))}
+          ) : null)}
       </Box>
 
       {/* Live Capacity & Rate Preview Strip */}

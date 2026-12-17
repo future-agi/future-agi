@@ -467,7 +467,7 @@ export default function RulesView({ gatewayId }) {
         row={open?.row || null}
         asMap={asMap}
         canEdit={canEdit}
-        canRemove={actions.canRemoveRule}
+        canRemove={open?.row ? actions.canRemoveRow(open.row) : actions.canRemoveRule}
         enforced={!off}
         onClose={() => setOpen(null)}
         allowTry={Boolean(gatewayId)}
