@@ -514,6 +514,15 @@ it("waits for the initial sort before mounting any live result requests", async 
   expect(screen.getByTestId("topics-status")).toHaveTextContent(
     /^Sorting · 8 of 50 sessions$/,
   );
+  // The design's words for the first sort, with how far it has got.
+  expect(
+    screen.getByText(
+      "Topics is on. Sorting the last 30 days; this page fills in as it goes.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByTestId("backfill-progress")).toHaveTextContent(
+    "Sorting the last 30 days · 16% · 8 of 50 sessions",
+  );
   // Settings and Refresh work while sorting; New topics waits, and there is
   // nothing to export yet.
   fireEvent.click(screen.getByRole("button", { name: "More topic actions" }));

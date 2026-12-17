@@ -219,6 +219,12 @@ def test_rows_carry_the_description_and_when_first_seen(observe_project):
         seen.date().isoformat()
     )
     assert rows[str(login.id)]["description"] == ""
+    # The measure a day beside the sparkline's sessions, on the same days.
+    daily = rows[str(refunds.id)]["measure_daily"]
+    spark = rows[str(refunds.id)]["sparkline"]
+    assert [p["date"] for p in daily] == [p["date"] for p in spark]
+    read = [p["value"] for p in daily if p["value"] is not None]
+    assert read and read[-1] == pytest.approx(0.5)
 
 
 def test_rows_carry_outcomes_share_and_the_measure_change(observe_project):

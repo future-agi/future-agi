@@ -209,6 +209,38 @@ describe("live topics table", () => {
     );
   });
 
+  it("draws Over time as small charts, the changed ones first", () => {
+    renderTable({ source: "live" }, topics, "time");
+    const grid = screen.getByRole("region", { name: "Topics over time" });
+    expect(within(grid).getByTestId("time-grid-header")).toHaveTextContent(
+      "1 got worse, 0 got better vs the period before",
+    );
+    const cards = within(grid).getAllByRole("link");
+    expect(cards.map((card) => card.getAttribute("data-tone"))).toEqual([
+      "worse",
+      "new",
+      "same",
+      "same",
+    ]);
+    expect(cards[0]).toHaveTextContent("Refund status");
+  });
+
+  it("says who reads the ending, and what Ended badly counts", async () => {
+    renderTable({
+      source: "live",
+      outcome_labels: { escalated: "Returned", unresolved: "Failed" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "What the colours mean" }),
+    );
+    expect(
+      await screen.findByText(/Nobody labels them by hand/),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("ended-badly-meaning")).toHaveTextContent(
+      "Ended badly (on Where AI falls short) = returned + failed.",
+    );
+  });
+
   // The design's table: Topic, Sessions (with a small bar), Share, the
   // measure, Change, Users, Avg cost and Trend, each header sorting it.
   it("sorts the table by a header, and back the other way", () => {

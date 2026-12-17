@@ -133,11 +133,7 @@ export default function TopicAlertView({
           >
             {rows.map(([key, value]) => (
               <React.Fragment key={key}>
-                <Typography
-                  component="dt"
-                  variant="s1"
-                  color="text.secondary"
-                >
+                <Typography component="dt" variant="s1" color="text.secondary">
                   {key}
                 </Typography>
                 <Typography component="dd" variant="s1" sx={{ m: 0 }}>

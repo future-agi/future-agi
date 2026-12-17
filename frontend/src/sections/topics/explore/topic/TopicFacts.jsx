@@ -67,8 +67,8 @@ export function headerChips(topic, alert, { silentTip = null } = {}) {
   if (isSorting(topic)) {
     found.push({
       id: "sorting",
-      label: "Sorting",
-      tip: "Past sessions are still being sorted into this topic",
+      label: "Sorting 30 days",
+      tip: "The last 30 days are still being sorted into this topic",
     });
     const origin = chips.find((id) => ORIGINS[id]);
     if (origin) found.push({ id: origin, label: ORIGINS[origin], tip: null });

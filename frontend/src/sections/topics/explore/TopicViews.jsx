@@ -19,6 +19,7 @@ import {
 import { refOpens, seeWhyTip } from "src/sections/topics/why/whyEntry";
 import OutcomeBar, { OutcomeLegend } from "./OutcomeBars";
 import LiveTopicTable from "./live/LiveTopicTable";
+import LiveTimeGrid from "./live/LiveTimeGrid";
 import TopicRowMenu, { ROW_MENU_CLASS } from "./TopicRowMenu";
 import TopicTrend from "./TopicTrend";
 import TopicTimeline from "./TopicTimeline";
@@ -710,6 +711,9 @@ export function Results({ lens, releases, ...props }) {
   // colours it red or green only on a measure with a better direction.
   const compared = model.source === "live" && model.splits.length > 0;
   const toned = compared && model.measure.higher_is_better != null;
+  // Live Over time is the design's grid of small charts, one per topic.
+  const smallMultiples =
+    view === "time" && model.source === "live" && !model.splits.length;
   const heading = (
     <Typography component="h2" sx={titleStyle}>
       {title} · {formatCount(topics.length)}{" "}
@@ -788,19 +792,35 @@ export function Results({ lens, releases, ...props }) {
           </Box>
         )}
       </Stack>
-      {view === "time" && !model.splits.length && (
-        <TopicTimeline
-          topics={topics}
+      {smallMultiples ? (
+        <LiveTimeGrid
+          topics={topics.slice(0, limit)}
           measure={model.measure}
           releases={releases}
+          topicPath={props.topicPath}
+          comparison={model.compare?.label}
+          units={model.unit_label?.many}
         />
+      ) : (
+        <>
+          {view === "time" && !model.splits.length && (
+            <TopicTimeline
+              topics={topics}
+              measure={model.measure}
+              releases={releases}
+            />
+          )}
+          {view === "time" && !model.splits.length && byMetric && (
+            <Typography
+              component="h3"
+              sx={{ ...titleStyle, px: 2, py: 1.5 }}
+            >
+              Sessions per day
+            </Typography>
+          )}
+          <TopicGrid {...props} limit={limit} />
+        </>
       )}
-      {view === "time" && !model.splits.length && byMetric && (
-        <Typography component="h3" sx={{ ...titleStyle, px: 2, py: 1.5 }}>
-          Sessions per day
-        </Typography>
-      )}
-      <TopicGrid {...props} limit={limit} />
       {limit < topics.length && (
         <Button
           fullWidth

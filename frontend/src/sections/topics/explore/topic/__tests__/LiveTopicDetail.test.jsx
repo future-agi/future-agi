@@ -482,7 +482,8 @@ describe("live topic page header", () => {
       }),
     });
     mount();
-    expect(screen.getByText("Sorting")).toBeVisible();
+    // The design's chip: "Sorting 30 days".
+    expect(screen.getByText("Sorting 30 days")).toBeVisible();
     expect(screen.getByText("From Reports")).toBeVisible();
     expect(screen.queryByText("Alert on")).toBeNull();
   });
@@ -877,7 +878,35 @@ describe("live topic facts", () => {
     });
     mount();
     expect(screen.queryByText("Live")).toBeNull();
-    expect(screen.getByText("Sorting")).toBeVisible();
+    expect(screen.getByText("Sorting 30 days")).toBeVisible();
+  });
+
+  it("shows a topic still sorting as its progress, with Back and Remove", async () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          sessions: 340,
+          chips: ["sorting", "from_reports"],
+          sorting: { done: 23, total: 100, pct: 0.23 },
+        },
+      }),
+    });
+    mount();
+    const card = screen.getByRole("region", { name: "Sorting this topic" });
+    expect(within(card).getByText("340 sessions match so far")).toBeVisible();
+    expect(within(card).getByText("23%")).toBeVisible();
+    // Its numbers wait for the sort to finish.
+    expect(screen.queryByRole("region", { name: "Topic metrics" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Back" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Remove topic" }));
+    await waitFor(() =>
+      expect(h.edit).toHaveBeenCalledWith({
+        project_id: "p1",
+        lens: "want",
+        op: "hide",
+        topic_ids: ["t1"],
+      }),
+    );
   });
 
   it("leaves the share out when the server has none", () => {

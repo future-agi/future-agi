@@ -704,6 +704,12 @@ def topic_rows(
                     {"date": point["date"], "value": point["sessions"]}
                     for point in series.get(tid, [])
                 ],
+                # The measure a day over the same 14 days, from the same read:
+                # the Over time view's line over the sparkline's bars.
+                "measure_daily": [
+                    {"date": point["date"], "value": point.get("measure")}
+                    for point in series.get(tid, [])
+                ],
                 "chips": _chips(
                     topic,
                     start=start,

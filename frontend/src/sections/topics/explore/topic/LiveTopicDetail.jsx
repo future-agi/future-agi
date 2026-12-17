@@ -59,7 +59,8 @@ import { topicListName, topicSessionsLink } from "../topicSessionsLink";
 import TopicFixPlan from "./TopicFixPlan";
 import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
-import TopicFacts, { alertOn, headerChips } from "./TopicFacts";
+import TopicFacts, { alertOn, headerChips, isSorting } from "./TopicFacts";
+import TopicSortingCard from "./TopicSortingCard";
 import TopicMenu from "./TopicMenu";
 import TopicMap from "./TopicMap";
 import Breakdown from "./TopicBreakdownCard";
@@ -905,6 +906,18 @@ function ScopedTopic({ cohort, filters, start, end }) {
     }
   };
   const showTopic = () => editTopic({ op: "unhide", topic_ids: [topic.id] });
+  // A topic just added, while its last 30 days sort into it: the page is
+  // its progress, with Back and Remove topic.
+  const sortingNow = isSorting(topic) && Boolean(topic.sorting?.total);
+  const removeTopic = () =>
+    edit(
+      { op: "hide", topic_ids: [topic.id] },
+      {
+        message: `Removed "${topic.name}" from the Topics list.`,
+        onDone: () => navigate(back),
+        onUndone: () => navigate(path(topicId)),
+      },
+    );
   // Alert me / Edit alert, and the Alert on chip, open the one alert editor
   // in Close the loop.
   const openAlert = () => {
@@ -1379,7 +1392,16 @@ function ScopedTopic({ cohort, filters, start, end }) {
           {error}
         </Alert>
       )}
-      {!topic.sessions ? (
+      {sortingNow ? (
+        <TopicSortingCard
+          sorting={topic.sorting}
+          matched={topic.sessions}
+          days={data.series ?? []}
+          units={units}
+          back={back}
+          onRemove={canRun ? removeTopic : undefined}
+        />
+      ) : !topic.sessions ? (
         <Alert severity="info">No sorted sessions in this time range.</Alert>
       ) : (
         <>

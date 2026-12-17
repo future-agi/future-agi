@@ -188,6 +188,25 @@ function countText(config, view) {
   return week && `${week} · last 7 days`;
 }
 
+// The first sort's line: "Sorting the last 30 days · 23% · 8 of 50
+// sessions".
+function backfillLine(config) {
+  const words = unitWords(config);
+  const { done = 0, total } = config.backfill ?? {};
+  if (!total) return "Sorting the last 30 days";
+  const pct = Math.round((100 * Math.min(done, total)) / total);
+  return `Sorting the last 30 days · ${pct}% · ${asNumber(done)} of ${asNumber(total)} ${words.many}`;
+}
+
+// The message when the first sort finishes.
+function finishedLine(config) {
+  const words = unitWords(config);
+  const sorted = config.coverage?.sessions_sorted ?? config.backfill?.done;
+  return Number.isFinite(sorted)
+    ? `Sorting finished. All ${asNumber(sorted)} ${words.many} are in topics.`
+    : `Sorting finished. All ${words.many} are in topics.`;
+}
+
 // The one line of status on the toolbar: a coloured dot and the count
 // ("● 184k sessions"). Sorting and paused keep a state word, since a viewer
 // sees no other sign of them. The detail (how many of all sessions, when,
@@ -456,6 +475,14 @@ export default function LiveDashboard(props) {
   const [params, setParams] = useSearchParams();
   const cohort = params.get("cohort");
   const selection = useLiveCohort(props.projectId, cohort);
+  // When the first sort finishes: "Sorting finished. All N sessions are in
+  // topics."
+  const wasSorting = useRef(config.status === "backfilling");
+  useEffect(() => {
+    if (wasSorting.current && config.status === "live")
+      enqueueSnackbar(finishedLine(config), { variant: "success" });
+    wasSorting.current = config.status === "backfilling";
+  }, [config]);
   if (selection.missing)
     return (
       <Alert
@@ -499,6 +526,12 @@ export default function LiveDashboard(props) {
         <Iconify icon="solar:widget-4-linear" width={28} />
         <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600 }}>
           Finding your first topics
+        </Typography>
+        <Typography variant="s1" color="text.secondary">
+          Topics is on. Sorting the last 30 days; this page fills in as it goes.
+        </Typography>
+        <Typography variant="s1" data-testid="backfill-progress">
+          {backfillLine(config)}
         </Typography>
         <Typography variant="s1" color="text.secondary">
           You can leave this page while sorting continues.
