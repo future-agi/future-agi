@@ -626,9 +626,7 @@ describe("Watch after release", () => {
     mount({ alert: { ...ON, threshold: 0.85 } });
     fireEvent.click(tile("Watch after release"));
     const view = await drawer("Alert: Refund status is back above 85%");
-    fireEvent.click(
-      within(view).getByRole("button", { name: "Change alert" }),
-    );
+    fireEvent.click(within(view).getByRole("button", { name: "Change alert" }));
     const panel = await drawer("Watch after release");
     // Where it goes now, not the person signed in.
     expect(within(panel).getByLabelText("Email recipient")).toHaveValue(
