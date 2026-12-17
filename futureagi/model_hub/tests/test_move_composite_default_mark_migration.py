@@ -1546,7 +1546,6 @@ def test_13_single_post_loop_canonical_json_warning_log(
     assert payload == {
         "already_true_count": 1,
         "could_not_be_compared": [],
-        "lock_timed_out": [],
         "moved": [
             {
                 "composite_id": str(comp_move.pk),
@@ -1726,7 +1725,6 @@ def test_17_marked_compare_exception_fails_closed_without_moving(
     assert result["no_version_equals"] == []
     assert result["no_version_equals_count"] == 0
     assert result["already_true_count"] == 0
-    assert result["lock_timed_out"] == []
     assert result["moved_count"] == 1
     _assert_sibling_moved(result, sibling, sib_v1, sib_v2)
 
@@ -1788,7 +1786,6 @@ def test_18_higher_candidate_compare_exception_fails_closed_over_lower_match(
     assert result["no_version_equals"] == [str(parent.pk)]
     assert result["no_version_equals_count"] == 1
     assert result["already_true_count"] == 0
-    assert result["lock_timed_out"] == []
     assert result["moved_count"] == 1
     _assert_sibling_moved(result, sibling, sib_v1, sib_v2)
 
@@ -1797,24 +1794,20 @@ def test_18_higher_candidate_compare_exception_fails_closed_over_lower_match(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_19_lock_timeout_skips_locked_composite_preserves_prior_and_continues(
+def test_19_lock_timeout_raises_preserves_prior_logs_progress_and_retries(
     organization, workspace, caplog
 ):
     if connection.vendor != "postgresql":
         pytest.skip("requires PostgreSQL row lock modes")
 
-    triples = sorted(
+    pairs = sorted(
         [
             _make_movable_sibling(organization, workspace, prefix=f"lock-{idx}")
-            for idx in range(3)
+            for idx in range(2)
         ],
         key=lambda item: item[0].pk,
     )
-    (
-        (first_comp, first_v1, first_v2),
-        (locked_comp, locked_v1, locked_v2),
-        (last_comp, last_v1, last_v2),
-    ) = triples
+    (first_comp, first_v1, first_v2), (locked_comp, locked_v1, locked_v2) = pairs
 
     lock_acquired = threading.Event()
     release_lock = threading.Event()
@@ -1849,43 +1842,64 @@ def test_19_lock_timeout_skips_locked_composite_preserves_prior_and_continues(
             with (
                 caplog.at_level(logging.WARNING, logger=MIGRATION_MODULE),
                 connection.execute_wrapper(_shorten_lock_timeout),
+                pytest.raises(OperationalError) as exc_info,
             ):
-                result = _run_migration()
+                _run_migration()
 
-            assert len(lock_timeout_calls) == 3
-            for ver in (first_v1, first_v2, locked_v1, locked_v2, last_v1, last_v2):
+            cause = exc_info.value.__cause__
+            code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+            assert code == "55P03"
+            assert len(lock_timeout_calls) == 2
+            for ver in (first_v1, first_v2, locked_v1, locked_v2):
                 ver.refresh_from_db()
             assert first_v1.is_default is False
             assert first_v2.is_default is True
             assert locked_v1.is_default is True
             assert locked_v2.is_default is False
-            assert last_v1.is_default is False
-            assert last_v2.is_default is True
-            assert result["lock_timed_out"] == [str(locked_comp.pk)]
-            assert result["moved_count"] == 2
-            assert result["already_true_count"] == 0
-            assert result["no_version_equals_count"] == 0
-            _assert_sibling_moved(result, first_comp, first_v1, first_v2)
-            _assert_sibling_moved(result, last_comp, last_v1, last_v2)
-            assert _parse_single_warning_json(caplog.records) == result
+
+            payload = _parse_single_warning_json(caplog.records)
+            assert payload == {
+                "already_true_count": 0,
+                "could_not_be_compared": [],
+                "moved": [
+                    {
+                        "composite_id": str(first_comp.pk),
+                        "new_version_id": str(first_v2.pk),
+                        "new_version_number": 2,
+                        "old_version_id": str(first_v1.pk),
+                        "old_version_number": 1,
+                    }
+                ],
+                "moved_count": 1,
+                "no_version_equals": [],
+                "no_version_equals_count": 0,
+            }
         finally:
             release_lock.set()
             future.result(timeout=10)
 
-    rerun = _run_migration()
-    locked_v1.refresh_from_db()
-    locked_v2.refresh_from_db()
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=MIGRATION_MODULE):
+        rerun = _run_migration()
+
+    for ver in (first_v1, first_v2, locked_v1, locked_v2):
+        ver.refresh_from_db()
+    assert first_v1.is_default is False
+    assert first_v2.is_default is True
     assert locked_v1.is_default is False
     assert locked_v2.is_default is True
     assert rerun["moved_count"] == 1
-    assert rerun["already_true_count"] == 2
-    assert rerun["lock_timed_out"] == []
+    assert rerun["already_true_count"] == 1
+    assert rerun["no_version_equals_count"] == 0
+    assert rerun["no_version_equals"] == []
+    assert rerun["could_not_be_compared"] == []
     _assert_sibling_moved(rerun, locked_comp, locked_v1, locked_v2)
+    assert _parse_single_warning_json(caplog.records) == rerun
 
 
 @pytest.mark.django_db(transaction=True)
-def test_20_non_lock_operational_error_reraises_while_prior_commit_persists(
-    organization, workspace
+def test_20_operational_error_reraises_while_prior_commit_and_log_persist(
+    organization, workspace, caplog
 ):
     if connection.vendor != "postgresql":
         pytest.skip("requires PostgreSQL row lock modes")
@@ -1897,7 +1911,7 @@ def test_20_non_lock_operational_error_reraises_while_prior_commit_persists(
         ],
         key=lambda item: item[0].pk,
     )
-    (_first_comp, first_v1, first_v2), (_second_comp, second_v1, second_v2) = pairs
+    (first_comp, first_v1, first_v2), (_second_comp, second_v1, second_v2) = pairs
 
     lock_attempts = 0
 
@@ -1910,6 +1924,7 @@ def test_20_non_lock_operational_error_reraises_while_prior_commit_persists(
         return execute(sql, params, many, context)
 
     with (
+        caplog.at_level(logging.WARNING, logger=MIGRATION_MODULE),
         connection.execute_wrapper(_fail_second_lock),
         pytest.raises(OperationalError, match="connection reset by peer"),
     ):
@@ -1921,6 +1936,24 @@ def test_20_non_lock_operational_error_reraises_while_prior_commit_persists(
     assert first_v2.is_default is True
     assert second_v1.is_default is True
     assert second_v2.is_default is False
+
+    payload = _parse_single_warning_json(caplog.records)
+    assert payload == {
+        "already_true_count": 0,
+        "could_not_be_compared": [],
+        "moved": [
+            {
+                "composite_id": str(first_comp.pk),
+                "new_version_id": str(first_v2.pk),
+                "new_version_number": 2,
+                "old_version_id": str(first_v1.pk),
+                "old_version_number": 1,
+            }
+        ],
+        "moved_count": 1,
+        "no_version_equals": [],
+        "no_version_equals_count": 0,
+    }
 
 
 @pytest.mark.django_db
@@ -1969,4 +2002,3 @@ def test_21_runs_against_historical_project_state_apps(organization, workspace):
     assert result["already_true_count"] == 1
     assert result["no_version_equals_count"] == 0
     assert result["could_not_be_compared"] == []
-    assert result["lock_timed_out"] == []

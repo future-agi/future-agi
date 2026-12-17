@@ -4,21 +4,7 @@ import json
 import logging
 import math
 
-from django.db import OperationalError, migrations, transaction
-
-
-def _is_lock_not_available(exc: BaseException | None) -> bool:
-    """Return True iff ``exc`` or its cause is PostgreSQL 55P03 (lock_timeout)."""
-    seen: set[int] = set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        for attr in ("sqlstate", "pgcode"):
-            if getattr(exc, attr, None) == "55P03":
-                return True
-        if type(exc).__name__ == "LockNotAvailable":
-            return True
-        exc = exc.__cause__
-    return False
+from django.db import migrations, transaction
 
 
 def version_equals_what_grades(parent, version, live_links) -> bool:
@@ -161,7 +147,7 @@ def move_composite_default_mark(apps, schema_editor):
     CompositeEvalChild = apps.get_model("model_hub", "CompositeEvalChild")
     alias = schema_editor.connection.alias
 
-    # Deterministic PK order avoids cross-composite lock inversion.
+    # Deterministic PK order keeps iteration and audit logs reproducible.
     composite_ids = list(
         EvalTemplate._base_manager.using(alias)
         .filter(template_type="composite", owner="user", deleted=False)
@@ -173,7 +159,6 @@ def move_composite_default_mark(apps, schema_editor):
     already_true = 0
     no_version_equals: list[str] = []
     could_not_be_compared: list[str] = []
-    lock_timed_out: list[str] = []
 
     def _safe_equals(parent, version, live_links) -> bool | None:
         try:
@@ -182,9 +167,9 @@ def move_composite_default_mark(apps, schema_editor):
             could_not_be_compared.append(str(version.pk))
             return None
 
-    for composite_id in composite_ids:
-        move_entry: dict | None = None
-        try:
+    try:
+        for composite_id in composite_ids:
+            move_entry: dict | None = None
             with transaction.atomic(using=alias):
                 if schema_editor.connection.vendor == "postgresql":
                     with schema_editor.connection.cursor() as cursor:
@@ -279,27 +264,21 @@ def move_composite_default_mark(apps, schema_editor):
                     "new_version_id": str(target.pk),
                     "new_version_number": target.version_number,
                 }
-        except OperationalError as exc:
-            if not _is_lock_not_available(exc):
-                raise
-            lock_timed_out.append(str(composite_id))
-        else:
             if move_entry is not None:
                 moved.append(move_entry)
-
-    result = {
-        "moved_count": len(moved),
-        "already_true_count": already_true,
-        "no_version_equals_count": len(no_version_equals),
-        "moved": moved,
-        "no_version_equals": no_version_equals,
-        "could_not_be_compared": could_not_be_compared,
-        "lock_timed_out": lock_timed_out,
-    }
-    logging.getLogger(__name__).warning(
-        "move_composite_default_mark: %s",
-        json.dumps(result, sort_keys=True),
-    )
+    finally:
+        result = {
+            "moved_count": len(moved),
+            "already_true_count": already_true,
+            "no_version_equals_count": len(no_version_equals),
+            "moved": moved,
+            "no_version_equals": no_version_equals,
+            "could_not_be_compared": could_not_be_compared,
+        }
+        logging.getLogger(__name__).warning(
+            "move_composite_default_mark: %s",
+            json.dumps(result, sort_keys=True),
+        )
     return result
 
 
