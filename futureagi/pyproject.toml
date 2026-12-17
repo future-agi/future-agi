@@ -295,7 +295,6 @@ prompt-opt = [
     "gepa==0.1.1",
 ]
 vectordb = [
-    "chromadb",
     "qdrant-client",
     "weaviate-client",
     "pinecone==5.4.2",
