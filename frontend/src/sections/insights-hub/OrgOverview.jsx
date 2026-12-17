@@ -51,7 +51,6 @@ function DeltaChip({ delta, good, label }) {
       size="small"
       label={label ?? pointsText(delta)}
       sx={{
-        height: 20,
         color: good ? "status.success.solid" : "status.danger.solid",
         bgcolor: "action.hover",
       }}

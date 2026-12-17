@@ -29,6 +29,11 @@ vi.mock("../orgHeadlines", async (importOriginal) => ({
     return { data: enabled ? state.headlines : undefined };
   },
 }));
+// The All projects overview has its own tests (OrgOverview.test.jsx):
+// with no project live here, the Topics pick page keeps its cards.
+vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
+  useOrgOverview: () => ({ data: undefined }),
+}));
 // One fixture of catalog rows for both hooks, as they share one query.
 vi.mock("src/api/errorFeed/error-feed", () => ({
   useObserveProjectCatalog: () => state.projects,

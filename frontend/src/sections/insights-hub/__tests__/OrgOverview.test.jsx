@@ -160,11 +160,11 @@ beforeEach(() => {
 describe("All projects", () => {
   it("lists every project with its week, how it ended, success and what to look at", () => {
     setup();
-    expect(screen.getByTestId("org-total")).toHaveTextContent("1,500 this week");
+    expect(screen.getByTestId("org-total")).toHaveTextContent("1.5k this week");
     const row = screen.getByRole("row", {
       name: "Open Topics for support-agent",
     });
-    expect(row).toHaveTextContent("1,200");
+    expect(row).toHaveTextContent("1.2k");
     expect(row).toHaveTextContent("+20% vs last week");
     expect(row).toHaveTextContent("75%");
     expect(row).toHaveTextContent("▲ 3 pts");

@@ -293,9 +293,7 @@ function Suggestion({ item, projectId, canWrite, topics, units, flash, map }) {
             color="inherit"
             aria-haspopup="menu"
             disabled={decision.isPending}
-            endIcon={
-              <Iconify icon="solar:alt-arrow-down-linear" width={14} />
-            }
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             onClick={(event) => setAnchor(event.currentTarget)}
           >
             Merge into
