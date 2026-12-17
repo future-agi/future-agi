@@ -3,17 +3,26 @@ import PropTypes from "prop-types";
 import { Box, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import ProofName from "./ProofName";
-import { LANE_WORD, formatAmount, formatValue, gridTones } from "./whyApi";
+import {
+  LANE_WORD,
+  formatAmount,
+  formatFixed,
+  gridDigits,
+  gridNote,
+  gridTones,
+} from "./whyApi";
 
 // Both groups of a change split by the other lane, on the same days: a row
 // per prompt version (or model), a column for the traces with the change
-// and one for those without. A cell near the worse side is tinted, so a
-// reader sees which axis moves the number. A group with too few traces in a
-// cell shows a muted dash. Nothing shows without a grid.
+// and one for those without. A cell near the worse side is tinted, and a
+// line under the grid says which axis moves the number. A group with too
+// few traces in a cell shows a muted dash. Every cell is written at the
+// same decimals. Nothing shows without a grid, or with one row only, which
+// would only repeat the bars.
 
-const TITLE = "By prompt version and model";
-const TIP =
-  "Both groups on the same days, split by up to the two most common prompt versions or models they ran on. Traces on any other are in the overall comparison only. A dash: too few traces.";
+const TITLE = "by prompt version and model, same days";
+const tipFor = (noun) =>
+  `Both groups on the same days, split by up to the two most common prompt versions or models they ran on. ${noun[0].toUpperCase()}${noun.slice(1)} on any other are in the overall comparison only. A dash: too few ${noun}.`;
 
 // The design system's focus ring.
 const focusRing = {
@@ -42,24 +51,24 @@ const worseMark = { display: "flex", mr: "auto", color: "inherit" };
 const isCount = (n) => typeof n === "number" && Number.isFinite(n);
 
 // "120 traces · ±3.2 points", or "" with neither.
-function cellTip(cell, unit) {
+function cellTip(cell, unit, noun) {
   return [
-    isCount(cell.n) ? `${cell.n.toLocaleString("en-US")} traces` : "",
+    isCount(cell.n) ? `${cell.n.toLocaleString("en-US")} ${noun}` : "",
     isCount(cell.ci) ? `±${formatAmount(cell.ci, unit)}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-function GridCell({ cell, tone, unit }) {
-  const tip = cell ? cellTip(cell, unit) : "";
+function GridCell({ cell, tone, unit, digits, noun }) {
+  const tip = cell ? cellTip(cell, unit, noun) : "";
   const box = (
     <Box
       role="cell"
       data-testid="why-grid-cell"
       data-tone={tone}
       tabIndex={tip ? 0 : undefined}
-      aria-label={cell ? undefined : "Too few traces"}
+      aria-label={cell ? undefined : `Too few ${noun}`}
       sx={{
         height: 28,
         px: 1,
@@ -81,7 +90,7 @@ function GridCell({ cell, tone, unit }) {
         component="span"
         sx={{ color: "inherit", fontVariantNumeric: "tabular-nums" }}
       >
-        {cell ? formatValue(cell.value, unit) : "–"}
+        {cell ? formatFixed(cell.value, unit, digits) : "–"}
       </Typography>
     </Box>
   );
@@ -101,6 +110,8 @@ GridCell.propTypes = {
   }),
   tone: PropTypes.oneOf(["worse", "plain", "empty"]).isRequired,
   unit: PropTypes.string,
+  digits: PropTypes.number.isRequired,
+  noun: PropTypes.string.isRequired,
 };
 
 function Head({ children, role, align = "right" }) {
@@ -125,13 +136,20 @@ export default function InteractionGrid({
   grid,
   unit = "",
   lowerWorse = null,
+  measure = "",
+  noun = "traces",
 }) {
   const titleId = useId();
-  if (!grid?.rows?.length) return null;
+  if (!grid?.rows || grid.rows.length < 2) return null;
   const tones = gridTones(grid.rows, unit, lowerWorse);
+  const digits = gridDigits(grid.rows, unit);
+  const note = gridNote(grid, unit);
+  const title = measure
+    ? `${measure} ${TITLE}`
+    : `${TITLE[0].toUpperCase()}${TITLE.slice(1)}`;
   return (
     <Box data-testid="why-grid">
-      <Tooltip title={TIP} describeChild arrow>
+      <Tooltip title={tipFor(noun)} describeChild arrow>
         <Typography
           id={titleId}
           variant="s3"
@@ -145,7 +163,7 @@ export default function InteractionGrid({
             ...focusRing,
           }}
         >
-          {TITLE}
+          {title}
         </Typography>
       </Tooltip>
       <Box
@@ -191,11 +209,23 @@ export default function InteractionGrid({
                 cell={cell}
                 tone={tones[r][c]}
                 unit={unit}
+                digits={digits}
+                noun={noun}
               />
             ))}
           </Box>
         ))}
       </Box>
+      {note && (
+        <Typography
+          variant="s3"
+          component="p"
+          data-testid="why-grid-note"
+          sx={{ color: "text.secondary", mt: 0.5 }}
+        >
+          {note}
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -217,4 +247,8 @@ InteractionGrid.propTypes = {
   unit: PropTypes.string,
   /** lowerIsWorse(request): which side of the measure is worse, if any. */
   lowerWorse: PropTypes.bool,
+  /** gridMeasure(explanation): the measure the title names. */
+  measure: PropTypes.string,
+  /** What a cell's count counts: "traces", or a topic's "sessions". */
+  noun: PropTypes.string,
 };

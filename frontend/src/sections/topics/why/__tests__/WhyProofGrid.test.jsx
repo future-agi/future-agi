@@ -27,6 +27,10 @@ import {
   causeRows,
   comparisonFor,
   countWords,
+  formatFixed,
+  gridDigits,
+  gridIsWhole,
+  gridNote,
   gridTones,
   interactionGridOf,
   modelTableOf,
@@ -170,8 +174,9 @@ describe("The grid by prompt version and model", () => {
     openModelProof();
     const proof = screen.getByTestId("why-proof");
     const grid = within(proof).getByTestId("why-grid");
+    // Titled with the measure, and that both groups are on the same days.
     const table = within(grid).getByRole("table", {
-      name: "By prompt version and model",
+      name: "Task completion by prompt version and model, same days",
     });
     expect(
       within(table)
@@ -273,7 +278,11 @@ describe("The grid by prompt version and model", () => {
     state.query = loaded(withModel({ interaction_grid: MODEL_GRID }));
     renderPage();
     openModelProof();
-    fireEvent.mouseOver(screen.getByText("By prompt version and model"));
+    fireEvent.mouseOver(
+      screen.getByText(
+        "Task completion by prompt version and model, same days",
+      ),
+    );
     const tip = await screen.findByRole("tooltip");
     expect(tip).toHaveTextContent("up to the two most common");
     expect(tip).toHaveTextContent("in the overall comparison only");
@@ -281,6 +290,7 @@ describe("The grid by prompt version and model", () => {
 
   it("writes long names whole, so names sharing a start read apart without a pointer", () => {
     const head = "openai/gpt-5.1-mini-2026-11-24-support-agent-";
+    // Two rows: a grid with one only repeats the bars, so it is not drawn.
     const { result } = withModel({
       interaction_grid: {
         by: "prompt",
@@ -289,6 +299,11 @@ describe("The grid by prompt version and model", () => {
             level: EARLIER_VERSION,
             with: { value: 90, n: 60, ci: 4.1 },
             without: { value: 91, n: 250, ci: 2.3 },
+          },
+          {
+            level: "(not set)",
+            with: { value: 88, n: 40, ci: 5 },
+            without: { value: 90, n: 120, ci: 3 },
           },
         ],
       },
@@ -304,6 +319,7 @@ describe("The grid by prompt version and model", () => {
       `${head}refunds`,
       `${head}returns`,
       "Version 9a8b7c6d",
+      "Prompt not recorded",
     ]);
     for (const name of names) {
       // Nothing cut it short or hides the end behind a hover.
@@ -311,6 +327,104 @@ describe("The grid by prompt version and model", () => {
       expect(name).not.toHaveStyle({ whiteSpace: "nowrap" });
       expect(name.closest("[title]")).toBeNull();
     }
+  });
+
+  // The prompt change's own groups split by model: v2.4 against the rest,
+  // inside each model.
+  const byModel = (rows) => ({
+    by: "model",
+    withName: "Prompt v2.4",
+    withoutName: "Other versions",
+    rows: rows.map(([name, a, b]) => ({
+      key: name,
+      name,
+      cells: [
+        a === null ? null : { value: a },
+        b === null ? null : { value: b },
+      ],
+    })),
+  });
+
+  it("says which axis moves the number under the grid", () => {
+    const prompt = byModel([
+      ["gpt-5.1-mini", 55, 91],
+      ["claude-haiku-5-5", 54, 92],
+    ]);
+    expect(gridNote(prompt, "%")).toBe(
+      "Moves with the prompt version, not the model",
+    );
+    const model = byModel([
+      ["gpt-5.1-mini", 90, 91],
+      ["claude-haiku-5-5", 60, 61],
+    ]);
+    expect(gridNote(model, "%")).toBe(
+      "Moves with the model, not the prompt version",
+    );
+    const flat = byModel([
+      ["gpt-5.1-mini", 0.8, 1.3],
+      ["claude-haiku-5-5", 0.9, 1],
+    ]);
+    expect(gridNote(flat, "%")).toBe("Neither moves it");
+    // One row, or a row with a side missing on every pair: nothing to say.
+    expect(gridNote(byModel([["gpt-5.1-mini", 55, 91]]), "%")).toBe("");
+    renderIn(light, <InteractionGrid grid={prompt} unit="%" lowerWorse />);
+    expect(screen.getByTestId("why-grid-note")).toHaveTextContent(
+      /^Moves with the prompt version, not the model$/,
+    );
+  });
+
+  it("writes every cell at the same decimals", () => {
+    const flat = byModel([
+      ["gpt-5.1-mini", 0.823, 1.269],
+      ["claude-haiku-5-5", 0.857, 0.964],
+    ]);
+    expect(gridDigits(flat.rows, "%")).toBe(1);
+    expect(formatFixed(0.964, "%", 1)).toBe("1.0%");
+    renderIn(light, <InteractionGrid grid={flat} unit="%" lowerWorse />);
+    expect(
+      screen.getAllByTestId("why-grid-cell").map((cell) => cell.textContent),
+    ).toEqual(["0.8%", "1.3%", "0.9%", "1.0%"]);
+  });
+
+  it("draws no grid of one row, which would only repeat the bars", () => {
+    renderIn(
+      light,
+      <InteractionGrid
+        grid={byModel([["gpt-5.1-mini", 1.3, 2.4]])}
+        unit="%"
+        lowerWorse
+      />,
+    );
+    expect(screen.queryByTestId("why-grid")).toBeNull();
+  });
+
+  it("shows the grid instead of the bars when it holds both groups whole", () => {
+    const whole = {
+      by: "prompt",
+      columns: [
+        {
+          level: EARLIER_VERSION,
+          with: { value: 90, n: 60, ci: 4.1 },
+          without: { value: 91, n: 250, ci: 2.3 },
+        },
+        {
+          level: "3f1c9a52-0000-4000-8000-000000000024",
+          with: { value: 56, n: 80, ci: 3 },
+          without: { value: 55, n: 900, ci: 1.6 },
+        },
+      ],
+    };
+    const { result } = withModel({ interaction_grid: whole });
+    expect(gridIsWhole(interactionGridOf(result, MODEL_EVENT))).toBe(true);
+    // A cell with too few traces: the grid alone is not the whole proof.
+    const { result: partial } = withModel({ interaction_grid: MODEL_GRID });
+    expect(gridIsWhole(interactionGridOf(partial, MODEL_EVENT))).toBe(false);
+    state.query = loaded(withModel({ interaction_grid: whole }));
+    renderPage();
+    openModelProof();
+    const proof = screen.getByTestId("why-proof");
+    expect(within(proof).getByTestId("why-grid")).toBeInTheDocument();
+    expect(within(proof).queryByTestId("why-paired-bars")).toBeNull();
   });
 
   it("shows no grid where the run kept none", () => {
@@ -882,9 +996,11 @@ describe("Word caps", () => {
     expect(wordsIn(row)).toBeLessThanOrEqual(4);
     openModelProof();
     const proof = screen.getByTestId("why-proof");
+    // The designed title names the measure and the days: "Resolution by
+    // prompt version and model, same days".
     expect(
-      wordsIn(within(proof).getByText("By prompt version and model")),
-    ).toBeLessThanOrEqual(6);
+      wordsIn(within(proof).getByTestId("why-grid").querySelector("p")),
+    ).toBeLessThanOrEqual(10);
     expect(
       wordsIn(within(proof).getByTestId("why-balance")),
     ).toBeLessThanOrEqual(6);

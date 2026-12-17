@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, Link, Stack, Typography } from "@mui/material";
+import { Box, Link, Stack, Tooltip, Typography } from "@mui/material";
 import { causeRowOf } from "./ChangeMarkers";
 import {
   LANE_WORD,
@@ -54,11 +54,23 @@ function windowsOf(explanation) {
 }
 
 // The cause row a part's bar goes to: the first of its changes the page
-// shows a row for.
-function openRow(column) {
-  const row = (column.eventIds ?? []).map((id) => causeRowOf(id)).find(Boolean);
+// shows a row for. The row opens as well as scrolling into view, as a strip
+// chip's double-click opens it (`onOpenRow`, with that change's id); with
+// no way to open it, the row is only scrolled to.
+function openRow(column, onOpenRow) {
+  const ids = column.eventIds ?? [];
+  const id = ids.find((eventId) => causeRowOf(eventId));
+  if (id && onOpenRow) {
+    onOpenRow(id);
+    return;
+  }
+  const row = id ? causeRowOf(id) : null;
   row?.scrollIntoView?.({ behavior: "smooth", block: "center" });
 }
+
+// How far the change reached, for the rolled-out note's tooltip.
+const rolloutTip = (share) =>
+  `${Math.round(share * 100)}% this week. How far the change reached, not how much it explains.`;
 
 // The colour of a part that pulls the way of the whole change follows
 // whether the change is for the worse; a part pulling the other way gets
@@ -124,6 +136,7 @@ export default function Waterfall({
   model,
   worse = null,
   onOpenLead,
+  onOpenRow,
   explanation = null,
 }) {
   const { columns, delta, unit } = model;
@@ -171,7 +184,7 @@ export default function Waterfall({
                 key={column.key}
                 data-kind={column.kind}
                 data-head={column.head ? "true" : undefined}
-                onClick={linked ? () => openRow(column) : undefined}
+                onClick={linked ? () => openRow(column, onOpenRow) : undefined}
                 sx={{
                   flex: 1,
                   position: "relative",
@@ -278,13 +291,16 @@ export default function Waterfall({
                 </Typography>
               )}
               {typeof column.rollout === "number" && (
-                <Typography
-                  variant="s3"
-                  data-testid="why-waterfall-rollout"
-                  sx={{ color: "text.tertiary" }}
-                >
-                  {rolloutText(column.rollout)}
-                </Typography>
+                <Tooltip title={rolloutTip(column.rollout)} describeChild>
+                  <Typography
+                    variant="s3"
+                    tabIndex={0}
+                    data-testid="why-waterfall-rollout"
+                    sx={{ color: "text.tertiary", width: "fit-content" }}
+                  >
+                    {rolloutText(column.rollout)}
+                  </Typography>
+                </Tooltip>
               )}
               {column.leads && (
                 <LeadLink leads={column.leads} onOpen={onOpenLead} />
@@ -310,6 +326,8 @@ Waterfall.propTypes = {
   worse: PropTypes.bool,
   /** (lane, anchorElement) when an open lead is clicked. */
   onOpenLead: PropTypes.func,
+  /** (eventId) when a part's bar is clicked: open that change's row. */
+  onOpenRow: PropTypes.func,
   /**
    * The saved explanation, for the days under Before and After. Without it
    * the two end columns carry no days.

@@ -108,6 +108,42 @@ export function openInPage(event, projectId) {
   return null;
 }
 
+/**
+ * Where a lane with no data source is connected, for a not-connected
+ * chip's "Connect" link: `[path, words]`, or null for the agent lane, which
+ * connects by marking a release, and for a lane with no page. Prompts,
+ * evals, the knowledge base and the gateway connect on their own pages; a
+ * model or tool is read from the spans Tracing lists; new kinds of request
+ * come from Topics.
+ */
+export function connectPage(lane, projectId) {
+  const project = isText(projectId) ? projectId : null;
+  switch (lane) {
+    case "prompt":
+      return [paths.dashboard.workbench, "Connect in Prompts"];
+    case "eval":
+      return [paths.dashboard.evals, "Connect in Evals"];
+    case "kb":
+      return [paths.dashboard.knowledge_base, "Connect in Knowledge base"];
+    case "gateway":
+      return [paths.dashboard.gateway.root, "Connect in Gateway"];
+    case "model":
+    case "tool":
+      return project
+        ? [
+            `${paths.dashboard.observe}/${project}/llm-tracing`,
+            "Connect in Tracing",
+          ]
+        : null;
+    case "traffic":
+      return project
+        ? [paths.dashboard.insightsHub.overview(project), "Connect in Topics"]
+        : null;
+    default:
+      return null;
+  }
+}
+
 // ---------------------------------------------------------------- eval
 
 // The longest window an explanation reads, as the server takes it.

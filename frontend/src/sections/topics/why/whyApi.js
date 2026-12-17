@@ -1862,19 +1862,31 @@ function diffNames(diff) {
  * The header over a prompt change's diff, "support-main · refund flow
  * (v2.3 → v2.4)", from the names the change and its saved diff carry. Only
  * the parts known are written, and the old version only beside the new one;
- * "" when the change names none.
+ * "" when the change names none. `restore` (the explanation's live
+ * prompt_restore, for this same version) fills in the template's name in
+ * Prompts and the version before it, "support-agent system prompt (v2.3 →
+ * v2.4)", where the change and its diff do not name them.
  */
-export function promptDiffTitle(event) {
+export function promptDiffTitle(event, restore = null) {
   if (event?.kind !== "prompt") return "";
   const named = labelParts(event.label);
   const saved = diffNames(event.diff);
-  const to = saved.to || named.version || "";
-  const names = [saved.template || named.template, saved.label || named.label]
+  const live =
+    isRow(restore) &&
+    isText(restore.template_name) &&
+    String(restore.cause?.id ?? "") === String(event.ref ?? "")
+      ? restore
+      : null;
+  const to = saved.to || named.version || textOf(live?.cause?.version) || "";
+  const from = saved.from || textOf(live?.restore?.version);
+  const template =
+    saved.template || textOf(live?.template_name) || named.template;
+  const names = [template, saved.label || named.label]
     .filter(Boolean)
     .join(" · ");
   let versions = to ? versionText(to) : "";
-  if (to && saved.from) {
-    versions = `${versionText(saved.from)} → ${versionText(to)}`;
+  if (to && from) {
+    versions = `${versionText(from)} → ${versionText(to)}`;
   }
   if (!names) return versions;
   return versions ? `${names} (${versions})` : names;
@@ -2042,6 +2054,110 @@ export function gridTones(rows, unit, lowerWorse) {
       return marks && worse(cell.value) ? "worse" : "plain";
     }),
   );
+}
+
+// A grid's two axes in words: the lane a change is on.
+const AXIS_WORD = { prompt: "prompt version", model: "model" };
+
+const cellValue = (cell) =>
+  isRow(cell) && isNumber(cell.value) ? cell.value : null;
+
+// The mean size of the gaps between the pairs that both have a value; null
+// with none.
+function meanGap(pairs) {
+  const gaps = pairs
+    .filter(([a, b]) => a !== null && b !== null)
+    .map(([a, b]) => Math.abs(a - b));
+  return gaps.length
+    ? gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length
+    : null;
+}
+
+/**
+ * One line under a proof grid saying which axis moves the number: "Moves
+ * with the prompt version, not the model" when the change's own groups
+ * differ inside each row and the rows read alike, the other way round when
+ * the rows differ and the groups do not, "Neither moves it" when nothing
+ * differs by more than a small step (as gridTones reads it); "" when both
+ * move, or with fewer than two rows to compare.
+ */
+export function gridNote(grid, unit) {
+  const rows = listOf(grid?.rows);
+  if (rows.length < 2 || !Object.hasOwn(GRID_OTHER_LANE, grid?.by ?? "")) {
+    return "";
+  }
+  const own = meanGap(
+    rows.map((row) => [cellValue(row.cells?.[0]), cellValue(row.cells?.[1])]),
+  );
+  const across = meanGap(
+    [0, 1].map((c) => [
+      cellValue(rows[0].cells?.[c]),
+      cellValue(rows[1].cells?.[c]),
+    ]),
+  );
+  if (own === null || across === null) return "";
+  const values = rows
+    .flatMap((row) => listOf(row.cells).map(cellValue))
+    .filter((value) => value !== null);
+  const step =
+    unit === "%"
+      ? GRID_STEP_POINTS
+      : GRID_STEP_SHARE * Math.max(...values.map(Math.abs));
+  const change = AXIS_WORD[GRID_OTHER_LANE[grid.by]];
+  const other = AXIS_WORD[grid.by];
+  if (own >= step && own >= 2 * across) {
+    return `Moves with the ${change}, not the ${other}`;
+  }
+  if (across >= step && across >= 2 * own) {
+    return `Moves with the ${other}, not the ${change}`;
+  }
+  if (own < step && across < step) return "Neither moves it";
+  return "";
+}
+
+/**
+ * Whether a proof grid is a whole proof by itself, so the bars beside it
+ * would only repeat it: two rows or more, each with both groups' value.
+ */
+export function gridIsWhole(grid) {
+  const rows = listOf(grid?.rows);
+  return rows.length >= 2 && rows.every(bothSides);
+}
+
+const bothSides = (row) =>
+  listOf(row?.cells).filter((cell) => cellValue(cell) !== null).length === 2;
+
+/**
+ * The decimals every cell of a grid is written with, so "1.0%" sits beside
+ * "1.3%" and never "1%": the most any of its values takes in the unit.
+ */
+export function gridDigits(rows, unit) {
+  const values = listOf(rows)
+    .flatMap((row) => listOf(row?.cells).map(cellValue))
+    .filter((value) => value !== null);
+  return values.length
+    ? Math.max(...values.map((value) => unitDigits(value, unit)))
+    : 0;
+}
+
+/** A value in its unit at exactly `digits` decimals, zeros kept: "1.0%". */
+export function formatFixed(value, unit, digits) {
+  if (!isNumber(value)) return "–";
+  return inUnit(value, unit, (n) => trim(n, digits, true));
+}
+
+/**
+ * The measure a proof grid's title names: a topic's measure ("Resolution
+ * rate"), a system metric's or an eval's name; "" when it has none.
+ */
+export function gridMeasure(explanation) {
+  const request = explanation?.request;
+  const metric = request?.metric;
+  if (metric?.type === "topic_measure") return topicMeasureName(request);
+  if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
+    return METRIC_LABEL[metric.id];
+  }
+  return isText(request?.label) ? request.label.trim() : "";
 }
 
 /**
@@ -2244,6 +2360,7 @@ export function causeRows(
   model = waterfallModel(result),
   request,
   label = "",
+  restore = null,
 ) {
   if (!model) return [];
   const explained = topicMeasureName(request) || label;
@@ -2271,7 +2388,7 @@ export function causeRows(
         comparison: comparisonFor(result, eventId),
         diff:
           single && event?.kind === "prompt" ? promptDiffLines(event.diff) : [],
-        diffTitle: single ? promptDiffTitle(event) : "",
+        diffTitle: single ? promptDiffTitle(event, restore) : "",
         alsoMoved: alsoMovedOf(result, eventId),
         modelTable: single ? modelTableOf(result, eventId, explained) : null,
         notes: single ? releaseNotes(event) : [],
@@ -2347,6 +2464,32 @@ const RULED_OUT = [STATE.NOT_IT, STATE.AFTER];
  * The snapshot keeps one row per lane, not a role per change, so a second
  * change in the same lane is not listed.
  */
+/**
+ * Why a compared change is not it, from its same-days comparison: "On the
+ * same days: 0.8% with it, 1.2% for other versions. It does not show the
+ * rise." null without a comparison that has both groups.
+ */
+export function notItReason(result, eventId, lane) {
+  const cmp = comparisonFor(result, eventId);
+  if (!cmp || !isNumber(cmp.withValue) || !isNumber(cmp.withoutValue)) {
+    return null;
+  }
+  const unit = unitOf(result);
+  const [withoutText, withText] = formatPair(
+    cmp.withoutValue,
+    cmp.withValue,
+    unit,
+  );
+  const others = (OTHER_GROUP[lane] ?? "The rest").toLowerCase();
+  const sides = [
+    `On the same days: ${withText} with it,`,
+    `${withoutText} for ${others}.`,
+  ].join(" ");
+  const delta = changeOf(result)?.delta;
+  if (!isNumber(delta) || delta === 0) return sides;
+  return `${sides} It does not show the ${delta < 0 ? "drop" : "rise"}.`;
+}
+
 export function ruledOutRows(result, sources = stripSources(result)) {
   return RULED_OUT.flatMap((state) =>
     sources
@@ -2369,6 +2512,8 @@ export function ruledOutRows(result, sources = stripSources(result)) {
         } else if (source.lane === "tool") {
           // A tool change ruled out says why: the sessions that held.
           reason = source.reason ?? null;
+        } else {
+          reason = notItReason(result, source.eventId, source.lane);
         }
         return {
           lane: source.lane,

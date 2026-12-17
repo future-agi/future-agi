@@ -7,7 +7,14 @@ import { BalanceNote, PairedBars } from "./ChipPopover";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
 import { flashSx, useLeadFocus } from "./leadFocus";
-import { LANE_ICON, STATE, STATE_WORD, sourceTip, toolProofOf } from "./whyApi";
+import {
+  LANE_ICON,
+  STATE,
+  STATE_WORD,
+  gridIsWhole,
+  sourceTip,
+  toolProofOf,
+} from "./whyApi";
 
 // The changes that were checked and are not the cause, one quiet line per
 // lane as the strip shows them: the change's icon, its name and "Not it",
@@ -29,7 +36,15 @@ const focusRing = {
   },
 };
 
-function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
+function RuledOutRow({
+  row,
+  unit,
+  lowerWorse,
+  result,
+  focus = null,
+  measure = "",
+  noun = "traces",
+}) {
   const [open, setOpen] = useState(false);
   const proofId = useId();
   const proof = Boolean(row.comparison);
@@ -166,14 +181,18 @@ function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
           )}
           {proof && (
             <Stack gap={1}>
-              <PairedBars
-                lane={row.lane}
-                label={row.label}
-                comparison={row.comparison}
-                unit={unit}
-                muted
-                compact
-              />
+              {/* One proof: a whole grid already holds both groups. */}
+              {!gridIsWhole(grid) && (
+                <PairedBars
+                  lane={row.lane}
+                  label={row.label}
+                  comparison={row.comparison}
+                  unit={unit}
+                  muted
+                  compact
+                  noun={noun}
+                />
+              )}
               <BalanceNote comparison={row.comparison} unit={unit} />
             </Stack>
           )}
@@ -183,6 +202,8 @@ function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
                 grid={grid}
                 unit={unit}
                 lowerWorse={lowerWorse}
+                measure={measure}
+                noun={noun}
               />
             </Box>
           )}
@@ -203,6 +224,8 @@ RuledOutRow.propTypes = {
   lowerWorse: PropTypes.bool,
   result: PropTypes.object,
   focus: PropTypes.object,
+  measure: PropTypes.string,
+  noun: PropTypes.string,
 };
 
 export default function RuledOut({
@@ -211,6 +234,8 @@ export default function RuledOut({
   lowerWorse = null,
   result = null,
   focus = null,
+  measure = "",
+  noun = "traces",
 }) {
   if (!rows.length) return null;
   return (
@@ -230,6 +255,8 @@ export default function RuledOut({
           lowerWorse={lowerWorse}
           result={result}
           focus={focus}
+          measure={measure}
+          noun={noun}
         />
       ))}
     </Box>
@@ -260,4 +287,8 @@ RuledOut.propTypes = {
    * row opens, scrolls into view and is highlighted.
    */
   focus: PropTypes.shape({ eventId: PropTypes.string, n: PropTypes.number }),
+  /** gridMeasure(explanation): the measure a proof grid's title names. */
+  measure: PropTypes.string,
+  /** What the groups' counts count: "traces", or a topic's "sessions". */
+  noun: PropTypes.string,
 };

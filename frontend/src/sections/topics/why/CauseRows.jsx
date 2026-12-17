@@ -185,7 +185,23 @@ ReleaseNotes.propTypes = {
   ).isRequired,
 };
 
-function CauseRow({ row, unit, digits, delta, worse, focus = null }) {
+// Whether this part is for the worse: as the whole change when it pulls the
+// same way, the other way when it pulls against it; null when neither is
+// known.
+function partWorse(shown, delta, worse) {
+  if (worse === null || typeof shown !== "number" || !delta) return null;
+  return shown * delta > 0 ? worse : !worse;
+}
+
+function CauseRow({
+  row,
+  unit,
+  digits,
+  delta,
+  worse,
+  focus = null,
+  noun = "traces",
+}) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
   const diff = row.diff ?? [];
@@ -337,6 +353,8 @@ function CauseRow({ row, unit, digits, delta, worse, focus = null }) {
             unit={unit}
             width={200}
             compact
+            worse={partWorse(row.shown, delta, worse)}
+            noun={noun}
           />
         )}
       </Stack>
@@ -376,6 +394,7 @@ CauseRow.propTypes = {
   delta: PropTypes.number,
   worse: PropTypes.bool,
   focus: PropTypes.object,
+  noun: PropTypes.string,
 };
 
 export default function CauseRows({
@@ -385,6 +404,7 @@ export default function CauseRows({
   delta = 0,
   worse = null,
   focus = null,
+  noun = "traces",
 }) {
   if (!rows.length) return null;
   return (
@@ -398,6 +418,7 @@ export default function CauseRows({
           delta={delta}
           worse={worse}
           focus={focus}
+          noun={noun}
         />
       ))}
     </Box>
@@ -435,4 +456,6 @@ CauseRows.propTypes = {
    * row opens, scrolls into view and is highlighted.
    */
   focus: PropTypes.shape({ eventId: PropTypes.string, n: PropTypes.number }),
+  /** What the groups' counts count: "traces", or a topic's "sessions". */
+  noun: PropTypes.string,
 };

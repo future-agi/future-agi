@@ -15,6 +15,7 @@ import {
   formatSpan,
   httpLink,
   largestRemainder,
+  notItReason,
   partDigits,
   promptDiffLines,
   promptDiffTitle,
@@ -741,6 +742,21 @@ describe("promptDiffTitle", () => {
   ])("writes nothing for %s", (_label, event) => {
     expect(promptDiffTitle(event)).toBe("");
   });
+
+  it("names the template and the version before from Restore's live plan", () => {
+    const restore = {
+      template_name: "support-agent system prompt",
+      cause: { id: "v24", version: "v2.4", is_default: true },
+      restore: { id: "v23", version: "v2.3", is_default: false },
+    };
+    const event = { ...prompt("Prompt v2.4", { lines }), ref: "v24" };
+    expect(promptDiffTitle(event, restore)).toBe(
+      "support-agent system prompt (v2.3 → v2.4)",
+    );
+    // A plan for another version names nothing here.
+    const other = { ...event, ref: "v99" };
+    expect(promptDiffTitle(other, restore)).toBe("Prompt (v2.4)");
+  });
 });
 
 describe("alsoMovedOf", () => {
@@ -1002,10 +1018,23 @@ describe("ruledOutRows", () => {
           withoutN: 980,
         }),
         grid: null,
-        reason: null,
+        // Why it is not it, from its same-days comparison.
+        reason:
+          "On the same days: 60% with it, 61% for other models. It does not show the drop.",
         notes: [],
       },
     ]);
+  });
+
+  it("says why a compared change is not it, and only the sides when nothing moved", () => {
+    const base = explanation().result;
+    expect(notItReason(base, MODEL_EVENT, "model")).toBe(
+      "On the same days: 60% with it, 61% for other models. It does not show the drop.",
+    );
+    expect(notItReason({ ...base, change: null }, MODEL_EVENT, "model")).toBe(
+      "On the same days: 60% with it, 61% for other models.",
+    );
+    expect(notItReason(base, "no-such-change", "model")).toBeNull();
   });
 
   it("lists the changes that came after below those ruled out, with their reason", () => {

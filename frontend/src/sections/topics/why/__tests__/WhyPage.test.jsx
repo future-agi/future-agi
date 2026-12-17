@@ -1194,6 +1194,24 @@ describe("A chip's popover", () => {
       screen.getByText("No data source is connected for this yet."),
     ).toBeInTheDocument();
   });
+
+  it("offers a way to connect a lane with no data source", () => {
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Gateway, Not connected" }),
+    );
+    const connect = screen.getByTestId("why-chip-connect");
+    expect(connect).toHaveTextContent(/^Connect in Gateway$/);
+    expect(connect).toHaveAttribute("href", "/dashboard/gateway");
+  });
+
+  it("wraps a long change name so its time stays in view", () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Prompts, Cause" }));
+    const title = screen.getByTestId("why-chip-title");
+    expect(title).toHaveTextContent("Nov 24, 22:10 UTC");
+    expect(title).not.toHaveStyle({ whiteSpace: "nowrap" });
+  });
 });
 
 describe("Guard next version", () => {
@@ -1600,7 +1618,7 @@ const topicExplanation = (metric = {}) => {
   });
 };
 
-describe("A topic's filters", () => {
+describe("A topic's filters and groups", () => {
   // Asked inside one Topics filter: the server keeps only how many.
   const filteredTopic = () => {
     const base = topicExplanation();
@@ -1648,6 +1666,17 @@ describe("A topic's filters", () => {
       /^1 Topics filter$/,
     );
     expect(screen.queryByText("Status is ERROR")).toBeNull();
+  });
+
+  it("counts a topic's groups in its own unit in the bars' tooltip", async () => {
+    state.query = loaded(topicExplanation({ unit: "sessions" }));
+    renderPage();
+    fireEvent.mouseOver(screen.getByTestId("why-paired-bars"));
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    expect(tip).toHaveTextContent(
+      "Prompt v2.4: 55% · ±1.9 points · 1,200 sessions",
+    );
+    expect(tip).not.toHaveTextContent("traces");
   });
 });
 

@@ -95,6 +95,7 @@ import {
   filterText,
   formatAmount,
   formatPair,
+  gridMeasure,
   guardNextVersion,
   guardOffer,
   guardSaved,
@@ -785,6 +786,14 @@ const FILTER_ICON = "solar:filter-linear";
 // The same words as the Why link's tooltip on a filtered view.
 const UNFILTERED_TIP = "Uses all sessions. Your filter is not applied.";
 
+// What a comparison's groups count: a topic's own unit ("sessions",
+// "traces"), else the traces the whole project's comparison reads.
+function countedNoun(explanation) {
+  if (!isTopic(explanation)) return "traces";
+  const unit = explanation?.request?.metric?.unit;
+  return typeof unit === "string" && unit.trim() ? unit.trim() : "sessions";
+}
+
 // A topic's explanation keeps only how many Topics filters it was asked
 // inside, never their values. The Topics page that started it hands their
 // words over (location.state.filterWords), so the person who set them sees
@@ -808,7 +817,8 @@ function topicFilterItems(explanation, filterWords) {
   return [
     {
       key: "filter-0",
-      tip: "Only the sessions inside the Topics filters it was asked with are counted.",
+      tip:
+        "Only the sessions inside the Topics filters it was asked with are counted.",
       text: `${count} Topics filter${count === 1 ? "" : "s"}`,
       icon: FILTER_ICON,
       focusable: true,
@@ -1044,10 +1054,17 @@ function CausedSection({
   label = "",
   lowerWorse = null,
   onOpenLead,
+  onOpenRow,
   focus = null,
 }) {
   const model = useMemo(() => waterfallModel(result), [result]);
-  const rows = causeRows(result, model, explanation?.request, label);
+  const rows = causeRows(
+    result,
+    model,
+    explanation?.request,
+    label,
+    explanation?.prompt_restore,
+  );
   const ruled = ruledOutRows(result, sources);
   if (!model && !ruled.length) return null;
   const caption = waterfallCaption(model);
@@ -1073,6 +1090,7 @@ function CausedSection({
           model={model}
           worse={worse}
           onOpenLead={onOpenLead}
+          onOpenRow={onOpenRow}
           explanation={explanation}
         />
       )}
@@ -1083,6 +1101,7 @@ function CausedSection({
         delta={model?.delta}
         worse={worse}
         focus={focus}
+        noun={countedNoun(explanation)}
       />
       <RuledOut
         rows={ruled}
@@ -1090,6 +1109,8 @@ function CausedSection({
         lowerWorse={lowerWorse}
         result={result}
         focus={focus}
+        measure={gridMeasure(explanation)}
+        noun={countedNoun(explanation)}
       />
     </Section>
   );
@@ -1109,6 +1130,8 @@ CausedSection.propTypes = {
   /** Which side of the measure is worse, for the grid's tint. */
   lowerWorse: PropTypes.bool,
   onOpenLead: PropTypes.func,
+  /** (eventId) when a waterfall bar is clicked: open that change's row. */
+  onOpenRow: PropTypes.func,
   /** `{ eventId, n }`: the change a strip chip jumped to. */
   focus: PropTypes.object,
 };
@@ -1656,6 +1679,7 @@ export default function WhyPage() {
         label={metricLabel(explanation)}
         lowerWorse={lowerIsWorse(explanation.request)}
         onOpenLead={openLead}
+        onOpenRow={(eventId) => focusLead({ eventId })}
         focus={leadFocus?.shown === shown ? leadFocus : null}
       />
       <WhereItDropped

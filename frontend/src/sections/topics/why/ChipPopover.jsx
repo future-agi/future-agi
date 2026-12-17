@@ -16,7 +16,7 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
-import { openInPage } from "./whyEntry";
+import { connectPage, openInPage } from "./whyEntry";
 import {
   LANE_ICON,
   LANE_LABEL,
@@ -28,6 +28,8 @@ import {
   formatPart,
   formatValue,
   formatWhen,
+  gridIsWhole,
+  gridMeasure,
   interactionGridOf,
   lowerIsWorse,
   partDigits,
@@ -140,23 +142,49 @@ const OTHERS = {
 const isCount = (n) => typeof n === "number" && Number.isFinite(n);
 
 // One group in the bars' tooltip: "Prompt v2.4: 55% · ±1.9 points · 1,200
-// traces".
-function groupLine(row, unit) {
+// traces", counted in what the measure counts ("sessions" on a topic).
+function groupLine(row, unit, noun) {
   return [
     `${row.name}: ${formatValue(row.value, unit)}`,
     isCount(row.ci) ? `±${formatAmount(row.ci, unit)}` : "",
-    isCount(row.n) ? `${row.n.toLocaleString("en-US")} traces` : "",
+    isCount(row.n) ? `${row.n.toLocaleString("en-US")} ${noun}` : "",
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-function BarsTip({ rows, unit }) {
+// A version's own name at the end of a prompt change's label: "v2.4" from
+// "Prompt v2.4" or "support-agent system prompt v2.4"; null when the label
+// ends in no version.
+const VERSION_TAIL = /(?:^|\s)(v?\d+(?:\.\d+)*[a-z]?)$/i;
+
+/**
+ * The bars' one-word names in a row that already names the change: a
+ * prompt version's own version ("v2.4") beside "Earlier" (the template's
+ * other versions), else "With" and "Without".
+ */
+export function compactNames(lane, label) {
+  const version =
+    lane === "prompt" ? VERSION_TAIL.exec(String(label ?? "").trim()) : null;
+  return version
+    ? { with: version[1], without: "Earlier" }
+    : { with: "With", without: "Without" };
+}
+
+// The with bar's colour: the change's own direction when it is known.
+function withColor(worse, muted) {
+  if (muted) return "text.disabled";
+  if (worse === true) return "status.danger.solid";
+  if (worse === false) return "status.success.solid";
+  return "text.primary";
+}
+
+function BarsTip({ rows, unit, noun }) {
   return (
     <Stack gap={0.25} data-testid="why-bars-tip">
       {rows.map((row) => (
         <Typography key={row.key} variant="s3" component="div">
-          {groupLine(row, unit)}
+          {groupLine(row, unit, noun)}
         </Typography>
       ))}
       <Typography variant="s3" component="div">
@@ -169,15 +197,17 @@ function BarsTip({ rows, unit }) {
 BarsTip.propTypes = {
   rows: PropTypes.array.isRequired,
   unit: PropTypes.string,
+  noun: PropTypes.string.isRequired,
 };
 
 /**
  * The two groups on the same days, as two bars with their values and,
  * where the run kept them, their likely ranges as ticks. `muted` greys both
- * bars, for a change that was ruled out. `compact` labels the bars "With"
- * and "Without", for a row that already names the change; the full names,
- * the ranges and the counts are then in the bars' tooltip, which the
- * keyboard reaches too.
+ * bars, for a change that was ruled out; otherwise the bar with the change
+ * takes the change's colour (`worse`). `compact` names the bars in one word
+ * each (compactNames), for a row that already names the change; the full
+ * names, the ranges and the counts (in `noun`) are then in the bars'
+ * tooltip, which the keyboard reaches too.
  */
 export function PairedBars({
   lane,
@@ -187,12 +217,15 @@ export function PairedBars({
   muted = false,
   width = W,
   compact = false,
+  worse = null,
+  noun = "traces",
 }) {
+  const short = compactNames(lane, label);
   const rows = [
     {
       key: "with",
       name: label,
-      short: "With",
+      short: short.with,
       value: comparison.withValue,
       ci: comparison.withCi,
       n: comparison.withN,
@@ -201,7 +234,7 @@ export function PairedBars({
     {
       key: "without",
       name: OTHERS[lane] ?? "The rest",
-      short: "Without",
+      short: short.without,
       value: comparison.withoutValue,
       ci: comparison.withoutCi,
       n: comparison.withoutN,
@@ -228,12 +261,15 @@ export function PairedBars({
             </Typography>
             <Box sx={{ flex: 1, height: 8, position: "relative" }}>
               <Box
+                data-testid="why-bar-fill"
+                data-tone={row.strong ? withColor(worse, muted) : undefined}
                 sx={{
                   height: 1,
                   width: `${at(size)}%`,
                   borderRadius: "4px",
-                  bgcolor:
-                    row.strong && !muted ? "text.primary" : "text.disabled",
+                  bgcolor: row.strong
+                    ? withColor(worse, muted)
+                    : "text.disabled",
                 }}
               />
               {isCount(row.ci) && row.ci > 0 && (
@@ -281,7 +317,11 @@ export function PairedBars({
   );
   if (!compact) return bars;
   return (
-    <Tooltip title={<BarsTip rows={rows} unit={unit} />} describeChild arrow>
+    <Tooltip
+      title={<BarsTip rows={rows} unit={unit} noun={noun} />}
+      describeChild
+      arrow
+    >
       <Box
         tabIndex={0}
         data-testid="why-paired-bars"
@@ -308,6 +348,10 @@ PairedBars.propTypes = {
   muted: PropTypes.bool,
   width: PropTypes.number,
   compact: PropTypes.bool,
+  /** true for a change for the worse, false for the better, null if neither. */
+  worse: PropTypes.bool,
+  /** What the counts in the tooltip count: "traces", or "sessions". */
+  noun: PropTypes.string,
 };
 
 // The design system's focus ring.
@@ -515,12 +559,56 @@ OpenIn.propTypes = {
 // cause, or one checked and ruled out.
 const ROW_STATES = [STATE.CAUSE, STATE.PARTLY, STATE.NOT_IT, STATE.AFTER];
 
+// A lane with no data source: where to connect it. The agent lane connects
+// by marking a release, the rest on their own pages (connectPage).
+function Connect({ lane, projectId, onClose, onAddMarker }) {
+  if (lane === "agent") {
+    if (!onAddMarker) return null;
+    return (
+      <Button
+        size="small"
+        color="inherit"
+        data-testid="why-chip-connect"
+        sx={{ alignSelf: "flex-start" }}
+        onClick={() => {
+          onClose?.();
+          onAddMarker();
+        }}
+      >
+        Mark a release
+      </Button>
+    );
+  }
+  const page = connectPage(lane, projectId);
+  if (!page) return null;
+  return (
+    <Link
+      component={RouterLink}
+      to={page[0]}
+      onClick={onClose}
+      underline="hover"
+      data-testid="why-chip-connect"
+      sx={linkSx}
+    >
+      {page[1]}
+    </Link>
+  );
+}
+
+Connect.propTypes = {
+  lane: PropTypes.string.isRequired,
+  projectId: PropTypes.string,
+  onClose: PropTypes.func,
+  onAddMarker: PropTypes.func,
+};
+
 export default function ChipPopover({
   anchorEl,
   source,
   explanation,
   onClose,
   onShowRow,
+  onAddMarker,
 }) {
   const titleId = useId();
   const result = explanation?.result;
@@ -537,6 +625,12 @@ export default function ChipPopover({
       ? interactionGridOf(result, source.eventId)
       : null;
   const unconnected = source?.state === STATE.NOT_CONNECTED;
+  // One proof: a whole grid already holds both groups, so the bars would
+  // only repeat it.
+  const oneProof = gridIsWhole(grid);
+  const metric = explanation?.request?.metric;
+  const noun =
+    metric?.type === "topic_measure" ? metric.unit || "sessions" : "traces";
   // A tool change that came after keeps its timeline: when it landed is the
   // proof for that one.
   const toolProof =
@@ -573,13 +667,23 @@ export default function ChipPopover({
     >
       {source && (
         <Stack gap={1} data-testid="why-chip-popover">
-          <Stack direction="row" alignItems="center" gap={0.75}>
-            <Iconify icon={LANE_ICON[source.lane]} width={14} />
-            <Typography id={titleId} variant="m3" noWrap>
+          {/* The name and its UTC time wrap, so the time is never cut off. */}
+          <Stack direction="row" alignItems="flex-start" gap={0.75}>
+            <Iconify
+              icon={LANE_ICON[source.lane]}
+              width={14}
+              sx={{ flexShrink: 0, mt: "2px" }}
+            />
+            <Typography
+              id={titleId}
+              variant="m3"
+              data-testid="why-chip-title"
+              sx={{ overflowWrap: "anywhere", minWidth: 0 }}
+            >
               {title}
             </Typography>
           </Stack>
-          {compared ? (
+          {compared && !oneProof ? (
             <>
               <PairedBars
                 lane={source.lane}
@@ -589,6 +693,8 @@ export default function ChipPopover({
               />
               <BalanceNote comparison={comparison} unit={unitOf(result)} />
             </>
+          ) : compared ? (
+            <BalanceNote comparison={comparison} unit={unitOf(result)} />
           ) : toolProof ? (
             <ToolSpeedProof proof={toolProof} width={136} />
           ) : toolReason ? (
@@ -609,6 +715,8 @@ export default function ChipPopover({
               grid={grid}
               unit={unitOf(result)}
               lowerWorse={lowerIsWorse(explanation?.request)}
+              measure={gridMeasure(explanation)}
+              noun={noun}
             />
           )}
           <Typography variant="s3" sx={{ color: "text.tertiary" }}>
@@ -616,6 +724,16 @@ export default function ChipPopover({
               ? "No data source is connected for this yet."
               : [source.word, origin].filter(Boolean).join(" · ")}
           </Typography>
+          {unconnected && (
+            <Connect
+              lane={source.lane}
+              projectId={
+                explanation?.project_id ? String(explanation.project_id) : null
+              }
+              onClose={onClose}
+              onAddMarker={onAddMarker}
+            />
+          )}
           <OpenIn
             event={event}
             onClose={onClose}
@@ -669,4 +787,6 @@ ChipPopover.propTypes = {
   onClose: PropTypes.func.isRequired,
   /** (source): jump to the change's row under the waterfall. */
   onShowRow: PropTypes.func,
+  /** Opens the drawer to mark a release, the agent lane's way to connect. */
+  onAddMarker: PropTypes.func,
 };
