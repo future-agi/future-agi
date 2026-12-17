@@ -269,7 +269,9 @@ def test_reading_sandbox_mints_and_revokes_ephemeral_key(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
+def test_harness_source_writer_mints_and_revokes_ephemeral_key(
+    monkeypatch, organization
+):
     from simulate.services import harness_source_writer
 
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
@@ -298,7 +300,7 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     owner = MagicMock(
         pk="job-writer-99",
         payload={"runtime": {}},
-        organization_id="7d1f0c9e-2b4a-4e8f-9c3d-5a6b7c8d9e0f",
+        organization_id=organization.id,
     )
 
     with (
@@ -341,8 +343,8 @@ def test_harness_source_writer_mints_and_revokes_ephemeral_key(monkeypatch):
     fake_client.revoke_key.assert_called_once_with("key-writer-ephemeral-1")
     # No person is recorded for a writer run: the key names its organization.
     metadata = fake_client.create_key.call_args.kwargs["metadata"]
-    assert metadata["org_id"] == "7d1f0c9e-2b4a-4e8f-9c3d-5a6b7c8d9e0f"
-    assert metadata["user_id"] == "7d1f0c9e-2b4a-4e8f-9c3d-5a6b7c8d9e0f"
+    assert metadata["org_id"] == str(organization.id)
+    assert metadata["user_id"] == str(organization.id)
     assert metadata["billing"] == "platform_funded"
 
 
