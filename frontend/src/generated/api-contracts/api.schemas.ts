@@ -16788,6 +16788,243 @@ export interface KnowledgeBaseReadinessResponseApi {
   result: KnowledgeBaseReadinessResultApi;
 }
 
+export interface BoardColumnApi {
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  key: string;
+  /** @maxLength 200 */
+  label?: string;
+}
+
+export type BoardSortApiDir =
+  (typeof BoardSortApiDir)[keyof typeof BoardSortApiDir];
+
+export const BoardSortApiDir = {
+  asc: "asc",
+  desc: "desc",
+} as const;
+
+export interface BoardSortApi {
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  column: string;
+  dir: BoardSortApiDir;
+}
+
+export interface BoardDatasetApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
+export interface BoardSummaryApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  dataset_ids: string[];
+  columns: BoardColumnApi[];
+  /** @maxLength 2000 */
+  run_filter?: string;
+  sort?: BoardSortApi;
+  id: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  /** Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids. */
+  unavailable_dataset_count: number;
+  datasets: BoardDatasetApi[];
+  /** Ranked rows; null when the board's runs could not be read. */
+  row_count: number;
+  /**
+   * Why the board's runs could not be read; null when they were.
+   * @minLength 1
+   */
+  read_error: string;
+}
+
+export interface BoardListApi {
+  /** @minLength 1 */
+  snapshot: string;
+  count: number;
+  limit: number;
+  offset: number;
+  next: number;
+  results: BoardSummaryApi[];
+}
+
+export interface BoardListResponseApi {
+  status: boolean;
+  result: BoardListApi;
+}
+
+export interface BoardWriteApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  dataset_ids: string[];
+  columns: BoardColumnApi[];
+  /** @maxLength 2000 */
+  run_filter?: string;
+  sort?: BoardSortApi;
+}
+
+export interface BoardDefinitionApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  dataset_ids: string[];
+  columns: BoardColumnApi[];
+  /** @maxLength 2000 */
+  run_filter?: string;
+  sort?: BoardSortApi;
+  id: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type BoardRowApiValues = { [key: string]: number };
+
+export type BoardRowApiN = { [key: string]: number };
+
+export interface BoardRowApi {
+  rank: number;
+  run_id: string;
+  /** @minLength 1 */
+  label: string;
+  name: string;
+  experiment_id: string;
+  experiment_name: string;
+  dataset_id: string;
+  /** @minLength 1 */
+  dataset: string;
+  tags: string[];
+  /** @minLength 1 */
+  status: string;
+  created_at: string;
+  values: BoardRowApiValues;
+  n: BoardRowApiN;
+}
+
+export type BoardReadApiColumnsItem = { [key: string]: string };
+
+export type BoardReadApiLeftOut = { [key: string]: number };
+
+export interface BoardReadApi {
+  /** @minLength 1 */
+  snapshot: string;
+  count: number;
+  limit: number;
+  offset: number;
+  next: number;
+  definition: BoardDefinitionApi;
+  /** Sources the caller cannot read (deleted, moved or not shared with them). They are counted, not named, and left out of dataset_ids. */
+  unavailable_dataset_count: number;
+  datasets: BoardDatasetApi[];
+  columns: BoardReadApiColumnsItem[];
+  rows: BoardRowApi[];
+  unranked: BoardRowApi[];
+  left_out: BoardReadApiLeftOut;
+  matched: number;
+  /** @minLength 1 */
+  filter_error: string;
+}
+
+export interface BoardResponseApi {
+  status: boolean;
+  result: BoardReadApi;
+}
+
+export type BoardErrorResponseApiType =
+  (typeof BoardErrorResponseApiType)[keyof typeof BoardErrorResponseApiType];
+
+export const BoardErrorResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type BoardErrorResponseApiResultErrors = { [key: string]: string };
+
+export type BoardErrorResponseApiResult = {
+  message: string;
+  errors: BoardErrorResponseApiResultErrors;
+};
+
+export type BoardErrorResponseApiDetails = { [key: string]: string[] };
+
+export interface BoardErrorResponseApi {
+  status?: boolean;
+  type?: BoardErrorResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: BoardErrorResponseApiResult;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: BoardErrorResponseApiDetails;
+}
+
+export interface BoardPatchApi {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  name: string;
+  /**
+   * @minItems 1
+   * @maxItems 20
+   */
+  dataset_ids: string[];
+  columns: BoardColumnApi[];
+  /** @maxLength 2000 */
+  run_filter?: string;
+  sort?: BoardSortApi;
+  /** The updated_at the edit was made from. When it no longer matches, the edit is refused with 409 instead of reverting a newer save. */
+  updated_at?: string;
+}
+
+export interface BoardDeletedApi {
+  deleted: string;
+}
+
+export interface BoardDeletedResponseApi {
+  status: boolean;
+  result: BoardDeletedApi;
+}
+
 export type MetricsByColumnItemApiMapping = { [key: string]: unknown };
 
 export type MetricsByColumnItemApiParams = { [key: string]: unknown };
@@ -71811,6 +72048,42 @@ export type ModelHubKbSupportedEmbeddingModelsParams = {
 
 export type ModelHubKbDownloadFileParams = {
   file_id: string;
+};
+
+export type LeaderboardsListParams = {
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  snapshot?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
+};
+
+export type LeaderboardsReadParams = {
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  snapshot?: string;
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  limit?: number;
+  /**
+   * @minimum 0
+   * @maximum 1000000
+   */
+  offset?: number;
 };
 
 export type ModelHubOptimisationListParams = {
