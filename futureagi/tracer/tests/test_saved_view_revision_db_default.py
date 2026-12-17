@@ -26,7 +26,9 @@ def test_saved_view_revision_migration_adds_db_default_on_latest_tracer_leaf():
     (operation,) = migration.operations
     assert (operation.model_name, operation.name) == ("savedview", "revision")
     assert (operation.field.default, operation.field.db_default) == (1, 1)
-    assert loader.graph.leaf_nodes("tracer") == [key]
+    # Later merge migrations may follow it; the single tracer leaf must include it.
+    (leaf,) = loader.graph.leaf_nodes("tracer")
+    assert key in loader.graph.forwards_plan(leaf)
 
 
 def test_saved_view_revision_column_sql_emits_database_default():
