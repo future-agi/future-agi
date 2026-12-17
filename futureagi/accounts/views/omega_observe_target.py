@@ -3,8 +3,9 @@
 ``GET /accounts/omega/observe-target/?project_id=<uuid>``: an Omega agent or CLI holding a key
 pinned to one workspace confirms which Observe project its traces belong to. The key is
 admitted by ``accounts.omega_api_key`` (enabled, not revoked, unexpired, a person's own key whose
-owner is still an active member), must be pinned to an active workspace of its organization, and
-the workspace must be admitted to Omega (``accounts.omega_admission``). Browser sessions and
+owner is still an active member), must be pinned to an active workspace of its organization that
+the owner can access (an active workspace seat or organization admin), and the workspace must be
+admitted to Omega (``accounts.omega_admission``). Browser sessions and
 cookies are refused, and so is a project whose name another project of that workspace shares.
 """
 
@@ -21,7 +22,9 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey
+from accounts.models.workspace import WorkspaceMembership
 from accounts.omega_admission import require_platform
 from accounts.omega_api_key import authenticate_api_key
 from accounts.omega_throttles import OmegaObserveTargetThrottle
@@ -29,6 +32,8 @@ from accounts.serializers.omega_observe_target import (
     OmegaObserveTargetQuerySerializer,
     OmegaObserveTargetResponseSerializer,
 )
+from tfc.constants.levels import Level
+from tfc.routers import primary_required
 
 THROTTLED_MESSAGE = (
     "Too many Observe target lookups for this API key. Try again shortly."
@@ -39,6 +44,33 @@ def _project_model():
     from tracer.models.project import Project
 
     return Project
+
+
+@primary_required
+def _require_workspace_access(key: OrgApiKey, workspace) -> None:
+    owner_id = key.user_id
+    if owner_id is None:
+        raise PermissionDenied("The API key owner has no access to this workspace.")
+    membership = (
+        OrganizationMembership.no_workspace_objects.filter(
+            user_id=owner_id,
+            organization_id=key.organization_id,
+            is_active=True,
+        )
+        .only("level", "role")
+        .first()
+    )
+    if membership is None:
+        raise PermissionDenied("The API key owner has no access to this workspace.")
+    if membership.level_or_legacy >= Level.ADMIN:
+        return
+    has_seat = WorkspaceMembership.no_workspace_objects.filter(
+        user_id=owner_id,
+        workspace=workspace,
+        is_active=True,
+    ).exists()
+    if not has_seat:
+        raise PermissionDenied("The API key owner has no access to this workspace.")
 
 
 class OmegaObserveKeyAuthentication(BaseAuthentication):
@@ -67,6 +99,7 @@ class OmegaObserveKeyAuthentication(BaseAuthentication):
             or workspace.organization_id != key.organization_id
         ):
             raise PermissionDenied("An active workspace-pinned API key is required.")
+        _require_workspace_access(key, workspace)
         for header, expected in (
             ("X-Organization-Id", str(key.organization_id)),
             ("X-Workspace-Id", str(workspace.pk)),
