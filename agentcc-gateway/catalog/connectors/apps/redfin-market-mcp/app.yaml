@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "redfin-market-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Redfin Housing Data MCP"
 description: "Explore weekly US residential housing inventory, median sale prices, and DOM via Redfin MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.redfin.com/news/data-center/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.redfin.com/news/data-center/"

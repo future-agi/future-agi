@@ -12,6 +12,7 @@ from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.conf import settings
+from django.http import StreamingHttpResponse
 from django.http.request import validate_host
 from django.urls import Resolver404, get_resolver, resolve
 from jsonschema.exceptions import ValidationError
@@ -20,10 +21,15 @@ from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.authentication import APIKeyAuthentication, workspace_write_denied
+from accounts.permissions import RefusesSupportSession
 from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
-from mcp_server.usage_helpers import is_redacted_param, redact_params
+from mcp_server.usage_helpers import (
+    ARGUMENT_ERROR_PREFIX,
+    is_redacted_param,
+    redact_params,
+)
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -48,7 +54,11 @@ def ensure_urlconf_loaded() -> None:
     whose first request is an MCP call would pin those querysets to one tenant.
     A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None or no_workspace_access_bound():
+    if (
+        get_current_workspace() is not None
+        or get_current_organization() is not None
+        or no_workspace_access_bound()
+    ):
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -66,7 +76,9 @@ def load_urlconf_outside_workspace() -> None:
         get_current_user(),
         no_workspace_access_bound(),
     )
-    if saved[0] is None and not saved[3]:
+    # An organization bound on its own also scopes workspace-scoped and opted-in
+    # models (``tenant_organization_field``), so it is cleared too.
+    if saved[0] is None and saved[1] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
@@ -438,6 +450,8 @@ class MCPRequestContext:
     Django request resolves the tenant exactly as the REST API would for it.
     ``oauth_scopes`` is the set of tool groups an OAuth access token was granted;
     ``None`` means the caller did not authenticate with an OAuth token.
+    ``support_session`` is ``True`` when the caller is acting through a session
+    started by support rather than the user's own sign-in.
     """
 
     user: Any
@@ -445,6 +459,7 @@ class MCPRequestContext:
     workspace: Any
     api_key: Any = None
     oauth_scopes: frozenset[str] | None = None
+    support_session: bool = False
 
 
 class DjangoAPIExecutor:
@@ -482,11 +497,24 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
+        if (
+            context is not None
+            and context.support_session
+            and not tool.annotations.get("readOnlyHint")
+        ):
+            raise APIExecutionError(
+                RefusesSupportSession.message,
+                status_code=403,
+                data={
+                    "code": "support_session",
+                    "detail": RefusesSupportSession.message,
+                },
+            )
         try:
             tool.validator.validate(arguments)
         except ValidationError as exc:
             raise APIExecutionError(
-                f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
+                f"{ARGUMENT_ERROR_PREFIX}{_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
         annotation_detail = tool.name == "get_annotation_item_detail"
@@ -657,6 +685,7 @@ class DjangoAPIExecutor:
                     return await response
 
                 response = async_to_sync(await_response)()
+            _refuse_streaming_response(response)
 
         result = self._normalize_response(tool, response, arguments)
         try:
@@ -765,6 +794,7 @@ class DjangoAPIExecutor:
     def _normalize_response(
         tool: GeneratedTool, response: Any, arguments: dict[str, Any] | None = None
     ) -> Any:
+        _refuse_streaming_response(response)
         if isinstance(response, Response):
             data = response.data
             status_code = response.status_code
@@ -798,6 +828,20 @@ class DjangoAPIExecutor:
         for dotted in tool.response.get("omit", []):
             _omit_path(data, dotted.split("."))
         return _mcp_pagination(tool, data, arguments)
+
+
+def _refuse_streaming_response(response: Any) -> None:
+    """Refuse streaming HTTP responses at runtime inside MCP tool execution."""
+    if isinstance(response, StreamingHttpResponse) or (
+        getattr(response, "streaming", False) is True
+    ):
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+        raise APIExecutionError(
+            "Streaming responses are not supported through MCP tool execution.",
+            status_code=406,
+        )
 
 
 def _omit_path(target: Any, parts: list[str]) -> None:

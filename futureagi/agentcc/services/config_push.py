@@ -5,6 +5,7 @@ Called when org configs are created, activated, or deleted.
 
 import copy
 import functools
+import hashlib
 import json
 import math
 import sys
@@ -516,9 +517,9 @@ def _transform_guardrails(
     alias, or the same name twice) it raises GuardrailCheckCollision if
     ``refuse_collisions`` is set (a save). Otherwise (stored data being pushed
     or served) the colliding entries become one entry copied from one of them:
-    enabled over disabled, then block over warn over log, then the lowest
-    confidence threshold, then the last stored. The rest of the config is
-    built as usual.
+    enabled over disabled, then block over redact over warn over log, then
+    the lowest confidence threshold, then the last stored. The rest of the
+    config is built as usual.
 
     Django stores: {"rules": [{"name": "pii-detector", "action": "block", ...}], "enabled": true}
     Gateway expects: {"checks": {"pii-detection": {"enabled": true, "action": "block", ...}}}
@@ -819,11 +820,16 @@ def _inject_fi_credentials(checks, org_id):
             enabled=True,
             deleted=False,
         ).first()
-        if org_key:
+        if org_key and org_key.secret_key:
             cfg["api_key"] = org_key.api_key
             cfg["secret_key"] = org_key.secret_key
             logger.info(
                 "fi_credentials_injected",
+                org_id=str(org_id),
+            )
+        elif org_key:
+            logger.warning(
+                "fi_credentials_unreadable",
                 org_id=str(org_id),
             )
         else:
@@ -882,6 +888,13 @@ def _normalize_provider_credentials(provider_name, decrypted):
     return normalized, sorted(unsupported)
 
 
+# The provider model listing Model Hub stores in extra_config
+# (model_hub.services.gateway_provider_keys.DISCOVERY_EXTRA_CONFIG_KEYS).
+_MODEL_DISCOVERY_EXTRA_CONFIG_KEYS = frozenset(
+    {"discovered_models", "models_catalog_authoritative"}
+)
+
+
 def _normalize_provider_extra_config(provider_name, extra_config):
     if not isinstance(extra_config, dict):
         return {}
@@ -892,6 +905,9 @@ def _normalize_provider_extra_config(provider_name, extra_config):
         if key in SECRET_FIELD_SPELLINGS:
             # Only ever a fallback for the encrypted credentials; see
             # _extra_config_secret_fallback.
+            continue
+        if key in _MODEL_DISCOVERY_EXTRA_CONFIG_KEYS:
+            # Model Hub's stored model listing, never a gateway setting.
             continue
         if key in _PROVIDER_INPUT_FIELDS:
             normalized[key] = value
@@ -1682,12 +1698,23 @@ _ENTITLEMENT_LOG_STORAGE_FEATURES = (
 )
 
 
+def _normalize_config_log_storage_mode(raw_mode: Any) -> str:
+    normalized = str(raw_mode).strip().lower()
+    if normalized == "zdr":
+        return "off"
+    if normalized in _VALID_LOG_STORAGE_MODES:
+        return normalized
+    return "off"
+
+
 def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
     """Resolve the org's gateway_log_storage_mode for config push / ZDR checks.
 
     Checks ``OrganizationRetentionPolicy`` (when installed), then
-    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``.
-    Fails closed to ``"off"`` on lookup error.
+    ``PlanEntitlement`` per-org overrides, then ``privacy['gateway_log_storage_mode']``
+    (reading the active ``AgentccOrgConfig.privacy`` when ``privacy`` is None),
+    then the ingestion default (``log_ingestion._default_log_storage_mode``).
+    Fails closed to ``"off"`` on unknown values or lookup error.
     """
     try:
         retention_policy_cls: Any = None
@@ -1709,8 +1736,7 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
                 .first()
             )
             if mode is not None:
-                normalized = str(mode).strip().lower()
-                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+                return _normalize_config_log_storage_mode(mode)
 
         entitlement_model: Any = None
         try:
@@ -1724,30 +1750,56 @@ def resolve_org_log_storage_mode(org_id, privacy=None) -> str:
             ent = (
                 entitlement_model.objects.filter(
                     organization_id=org_id,
-                    feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                    feature="gateway_log_storage_mode",
                     deleted=False,
                 )
                 .only("value_int", "value_bool")
                 .first()
             )
+            if ent is None:
+                ent = (
+                    entitlement_model.objects.filter(
+                        organization_id=org_id,
+                        feature__in=_ENTITLEMENT_LOG_STORAGE_FEATURES,
+                        deleted=False,
+                    )
+                    .only("value_int", "value_bool")
+                    .first()
+                )
             if ent is not None:
                 if ent.value_bool is False or ent.value_int == 0:
                     return "off"
                 if ent.value_int == 2:
                     return "observe_100"
-                if ent.value_bool is True or ent.value_int == 1:
+                if ent.value_int == 1 or (
+                    ent.value_int is None and ent.value_bool is True
+                ):
                     return "raw_050"
+                return "off"
 
-        if isinstance(privacy, dict):
-            raw_mode = privacy.get("gateway_log_storage_mode") or privacy.get(
-                "gatewayLogStorageMode"
+        effective_privacy = privacy
+        if effective_privacy is None:
+            effective_privacy = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    deleted=False,
+                )
+                .values_list("privacy", flat=True)
+                .first()
             )
+        if isinstance(effective_privacy, dict):
+            raw_mode = effective_privacy.get(
+                "gateway_log_storage_mode"
+            ) or effective_privacy.get("gatewayLogStorageMode")
             if raw_mode is not None:
-                normalized = str(raw_mode).strip().lower()
-                return normalized if normalized in _VALID_LOG_STORAGE_MODES else "off"
+                return _normalize_config_log_storage_mode(raw_mode)
 
-        return "raw_050"
-    except Exception:
+        # No explicit choice: the same default ingestion applies ("off" on Cloud).
+        from agentcc.services.log_ingestion import _default_log_storage_mode
+
+        return _default_log_storage_mode()
+    except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed
         logger.exception(
             "gateway_log_storage_mode_config_push_lookup_failed",
             org_id=str(org_id),
@@ -2092,6 +2144,29 @@ def _not_sendable_message(error):
     )
 
 
+def lock_org_payload(org_id: object) -> None:
+    """Serialize gateway-payload measure-and-write transactions per organization.
+
+    Acquire inside ``transaction.atomic()`` before measuring, mutating, or
+    validating providers, org configs, or policies that contribute to the
+    organization's gateway payload. The PostgreSQL advisory lock is held until
+    the enclosing transaction commits or rolls back.
+    """
+    conn = transaction.get_connection()
+    if conn.vendor != "postgresql":
+        return
+    key = getattr(org_id, "pk", None)
+    if key is None:
+        key = getattr(org_id, "id", org_id)
+    lock_id = int.from_bytes(
+        hashlib.sha256(f"agentcc-org-payload:{key}".encode()).digest()[:8],
+        "big",
+        signed=True,
+    )
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_id])
+
+
 def validate_org_config(config):
     """
     Raise OrgConfigRejected if the gateway cannot accept `config`.
@@ -2161,8 +2236,8 @@ def push_org_config(org_id, config, *, replica_only=False):
         config: AgentccOrgConfig instance
         replica_only: report whether the one replica the push reaches took
             it, for a caller that then uses that replica only (the
-            playground). By default a push counts as synced only when the
-            bulk sync also serves the org to every other replica.
+            playground). By default a push counts as synced unless the bulk
+            sync leaves the org out of what it sends every other replica.
 
     Returns:
         True on success, False on failure.
@@ -2177,19 +2252,24 @@ def push_org_config(org_id, config, *, replica_only=False):
         logger.info("config_push_success", org_id=org_id, version=config.version)
         # The push reached one replica. Every other one loads the org from
         # the bulk sync, which leaves out an org over the per-org limit or
-        # the shared response budget. Report synced only when the last bulk
-        # sync actually served this org and it still fits the shared budget.
+        # the shared response budget. Report not synced when the last bulk
+        # sync left this org out, or when its entry no longer fits next to
+        # the orgs that sync served. An org the last sync has not seen yet
+        # (a new org, or a save within one sync interval of its first
+        # config) gets this config at the next sync, so it counts as synced
+        # when it fits. With no snapshot (cache miss, expiry or error)
+        # nothing says the org is left out.
         if replica_only:
             return True
         if size > ORG_PAYLOAD_MAX_BYTES:
             log_org_config_unbuilt(org_id, "too_large")
             return False
         record = _read_last_bulk_record()
-        if record is None or not _org_in_record(record, org_id):
+        if record is None:
+            return True
+        if str(org_id) in record.unbuilt:
             return False
-        if not _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size)):
-            return False
-        return True
+        return _fits_last_bulk_budget(record, org_id, bulk_entry_size(org_id, size))
     except GatewayClientError as e:
         logger.warning("config_push_failed", org_id=org_id, **error_log_fields(e))
         return False
@@ -2223,9 +2303,9 @@ def _built_for_push(org_id, config):
 
 # Snapshot of the last bulk sync: the org ids served in the response, the org
 # ids left out, and the rendered entry sizes seen for built orgs. A later
-# write reports synced only when this record confirms the org was served and
-# still fits within the shared response budget; a miss, expiry or cache error
-# reads as unknown rather than synced.
+# write reports not synced when this record names the org left out or the
+# org's entry would not fit next to the orgs it served. A miss, expiry or
+# cache error reads as unknown: it names no org left out.
 _LAST_BULK_SYNC_KEY = "agentcc:org_config_bulk:last_sync"
 _LAST_BULK_SYNC_TTL = 60 * 60
 

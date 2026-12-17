@@ -132,7 +132,7 @@ export default function RunOutput({ state, ranWith, caps }) {
           maxHeight: 420,
           overflow: "auto",
           fontFamily: monoFont,
-          fontSize: 12.5,
+          fontSize: 12,
           lineHeight: 1.6,
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",

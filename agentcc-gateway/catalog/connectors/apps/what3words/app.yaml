@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "what3words"
-version: "1.0.0"
+version: "1.0.1"
 name: "what3words"
 description: "Convert 3-meter square 3-word addresses to GPS coordinates, autosuggest, and grids via what3words."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.what3words.com/public-api/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.what3words.com/public-api/docs"
