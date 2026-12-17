@@ -189,6 +189,10 @@ def test_skills_openapi_has_all_routes_and_errors():
             "intake/{plan_id}/reconcile/": {"post"},
             "intake/{plan_id}/review/": {"post"},
             "intake/{plan_id}/receipts/": {"get"},
+            # Reviewed Upload plans: preview, review again, publish one item.
+            "import/plans/": {"post"},
+            "import/plans/{plan_id}/publish/": {"post"},
+            "import/plans/{plan_id}/revise/": {"post"},
             "{resource_id}/versions/{number}/migration-export/": {"get"},
             "contexts/{context_id}/captures/source/": {"post"},
             "contexts/{context_id}/captures/preview/": {"post"},
@@ -233,7 +237,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     workflow_paths = set(workflow_operations)
     native_paths = set(native_operations)
     assert len(authoring_paths) == 34
-    assert len(workflow_paths) == 22
+    assert len(workflow_paths) == 25
     assert len(native_paths) == 15
     assert foundation_paths <= paths.keys()
     assert integration_paths <= paths.keys()
@@ -286,7 +290,7 @@ def test_skills_openapi_has_all_routes_and_errors():
         ) == allowed, path
     # Includes the by-hash file fetch, a REST read that no MCP tool exposes.
     assert len(legacy_paths) == 51
-    assert len(paths) == 155
+    assert len(paths) == 158
     methods = {"get", "post", "put", "patch", "delete"}
     for path, allowed in (
         authoring_operations
@@ -296,7 +300,7 @@ def test_skills_openapi_has_all_routes_and_errors():
     ).items():
         assert methods.intersection(paths[path]) == allowed, path
     assert sum(map(len, authoring_operations.values())) == 39
-    assert sum(map(len, workflow_operations.values())) == 24
+    assert sum(map(len, workflow_operations.values())) == 27
     assert sum(map(len, native_operations.values())) == 19
     assert sum(len(methods.intersection(item)) for item in legacy_paths.values()) == 63
     assert (
