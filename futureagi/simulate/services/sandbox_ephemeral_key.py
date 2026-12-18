@@ -265,12 +265,13 @@ def _clear_chat_ref_key_id(provider_ref: str, *, expected_key_id: str) -> None:
 def _positive_int_setting(name: str, default: int, override: int | None = None) -> int:
     if override is not None:
         return max(1, int(override))
-    try:
-        from django.conf import settings
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
 
+    try:
         raw = getattr(settings, name, default)
         return max(1, int(raw if raw is not None else default))
-    except Exception:
+    except (ImproperlyConfigured, TypeError, ValueError):
         return default
 
 
