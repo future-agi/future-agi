@@ -4878,6 +4878,7 @@ function FilterRow({
         minWidth: 0,
         flexWrap: "wrap",
         mb: rowHasInvalidNumeric || rowHasInvalidMap ? 1.5 : 0,
+        "& .MuiInputBase-sizeSmall": { minHeight: 28 },
       }}
     >
       <Button
