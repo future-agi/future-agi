@@ -1249,9 +1249,10 @@ describe("a hub Ask on a topic", () => {
     expect(every).toHaveAccessibleName("Every one of the 12,480");
     expect(sample).toHaveAccessibleName("A random sample of 1,000");
     expect(sample).toHaveAttribute("aria-checked", "true");
-    // The date stays editable; a topic is read by date only.
+    // The date and the filters stay editable: the scope's own Filter
+    // narrows the topic's sessions too.
     expect(screen.getByRole("button", { name: "Past 7D" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Filter" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
     fireEvent.mouseOver(screen.getByLabelText("What this counts"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Every session Topics put in this topic, in this date range.",

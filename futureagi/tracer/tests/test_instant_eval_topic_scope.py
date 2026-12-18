@@ -596,23 +596,22 @@ def test_nothing_is_read_while_topics_is_off(
 
 
 def test_a_topic_is_asked_about_in_the_unit_topics_counts(
-    auth_client, observe_project, refunds
+    auth_client, observe_project, refunds, view_reads
 ):
     refund, _old, _ids = refunds
-    response = _estimate(auth_client, observe_project, refund, unit="traces")
-    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
-    assert response.json()["code"] == "topic_unit_mismatch"
-    said = response.content.decode()
-    assert "This topic counts sessions; ask about sessions." in said
-    # A voice project's Topics counts its calls (traces), whatever it saved.
+    # A voice project's Topics counts its calls (traces), whatever it saved:
+    # a question about its sessions is refused in Topics' words.
     observe_project.source = "simulator"
     observe_project.save(update_fields=["source"])
     response = _estimate(auth_client, observe_project, refund)
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["code"] == "topic_unit_mismatch"
     assert "This topic counts calls; ask about calls." in response.content.decode()
     calls = _estimate(auth_client, observe_project, refund, unit="traces")
     assert calls.status_code == status.HTTP_200_OK, calls.content
     assert calls.json()["result"]["population"] == 13
+    # Counted by Topics alone: no view was read.
+    assert view_reads["count"] == []
 
 
 @pytest.mark.parametrize(
@@ -620,11 +619,10 @@ def test_a_topic_is_asked_about_in_the_unit_topics_counts(
     [
         ({"ids": [str(uuid.uuid4())]}, "not both"),
         ({"search": "refund"}, "Search text"),
-        ({"filters": [*WINDOW, STATUS_FILTER]}, "read by date only"),
         ({"unit": "users"}, "sessions or traces"),
     ],
 )
-def test_a_topic_reads_its_sessions_by_date_alone(
+def test_a_topic_is_not_asked_with_ids_search_or_by_users(
     auth_client, observe_project, refunds, yes_no, started, extra, said
 ):
     refund, _old, _ids = refunds
@@ -634,3 +632,117 @@ def test_a_topic_reads_its_sessions_by_date_alone(
     start = _start(auth_client, observe_project, refund, yes_no, **extra)
     assert start.status_code == status.HTTP_400_BAD_REQUEST
     assert not started
+
+
+# ─── A topic narrowed by the view's own filters ──────────────────────────────
+NO_UNIT = "00000000-0000-0000-0000-000000000000"
+
+
+def _kept(filters):
+    """The fake view's rows: the topic's units its id filter names, of which
+    the status filter keeps the odd-numbered ones."""
+    named = filters[-1]["filter_config"]["filter_value"]
+    return sorted(
+        (i for i in named if i != NO_UNIT and uuid.UUID(i).int % 2),
+        key=lambda i: (_hash(i), i),
+    )
+
+
+@pytest.fixture
+def view_reads(monkeypatch):
+    """The view's count and pick, read from the filters they are given."""
+    calls: dict[str, list] = {"count": [], "pick": []}
+
+    def count_view(project_id, unit, filters, *, search=None, finish=False):
+        calls["count"].append((unit, filters))
+        return rows_service.Population(len(_kept(filters)), False, None, None, filters)
+
+    def pick_view(project_id, unit, filters, *, n, after, search=None, budget_s=None):
+        calls["pick"].append((unit, filters, n))
+        return [(i, _hash(i)) for i in _kept(filters)][:n]
+
+    monkeypatch.setattr(users_service, "count_view", count_view)
+    monkeypatch.setattr(users_service, "pick_view", pick_view)
+    return calls
+
+
+def test_a_topic_with_filters_counts_the_views_rows_among_its_units(
+    auth_client, observe_project, refunds, view_reads
+):
+    refund, _old, ids = refunds
+    response = _estimate(
+        auth_client, observe_project, refund, filters=[*WINDOW, STATUS_FILTER]
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    odd = [i for i in ids if uuid.UUID(i).int % 2]
+    assert result["population"] == len(odd) == 6
+    assert result["population_is_lower_bound"] is False
+    assert result["window"]["from"].startswith("2026-10-01")
+    unit, filters = view_reads["count"][-1]
+    assert unit == "sessions"
+    # The view's own filter, then the topic's sessions as an id filter.
+    assert STATUS_FILTER in filters
+    narrowed = filters[-1]
+    assert narrowed["column_id"] == "session_id"
+    assert narrowed["filter_config"]["filter_op"] == "in"
+    assert sorted(narrowed["filter_config"]["filter_value"]) == sorted(ids)
+    # An estimate counts; it picks no rows.
+    assert view_reads["pick"] == []
+
+
+def test_a_start_with_filters_hands_over_exactly_the_rows_counted(
+    auth_client, observe_project, refunds, yes_no, started, view_reads
+):
+    refund, _old, ids = refunds
+    response = _start(
+        auth_client,
+        observe_project,
+        refund,
+        yes_no,
+        sample_size=3,
+        filters=[*WINDOW, STATUS_FILTER],
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert (result["population"], result["rows_requested"]) == (6, 3)
+    assert result["label"] == "Refund status"
+    task = EvalTask.objects.get(id=result["task_id"])
+    odd = [i for i in ids if uuid.UUID(i).int % 2]
+    assert sorted(task.filters["instant_ids"]) == sorted(odd)
+    assert task.filters["instant_topic"]["topic_id"] == str(refund.id)
+    # The run keeps the view's filters, not the topic's ids, so asking again
+    # reads the topic as it stands then.
+    run = InstantEvalRun.objects.get(eval_task=task)
+    kept = [item["column_id"] for item in run.filters]
+    assert "session_id" not in kept and "status" in kept
+    assert len(started) == 1
+
+
+def test_the_traces_of_a_topic_of_sessions_are_read_through_their_sessions(
+    auth_client, observe_project, refunds, view_reads
+):
+    """The Trace list narrowed to a topic of sessions shows those sessions'
+    traces; a question asked from it reads the same traces."""
+    refund, _old, ids = refunds
+    response = _estimate(auth_client, observe_project, refund, unit="traces")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    unit, filters = view_reads["count"][-1]
+    assert unit == "traces"
+    assert filters[-1]["column_id"] == "session_id"
+    assert sorted(filters[-1]["filter_config"]["filter_value"]) == sorted(ids)
+    assert response.json()["result"]["population"] == 6
+
+
+def test_a_topic_past_the_ids_a_view_reads_counts_a_lower_bound(
+    auth_client, observe_project, refunds, view_reads, monkeypatch
+):
+    refund, _old, _ids = refunds
+    monkeypatch.setattr(instant_eval_scale, "TOPIC_VIEW_IDS", 4)
+    response = _estimate(
+        auth_client, observe_project, refund, filters=[*WINDOW, STATUS_FILTER]
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["population_is_lower_bound"] is True
+    _unit, filters = view_reads["count"][-1]
+    assert len(filters[-1]["filter_config"]["filter_value"]) == 4

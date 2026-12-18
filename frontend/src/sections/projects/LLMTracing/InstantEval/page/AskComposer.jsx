@@ -76,8 +76,13 @@ import {
 import { sourceViewTitle } from "./askLinks";
 import { scopeWords } from "./askFormat";
 import { inAppHref } from "./askOrigin";
+import { splitWindow } from "src/sections/projects/observeScope";
 
 const asDraft = (entry) => draftsFromQuestions([entry])[0];
+
+// Whether a scope narrows by filters besides its date range.
+const scopeHasFilters = (scope) =>
+  splitWindow(scope?.filters).filters.length > 0;
 
 // The way back a hand-off carries (`{label, href, from}`, as a topic's
 // hand-offs build it), when it says where it came from and leads to a page
@@ -537,7 +542,8 @@ function ScopeCard({
 }) {
   const meta = unitMeta(unit);
   const fixed = population.handedOver;
-  // Every unit of a topic, counted by the server in the date range alone.
+  // Every unit of a topic, counted by the server in the date range and
+  // narrowed by the scope's own filters.
   const { topic } = population;
   const words = fixed ? scopeWords(from) : "";
   const { estimate } = population;
@@ -590,7 +596,9 @@ function ScopeCard({
   const startedWords = startedFrom ? `, started from ${startedFrom}` : "";
   let about = `Counted with this date range and filters${startedWords}.`;
   if (topic)
-    about = `Every ${meta.noun} Topics put in this topic, in this date range.`;
+    about = scopeHasFilters(scope)
+      ? `Every ${meta.noun} Topics put in this topic that these filters keep, in this date range.`
+      : `Every ${meta.noun} Topics put in this topic, in this date range.`;
   else if (fixed) about = "Exactly the rows handed over.";
   // Where the count stands: said in words, in the hub too.
   let status = null;
@@ -628,8 +636,7 @@ function ScopeCard({
         />
       );
   } else if (allCost && !allCost.allowed) {
-    // A topic is narrowed by its date range alone.
-    everyNote = `Over the ${estimate.max_rows.toLocaleString()}-row limit for one run. Read a sample, or narrow the ${topic ? "date range" : "filters"}.`;
+    everyNote = `Over the ${estimate.max_rows.toLocaleString()}-row limit for one run. Read a sample, or narrow the ${topic ? "date range or filters" : "filters"}.`;
   } else if (allCost?.needsConfirm) {
     everyNote =
       allCost.credits != null
@@ -744,7 +751,6 @@ function ScopeCard({
                 unit={unit}
                 scope={scope}
                 onChange={onScopeChange}
-                dateOnly={Boolean(topic)}
                 presetCounts={presetsCounted ? presetCounts : undefined}
                 onDateMenuChange={countPresets ? setDateMenuOpen : undefined}
               />
