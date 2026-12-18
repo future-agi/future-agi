@@ -8642,7 +8642,7 @@ class CallExecutionRerunView(APIView):
                         rerun_calls_in_run,
                     )
 
-                    rerun_ids = [call.id for call in call_executions]
+                    rerun_ids = list(call_executions.values_list("id", flat=True))
                     try:
                         rerun_calls_in_run(test_execution, rerun_ids)
                     except HostedHarnessError as exc:
