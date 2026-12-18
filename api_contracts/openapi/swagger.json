@@ -20305,6 +20305,676 @@
                 }
             ]
         },
+        "/agentcc/siem/deliveries/": {
+            "get": {
+                "operationId": "agentcc_siem_deliveries_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "pending",
+                            "delivered",
+                            "dead_letter",
+                            "discarded"
+                        ]
+                    },
+                    {
+                        "name": "destination_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDeliveryListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/siem/deliveries/{id}/discard/": {
+            "post": {
+                "operationId": "agentcc_siem_deliveries_discard_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDeliveryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/siem/deliveries/{id}/retry/": {
+            "post": {
+                "operationId": "agentcc_siem_deliveries_retry_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDeliveryResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/siem/destinations/": {
+            "get": {
+                "operationId": "agentcc_siem_destinations_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDestinationListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "agentcc_siem_destinations_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDestinationCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDestinationSecretResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/siem/destinations/test-connection/": {
+            "post": {
+                "operationId": "agentcc_siem_destinations_test-connection_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SIEMConnectionTestRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMConnectionTestResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/siem/destinations/{id}/": {
+            "get": {
+                "operationId": "agentcc_siem_destinations_read",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDestinationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "patch": {
+                "operationId": "agentcc_siem_destinations_partial_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDestinationUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDestinationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "agentcc_siem_destinations_delete",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDestinationDeletedResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/siem/destinations/{id}/rotate-secret/": {
+            "post": {
+                "operationId": "agentcc_siem_destinations_rotate-secret_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SIEMRotateSecretRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SIEMDestinationSecretResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/spend-summary/": {
             "get": {
                 "operationId": "agentcc_spend-summary_list",
@@ -174347,6 +175017,650 @@
                     "type": "string",
                     "format": "date-time",
                     "readOnly": true
+                }
+            }
+        },
+        "SIEMDelivery": {
+            "required": [
+                "id",
+                "destination_id",
+                "destination_name",
+                "stream",
+                "event_count",
+                "status",
+                "attempts",
+                "max_attempts",
+                "last_response_code",
+                "last_error",
+                "last_attempt_at",
+                "next_retry_at",
+                "created_at",
+                "delivered_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "destination_id": {
+                    "title": "Destination id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "destination_name": {
+                    "title": "Destination name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "stream": {
+                    "title": "Stream",
+                    "type": "string",
+                    "enum": [
+                        "audit_events",
+                        "spans"
+                    ]
+                },
+                "event_count": {
+                    "title": "Event count",
+                    "type": "integer"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "delivered",
+                        "dead_letter",
+                        "discarded"
+                    ]
+                },
+                "attempts": {
+                    "title": "Attempts",
+                    "type": "integer"
+                },
+                "max_attempts": {
+                    "title": "Max attempts",
+                    "type": "integer"
+                },
+                "last_response_code": {
+                    "title": "Last response code",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "last_error": {
+                    "title": "Last error",
+                    "description": "A status line or an error class only, never a response body.",
+                    "type": "string"
+                },
+                "last_attempt_at": {
+                    "title": "Last attempt at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "next_retry_at": {
+                    "title": "Next retry at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "delivered_at": {
+                    "title": "Delivered at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "SIEMDeliveryListResult": {
+            "required": [
+                "deliveries"
+            ],
+            "type": "object",
+            "properties": {
+                "deliveries": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SIEMDelivery"
+                    }
+                }
+            }
+        },
+        "SIEMDeliveryListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SIEMDeliveryListResult"
+                }
+            }
+        },
+        "SIEMDeliveryResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SIEMDelivery"
+                }
+            }
+        },
+        "SIEMDestination": {
+            "required": [
+                "id",
+                "name",
+                "kind",
+                "url",
+                "streams",
+                "enabled",
+                "auth_header",
+                "has_secret",
+                "secret_hint",
+                "created_at",
+                "updated_at",
+                "last_delivered_at",
+                "last_failed_at",
+                "pending_count",
+                "dead_letter_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "webhook",
+                        "otlp_http",
+                        "hec"
+                    ]
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "streams": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "audit_events",
+                            "spans"
+                        ]
+                    }
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "auth_header": {
+                    "title": "Auth header",
+                    "type": "string"
+                },
+                "has_secret": {
+                    "title": "Has secret",
+                    "type": "boolean"
+                },
+                "secret_hint": {
+                    "title": "Secret hint",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "last_delivered_at": {
+                    "title": "Last delivered at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_failed_at": {
+                    "title": "Last failed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "pending_count": {
+                    "title": "Pending count",
+                    "type": "integer"
+                },
+                "dead_letter_count": {
+                    "title": "Dead letter count",
+                    "type": "integer"
+                }
+            }
+        },
+        "SIEMDestinationListResult": {
+            "required": [
+                "can_manage",
+                "export_available",
+                "destinations"
+            ],
+            "type": "object",
+            "properties": {
+                "can_manage": {
+                    "title": "Can manage",
+                    "type": "boolean"
+                },
+                "export_available": {
+                    "title": "Export available",
+                    "description": "Whether this deployment's SIEM export switch is on.",
+                    "type": "boolean"
+                },
+                "destinations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SIEMDestination"
+                    }
+                }
+            }
+        },
+        "SIEMDestinationListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SIEMDestinationListResult"
+                }
+            }
+        },
+        "SIEMDestinationCreateRequest": {
+            "required": [
+                "name",
+                "kind",
+                "url",
+                "streams"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "description": "HEC write-only token; never returned.",
+                    "type": "string",
+                    "maxLength": 1024,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "description": "webhook: a Standard Webhooks-signed HTTPS endpoint; otlp_http: an OTLP/HTTP collector's base URL (JSON encoding); hec: an HTTP Event Collector endpoint.",
+                    "type": "string",
+                    "enum": [
+                        "webhook",
+                        "otlp_http",
+                        "hec"
+                    ]
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "streams": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "audit_events",
+                            "spans"
+                        ]
+                    },
+                    "maxItems": 2,
+                    "minItems": 1
+                },
+                "auth_header": {
+                    "title": "Auth header",
+                    "description": "otlp_http only: the header that carries auth_value.",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "auth_value": {
+                    "title": "Auth value",
+                    "description": "otlp_http only: the auth header's value. Write-only.",
+                    "type": "string",
+                    "maxLength": 1024
+                }
+            }
+        },
+        "SIEMDestinationWithSecret": {
+            "required": [
+                "id",
+                "name",
+                "kind",
+                "url",
+                "streams",
+                "enabled",
+                "auth_header",
+                "has_secret",
+                "secret_hint",
+                "created_at",
+                "updated_at",
+                "last_delivered_at",
+                "last_failed_at",
+                "pending_count",
+                "dead_letter_count"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "webhook",
+                        "otlp_http",
+                        "hec"
+                    ]
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "streams": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "audit_events",
+                            "spans"
+                        ]
+                    }
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "auth_header": {
+                    "title": "Auth header",
+                    "type": "string"
+                },
+                "has_secret": {
+                    "title": "Has secret",
+                    "type": "boolean"
+                },
+                "secret_hint": {
+                    "title": "Secret hint",
+                    "type": "string"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "last_delivered_at": {
+                    "title": "Last delivered at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_failed_at": {
+                    "title": "Last failed at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "pending_count": {
+                    "title": "Pending count",
+                    "type": "integer"
+                },
+                "dead_letter_count": {
+                    "title": "Dead letter count",
+                    "type": "integer"
+                },
+                "signing_secret": {
+                    "title": "Signing secret",
+                    "description": "A webhook's new signing secret (whsec_ + base64), in this answer only.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "SIEMDestinationSecretResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SIEMDestinationWithSecret"
+                }
+            }
+        },
+        "SIEMConnectionTestRequest": {
+            "required": [
+                "url",
+                "token"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "token": {
+                    "title": "Token",
+                    "type": "string",
+                    "maxLength": 1024,
+                    "minLength": 1
+                }
+            }
+        },
+        "SIEMConnectionTestResult": {
+            "required": [
+                "connected",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "connected": {
+                    "title": "Connected",
+                    "type": "boolean"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "SIEMConnectionTestResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SIEMConnectionTestResult"
+                }
+            }
+        },
+        "SIEMDestinationResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SIEMDestination"
+                }
+            }
+        },
+        "SIEMDestinationUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "description": "HEC write-only token; never returned.",
+                    "type": "string",
+                    "maxLength": 1024,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 120,
+                    "minLength": 1
+                },
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 2048,
+                    "minLength": 1
+                },
+                "streams": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "audit_events",
+                            "spans"
+                        ]
+                    },
+                    "maxItems": 2,
+                    "minItems": 1
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "description": "Turning a destination on needs the deployment's SIEM export switch; both directions are audited.",
+                    "type": "boolean"
+                },
+                "auth_header": {
+                    "title": "Auth header",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "auth_value": {
+                    "title": "Auth value",
+                    "type": "string",
+                    "maxLength": 1024
+                }
+            }
+        },
+        "SIEMDestinationDeletedResult": {
+            "required": [
+                "deleted"
+            ],
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "title": "Deleted",
+                    "type": "boolean"
+                }
+            }
+        },
+        "SIEMDestinationDeletedResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/SIEMDestinationDeletedResult"
+                }
+            }
+        },
+        "SIEMRotateSecretRequest": {
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "description": "HEC write-only token; never returned.",
+                    "type": "string",
+                    "maxLength": 1024,
+                    "minLength": 1
+                },
+                "auth_value": {
+                    "title": "Auth value",
+                    "description": "otlp_http only: the new auth header value. A webhook gets a new signing secret instead.",
+                    "type": "string",
+                    "maxLength": 1024
                 }
             }
         },
