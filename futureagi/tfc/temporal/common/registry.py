@@ -1206,6 +1206,7 @@ def _ensure_activities_registered() -> None:
         from simulate.temporal.activities.test_execution import (
             cancel_pending_calls,
             create_call_execution_records,
+            create_call_execution_records_bounded,
             finalize_test_execution,
             get_unlaunched_call_ids,
             setup_test_execution,
@@ -1217,6 +1218,7 @@ def _ensure_activities_registered() -> None:
             activities=[
                 setup_test_execution,
                 create_call_execution_records,
+                create_call_execution_records_bounded,
                 get_unlaunched_call_ids,
                 finalize_test_execution,
                 cancel_pending_calls,
