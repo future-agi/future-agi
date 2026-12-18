@@ -1,7 +1,8 @@
 """Workspace email alerts when continuous evals are blocked by plan limits or credits.
 
 Runs on a 15-minute Temporal schedule and sends at most one email per
-(workspace, cause) per 7-day window. Separate causes (rate limit vs
+(workspace, cause) per 7-day window; a reminder goes out only when the cause
+blocked an eval in the current tick's window. Separate causes (rate limit vs
 insufficient credits) notify independently. Durable notification state lives
 in Postgres (``WorkspaceEvalBlockNotification``), never cache.
 """
@@ -31,8 +32,8 @@ from tfc.constants.api_calls import APICallStatusChoices
 from tfc.constants.levels import Level
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.email_unsubscribe import EVAL_BLOCKED_BY_PLAN
-from tfc.utils.error_codes import get_error_message, get_usage_error_code
-from tfc.utils.evaluation_denials import EvaluationRateLimited
+from tfc.utils.error_codes import get_usage_error_code
+from tfc.utils.evaluation_denials import DENIAL_CODE_KEY
 from tracer.models.eval_block_notification import (
     EvalBlockCause,
     WorkspaceEvalBlockNotification,
@@ -45,15 +46,16 @@ logger = structlog.get_logger(__name__)
 
 FIRST_RUN_LOOKBACK = timedelta(minutes=15)
 RENOTIFY_INTERVAL = timedelta(days=7)
+CREATED_AT_MARGIN = timedelta(hours=1)
+SCAN_PAGE_SIZE = 1000
 EMAIL_TEMPLATE = "billing/continuous_eval_blocked.html"
 ALLOWED_LIMIT_WINDOWS = frozenset({"minute", "hour", "day", "month"})
 DEFAULT_INTERNAL_ORG_NAMES = frozenset({"future agi", "futureagi"})
 DEFAULT_INTERNAL_DOMAINS = frozenset({"futureagi.com"})
-EVAL_ERROR_PREFIX = "Error during evaluation:"
-RATE_LIMIT_REFUSAL_TEXTS = frozenset(
-    {get_error_message("RATE_LIMIT_REACHED"), str(EvaluationRateLimited())}
+RATE_LIMIT_CODES = frozenset({"RATE_LIMITED"})
+CREDIT_CODES = frozenset(
+    {"FREE_TIER_LIMIT", "INSUFFICIENT_CREDITS", "BALANCE_EXHAUSTED"}
 )
-CREDIT_REFUSAL_TEXTS = frozenset({get_error_message("INSUFFICIENT_CREDITS")})
 
 
 @dataclass(frozen=True)
@@ -76,37 +78,14 @@ class TaskBlockSummary:
         return self.latest_blocked_at.strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _classify_usage_text(
-    text: str | None, *, billing_refusal: bool = False
-) -> str | None:
-    """Map a refusal code or error message to an ``EvalBlockCause``, or None."""
-    if not text:
+def _classify_code(code: Any) -> str | None:
+    """Map a usage refusal code to an ``EvalBlockCause``, or None."""
+    if not isinstance(code, str):
         return None
-    stripped = str(text).strip()
-    if stripped.startswith(EVAL_ERROR_PREFIX):
-        stripped = stripped[len(EVAL_ERROR_PREFIX) :].strip()
-    if not stripped:
-        return None
-    upper = stripped.upper()
-    prefix_code = stripped.split(":", 1)[0].strip().upper()
-    if upper == "RATE_LIMITED" or prefix_code == "RATE_LIMITED":
+    normalized = code.strip().upper()
+    if normalized in RATE_LIMIT_CODES:
         return EvalBlockCause.RATE_LIMIT
-    if upper in ("FREE_TIER_LIMIT", "INSUFFICIENT_CREDITS") or prefix_code in (
-        "FREE_TIER_LIMIT",
-        "INSUFFICIENT_CREDITS",
-    ):
-        return EvalBlockCause.INSUFFICIENT_CREDITS
-    if stripped in RATE_LIMIT_REFUSAL_TEXTS:
-        return EvalBlockCause.RATE_LIMIT
-    if stripped in CREDIT_REFUSAL_TEXTS:
-        return EvalBlockCause.INSUFFICIENT_CREDITS
-    if not billing_refusal:
-        return None
-
-    code = get_usage_error_code(ValueError(stripped))
-    if code == "RATE_LIMITED":
-        return EvalBlockCause.RATE_LIMIT
-    if code == "FREE_TIER_LIMIT":
+    if normalized in CREDIT_CODES:
         return EvalBlockCause.INSUFFICIENT_CREDITS
     return None
 
@@ -123,9 +102,7 @@ def _classify_composite_children(metadata: Any) -> str | None:
     for child in children:
         if not isinstance(child, dict) or child.get("status") != "failed":
             return None
-        cause = _classify_usage_text(child.get("error")) or _classify_usage_text(
-            child.get("reason")
-        )
+        cause = _classify_code(child.get("error"))
         if cause is None:
             return None
         causes.add(cause)
@@ -143,17 +120,25 @@ def classify_eval_logger_block(entry: EvalLogger) -> str | None:
         if not reason.startswith(prefix):
             return None
         rest = reason[len(prefix) :].strip()
-        code_part = rest.split(":", 1)[0].strip()
-        return _classify_usage_text(code_part) or _classify_usage_text(
-            rest, billing_refusal=True
-        )
+        cause = _classify_code(rest.split(":", 1)[0])
+        if cause is not None:
+            return cause
+        code = get_usage_error_code(ValueError(rest))
+        if code == "RATE_LIMITED":
+            return EvalBlockCause.RATE_LIMIT
+        if code == "FREE_TIER_LIMIT":
+            return EvalBlockCause.INSUFFICIENT_CREDITS
+        return None
 
-    if entry.error or entry.status == EvalEntryStatus.ERRORED:
-        cause = _classify_usage_text(entry.error_message)
+    metadata = entry.output_metadata
+    if (entry.error or entry.status == EvalEntryStatus.ERRORED) and isinstance(
+        metadata, dict
+    ):
+        cause = _classify_code(metadata.get(DENIAL_CODE_KEY))
         if cause is not None:
             return cause
 
-    return _classify_composite_children(entry.output_metadata)
+    return _classify_composite_children(metadata)
 
 
 def _rollout_cutoff() -> datetime | None:
@@ -217,24 +202,21 @@ def _is_internal_org(org) -> bool:
 
 
 def _org_plan_info(org_id: UUID) -> tuple[str | None, str | None]:
-    """Return ``(plan_value, plan_label)`` for the org, or ``(None, None)``."""
+    """Return ``(plan_value, plan_label)`` for the org, or ``(None, None)``
+    without the billing module. An org with no subscription row is on the
+    free plan, as billing reads it."""
     try:
-        from ee.usage.models.usage import OrganizationSubscription, PlanChoices
+        from ee.usage.models.usage import PlanChoices
+        from ee.usage.services.metering import _get_cached_plan
     except ImportError:
         return None, None
 
-    sub = (
-        OrganizationSubscription.objects.filter(organization_id=org_id)
-        .only("plan")
-        .first()
-    )
-    if sub is None or not sub.plan:
-        return None, None
+    plan = _get_cached_plan(str(org_id))
     try:
-        label = PlanChoices(sub.plan).label
+        label = PlanChoices(plan).label
     except ValueError:
         label = None
-    return sub.plan, label
+    return plan, label
 
 
 def _is_enterprise_or_custom_plan(plan: str | None) -> bool:
@@ -361,14 +343,88 @@ def _candidate_logger_q() -> Q:
     )
 
 
+@dataclass
+class _BlockedStats:
+    count: int
+    first: datetime
+    latest: datetime
+
+    def add(self, ts: datetime) -> None:
+        self.count += 1
+        self.first = min(self.first, ts)
+        self.latest = max(self.latest, ts)
+
+
+CauseBounds = dict[str, tuple[datetime, bool]]
+
+
+def _scan_blocked(
+    task_ids: list[str], bounds: CauseBounds
+) -> dict[str, dict[str, _BlockedStats]]:
+    """Per cause and task, the blocked rows updated after each cause's bound.
+
+    Reads each task's rows in ``eval_logger_task_created_idx`` order, a page
+    at a time. A row is created before it is blocked, so rows created more
+    than ``CREATED_AT_MARGIN`` before the earliest bound are not read.
+    """
+    since = min(bound for bound, _ in bounds.values())
+    blocked: dict[str, dict[str, _BlockedStats]] = defaultdict(dict)
+    for task_id in task_ids:
+        rows = (
+            EvalLogger.no_workspace_objects.filter(
+                eval_task_id=task_id,
+                created_at__gte=since - CREATED_AT_MARGIN,
+                updated_at__gte=since,
+            )
+            .filter(_candidate_logger_q())
+            .only(
+                "id",
+                "eval_task_id",
+                "status",
+                "error",
+                "error_message",
+                "skipped_reason",
+                "output_metadata",
+                "created_at",
+                "updated_at",
+            )
+            .order_by("created_at", "id")
+        )
+        after: tuple[datetime, UUID] | None = None
+        while True:
+            page_q = rows
+            if after is not None:
+                page_q = rows.filter(
+                    Q(created_at__gt=after[0]) | Q(created_at=after[0], id__gt=after[1])
+                )
+            page = list(page_q[:SCAN_PAGE_SIZE])
+            for entry in page:
+                cause = classify_eval_logger_block(entry)
+                if cause is None or cause not in bounds:
+                    continue
+                bound, strictly_after = bounds[cause]
+                ts = entry.updated_at
+                if ts < bound or (strictly_after and ts == bound):
+                    continue
+                stats = blocked[cause].get(task_id)
+                if stats is None:
+                    blocked[cause][task_id] = _BlockedStats(1, ts, ts)
+                else:
+                    stats.add(ts)
+            if len(page) < SCAN_PAGE_SIZE:
+                break
+            after = (page[-1].created_at, page[-1].id)
+    return blocked
+
+
 def _build_task_summaries(
-    entries_by_task: dict[str, list[datetime]],
+    stats_by_task: dict[str, _BlockedStats],
     tasks_by_id: dict[str, EvalTask],
     app_base_url: str,
 ) -> tuple[list[TaskBlockSummary], set[UUID]]:
     summaries: list[TaskBlockSummary] = []
     creator_ids: set[UUID] = set()
-    for task_id, timestamps in entries_by_task.items():
+    for task_id, stats in stats_by_task.items():
         task = tasks_by_id[task_id]
         project = task.project
         if project.user_id is not None:
@@ -379,9 +435,9 @@ def _build_task_summaries(
                 task_name=(task.name or "").strip() or f"Eval Task {task_id}",
                 project_id=project.id,
                 project_name=project.name,
-                blocked_count=len(timestamps),
-                first_blocked_at=min(timestamps),
-                latest_blocked_at=max(timestamps),
+                blocked_count=stats.count,
+                first_blocked_at=stats.first,
+                latest_blocked_at=stats.latest,
                 task_url=f"{app_base_url}/dashboard/tasks/{task_id}",
             )
         )
@@ -452,7 +508,8 @@ def check_and_notify_blocked_continuous_evals(
             plan_value, plan_label = _org_plan_info(org.id)
             is_enterprise_or_custom = _is_enterprise_or_custom_plan(plan_value)
 
-            eligible_bounds: dict[str, tuple[datetime, bool]] = {}
+            first_bounds: CauseBounds = {}
+            reminder_bounds: CauseBounds = {}
             causes: tuple[str, ...] = (
                 EvalBlockCause.RATE_LIMIT,
                 EvalBlockCause.INSUFFICIENT_CREDITS,
@@ -464,63 +521,42 @@ def check_and_notify_blocked_continuous_evals(
                 if state is not None and state.last_notified_at is not None:
                     if state.last_notified_at > renotify_cutoff:
                         continue
-                    eligible_bounds[cause] = (state.last_notified_at, True)
+                    reminder_bounds[cause] = (state.last_notified_at, True)
                 elif state is not None and state.pending_since is not None:
-                    eligible_bounds[cause] = (
+                    first_bounds[cause] = (
                         min(state.pending_since, first_floor),
                         False,
                     )
                 else:
-                    eligible_bounds[cause] = (first_floor, False)
+                    first_bounds[cause] = (first_floor, False)
 
-            if not eligible_bounds:
+            if not first_bounds and not reminder_bounds:
                 continue
 
-            min_since = min(bound for bound, _ in eligible_bounds.values())
-            candidates = (
-                EvalLogger.no_workspace_objects.filter(
-                    eval_task_id__in=list(tasks_by_id.keys()),
-                    updated_at__gte=min_since,
-                )
-                .filter(_candidate_logger_q())
-                .only(
-                    "id",
-                    "eval_task_id",
-                    "status",
-                    "error",
-                    "error_message",
-                    "skipped_reason",
-                    "output_metadata",
-                    "updated_at",
-                )
+            task_ids = list(tasks_by_id.keys())
+            blocked_by_cause = _scan_blocked(
+                task_ids,
+                {
+                    **first_bounds,
+                    **dict.fromkeys(reminder_bounds, (first_floor, False)),
+                },
             )
-
-            blocked_by_cause: dict[str, dict[str, list[datetime]]] = defaultdict(
-                lambda: defaultdict(list)
-            )
-            for entry in candidates:
-                entry_cause = classify_eval_logger_block(entry)
-                if entry_cause is None or entry_cause not in eligible_bounds:
-                    continue
-                bound, strictly_after = eligible_bounds[entry_cause]
-                ts = entry.updated_at
-                if strictly_after:
-                    if ts <= bound:
-                        continue
-                else:
-                    if ts < bound:
-                        continue
-                blocked_by_cause[entry_cause][str(entry.eval_task_id)].append(ts)
+            still_blocked = {
+                cause: bound
+                for cause, bound in reminder_bounds.items()
+                if blocked_by_cause.get(cause)
+            }
+            if still_blocked:
+                blocked_by_cause.update(_scan_blocked(task_ids, still_blocked))
+            eligible_bounds = {**first_bounds, **reminder_bounds}
 
             workspace_name = (
                 workspace.display_name or workspace.name or str(workspace.id)
             )
 
-            for cause, entries_by_task in blocked_by_cause.items():
-                if not entries_by_task:
-                    continue
+            for cause, stats_by_task in blocked_by_cause.items():
                 task_summaries, creator_ids = _build_task_summaries(
-                    entries_by_task, tasks_by_id, app_base_url
+                    stats_by_task, tasks_by_id, app_base_url
                 )
                 try:
                     recipients = resolve_workspace_recipients(workspace, creator_ids)

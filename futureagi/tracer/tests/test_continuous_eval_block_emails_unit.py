@@ -20,6 +20,10 @@ from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.state import ProjectState
 from django.template.loader import render_to_string
 
+from ee.usage.exceptions import UsageLimitExceeded
+from ee.usage.schemas.events import CheckResult
+from ee.usage.services.balance_cache import ERROR_CODE as BALANCE_EXHAUSTED
+from ee.usage.services.balance_cache import EXHAUSTED_REASON, FROZEN_REASONS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.utils.email_unsubscribe import CATEGORY_LABELS, EVAL_BLOCKED_BY_PLAN
@@ -27,12 +31,14 @@ from tfc.utils.evaluation_denials import EvaluationDenied, EvaluationRateLimited
 from tracer.models.eval_block_notification import EvalBlockCause
 from tracer.models.observation_span import EvalEntryStatus
 from tracer.services.eval_tasks import block_notifications as bn
+from tracer.services.eval_tasks import run_entry as run_entry_module
 from tracer.services.eval_tasks.block_notifications import (
     TaskBlockSummary,
     check_and_notify_blocked_continuous_evals,
     classify_eval_logger_block,
     resolve_workspace_recipients,
 )
+from tracer.utils import eval as eval_module
 from tracer.utils.eval import _run_failure_text
 
 RATE_LIMIT_MESSAGE = "Rate limit reached. Please try again later or upgrade your plan."
@@ -55,8 +61,12 @@ def _entry(
     error_message: str | None = RATE_LIMIT_MESSAGE,
     skipped_reason: str | None = None,
     output_metadata: dict | None = None,
+    denial_code: str | None = "rate_limited",
     updated_at: datetime | None = None,
 ):
+    if error and denial_code:
+        output_metadata = {**(output_metadata or {}), "denial_code": denial_code}
+    updated_at = updated_at or datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
     return SimpleNamespace(
         id=uuid.uuid4(),
         eval_task_id=eval_task_id or str(uuid.uuid4()),
@@ -65,7 +75,8 @@ def _entry(
         error_message=error_message,
         skipped_reason=skipped_reason,
         output_metadata=output_metadata,
-        updated_at=updated_at or datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        created_at=updated_at,
+        updated_at=updated_at,
     )
 
 
@@ -78,159 +89,153 @@ def _qs(items):
     q.select_related.return_value = q
     q.only.return_value = q
     q.order_by.return_value = q
+    q.__getitem__.side_effect = lambda key: items[key]
     q.first.return_value = items[0] if items else None
     return q
 
 
 class TestClassificationUnit:
-    def test_errored_rate_limit_credits_and_non_plan(self):
-        assert (
-            classify_eval_logger_block(_entry(error_message=RATE_LIMIT_MESSAGE))
-            == EvalBlockCause.RATE_LIMIT
+    def test_errored_rows_classify_on_denial_code(self):
+        cases = (
+            ("rate_limited", EvalBlockCause.RATE_LIMIT),
+            ("RATE_LIMITED", EvalBlockCause.RATE_LIMIT),
+            ("insufficient_credits", EvalBlockCause.INSUFFICIENT_CREDITS),
+            ("FREE_TIER_LIMIT", EvalBlockCause.INSUFFICIENT_CREDITS),
+            (BALANCE_EXHAUSTED, EvalBlockCause.INSUFFICIENT_CREDITS),
+            ("BUDGET_PAUSED", None),
         )
-        assert (
-            classify_eval_logger_block(
-                _entry(
-                    error_message="Insufficient credits. Please recharge your account."
-                )
+        for code, cause in cases:
+            assert classify_eval_logger_block(_entry(denial_code=code)) == cause
+
+    def test_errored_refusal_text_without_code_is_not_classified(self):
+        for text in (
+            RATE_LIMIT_MESSAGE,
+            CREDITS_MESSAGE,
+            EXHAUSTED_REASON,
+            f"{EVAL_ERROR_PREFIX}rate_limited: {EvaluationRateLimited()}",
+            "Evaluation could not be completed. Please retry.",
+        ):
+            assert (
+                classify_eval_logger_block(_entry(error_message=text, denial_code=None))
+                is None
             )
-            == EvalBlockCause.INSUFFICIENT_CREDITS
-        )
-        assert (
-            classify_eval_logger_block(
-                _entry(error_message="Evaluation could not be completed. Please retry.")
-            )
-            is None
-        )
 
     def test_skipped_precheck_usage_limit_and_missing_attr(self):
-        assert (
-            classify_eval_logger_block(
-                _entry(
-                    status=EvalEntryStatus.SKIPPED,
-                    error=False,
-                    error_message=None,
-                    skipped_reason="usage_limit: RATE_LIMITED: Too many requests",
+        cases = (
+            ("usage_limit: RATE_LIMITED: Too many requests", EvalBlockCause.RATE_LIMIT),
+            (
+                "usage_limit: FREE_TIER_LIMIT: Free tier exhausted",
+                EvalBlockCause.INSUFFICIENT_CREDITS,
+            ),
+            (
+                "usage_limit: INSUFFICIENT_CREDITS: Out of credits",
+                EvalBlockCause.INSUFFICIENT_CREDITS,
+            ),
+            (
+                f"usage_limit: {BALANCE_EXHAUSTED}: {EXHAUSTED_REASON}",
+                EvalBlockCause.INSUFFICIENT_CREDITS,
+            ),
+            *(
+                (
+                    f"usage_limit: {BALANCE_EXHAUSTED}: {reason}",
+                    EvalBlockCause.INSUFFICIENT_CREDITS,
                 )
-            )
-            == EvalBlockCause.RATE_LIMIT
+                for reason in FROZEN_REASONS.values()
+            ),
+            ("Missing required input(s) for eval: context", None),
         )
-        assert (
-            classify_eval_logger_block(
-                _entry(
-                    status=EvalEntryStatus.SKIPPED,
-                    error=False,
-                    error_message=None,
-                    skipped_reason="usage_limit: FREE_TIER_LIMIT: Free tier exhausted",
-                )
+        for skipped_reason, cause in cases:
+            entry = _entry(
+                status=EvalEntryStatus.SKIPPED,
+                error=False,
+                error_message=None,
+                skipped_reason=skipped_reason,
             )
-            == EvalBlockCause.INSUFFICIENT_CREDITS
+            assert classify_eval_logger_block(entry) == cause
+
+    def test_balance_exhausted_precheck_skip_reason_classifies_as_credits(self):
+        config = SimpleNamespace(
+            eval_template=SimpleNamespace(template_type="llm"),
+            model="",
+            config={},
         )
-        assert (
-            classify_eval_logger_block(
-                _entry(
-                    status=EvalEntryStatus.SKIPPED,
-                    error=False,
-                    error_message=None,
-                    skipped_reason="usage_limit: INSUFFICIENT_CREDITS: Out of credits",
-                )
+        refused = CheckResult(
+            allowed=False, error_code=BALANCE_EXHAUSTED, reason=EXHAUSTED_REASON
+        )
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage", return_value=refused
+            ) as check,
+            patch.object(eval_module, "_get_api_call_type", return_value="eval"),
+        ):
+            skipped_reason = run_entry_module._usage_refusal(
+                config, SimpleNamespace(organization_id=uuid.uuid4())
             )
-            == EvalBlockCause.INSUFFICIENT_CREDITS
+        check.assert_called_once()
+        assert skipped_reason == f"usage_limit: {BALANCE_EXHAUSTED}: {EXHAUSTED_REASON}"
+        entry = _entry(
+            status=EvalEntryStatus.SKIPPED,
+            error=False,
+            error_message=None,
+            skipped_reason=skipped_reason,
         )
-        assert (
-            classify_eval_logger_block(
-                _entry(
-                    status=EvalEntryStatus.SKIPPED,
-                    error=False,
-                    error_message=None,
-                    skipped_reason="Missing required input(s) for eval: context",
-                )
-            )
-            is None
-        )
+        assert classify_eval_logger_block(entry) == EvalBlockCause.INSUFFICIENT_CREDITS
 
     def test_composite_all_children_refused(self):
-        all_rl = _entry(
-            status=EvalEntryStatus.COMPLETED,
-            error=False,
-            error_message=None,
-            output_metadata={
-                "children": [
-                    {"child_id": "1", "status": "failed", "error": "RATE_LIMITED"},
-                    {"child_id": "2", "status": "failed", "error": "RATE_LIMITED"},
-                ]
-            },
+        def composite(children):
+            return _entry(
+                status=EvalEntryStatus.COMPLETED,
+                error=False,
+                error_message=None,
+                output_metadata={"children": children},
+            )
+
+        all_rl = composite(
+            [
+                {"child_id": "1", "status": "failed", "error": "rate_limited"},
+                {"child_id": "2", "status": "failed", "error": "RATE_LIMITED"},
+            ]
         )
-        all_credits = _entry(
-            status=EvalEntryStatus.COMPLETED,
-            error=False,
-            error_message=None,
-            output_metadata={
-                "children": [
-                    {"child_id": "1", "status": "failed", "error": "FREE_TIER_LIMIT"},
-                    {
-                        "child_id": "2",
-                        "status": "failed",
-                        "reason": "Insufficient credits. Please recharge your account.",
-                    },
-                ]
-            },
+        all_credits = composite(
+            [
+                {"child_id": "1", "status": "failed", "error": "FREE_TIER_LIMIT"},
+                {
+                    "child_id": "2",
+                    "status": "failed",
+                    "error": BALANCE_EXHAUSTED,
+                    "reason": EXHAUSTED_REASON,
+                },
+            ]
         )
-        partial = _entry(
-            status=EvalEntryStatus.COMPLETED,
-            error=False,
-            error_message=None,
-            output_metadata={
-                "children": [
-                    {"child_id": "1", "status": "completed", "score": 1.0},
-                    {"child_id": "2", "status": "failed", "error": "RATE_LIMITED"},
-                ]
-            },
+        reason_only = composite(
+            [{"child_id": "1", "status": "failed", "reason": CREDITS_MESSAGE}]
         )
-        non_plan = _entry(
-            status=EvalEntryStatus.COMPLETED,
-            error=False,
-            error_message=None,
-            output_metadata={
-                "children": [
-                    {"child_id": "1", "status": "failed", "error": "RATE_LIMITED"},
-                    {"child_id": "2", "status": "failed", "error": "Timeout"},
-                ]
-            },
+        partial = composite(
+            [
+                {"child_id": "1", "status": "completed", "score": 1.0},
+                {"child_id": "2", "status": "failed", "error": "RATE_LIMITED"},
+            ]
+        )
+        non_plan = composite(
+            [
+                {"child_id": "1", "status": "failed", "error": "RATE_LIMITED"},
+                {"child_id": "2", "status": "failed", "error": "Timeout"},
+            ]
         )
         assert classify_eval_logger_block(all_rl) == EvalBlockCause.RATE_LIMIT
         assert (
             classify_eval_logger_block(all_credits)
             == EvalBlockCause.INSUFFICIENT_CREDITS
         )
+        assert classify_eval_logger_block(reason_only) is None
         assert classify_eval_logger_block(partial) is None
         assert classify_eval_logger_block(non_plan) is None
 
-    def test_plan_refusal_texts_classify_bare_and_prefixed(self):
-        cases = (
-            (RATE_LIMIT_MESSAGE, EvalBlockCause.RATE_LIMIT),
-            (str(EvaluationRateLimited()), EvalBlockCause.RATE_LIMIT),
-            (CREDITS_MESSAGE, EvalBlockCause.INSUFFICIENT_CREDITS),
-            ("rate_limited: Evaluation rate limit reached.", EvalBlockCause.RATE_LIMIT),
-        )
-        for text, cause in cases:
-            assert classify_eval_logger_block(_entry(error_message=text)) == cause
-            assert (
-                classify_eval_logger_block(
-                    _entry(error_message=f"{EVAL_ERROR_PREFIX}{text}")
-                )
-                == cause
-            )
-
     def test_non_plan_limit_errors_are_not_classified(self):
         for text in NON_PLAN_LIMIT_TEXTS:
-            assert classify_eval_logger_block(_entry(error_message=text)) is None
-            assert (
-                classify_eval_logger_block(
-                    _entry(error_message=f"{EVAL_ERROR_PREFIX}{text}")
-                )
-                is None
-            )
+            for message in (text, f"{EVAL_ERROR_PREFIX}{text}"):
+                entry = _entry(error_message=message, denial_code=None)
+                assert classify_eval_logger_block(entry) is None
 
     def test_composite_children_with_non_plan_limit_errors_are_not_classified(self):
         for text in NON_PLAN_LIMIT_TEXTS:
@@ -260,28 +265,149 @@ class TestClassificationUnit:
             == EvalBlockCause.RATE_LIMIT
         )
 
-    def test_run_failure_text_preserves_api_call_limit_status(self):
-        assert (
-            "rate limit"
-            in _run_failure_text(
-                ValueError("API call not allowed : ", "rate_limited")
-            ).lower()
+    def test_run_failure_text_keeps_refusal_message_and_code_goes_to_metadata(self):
+        balance = UsageLimitExceeded(
+            CheckResult(
+                allowed=False, error_code=BALANCE_EXHAUSTED, reason=EXHAUSTED_REASON
+            )
         )
-        assert (
-            "insufficient credits"
-            in _run_failure_text(
-                ValueError("API call not allowed : ", "insufficient_credits")
-            ).lower()
+        cases = (
+            (balance, EXHAUSTED_REASON, BALANCE_EXHAUSTED),
+            (
+                EvaluationDenied(
+                    "Free tier allowance exhausted.", code="FREE_TIER_LIMIT"
+                ),
+                "Free tier allowance exhausted.",
+                "FREE_TIER_LIMIT",
+            ),
+            (EvaluationRateLimited(), str(EvaluationRateLimited()), "rate_limited"),
+            (
+                ValueError("API call not allowed : ", "rate_limited"),
+                RATE_LIMIT_MESSAGE,
+                "rate_limited",
+            ),
+            (
+                ValueError("API call not allowed : ", "insufficient_credits"),
+                CREDITS_MESSAGE,
+                "insufficient_credits",
+            ),
         )
+        for error, text, code in cases:
+            assert _run_failure_text(error) == text
+            assert eval_module._denial_metadata(error) == {"denial_code": code}
+        assert eval_module._denial_metadata(ValueError("boom")) == {}
+        assert eval_module._denial_metadata("Mapping is missing 'input'") == {}
 
-        denied_text = _run_failure_text(
-            EvaluationDenied("Free tier allowance exhausted.", code="FREE_TIER_LIMIT")
+    def test_observe_error_rows_store_plain_message_and_denial_code(self):
+        balance = UsageLimitExceeded(
+            CheckResult(
+                allowed=False, error_code=BALANCE_EXHAUSTED, reason=EXHAUSTED_REASON
+            )
         )
-        assert denied_text.startswith("FREE_TIER_LIMIT:")
-        assert (
-            classify_eval_logger_block(_entry(error_message=denied_text))
-            == EvalBlockCause.INSUFFICIENT_CREDITS
+        persisted: list[dict] = []
+        span = SimpleNamespace(trace=SimpleNamespace(id=uuid.uuid4()))
+        config = SimpleNamespace(id=uuid.uuid4())
+        with (
+            patch.object(
+                eval_module, "_span_trace_belongs_to_span_org", return_value=True
+            ),
+            patch.object(
+                eval_module, "_persist_eval_logger", side_effect=persisted.append
+            ),
+        ):
+            eval_module._create_error_eval_logger(span, config, "task-1", balance)
+            eval_module._create_error_eval_logger_for_trace(
+                span.trace,
+                span,
+                config,
+                "task-1",
+                RATE_LIMIT_MESSAGE,
+                error=ValueError("API call not allowed : ", "rate_limited"),
+            )
+
+        span_row, trace_row = persisted
+        assert span_row["error_message"] == f"{EVAL_ERROR_PREFIX}{EXHAUSTED_REASON}"
+        assert span_row["output_metadata"] == {
+            "error": EXHAUSTED_REASON,
+            "denial_code": BALANCE_EXHAUSTED,
+        }
+        assert trace_row["error_message"] == f"{EVAL_ERROR_PREFIX}{RATE_LIMIT_MESSAGE}"
+        assert trace_row["output_metadata"] == {
+            "error": RATE_LIMIT_MESSAGE,
+            "denial_code": "rate_limited",
+        }
+        for row, cause in (
+            (span_row, EvalBlockCause.INSUFFICIENT_CREDITS),
+            (trace_row, EvalBlockCause.RATE_LIMIT),
+        ):
+            entry = _entry(
+                error_message=row["error_message"],
+                output_metadata=row["output_metadata"],
+                denial_code=None,
+            )
+            assert classify_eval_logger_block(entry) == cause
+
+    def test_run_entry_errored_refusal_records_denial_code(self, monkeypatch):
+        fresh = SimpleNamespace(
+            id="entry-1",
+            custom_eval_config_id="config-1",
+            eval_task_id="task-1",
+            status=EvalEntryStatus.RUNNING,
+            updated_at=datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+            output_metadata={"_task_selection": {"sampled": True}},
         )
+        claimed = SimpleNamespace(first=lambda: fresh, update=lambda **_kwargs: 1)
+        entries = SimpleNamespace(filter=lambda **_kwargs: claimed)
+        entries.using = lambda _alias: entries
+        config = SimpleNamespace(
+            id="config-1", eval_template=SimpleNamespace(template_type="composite")
+        )
+        configs = SimpleNamespace(
+            select_related=lambda *_args: SimpleNamespace(get=lambda **_kw: config)
+        )
+        configs.using = lambda _alias: configs
+        tasks = SimpleNamespace(
+            select_related=lambda *_args: SimpleNamespace(
+                get=lambda **_kw: SimpleNamespace(project=SimpleNamespace(id="p-1"))
+            )
+        )
+        terminal_writes: list[dict] = []
+
+        def fake_mark_terminal(_entry, status, **kwargs):
+            terminal_writes.append({"status": status, **kwargs})
+            return True
+
+        def refused(*_args, **_kwargs):
+            raise ValueError("API call not allowed : ", "insufficient_credits")
+
+        monkeypatch.setattr(
+            run_entry_module, "EvalLogger", SimpleNamespace(objects=entries)
+        )
+        monkeypatch.setattr(
+            run_entry_module, "CustomEvalConfig", SimpleNamespace(objects=configs)
+        )
+        monkeypatch.setattr(
+            run_entry_module, "EvalTask", SimpleNamespace(objects=tasks)
+        )
+        monkeypatch.setattr(run_entry_module, "resolved_config_hash", lambda _c: "hash")
+        monkeypatch.setattr(run_entry_module, "_run_for_target", refused)
+        monkeypatch.setattr(run_entry_module, "mark_terminal", fake_mark_terminal)
+
+        status = run_entry_module.run_entry(SimpleNamespace(id="entry-1"))
+
+        assert status == EvalEntryStatus.ERRORED
+        (write,) = terminal_writes
+        assert write["error_message"] == CREDITS_MESSAGE
+        assert write["output_metadata"] == {
+            "_task_selection": {"sampled": True},
+            "denial_code": "insufficient_credits",
+        }
+        entry = _entry(
+            error_message=write["error_message"],
+            output_metadata=write["output_metadata"],
+            denial_code=None,
+        )
+        assert classify_eval_logger_block(entry) == EvalBlockCause.INSUFFICIENT_CREDITS
 
 
 class TestTemplateAndUnsubscribeUnit:
@@ -521,11 +647,7 @@ class TestSweepOrchestrationUnit:
             return row, prev is None
 
         def fake_logger_filter(**kwargs):
-            task_ids = kwargs.get("eval_task_id__in") or []
-            rows = []
-            for tid in task_ids:
-                rows.extend(entries_by_ws.get(tid, []))
-            return _qs(rows)
+            return _qs(entries_by_ws.get(kwargs["eval_task_id"], []))
 
         fail_first_tick = True
 
@@ -676,7 +798,8 @@ class TestSweepOrchestrationUnit:
             entries.append(
                 _entry(
                     eval_task_id=str(task.id),
-                    error_message="Insufficient credits. Please recharge your account.",
+                    error_message=CREDITS_MESSAGE,
+                    denial_code="insufficient_credits",
                     updated_at=t1 - timedelta(seconds=30),
                 )
             )
@@ -686,9 +809,18 @@ class TestSweepOrchestrationUnit:
 
             t2 = t1 + timedelta(days=8)
             r3 = check_and_notify_blocked_continuous_evals(now=t2)
-            assert r3["emails_sent"] == 1
+            assert r3["emails_sent"] == 0
+
+            entries.append(
+                _entry(eval_task_id=str(task.id), updated_at=t2 - timedelta(minutes=1))
+            )
+            r4 = check_and_notify_blocked_continuous_evals(now=t2)
+            assert r4["emails_sent"] == 1
             assert "rate limit" in sent_calls[-1][0]
-            assert sent_calls[-1][1]["total_blocked"] == 1
+            assert sent_calls[-1][1]["total_blocked"] == 2
+            (reminded,) = sent_calls[-1][1]["tasks"]
+            assert reminded.first_blocked_at == t1 - timedelta(minutes=1)
+            assert reminded.latest_blocked_at == t2 - timedelta(minutes=1)
 
     def test_internal_org_and_enterprise_custom_exclusions(self, settings):
         settings.APP_BASE_URL = "https://app.futureagi.com"
@@ -724,7 +856,8 @@ class TestSweepOrchestrationUnit:
             _entry(eval_task_id=str(task.id), updated_at=now - timedelta(minutes=2)),
             _entry(
                 eval_task_id=str(task.id),
-                error_message="Insufficient credits. Please recharge your account.",
+                error_message=CREDITS_MESSAGE,
+                denial_code="insufficient_credits",
                 updated_at=now - timedelta(minutes=1),
             ),
         ]

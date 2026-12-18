@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 
 from django.utils import timezone as django_timezone
 
+DENIAL_CODE_KEY = "denial_code"
+
 
 class EvaluationDenied(Exception):
     """A policy refusal, not an evaluator or billing infrastructure failure."""

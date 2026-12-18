@@ -23,6 +23,8 @@ from ee.usage.models.usage import (
     SubscriptionTier,
     SubscriptionTierChoices,
 )
+from ee.usage.services.balance_cache import ERROR_CODE as BALANCE_EXHAUSTED
+from ee.usage.services.balance_cache import EXHAUSTED_REASON, FROZEN_REASONS
 from model_hub.models.ai_model import AIModel
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.constants.levels import Level
@@ -39,6 +41,7 @@ from tracer.models.eval_block_notification import (
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
 from tracer.models.project import Project
+from tracer.services.eval_tasks import block_notifications as bn
 from tracer.services.eval_tasks.block_notifications import (
     check_and_notify_blocked_continuous_evals,
     classify_eval_logger_block,
@@ -48,6 +51,7 @@ from tracer.utils.eval import _run_failure_text
 pytestmark = pytest.mark.django_db
 
 RATE_LIMIT_MESSAGE = "Rate limit reached. Please try again later or upgrade your plan."
+CREDITS_MESSAGE = "Insufficient credits. Please recharge your account."
 
 
 def _make_user(
@@ -143,8 +147,11 @@ def _make_eval_log(
     error_message: str | None = RATE_LIMIT_MESSAGE,
     skipped_reason: str | None = None,
     output_metadata: dict | None = None,
+    denial_code: str | None = "rate_limited",
     updated_at=None,
 ) -> EvalLogger:
+    if error and denial_code:
+        output_metadata = {**(output_metadata or {}), "denial_code": denial_code}
     entry = EvalLogger.no_workspace_objects.create(
         trace_id=uuid.uuid4(),
         observation_span_id=uuid.uuid4(),
@@ -158,7 +165,7 @@ def _make_eval_log(
     )
     if updated_at is not None:
         EvalLogger.no_workspace_objects.filter(pk=entry.pk).update(
-            updated_at=updated_at
+            created_at=updated_at, updated_at=updated_at
         )
         entry.refresh_from_db()
     return entry
@@ -179,20 +186,30 @@ class TestClassification:
         project = _make_project(org, ws)
         task = _make_task(project)
 
-        rl = _make_eval_log(
-            task,
-            error_message=RATE_LIMIT_MESSAGE,
-        )
+        rl = _make_eval_log(task, error_message=RATE_LIMIT_MESSAGE)
         cr = _make_eval_log(
+            task, error_message=CREDITS_MESSAGE, denial_code="insufficient_credits"
+        )
+        balance = _make_eval_log(
             task,
-            error_message="Insufficient credits. Please recharge your account.",
+            error_message=f"Error during evaluation: {EXHAUSTED_REASON}",
+            output_metadata={"error": EXHAUSTED_REASON},
+            denial_code=BALANCE_EXHAUSTED,
+        )
+        text_only = _make_eval_log(
+            task, error_message=RATE_LIMIT_MESSAGE, denial_code=None
         )
         other = _make_eval_log(
             task,
             error_message="Evaluation could not be completed. Please retry.",
+            denial_code=None,
         )
         assert classify_eval_logger_block(rl) == EvalBlockCause.RATE_LIMIT
         assert classify_eval_logger_block(cr) == EvalBlockCause.INSUFFICIENT_CREDITS
+        assert (
+            classify_eval_logger_block(balance) == EvalBlockCause.INSUFFICIENT_CREDITS
+        )
+        assert classify_eval_logger_block(text_only) is None
         assert classify_eval_logger_block(other) is None
 
     def test_skipped_precheck_usage_limit(self):
@@ -200,37 +217,30 @@ class TestClassification:
         project = _make_project(org, ws)
         task = _make_task(project)
 
-        rl = _make_eval_log(
-            task,
-            status=EvalEntryStatus.SKIPPED,
-            error=False,
-            error_message=None,
-            skipped_reason="usage_limit: RATE_LIMITED: Too many requests",
+        def skipped(reason: str) -> EvalLogger:
+            return _make_eval_log(
+                task,
+                status=EvalEntryStatus.SKIPPED,
+                error=False,
+                error_message=None,
+                skipped_reason=reason,
+            )
+
+        rl = skipped("usage_limit: RATE_LIMITED: Too many requests")
+        ft = skipped("usage_limit: FREE_TIER_LIMIT: Free tier allowance exhausted")
+        ic = skipped("usage_limit: INSUFFICIENT_CREDITS: Out of credits")
+        balance = skipped(f"usage_limit: {BALANCE_EXHAUSTED}: {EXHAUSTED_REASON}")
+        frozen = skipped(
+            f"usage_limit: {BALANCE_EXHAUSTED}: {FROZEN_REASONS['receivable_open']}"
         )
-        ft = _make_eval_log(
-            task,
-            status=EvalEntryStatus.SKIPPED,
-            error=False,
-            error_message=None,
-            skipped_reason="usage_limit: FREE_TIER_LIMIT: Free tier allowance exhausted",
-        )
-        ic = _make_eval_log(
-            task,
-            status=EvalEntryStatus.SKIPPED,
-            error=False,
-            error_message=None,
-            skipped_reason="usage_limit: INSUFFICIENT_CREDITS: Out of credits",
-        )
-        missing_attr = _make_eval_log(
-            task,
-            status=EvalEntryStatus.SKIPPED,
-            error=False,
-            error_message=None,
-            skipped_reason="Missing required input(s) for eval: context",
-        )
+        missing_attr = skipped("Missing required input(s) for eval: context")
         assert classify_eval_logger_block(rl) == EvalBlockCause.RATE_LIMIT
         assert classify_eval_logger_block(ft) == EvalBlockCause.INSUFFICIENT_CREDITS
         assert classify_eval_logger_block(ic) == EvalBlockCause.INSUFFICIENT_CREDITS
+        assert (
+            classify_eval_logger_block(balance) == EvalBlockCause.INSUFFICIENT_CREDITS
+        )
+        assert classify_eval_logger_block(frozen) == EvalBlockCause.INSUFFICIENT_CREDITS
         assert classify_eval_logger_block(missing_attr) is None
 
     def test_composite_all_children_refused(self):
@@ -263,7 +273,8 @@ class TestClassification:
                     {
                         "child_id": "2",
                         "status": "failed",
-                        "error": "INSUFFICIENT_CREDITS",
+                        "error": BALANCE_EXHAUSTED,
+                        "reason": EXHAUSTED_REASON,
                     },
                 ],
             },
@@ -432,7 +443,10 @@ class TestDeliveryAndDigest:
         p = _make_project(org, ws)
         t = _make_task(p)
         _make_eval_log(
-            t, error_message=error_message, updated_at=now - timedelta(minutes=2)
+            t,
+            error_message=error_message,
+            denial_code=None,
+            updated_at=now - timedelta(minutes=2),
         )
 
         result = check_and_notify_blocked_continuous_evals(now=now)
@@ -574,7 +588,8 @@ class TestDedupeCooldownAndCutoff:
 
         _make_eval_log(
             t,
-            error_message="Insufficient credits. Please recharge your account.",
+            error_message=CREDITS_MESSAGE,
+            denial_code="insufficient_credits",
             updated_at=t1 - timedelta(seconds=30),
         )
         r3 = check_and_notify_blocked_continuous_evals(now=t1)
@@ -584,11 +599,44 @@ class TestDedupeCooldownAndCutoff:
         t_plus_8d = t1 + timedelta(days=8)
         configured_email.clear()
         r4 = check_and_notify_blocked_continuous_evals(now=t_plus_8d)
-        assert r4["emails_sent"] == 1
+        assert r4["emails_sent"] == 0
+        assert configured_email == []
+
+        _make_eval_log(t, updated_at=t_plus_8d - timedelta(minutes=1))
+        r5 = check_and_notify_blocked_continuous_evals(now=t_plus_8d)
+        assert r5["emails_sent"] == 1
         assert len(configured_email) == 1
         assert "rate limit" in configured_email[0].subject
         html = configured_email[0].alternatives[0][0]
-        assert "1 blocked" in html
+        assert "2 blocked" in html
+        assert (
+            WorkspaceEvalBlockNotification.objects.get(
+                workspace=ws, cause=EvalBlockCause.RATE_LIMIT
+            ).last_notified_at
+            == t_plus_8d
+        )
+
+    def test_scan_pages_by_created_at_and_skips_rows_created_before_margin(
+        self, configured_email
+    ):
+        now = timezone.now()
+        org, ws, _ = _make_org_and_workspace(name="Acme Paging", ws_name="Main")
+        t = _make_task(_make_project(org, ws))
+        for minutes in (4, 3, 2):
+            _make_eval_log(t, updated_at=now - timedelta(minutes=minutes))
+        created_long_ago = _make_eval_log(t, updated_at=now - timedelta(minutes=1))
+        EvalLogger.no_workspace_objects.filter(pk=created_long_ago.pk).update(
+            created_at=now
+            - bn.FIRST_RUN_LOOKBACK
+            - bn.CREATED_AT_MARGIN
+            - timedelta(minutes=1)
+        )
+
+        with patch.object(bn, "SCAN_PAGE_SIZE", 2):
+            result = check_and_notify_blocked_continuous_evals(now=now)
+
+        assert result["emails_sent"] == 1
+        assert "3 blocked" in configured_email[0].alternatives[0][0]
 
     def test_first_run_ignores_old_backlog_and_respects_cutoff(
         self, configured_email, settings
@@ -664,7 +712,8 @@ class TestExclusions:
         _make_eval_log(t, updated_at=now - timedelta(minutes=2))
         _make_eval_log(
             t,
-            error_message="Insufficient credits. Please recharge your account.",
+            error_message=CREDITS_MESSAGE,
+            denial_code="insufficient_credits",
             updated_at=now - timedelta(minutes=1),
         )
 
