@@ -12,6 +12,8 @@ accumulate and hit PgBouncer's pool limit (~20 by default).
 import ast
 import json
 import os
+import uuid
+from collections import defaultdict
 from typing import Any
 
 from asgiref.sync import sync_to_async
@@ -298,6 +300,90 @@ def _build_voice_settings(
     }
 
 
+_CALL_RECORD_BATCH_SIZE = 500
+_ROW_PREFETCH_CHUNK_SIZE = 500
+
+
+def _parse_persona_cell_value(value: str, row_id: Any) -> Any:
+    """Parse a string persona cell as JSON or Python literal, falling back to str."""
+    try:
+        return json.loads(value)
+    except (ValueError, TypeError):
+        try:
+            return ast.literal_eval(value)
+        except (ValueError, SyntaxError):
+            # Not valid JSON or Python dict — store as-is. Downstream consumers
+            # already handle both str and dict types.
+            activity.logger.debug(
+                "persona_parse_fallback_to_str",
+                row_id=str(row_id),
+                value_preview=str(value)[:100],
+            )
+            return value
+
+
+async def _prefetch_row_data(
+    row_model: Any,
+    cell_model: Any,
+    row_ids: list[Any],
+    *,
+    chunk_size: int = _ROW_PREFETCH_CHUNK_SIZE,
+) -> tuple[set[str], dict[str, dict[str, Any]]]:
+    """Batch-load existing Row IDs and their Cell values in bounded chunks."""
+    unique_ids = list(dict.fromkeys(r for r in row_ids if r is not None))
+    existing_row_ids: set[str] = set()
+    row_data_by_id: dict[str, dict[str, Any]] = defaultdict(dict)
+
+    for start in range(0, len(unique_ids), chunk_size):
+        chunk = unique_ids[start : start + chunk_size]
+        chunk_existing: list[Any] = []
+        async for existing_id in row_model.objects.filter(id__in=chunk).values_list(
+            "id", flat=True
+        ):
+            chunk_existing.append(existing_id)
+            existing_row_ids.add(str(existing_id))
+
+        if not chunk_existing:
+            continue
+
+        async for cell_row_id, col_name, value in cell_model.objects.filter(
+            row_id__in=chunk_existing
+        ).values_list("row_id", "column__name", "value"):
+            if not col_name:
+                continue
+            if col_name == "persona" and isinstance(value, str):
+                value = _parse_persona_cell_value(value, cell_row_id)
+            row_data_by_id[str(cell_row_id)][col_name] = value
+
+    return existing_row_ids, dict(row_data_by_id)
+
+
+def _persist_call_record_chunk(
+    call_execution_model: Any,
+    create_call_execution_model: Any,
+    call_executions: list[Any],
+    create_call_executions: list[Any],
+    batch_size: int = _CALL_RECORD_BATCH_SIZE,
+) -> None:
+    """Atomically bulk-insert a chunk of CallExecution and CreateCallExecution rows."""
+    with transaction.atomic():
+        call_execution_model.objects.bulk_create(call_executions, batch_size=batch_size)
+        create_call_execution_model.objects.bulk_create(
+            create_call_executions, batch_size=batch_size
+        )
+
+
+def _emit_chunk_heartbeat(processed: int, total: int) -> None:
+    """Send an explicit Temporal heartbeat when running inside an active worker."""
+    in_activity = getattr(activity, "in_activity", None)
+    if callable(in_activity) and not in_activity():
+        return
+    try:
+        activity.heartbeat("creating_records", processed, total)
+    except RuntimeError:
+        pass
+
+
 @activity.defn(name="create_call_execution_records")
 async def create_call_execution_records(
     input: CreateCallRecordsInput,
@@ -305,9 +391,10 @@ async def create_call_execution_records(
     """
     Create CallExecution and CreateCallExecution records in database.
 
-    Creates records in batches for efficiency. Each CallExecution is created with
-    PENDING status, and a corresponding CreateCallExecution is created with
-    REGISTERED status for the test_monitor to pick up.
+    Creates records in batches for efficiency and checks existing records first
+    so Temporal activity retries are idempotent and never create duplicates.
+    Each CallExecution is created with PENDING status, and a corresponding
+    CreateCallExecution is created with ONGOING status for UI display.
 
     Uses heartbeat for progress tracking since this can be long-running
     when creating thousands of records.
@@ -347,19 +434,90 @@ async def create_call_execution_records(
         agent_version = test_execution.agent_version
         snapshot = agent_version.configuration_snapshot if agent_version else {}
 
-        call_ids = []
+        call_ids: list[str] = []
+        newly_created = 0
         total_to_create = sum(len(s.get("row_ids", [])) or 1 for s in input.scenarios)
         scenario_scope = run_test_scenario_scope(test_execution.run_test)
+
+        # Load already-created calls for this test execution so retries are idempotent.
+        existing_calls_by_key: dict[tuple[str, str | None], str] = {}
+        async for (
+            existing_id,
+            existing_scenario_id,
+            existing_row_id,
+        ) in CallExecution.objects.filter(
+            test_execution_id=input.test_execution_id,
+        ).values_list("id", "scenario_id", "row_id"):
+            key = (
+                str(existing_scenario_id),
+                str(existing_row_id) if existing_row_id is not None else None,
+            )
+            existing_calls_by_key.setdefault(key, str(existing_id))
+
+        # Prefetch all referenced scenarios in one scoped query.
+        scenario_ids = [s["id"] for s in input.scenarios if s.get("id") is not None]
+        scenarios_by_id: dict[str, Any] = {}
+        if scenario_ids:
+            async for scenario in Scenarios.objects.filter(
+                scenario_scope,
+                id__in=scenario_ids,
+            ).select_related("simulator_agent", "dataset"):
+                scenarios_by_id[str(scenario.id)] = scenario
+
+        # Determine phone number and call direction from config once for the run.
+        call_execution_phone_number = snapshot.get("contact_number", "")
+        is_inbound = snapshot.get("inbound", True)
+        call_direction = "inbound" if is_inbound else "outbound"
+        phone_number_id = ""
+        if call_execution_phone_number and call_execution_phone_number.startswith(
+            "+91"
+        ):
+            phone_number_id = VAPI_INDIAN_PHONE_NUMBER_ID or os.getenv(
+                "VAPI_PHONE_NUMBER_ID", ""
+            )
+
+        seen_keys: set[tuple[str, str | None]] = set()
+        pending_call_executions: list[Any] = []
+        pending_create_calls: list[Any] = []
+        persist_chunk = sync_to_async(_persist_call_record_chunk)
+
+        async def _flush_pending(heartbeater: Any) -> None:
+            nonlocal newly_created
+            if not pending_call_executions:
+                return
+            chunk_calls = pending_call_executions[:]
+            chunk_creates = pending_create_calls[:]
+            pending_call_executions.clear()
+            pending_create_calls.clear()
+            await persist_chunk(
+                CallExecution,
+                CreateCallExecution,
+                chunk_calls,
+                chunk_creates,
+                _CALL_RECORD_BATCH_SIZE,
+            )
+            for created_call in chunk_calls:
+                call_ids.append(str(created_call.id))
+            newly_created += len(chunk_calls)
+            heartbeater.details = (
+                "creating_records",
+                len(call_ids),
+                total_to_create,
+            )
+            _emit_chunk_heartbeat(len(call_ids), total_to_create)
 
         # Use heartbeat for long-running record creation
         async with Heartbeater() as heartbeater:
             heartbeater.details = ("creating_records", 0, total_to_create)
 
             for scenario_data in input.scenarios:
-                scenario = await Scenarios.objects.select_related(
-                    "simulator_agent",
-                    "dataset",
-                ).aget(scenario_scope, id=scenario_data["id"])
+                scenario_id_str = str(scenario_data["id"])
+                scenario = scenarios_by_id.get(scenario_id_str)
+                if scenario is None:
+                    scenario = await Scenarios.objects.select_related(
+                        "simulator_agent",
+                        "dataset",
+                    ).aget(scenario_scope, id=scenario_data["id"])
 
                 simulator_agent = scenario.simulator_agent
                 base_prompt = simulator_agent.prompt if simulator_agent else ""
@@ -370,42 +528,37 @@ async def create_call_execution_records(
                 if not row_ids:
                     row_ids = [None]
 
-                # Create CallExecution and CreateCallExecution records
+                # Only prefetch Row/Cell data for rows that do not yet have a CallExecution.
+                missing_row_ids = [
+                    r
+                    for r in row_ids
+                    if r is not None
+                    and (scenario_id_str, str(r)) not in existing_calls_by_key
+                    and (scenario_id_str, str(r)) not in seen_keys
+                ]
+                existing_row_ids, row_data_by_id = await _prefetch_row_data(
+                    Row, Cell, missing_row_ids
+                )
+
                 for row_id in row_ids:
+                    row_key = str(row_id) if row_id is not None else None
+                    dedup_key = (scenario_id_str, row_key)
+                    if dedup_key in seen_keys:
+                        continue
+                    seen_keys.add(dedup_key)
+
+                    existing_call_id = existing_calls_by_key.get(dedup_key)
+                    if existing_call_id is not None:
+                        call_ids.append(existing_call_id)
+                        continue
+
                     try:
-                        # Fetch row data if row_id is provided
-                        row_data = {}
-                        if row_id:
-                            try:
-                                await Row.objects.aget(id=row_id)
-                                # Fetch cells for this row to build row_data dict
-                                async for cell in (
-                                    Cell.objects.filter(row_id=row_id)
-                                    .select_related("column")
-                                    .aiterator()
-                                ):
-                                    if cell.column and cell.column.name:
-                                        value = cell.value
-                                        if cell.column.name == "persona" and isinstance(
-                                            value, str
-                                        ):
-                                            try:
-                                                value = json.loads(value)
-                                            except (ValueError, TypeError):
-                                                try:
-                                                    value = ast.literal_eval(value)
-                                                except (ValueError, SyntaxError):
-                                                    # Not valid JSON or Python dict — store
-                                                    # as-is. Downstream consumers already
-                                                    # handle both str and dict types.
-                                                    activity.logger.debug(
-                                                        "persona_parse_fallback_to_str",
-                                                        row_id=str(row_id),
-                                                        value_preview=str(value)[:100],
-                                                    )
-                                        row_data[cell.column.name] = value
-                            except Row.DoesNotExist:
+                        row_data: dict[str, Any] = {}
+                        if row_id is not None:
+                            if row_key not in existing_row_ids:
                                 activity.logger.warning(f"Row not found: {row_id}")
+                            else:
+                                row_data = row_data_by_id.get(row_key, {})
 
                         # Parse persona from row data
                         persona_data = _parse_persona(row_data.get("persona", {}))
@@ -416,11 +569,6 @@ async def create_call_execution_records(
                             if simulator_agent
                             else {}
                         )
-
-                        # Determine phone number and call direction from config
-                        call_execution_phone_number = snapshot.get("contact_number", "")
-                        is_inbound = snapshot.get("inbound", True)
-                        call_direction = "inbound" if is_inbound else "outbound"
 
                         # Build metadata
                         metadata = {
@@ -458,8 +606,8 @@ async def create_call_execution_records(
                             call_metadata["row_id"] = row_id
                             call_metadata["row_data"] = row_data
 
-                        # Create CallExecution record
-                        call_execution = await CallExecution.objects.acreate(
+                        call_execution = CallExecution(
+                            id=uuid.uuid4(),
                             test_execution=test_execution,
                             scenario=scenario,
                             phone_number=call_execution_phone_number,
@@ -468,7 +616,6 @@ async def create_call_execution_records(
                             call_metadata=call_metadata,
                             agent_version=agent_version,
                         )
-                        call_ids.append(str(call_execution.id))
 
                         # Generate system prompt using dynamic prompt builder
                         system_prompt = base_prompt
@@ -491,18 +638,6 @@ async def create_call_execution_records(
                                 )
                                 system_prompt = base_prompt
 
-                        # Determine phone_number_id for CreateCallExecution
-                        # For outbound calls, this will be empty (acquired later)
-                        # For inbound calls, use VAPI phone number ID
-                        phone_number_id = ""
-                        if (
-                            call_execution_phone_number
-                            and call_execution_phone_number.startswith("+91")
-                        ):
-                            phone_number_id = VAPI_INDIAN_PHONE_NUMBER_ID or os.getenv(
-                                "VAPI_PHONE_NUMBER_ID", ""
-                            )
-
                         # Create CreateCallExecution record for UI display (call logs).
                         #
                         # Status lifecycle for Temporal-managed calls:
@@ -510,12 +645,7 @@ async def create_call_execution_records(
                         #    (test_monitor only processes REGISTERED status)
                         # 2. Stays ONGOING during entire call execution
                         # 3. Updated to COMPLETED/FAILED/CANCELLED by persist_call_result activity
-                        #
-                        # This differs from Celery flow where:
-                        # - Created with REGISTERED status
-                        # - test_monitor picks up and processes
-                        # - Updates to COMPLETED after call creation
-                        await CreateCallExecution.objects.acreate(
+                        create_call_execution = CreateCallExecution(
                             call_execution=call_execution,
                             phone_number_id=phone_number_id,
                             to_number=call_execution_phone_number,
@@ -525,11 +655,11 @@ async def create_call_execution_records(
                             status=CreateCallExecution.CallStatus.ONGOING,
                         )
 
-                        heartbeater.details = (
-                            "creating_records",
-                            len(call_ids),
-                            total_to_create,
-                        )
+                        pending_call_executions.append(call_execution)
+                        pending_create_calls.append(create_call_execution)
+
+                        if len(pending_call_executions) >= _CALL_RECORD_BATCH_SIZE:
+                            await _flush_pending(heartbeater)
 
                     except Exception as e:
                         activity.logger.error(
@@ -537,13 +667,15 @@ async def create_call_execution_records(
                         )
                         # Continue with other records
 
+            await _flush_pending(heartbeater)
+
         # Update test execution with total calls
         test_execution.total_calls = len(call_ids)
         await test_execution.asave(update_fields=["total_calls"])
 
         activity.logger.info(
-            f"Created {len(call_ids)} call records (with CreateCallExecution) for "
-            f"test_execution={input.test_execution_id}"
+            f"Prepared {len(call_ids)} call records ({newly_created} newly created) "
+            f"for test_execution={input.test_execution_id}"
         )
 
         return CreateCallRecordsOutput(
