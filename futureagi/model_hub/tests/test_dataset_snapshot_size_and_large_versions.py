@@ -236,3 +236,156 @@ def test_live_rows_enforces_configured_row_and_byte_caps():
     with override_settings(DATASET_SNAPSHOT_MAX_ROWS=10):
         with pytest.raises(SaveError, match="Snapshots support at most 10 rows"):
             live_rows(dataset, [col.id])
+
+
+def _seed_selection_delete_dataset(prefix: str):
+    org, workspace, user = _make_tenant(prefix)
+    set_workspace_context(workspace=workspace, organization=org)
+    client = _auth_client(user, workspace)
+    dataset = Dataset.objects.create(
+        name=f"{prefix} Dataset",
+        organization=org,
+        workspace=workspace,
+        user=user,
+        source=DatasetSourceChoices.BUILD.value,
+        column_order=[],
+        column_config={},
+    )
+    col = Column.objects.create(
+        name="score",
+        dataset=dataset,
+        data_type=DataTypeChoices.FLOAT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    rows = Row.objects.bulk_create([Row(dataset=dataset, order=i) for i in range(3)])
+    Cell.objects.bulk_create(
+        [
+            Cell(dataset=dataset, row=rows[0], column=col, value="0.2"),
+            Cell(dataset=dataset, row=rows[1], column=col, value="0.8"),
+            Cell(dataset=dataset, row=rows[2], column=col, value="0.9"),
+        ]
+    )
+    versions_url = reverse("dataset-version-list", kwargs={"dataset_id": dataset.id})
+    init_resp = client.post(
+        versions_url,
+        {
+            "base_version_id": None,
+            "description": "initial version",
+            "operations": [
+                {
+                    "op": "update_cell",
+                    "row_id": str(rows[0].id),
+                    "column_id": str(col.id),
+                    "value": "0.25",
+                }
+            ],
+        },
+        format="json",
+    )
+    assert init_resp.status_code == status.HTTP_201_CREATED, init_resp.content
+    v1_id = init_resp.json()["result"]["version"]["id"]
+    return client, dataset, col, rows, versions_url, v1_id
+
+
+@pytest.mark.django_db
+def test_delete_rows_selection_rejects_nested_column_id_without_deleting_rows():
+    from model_hub.views.develop_dataset import GetDatasetTableView
+
+    client, dataset, col, rows, versions_url, v1_id = _seed_selection_delete_dataset(
+        "NestedFilter"
+    )
+    nested_filter = {
+        "column_id": f"{col.id}::score",
+        "filter_config": {
+            "filter_type": "number",
+            "filter_op": "greater_than",
+            "filter_value": "0.5",
+        },
+    }
+
+    resp = client.post(
+        versions_url,
+        {
+            "base_version_id": v1_id,
+            "operations": [
+                {
+                    "op": "delete_rows",
+                    "selection": {
+                        "selected_all_rows": True,
+                        "filters": [nested_filter],
+                    },
+                }
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert Row.objects.filter(dataset=dataset, deleted=False).count() == len(rows)
+    assert DatasetVersion.objects.filter(dataset=dataset).count() == 1
+
+    with pytest.raises(ValueError, match="Unknown filter column"):
+        GetDatasetTableView()._apply_filters(
+            Cell.objects.filter(dataset=dataset, deleted=False),
+            Row.objects.filter(dataset=dataset),
+            [nested_filter],
+            [],
+            {str(col.id): col},
+            strict=True,
+        )
+
+
+@pytest.mark.django_db
+def test_delete_rows_selection_rejects_unknown_column_id_without_deleting_rows():
+    from model_hub.views.develop_dataset import GetDatasetTableView
+
+    client, dataset, col, rows, versions_url, v1_id = _seed_selection_delete_dataset(
+        "UnknownColFilter"
+    )
+    unknown_col_id = str(uuid.uuid4())
+    unknown_number_filter = {
+        "column_id": unknown_col_id,
+        "filter_config": {
+            "filter_type": "number",
+            "filter_op": "greater_than",
+            "filter_value": "0.5",
+        },
+    }
+    unknown_null_filter = {
+        "column_id": unknown_col_id,
+        "filter_config": {
+            "filter_type": "text",
+            "filter_op": "is_null",
+        },
+    }
+
+    for bad_filter in (unknown_number_filter, unknown_null_filter):
+        resp = client.post(
+            versions_url,
+            {
+                "base_version_id": v1_id,
+                "operations": [
+                    {
+                        "op": "delete_rows",
+                        "selection": {
+                            "selected_all_rows": True,
+                            "filters": [bad_filter],
+                        },
+                    }
+                ],
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+
+    assert Row.objects.filter(dataset=dataset, deleted=False).count() == len(rows)
+    assert DatasetVersion.objects.filter(dataset=dataset).count() == 1
+
+    with pytest.raises(ValueError, match="Unknown filter column"):
+        GetDatasetTableView()._apply_filters(
+            Cell.objects.filter(dataset=dataset, deleted=False),
+            Row.objects.filter(dataset=dataset),
+            [unknown_number_filter],
+            [],
+            {str(col.id): col},
+            strict=True,
+        )

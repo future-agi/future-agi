@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import math
 import re
 from collections import Counter
@@ -169,7 +170,13 @@ def translation_model(dataset):
                 lookup = item_manager.stored_credential_lookup(
                     dataset.organization_id, workspace.id, provider=provider
                 )
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logging.getLogger(__name__).debug(
+                    "Stored credential lookup failed for %s (%s): %s",
+                    item["model_name"],
+                    provider,
+                    exc,
+                )
                 continue
             if lookup.found:
                 return True

@@ -9,11 +9,11 @@ from django.db.models import Count, IntegerField, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from rest_framework.exceptions import ValidationError as RequestValidationError
 from rest_framework.permissions import IsAuthenticated
-from accounts.models.user import User
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models.user import User
 from model_hub.models.dataset_versions import (
     DatasetVersion,
     DatasetVersionItem,
@@ -206,7 +206,7 @@ class DatasetVersionListView(APIView):
             return _gm.bad_request(
                 exc.message_dict if hasattr(exc, "message_dict") else exc.messages
             )
-        setattr(version, "item_count", len(items))
+        version.item_count = len(items)  # type: ignore[attr-defined]
         return _gm.success_response(
             DatasetVersionReadSerializer(
                 version, context={"explicit_items": True}

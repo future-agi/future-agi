@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max
 
@@ -67,7 +68,6 @@ from model_hub.services.dataset_cell_media import (  # noqa: E402
     store_staged_value,
 )
 from model_hub.services.dataset_environments import assign_tag, is_environment  # noqa: E402
-from model_hub.services.dataset_failed_filters import _nested_decimal  # noqa: E402
 from model_hub.services.dataset_read_columns import readable_columns  # noqa: E402
 from model_hub.services.dataset_row_state import imported_context, user_metadata  # noqa: E402
 from model_hub.services.dataset_schema import user_columns  # noqa: E402
@@ -93,7 +93,6 @@ except ImportError:
 
 
 from model_hub.utils.workspace_scope import request_workspace, scoped_dataset_queryset  # noqa: E402
-
 from tfc.utils import ssrf_guard as _ssrf_guard  # noqa: E402
 
 
@@ -324,7 +323,7 @@ def reconcile_snapshot(dataset, version, columns, pending_columns, splits):
     return past
 
 
-def validate_selection_filters(filters):
+def validate_selection_filters(filters, columns=None):
     """Reject predicates the best-effort table reader could skip or partly apply."""
     message = "Invalid selection filters."
     require(isinstance(filters, list) and len(filters) <= 100, message)
@@ -344,6 +343,8 @@ def validate_selection_filters(filters):
             isinstance(item, dict)
             and isinstance(item.get("column_id"), str)
             and item["column_id"]
+            and "::" not in item["column_id"]
+            and (columns is None or item["column_id"] in columns)
             and isinstance(item.get("filter_config"), dict),
             message,
         )
@@ -379,8 +380,6 @@ def validate_selection_filters(filters):
                 try:
                     if kind == "number":
                         require(type(operand) in (str, int, float), message)
-                        if "::" in item["column_id"]:
-                            require(_nested_decimal(operand) is not None, message)
                         number = float(operand)
                         require(math.isfinite(number), message)
                         parsed.append(number)
@@ -436,12 +435,12 @@ def selection_ids(dataset, selection):
     require(selection.get("selected_all_rows", True) is True, "Invalid row selection.")
     require(isinstance(selection.get("search", {}), dict), "Invalid row selection.")
     filters = selection.get("filters", [])
-    validate_selection_filters(filters)
+    # Filters read stored live results, not the writable snapshot's OTHERS subset.
+    columns = {str(c.id): c for c in readable_columns(dataset)}
+    validate_selection_filters(filters, columns=columns)
     excluded = string_ids(selection.get("exclude_row_ids", []))
     errors: list[Any] = []
     view = GetDatasetTableView()
-    # Filters read stored live results, not the writable snapshot's OTHERS subset.
-    columns = {str(c.id): c for c in readable_columns(dataset)}
     cells = Cell.objects.filter(
         dataset=dataset,
         row__dataset=dataset,
@@ -457,8 +456,9 @@ def selection_ids(dataset, selection):
             filters,
             errors,
             columns,
+            strict=True,
         )
-    except (ValueError, TypeError, OverflowError):
+    except (ValueError, TypeError, OverflowError, ValidationError, AttributeError):
         raise SaveError("Invalid selection filters.") from None
     if selection.get("search"):
         selected, _ = view._apply_search(
@@ -1052,5 +1052,5 @@ def _save_version(request, dataset_id, data, uploaded):
             dataset, version, data["tag"], data.get("description", ""), request.user
         )
     touch_dataset(dataset)
-    setattr(version, "item_count", len(items))
+    version.item_count = len(items)  # type: ignore[attr-defined]
     return version, {key: value for key, value in row_id_map.items() if value in rows}
