@@ -37891,6 +37891,18 @@
                         "default": false
                     },
                     {
+                        "name": "export",
+                        "in": "query",
+                        "description": "Response format: json (default) or csv download supporting external and classic runs.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "json",
+                            "csv"
+                        ],
+                        "default": "json"
+                    },
+                    {
                         "name": "columns",
                         "in": "query",
                         "required": false,
@@ -37969,7 +37981,7 @@
         "/model-hub/datasets/{dataset_id}/results/": {
             "get": {
                 "operationId": "dataset_results_read",
-                "description": "Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.",
+                "description": "Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Supports export=csv for external and classic runs. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.",
                 "parameters": [
                     {
                         "name": "runs",
@@ -38219,6 +38231,18 @@
                         "required": false,
                         "type": "boolean",
                         "default": false
+                    },
+                    {
+                        "name": "export",
+                        "in": "query",
+                        "description": "Response format: json (default) or csv download supporting external and classic runs.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "json",
+                            "csv"
+                        ],
+                        "default": "json"
                     }
                 ],
                 "responses": {
@@ -41113,7 +41137,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/DevelopDatasetMessageResponse"
+                            "$ref": "#/definitions/AddRunPromptColumnResponse"
                         }
                     },
                     "400": {
@@ -201432,6 +201456,41 @@
                     "type": "number",
                     "x-nullable": true
                 },
+                "total_fail_rate": {
+                    "title": "Total fail rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_error_rate": {
+                    "title": "Total error rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_unknown_rate": {
+                    "title": "Total unknown rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "total_error_count": {
+                    "title": "Total error count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "total_unknown_count": {
+                    "title": "Total unknown count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "error",
+                        "unknown"
+                    ],
+                    "x-nullable": true
+                },
                 "total_avg": {
                     "title": "Total avg",
                     "type": "object",
@@ -210130,10 +210189,10 @@
                 },
                 "mode": {
                     "title": "Mode",
+                    "description": "Transfer mode. Only 'copy' is supported; in-place move is not supported.",
                     "type": "string",
                     "enum": [
-                        "copy",
-                        "move"
+                        "copy"
                     ]
                 },
                 "new_dataset_name": {
@@ -210174,7 +210233,11 @@
                 "rows",
                 "columns",
                 "columns_left_out",
-                "leaves_folder"
+                "leaves_folder",
+                "versions_left_out",
+                "experiments_left_out",
+                "runs_left_out",
+                "not_migrated"
             ],
             "type": "object",
             "properties": {
@@ -210193,6 +210256,29 @@
                 "leaves_folder": {
                     "title": "Leaves folder",
                     "type": "boolean"
+                },
+                "versions_left_out": {
+                    "title": "Versions left out",
+                    "description": "Number of immutable dataset versions kept on the source dataset and not migrated by copy.",
+                    "type": "integer"
+                },
+                "experiments_left_out": {
+                    "title": "Experiments left out",
+                    "description": "Number of classic experiments kept on the source dataset and not migrated by copy.",
+                    "type": "integer"
+                },
+                "runs_left_out": {
+                    "title": "Runs left out",
+                    "description": "Number of experiment runs kept on the source dataset and not migrated by copy.",
+                    "type": "integer"
+                },
+                "not_migrated": {
+                    "description": "Dataset history and run dependency categories that remain on the source dataset and are not migrated by copy.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -210213,8 +210299,7 @@
                     "title": "Mode",
                     "type": "string",
                     "enum": [
-                        "copy",
-                        "move"
+                        "copy"
                     ]
                 },
                 "dry_run": {
@@ -211566,6 +211651,47 @@
                 },
                 "config": {
                     "$ref": "#/definitions/PromptConfig"
+                }
+            }
+        },
+        "AddRunPromptColumnResult": {
+            "required": [
+                "message",
+                "column_id",
+                "run_prompt_id"
+            ],
+            "type": "object",
+            "properties": {
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_prompt_id": {
+                    "title": "Run prompt id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "AddRunPromptColumnResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AddRunPromptColumnResult"
                 }
             }
         },

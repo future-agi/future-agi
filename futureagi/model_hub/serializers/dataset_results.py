@@ -166,6 +166,12 @@ class DatasetResultsQuerySerializer(StrictQuerySerializer):
     example_id = serializers.UUIDField(required=False)
     full = serializers.BooleanField(default=False)
     ids_only = serializers.BooleanField(default=False)
+    export = serializers.ChoiceField(
+        choices=["json", "csv"],
+        default="json",
+        required=False,
+        help_text="Response format: json (default) or csv download supporting external and classic runs.",
+    )
 
     def validate_runs(self, value):
         ids = [identifier(v) for v in value.split(",")]
