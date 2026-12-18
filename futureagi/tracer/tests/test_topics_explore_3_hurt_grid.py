@@ -510,3 +510,113 @@ def test_grid_for_works_with_the_contract_keywords_only(observe_project):
         measure_id="cost_per_session",
     )
     assert fallback["measure"]["id"] == "resolution_rate"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("measure", ["resolution_rate", "ended_badly", "error_share"])
+def test_grid_for_counts_every_fact_as_each_fact_read_on_its_own(
+    observe_project, measure
+):
+    """The grouped read gives the grid the facts read one by one give: every
+    fact, its topic (or none), whether it counts and each attribute's value
+    (text, empty, yes/no, numbers, missing)."""
+    from tracer.models.topics import (
+        Topic,
+        TopicAssignment,
+        TopicConfig,
+        TopicSessionFact,
+    )
+
+    project = observe_project
+    TopicConfig.objects.create(project=project, enabled=True, status="live")
+    refund = Topic.objects.create(project=project, lens="want", name="Refund status")
+    track = Topic.objects.create(project=project, lens="want", name="Track")
+    at = END - timedelta(days=2)
+    outcomes = [
+        "resolved",
+        "unresolved",
+        "escalated",
+        "abandoned",
+        "unclear",
+        "partially_resolved",
+    ]
+    for i in range(260):
+        attrs = {
+            "prompt_version": "v2.4" if i % 3 else "v2.3",
+            "plan": ["free", "team", "", True][i % 4],
+            "retries": (i % 7) * 1.5,
+        }
+        if i % 11 == 0:
+            del attrs["plan"]
+        fact = _fact(project, at, outcomes[i % len(outcomes)], attrs)
+        TopicSessionFact.objects.filter(id=fact.id).update(
+            metrics={"error_count": i % 3}
+        )
+        if i % 13:
+            TopicAssignment.objects.create(
+                project=project,
+                lens="want",
+                fact=fact,
+                unit_id=fact.unit_id,
+                started_at=at,
+                topic=refund if i % 2 else track,
+                assigned_by="centroid",
+                taxonomy_version=1,
+            )
+    attributes = [
+        prop_of("prompt_version"),
+        {"key": "plan", "type": "attribute", "value_type": None, "label": "Plan"},
+        {
+            "key": "retries",
+            "type": "attribute",
+            "value_type": "number",
+            "label": "Retries",
+        },
+    ]
+    placed = {
+        a.fact_id: str(a.topic_id)
+        for a in TopicAssignment.objects.filter(project=project, lens="want")
+    }
+    facts = [
+        {
+            "topic_id": placed.get(f.id),
+            "hit": hurt_grid.hit_of(measure, f.outcome, f.metrics, f.evals, f.attrs),
+            "values": {
+                p["key"]: hurt_grid.raw_value(p, f.attrs, f.evals) for p in attributes
+            },
+        }
+        for f in TopicSessionFact.objects.filter(project=project)
+    ]
+    sizes = {
+        tid: sum(1 for f in facts if f["topic_id"] == tid)
+        for tid in (str(refund.id), str(track.id))
+    }
+    topics = sorted(
+        (
+            {"topic_id": str(t.id), "name": t.name}
+            for t in (refund, track)
+            if sizes[str(t.id)]
+        ),
+        key=lambda t: (-sizes[t["topic_id"]], t["name"].lower()),
+    )
+    expected = build_grid(
+        facts,
+        topics,
+        attributes,
+        mode="gap",
+        measure_id=measure,
+        hib=hurt_grid.higher_is_better(measure),
+        units=UNITS,
+    )
+
+    grid = grid_for(
+        project,
+        lens="want",
+        window=WINDOW,
+        unit_ids=None,
+        attributes=attributes,
+        measure_id=measure,
+    )
+
+    assert grid == expected
+    assert sum(row["sessions"] for row in grid["rows"]) == sum(sizes.values())
