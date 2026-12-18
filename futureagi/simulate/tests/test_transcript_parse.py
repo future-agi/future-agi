@@ -91,6 +91,28 @@ class TestJson:
         assert "\\u0000" in text
         assert _turns(text, "json") == [("user", "hi there")]
 
+    def test_reads_gemini_parts_messages(self):
+        text = json.dumps(
+            [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": "Need help with order 42."},
+                        {"inlineData": {"mimeType": "image/png", "data": "abc"}},
+                        {"text": "It arrived damaged."},
+                    ],
+                },
+                {
+                    "role": "model",
+                    "parts": [{"text": "I can process a replacement right away."}],
+                },
+            ]
+        )
+        assert _turns(text, "json") == [
+            ("user", "Need help with order 42.\nIt arrived damaged."),
+            ("agent", "I can process a replacement right away."),
+        ]
+
     def test_not_a_list_of_messages(self):
         assert _fails('{"turns": []}', "json").startswith(
             "Line 1: Expected a list of messages"
@@ -123,12 +145,46 @@ class TestText:
             ("agent", "at\n10:30 then"),
         ]
 
-    def test_an_unknown_speaker_names_its_line(self):
-        text = "User: hi\nAgent: hello\nManager: let me see"
+    def test_an_unknown_speaker_before_any_turn_names_its_line(self):
+        text = "\n\nManager: let me see\nUser: hi"
         assert (
             _fails(text, "text")
             == "Line 3: Unknown speaker 'Manager': use User or Agent."
         )
+
+    def test_mid_turn_word_colon_lines_stay_part_of_open_turn(self):
+        text = (
+            "User: I want a refund.\n"
+            "Order: 123\n"
+            "Agent: Sure, I started it.\n"
+            "Note: your refund takes 3-5 days\n"
+            "Status: pending\n"
+        )
+        assert _turns(text, "text") == [
+            ("user", "I want a refund.\nOrder: 123"),
+            (
+                "agent",
+                "Sure, I started it.\n"
+                "Note: your refund takes 3-5 days\n"
+                "Status: pending",
+            ),
+        ]
+
+    def test_leading_timestamps_before_speakers_are_stripped(self):
+        text = (
+            "[10:31] Customer: hi\n"
+            "[10:31:05] Agent: hello, how can I help?\n"
+            "(10:32) User: check order 42\n"
+            "10:32 AM Assistant: checking now\n"
+            "10:33:10 PM - Bot: done\n"
+        )
+        assert _turns(text, "text") == [
+            ("user", "hi"),
+            ("agent", "hello, how can I help?"),
+            ("user", "check order 42"),
+            ("agent", "checking now"),
+            ("agent", "done"),
+        ]
 
     def test_text_before_any_speaker_names_its_line(self):
         assert _fails("\nhello there\nUser: hi", "text") == (
