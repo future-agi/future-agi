@@ -185,6 +185,15 @@ class TraceObserveListQuerySerializer(StrictInputSerializer):
     project_id = serializers.UUIDField(required=False)
     project_version_id = serializers.UUIDField(required=False)
     session_id = serializers.UUIDField(required=False)
+    bookmarked = serializers.BooleanField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "true lists only traces bookmarked in the project, false only "
+            "non-bookmarked traces; omit for all traces."
+        ),
+    )
     filters = bounded_filter_list_query_param_field(required=False, default=list)
     page_number = serializers.IntegerField(
         required=False,
@@ -317,6 +326,9 @@ class TraceObserveListMetadataSerializer(serializers.Serializer):
     total_rows = serializers.IntegerField()
     total_rows_exact = serializers.IntegerField(required=False, allow_null=True)
     total_rows_is_lower_bound = serializers.BooleanField(required=False)
+    # Set only with a ``bookmarked`` filter: True when the bookmarked-id set
+    # was capped, so the list is limited to the most recent bookmarks.
+    bookmark_filter_truncated = serializers.BooleanField(required=False)
     has_more = serializers.BooleanField(required=False)
     next_cursor = serializers.CharField(required=False, allow_null=True)
     next_cursor_fingerprint = serializers.RegexField(
@@ -380,6 +392,25 @@ class TraceObserveColumnConfigSerializer(serializers.Serializer):
     property_id = serializers.CharField(required=False, allow_null=True)
     property_kind = serializers.CharField(required=False, allow_null=True)
     property_source = serializers.CharField(required=False, allow_null=True)
+
+
+class TraceBookmarkUpdateSerializer(serializers.Serializer):
+    bookmarked = serializers.BooleanField()
+
+
+class TraceBookmarkQuerySerializer(serializers.Serializer):
+    project_id = serializers.UUIDField()
+
+
+class TraceBookmarkResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    project_id = serializers.UUIDField()
+    bookmarked = serializers.BooleanField()
+
+
+class TraceBookmarkResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = TraceBookmarkResultSerializer()
 
 
 class TraceObserveListResultSerializer(serializers.Serializer):

@@ -36,8 +36,28 @@ from typing import Any, cast
 
 import structlog
 from django.db import transaction
-from model_hub.services.automation_destinations import project_actor
-from model_hub.views.project_automation import ProjectAutomationRuleSerializer
+
+try:
+    from model_hub.services.automation_destinations import project_actor
+except ImportError:
+    from django.contrib.auth import get_user_model as _get_user_model
+
+    def project_actor(project, user):
+        if user is None or not getattr(user, "pk", None):
+            return None
+        actor = _get_user_model().objects.filter(pk=user.pk, is_active=True).first()
+        workspace = getattr(project, "workspace", None)
+        if actor and workspace and actor.can_write_to_workspace(workspace):
+            return actor
+        return None
+
+
+try:
+    from model_hub.views.project_automation import ProjectAutomationRuleSerializer
+except ImportError:
+    from model_hub.serializers.annotation_queues import (
+        AutomationRuleSerializer as ProjectAutomationRuleSerializer,
+    )
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated

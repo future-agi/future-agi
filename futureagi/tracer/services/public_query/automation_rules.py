@@ -50,6 +50,12 @@ _FIELDS = (
 )
 
 
+_MODEL_FIELD_NAMES = {field.name for field in AutomationRule._meta.get_fields()} | {
+    field.attname for field in AutomationRule._meta.concrete_fields
+}
+_SAFE_FIELDS = tuple(f for f in _FIELDS if f in _MODEL_FIELD_NAMES)
+
+
 def project_rules(project):
     """The project's live rules, one project and organization only."""
     return AutomationRule.no_workspace_objects.filter(
@@ -60,7 +66,7 @@ def project_rules(project):
 
 
 def get_rule(project, rule_id):
-    return project_rules(project).filter(id=rule_id).only(*_FIELDS).first()
+    return project_rules(project).filter(id=rule_id).only(*_SAFE_FIELDS).first()
 
 
 def _optional_id(value):
@@ -100,7 +106,7 @@ def list_rules(
     limit = max(1, min(int(limit), MAX_RULES_LIMIT))
     scope = cursor_scope(request, project)
     cursor_query = {"project_id": str(project.id)}
-    rows = project_rules(project).only(*_FIELDS)
+    rows = project_rules(project).only(*_SAFE_FIELDS)
     seen_rows = 0
     if cursor:
         state = decode_list_cursor(

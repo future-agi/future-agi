@@ -22,7 +22,6 @@ from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
-from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
@@ -67,7 +66,26 @@ def can_delete_traces(user, project) -> bool:
     level uses ``User.can_write_to_workspace``, the check session writes go
     through; key admission has no workspace-level rule to share.
     """
-    from accounts.api_key_policy import live_membership, membership_role
+    try:
+        from accounts.api_key_policy import live_membership, membership_role
+    except ImportError:
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.roles import OrganizationRoles
+
+        def live_membership(user_id, organization_id):
+            uid = getattr(user_id, "pk", user_id)
+            if uid is None:
+                return None
+            return OrganizationMembership.no_workspace_objects.filter(
+                user_id=uid,
+                organization_id=organization_id,
+                is_active=True,
+            ).first()
+
+        def membership_role(membership):
+            if membership is None:
+                return None
+            return getattr(membership, "role", None) or OrganizationRoles.MEMBER
 
     if (
         user is None
