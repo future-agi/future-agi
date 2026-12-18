@@ -1249,6 +1249,9 @@ VOICE = ProjectSpec(
                 "Can I see a nurse this afternoon?",
             ),
             share=0.31,
+            # Enough calls a day on both sides of the cache release for the
+            # explainer to compare them at the QA org's scale.
+            floor=420,
         ),
         _t(
             "reschedule",
