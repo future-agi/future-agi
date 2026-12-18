@@ -151,11 +151,46 @@ columns on `spans` with constant defaults. Adding the columns is metadata-only:
 existing parts are not rewritten and no mutation is queued. An interrupted job
 resumes on the next run from the columns already added.
 
-- An external ClickHouse user (`clickhouse.user`) needs CREATE on the database
-  and ALTER on `spans`, for example
-  `GRANT CREATE TABLE ON <database>.* TO <user>` and
-  `GRANT ALTER ADD COLUMN ON <database>.spans TO <user>`. Without them the job
-  fails, and the upgrade stops before any Deployment is rolled.
+- An external ClickHouse user (`clickhouse.user`) is the application's
+  ClickHouse user, and the job connects as it. It keeps the read and write
+  access it already has on the database: the application uses it, and with
+  `config.cdcMode=outbox` (the default) the same job also creates, reads and
+  writes the change-data-capture landing tables with it. The job's native
+  schema step also needs the privileges below. It reads the storage policy,
+  the database's table and column metadata and `spans`, then creates the new
+  tables and adds the six columns.
+
+  ```sql
+  GRANT SELECT ON system.storage_policies TO <user>;
+  GRANT SHOW COLUMNS ON <database>.* TO <user>;
+  GRANT SELECT ON <database>.spans TO <user>;
+  GRANT CREATE TABLE ON <database>.* TO <user>;
+  GRANT ALTER ADD COLUMN ON <database>.spans TO <user>;
+  -- With a password set, the trace, end-user and session dictionaries
+  -- read their source tables as this user:
+  GRANT SELECT ON <database>.traces TO <user>;
+  GRANT SELECT ON <database>.end_users TO <user>;
+  GRANT SELECT ON <database>.trace_sessions TO <user>;
+  ```
+
+  `system.tables`, `system.columns` and `system.settings` need no grant; the
+  `SHOW COLUMNS` grant (which includes `SHOW TABLES`) decides which tables
+  and columns they list.
+
+  With a password set, each dictionary keeps the user and password it was
+  created with. When `clickhouse.user` or the password differs from those (a
+  new user, a changed password, or a password set for the first time), the
+  job re-creates the dictionaries with `CREATE OR REPLACE DICTIONARY`.
+  ClickHouse builds each one under a temporary name, swaps it in and drops
+  the old one, so for that run the user also needs:
+
+  ```sql
+  GRANT CREATE DICTIONARY, DROP DICTIONARY, DROP TABLE, SELECT, INSERT ON <database>.* TO <user>;
+  ```
+
+  Keeping the same user and password through the upgrade avoids this. When
+  the native schema step cannot read or change what it needs, the job fails,
+  and the upgrade stops before any Deployment is rolled.
 - The store stays off. Readers stay off (`backend.trajectoryStore.readMode`
   empty, the default), and the chart refuses any `fiCollector.trajectory.dedupMode`
   other than `off`, because this release's collector refuses it at startup.
