@@ -1159,15 +1159,24 @@ describe("the map's days", () => {
       vi.advanceTimersByTime(700);
     });
     expect(track).toHaveAttribute("aria-valuenow", "1");
-    // The day Play has reached reads over the map.
-    const said = screen.getAllByRole("status").map((s) => s.textContent);
-    expect(said).toContain("Dec 8");
     fireEvent.click(screen.getByRole("button", { name: "Pause" }));
     act(() => {
       vi.advanceTimersByTime(1400);
     });
     expect(track).toHaveAttribute("aria-valuenow", "1");
     vi.useRealTimers();
+  });
+
+  it("shows the day Play has reached large over the map", () => {
+    // Dots on every day, so the first week Play draws has some.
+    const points = payload.points.map((p, i) => ({ ...p, day: i % 14 }));
+    const spread = semanticCloud({ ...payload, points }, 7);
+    view({ model: spread, shown: spread.groups.map((g) => g.topic) });
+    fireEvent.click(screen.getByRole("button", { name: "Play the 14 days" }));
+    // Play starts on the first week, which ends on Dec 7.
+    const said = screen.getAllByRole("status").map((s) => s.textContent);
+    expect(said).toContain("Dec 7");
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
   });
 
   it("compares with last week: rings, a Before row and what grew", () => {
