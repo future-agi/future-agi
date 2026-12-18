@@ -343,7 +343,9 @@ const LABEL_MOVE = /^prompt:label-/;
  */
 export function projectChanges(result, events) {
   if (!Array.isArray(events)) return null;
-  const own = new Map(allChanges(result).map((change) => [change.id, change]));
+  const own = new Map(
+    allChanges(result).map((change) => [change.id, change]),
+  );
   const saved = Array.isArray(result?.events) ? result.events : [];
   const occurrence = (id) =>
     isText(id) ? id.replace(/:\d{8}T\d{4}$/, "") : "";
