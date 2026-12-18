@@ -62,15 +62,15 @@ from accounts.services.invite_identity import (
     InviteAddressRefused,
     resolve_invite_account,
 )
-from accounts.signals.membership_signals import (
-    schedule_virtual_bundle_group_resync,
-)
 from accounts.services.member_role_service import (
     _revocable_workspace_ids,
     lock_member_role_rows,
     locked_org_level,
 )
 from accounts.services.workspace_members import list_workspace_members
+from accounts.signals.membership_signals import (
+    schedule_virtual_bundle_group_resync,
+)
 from accounts.utils import (
     build_invite_links,
     existing_member_access_will_change,
