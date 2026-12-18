@@ -171,6 +171,11 @@ MUTATION_ALLOWLIST = {
         {_ALTER_DELETE: 1},
         "GRANDFATHERED: derived-metric retention and privacy cleanup",
     ),
+    "futureagi/tracer/services/clickhouse/v2/retention.py": (
+        {_ALTER_DELETE: 1, _DROP_PARTITION: 1},
+        "manual trace retention (manage.py ch_trace_retention --apply): drops or "
+        "deletes trace data past each org's retention window",
+    ),
     "futureagi/tracer/services/derived_metrics/compaction_ranges.py": (
         {_ALTER_DELETE: 1},
         "GRANDFATHERED: derived-metric compaction range cleanup",
@@ -230,6 +235,12 @@ MUTATION_ALLOWLIST = {
         "PostgreSQL: retires the legacy tracer_observation_span table (:158 "
         "confirmation prompt text, :166 the drop); gated on "
         "CH25_DROP_LEGACY_CDC_CHAIN, a clean reader audit and confirmation",
+    ),
+    "futureagi/accounts/migrations/0047_auth_scope_revision.py": (
+        {_DROP_TABLE: 1},
+        "Owner: Accounts team (migration review signed off in PR 10676). "
+        "PostgreSQL rollback removes accounts_authscoperevision created by "
+        "this migration after uninstalling its triggers and functions",
     ),
     "futureagi/tracer/migrations/0078_ch25_apply_schema.py": (
         {_DROP_TABLE: 4},

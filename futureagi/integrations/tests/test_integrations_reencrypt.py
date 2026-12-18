@@ -441,6 +441,9 @@ class TestIntegrationsReencryptLifecycle:
         )
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+        from agentcc.models.mcp_credential import AgentccMCPCredential
+        from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
+        from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
         from agentcc.models.provider_credential import AgentccProviderCredential
         from model_hub.models.api_key import ApiKey, SecretModel
         from model_hub.models.custom_models import CustomAIModel
@@ -465,6 +468,9 @@ class TestIntegrationsReencryptLifecycle:
             (AgentccEmailAlert, ("encrypted_config",)),
             (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
             (AgentccAccountPoolRecord, ("encrypted_credentials",)),
+            (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
+            (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
+            (AgentccMCPConnectState, ("encrypted_verifier",)),
             (ProviderCredentials, ("api_key", "api_secret")),
             (HarnessCredentialFile, ("encrypted_content",)),
             (HarnessEnvironmentCredentials, ("encrypted_environment",)),

@@ -129,9 +129,13 @@ class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
                 "The provided TestExecution does not have an associated AgentOptimiser."
             )
 
+        from simulate.selectors.debug_failures import calls_replaced_since
+
         agent_optimiser_run = agent_optimiser.latest_run
 
-        if not agent_optimiser_run:
+        if not agent_optimiser_run or calls_replaced_since(
+            test_execution.pk, agent_optimiser_run.created_at
+        ):
             raise serializers.ValidationError(
                 "No AgentOptimiserRun found for the associated AgentOptimiser."
             )

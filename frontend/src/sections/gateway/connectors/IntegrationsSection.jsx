@@ -700,7 +700,7 @@ export default function IntegrationsSection() {
   );
 
   const openConnectorCallLogs = useCallback(
-    ({ connectorId, userId, apiKeyId, callId } = {}) => {
+    ({ connectorId, userId, apiKeyId, callId, range, scope } = {}) => {
       setHubState({ hub: "calls", sub: "log" });
       const params = new URLSearchParams(searchParams);
       params.delete("tab");
@@ -715,6 +715,10 @@ export default function IntegrationsSection() {
       else params.delete("api_key_id");
       if (callId) params.set("call", String(callId));
       else params.delete("call");
+      if (range) params.set("range", String(range));
+      else params.delete("range");
+      if (scope && scope !== "all") params.set("scope", String(scope));
+      else params.delete("scope");
       navigate(
         { pathname: location.pathname, search: params.toString(), hash: location.hash },
         { replace: false, state: location.state },

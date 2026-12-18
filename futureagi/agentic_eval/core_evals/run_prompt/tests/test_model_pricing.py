@@ -346,7 +346,7 @@ class TestPer1kCharacterPricing:
         assert result["total_cost"] == 0.0
 
     def test_calculate_cost_per_1k_char_handles_na_placeholder_price(self, monkeypatch):
-        """A non-numeric per-1k rate is an unknown unit: $0 plus the warning."""
+        """A non-numeric per-1k placeholder reports unknown pricing instead of verified $0."""
         token_usage = {"input_characters": 1000, "output_characters": 0}
         warnings = []
         monkeypatch.setattr(
@@ -356,11 +356,11 @@ class TestPer1kCharacterPricing:
 
         result = calculate_total_cost("text-multilingual-embedding-002", token_usage)
 
-        assert result["pricing_source"] == "available_models"
-        assert result["total_cost"] == 0.0
-        assert result["prompt_cost"] == 0.0
-        assert result["completion_cost"] == 0.0
-        assert any("Unknown pricing structure" in str(message) for message in warnings)
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+        assert result["prompt_cost"] is None
+        assert result["completion_cost"] is None
+        assert any("unknown_model_pricing" in str(message) for message in warnings)
 
 
 @pytest.mark.unit
@@ -1010,7 +1010,7 @@ class TestUnknownPricingUnitsStayZero:
 
     def test_unrecognized_pricing_stays_zero_with_warning(self, monkeypatch):
         """A numeric dict with no known unit spelling stays $0 plus the warning."""
-        unrecognized = {"input_per_1M_tokens": 5.0}
+        unrecognized = {"per_1000_requests": 5.0}
         monkeypatch.setattr(self.UNRECOGNIZED_PRICING_MOD, lambda name: unrecognized)
         warnings = self._capture_warnings(monkeypatch)
 
@@ -1055,22 +1055,36 @@ class TestUnknownPricingUnitsStayZero:
         assert result["pricing_source"] == "available_models"
         assert result["total_cost"] == 0.0
 
-    def test_placeholder_catalog_entries_stay_zero_with_warning(self, monkeypatch):
-        """Placeholder catalog pricing is returned as-is and costs $0."""
+    def test_placeholder_catalog_entries_report_unknown_not_zero(self, monkeypatch):
+        """Placeholder-only catalog dicts stay readable via get_model_pricing for
+        catalog history, but calculate_total_cost treats them as unpriced instead
+        of claiming verified available_models $0."""
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            _has_numeric_pricing,
+        )
+
         azure_pricing = get_model_pricing("azure_ai/mistral-large")
         together_pricing = get_model_pricing("together-ai-8.1b-21b")
         assert azure_pricing is not None
-        assert "details" in azure_pricing
+        assert not _has_numeric_pricing(azure_pricing)
         assert together_pricing == {"per_1M_tokens": "pay-per-token"}
+        assert not _has_numeric_pricing(together_pricing)
 
         warnings = self._capture_warnings(monkeypatch)
         token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
         for model_name in ("azure_ai/mistral-large", "together-ai-8.1b-21b"):
             result = calculate_total_cost(model_name, token_usage)
-            assert result["pricing_source"] == "available_models"
-            assert result["total_cost"] == 0.0
+            assert result["pricing_source"] == "unknown"
+            assert result["total_cost"] is None
 
-        assert any("Unknown pricing structure" in str(message) for message in warnings)
+        assert any("unknown_model_pricing" in str(message) for message in warnings)
+
+        custom_fallback = {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 4.0}
+        fb = calculate_total_cost(
+            "azure_ai/mistral-large", token_usage, fallback_pricing=custom_fallback
+        )
+        assert fb["pricing_source"] == "fallback"
+        assert fb["total_cost"] == pytest.approx(0.004)
 
     def test_real_pricing_unchanged(self):
         """Sanity: a normally-priced model is unaffected by the fix."""

@@ -4,14 +4,45 @@ from agentcc.models.account_pool import (
     AgentccAccountPoolRecord,
 )
 from agentcc.models.api_key import AgentccAPIKey
+from agentcc.models.auto_reload_arming import AgentccAutoReloadArming
 from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
+from agentcc.models.auto_reload_intent import (
+    AgentccAutoReloadCreditEvent,
+    AgentccAutoReloadIntent,
+)
 from agentcc.models.blocklist import AgentccBlocklist
+from agentcc.models.cap_activation import (
+    AgentccCapActivation,
+    AgentccCapPolicyRevision,
+)
+from agentcc.models.checkout_binding import AgentccCheckoutBinding
+from agentcc.models.console_run_signer_key import AgentccConsoleRunSignerKey
 from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt
+from agentcc.models.mcp_connect_generation import (
+    AgentccMCPConnectGeneration,
+    AgentccMCPSharedConnectGeneration,
+)
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.mcp_oauth import (
+    AgentccMCPOAuthClient,
+    AgentccMCPOAuthConsent,
+    AgentccMCPOAuthRefreshToken,
+    AgentccMCPOAuthSigningKey,
+    AgentccMCPRegistrationHost,
+)
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
 from agentcc.models.mcp_tool_call import AgentccToolCall
+from agentcc.models.mcp_tool_revision import AgentccMCPToolRevision
+from agentcc.models.mcp_upstream_oauth import (
+    AgentccMCPConnectState,
+    AgentccMCPPersonalKey,
+    AgentccMCPUpstreamClient,
+    AgentccMCPUpstreamTokenAudit,
+)
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.project import AgentccProject
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -33,8 +64,22 @@ __all__ = [
     "AgentccRequestMetricBucket",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
+    "AgentccMCPCleanupReceipt",
+    "AgentccMCPConnectGeneration",
+    "AgentccMCPSharedConnectGeneration",
+    "AgentccMCPCredential",
+    "AgentccMCPConnectState",
+    "AgentccMCPPersonalKey",
+    "AgentccMCPRegistrationHost",
+    "AgentccMCPUpstreamClient",
+    "AgentccMCPUpstreamTokenAudit",
     "AgentccMCPRegistryEntry",
+    "AgentccMCPOAuthClient",
+    "AgentccMCPOAuthConsent",
+    "AgentccMCPOAuthRefreshToken",
+    "AgentccMCPOAuthSigningKey",
     "AgentccToolCall",
+    "AgentccMCPToolRevision",
     "AgentccBlocklist",
     "AgentccGuardrailFeedback",
     "AgentccSession",
@@ -46,5 +91,12 @@ __all__ = [
     "AgentccShadowExperiment",
     "AgentccShadowResult",
     "AgentccProviderCredential",
+    "AgentccAutoReloadArming",
     "AgentccAutoReloadConsent",
+    "AgentccCapActivation",
+    "AgentccCapPolicyRevision",
+    "AgentccAutoReloadCreditEvent",
+    "AgentccAutoReloadIntent",
+    "AgentccCheckoutBinding",
+    "AgentccConsoleRunSignerKey",
 ]

@@ -9,7 +9,7 @@
  * - Active-only Sandbox/Deployment compute ($0.048/vCPU-h + $0.015/GiB-h;
  *   $0 paused/hibernated/approval-wait) + 9 GPU tiers (T4 $0.50 -> B200 $6.49).
  * - AI Gateway 0.0% model markup + optional Log Storage toggle + Managed MCP.
- * - Living Memory (BAR-Mem v4): $0.00 Zero-Vector Recalls, $0.15/GB-mo, $1.50/1M ingest.
+ * - Living Memory: $0.00 Zero-Vector Recalls, $0.15/GB-mo, $1.50/1M ingest.
  */
 
 export const HOSTED_SANDBOX_RATES = Object.freeze({
@@ -46,7 +46,6 @@ export const UNIFIED_PLANS = Object.freeze({
     annualPriceLabel: "$0",
     billingNote: "Free allowances + 10 one-time signup credits (+10 on card verify). No monthly recurring credits.",
     defaultHardCapLabel: "Credits & allowances only (no surprise charges)",
-    seatsLabel: "$0/seat (1 builder + unlimited viewers)",
     workspacesLabel: "1 workspace",
     concurrencyLabel: "20 concurrent sandboxes (1 GPU)",
     maxSessionLabel: "1h max session (15m auto-hibernate)",
@@ -89,7 +88,6 @@ export const UNIFIED_PLANS = Object.freeze({
     annualPriceLabel: "$26/mo min",
     billingNote: "$29/mo usage minimum ($312/yr annual, ~10% off) — 100% applied to eligible usage.",
     defaultHardCapLabel: "$87/mo default editable hard cap",
-    seatsLabel: "$0/seat (unlimited builders & viewers)",
     workspacesLabel: "3 workspaces",
     concurrencyLabel: "100 concurrent sandboxes (burst to 250 · $0 slot fee)",
     maxSessionLabel: "8h max session (unlimited hibernate/resume)",
@@ -130,7 +128,6 @@ export const UNIFIED_PLANS = Object.freeze({
     annualPriceLabel: "$135/mo min",
     billingNote: "$150/mo usage minimum ($1,620/yr annual, 10% off) — optional +$250/mo Security Pack.",
     defaultHardCapLabel: "$450/mo default editable hard cap",
-    seatsLabel: "$0/seat (unlimited builders & viewers)",
     workspacesLabel: "10 workspaces",
     concurrencyLabel: "1,000 concurrent sandboxes (burst to 2,500 · $0 slot fee)",
     maxSessionLabel: "24h max session (auto-checkpoint)",
@@ -172,7 +169,6 @@ export const UNIFIED_PLANS = Object.freeze({
     annualPriceLabel: "$30K/yr",
     billingNote: "Annual contract ($30,000/yr floor; AWS/GCP Marketplace eligible). Security Pack + SLA included.",
     defaultHardCapLabel: "Contract cap + custom alerts",
-    seatsLabel: "$0/seat (unlimited builders & viewers)",
     workspacesLabel: "Unlimited workspaces",
     concurrencyLabel: "10,000+ concurrent sandboxes (dedicated/BYOC)",
     maxSessionLabel: "Unlimited persistent sessions",
@@ -221,18 +217,18 @@ export const SECURITY_PACK_ADDON = Object.freeze({
   bullets: Object.freeze([
     "SAML SSO & Custom RBAC roles",
     "HIPAA BAA & cryptographic ZDR attestation",
-    "Inline PII/PHI vault masking & IP allow-list",
+    "Inline PII/PHI vault masking",
     "Audit-log export & scheduled SIEM / data-lake export",
   ]),
 });
 
-// Dedicated Warm Pool add-on (50 warm-pool microVMs per pack), optional on Team & Business.
+// Dedicated Warm Pool add-on (50 warm-pool isolated containers per pack), optional on Team & Business.
 // Keeps BURST_PACK_ADDON and WARM_POOL_ADDON exports and API key aliases working while
-// accurately reflecting what the pack reserves (50 warm-pool microVMs, not concurrency slots).
+// accurately reflecting what the pack reserves (50 warm-pool isolated containers, not concurrency slots).
 export const BURST_PACK_ADDON = Object.freeze({
   key: "concurrency_burst_pack",
   warmPoolKey: "warm_pools",
-  name: "Dedicated Warm Pool (50 warm-pool microVMs)",
+  name: "Dedicated Warm Pool (50 warm-pool isolated containers)",
   shortName: "Dedicated Warm Pool",
   eligiblePlans: Object.freeze(["team", "business"]),
   monthlyFeeUsd: 200,
@@ -387,15 +383,30 @@ export function resolveCatalogAddons(pricingV2) {
       ? Number(liveBurst.max_quantity)
       : BURST_PACK_ADDON.maxPacks;
 
+  const liveSecurityFeatures = Array.isArray(liveSecurity?.features)
+    ? liveSecurity.features
+    : [];
+  const includesIpAllowlist = liveSecurityFeatures.includes("ip_allowlist");
+  const securityBullets = includesIpAllowlist
+    ? Object.freeze([
+        "SAML SSO & Custom RBAC roles",
+        "HIPAA BAA & cryptographic ZDR attestation",
+        "Inline PII/PHI vault masking & IP allow-list",
+        "Audit-log export & scheduled SIEM / data-lake export",
+      ])
+    : SECURITY_PACK_ADDON.bullets;
+
   return {
     securityPack: Object.freeze({
       ...SECURITY_PACK_ADDON,
       monthlyFeeUsd: securityMonthlyUsd,
       priceLabel: `+$${securityMonthlyUsd.toLocaleString("en-US")}/mo`,
+      includesIpAllowlist,
+      bullets: securityBullets,
     }),
     burstPack: Object.freeze({
       ...BURST_PACK_ADDON,
-      name: `Dedicated Warm Pool (${sandboxesPerPack} warm-pool microVMs)`,
+      name: `Dedicated Warm Pool (${sandboxesPerPack} warm-pool isolated containers)`,
       monthlyFeeUsd: burstMonthlyUsd,
       sandboxesPerPack,
       maxPacks,
@@ -617,71 +628,6 @@ export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
   }),
 ]);
 
-export const COMPETITOR_PRICING_BENCHMARKS = Object.freeze({
-  checkedAt: "2026-12-08",
-  omega: Object.freeze({
-    name: "Omega (Future AGI)",
-    cpuUsdPerVcpuHour: 0.048,
-    ramUsdPerGibHour: 0.015,
-    referenceContainerHourUsd: 0.156,
-    seatUsdMonthly: 0,
-  }),
-  vercel: Object.freeze({
-    name: "Vercel Sandbox / Fluid Compute",
-    cpuUsdPerVcpuHour: 0.128,
-    ramUsdPerGibHour: 0.0212,
-    referenceContainerHourUsd: 0.3408,
-    seatUsdMonthly: 20,
-    snapshotUsdPerGbMonth: 0.08,
-  }),
-  modal: Object.freeze({
-    name: "Modal Sandboxes",
-    cpuUsdPerVcpuHour: 0.0707,
-    ramUsdPerGibHour: 0.024,
-    referenceContainerHourUsd: 0.2374,
-    seatUsdMonthly: 0,
-  }),
-  e2b: Object.freeze({
-    name: "E2B / Daytona",
-    cpuUsdPerVcpuHour: 0.0504,
-    ramUsdPerGibHour: 0.0162,
-    referenceContainerHourUsd: 0.1656,
-    proBaseMonthlyUsd: 150,
-  }),
-  daytona: Object.freeze({
-    name: "Daytona",
-    cpuUsdPerVcpuHour: 0.0504,
-    ramUsdPerGibHour: 0.0162,
-    referenceContainerHourUsd: 0.1656,
-    h100UsdPerHour: 4.29,
-  }),
-  langsmith: Object.freeze({
-    name: "LangSmith + LangGraph Platform",
-    plusSeatUsdMonthly: 39,
-  }),
-});
-
-export const WHY_OMEGA_PILLARS = Object.freeze([
-  Object.freeze({
-    key: "cost",
-    title: "Active-only Sandboxes & GPUs ($0 idle)",
-    detail:
-      "$0.048/vCPU-hr + $0.015/GiB-hr ($0.156/hr for 2 vCPU / 4 GiB) + 9 GPU tiers (T4 $0.50 → B200 $6.49). Paused sandboxes and approval-wait bill $0.00.",
-  }),
-  Object.freeze({
-    key: "gateway",
-    title: "0% Model Markup & Managed MCP",
-    detail:
-      "0.0% markup on Managed & BYOK model traffic, $0/req unlogged proxy, optional Log Storage toggle ($0.50/GB raw / $1.00/GB indexed), and $0.24/1K BYO MCP.",
-  }),
-  Object.freeze({
-    key: "memory",
-    title: "Living Memory (BAR-Mem v4) with $0 Recalls",
-    detail:
-      "Sub-100ms Zero-Vector Recalls at $0.00, $0.15/GB-mo storage (1/5/25 GB included), $1.50/1M text ingest, and Graph Explorer UI free on every plan.",
-  }),
-]);
-
 export const HOSTED_SANDBOX_COPY = Object.freeze({
   sectionTitle: "Active-Only Sandboxes, GPUs & Full-Stack Platform Rates",
   sectionDescription:
@@ -707,11 +653,6 @@ function roundUsd(value) {
 function roundUsd2(value) {
   if (!Number.isFinite(value) || value <= 0) return 0;
   return Math.round((value + Number.EPSILON) * 100) / 100;
-}
-
-function savingsPct(omegaUsd, competitorUsd) {
-  if (!Number.isFinite(competitorUsd) || competitorUsd <= 0) return 0;
-  return Math.max(0, Math.round(((competitorUsd - omegaUsd) / competitorUsd) * 1000) / 10);
 }
 
 /**
@@ -761,171 +702,6 @@ export function estimateSandboxSizeHourlyUsd(cpus, memoryMb) {
     nonNegative(cpus) * HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour +
       gib * HOSTED_SANDBOX_RATES.ramUsdPerGibHour,
   );
-}
-
-/**
- * Calculate full-stack monthly Omega cost (Sandboxes + GPUs + Snapshots +
- * Deployments + Living Memory / Postgres / Redis-KV / Object Store) and side-by-side
- * compute & seat comparison against Vercel, Modal, E2B/Daytona, and LangSmith.
- */
-export function calculateFullStackEstimate({
-  sandboxVcpuHours = 0,
-  sandboxGibHours = 0,
-  egressGb = 0,
-  storageGbMonths = 0,
-  snapshotGbMonths = 0,
-  gpuTierId = "none",
-  gpuHours = 0,
-  paused = false,
-  deploymentVcpuHours = 0,
-  deploymentGibHours = 0,
-  managedMemoryGb = 0,
-  managedPostgresCuHours = 0,
-  managedPostgresStorageGb = 0,
-  managedKvCommandsK = 0,
-  managedKvStorageGb = 0,
-  objectStorageGb = 0,
-  teamSeats = 0,
-} = {}) {
-  const activeSandboxVcpu = paused ? 0 : nonNegative(sandboxVcpuHours);
-  const activeSandboxGib = paused ? 0 : nonNegative(sandboxGibHours);
-  const baseSandbox = calculateHostedSandboxCost({
-    vcpuHours: activeSandboxVcpu,
-    gibHours: activeSandboxGib,
-    egressGb,
-    storageGbMonths,
-  });
-
-  const billableSnapshots = Math.max(
-    0,
-    nonNegative(snapshotGbMonths) - HOSTED_SANDBOX_RATES.snapshotFreeGb,
-  );
-  const snapshotUsd = roundUsd(
-    billableSnapshots * HOSTED_SANDBOX_RATES.snapshotUsdPerGbMonth,
-  );
-
-  const gpuTier = SANDBOX_GPU_TIERS.find((g) => g.id === gpuTierId) || null;
-  const activeGpuHours = paused || !gpuTier ? 0 : nonNegative(gpuHours);
-  const gpuUsd = roundUsd(
-    gpuTier ? activeGpuHours * gpuTier.usdPerGpuHour : 0,
-  );
-
-  const activeDeployVcpu = paused ? 0 : nonNegative(deploymentVcpuHours);
-  const activeDeployGib = paused ? 0 : nonNegative(deploymentGibHours);
-  const deploymentComputeUsd = roundUsd(
-    activeDeployVcpu * DEPLOYMENT_AND_STATE_RATES.deploymentCpuUsdPerVcpuHour +
-      activeDeployGib * DEPLOYMENT_AND_STATE_RATES.deploymentRamUsdPerGibHour,
-  );
-
-  const memoryUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(managedMemoryGb) -
-        DEPLOYMENT_AND_STATE_RATES.managedMemoryFreeGbPerMonth,
-    ) * DEPLOYMENT_AND_STATE_RATES.managedMemoryUsdPerGbMonth,
-  );
-  const postgresComputeUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(managedPostgresCuHours) -
-        DEPLOYMENT_AND_STATE_RATES.managedPostgresFreeCuHoursPerMonth,
-    ) * DEPLOYMENT_AND_STATE_RATES.managedPostgresComputeUsdPerCuHour,
-  );
-  const postgresStorageUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(managedPostgresStorageGb) -
-        DEPLOYMENT_AND_STATE_RATES.managedPostgresFreeStorageGb,
-    ) * DEPLOYMENT_AND_STATE_RATES.managedPostgresStorageUsdPerGbMonth,
-  );
-  const kvCommands = nonNegative(managedKvCommandsK) * 1000;
-  const kvCommandsUsd = roundUsd(
-    (Math.max(
-      0,
-      kvCommands - DEPLOYMENT_AND_STATE_RATES.managedKvFreeCommandsPerMonth,
-    ) /
-      100_000) *
-      DEPLOYMENT_AND_STATE_RATES.managedKvUsdPer100kCommands,
-  );
-  const kvStorageUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(managedKvStorageGb) -
-        DEPLOYMENT_AND_STATE_RATES.managedKvFreeStorageGb,
-    ) * DEPLOYMENT_AND_STATE_RATES.managedKvStorageUsdPerGbMonth,
-  );
-  const objectStorageUsd = roundUsd(
-    Math.max(
-      0,
-      nonNegative(objectStorageGb) -
-        DEPLOYMENT_AND_STATE_RATES.objectStorageFreeGb,
-    ) * DEPLOYMENT_AND_STATE_RATES.objectStorageUsdPerGbMonth,
-  );
-
-  const stateLayerUsd = roundUsd(
-    memoryUsd +
-      postgresComputeUsd +
-      postgresStorageUsd +
-      kvCommandsUsd +
-      kvStorageUsd +
-      objectStorageUsd,
-  );
-  const totalUsd = roundUsd(
-    baseSandbox.totalUsd +
-      snapshotUsd +
-      gpuUsd +
-      deploymentComputeUsd +
-      stateLayerUsd,
-  );
-
-  const totalCpuH = activeSandboxVcpu + activeDeployVcpu;
-  const totalGibH = activeSandboxGib + activeDeployGib;
-  const omegaComputeUsd = roundUsd(
-    baseSandbox.cpuUsd + baseSandbox.ramUsd + gpuUsd + deploymentComputeUsd,
-  );
-  const gpuModalUsd = gpuTier
-    ? activeGpuHours * gpuTier.modalReferenceUsdPerGpuHour
-    : 0;
-  const vercelComputeUsd = roundUsd2(
-    totalCpuH * COMPETITOR_PRICING_BENCHMARKS.vercel.cpuUsdPerVcpuHour +
-      totalGibH * COMPETITOR_PRICING_BENCHMARKS.vercel.ramUsdPerGibHour +
-      gpuModalUsd,
-  );
-  const modalComputeUsd = roundUsd2(
-    totalCpuH * COMPETITOR_PRICING_BENCHMARKS.modal.cpuUsdPerVcpuHour +
-      totalGibH * COMPETITOR_PRICING_BENCHMARKS.modal.ramUsdPerGibHour +
-      gpuModalUsd,
-  );
-  const e2bDaytonaComputeUsd = roundUsd2(
-    totalCpuH * COMPETITOR_PRICING_BENCHMARKS.e2b.cpuUsdPerVcpuHour +
-      totalGibH * COMPETITOR_PRICING_BENCHMARKS.e2b.ramUsdPerGibHour +
-      gpuModalUsd,
-  );
-  const seats = Math.floor(nonNegative(teamSeats));
-  const langsmithSeatCostUsd = roundUsd2(
-    seats * COMPETITOR_PRICING_BENCHMARKS.langsmith.plusSeatUsdMonthly,
-  );
-  const vercelSeatCostUsd = roundUsd2(
-    seats * COMPETITOR_PRICING_BENCHMARKS.vercel.seatUsdMonthly,
-  );
-
-  return {
-    sandboxUsd: roundUsd(baseSandbox.totalUsd + snapshotUsd),
-    gpuUsd,
-    deploymentComputeUsd,
-    stateLayerUsd,
-    totalUsd,
-    comparison: {
-      vercelComputeUsd,
-      modalComputeUsd,
-      e2bDaytonaComputeUsd,
-      langsmithSeatCostUsd,
-      vercelSeatCostUsd,
-      savingsVsVercelPct: savingsPct(omegaComputeUsd, vercelComputeUsd),
-      savingsVsModalPct: savingsPct(omegaComputeUsd, modalComputeUsd),
-      savingsVsE2bPct: savingsPct(omegaComputeUsd, e2bDaytonaComputeUsd),
-    },
-  };
 }
 
 // ── Monthly Spend Estimator (pure client-side math) ─────────────────────────

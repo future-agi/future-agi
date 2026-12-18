@@ -146,7 +146,11 @@ so `./bin/install --no-up -y` adds exactly the keys `check` names as missing.
 
 Production installs are configured by `deploy/setup.sh`, and their bootstrap
 jobs only check the schema: the release's initialization jobs apply it, and
-they have to run on the new images before those images start. So a production
+they have to run on the new images before those images start. When
+`deploy/.env.production` has no `FI_API_SECRET_PEPPER` of its own (unset, empty,
+the published default or a `CHANGEME-` placeholder), `bin/update --production`
+refuses before planning: run `./deploy/setup.sh --skip-up`, which sets one and
+keeps the previous value in `FI_API_SECRET_PEPPERS_RETIRED`. So a production
 update has two steps around your initialization jobs:
 
 ```bash
@@ -164,6 +168,10 @@ two steps the old release keeps running; do not run `docker compose up` or
 backup taken at `apply --stage` is the one to restore from: run the jobs soon
 after staging, or take a fresh backup first if the old release kept writing
 data in between. To abandon a staged update, roll it back.
+
+For the production admin-token rotation overlay, check out the target release,
+including its updater and production Compose helper, before staging or running
+initialization. Do not pair an older updater with the target overlay alone.
 
 `apply --stage` and `check` print the Compose command to run the jobs with:
 it carries this install's `--env-file` and both compose files, which matters
@@ -836,7 +844,7 @@ verified but not qualified for this particular installation.
 | `platform_not_rehearsed` | The exact transition was not rehearsed on this host's platform (for example arm64). |
 | `deployment_files_mismatch` | The checkout's Compose or bootstrap files differ from the authenticated retained deployment or the enrolled baseline. |
 | `unsupported_installation`, `ownership_unconfirmed` | The topology, profiles, restart policy, mount/volume layout or Docker-project ownership is outside the supported contract or cannot be proved. |
-| `required_env_missing` | The install's env file lacks a setting required by the candidate release. |
+| `required_env_missing` | The install's env file lacks a setting required by the candidate release, or `FI_API_SECRET_PEPPER` / `FI_API_SECRET_PEPPERS_RETIRED` is exported in the process environment or has unsafe `.env` syntax that cannot be safely decoded for rotation (an unset, empty, published-default or `CHANGEME-` pepper in a valid `.env` is rotated automatically during the update, retiring the previous value in `FI_API_SECRET_PEPPERS_RETIRED`). |
 | `configuration_changed` | `.env`, the Compose configuration, the running images or the recorded setup changed since setup or the last automatic update. |
 | `image_digest_mismatch` | A running or prefetched image does not match the digest authenticated by the signed manifest. |
 | `running_versions_unknown`, `mixed_running_versions` | The updater cannot establish one coherent version for the running app images. |
