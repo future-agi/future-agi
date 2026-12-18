@@ -103,9 +103,14 @@ CROSS_TOP = 4
 # The catch-all topic's name (any case), left out of the other lens's bars.
 OTHER_TOPIC_NAME = "other"
 CROSS_MIN_SHARE = 0.10
-# Implicit signals (SPEC.md:92): 5 points above the project is a lift.
+# Implicit signals (SPEC.md:92).
 SIGNAL_KEYS = ("reasked", "corrected", "left_mid", "asked_human")
-SIGNAL_LIFT = 0.05
+# A silent failure, by the Topics list's rule (``analytics.silent_signal``):
+# some signal at twice the project's rate and 10 points above it, with
+# errors logged on at most 2% of the units.
+SILENT_LIFT = 2.0
+SILENT_POINTS = 0.10
+SILENT_MAX_ERRORS = 0.02
 # Which groups.
 MAX_CARDS = 3
 TOP_VALUES = 10
@@ -1588,15 +1593,25 @@ def _silent_failure(ctx, signals: dict) -> bool:
     and the row it came from agree: 30 or more units, errors logged on at
     most 2% of them, yet some signal at least twice the project's rate and
     10 points above it. The topic's counts come from its row's read; the
-    project's rates are the page's own averages."""
-    analytics = _optional("analytics")
-    group = ((ctx.row_context or {}).get("now") or {}).get(ctx.tid)
-    if analytics is None or not group or not signals:
+    project's rates are the page's own averages. Without that read, the same
+    rule runs on the page's own counts."""
+    if not signals:
         return False
     base = {
         key: float(item.get("project_rate") or 0.0) for key, item in signals.items()
     }
-    return bool(analytics.silent_signal(group, base))
+    analytics = _optional("analytics")
+    group = ((ctx.row_context or {}).get("now") or {}).get(ctx.tid)
+    if analytics is not None and group:
+        return bool(analytics.silent_signal(group, base))
+    n = ctx.n_now
+    if n < MIN_N or ctx.summary_now["erroring"] > SILENT_MAX_ERRORS * n:
+        return False
+    return any(
+        (item.get("rate") or 0.0) >= SILENT_LIFT * base[key]
+        and (item.get("rate") or 0.0) >= base[key] + SILENT_POINTS - 1e-9
+        for key, item in signals.items()
+    )
 
 
 # Chips a one-topic read can't decide: "Costs the most" compares the topic
