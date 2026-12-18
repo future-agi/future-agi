@@ -114,7 +114,7 @@ class TestRunBilledEval:
         assert recorded["request"].version_number == 3
         assert result["value"] == "Passed"
 
-    def test_run_eval_still_bills_user_organization(self, monkeypatch):
+    def test_run_eval_bills_the_given_organization(self, monkeypatch):
         recorded: dict = {}
 
         def fake_log(*args, **kwargs):
@@ -132,8 +132,10 @@ class TestRunBilledEval:
         monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
 
         org = SimpleNamespace(id="org-id")
-        user = SimpleNamespace(id="user-id", organization=org)
-        evaluations._run_eval(_template(), {}, None, user, None)
+        user = SimpleNamespace(
+            id="user-id", organization=SimpleNamespace(id="home-org")
+        )
+        evaluations._run_eval(_template(), {}, None, user, None, organization=org)
 
         assert recorded["kwargs"]["organization"] is org
         assert recorded["kwargs"]["reference_id"] == "user-id"
@@ -197,8 +199,9 @@ class TestRunBilledEval:
             _template(),
             {},
             None,
-            SimpleNamespace(id="user-id", organization=SimpleNamespace(id="user-org")),
+            SimpleNamespace(id="user-id"),
             None,
+            organization=SimpleNamespace(id="user-org"),
         )
 
         assert usage_emit.call_count == 1

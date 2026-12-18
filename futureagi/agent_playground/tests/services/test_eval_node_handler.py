@@ -12,6 +12,7 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from agent_playground.models.choices import NodeType, PortDirection
 from agent_playground.models.edge import Edge
+from agent_playground.models.graph import Graph
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
@@ -265,7 +266,8 @@ class TestEvalHandlerCreate:
             other_org, "ap-node-handler-other-org-check"
         )
 
-        with pytest.raises(ValidationError, match="eval template not found"):
+        # Caller scope that does not own the graph is refused before the handler runs.
+        with pytest.raises(Graph.DoesNotExist):
             node_crud.create_node(
                 graph_version,
                 {
