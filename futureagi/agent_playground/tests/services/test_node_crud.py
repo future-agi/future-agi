@@ -1100,12 +1100,12 @@ class TestUpdateNode:
             output_port.refresh_from_db()
             assert output_port.deleted
 
-    @pytest.mark.usefixtures("node_as_llm")
     @pytest.mark.parametrize("relink", [False, True], ids=["edit", "relink"])
     def test_patch_locks_templates_before_first_port_write(
         self,
         node,
         output_port,
+        node_as_llm,
         draft_prompt_version,
         other_prompt_template,
         organization,
