@@ -15,7 +15,10 @@ current organization and workspace. Fail closed at every step:
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
+import time
 from uuid import UUID
 
 from rest_framework.exceptions import (
@@ -23,6 +26,7 @@ from rest_framework.exceptions import (
     AuthenticationFailed,
     PermissionDenied,
     Throttled,
+    ValidationError,
 )
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
@@ -30,6 +34,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
+from accounts.host_events.config import load_shared_secret
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -70,6 +75,47 @@ VIEWER_MESSAGE = " ".join(
 )
 THROTTLED_MESSAGE = get_error_message("OMEGA_SESSION_THROTTLED")
 SIGNER_UNAVAILABLE_MESSAGE = "Omega delegation is unavailable."
+GATEWAY_BATCH_SIGNATURE_HEADER = "X-Omega-Gateway-Batch-Signature"
+GATEWAY_BATCH_DOMAIN = "omega-gateway-api-key-batch/v1\n"
+GATEWAY_BATCH_MAX_CLOCK_SKEW_SECONDS = 30
+_GATEWAY_BATCH_SIGNATURE_RE = re.compile(
+    r"t=(\d+),kid=([A-Za-z0-9][A-Za-z0-9_.-]{0,63}),v1=([0-9a-f]{64})\Z",
+    re.ASCII,
+)
+
+
+def _is_trusted_gateway_batch_request(request, *, audience: str, count: int) -> bool:
+    """Verify that a batched API-key exchange was signed by the trusted internal omega-gateway.
+
+    Direct external API-key callers cannot produce this HMAC signature and continue to receive
+    400 on any batched request.
+    """
+    signing = load_shared_secret()
+    if signing is None:
+        return False
+    expected_key_id, secret = signing
+    header = request.headers.get(GATEWAY_BATCH_SIGNATURE_HEADER, "")
+    match = _GATEWAY_BATCH_SIGNATURE_RE.fullmatch(header)
+    if match is None:
+        return False
+    ts_str, key_id, provided_sig = match.groups()
+    try:
+        timestamp = int(ts_str)
+    except ValueError:
+        return False
+    if abs(time.time() - timestamp) > GATEWAY_BATCH_MAX_CLOCK_SKEW_SECONDS:
+        return False
+    if not hmac.compare_digest(key_id, expected_key_id):
+        return False
+    api_key = request.headers.get("X-Api-Key", "")
+    if not api_key:
+        return False
+    api_key_sha256 = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    message = (
+        f"{GATEWAY_BATCH_DOMAIN}{timestamp}.{audience}.{count}.{api_key_sha256}"
+    ).encode("ascii")
+    expected_sig = hmac.new(secret, message, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected_sig, provided_sig)
 
 
 def _scope_display_name(scope):
@@ -156,9 +202,19 @@ class OmegaSessionExchangeView(APIView):
                     "This purpose requires a browser session.",
                     code="omega_purpose_human_only",
                 )
-            # Bounded single-use batches (count <= MAX_BATCH) let the gateway keep synchronous
-            # session exchanges off high-concurrency API-key hot paths while preserving single-use
-            # jti/nonce replay protection in Omega EE and short gateway pool TTLs.
+            # Direct external API-key callers cannot batch: keys are minted one per request so a
+            # direct caller never obtains 8x45s assertions per throttle unit. Only the trusted
+            # internal omega-gateway, authenticated via domain-separated HMAC with the shared
+            # host-events secret, may request bounded single-use batches (count <= MAX_BATCH) for
+            # its revocation-checked assertion pool.
+            if data.get("count") is not None and not _is_trusted_gateway_batch_request(
+                request,
+                audience=data["audience"],
+                count=data["count"],
+            ):
+                raise ValidationError(
+                    {"count": ["Batch assertions require a browser session."]}
+                )
             key_id = getattr(request, "omega_api_key_id", None)
             if not key_is_current(key_id, request.user, organization):
                 raise refused()

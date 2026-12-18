@@ -1,5 +1,5 @@
 // Bounded, short-TTL LRU pool of single-use customer assertions for admitted API-key calls,
-// paired with singleflight batch-mint coalescing.
+// paired with singleflight batch-mint coalescing and key-wide revocation eviction.
 //
 // Each assertion minted by Future AGI carries fresh `jti` and `nonce` replay identifiers that
 // Omega EE consumes once. To keep synchronous session-exchange calls off the API-key hot path
@@ -13,11 +13,16 @@
 // - TTL is strictly clamped below `claims.exp - refreshSkewMs`, never retaining expired or
 //   soon-to-expire assertions, errors, refusals, or non-API-key credentials.
 // - Every `pop()` removes the assertion from the pool so no `jti`/`nonce` is ever handed out twice.
-// - `delete(key)` immediately evicts the scope queue and marks any in-flight batch for that scope
-//   invalidated so a stale mint settling after a 401/403 revocation can never repopulate the pool.
+// - Secondary indexes (`apiKeyDigest`, `apiKeyHash`, `legacyDigest`) allow `deleteByApiKeyDigest`,
+//   `deleteByApiKeyHash`, and `deleteByRevocationToken` to immediately evict EVERY scope queue and
+//   invalidate EVERY in-flight batch for a revoked key across all sandboxes/targets.
+// - `acquire()` runs an optional `isRevoked(hit)` guard before returning any pooled assertion; if
+//   revoked or unavailable (fail-closed), it evicts/bypasses the pool and falls through to a fresh
+//   synchronous single-token exchange against Django.
 import crypto from "node:crypto";
 import { ASSERTION_AUDIENCE } from "./assertion.mjs";
 import { selectionHeaders } from "./credential.mjs";
+import { API_KEY_REVOCATION_PREFIX } from "./revocation.mjs";
 
 export const ASSERTION_POOL_MAX_BATCH = 8;
 
@@ -177,10 +182,16 @@ export function createAssertionPool({
     throw new RangeError("refreshSkewMs must be >= 0");
   }
 
-  // LRU map of scopeKey -> array of unused `{ token, claims, expiresAt, jti }`
+  // LRU map of scopeKey -> array of unused `{ token, claims, expiresAt, mintedAt, jti }`
   const entries = new Map();
   // Active singleflight batch exchanges per scopeKey -> array of flight records
   const inflight = new Map();
+  // Secondary key indexes so revoking an API key drops EVERY scope and in-flight batch for it.
+  const keyMeta = new Map();
+  const byApiKeyDigest = new Map();
+  const byApiKeyHash = new Map();
+  const byLegacyDigest = new Map();
+
   const stats = {
     hits: 0,
     misses: 0,
@@ -191,6 +202,49 @@ export function createAssertionPool({
   };
 
   const enabled = () => ttlMs > 0 && batchSize > 1;
+
+  const addIndex = (map, indexKey, scopeKey) => {
+    if (!indexKey) return;
+    let set = map.get(indexKey);
+    if (!set) {
+      set = new Set();
+      map.set(indexKey, set);
+    }
+    set.add(scopeKey);
+  };
+
+  const removeIndex = (map, indexKey, scopeKey) => {
+    if (!indexKey) return;
+    const set = map.get(indexKey);
+    if (!set) return;
+    set.delete(scopeKey);
+    if (set.size === 0) map.delete(indexKey);
+  };
+
+  const trackKeyMeta = (scopeKey, meta) => {
+    if (!meta) return;
+    const prev = keyMeta.get(scopeKey) || {};
+    const next = {
+      apiKeyDigest: meta.apiKeyDigest || prev.apiKeyDigest || "",
+      apiKeyHash: meta.apiKeyHash || prev.apiKeyHash || "",
+      legacyDigest: meta.legacyDigest || prev.legacyDigest || "",
+    };
+    if (!next.apiKeyDigest && !next.apiKeyHash && !next.legacyDigest) return;
+    keyMeta.set(scopeKey, next);
+    addIndex(byApiKeyDigest, next.apiKeyDigest, scopeKey);
+    addIndex(byApiKeyHash, next.apiKeyHash, scopeKey);
+    addIndex(byLegacyDigest, next.legacyDigest, scopeKey);
+  };
+
+  const untrackKeyMetaIfIdle = (scopeKey) => {
+    if (entries.has(scopeKey) || inflight.has(scopeKey)) return;
+    const meta = keyMeta.get(scopeKey);
+    if (!meta) return;
+    removeIndex(byApiKeyDigest, meta.apiKeyDigest, scopeKey);
+    removeIndex(byApiKeyHash, meta.apiKeyHash, scopeKey);
+    removeIndex(byLegacyDigest, meta.legacyDigest, scopeKey);
+    keyMeta.delete(scopeKey);
+  };
 
   const pop = (key, ts = now()) => {
     if (!enabled()) {
@@ -217,6 +271,7 @@ export function createAssertionPool({
     }
     if (queue.length === 0) {
       entries.delete(key);
+      untrackKeyMetaIfIdle(key);
     } else {
       // Refresh LRU position.
       entries.delete(key);
@@ -227,12 +282,21 @@ export function createAssertionPool({
       return null;
     }
     stats.hits += 1;
-    return { token: found.token, claims: found.claims, fromPool: true };
+    return {
+      token: found.token,
+      claims: found.claims,
+      mintedAt: found.mintedAt,
+      fromPool: true,
+    };
   };
 
-  const push = (key, credentials, ts = now()) => {
+  const push = (key, credentials, ts = now(), meta = null) => {
     if (!enabled()) return 0;
     const list = Array.isArray(credentials) ? credentials : [credentials];
+    const mintedAt =
+      meta && Number.isFinite(meta.mintedAt) && meta.mintedAt > 0
+        ? meta.mintedAt
+        : ts;
     const valid = [];
     for (const item of list) {
       if (!isUsableCredential(item, ts, refreshSkewMs)) continue;
@@ -243,6 +307,10 @@ export function createAssertionPool({
         token: item.token,
         claims: item.claims,
         expiresAt: ts + effectiveTtlMs,
+        mintedAt:
+          Number.isFinite(item.mintedAt) && item.mintedAt > 0
+            ? item.mintedAt
+            : mintedAt,
         jti: item.claims.jti,
       });
     }
@@ -265,6 +333,7 @@ export function createAssertionPool({
         const oldest = entries.keys().next().value;
         if (oldest !== undefined) {
           entries.delete(oldest);
+          untrackKeyMetaIfIdle(oldest);
           stats.evictions += 1;
         }
       }
@@ -285,6 +354,9 @@ export function createAssertionPool({
     }
     if (queue.length > 0) {
       entries.set(key, queue);
+      trackKeyMeta(key, meta);
+    } else {
+      untrackKeyMetaIfIdle(key);
     }
     return added;
   };
@@ -301,10 +373,39 @@ export function createAssertionPool({
       }
       invalidated = true;
     }
+    untrackKeyMetaIfIdle(key);
     if (invalidated) {
       stats.invalidations += 1;
     }
     return invalidated;
+  };
+
+  const invalidateIndex = (map, indexKey) => {
+    if (!indexKey) return 0;
+    const scopes = map.get(indexKey);
+    if (!scopes || scopes.size === 0) return 0;
+    let count = 0;
+    for (const scopeKey of [...scopes]) {
+      if (invalidate(scopeKey)) count += 1;
+    }
+    return count;
+  };
+
+  const deleteByApiKeyDigest = (apiKeyDigest) =>
+    invalidateIndex(byApiKeyDigest, apiKeyDigest);
+
+  const deleteByApiKeyHash = (apiKeyHash) =>
+    invalidateIndex(byApiKeyHash, apiKeyHash);
+
+  const deleteByLegacyDigest = (legacyDigest) =>
+    invalidateIndex(byLegacyDigest, legacyDigest);
+
+  const deleteByRevocationToken = (token) => {
+    if (typeof token !== "string" || token.length === 0) return 0;
+    if (token.startsWith(API_KEY_REVOCATION_PREFIX)) {
+      return deleteByApiKeyHash(token.slice(API_KEY_REVOCATION_PREFIX.length));
+    }
+    return deleteByLegacyDigest(token) + deleteByApiKeyDigest(token);
   };
 
   const clear = () => {
@@ -314,16 +415,33 @@ export function createAssertionPool({
         flight.invalidated = true;
       }
     }
+    if (inflight.size === 0) {
+      keyMeta.clear();
+      byApiKeyDigest.clear();
+      byApiKeyHash.clear();
+      byLegacyDigest.clear();
+    }
   };
 
   /**
    * Acquire one unique single-use assertion for `key`:
-   * 1. Pop an unused, unexpired assertion from the scoped LRU pool (0ms fast path).
+   * 1. Pop an unused, unexpired assertion from the scoped LRU pool. If `options.isRevoked` is
+   *    provided, verify revocation before returning: if revoked (or if the check fails/is
+   *    unavailable), evict/bypass the pool and run a fresh synchronous `mintBatch(1)`.
    * 2. Otherwise coalesce onto an in-flight batch for `key` with spare slot capacity.
    * 3. Otherwise start a new batch exchange (`count = batchSize`) and distribute distinct
-   *    assertions across all coalesced waiters, storing any leftover unused assertions in the pool.
+   *    assertions across all coalesced waiters, storing leftover unused assertions in the pool
+   *    only if the flight was not invalidated/revoked.
    */
-  const acquire = async (key, mintBatch) => {
+  const acquire = async (key, mintBatch, options = {}) => {
+    const meta = options
+      ? {
+          apiKeyDigest: options.apiKeyDigest || "",
+          apiKeyHash: options.apiKeyHash || "",
+          legacyDigest: options.legacyDigest || "",
+        }
+      : null;
+
     if (!enabled()) {
       stats.exchanges += 1;
       const minted = await mintBatch(1);
@@ -331,7 +449,31 @@ export function createAssertionPool({
     }
 
     const hit = pop(key);
-    if (hit) return hit;
+    if (hit) {
+      if (typeof options?.isRevoked === "function") {
+        let status;
+        try {
+          status = await options.isRevoked(hit);
+        } catch {
+          status = { revoked: false, unavailable: true };
+        }
+        const revoked =
+          status === true || Boolean(status && status.revoked);
+        const unavailable = Boolean(status && status.unavailable);
+        if (revoked || unavailable) {
+          if (revoked) {
+            if (meta?.apiKeyHash) deleteByApiKeyHash(meta.apiKeyHash);
+            if (meta?.apiKeyDigest) deleteByApiKeyDigest(meta.apiKeyDigest);
+            if (meta?.legacyDigest) deleteByLegacyDigest(meta.legacyDigest);
+            invalidate(key);
+          }
+          stats.exchanges += 1;
+          const direct = await mintBatch(1);
+          return direct?.token ? { ...direct, fromPool: false } : direct;
+        }
+      }
+      return hit;
+    }
 
     let flights = inflight.get(key);
     if (flights) {
@@ -352,8 +494,10 @@ export function createAssertionPool({
       }
     }
 
+    const mintStartedAt = now();
     const flight = {
       invalidated: false,
+      mintStartedAt,
       waiters: [],
     };
     const leaderPromise = new Promise((resolve, reject) => {
@@ -364,13 +508,16 @@ export function createAssertionPool({
       inflight.set(key, flights);
     }
     flights.push(flight);
+    trackKeyMeta(key, meta);
 
     const removeFlight = () => {
       const current = inflight.get(key);
-      if (!current) return;
-      const idx = current.indexOf(flight);
-      if (idx !== -1) current.splice(idx, 1);
-      if (current.length === 0) inflight.delete(key);
+      if (current) {
+        const idx = current.indexOf(flight);
+        if (idx !== -1) current.splice(idx, 1);
+        if (current.length === 0) inflight.delete(key);
+      }
+      untrackKeyMetaIfIdle(key);
     };
 
     stats.exchanges += 1;
@@ -400,6 +547,7 @@ export function createAssertionPool({
             waiters[i].resolve({
               token: item.token,
               claims: item.claims,
+              mintedAt: mintStartedAt,
               fromPool: i > 0,
             });
           }
@@ -409,8 +557,18 @@ export function createAssertionPool({
           for (let i = assignedCount; i < waiters.length; i += 1) {
             waiters[i].resolve({ __fallbackDirectMint: true });
           }
-          if (!flight.invalidated && usableTokens.length > assignedCount) {
-            push(key, usableTokens.slice(assignedCount), now());
+          const revokedDuringMint =
+            typeof options?.wasRevokedSince === "function" &&
+            Boolean(options.wasRevokedSince(mintStartedAt));
+          if (
+            !flight.invalidated &&
+            !revokedDuringMint &&
+            usableTokens.length > assignedCount
+          ) {
+            push(key, usableTokens.slice(assignedCount), now(), {
+              ...meta,
+              mintedAt: mintStartedAt,
+            });
           }
         },
         (error) => {
@@ -429,11 +587,18 @@ export function createAssertionPool({
     refreshSkewMs,
     stats,
     size: () => entries.size,
-    tokenCount: (key) => (key ? (entries.get(key)?.length ?? 0) : [...entries.values()].reduce((sum, q) => sum + q.length, 0)),
+    tokenCount: (key) =>
+      key
+        ? (entries.get(key)?.length ?? 0)
+        : [...entries.values()].reduce((sum, q) => sum + q.length, 0),
     has: (key) => (entries.get(key)?.length ?? 0) > 0,
     pop,
     push,
     delete: invalidate,
+    deleteByApiKeyDigest,
+    deleteByApiKeyHash,
+    deleteByLegacyDigest,
+    deleteByRevocationToken,
     clear,
     acquire,
   };

@@ -8,8 +8,10 @@
 // two steps are separate so the server can check a presented assertion before it reads a
 // body, and mint again after the body when a slow upload aged the first one (so
 // a 45 s key is never spent waiting for a slow upload).
+import crypto from "node:crypto";
 import { checkCustomerAssertion, looksLikeAssertion } from "./assertion.mjs";
 import { CHANNEL_TOKEN } from "./channel-token/manifest-credential.mjs";
+import { readSigningKey } from "./manifest-source.mjs";
 
 const BEARER = /^Bearer ([^\s]{1,8192})$/;
 
@@ -165,6 +167,82 @@ function sameBatchIdentity(a, b) {
 }
 
 const MAX_EXCHANGE_BATCH = 8;
+export const GATEWAY_BATCH_SIGNATURE_HEADER =
+  "x-omega-gateway-batch-signature";
+const GATEWAY_BATCH_DOMAIN = "omega-gateway-api-key-batch/v1\n";
+const BATCH_UNSUPPORTED_RE =
+  /batch assertions require a browser session|batch.*not supported|count.*not (?:supported|allowed)|unexpected field.*count|unknown field.*count/i;
+
+function collectStrings(value, depth = 0) {
+  if (depth > 4 || value === null || value === undefined) return [];
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value))
+    return value.flatMap((item) => collectStrings(item, depth + 1));
+  if (typeof value === "object")
+    return Object.values(value).flatMap((item) =>
+      collectStrings(item, depth + 1),
+    );
+  return [];
+}
+
+/**
+ * True only when a 400 issuer response specifically rejects API-key batching (`count`),
+ * preventing unrelated 400 errors from triggering a redundant fallback exchange.
+ */
+export function isBatchUnsupported400(body) {
+  if (!body || typeof body !== "object") return false;
+  const countErrors =
+    body.count ??
+    body.details?.count ??
+    body.errors?.count ??
+    (body.attr === "count" ? [body.detail, body.message] : null);
+  if (countErrors !== null && countErrors !== undefined) {
+    const texts = collectStrings(countErrors);
+    if (texts.some((text) => BATCH_UNSUPPORTED_RE.test(text))) return true;
+  }
+  const topTexts = [body.code, body.error, body.detail, body.message].filter(
+    (v) => typeof v === "string",
+  );
+  return topTexts.some(
+    (text) =>
+      text === "batch_not_supported" ||
+      text === "omega_batch_not_supported" ||
+      BATCH_UNSUPPORTED_RE.test(text),
+  );
+}
+
+/**
+ * Sign an internal omega-gateway API-key batch exchange request using the shared host-events
+ * secret (`OMEGA_HOST_EVENTS_SECRETS_FILE`). Returns null if signing is not configured or fails,
+ * so the caller fails closed to a single-token exchange.
+ */
+export function signGatewayBatchRequest(
+  config,
+  presented,
+  { audience = "omega-squad", count, now = Date.now() },
+) {
+  const secretsFile = config?.routeManifest?.secretsFile;
+  if (!secretsFile || !presented?.apiKey || !Number.isInteger(count) || count < 1) {
+    return null;
+  }
+  let signer;
+  try {
+    signer = readSigningKey(secretsFile, config.routeManifest?.keyId || "");
+  } catch {
+    return null;
+  }
+  const t = Math.floor(now / 1000);
+  const apiKeySha = crypto
+    .createHash("sha256")
+    .update(presented.apiKey, "utf8")
+    .digest("hex");
+  const message = `${GATEWAY_BATCH_DOMAIN}${t}.${audience}.${count}.${apiKeySha}`;
+  const v1 = crypto
+    .createHmac("sha256", signer.key)
+    .update(message, "ascii")
+    .digest("hex");
+  return `t=${t},kid=${signer.keyId},v1=${v1}`;
+}
 
 export async function mintFromCredential(
   presented,
@@ -183,7 +261,19 @@ export async function mintFromCredential(
     options.count > 1
       ? Math.min(options.count, MAX_EXCHANGE_BATCH)
       : 1;
-  const postExchange = async (count) => {
+  let activeCount = requestedCount;
+  let batchSignature = null;
+  if (activeCount > 1) {
+    batchSignature = signGatewayBatchRequest(config, presented, {
+      audience: "omega-squad",
+      count: activeCount,
+    });
+    // Fail closed to single-token exchange if gateway batch signing is not configured.
+    if (!batchSignature) {
+      activeCount = 1;
+    }
+  }
+  const postExchange = async (count, sig) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), config.requestTimeoutMs);
     try {
@@ -195,6 +285,7 @@ export async function mintFromCredential(
           ...exchangeHeaders(presented),
           ...selectionHeaders(request),
           ...traceHeaders,
+          ...(count > 1 && sig ? { [GATEWAY_BATCH_SIGNATURE_HEADER]: sig } : {}),
         },
         body: JSON.stringify(
           count > 1
@@ -208,15 +299,20 @@ export async function mintFromCredential(
     }
   };
   let response;
-  let activeCount = requestedCount;
+  let body;
   try {
-    response = await postExchange(activeCount);
-    // Graceful rolling-deploy compatibility: if an older issuer rejects `count` on an
-    // API-key exchange with 400, retry once with a standard single-token exchange.
-    if (activeCount > 1 && response.status === 400) {
-      await response.body?.cancel?.().catch(() => {});
+    response = await postExchange(activeCount, batchSignature);
+    body = await response.json().catch(() => ({}));
+    // Graceful rolling-deploy compatibility: only when an older issuer specifically rejects
+    // API-key batching with 400, retry once with a standard single-token exchange.
+    if (
+      activeCount > 1 &&
+      response.status === 400 &&
+      isBatchUnsupported400(body)
+    ) {
       activeCount = 1;
-      response = await postExchange(1);
+      response = await postExchange(1, null);
+      body = await response.json().catch(() => ({}));
     }
   } catch {
     return {
@@ -225,7 +321,6 @@ export async function mintFromCredential(
       reason: "issuer_unreachable",
     };
   }
-  const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 403 && body?.code === "omega_viewer_not_admitted") {
       return {

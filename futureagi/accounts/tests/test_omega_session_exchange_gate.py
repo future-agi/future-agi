@@ -6,7 +6,10 @@ checked by its status and its code, not the status alone.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import importlib
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -433,15 +436,57 @@ class TestApiKey:
         assert response.status_code == 401
         assert code_of(response) == "exchange_refused"
 
-    def test_key_can_batch_within_max_batch(
-        self, client, user, workspace, signer, rollout
-    ):
+    def test_key_cannot_batch(self, client, user, workspace, signer, rollout):
         key = make_key(user, user.organization, workspace)
         response = exchange(
             client,
             user.organization,
             workspace,
+            {"audience": AUDIENCE, "count": 2},
+            **key_headers(key),
+        )
+        assert response.status_code == 400
+
+    @staticmethod
+    def _configure_gateway_batch_secret(tmp_path, monkeypatch, *, key_id="gw-1"):
+        secret = b"s" * 48
+        secret_file = tmp_path / "omega-host-events.secret"
+        secret_file.write_bytes(secret)
+        secret_file.chmod(0o600)
+        monkeypatch.setenv("OMEGA_HOST_EVENTS_KEY_ID", key_id)
+        monkeypatch.setenv("OMEGA_HOST_EVENTS_SECRET_FILE", str(secret_file))
+        return key_id, secret
+
+    @staticmethod
+    def _gateway_batch_sig(
+        secret: bytes,
+        key_id: str,
+        api_key: str,
+        count: int,
+        *,
+        audience: str = AUDIENCE,
+        timestamp: int | None = None,
+    ) -> str:
+        ts = int(time.time()) if timestamp is None else timestamp
+        api_key_sha = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        msg = f"omega-gateway-api-key-batch/v1\n{ts}.{audience}.{count}.{api_key_sha}".encode(
+            "ascii"
+        )
+        digest = hmac.new(secret, msg, hashlib.sha256).hexdigest()
+        return f"t={ts},kid={key_id},v1={digest}"
+
+    def test_gateway_authenticated_api_key_can_batch_within_max_batch(
+        self, client, user, workspace, signer, rollout, tmp_path, monkeypatch
+    ):
+        key_id, secret = self._configure_gateway_batch_secret(tmp_path, monkeypatch)
+        key = make_key(user, user.organization, workspace)
+        sig = self._gateway_batch_sig(secret, key_id, key.api_key, 3)
+        response = exchange(
+            client,
+            user.organization,
+            workspace,
             {"audience": AUDIENCE, "count": 3},
+            HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE=sig,
             **key_headers(key),
         )
         assert response.status_code == 200, response.content
@@ -451,14 +496,67 @@ class TestApiKey:
         assert len({claims_of(t)["nonce"] for t in tokens}) == 3
         assert all(claims_of(t)["auth_method"] == "api_key" for t in tokens)
 
+        too_many_sig = self._gateway_batch_sig(secret, key_id, key.api_key, 9)
         too_many = exchange(
             client,
             user.organization,
             workspace,
             {"audience": AUDIENCE, "count": 9},
+            HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE=too_many_sig,
             **key_headers(key),
         )
         assert too_many.status_code == 400
+
+    def test_key_batch_with_invalid_gateway_signature_is_refused(
+        self, client, user, workspace, signer, rollout, tmp_path, monkeypatch
+    ):
+        key_id, secret = self._configure_gateway_batch_secret(tmp_path, monkeypatch)
+        key = make_key(user, user.organization, workspace)
+        other_key = make_key(user, user.organization, workspace)
+
+        bad_headers = [
+            {},
+            {"HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": "not-a-valid-header"},
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    b"x" * 48, key_id, key.api_key, 3
+                )
+            },
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    secret, "wrong-kid", key.api_key, 3
+                )
+            },
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    secret,
+                    key_id,
+                    key.api_key,
+                    3,
+                    timestamp=int(time.time()) - 120,
+                )
+            },
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    secret, key_id, key.api_key, 2
+                )
+            },
+            {
+                "HTTP_X_OMEGA_GATEWAY_BATCH_SIGNATURE": self._gateway_batch_sig(
+                    secret, key_id, other_key.api_key, 3
+                )
+            },
+        ]
+        for extra in bad_headers:
+            response = exchange(
+                client,
+                user.organization,
+                workspace,
+                {"audience": AUDIENCE, "count": 3},
+                **extra,
+                **key_headers(key),
+            )
+            assert response.status_code == 400
 
     def test_browser_token_and_key_together_are_refused(
         self, client, user, workspace, signer, rollout

@@ -1,6 +1,12 @@
 // Comprehensive tests for bounded, scope-isolated, short-TTL single-use API-key assertion
-// pooling, singleflight batch coalescing, 401/403 immediate invalidation + single retry,
-// rolling-deploy 400 fallback, and 20-worker concurrency throughput against a one-use-jti EE.
+// pooling, HMAC-authenticated gateway-only batching, zero-lag multi-scope revocation
+// (Redis durable markers + Pub/Sub + signed /revocations + identity-cache coupling),
+// narrowed 400 rolling-deploy fallback, 401-only retry (no retry on genuine 403), and
+// 20-worker concurrency throughput against a strict one-use-jti EE.
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -8,6 +14,10 @@ import {
   apiKeyAssertionPoolKey,
   createAssertionPool,
 } from "../src/assertion-pool.mjs";
+import {
+  GATEWAY_BATCH_SIGNATURE_HEADER,
+  isBatchUnsupported400,
+} from "../src/credential.mjs";
 import { loadConfig } from "../src/policy.mjs";
 import {
   createMemoryStore,
@@ -15,7 +25,18 @@ import {
   hashApiKeyCredential,
   RATE_CLASSES,
 } from "../src/ratelimit.mjs";
+import { createRedisClient } from "../src/ratelimit-redis.mjs";
+import {
+  API_KEY_REVOCATION_PREFIX,
+  FI_AUTH_REVOKE_CHANNEL,
+  FI_AUTH_REVOKE_KEY_PREFIX,
+  hashApiKeyPublic,
+  REVOCATION_ENDPOINT,
+  REVOCATION_SIGNATURE_HEADER,
+  signRevocationRequest,
+} from "../src/revocation.mjs";
 import { compileRoutePolicy } from "../src/route-policy.mjs";
+import { defaultRateLimiter } from "../src/server.mjs";
 import {
   claimsOf,
   cloudEnv,
@@ -36,6 +57,48 @@ const IDENTITY_B = {
   orgId: "88888888-8888-4888-8888-888888888888",
   workspaceId: "99999999-9999-4999-8999-999999999999",
 };
+
+const HOST_KEY_ID = "gw-batch-1";
+const HOST_SECRET = "s".repeat(48);
+
+function writeHostEventsSecrets(t, keys = [{ keyId: HOST_KEY_ID, secret: HOST_SECRET }]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omega-gateway-secrets-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "host-events-secrets.json");
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ schemaVersion: "omega-host-events-secrets/v1", keys }),
+    { mode: 0o600 },
+  );
+  fs.chmodSync(file, 0o600);
+  return file;
+}
+
+function poolEnv(t, extra = {}) {
+  return cloudEnv(t, {
+    OMEGA_HOST_EVENTS_SECRETS_FILE: writeHostEventsSecrets(t),
+    OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: HOST_KEY_ID,
+    ...extra,
+  });
+}
+
+function verifyGatewayBatchSignature(init, { keyId = HOST_KEY_ID, secret = HOST_SECRET } = {}) {
+  const reqBody = JSON.parse(init?.body || "{}");
+  if (reqBody.count === undefined) return true;
+  const sig = init?.headers?.[GATEWAY_BATCH_SIGNATURE_HEADER];
+  if (typeof sig !== "string") return false;
+  const match = /^t=(\d+),kid=([A-Za-z0-9][A-Za-z0-9_.-]{0,63}),v1=([0-9a-f]{64})$/.exec(sig);
+  if (!match) return false;
+  const [, t, kid, v1] = match;
+  if (kid !== keyId) return false;
+  const apiKey = init?.headers?.["x-api-key"] || "";
+  const apiKeySha = crypto.createHash("sha256").update(apiKey, "utf8").digest("hex");
+  const expected = crypto
+    .createHmac("sha256", Buffer.from(secret, "utf8"))
+    .update(`omega-gateway-api-key-batch/v1\n${t}.${reqBody.audience}.${reqBody.count}.${apiKeySha}`, "ascii")
+    .digest("hex");
+  return expected === v1;
+}
 
 const EXEC_TEMPLATE = "/workspace/x-fixture/sandboxes/{id}/exec";
 const FILES_TEMPLATE = "/workspace/x-fixture/sandboxes/{id}/files/{filePath}";
@@ -101,6 +164,12 @@ const bearerTokenOf = (init) => {
 
 const makeBatchExchangeResponse = (init, claimOverrides = {}) => {
   const reqBody = JSON.parse(init?.body || "{}");
+  if (reqBody.count !== undefined && !verifyGatewayBatchSignature(init)) {
+    return new Response(
+      JSON.stringify({ count: ["Batch assertions require a browser session."] }),
+      { status: 400, headers: { "content-type": "application/json" } },
+    );
+  }
   const count =
     Number.isInteger(reqBody.count) && reqBody.count > 1 ? reqBody.count : 1;
   const tokens = Array.from({ length: count }, () =>
@@ -151,12 +220,10 @@ test("apiKeyAssertionPoolKey isolates every tenant, key, target, rate-class, and
   assert.equal(kBase.includes(rawKey), false);
   assert.equal(kBase.includes(rawSecret), false);
 
-  // Different API key / secret -> isolated
   assert.notEqual(
     kBase,
     apiKeyAssertionPoolKey({ ...base, apiKeyDigest: digestB }),
   );
-  // Different org header -> isolated
   assert.notEqual(
     kBase,
     apiKeyAssertionPoolKey({
@@ -169,7 +236,6 @@ test("apiKeyAssertionPoolKey isolates every tenant, key, target, rate-class, and
       },
     }),
   );
-  // Different workspace header -> isolated
   assert.notEqual(
     kBase,
     apiKeyAssertionPoolKey({
@@ -182,17 +248,14 @@ test("apiKeyAssertionPoolKey isolates every tenant, key, target, rate-class, and
       },
     }),
   );
-  // Different sandbox target -> isolated
   assert.notEqual(
     kBase,
     apiKeyAssertionPoolKey({ ...base, routePath: EXEC_SBX2 }),
   );
-  // Different rate class -> isolated
   assert.notEqual(
     kBase,
     apiKeyAssertionPoolKey({ ...base, rateClass: "write" }),
   );
-  // Different route-scoped tenant param -> isolated
   assert.notEqual(
     kBase,
     apiKeyAssertionPoolKey({
@@ -200,7 +263,6 @@ test("apiKeyAssertionPoolKey isolates every tenant, key, target, rate-class, and
       scoped: [["org_id", IDENTITY_B.orgId]],
     }),
   );
-  // Different explicit scope header -> isolated
   assert.notEqual(
     kBase,
     apiKeyAssertionPoolKey({
@@ -213,7 +275,6 @@ test("apiKeyAssertionPoolKey isolates every tenant, key, target, rate-class, and
       },
     }),
   );
-  // Different issuer -> isolated
   assert.notEqual(
     kBase,
     apiKeyAssertionPoolKey({
@@ -222,7 +283,6 @@ test("apiKeyAssertionPoolKey isolates every tenant, key, target, rate-class, and
     }),
   );
 
-  // File sub-paths inside the same sandbox share that sandbox's pool key.
   const kFileA = apiKeyAssertionPoolKey({
     ...base,
     routeTemplate: FILES_TEMPLATE,
@@ -259,7 +319,6 @@ test("createAssertionPool enforces single-use pop, strict TTL clamping below exp
     now: () => clockMs,
   });
 
-  // Never stores non-api_key assertions or tokens within refreshSkewMs of exp.
   const browserTok = mintAssertion({
     iat: nowSec(),
     exp: nowSec() + 45,
@@ -268,11 +327,10 @@ test("createAssertionPool enforces single-use pop, strict TTL clamping below exp
     pool.push("scope-a", { token: browserTok, claims: claimsOf(browserTok) }),
     0,
   );
-  assert.equal(pool.push("scope-a", makeCred(20)), 0); // 20s - 20s skew = 0ms
-  assert.equal(pool.push("scope-a", makeCred(10)), 0); // below skew
+  assert.equal(pool.push("scope-a", makeCred(20)), 0);
+  assert.equal(pool.push("scope-a", makeCred(10)), 0);
   assert.equal(pool.size(), 0);
 
-  // Token with 25s left -> effective TTL clamped to min(15s, 25s - 20s) = 5s!
   const shortCred = makeCred(25);
   assert.equal(pool.push("scope-short", shortCred), 1);
   clockMs += 4_999;
@@ -280,17 +338,14 @@ test("createAssertionPool enforces single-use pop, strict TTL clamping below exp
   assert.ok(hitShort);
   assert.equal(hitShort.token, shortCred.token);
   assert.equal(hitShort.fromPool, true);
-  // Single-use: second pop MUST miss (never replay the same jti)!
   assert.equal(pool.pop("scope-short"), null);
 
-  // Verify clamped expiry past 5s boundary evicts unused token.
   const expCred = makeCred(25);
   assert.equal(pool.push("scope-exp", expCred), 1);
   clockMs += 5_000;
   assert.equal(pool.pop("scope-exp"), null);
   assert.equal(pool.has("scope-exp"), false);
 
-  // Bounded LRU maxEntries=2: touching scope-1 keeps it MRU while scope-2 is evicted.
   const c1a = makeCred(45);
   const c1b = makeCred(45);
   const c2 = makeCred(45);
@@ -298,9 +353,7 @@ test("createAssertionPool enforces single-use pop, strict TTL clamping below exp
   assert.equal(pool.push("scope-1", [c1a, c1b]), 2);
   assert.equal(pool.push("scope-2", [c2]), 1);
   assert.equal(pool.size(), 2);
-  // Pop one from scope-1 so scope-1 moves to MRU (still has c1b).
   assert.equal(pool.pop("scope-1")?.token, c1a.token);
-  // Insert scope-3 -> evicts LRU (scope-2).
   assert.equal(pool.push("scope-3", [c3]), 1);
   assert.equal(pool.size(), 2);
   assert.equal(pool.has("scope-2"), false);
@@ -308,13 +361,12 @@ test("createAssertionPool enforces single-use pop, strict TTL clamping below exp
   assert.equal(pool.has("scope-3"), true);
   assert.equal(pool.stats.evictions, 1);
 
-  // ttlMs=0 disables pooling cleanly.
   const disabled = createAssertionPool({ ttlMs: 0 });
   assert.equal(disabled.push("scope-x", makeCred(45)), 0);
   assert.equal(disabled.pop("scope-x"), null);
 });
 
-test("in-flight invalidation prevents a stale batch mint from repopulating an invalidated scope", async () => {
+test("in-flight invalidation (including deleteByApiKeyHash) prevents a stale batch mint from repopulating an invalidated scope", async () => {
   const pool = createAssertionPool({
     maxEntries: 16,
     batchSize: 4,
@@ -327,39 +379,76 @@ test("in-flight invalidation prevents a stale batch mint from repopulating an in
     releaseMint = resolve;
   });
 
-  const pending = pool.acquire("scope-race", async (count) => {
-    await gate;
-    const tokens = Array.from({ length: count }, () => {
-      const token = mintKeyAssertion({
-        sub: IDENTITY_A.sub,
-        org_id: IDENTITY_A.orgId,
-        workspace_id: IDENTITY_A.workspaceId,
+  const pending = pool.acquire(
+    "scope-race",
+    async (count) => {
+      await gate;
+      const tokens = Array.from({ length: count }, () => {
+        const token = mintKeyAssertion({
+          sub: IDENTITY_A.sub,
+          org_id: IDENTITY_A.orgId,
+          workspace_id: IDENTITY_A.workspaceId,
+        });
+        return { token, claims: claimsOf(token) };
       });
-      return { token, claims: claimsOf(token) };
-    });
-    return { token: tokens[0].token, claims: tokens[0].claims, tokens };
-  });
+      return { token: tokens[0].token, claims: tokens[0].claims, tokens };
+    },
+    { apiKeyHash: "a".repeat(64) },
+  );
 
-  // Invalidate while the mint is still in flight.
-  assert.equal(pool.delete("scope-race"), true);
+  assert.equal(pool.deleteByApiKeyHash("a".repeat(64)), 1);
   releaseMint();
   await pending;
 
-  // Leftover 3 tokens from the invalidated flight MUST NOT be retained in the pool.
   assert.equal(pool.has("scope-race"), false);
   assert.equal(pool.tokenCount("scope-race"), 0);
 });
 
-test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool isolation with zero leaks", async (t) => {
-  const consumedJtis = new Set();
-  const seenUpstreams = [];
+test("gateway without OMEGA_HOST_EVENTS_SECRETS_FILE fails closed to single-token exchange (never sends unsigned batches)", async (t) => {
   const gateway = await startGateway(t, {
     config: loadConfig(cloudEnv(t)),
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
     handler: {
+      exchange: (init) => makeBatchExchangeResponse(init),
+    },
+  });
+
+  for (let i = 0; i < 2; i += 1) {
+    const res = await fetch(`${gateway.base}${EXEC_SBX1}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "unsigned-gw-key",
+        "x-secret-key": "unsigned-gw-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo single" }),
+    });
+    assert.equal(res.status, 200);
+  }
+  assert.equal(gateway.calls.exchange.length, 2);
+  for (const call of gateway.calls.exchange) {
+    const body = JSON.parse(call.init.body);
+    assert.equal(body.count, undefined);
+    assert.equal(call.init.headers[GATEWAY_BATCH_SIGNATURE_HEADER], undefined);
+  }
+});
+
+test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool isolation with signed batches and zero leaks", async (t) => {
+  const consumedJtis = new Set();
+  const gateway = await startGateway(t, {
+    config: loadConfig(poolEnv(t)),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    handler: {
       exchange: (init) => {
+        assert.equal(
+          verifyGatewayBatchSignature(init),
+          true,
+          "gateway batch exchange must carry a valid HMAC signature",
+        );
         const key = init.headers["x-api-key"];
         const org = init.headers["x-organization-id"];
         const identity =
@@ -374,12 +463,11 @@ test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool 
           key_id: `kid-${key}`,
         });
       },
-      upstream: (url, init) => {
+      upstream: (_url, init) => {
         const token = bearerTokenOf(init);
         const claims = claimsOf(token);
         assert.equal(consumedJtis.has(claims.jti), false, "jti replayed");
         consumedJtis.add(claims.jti);
-        seenUpstreams.push({ url, claims });
         return new Response(
           JSON.stringify({
             sub: claims.sub,
@@ -393,14 +481,13 @@ test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool 
     },
   });
 
-  const call = (path, headers) =>
-    fetch(`${gateway.base}${path}`, {
+  const call = (pathStr, headers) =>
+    fetch(`${gateway.base}${pathStr}`, {
       method: "POST",
       headers: { "content-type": "application/json", ...headers },
       body: JSON.stringify({ command: "echo hi" }),
     });
 
-  // 1. Key A on Org A / Sandbox 1 -> warms pool (1 exchange for 2 calls).
   const a1 = await (
     await call(EXEC_SBX1, {
       "x-api-key": "key-tenant-a",
@@ -422,7 +509,6 @@ test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool 
   assert.equal(a2.keyId, "kid-key-tenant-a");
   assert.equal(gateway.calls.exchange.length, 1);
 
-  // 2. Key B on Org B / Sandbox 1 -> MUST miss Key A's pool and mint its own!
   const b1 = await (
     await call(EXEC_SBX1, {
       "x-api-key": "key-tenant-b",
@@ -436,7 +522,6 @@ test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool 
   assert.equal(b1.keyId, "kid-key-tenant-b");
   assert.equal(gateway.calls.exchange.length, 2);
 
-  // 3. Key A on Org A / Sandbox 2 (different target scope) -> MUST miss Sandbox 1's pool!
   const aSbx2 = await (
     await call(EXEC_SBX2, {
       "x-api-key": "key-tenant-a",
@@ -449,7 +534,6 @@ test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool 
   assert.equal(aSbx2.keyId, "kid-key-tenant-a");
   assert.equal(gateway.calls.exchange.length, 3);
 
-  // 4. Key A on Org B header (same key, different org header) -> MUST miss Org A's pool!
   const aOrgB = await (
     await call(EXEC_SBX1, {
       "x-api-key": "key-tenant-a",
@@ -463,11 +547,11 @@ test("live gateway enforces strict cross-org, cross-key, and cross-sandbox pool 
   assert.equal(consumedJtis.size, 5);
 });
 
-test("singleflight dedupe collapses 8 concurrent first-burst API-key calls into 1 upstream exchange with 8 unique single-use jtis", async (t) => {
+test("singleflight dedupe collapses 8 concurrent first-burst API-key calls into 1 signed upstream exchange with 8 unique single-use jtis", async (t) => {
   const consumedJtis = new Set();
   const pool = createAssertionPool();
   const gateway = await startGateway(t, {
-    config: loadConfig(cloudEnv(t)),
+    config: loadConfig(poolEnv(t)),
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
@@ -512,22 +596,18 @@ test("singleflight dedupe collapses 8 concurrent first-burst API-key calls into 
     responses.map((r) => r.status),
     Array.from({ length: 8 }, () => 200),
   );
-  assert.equal(
-    gateway.calls.exchange.length,
-    1,
-    `expected 8 concurrent cold burst calls to collapse into 1 exchange, saw ${gateway.calls.exchange.length}`,
-  );
+  assert.equal(gateway.calls.exchange.length, 1);
   assert.equal(gateway.calls.upstream.length, 8);
   assert.equal(consumedJtis.size, 8);
 });
 
-test("downstream 401 and 403 evict pooled assertions immediately and transparently retry once with a fresh mint", async (t) => {
+test("downstream 401 evicts all scopes and retries once; genuine 403 streams directly with zero retry", async (t) => {
   const pool = createAssertionPool();
   let upstreamMode = "ok";
   let upstreamAttempts = 0;
 
   const gateway = await startGateway(t, {
-    config: loadConfig(cloudEnv(t)),
+    config: loadConfig(poolEnv(t)),
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
@@ -543,15 +623,8 @@ test("downstream 401 and 403 evict pooled assertions immediately and transparent
             headers: { "content-type": "application/json" },
           });
         }
-        if (upstreamMode === "reject-403-once") {
-          upstreamMode = "ok";
-          return new Response(JSON.stringify({ error: "role_out_of_date" }), {
-            status: 403,
-            headers: { "content-type": "application/json" },
-          });
-        }
-        if (upstreamMode === "always-403") {
-          return new Response(JSON.stringify({ error: "forbidden" }), {
+        if (upstreamMode === "genuine-403") {
+          return new Response(JSON.stringify({ error: "sandbox_forbidden" }), {
             status: 403,
             headers: { "content-type": "application/json" },
           });
@@ -565,8 +638,8 @@ test("downstream 401 and 403 evict pooled assertions immediately and transparent
     },
   });
 
-  const execCall = () =>
-    fetch(`${gateway.base}${EXEC_SBX1}`, {
+  const execCall = (pathStr = EXEC_SBX1) =>
+    fetch(`${gateway.base}${pathStr}`, {
       method: "POST",
       headers: {
         "x-api-key": "retry-key",
@@ -576,59 +649,148 @@ test("downstream 401 and 403 evict pooled assertions immediately and transparent
       body: JSON.stringify({ command: "echo retry" }),
     });
 
-  // 1. Warm the pool (1 exchange -> 8 tokens; 1 used, 7 pooled).
-  const r1 = await execCall();
-  assert.equal(r1.status, 200);
-  assert.equal(gateway.calls.exchange.length, 1);
-  assert.equal(pool.tokenCount(), 7);
+  // 1. Warm pool on TWO scopes (sbx-1 and sbx-2 -> 14 pooled tokens).
+  assert.equal((await execCall(EXEC_SBX1)).status, 200);
+  assert.equal((await execCall(EXEC_SBX2)).status, 200);
+  assert.equal(gateway.calls.exchange.length, 2);
+  assert.equal(pool.tokenCount(), 14);
 
-  // 2. Downstream returns 401 on pooled assertion -> gateway evicts pool, mints fresh single
-  // token, retries EE once, and returns 200 transparently!
+  // 2. Downstream 401 on sbx-1 -> evicts ALL scopes for this key (both sbx-1 and sbx-2),
+  //    mints 1 fresh token, retries EE once, returns 200 transparently!
   upstreamMode = "reject-401-once";
   upstreamAttempts = 0;
-  const r2 = await execCall();
+  const r2 = await execCall(EXEC_SBX1);
   assert.equal(r2.status, 200);
-  assert.equal(upstreamAttempts, 2, "expected initial attempt + 1 transparent retry");
-  assert.equal(gateway.calls.exchange.length, 2, "expected fresh single-token mint on retry");
-  assert.equal(pool.tokenCount(), 0, "pool must be evicted immediately on 401");
-  assert.equal(pool.stats.invalidations, 1);
-
-  // 3. Re-warm pool, then test downstream 403 -> evict + single transparent retry -> 200.
-  const r3 = await execCall();
-  assert.equal(r3.status, 200);
+  assert.equal(upstreamAttempts, 2, "expected initial attempt + 1 transparent retry on 401");
   assert.equal(gateway.calls.exchange.length, 3);
-  assert.equal(pool.tokenCount(), 7);
+  assert.equal(pool.tokenCount(), 0, "all scopes for the key must be evicted immediately on 401");
 
-  upstreamMode = "reject-403-once";
-  upstreamAttempts = 0;
-  const r4 = await execCall();
-  assert.equal(r4.status, 200);
-  assert.equal(upstreamAttempts, 2);
-  assert.equal(gateway.calls.exchange.length, 4);
-  assert.equal(pool.tokenCount(), 0, "pool must be evicted immediately on 403");
-
-  // 4. Re-warm pool, then persistent 403 -> retries AT MOST ONCE and returns 403 to caller.
+  // 3. Re-warm pool, then genuine 403 -> MUST NOT retry EE or waste an exchange!
   upstreamMode = "ok";
-  assert.equal((await execCall()).status, 200);
+  assert.equal((await execCall(EXEC_SBX1)).status, 200);
   assert.equal(pool.tokenCount(), 7);
 
-  upstreamMode = "always-403";
+  upstreamMode = "genuine-403";
   upstreamAttempts = 0;
   const exchangesBefore = gateway.calls.exchange.length;
-  const r5 = await execCall();
-  assert.equal(r5.status, 403);
-  assert.equal(upstreamAttempts, 2, "must stop after 1 retry on persistent 403");
-  assert.equal(gateway.calls.exchange.length, exchangesBefore + 1);
-  assert.equal(pool.tokenCount(), 0);
+  const r3 = await execCall(EXEC_SBX1);
+  assert.equal(r3.status, 403);
+  assert.deepEqual(await r3.json(), { error: "sandbox_forbidden" });
+  assert.equal(upstreamAttempts, 1, "genuine 403 must NOT retry EE");
+  assert.equal(
+    gateway.calls.exchange.length,
+    exchangesBefore,
+    "genuine 403 must NOT trigger an extra session exchange",
+  );
+  assert.equal(pool.tokenCount(), 0, "scope pool evicted after 403 without retrying");
 });
 
-test("downstream 401 on a revoked key stops immediately when fresh mint fails, without retrying EE", async (t) => {
+test("zero-lag revocation via durable Redis fi:auth:revoked marker forwards 0 calls to permissive mock EE across all scopes", async (t) => {
   const pool = createAssertionPool();
+  const fakeRedis = new Map();
+  let keyRevoked = false;
+  let eeCalls = 0;
+  let redisShouldFail = false;
+
+  const revocationRedisClient = {
+    async command(args) {
+      if (redisShouldFail) throw new Error("redis unavailable");
+      if (args[0] === "MGET") {
+        return args.slice(1).map((k) => (fakeRedis.has(k) ? fakeRedis.get(k) : null));
+      }
+      throw new Error(`unexpected redis command ${args[0]}`);
+    },
+    close() {},
+  };
+
+  const gateway = await startGateway(t, {
+    config: loadConfig(poolEnv(t)),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    apiKeyAssertionPool: pool,
+    revocationRedisClient,
+    handler: {
+      exchange: (init) => {
+        if (keyRevoked) {
+          return new Response(JSON.stringify({ code: "exchange_refused" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return makeBatchExchangeResponse(init);
+      },
+      // Permissive EE: ALWAYS accepts any valid JWT with 200 (has NO revocation signal!).
+      // Proves the gateway itself stops revoked keys before forwarding!
+      upstream: () => {
+        eeCalls += 1;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    },
+  });
+
+  const apiKey = "revoked-redis-key";
+  const execCall = (pathStr) =>
+    fetch(`${gateway.base}${pathStr}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "x-secret-key": "revoked-redis-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Warm pool across TWO sandboxes (14 pooled tokens total).
+  assert.equal((await execCall(EXEC_SBX1)).status, 200);
+  assert.equal((await execCall(EXEC_SBX2)).status, 200);
+  assert.equal(pool.tokenCount(), 14);
+
+  // Fail-closed check: if Redis errors while checking revocation, bypass pool and hit Django.
+  redisShouldFail = true;
+  const exchangesBeforeOutage = gateway.calls.exchange.length;
+  assert.equal((await execCall(EXEC_SBX1)).status, 200);
+  assert.equal(
+    gateway.calls.exchange.length,
+    exchangesBeforeOutage + 1,
+    "Redis error must fail closed to synchronous Django exchange",
+  );
+  redisShouldFail = false;
+
+  // Now revoke the key in Django + write Django's exact durable Redis marker.
+  keyRevoked = true;
+  const token = `${API_KEY_REVOCATION_PREFIX}${hashApiKeyPublic(apiKey)}`;
+  fakeRedis.set(`${FI_AUTH_REVOKE_KEY_PREFIX}${token}`, String(Date.now() + 10));
+
+  // Permissive mock EE would return 200 if contacted — gateway MUST forward 0 calls to EE!
+  eeCalls = 0;
+  const res1 = await execCall(EXEC_SBX1);
+  assert.equal(res1.status, 401);
+  assert.equal(eeCalls, 0, "revoked key MUST forward 0 pooled assertions to permissive EE");
+  assert.equal(pool.tokenCount(), 0, "all scopes for revoked key must be dropped immediately");
+
+  // Second sandbox scope must also forward 0 calls to EE.
+  const res2 = await execCall(EXEC_SBX2);
+  assert.equal(res2.status, 401);
+  assert.equal(eeCalls, 0);
+});
+
+test("authenticated POST /revocations drops all pooled scopes immediately (0 forwarded calls to permissive EE) and refuses unsigned calls", async (t) => {
+  const pool = createAssertionPool();
+  const secretsFile = writeHostEventsSecrets(t);
   let keyRevoked = false;
   let eeCalls = 0;
 
   const gateway = await startGateway(t, {
-    config: loadConfig(cloudEnv(t)),
+    config: loadConfig(
+      cloudEnv(t, {
+        OMEGA_HOST_EVENTS_SECRETS_FILE: secretsFile,
+        OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: HOST_KEY_ID,
+      }),
+    ),
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
@@ -636,7 +798,96 @@ test("downstream 401 on a revoked key stops immediately when fresh mint fails, w
     handler: {
       exchange: (init) => {
         if (keyRevoked) {
-          return new Response(JSON.stringify({ code: "invalid_api_key" }), {
+          return new Response(JSON.stringify({ code: "exchange_refused" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return makeBatchExchangeResponse(init);
+      },
+      // Permissive mock EE always returns 200!
+      upstream: () => {
+        eeCalls += 1;
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    },
+  });
+
+  const apiKey = "webhook-revoked-key";
+  const execCall = (pathStr) =>
+    fetch(`${gateway.base}${pathStr}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": apiKey,
+        "x-secret-key": "webhook-revoked-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Warm pool across two sandboxes.
+  assert.equal((await execCall(EXEC_SBX1)).status, 200);
+  assert.equal((await execCall(EXEC_SBX2)).status, 200);
+  assert.equal(pool.tokenCount(), 14);
+
+  const revokeBody = JSON.stringify({
+    tokens: [`${API_KEY_REVOCATION_PREFIX}${hashApiKeyPublic(apiKey)}`],
+  });
+
+  // 1. Unsigned / wrong-signature call is refused 401 and leaves pool untouched.
+  const unauth = await fetch(`${gateway.base}${REVOCATION_ENDPOINT}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: revokeBody,
+  });
+  assert.equal(unauth.status, 401);
+  assert.equal(pool.tokenCount(), 14);
+
+  // 2. Properly HMAC-signed revocation drops ALL scopes immediately.
+  keyRevoked = true;
+  const sig = signRevocationRequest(
+    { keyId: HOST_KEY_ID, key: Buffer.from(HOST_SECRET, "utf8") },
+    revokeBody,
+  );
+  const okRevoke = await fetch(`${gateway.base}${REVOCATION_ENDPOINT}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      [REVOCATION_SIGNATURE_HEADER]: sig,
+    },
+    body: revokeBody,
+  });
+  assert.equal(okRevoke.status, 200);
+  assert.deepEqual(await okRevoke.json(), { ok: true, revoked: 1 });
+  assert.equal(pool.tokenCount(), 0);
+
+  // 3. Subsequent calls forward 0 requests to permissive EE!
+  eeCalls = 0;
+  assert.equal((await execCall(EXEC_SBX1)).status, 401);
+  assert.equal((await execCall(EXEC_SBX2)).status, 401);
+  assert.equal(eeCalls, 0);
+});
+
+test("evicting apiKeyIdentityCache drops pooled assertions so revoked key forwards 0 calls to permissive EE", async (t) => {
+  const pool = createAssertionPool();
+  const identityCache = new Map();
+  let keyRevoked = false;
+  let eeCalls = 0;
+
+  const gateway = await startGateway(t, {
+    config: loadConfig(poolEnv(t)),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    apiKeyIdentityCache: identityCache,
+    apiKeyAssertionPool: pool,
+    handler: {
+      exchange: (init) => {
+        if (keyRevoked) {
+          return new Response(JSON.stringify({ code: "exchange_refused" }), {
             status: 401,
             headers: { "content-type": "application/json" },
           });
@@ -645,12 +896,6 @@ test("downstream 401 on a revoked key stops immediately when fresh mint fails, w
       },
       upstream: () => {
         eeCalls += 1;
-        if (keyRevoked) {
-          return new Response(JSON.stringify({ error: "assertion_revoked" }), {
-            status: 401,
-            headers: { "content-type": "application/json" },
-          });
-        }
         return new Response(JSON.stringify({ ok: true }), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -663,8 +908,8 @@ test("downstream 401 on a revoked key stops immediately when fresh mint fails, w
     fetch(`${gateway.base}${EXEC_SBX1}`, {
       method: "POST",
       headers: {
-        "x-api-key": "revoked-key",
-        "x-secret-key": "revoked-secret",
+        "x-api-key": "idcache-revoked-key",
+        "x-secret-key": "idcache-revoked-secret",
         "content-type": "application/json",
       },
       body: JSON.stringify({ command: "echo ok" }),
@@ -672,26 +917,129 @@ test("downstream 401 on a revoked key stops immediately when fresh mint fails, w
 
   assert.equal((await execCall()).status, 200);
   assert.equal(pool.tokenCount(), 7);
+  assert.equal(identityCache.size, 1);
 
+  // Evict identity cache entry + revoke key in Django.
+  identityCache.clear();
   keyRevoked = true;
   eeCalls = 0;
+
   const res = await execCall();
   assert.equal(res.status, 401);
-  assert.equal(eeCalls, 1, "revoked fresh mint must not forward a retry to EE");
+  assert.equal(eeCalls, 0, "evicted identity cache must never serve stale pooled assertions");
   assert.equal(pool.tokenCount(), 0);
 });
 
-test("rolling-deploy fallback: 400 on batched exchange falls back cleanly to single-token exchange, and mismatched batch identity is refused", async (t) => {
-  let rejectBatch = true;
+test(
+  "real Redis fi:auth:revoke pub/sub + durable fi:auth:revoked key evicts pooled assertions with 0 forwarded calls to permissive EE",
+  { skip: !process.env.REDIS_URL },
+  async (t) => {
+    const pool = createAssertionPool();
+    const redisUrl = `${process.env.REDIS_URL.replace(/\/\d+$/, "")}/11`;
+    const cfg = loadConfig(
+      poolEnv(t, {
+        OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL: redisUrl,
+        OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD: "on",
+      }),
+    );
+    const adminRedis = createRedisClient(cfg.rateLimitStore);
+    t.after(() => adminRedis.close());
+
+    let keyRevoked = false;
+    let eeCalls = 0;
+    const gateway = await startGateway(t, {
+      config: cfg,
+      manifest,
+      routePolicy,
+      rateLimiter: defaultRateLimiter(cfg, () => {}),
+      apiKeyAssertionPool: pool,
+      handler: {
+        exchange: (init) => {
+          if (keyRevoked) {
+            return new Response(JSON.stringify({ code: "exchange_refused" }), {
+              status: 401,
+              headers: { "content-type": "application/json" },
+            });
+          }
+          return makeBatchExchangeResponse(init);
+        },
+        upstream: () => {
+          eeCalls += 1;
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      },
+    });
+
+    const apiKey = `real-redis-revoke-${crypto.randomUUID()}`;
+    const token = `${API_KEY_REVOCATION_PREFIX}${hashApiKeyPublic(apiKey)}`;
+    const durableKey = `${FI_AUTH_REVOKE_KEY_PREFIX}${token}`;
+    t.after(async () => {
+      await adminRedis.command(["DEL", durableKey]).catch(() => {});
+    });
+
+    const execCall = (pathStr) =>
+      fetch(`${gateway.base}${pathStr}`, {
+        method: "POST",
+        headers: {
+          "x-api-key": apiKey,
+          "x-secret-key": "real-redis-secret",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ command: "echo redis" }),
+      });
+
+    assert.equal((await execCall(EXEC_SBX1)).status, 200);
+    assert.equal((await execCall(EXEC_SBX2)).status, 200);
+    assert.equal(pool.tokenCount(), 14);
+
+    // Emit the exact Django publish_key_revocation Redis commands!
+    keyRevoked = true;
+    await adminRedis.command(["SET", durableKey, String(Date.now() + 10), "EX", "60"]);
+    await adminRedis.command(["PUBLISH", FI_AUTH_REVOKE_CHANNEL, token]);
+
+    // Give Pub/Sub a brief moment, though even without waiting durable MGET catches it.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    eeCalls = 0;
+    assert.equal((await execCall(EXEC_SBX1)).status, 401);
+    assert.equal((await execCall(EXEC_SBX2)).status, 401);
+    assert.equal(eeCalls, 0);
+    assert.equal(pool.tokenCount(), 0);
+  },
+);
+
+test("rolling-deploy 400 fallback triggers ONLY for batch-unsupported 400s (not unrelated 400s), and mismatched batch identity is refused", async (t) => {
+  assert.equal(
+    isBatchUnsupported400({ count: ["Batch assertions require a browser session."] }),
+    true,
+  );
+  assert.equal(
+    isBatchUnsupported400({
+      status: false,
+      details: { count: ["Batch assertions require a browser session."] },
+      detail: "Batch assertions require a browser session.",
+    }),
+    true,
+  );
+  assert.equal(isBatchUnsupported400({ detail: "Invalid organization header" }), false);
+  assert.equal(
+    isBatchUnsupported400({ count: ["Ensure this value is less than or equal to 8."] }),
+    false,
+  );
+
+  let mode = "legacy-batch-400";
   const gateway = await startGateway(t, {
-    config: loadConfig(cloudEnv(t)),
+    config: loadConfig(poolEnv(t)),
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
     handler: {
       exchange: (init) => {
         const body = JSON.parse(init?.body || "{}");
-        if (rejectBatch && body.count !== undefined) {
+        if (mode === "legacy-batch-400" && body.count !== undefined) {
           return new Response(
             JSON.stringify({
               count: ["Batch assertions require a browser session."],
@@ -699,8 +1047,13 @@ test("rolling-deploy fallback: 400 on batched exchange falls back cleanly to sin
             { status: 400, headers: { "content-type": "application/json" } },
           );
         }
-        if (!rejectBatch) {
-          // Return a corrupted batch mixing two different org_ids -> must fail closed.
+        if (mode === "unrelated-400") {
+          return new Response(
+            JSON.stringify({ detail: "Invalid organization header" }),
+            { status: 400, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (mode === "mismatched-batch") {
           const tokA = mintKeyAssertion({
             sub: IDENTITY_A.sub,
             org_id: IDENTITY_A.orgId,
@@ -737,11 +1090,24 @@ test("rolling-deploy fallback: 400 on batched exchange falls back cleanly to sin
       body: JSON.stringify({ command: "echo fallback" }),
     });
 
+  // 1. Legacy batch-unsupported 400 falls back once to single-token exchange.
   const ok = await call("legacy-issuer-key");
   assert.equal(ok.status, 200);
-  assert.equal(gateway.calls.exchange.length, 2, "400 batch -> 1 single-token fallback");
+  assert.equal(gateway.calls.exchange.length, 2, "batch-unsupported 400 -> 1 single-token fallback");
 
-  rejectBatch = false;
+  // 2. Unrelated 400 MUST NOT fall back (exactly 1 exchange call).
+  mode = "unrelated-400";
+  const exchangesBefore = gateway.calls.exchange.length;
+  const unrelated = await call("unrelated-400-key");
+  assert.equal(unrelated.status, 401);
+  assert.equal(
+    gateway.calls.exchange.length,
+    exchangesBefore + 1,
+    "unrelated 400 must NOT retry with single-token fallback",
+  );
+
+  // 3. Mismatched batch identity fails closed.
+  mode = "mismatched-batch";
   const bad = await call("mismatched-batch-key");
   assert.equal(bad.status, 401);
   const badBody = await bad.json();
@@ -771,7 +1137,6 @@ test("loadConfig parses and bounds assertionCache environment settings", (t) => 
     refreshSkewMs: 15_000,
   });
 
-  // Out-of-range values are clamped cleanly.
   const clamped = loadConfig({
     ...cloudEnv(t),
     OMEGA_GATEWAY_ASSERTION_CACHE_BATCH_SIZE: "99",
@@ -784,13 +1149,10 @@ test("loadConfig parses and bounds assertionCache environment settings", (t) => 
 test("20-worker concurrency benchmark sustains >= 25 exec/s and p50 < 500ms against a one-use-jti EE even with a slow 160ms serialized exchange", async (t) => {
   const consumedJtis = new Set();
   let replayed = 0;
-  // Serialize exchanges at 160ms each (~6.25 exchanges/s max — unpooled 1-per-req would
-  // cap at ~6 exec/s and fail AC1!). With bounded batching (count=8), 80 commands need
-  // only 10 exchanges (~1.6s total) -> ~45-50 exec/s and p50 << 500ms with 0 replays!
   let exchangeTail = Promise.resolve();
   const pool = createAssertionPool();
   const gateway = await startGateway(t, {
-    config: loadConfig(cloudEnv(t)),
+    config: loadConfig(poolEnv(t)),
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({
@@ -833,7 +1195,7 @@ test("20-worker concurrency benchmark sustains >= 25 exec/s and p50 < 500ms agai
   });
 
   const workers = 20;
-  const perWorker = 4; // 80 total commands across 20 concurrent workers
+  const perWorker = 4;
   const latenciesMs = [];
   const started = performance.now();
   await Promise.all(
@@ -866,26 +1228,17 @@ test("20-worker concurrency benchmark sustains >= 25 exec/s and p50 < 500ms agai
   );
 
   assert.equal(latenciesMs.length, 80);
-  assert.equal(replayed, 0, "zero assertion_replayed errors on one-use-jti EE");
-  assert.equal(consumedJtis.size, 80, "every request must carry a unique jti");
-  assert.ok(
-    gateway.calls.exchange.length <= 12,
-    `expected <= 12 batched exchanges for 80 execs, saw ${gateway.calls.exchange.length}`,
-  );
-  assert.ok(
-    throughput >= 25,
-    `expected >= 25 exec/s across 20 workers, measured ${throughput.toFixed(1)} exec/s`,
-  );
-  assert.ok(
-    p50Ms < 500,
-    `expected p50 < 500ms across 20 workers, measured ${p50Ms.toFixed(1)}ms`,
-  );
+  assert.equal(replayed, 0);
+  assert.equal(consumedJtis.size, 80);
+  assert.ok(gateway.calls.exchange.length <= 12);
+  assert.ok(throughput >= 25);
+  assert.ok(p50Ms < 500);
 });
 
 test("sandbox file writes share their sandbox's scoped pool across file paths while preserving unique single-use jtis", async (t) => {
   const consumedJtis = new Set();
   const gateway = await startGateway(t, {
-    config: loadConfig(cloudEnv(t)),
+    config: loadConfig(poolEnv(t)),
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({ store: createMemoryStore() }),
@@ -924,7 +1277,7 @@ test("20-worker parallel-exchange benchmark sustains >> 25 exec/s and p50 << 500
   const consumedJtis = new Set();
   let replayed = 0;
   const gateway = await startGateway(t, {
-    config: loadConfig(cloudEnv(t)),
+    config: loadConfig(poolEnv(t)),
     manifest,
     routePolicy,
     rateLimiter: createRateLimiter({
@@ -962,7 +1315,7 @@ test("20-worker parallel-exchange benchmark sustains >> 25 exec/s and p50 << 500
   });
 
   const workers = 20;
-  const perWorker = 8; // 160 total commands across 20 concurrent workers
+  const perWorker = 8;
   const latenciesMs = [];
   const started = performance.now();
   await Promise.all(
@@ -997,16 +1350,7 @@ test("20-worker parallel-exchange benchmark sustains >> 25 exec/s and p50 << 500
   assert.equal(latenciesMs.length, 160);
   assert.equal(replayed, 0);
   assert.equal(consumedJtis.size, 160);
-  assert.ok(
-    gateway.calls.exchange.length <= 24,
-    `expected <= 24 batched exchanges for 160 execs, saw ${gateway.calls.exchange.length}`,
-  );
-  assert.ok(
-    throughput >= 100,
-    `expected >= 100 exec/s across 20 workers with 40ms parallel exchange, measured ${throughput.toFixed(1)} exec/s`,
-  );
-  assert.ok(
-    p50Ms < 200,
-    `expected p50 < 200ms across 20 workers, measured ${p50Ms.toFixed(1)}ms`,
-  );
+  assert.ok(gateway.calls.exchange.length <= 24);
+  assert.ok(throughput >= 100);
+  assert.ok(p50Ms < 200);
 });
