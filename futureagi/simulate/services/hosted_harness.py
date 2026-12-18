@@ -66,6 +66,9 @@ from simulate.services.canonical_json import (  # noqa: F401 - re-exported
     canonical_digest,
     canonical_json_bytes,
 )
+from simulate.services.hosted_harness_key_retirement import (
+    schedule_job_sandbox_key_retirement,
+)
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
     build_grading_snapshot,
@@ -90,10 +93,6 @@ if TYPE_CHECKING:
 _CAPABILITY_SCHEMA_VERSION = "futureagi.harness-capabilities.v1"
 _JOB_SCHEMA_VERSION = "futureagi.harness-job.v1"
 _TOKEN_TAIL_SECONDS = 120 + 300
-
-from simulate.services.hosted_harness_key_retirement import (
-    schedule_job_sandbox_key_retirement,
-)
 
 logger = structlog.get_logger(__name__)
 
