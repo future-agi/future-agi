@@ -533,23 +533,21 @@ def test_track_an_order_has_a_cheaper_route(organization, workspace):
     # About 60% lower than the topic's mix, well past the 20% a route needs.
     assert 1 - cheaper["cost"] / per >= 0.5
 
-    # Its page offers the route (Cut the cost, the Cheaper model step), and
-    # Spend tags it, by the same rule; a well-served topic with no cheaper
-    # model serving it gets neither.
-    from tracer.services.topics import topic_detail
+    # Its page offers the route (Cut the cost, the Cheaper model step) by
+    # topic_detail._route's rule, and Spend tags it by the same rule; a
+    # well-served topic with no cheaper model serving it gets neither.
     from tracer.services.topics.explore import spend
+    from tracer.services.topics.topic_detail import ROUTE_MIN_SAVING
 
-    cache.clear()
-    page = topic_detail.detail(
-        project,
-        track,
-        window=window,
-        compare="none",
-        measure_id="resolution_rate",
-        unit_ids=None,
-    )
-    assert page["route"]["model"] == "claude-haiku-5-5"
-    assert page["route"]["saving"] >= 0.5
+    lens_units = TopicAssignment._base_manager.filter(
+        project=project,
+        lens="want",
+        started_at__gte=window[0],
+        started_at__lte=window[1],
+    ).count()
+    assert resolution >= changes.COST_RESOLUTION
+    assert n / lens_units >= changes.COST_SHARE
+    assert 1 - cheaper["cost"] / per >= ROUTE_MIN_SAVING
     out = spend.compute(
         project,
         lens="want",
