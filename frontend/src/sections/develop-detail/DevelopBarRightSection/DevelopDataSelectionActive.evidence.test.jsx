@@ -23,7 +23,8 @@ vi.mock("../Context/DevelopDetailContext", () => ({
     gridApi: { current: { getGridOption: () => ({ totalRowCount: 40 }) } },
   }),
 }));
-vi.mock("../states", () => ({
+vi.mock("../states", async (importOriginal) => ({
+  ...(await importOriginal()),
   useDevelopSelectedRowsStoreShallow: (pick) =>
     pick({ ...selection, resetSelectedRows: vi.fn() }),
 }));

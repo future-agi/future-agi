@@ -1,11 +1,5 @@
-import {
-  Box,
-  Button,
-  Collapse,
-  Drawer,
-  IconButton,
-  Typography,
-} from "@mui/material";
+import { Box, Button, Collapse, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import React, { useState } from "react";
 import { useConditionalNodeStore } from "../../states";
 import PropTypes from "prop-types";
@@ -37,8 +31,6 @@ import { AddColumnApiCallChild } from "../AddColumnApiCall/AddColumnApiCall";
 import { zodResolver } from "@hookform/resolvers/zod";
 import _ from "lodash";
 import { transformParameterType } from "../../RunPrompt/common";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const FORM_COMPONENTS = {
   run_prompt: RunPromptForm,
   retrieval: RetrievalChild,
@@ -293,23 +285,20 @@ const ConditionalNodeV2 = () => {
     staleTime: 0, // Consider data stale immediately
   });
 
-  const covered = useDrawerCovered(openConditionalNode);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openConditionalNode}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
-        role: "dialog",
-        "aria-modal": true,
         "aria-label": "Conditional node",
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -330,7 +319,7 @@ const ConditionalNodeV2 = () => {
           <ConditionalNodeV2Child editId={editId} initialData={columnConfig} />
         )}
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

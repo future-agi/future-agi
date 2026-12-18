@@ -137,6 +137,10 @@ NOT_BASE_SIGNALS = frozenset({
     # aggregate.
     "API response drift (report)",
     "backend / API response drift (report)",
+    # Non-gating dev-push alarm for released migrations not yet merged back from
+    # main; delta mode keeps dev merges tested until the back-merge lands.
+    "Released migrations (dev push)",
+    "backend / Released migrations (dev push)",
     "Base-health breaker",
 })
 # Two checks read every shard's records: the terminal inventory qualification

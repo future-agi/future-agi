@@ -184,6 +184,14 @@ def execute_optimiser_run(run_id: str):
     pending = AgentOptimiserRun.objects.filter(
         id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
     )
+    from simulate.selectors.debug_failures import calls_replaced_since
+
+    execution_id = (run.input_data or {}).get("test_execution_id")
+    if execution_id and calls_replaced_since(execution_id, run.created_at):
+        pending.update(
+            status=AgentOptimiserRun.OptimiserStatus.CANCELLED, updated_at=now
+        )
+        return {"status": "skipped", "run_id": str(run_id), "reason": "calls_replaced"}
     if now > run.created_at + OPTIMISER_RUN_LATEST_START:
         marked = pending.update(
             status=AgentOptimiserRun.OptimiserStatus.FAILED, updated_at=now
