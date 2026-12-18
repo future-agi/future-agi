@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
@@ -39,6 +39,16 @@ describe("Open Topics on Users and Query", () => {
     setTopicsTabOverride(topics);
     draw();
     expect(screen.queryByRole("link", { name: "Open Topics" })).toBeNull();
+  });
+
+  it("says where it leads on hover", async () => {
+    setInsightsHubOverride(true);
+    setTopicsTabOverride(true);
+    draw();
+    fireEvent.mouseOver(screen.getByRole("link", { name: "Open Topics" }));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Open Insights › Topics for this project",
+    );
   });
 
   it("is not shown without a project", () => {

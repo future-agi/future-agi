@@ -45,6 +45,10 @@ import { useReport } from "./reportContext";
 import { CategoryLink, ErrorText } from "./parts";
 import ActionCreditNote from "./ActionCreditNote";
 
+// What an answer here is read from, and where to check one thing everywhere.
+const ANSWERED_FROM =
+  "Answered from this report only. To check one thing in every session, use the Ask tab.";
+
 // `line` keeps the chips on one row, each shrinking to fit. In the hub they
 // are pills; Observe keeps its squarer corners.
 function Chips({ items, onPick, disabled, line }) {
@@ -553,11 +557,31 @@ export default function AskPanel({ run, lens }) {
           spacing={1}
           sx={{ pl: 1.5, pr: 0.75, py: 0.75 }}
         >
-          <Iconify
-            icon="solar:magic-stick-3-linear"
-            width={18}
-            sx={{ color: "primary.main", mb: "7px", flexShrink: 0 }}
-          />
+          {/* Where the answers come from, as the design's composer says. */}
+          <Tooltip title={ANSWERED_FROM} arrow describeChild placement="top">
+            <Box
+              component="span"
+              role="img"
+              tabIndex={0}
+              aria-label="Where answers come from"
+              sx={{
+                display: "inline-flex",
+                mb: "7px",
+                flexShrink: 0,
+                borderRadius: "50%",
+                "&:focus-visible": {
+                  outline: "2px solid",
+                  outlineColor: "border.focus",
+                },
+              }}
+            >
+              <Iconify
+                icon="solar:magic-stick-3-linear"
+                width={18}
+                sx={{ color: "primary.main" }}
+              />
+            </Box>
+          </Tooltip>
           <InputBase
             value={text}
             onChange={(event) =>

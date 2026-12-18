@@ -214,6 +214,9 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
   const canRun = useCanStartRuns();
   const close = () => setAnchor(null);
   const active = isRunActive(config.latest_run?.status);
+  // Rename starts once the menu has gone: closing gives focus back to ⋯,
+  // which would blur (and so close) a name field that opened any sooner.
+  const renameNext = useRef(false);
   return (
     <>
       <IconButton
@@ -234,6 +237,13 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         onClick={(event) => event.stopPropagation()}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
+        TransitionProps={{
+          onExited: () => {
+            if (!renameNext.current) return;
+            renameNext.current = false;
+            onRename();
+          },
+        }}
       >
         <MenuItem
           disabled={active || !canRun}
@@ -250,8 +260,8 @@ function CardMenu({ config, onRerun, onRename, onDelete }) {
         <MenuItem
           disabled={!canRun}
           onClick={() => {
+            renameNext.current = true;
             close();
-            onRename();
           }}
         >
           <ListItemIcon>

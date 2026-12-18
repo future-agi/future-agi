@@ -358,6 +358,32 @@ describe("InsightsHubPage", () => {
     ).toHaveAttribute("href", "/dashboard/insights/reports");
   });
 
+  // A mistyped link: no retry can find it, so it is the unavailable page
+  // with its way back, and no Auto refresh for a project that isn't there.
+  it("shows a link whose id is no project id as unavailable, with no Auto refresh", () => {
+    setTopicsTabOverride(true);
+    try {
+      state.details["not-a-project"] = {
+        data: undefined,
+        error: { statusCode: 400, message: "Invalid project id" },
+        isError: true,
+        refetch: state.refetch,
+      };
+      renderHub("/dashboard/insights/not-a-project/ask");
+      expect(screen.getByText(PROJECT_GONE)).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Back to Insights" }),
+      ).toHaveAttribute("href", "/dashboard/insights/ask");
+      expect(screen.queryByText("Could not load this project")).toBeNull();
+      expect(
+        screen.queryByRole("switch", { name: "Auto refresh (10s)" }),
+      ).toBeNull();
+      expect(state.mounted).toEqual([]);
+    } finally {
+      setTopicsTabOverride(null);
+    }
+  });
+
   it("offers a retry for a transient failure instead of the tab", () => {
     state.details.p1 = {
       data: undefined,
@@ -957,18 +983,20 @@ describe("the hub's How they fit together popover", () => {
       "page",
     );
     expect(
-      within(dialog).getByText("Checked on every row"),
+      within(dialog).getByText("Your yes/no question, every session"),
     ).toBeInTheDocument();
     const handOffs = within(
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");
     expect(handOffs).toHaveLength(3);
     expect(handOffs[0]).toHaveTextContent("Topics to Ask");
-    expect(handOffs[0]).toHaveTextContent("Check one thing");
+    expect(handOffs[0]).toHaveTextContent(
+      "check one thing in every session of this topic",
+    );
     expect(handOffs[1]).toHaveTextContent("Topics to Reports");
-    expect(handOffs[1]).toHaveTextContent("Explain a topic");
+    expect(handOffs[1]).toHaveTextContent("explain this topic");
     expect(handOffs[2]).toHaveTextContent("Ask / Reports to Topics");
-    expect(handOffs[2]).toHaveTextContent("Track as a topic");
+    expect(handOffs[2]).toHaveTextContent("track as a topic");
     // No cost line while the project's prices are unread.
     expect(within(dialog).queryByText(/Credits/)).toBeNull();
     // How Topics counts is for the Topics tab only.

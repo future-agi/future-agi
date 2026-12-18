@@ -599,9 +599,11 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             key={column.key}
             role="menuitemcheckbox"
             aria-checked={shown.has(column.key)}
-            disabled={column.disabled}
+            disabled={column.disabled || column.locked}
+            // A locked column (Share) stays checked and on, as Category.
+            sx={column.locked ? { opacity: "1 !important" } : undefined}
             onClick={
-              column.disabled
+              column.disabled || column.locked
                 ? undefined
                 : () => onChange(toggleColumn(columns, prefs, column.key))
             }
@@ -613,7 +615,7 @@ function ColumnsMenu({ columns, prefs, onChange }) {
             <Checkbox
               size="small"
               checked={shown.has(column.key)}
-              disabled={column.disabled}
+              disabled={column.disabled || column.locked}
               tabIndex={-1}
               sx={{ p: 0.5, mr: 1 }}
             />

@@ -22,6 +22,8 @@ import {
 import EmptyState from "src/components/empty-state";
 import InsightsReplayScope from "src/components/insights-replay-scope";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { useGetProjectDetails } from "src/api/project/project-detail";
+import { PROJECT_SOURCE } from "src/utils/constants";
 import { paths } from "src/routes/paths";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
@@ -80,6 +82,9 @@ const PREVIEW_PARAM = "state";
 // Below this width the rail and the charts don't fit side by side.
 const RAIL_FITS_WIDTH = 1440;
 const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
+// A voice project's calls are traces, and it has no Sessions or Users (as
+// its Observe tab bar shows): the hub asks about its traces, or spans.
+const VOICE_UNIT_CHOICES = ["traces", "spans"];
 
 const readRailCollapsed = (key) => {
   try {
@@ -237,11 +242,16 @@ export default function AskPage() {
   const seedKey = searchParams.get(ASK_SEED_PARAM);
   const unitParam = searchParams.get(ASK_UNIT_PARAM);
   const handedOff = useMemo(() => readHandoff(seedKey), [seedKey]);
+  const { data: projectDetail } = useGetProjectDetails(observeId, inHub);
+  const voice = inHub && projectDetail?.source === PROJECT_SOURCE.SIMULATOR;
+  const unitChoices = voice ? VOICE_UNIT_CHOICES : UNIT_CHOICES;
   const unit = UNITS[unitParam]
     ? unitParam
     : UNITS[handedOff?.unit]
       ? handedOff.unit
-      : "sessions";
+      : voice
+        ? "traces"
+        : "sessions";
   // What a new question reads: the hand-over's date and filters (or its
   // rows), else the past week. Edits made here live in state, not the URL,
   // since every move replaces the page's params.
@@ -620,10 +630,14 @@ export default function AskPage() {
     // What the person confirmed: the server asks again if it would read more.
     const confirmedRows = confirm ? rerunConfirm?.rows : undefined;
     const asked = run.summary?.scope || {};
-    const again = rerunScope(asked, {
-      label: launches[runId]?.label,
-      window: run.window,
-    });
+    // In the hub a random sample is asked again on the same rows, as the
+    // design re-asks the same sessions.
+    const again = rerunScope(
+      asked,
+      { label: launches[runId]?.label, window: run.window },
+      new Date(),
+      { sameRows: inHub },
+    );
     setRerunConfirm(null);
     setRerunning(true);
     try {
@@ -692,7 +706,7 @@ export default function AskPage() {
           aria-label="What to ask about"
           sx={{ mb: 2.5, alignSelf: "flex-start" }}
         >
-          {UNIT_CHOICES.map((choice) => (
+          {unitChoices.map((choice) => (
             <ToggleButton
               key={choice}
               value={choice}

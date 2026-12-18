@@ -467,6 +467,52 @@ describe("Users date preset counts", () => {
   });
 });
 
+// A question about the whole project names the project, as the design's
+// "184,230 sessions in support-agent" does.
+describe("the scope's count in the hub", () => {
+  it("names the project, not the view, for a question about the whole project", async () => {
+    fakes.project.mockReturnValue({
+      data: { name: "support-agent", source: "observe" },
+    });
+    renderComposer({ hub: true });
+    expect(
+      await screen.findByText("4 sessions in support-agent"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/in the Sessions view/)).toBeNull();
+  });
+
+  it("keeps the view's name on Observe", async () => {
+    fakes.project.mockReturnValue({ data: { name: "support-agent" } });
+    renderComposer({ hub: false });
+    expect(
+      await screen.findByText(/4 sessions in the Sessions view/),
+    ).toBeInTheDocument();
+  });
+});
+
+// As the design: the first box shows an example, the ones added after it
+// ask more about the same rows, and only those can be removed.
+describe("more questions in one pass, in the hub", () => {
+  it("words each box's placeholder and lets only the added ones go", async () => {
+    renderComposer({ hub: true });
+    await screen.findByRole("button", { name: HUB_ASK });
+    const first = screen.getByRole("textbox", { name: "Question 1" });
+    expect(first.getAttribute("placeholder")).toMatch(/^For example: /);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add another question" }),
+    );
+    const second = screen.getByRole("textbox", { name: "Question 2" });
+    expect(second.getAttribute("placeholder")).toBe(
+      "Another question about the same sessions",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Remove question 1" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove question 2" }));
+    expect(screen.queryByRole("textbox", { name: "Question 2" })).toBeNull();
+  });
+});
+
 describe("Categories label presets", () => {
   it("fill a hub question turned to Categories, as chips that can be removed", async () => {
     renderComposer({ hub: true });

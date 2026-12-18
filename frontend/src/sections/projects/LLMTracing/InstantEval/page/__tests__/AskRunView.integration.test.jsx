@@ -31,6 +31,14 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: () => false,
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// Jev's key, which Run again (and Retry) need: saved, unless a test says
+// otherwise.
+const jev = vi.hoisted(() => ({
+  state: { available: true, isLoading: false, reason: null },
+}));
+vi.mock("../../useJevAvailability", () => ({
+  useJevAvailability: () => jev.state,
+}));
 // The Topics flag and settings Track as topic reads: off unless a test
 // turns them on, as on a deployment without Topics.
 const topics = vi.hoisted(() => ({ tab: false, mode: "live", reads: [] }));
@@ -382,6 +390,33 @@ describe("the run's recovery and confidence headline", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  // As the composer's Ask: without Jev's key it can't start, so it says why
+  // instead of failing after the press.
+  it("disables Retry and says why without a Jev key", async () => {
+    jev.state = {
+      available: false,
+      isLoading: false,
+      reason: "Jev runs on your own TypeSafe key.",
+    };
+    try {
+      http.get.mockResolvedValue(response([], 0));
+      const retry = vi.fn();
+      const run = runOf({ status: "failed", answered: 0, failed: 53 });
+      run.summary.counts = { [CONFIG]: { __error__: 53 } };
+      renderRun(run, { onRunAgain: retry });
+      const button = screen.getByRole("button", { name: "Retry" });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect(retry).not.toHaveBeenCalled();
+      fireEvent.mouseOver(screen.getByLabelText("Why it can't run again"));
+      expect(
+        await screen.findByText("Jev runs on your own TypeSafe key."),
+      ).toBeInTheDocument();
+    } finally {
+      jev.state = { available: true, isLoading: false, reason: null };
+    }
   });
 
   it("keeps answers saved to one question when another question failed", async () => {

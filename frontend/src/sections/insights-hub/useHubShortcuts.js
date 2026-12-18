@@ -33,12 +33,14 @@ export function hubShortcutTarget(key, { projectId, source, tabs }) {
   return `/dashboard/observe/${projectId}/${view}`;
 }
 
-export default function useHubShortcuts({ projectId, source, tabs }) {
+// `onTab`, when given, opens a hub tab of the open project as the tab row
+// does (so Topics comes back with its own lens, period and filters).
+export default function useHubShortcuts({ projectId, source, tabs, onTab }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   // Read when a key is pressed, so the listener is added once.
   const latest = useRef({});
-  latest.current = { projectId, source, tabs, pathname };
+  latest.current = { projectId, source, tabs, pathname, onTab };
   useEffect(() => {
     const onKeyDown = (event) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -46,10 +48,14 @@ export default function useHubShortcuts({ projectId, source, tabs }) {
       const active = document.activeElement;
       if (typingInto(event.target) || typingInto(active)) return;
       if (insideOverlay(event.target) || insideOverlay(active)) return;
-      const { pathname: here, ...scope } = latest.current;
+      const { pathname: here, onTab: openTab, ...scope } = latest.current;
       const to = hubShortcutTarget(event.key, scope);
       if (!to || here.replace(/\/$/, "") === to) return;
-      navigate(to);
+      const tab = Object.values(HUB_TABS).find(
+        (key) => scope.projectId && to === hubPath(scope.projectId, key),
+      );
+      if (tab && openTab) openTab(tab);
+      else navigate(to);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);

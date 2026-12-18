@@ -16,17 +16,18 @@ beforeEach(() => {
 });
 
 describe("the hub's Auto refresh switch", () => {
-  it("turns Observe's auto refresh on, says so, and tells this tab", () => {
+  it("turns Observe's auto refresh on and off, says so each time, and tells this tab", () => {
     const heard = vi.fn();
     window.addEventListener("storage", heard);
     render(<HubAutoRefresh />);
-    const toggle = screen.getByRole("checkbox", { name: "Auto refresh (10s)" });
+    const toggle = screen.getByRole("switch", { name: "Auto refresh (10s)" });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     expect(toggle).toBeChecked();
+    expect(toggle).toHaveAttribute("aria-checked", "true");
     expect(getStorage("autoRefresh")).toBe(true);
-    expect(toasts).toHaveBeenCalledWith(
-      "Topic counts update every 10 seconds",
+    expect(toasts).toHaveBeenLastCalledWith(
+      "Auto refresh on. Topic counts update every 10 seconds.",
       expect.anything(),
     );
     expect(heard).toHaveBeenCalled();
@@ -34,12 +35,17 @@ describe("the hub's Auto refresh switch", () => {
 
     fireEvent.click(toggle);
     expect(getStorage("autoRefresh")).toBe(false);
-    expect(toasts).toHaveBeenCalledTimes(1);
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toasts).toHaveBeenCalledTimes(2);
+    expect(toasts).toHaveBeenLastCalledWith(
+      "Auto refresh off",
+      expect.anything(),
+    );
   });
 
   it("follows a change made on an Observe page", () => {
     render(<HubAutoRefresh />);
-    const toggle = screen.getByRole("checkbox", { name: "Auto refresh (10s)" });
+    const toggle = screen.getByRole("switch", { name: "Auto refresh (10s)" });
     setStorage("autoRefresh", true);
     act(() => {
       window.dispatchEvent(new StorageEvent("storage", { key: "autoRefresh" }));

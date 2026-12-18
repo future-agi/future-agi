@@ -1178,8 +1178,16 @@ export default function NewReport({
               </Typography>
             ) : (
               // Wraps rather than cuts off: a refusal is read whole, with
-              // its way to billing.
-              <Typography variant="body2" color="text.secondary">
+              // its way to billing. In the hub a missing question is the
+              // design's red line, as it is what keeps Run report off.
+              <Typography
+                variant="body2"
+                color={
+                  inHub && canRun && questionMissing
+                    ? "status.danger.fg"
+                    : "text.secondary"
+                }
+              >
                 {!canRun ? (
                   VIEWER_CANT_RUN
                 ) : blocker ? (

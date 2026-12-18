@@ -54,8 +54,18 @@ export function seedScope(seed, unit, now = new Date()) {
  * range, and a run from before presets were kept, read the same window.
  * Rows named by id are read again as they are (users in the same window). A
  * topic is read again whole, as it stands then, in its window.
+ *
+ * With `sameRows` (the Insights hub, as the design re-asks the same
+ * sessions), a random sample is asked again on the same rows instead: its
+ * window stays as it was (the sample's order is fixed, so the same window
+ * and filters pick the same rows), named for its dates as a custom range.
  */
-export function rerunScope(scope = {}, fallback = {}, now = new Date()) {
+export function rerunScope(
+  scope = {},
+  fallback = {},
+  now = new Date(),
+  { sameRows = false } = {},
+) {
   const label = scope.label || fallback.label;
   const topic = scope.topic?.topic_id ? scope.topic : null;
   if (scope.ids?.length && !topic)
@@ -66,8 +76,16 @@ export function rerunScope(scope = {}, fallback = {}, now = new Date()) {
     };
   const asked = topic ? { topic } : {};
   const preset = scope.date_preset;
-  const fresh = preset && preset !== CUSTOM ? presetWindow(preset, now) : null;
   const { window, filters } = splitWindow(scope.filters);
+  const kept = window || fallback.window || null;
+  if (sameRows && scope.sample_size != null && !topic && kept)
+    return {
+      filters: [...filters, windowItem(kept)],
+      window: kept,
+      datePreset: CUSTOM,
+      label: scopeLabel({ dateOption: CUSTOM, window: kept, filters }),
+    };
+  const fresh = preset && preset !== CUSTOM ? presetWindow(preset, now) : null;
   if (!fresh)
     return {
       filters: scope.filters || [],

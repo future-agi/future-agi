@@ -37,9 +37,20 @@ const fakes = vi.hoisted(() => ({
   saved: [],
   // Why History couldn't be read, when it couldn't.
   historyError: null,
+  // The project's source (GET /tracer/project/<id>/): "simulator" for voice.
+  projectSource: undefined,
 }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/api/project/project-detail", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useGetProjectDetails: (_id, enabled = true) => ({
+    data:
+      enabled && fakes.projectSource
+        ? { source: fakes.projectSource }
+        : undefined,
+  }),
+}));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: (feature) => fakes.denied.has(feature),
@@ -508,8 +519,40 @@ beforeEach(() => {
   fakes.rowsTotal = null;
   fakes.saved = QUESTIONS;
   fakes.historyError = null;
+  fakes.projectSource = undefined;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
+});
+
+// A voice project has no Sessions or Users, as its Observe tab bar shows:
+// the hub asks about its calls (traces) from the start.
+describe("a new question in a voice project's hub", () => {
+  it("offers Traces and Spans only, and starts on Traces", async () => {
+    fakes.projectSource = "simulator";
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });
+    const units = await screen.findByRole("group", {
+      name: "What to ask about",
+    });
+    expect(
+      within(units)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Ask about recent traces", "Ask about recent spans"]);
+    expect(
+      within(units).getByRole("button", { name: "Ask about recent traces" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps every unit for a project that isn't voice", async () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });
+    const units = await screen.findByRole("group", {
+      name: "What to ask about",
+    });
+    expect(within(units).getAllByRole("button")).toHaveLength(4);
+    expect(
+      within(units).getByRole("button", { name: "Ask about recent sessions" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
 });
 
 describe("a new question the server holds for its confirm", () => {
@@ -1375,7 +1418,7 @@ describe("the Ask page", () => {
       await screen.findByRole("textbox", { name: "Question 1" }),
     ).toBeInTheDocument();
     // The rail lists no past question.
-    const show = screen.queryByRole("button", { name: "Show past questions" });
+    const show = screen.queryByRole("button", { name: "Show questions" });
     if (show) fireEvent.click(show);
     expect(screen.getByText("No questions yet")).toBeInTheDocument();
     expect(
@@ -2710,6 +2753,31 @@ describe("running a question again", () => {
         filters: [STATUS, windowItem(presetWindow("7D", NOW))],
         datePreset: "7D",
         label: "Past 7D · 1 filter",
+        sampleSize: 1000,
+        confirm: false,
+      }),
+    );
+  });
+
+  // In the hub the design re-asks the same rows: the same window, filters
+  // and sample size pick the same sample.
+  it("asks a random sample again on the same rows in the hub", async () => {
+    fakes.askRuns["task-sessions"] = runAsked({
+      date_preset: "7D",
+      label: "Past 7D · 1 filter",
+    });
+    renderAt(
+      `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
+      { hub: true },
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Run again" }));
+    });
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [STATUS, windowItem(OLD)],
+        datePreset: "Custom",
+        label: "Custom range · 1 filter",
         sampleSize: 1000,
         confirm: false,
       }),
@@ -4111,9 +4179,7 @@ describe("the run's menu in the Insights hub", () => {
         `/dashboard/observe/${PROJECT}/ask?run=${OPENED}&unit=sessions&tab=sessions`,
         { hub: true, client },
       );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Show past questions" }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: "Show questions" }));
       const card = { name: `Open the run: ${DELETED_QUESTION}` };
       expect(screen.getByRole("link", card)).toBeInTheDocument();
       openMenu();

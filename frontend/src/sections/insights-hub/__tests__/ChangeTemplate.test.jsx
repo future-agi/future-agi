@@ -57,7 +57,7 @@ describe("ChangeTemplate", () => {
     // What it opens, in its tooltip.
     expect(row).toHaveAttribute(
       "title",
-      "Each number that moved this week and what led to it",
+      "What changed this week: each number that moved, what led to it and how sure we are",
     );
     // The template rows' text style, not a size of its own.
     const text = screen.getByText("Why did a number change?");

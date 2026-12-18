@@ -587,6 +587,7 @@ export default function AskPatterns({
         focus: shownFocus,
         unit,
         topics: inHub,
+        floor: inHub,
       }),
     [counts, questionList, shownFocus, unit, inHub],
   );

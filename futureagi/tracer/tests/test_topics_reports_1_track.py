@@ -340,6 +340,26 @@ def test_dominant_assignment_match_returns_existing_without_creating(
     assert Topic.objects.count() == 3
 
 
+def test_a_group_found_inside_other_is_added_not_matched_to_other(
+    auth_client, observe_project, report, store
+):
+    """Other counts what no topic holds yet: a report category most of
+    whose units sit in it is a new topic, not "already a topic: Other"."""
+    live(observe_project)
+    other = topic(observe_project, "Other")
+    units = units_of(report, 20)
+    sorted_into(store, units, other)
+
+    response = post(auth_client, observe_project, from_report(report))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["already_exists"] is False
+    assert result["existing"] is None
+    assert result["topic_id"] != str(other.id)
+    assert Topic.objects.filter(name="Refunds").count() == 1
+
+
 def test_force_creates_despite_match_and_sets_near_duplicate(
     auth_client, observe_project, report, store
 ):

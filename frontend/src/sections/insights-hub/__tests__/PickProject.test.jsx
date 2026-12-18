@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   // Each project's headline measure (E21), and whether it was asked for.
   headlines: undefined,
   headlinesAsked: [],
+  // The read is still out.
+  headlinesLoading: false,
 }));
 
 // The read itself is in orgHeadlines.test.js.
@@ -26,7 +28,10 @@ vi.mock("../orgHeadlines", async (importOriginal) => ({
   ...(await importOriginal()),
   useOrgHeadlines: (enabled) => {
     state.headlinesAsked.push(enabled);
-    return { data: enabled ? state.headlines : undefined };
+    return {
+      data: enabled ? state.headlines : undefined,
+      isLoading: Boolean(enabled && state.headlinesLoading),
+    };
   },
 }));
 // The All projects overview has its own tests (OrgOverview.test.jsx):
@@ -156,6 +161,7 @@ beforeEach(() => {
   state.recent = { runs: [], isLoading: false, isError: false, hidden: false };
   state.headlines = undefined;
   state.headlinesAsked = [];
+  state.headlinesLoading = false;
   state.insightsAllowed = true;
   state.capabilitiesLoading = false;
   refetch.mockClear();
@@ -542,6 +548,40 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
     ).toBeInTheDocument();
     // A project Topics measured nothing for keeps its count alone.
     expect(within(card("Beta")).queryByText(/Resolution rate/)).toBeNull();
+  });
+
+  // The card says what the project's Topics tab says: this week's units, in
+  // its own word, not the 30-day traces.
+  it("counts the week Topics read where it is live, and traces elsewhere", () => {
+    setTopicsTabOverride(true);
+    state.headlines = new Map([
+      [
+        "p1",
+        {
+          label: "Resolution rate · 7 days",
+          text: "71%",
+          total: { count: 184230, label: "Sessions · 7 days" },
+        },
+      ],
+    ]);
+    renderAt("/dashboard/insights/ask");
+    const alpha = card("Alpha");
+    expect(within(alpha).getByText("184,230")).toBeInTheDocument();
+    expect(within(alpha).getByText("Sessions · 7 days")).toBeInTheDocument();
+    expect(within(alpha).queryByText("Traces · 30 days")).toBeNull();
+    expect(
+      within(card("Beta")).getByText("Traces · 30 days"),
+    ).toBeInTheDocument();
+  });
+
+  it("holds the numbers' place while the week's read is out", () => {
+    setTopicsTabOverride(true);
+    state.headlinesLoading = true;
+    renderAt("/dashboard/insights/ask");
+    const alpha = card("Alpha");
+    expect(within(alpha).getAllByTestId("pick-number-loading")).toHaveLength(2);
+    expect(within(alpha).queryByText("1,234")).toBeNull();
+    expect(within(alpha).queryByText("Traces · 30 days")).toBeNull();
   });
 
   // The headline is Insights data: it is never read before the licence

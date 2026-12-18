@@ -2,7 +2,7 @@ import React from "react";
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
@@ -128,6 +128,26 @@ describe("Reports rail card bar", () => {
     expect(screen.getByRole("img")).toHaveAttribute(
       "aria-label",
       "Billing 44%, Refunds 8%, Order status 7%, Sizing 6%, 5 more 15%, Other 20%",
+    );
+  });
+
+  // The menu gives focus back to ⋯ as it closes; a name field opened before
+  // that lost focus at once, saved nothing and closed.
+  it("keeps the name field open after Rename, with focus in it", async () => {
+    renderRail({ hub: true });
+    fireEvent.click(
+      screen.getByRole("button", { name: `Actions for ${config.name}` }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = await screen.findByRole("textbox", { name: "Report name" });
+    await waitFor(() => expect(field).toHaveFocus());
+    // Still there once everything has settled.
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(screen.getByRole("textbox", { name: "Report name" })).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Report name" })).toHaveValue(
+      config.name,
     );
   });
 

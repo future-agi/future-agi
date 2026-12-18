@@ -11,6 +11,7 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { enqueueSnackbar } from "notistack";
 import { palette } from "src/theme/palette";
 
 const state = vi.hoisted(() => ({
@@ -259,6 +260,25 @@ describe("the hub's project picker", () => {
     openPicker();
     fireEvent.click(screen.getByRole("option", { name: "All projects" }));
     expect(location()).toBe("/dashboard/insights/topics");
+    expect(enqueueSnackbar).toHaveBeenLastCalledWith(
+      "Showing all projects together. Click a project to open its topics.",
+      { variant: "info" },
+    );
+  });
+
+  // The design stays on the tab: Ask and Reports ask for a project there.
+  it.each([
+    ["Ask", "ask"],
+    ["Reports", "reports"],
+  ])("keeps %s for All projects, on its pick page", (_label, tab) => {
+    renderFrame({ url: `/dashboard/insights/p1/${tab}`, activeTab: tab });
+    openPicker();
+    fireEvent.click(screen.getByRole("option", { name: "All projects" }));
+    expect(location()).toBe(`/dashboard/insights/${tab}`);
+    expect(enqueueSnackbar).toHaveBeenLastCalledWith(
+      "All projects works on the Topics tab. Pick a project here, or switch to Topics.",
+      { variant: "info" },
+    );
   });
 
   it("keeps one flat list of projects with the topicsTab flag off", () => {
@@ -306,11 +326,58 @@ describe("the How they fit together popover", () => {
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");
     expect(handOffs).toHaveLength(3);
-    expect(handOffs[0]).toHaveTextContent("Topics to Ask: Check one thing");
-    expect(handOffs[1]).toHaveTextContent("Topics to Reports: Explain a topic");
-    expect(handOffs[2]).toHaveTextContent(
-      "Ask / Reports to Topics: Track as a topic",
+    expect(handOffs[0]).toHaveTextContent(
+      "Topics to Ask: check one thing in every session of this topic",
     );
+    expect(handOffs[1]).toHaveTextContent(
+      "Topics to Reports: explain this topic",
+    );
+    expect(handOffs[2]).toHaveTextContent(
+      "Ask / Reports to Topics: track as a topic",
+    );
+    // One short line under each column, as the design words it.
+    expect(
+      within(dialog).getByText("Groups every session, always on"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Your yes/no question, every session"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("A deep report on a sample"),
+    ).toBeInTheDocument();
+  });
+
+  it("words the columns and hand-offs in an agent's runs and a voice project's calls", () => {
+    renderFrame({
+      url: "/dashboard/insights/p3/ask",
+      projectId: "p3",
+      activeTab: "ask",
+    });
+    let dialog = openFit();
+    expect(
+      within(dialog).getByText("Your yes/no question, every run"),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("check one thing in every run of this topic"),
+    ).toBeInTheDocument();
+    cleanup();
+    renderFrame({
+      url: "/dashboard/insights/p2/ask",
+      projectId: "p2",
+      activeTab: "ask",
+    });
+    dialog = openFit();
+    expect(
+      within(dialog).getByText("Groups every call, always on"),
+    ).toBeInTheDocument();
+  });
+
+  it("says what the ⓘ opens on hover", async () => {
+    renderFrame();
+    fireEvent.mouseOver(screen.getByRole("button", { name: NAME }));
+    expect(
+      await screen.findByText("How Topics, Ask and Reports fit together"),
+    ).toBeInTheDocument();
   });
 
   it("leaves out the hand-off to Topics while the project has no Topics tab", () => {
@@ -455,6 +522,34 @@ describe("the frame's scroll", () => {
     expect(location()).toBe("/dashboard/insights/p1/topics/want/t1");
     expect(screen.getByText("tab page").parentElement).toBe(scroller);
     expect(scroller.scrollTop).toBe(0);
+  });
+});
+
+// Ask and Reports ignore Topics' filters, and Topics keeps them for itself.
+describe("the Topics tab's own view", () => {
+  const VIEW = "lens=short&days=30&cohort=c1";
+
+  it("comes back with its lens, period and filters after a trip to Ask", () => {
+    renderFrame({ url: `/dashboard/insights/p1/topics?${VIEW}` });
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
+    expect(location()).toBe("/dashboard/insights/p1/ask");
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Reports" }));
+    expect(location()).toBe("/dashboard/insights/p1/reports");
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe(`/dashboard/insights/p1/topics?${VIEW}`);
+  });
+
+  it("comes back on T too, without a one-off preview", () => {
+    renderFrame({ url: `/dashboard/insights/p1/topics?${VIEW}&state=empty` });
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Ask" }));
+    fireEvent.keyDown(document.body, { key: "t" });
+    expect(location()).toBe(`/dashboard/insights/p1/topics?${VIEW}`);
+  });
+
+  it("opens plain Topics when it was never shown", () => {
+    renderFrame({ url: "/dashboard/insights/p1/ask", activeTab: "ask" });
+    fireEvent.click(within(tabRow()).getByRole("button", { name: "Topics" }));
+    expect(location()).toBe("/dashboard/insights/p1/topics");
   });
 });
 

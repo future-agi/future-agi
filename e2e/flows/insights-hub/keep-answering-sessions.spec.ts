@@ -60,16 +60,16 @@ const HUB = '/dashboard/insights';
 // layouts/dashboard/config-navigation.jsx: the sidebar's hub item ("Insights", path
 // insightsHub.root). Locator as flows/insights-hub/hub.spec.ts openHubFromNav.
 const NAV_ITEM = /^Insights/;
-// insights-hub/PickProject.jsx: the pick page's h2. Asserted instead of the landing URL, which is
-// the Reports pick page here and the Topics one where that tab is on.
-const PICK_TITLE = 'Pick a project';
-// insights-hub/HubFrame.jsx ProjectPicker: a select named "Project", one option per project,
-// labelled by its name.
+// insights-hub/HubFrame.jsx ProjectPicker: a select named "Project", showing the open project's
+// name as its value.
 const PICKER = 'Project';
 // insights-hub/HubFrame.jsx: the tab row (role="navigation", aria-label "Insights tabs") and the
 // Ask tab's label; FixedTab.jsx names an allowed tab by its label alone.
 const TAB_ROW = 'Insights tabs';
 const ASK_TAB = 'Ask';
+// page/AskComposer.jsx: with the hub on, Ask a question opens the hub's composer, whose button
+// reads Ask; what it reads and costs is its tooltip.
+const ASK = 'Ask';
 
 // Two sessions: one of two traces, one of a single trace.
 const SEED = [
@@ -108,10 +108,10 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
       'send 3 traces in 2 sessions to a new Observe project',
       'save the org TypeSafe key through the endpoint AI Providers uses',
       'sign in through the sign-in page',
-      'open Tracing from the sidebar, click the project\'s row, open its Sessions tab and its Evaluate menu, and choose Ask a question',
-      'type a question and click Ask Jev about 2 sessions',
-      'watch the run finish on the Observe Ask page',
-      'open Insights from the sidebar, pick the project, and open its Ask tab, which opens the newest run: the one just asked',
+      'open Tracing from the sidebar, click the project\'s row, open its Sessions tab and its Evaluate menu, and choose Ask a question, which opens Ask in the Insights hub',
+      'type a question and click Ask',
+      'watch the run finish on the hub\'s run page',
+      'open Insights from the sidebar, which reopens the project, and open its Ask tab, which opens the newest run: the one just asked',
       'open the run\'s More actions, click Keep answering, read the confirm, and click Keep answering',
       'reload the run and open its More actions again',
       'wait for the live task to run and finish its first pass',
@@ -126,8 +126,8 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
       'PG tracer_eval_logger holds one completed, error-free answer with a value from the live task for the third session, by the run\'s evaluator',
     ],
     browserChecks: [
-      'the Observe Ask page shows the run done, with Run again and no Keep answering button',
-      'the hub shows Run again and the run\'s More actions, whose Keep answering confirm says each session is answered once',
+      'Ask a question opens /dashboard/insights/:id/ask; the run opens there done, with Run again and no Keep answering button',
+      'the sidebar\'s Insights reopens the project, and its Ask tab opens the run with Run again and the run\'s More actions, whose Keep answering confirm says each session is answered once',
       'Keep answering says where the eval is saved; after the reload, More actions offers Stop answering new sessions instead, and nothing more is posted',
     ],
   }),
@@ -215,11 +215,14 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
   const { taskId, configId } = await test.step('UI: ask the question about the 2 sessions', async () => {
     await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
     await page.getByRole('menu').getByRole('menuitem').filter({ hasText: ASK_A_QUESTION }).click();
+    // With the hub on, the hub is the only home of Ask (observeHandoff.js askLink).
+    await ui(page).toHaveURL(url => url.pathname === `${HUB}/${projectId}/ask`);
     await page.getByRole('textbox', { name: 'Question 1' }).fill(question);
+    const ask = page.getByTestId('ask-actions').getByRole('button', { name: ASK, exact: true });
+    await ui(ask).toBeEnabled();
     const started = page.waitForResponse(r => new URL(r.url()).pathname === START
       && r.request().method() === 'POST', { timeout: UI_READY });
-    await page.getByTestId('ask-actions')
-      .getByRole('button', { name: `Ask Jev about ${SESSIONS} sessions`, exact: true }).click();
+    await ask.click();
     const response = await started;
     const sent = response.request().postDataJSON() as { config_ids: string[] };
     const body = await response.json() as { result: { task_id: string } };
@@ -243,25 +246,19 @@ test('INSIGHTSHUB-E2E-011: keep answering a session question in the Insights hub
     expect(summary).toMatchObject({ total: SESSIONS, answered: SESSIONS, failed: 0 });
   });
 
-  await test.step('UI: the Observe Ask page offers no Keep answering for sessions', async () => {
-    await ui(page).toHaveURL(new RegExp(`/dashboard/observe/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
+  await test.step('UI: the hub\'s run page shows the run done, with no Keep answering button', async () => {
+    await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/ask\\?(.*&)?run=${taskId}(&|$)`));
     await ui(page.getByText(DONE_LINE)).toBeVisible();
     await ui(page.getByRole('button', { name: RUN_AGAIN, exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: KEEP_ANSWERING })).toHaveCount(0);
   });
 
-  await test.step('UI: the sidebar\'s Insights opens the hub\'s pick page', async () => {
+  await test.step('UI: the sidebar\'s Insights reopens the project in the hub', async () => {
     await page.getByRole('navigation').getByRole('link', { name: NAV_ITEM }).click();
-    // Only the hub remembers a project (insights-hub/InsightsHubPage.jsx, hubContext.js), and this is
-    // the test's first hub visit, so the hub opens a pick page.
-    await ui(page.getByRole('heading', { name: PICK_TITLE, exact: true })).toBeVisible();
-  }, { timeout: UI_READY });
-
-  await test.step('UI: the header\'s project picker opens the project in the hub', async () => {
-    await page.getByRole('combobox', { name: PICKER, exact: true }).click();
-    await page.getByRole('option', { name: projectName, exact: true }).click();
-    // Only the project: the tab it opens on is Reports here and Topics where that tab is on.
+    // The hub remembers the project it last opened (insights-hub/hubContext.js), this one, so the
+    // nav item reopens it on its default tab: Reports here, Topics where that tab is on.
     await ui(page).toHaveURL(new RegExp(`${HUB}/${projectId}/`));
+    await ui(page.getByRole('combobox', { name: PICKER, exact: true })).toHaveValue(projectName);
   }, { timeout: UI_READY });
 
   await test.step('UI: the tab row\'s Ask opens the project\'s Ask tab', async () => {

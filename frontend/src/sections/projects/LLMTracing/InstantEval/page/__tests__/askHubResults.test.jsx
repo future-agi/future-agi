@@ -37,6 +37,11 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: () => false,
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// Run again's Jev check (its own reads): a saved key, so the reads counted
+// here are the answers table's alone.
+vi.mock("../../useJevAvailability", () => ({
+  useJevAvailability: () => ({ available: true, isLoading: false }),
+}));
 
 import AskRunView from "../AskRunView";
 import {
@@ -47,6 +52,7 @@ import { ROWS_PAGE } from "../useAskRows";
 import { summarizeRecords } from "../viz/askSummary";
 import {
   QUESTIONS,
+  SURE_OUTAGE_COUNT,
   syntheticRun,
 } from "../viz/__tests__/fixtures/syntheticRun";
 
@@ -372,8 +378,9 @@ describe("a pattern's Show in the hub", () => {
     Element.prototype.scrollIntoView = original;
   });
 
+  // An outage of 30 sessions or more, so the hub's What stands out lists it.
   const patternRun = () => {
-    const synthetic = syntheticRun();
+    const synthetic = syntheticRun({ outage: SURE_OUTAGE_COUNT });
     const summary = summarizeRecords({
       records: synthetic.records,
       questions: QUESTIONS,

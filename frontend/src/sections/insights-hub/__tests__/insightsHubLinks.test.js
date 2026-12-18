@@ -8,6 +8,7 @@ import {
   hubTabsFor,
   isHubTab,
   projectKindLabel,
+  projectUnitWord,
   topicsTabSearch,
 } from "../insightsHubLinks";
 
@@ -116,6 +117,14 @@ describe("Insights hub links", () => {
     expect(topicsTabSearch("want", "?start=bad&end=2026-12-08")).toBe(
       "lens=want",
     );
+  });
+
+  it("calls a voice project's units calls, an agent's runs, and others sessions", () => {
+    expect(projectUnitWord("voice", "simulator")).toBe("call");
+    expect(projectUnitWord(null, "simulator")).toBe("call");
+    expect(projectUnitWord("agent", "observe")).toBe("run");
+    expect(projectUnitWord("chat", "observe")).toBe("session");
+    expect(projectUnitWord(undefined, undefined)).toBe("session");
   });
 
   it("names each kind the server gives", () => {

@@ -47,6 +47,7 @@ import {
   HUB_TABS,
   hubPath,
   projectKindLabel,
+  projectUnitWord,
   topicsTabSearch,
 } from "./insightsHubLinks";
 import { useTopicsTabEnabled } from "src/sections/topics/topicsTabFlag";
@@ -86,33 +87,63 @@ const TAB_QUESTION = {
   [HUB_TABS.ASK]: "Is this happening?",
   [HUB_TABS.REPORTS]: "Why is it happening?",
 };
+// After its question, what each tab does, in the project's unit (a session,
+// a run or a call): the tab row's tooltip says it in full, and How they fit
+// together in one short line under each column.
+const TAB_TIP = {
+  [HUB_TABS.TOPICS]: (unit) =>
+    `Finds groups on its own in every ${unit}, always on.`,
+  [HUB_TABS.ASK]: (unit) =>
+    `Jev, the AI judge, answers your yes/no or category question for every ${unit}. Each question is saved as an Instant eval.`,
+  [HUB_TABS.REPORTS]: () =>
+    "Reads a sample in depth and writes a report with evidence.",
+};
 const TAB_NOTE = {
-  [HUB_TABS.TOPICS]: "Groups requests by intent",
-  [HUB_TABS.ASK]: "Checked on every row",
-  [HUB_TABS.REPORTS]: "A deep report on a sample",
+  [HUB_TABS.TOPICS]: (unit) => `Groups every ${unit}, always on`,
+  [HUB_TABS.ASK]: (unit) => `Your yes/no question, every ${unit}`,
+  [HUB_TABS.REPORTS]: () => "A deep report on a sample",
 };
 // Each hand-off goes from one or more tabs to another. One shows where the
 // project has its destination and at least one of its sources.
 const HAND_OFFS = [
-  { from: [HUB_TABS.TOPICS], to: HUB_TABS.ASK, label: "Check one thing" },
-  { from: [HUB_TABS.TOPICS], to: HUB_TABS.REPORTS, label: "Explain a topic" },
+  {
+    from: [HUB_TABS.TOPICS],
+    to: HUB_TABS.ASK,
+    label: (unit) => `check one thing in every ${unit} of this topic`,
+  },
+  {
+    from: [HUB_TABS.TOPICS],
+    to: HUB_TABS.REPORTS,
+    label: () => "explain this topic",
+  },
   {
     from: [HUB_TABS.ASK, HUB_TABS.REPORTS],
     to: HUB_TABS.TOPICS,
-    label: "Track as a topic",
+    label: () => "track as a topic",
   },
 ];
+const FIT_TIP = "How Topics, Ask and Reports fit together";
 // The popover is wider where it also shows how Topics counts.
 const FIT_WIDTH = 420;
 const FIT_WIDTH_WITH_HOW = 640;
 
 // The hand-offs a project's tabs allow, each from the tabs it has.
-function handOffsFor(tabs) {
+function handOffsFor(tabs, unit) {
   return HAND_OFFS.flatMap(({ from, to, label }) => {
     const sources = from.filter((tab) => tabs.includes(tab));
     if (!tabs.includes(to) || sources.length === 0) return [];
-    return [{ from: sources, to, label }];
+    return [{ from: sources, to, label: label(unit) }];
   });
+}
+
+// The unit the open project counts in, from the project list the picker
+// reads (its kind): "session" with no project picked.
+function useProjectUnit(projectId) {
+  const projects = useObserveProjectList();
+  const row = (projects.data ?? []).find(
+    (project) => projectId && project.value === projectId,
+  );
+  return projectUnitWord(row?.kind, row?.source);
 }
 
 function FitTab({
@@ -121,6 +152,7 @@ function FitTab({
   isActive,
   locked = false,
   compact = false,
+  unit = "session",
   onPick,
 }) {
   const { label, icon } = TAB_META[tab];
@@ -208,7 +240,7 @@ function FitTab({
             component="span"
             sx={{ display: "block", color: "text.tertiary" }}
           >
-            {TAB_NOTE[tab]}
+            {TAB_NOTE[tab](unit)}
           </Typography>
         )}
       </Box>
@@ -286,6 +318,7 @@ FitTab.propTypes = {
   isActive: PropTypes.bool.isRequired,
   locked: PropTypes.bool,
   compact: PropTypes.bool,
+  unit: PropTypes.string,
   onPick: PropTypes.func.isRequired,
 };
 
@@ -299,7 +332,8 @@ export function HubFitColumns({
   onPick,
   noHandOffs = false,
 }) {
-  const handOffs = noHandOffs ? [] : handOffsFor(tabs);
+  const unit = useProjectUnit(projectId);
+  const handOffs = noHandOffs ? [] : handOffsFor(tabs, unit);
 
   return (
     <>
@@ -332,6 +366,7 @@ export function HubFitColumns({
               isActive={tab === activeTab}
               locked={Boolean(denied[TAB_META[tab].feature])}
               compact={noHandOffs}
+              unit={unit}
               onPick={onPick}
             />
           </React.Fragment>
@@ -425,18 +460,28 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
 
   return (
     <>
-      <IconButton
-        ref={buttonRef}
-        size="small"
-        aria-label="How they fit together"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls={open ? dialogId : undefined}
-        onClick={popover.onOpen}
-        sx={{ p: 0.25, color: "text.disabled" }}
+      {/* A press closes the tip (CustomTooltip), so it never covers the
+          popover it opens. */}
+      <CustomTooltip
+        show
+        describeChild
+        arrow
+        placement="bottom"
+        title={FIT_TIP}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
-      </IconButton>
+        <IconButton
+          ref={buttonRef}
+          size="small"
+          aria-label="How they fit together"
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          aria-controls={open ? dialogId : undefined}
+          onClick={popover.onOpen}
+          sx={{ p: 0.25, color: "text.disabled" }}
+        >
+          <Iconify icon="solar:info-circle-linear" width={14} />
+        </IconButton>
+      </CustomTooltip>
       <CustomPopover
         open={popover.open}
         onClose={popover.onClose}
@@ -513,17 +558,21 @@ HubFit.propTypes = {
 const SCOPE_GROUP = "Scope";
 const PROJECTS_GROUP = "Projects";
 
-// What a switch says: a project's data now fills the page; All projects
-// works on Topics only, and a topic opened from it opens in its project.
-const switchedText = (option) =>
-  option.value
-    ? `Switched to ${option.label}. Everything on this page now uses its data.`
-    : "All projects works on Topics only. Opening a topic returns to its project.";
+// What a switch says: a project's data now fills the page. All projects
+// works on Topics only: on Topics it shows every project together; on Ask
+// or Reports the tab stays, asking for a project.
+const switchedText = (option, tab) => {
+  if (option.value)
+    return `Switched to ${option.label}. Everything on this page now uses its data.`;
+  return tab === HUB_TABS.TOPICS
+    ? "Showing all projects together. Click a project to open its topics."
+    : "All projects works on the Topics tab. Pick a project here, or switch to Topics.";
+};
 
 // Searchable: type part of a name to narrow the list. With Topics on, the
 // menu has two groups: Scope, holding All projects (which only Topics
 // reads), then Projects, each with its kind where the list says it.
-function ProjectPicker({ projectId, onChange }) {
+function ProjectPicker({ projectId, activeTab, onChange }) {
   const projects = useObserveProjectList();
   const topics = useTopicsTabEnabled();
   const options = useMemo(() => {
@@ -607,7 +656,7 @@ function ProjectPicker({ projectId, onChange }) {
       )}
       onChange={(_event, option) => {
         if (!option || option.value === (projectId ?? null)) return;
-        enqueueSnackbar(switchedText(option), { variant: "info" });
+        enqueueSnackbar(switchedText(option, activeTab), { variant: "info" });
         onChange(option.value);
       }}
       renderInput={(params) => (
@@ -627,6 +676,7 @@ function ProjectPicker({ projectId, onChange }) {
 
 ProjectPicker.propTypes = {
   projectId: PropTypes.string,
+  activeTab: PropTypes.oneOf(Object.values(HUB_TABS)),
   onChange: PropTypes.func.isRequired,
 };
 
@@ -655,12 +705,28 @@ function AssistantButton() {
 }
 
 // Keep a stable header when the displayed report or question owns its scope.
-// The live date and filter controls replace this slot once a Topics view mounts.
-// Where the page owns its scope, the inert date control names no range: the
-// page's own (a question's Past 30D, a report's week) is the one that counts,
-// and a range named here could contradict it.
+// The live date and filter controls replace this slot once a Topics view
+// mounts. The same two controls stay on every Insights screen, in the shape
+// of Topics' own (an icon, the words and a chevron, Filter beside it), muted
+// and inert, so the picker and pills barely move; the tooltip says where
+// this page sets its range instead. Where the page owns its scope the inert
+// date names no range: the page's own (a question's Past 30D, a report's
+// week) is the one that counts, and a range named here could contradict it.
 const TOPICS_DATE_LABEL = "Past 7D";
 const OWN_SCOPE_DATE_LABEL = "Date range";
+// The live pills' shape (topics/explore/TopicsScope.jsx), so the inert ones
+// take the same room.
+const PILL_SX = {
+  minHeight: 28,
+  px: 1,
+  gap: 0.75,
+  border: "1px solid",
+  borderRadius: "6px",
+  borderColor: "divider",
+  color: "text.tertiary",
+  typography: "s1",
+  fontWeight: 500,
+};
 
 // The changes list (/reports/why) reads this week against last; an
 // explanation below it (/reports/why/<id>) reads the change it explains.
@@ -686,33 +752,27 @@ function InactiveScope({ tab, projectId }) {
   return (
     <CustomTooltip show describeChild title={tip} arrow placement="bottom">
       <Box component="span" tabIndex={0} sx={{ display: "flex", gap: 1 }}>
-        {[
-          [
-            "solar:calendar-linear",
-            ownScope ? OWN_SCOPE_DATE_LABEL : TOPICS_DATE_LABEL,
-          ],
-          ["solar:filter-linear", "Filter"],
-        ].map(([icon, label]) => (
-          <ButtonBase
-            key={label}
-            disabled
-            aria-disabled="true"
-            sx={{
-              height: 28,
-              px: 1,
-              gap: 0.75,
-              border: 1,
-              borderRadius: "4px",
-              borderColor: "divider",
-              color: "text.tertiary",
-              fontSize: 12,
-              fontWeight: 500,
-            }}
-          >
-            <Iconify icon={icon} width={14} sx={{ color: "text.disabled" }} />
-            {label}
-          </ButtonBase>
-        ))}
+        <ButtonBase disabled aria-disabled="true" sx={PILL_SX}>
+          <Iconify
+            icon="solar:calendar-linear"
+            width={15}
+            sx={{ color: "text.disabled" }}
+          />
+          {ownScope ? OWN_SCOPE_DATE_LABEL : TOPICS_DATE_LABEL}
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={12}
+            sx={{ color: "text.disabled", flexShrink: 0 }}
+          />
+        </ButtonBase>
+        <ButtonBase disabled aria-disabled="true" sx={PILL_SX}>
+          <Iconify
+            icon="solar:filter-linear"
+            width={16}
+            sx={{ color: "text.disabled" }}
+          />
+          Filter
+        </ButtonBase>
       </Box>
     </CustomTooltip>
   );
@@ -774,14 +834,13 @@ export default function HubFrame({
   tabs,
   trackView = true,
   firstVisitStrip = false,
+  autoRefresh = true,
   children,
 }) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const fitButtonRef = useRef(null);
   const scrollRef = useRef(null);
-  // 1, 2, 3, T and A, as on the Observe tab bar.
-  useHubShortcuts({ projectId, source: projectSource, tabs });
 
   // The frame stays mounted from page to page, and so would its scroll: a
   // topic opened from a scrolled list would open part-way down. A new page
@@ -818,14 +877,32 @@ export default function HubFrame({
     });
   }, [projectId, trackView]);
 
+  const unit = useProjectUnit(projectId);
+
   const setProject = useCallback(
     (id) => {
+      // All projects stays on the tab: Topics' cross-project overview, or
+      // Ask's and Reports' pick-a-project page.
       if (id !== undefined && id !== (projectId ?? null))
-        // All projects is Topics' cross-project overview.
-        navigate(hubPath(id, id ? activeTab : HUB_TABS.TOPICS));
+        navigate(hubPath(id, activeTab));
     },
     [navigate, projectId, activeTab],
   );
+
+  // The Topics tab's own query (its lens, period and filters), kept for the
+  // open project while the hub is open: Ask and Reports ignore it, and a
+  // trip to them and back through the tab row returns to the same view.
+  const topicsSearch = useRef({ projectId, search: "" });
+  useEffect(() => {
+    if (topicsSearch.current.projectId !== projectId)
+      topicsSearch.current = { projectId, search: "" };
+    const topicsPath = hubPath(projectId, HUB_TABS.TOPICS);
+    if (!projectId || pathname.replace(/\/$/, "") !== topicsPath) return;
+    const kept = new URLSearchParams(search);
+    // A preview (?state=) is for the one visit.
+    kept.delete("state");
+    topicsSearch.current.search = kept.toString();
+  }, [projectId, pathname, search]);
 
   const handleTab = useCallback(
     (key) => {
@@ -838,7 +915,13 @@ export default function HubFrame({
         key === HUB_TABS.TOPICS && pathname.startsWith(`${tabPath}/`)
           ? pathname.slice(tabPath.length + 1).split("/")[0]
           : null;
-      const to = lens ? `${tabPath}?${topicsTabSearch(lens, search)}` : tabPath;
+      const kept =
+        key === HUB_TABS.TOPICS && topicsSearch.current.projectId === projectId
+          ? topicsSearch.current.search
+          : "";
+      let to = tabPath;
+      if (lens) to = `${tabPath}?${topicsTabSearch(lens, search)}`;
+      else if (kept) to = `${tabPath}?${kept}`;
       if (key !== activeTab) {
         trackEvent(Events.insightsHubTabChanged, {
           project_id: projectId ?? null,
@@ -850,6 +933,15 @@ export default function HubFrame({
     },
     [navigate, pathname, search, projectId, activeTab],
   );
+
+  // 1, 2, 3, T and A, as on the Observe tab bar; T and A open their tab as
+  // the tab row does.
+  useHubShortcuts({
+    projectId,
+    source: projectSource,
+    tabs,
+    onTab: handleTab,
+  });
 
   const hasReports = tabs.includes(HUB_TABS.REPORTS);
   const context = useMemo(
@@ -899,8 +991,12 @@ export default function HubFrame({
               }
               actions={
                 <>
-                  {topicsOn && projectId && <HubAutoRefresh />}
-                  <ProjectPicker projectId={projectId} onChange={setProject} />
+                  {topicsOn && projectId && autoRefresh && <HubAutoRefresh />}
+                  <ProjectPicker
+                    projectId={projectId}
+                    activeTab={activeTab}
+                    onChange={setProject}
+                  />
                   {desktop && topicsOn && (
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <Box
@@ -969,7 +1065,7 @@ export default function HubFrame({
                       describeChild
                       arrow
                       placement="bottom"
-                      title={`${locked ? "Enterprise feature · " : ""}${TAB_QUESTION[key]} ${TAB_NOTE[key]}`}
+                      title={`${locked ? "Enterprise feature · " : ""}${TAB_QUESTION[key]} ${TAB_TIP[key](unit)}`}
                     >
                       <ButtonBase
                         aria-label={
@@ -1055,5 +1151,7 @@ HubFrame.propTypes = {
   tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS))).isRequired,
   trackView: PropTypes.bool,
   firstVisitStrip: PropTypes.bool,
+  // Offer Auto refresh (off for a project that can't be shown).
+  autoRefresh: PropTypes.bool,
   children: PropTypes.node,
 };

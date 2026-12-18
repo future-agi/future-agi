@@ -74,6 +74,7 @@ import {
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { keepAnswering, stopAnswering } from "../results/liveAnswering";
+import { useJevAvailability } from "../useJevAvailability";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
 import { originBack } from "./askOrigin";
 import {
@@ -1038,6 +1039,9 @@ export default function AskRunView({
   const navigate = useNavigate();
   const runPlace = useLocation();
   const canRun = useCanStartRuns();
+  // Run again needs Jev, as Ask does: without a key it is disabled and says
+  // why, rather than failing after the press.
+  const jev = useJevAvailability();
   const { inHub } = useInsightsHub();
   const { user } = useSafeAuthContext();
   // The rows table, which a pattern's Show brings into view in the hub.
@@ -1983,7 +1987,13 @@ export default function AskRunView({
                   color={
                     run.status === "done" || filterLabel ? "inherit" : "primary"
                   }
-                  disabled={!canRun || rerunning || Boolean(runAgainConfirm)}
+                  disabled={
+                    !canRun ||
+                    !jev.available ||
+                    jev.isLoading ||
+                    rerunning ||
+                    Boolean(runAgainConfirm)
+                  }
                   startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
                   onClick={() => onRunAgain()}
                 >
@@ -1996,6 +2006,14 @@ export default function AskRunView({
                         : "Run again"}
                 </Button>
               )}
+              {/* Without Jev's key a run can't start again: why, beside it,
+                  as the composer says it beside Ask. */}
+              {onRunAgain &&
+                RERUNNABLE_STATES.has(run.status) &&
+                !jev.isLoading &&
+                !jev.available && (
+                  <InfoTip name="Why it can't run again" tip={jev.reason} />
+                )}
               {trackShown && (
                 <>
                   <Button

@@ -232,7 +232,25 @@ test('INSIGHTSHUB-E2E-002: ask about a project\'s traces in the Insights hub, wi
     // Before the menu opens, only the past week (the scope's own) is counted.
     expect(estimates.filter(body => body.date_preset !== '7D')).toEqual([]);
     const before = estimates.length;
+    // How each preset's count ended: its status, or why the request failed.
+    const outcomes: { preset?: string; status?: number; failure?: string }[] = [];
+    const presetOf = (r: { postDataJSON(): unknown }) =>
+      (r.postDataJSON() as EstimateBody | null)?.date_preset;
+    page.on('response', r => {
+      if (new URL(r.url()).pathname === ESTIMATE && r.request().method() === 'POST')
+        outcomes.push({ preset: presetOf(r.request()), status: r.status() });
+    });
+    page.on('requestfailed', r => {
+      if (new URL(r.url()).pathname === ESTIMATE && r.method() === 'POST')
+        outcomes.push({ preset: presetOf(r), failure: r.failure()?.errorText });
+    });
     await page.getByRole('button', { name: DATE_PILL, exact: true }).click();
+    try {
+      await expect.poll(() => outcomes.length, { timeout: UI_READY }).toBeGreaterThanOrEqual(PRESETS.length);
+    } finally {
+      await testInfo.attach('preset-outcomes', { contentType: 'application/json', body: JSON.stringify(outcomes) });
+    }
+    expect(outcomes.filter(outcome => outcome.status !== 200), JSON.stringify(outcomes)).toEqual([]);
     for (const key of ROLLING) {
       await ui(page.getByRole('menuitem', { name: `Past ${key}, ${TRACES}`, exact: true })).toBeVisible();
     }

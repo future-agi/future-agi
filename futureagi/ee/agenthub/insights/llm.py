@@ -154,9 +154,19 @@ def check_setup() -> None:
     a run asks this before it reads anything, not on every call."""
     if not any(_managed(model_for(tier)) for tier in (FAST, THINKING)):
         return
-    from ee.licensing.activation_client import get_service_token
+    from ee.licensing.activation_client import ManagedServiceError, get_service_token
 
-    if get_service_token() is None:
+    try:
+        token = get_service_token()
+    except ManagedServiceError as exc:
+        # The service refused this install outright (no Enterprise license,
+        # a license it won't activate): said as such, with its fix and the
+        # LICENSE code, rather than a run failing with no reason given.
+        refused = setup_error(exc, model_for(FAST))
+        if refused is None:
+            raise
+        raise refused from exc
+    if token is None:
         raise InsightModelSetupError(_MANAGED_REFUSALS["ACTIVATION_FAILED"], LICENSE)
 
 

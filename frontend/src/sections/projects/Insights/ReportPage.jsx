@@ -235,12 +235,19 @@ export function ReportHeader({
           flexWrap="wrap"
           sx={{ mt: 0.5 }}
         >
-          {/* In the hub, what the report reads is a chip before the meta line. */}
+          {/* In the hub, what the report reads is one chip, as the design
+              has it: its lens and the run's scope are the chip's tooltip. */}
           {inHub && (
             <ToneChip
               label={unitTitle(config.unit)}
               icon="solar:layers-minimalistic-linear"
-              title="What this report reads"
+              title={[
+                "What this report reads",
+                lens.key === "custom" ? "Custom question" : lens.title,
+                scope,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
               sx={{ mr: 1 }}
             />
           )}
@@ -252,11 +259,12 @@ export function ReportHeader({
               typography: "s1",
               color: "text.subtitle",
               fontVariantNumeric: "tabular-nums",
+              "&:empty": { display: "none" },
             }}
           >
             {!inHub && `${unitTitle(config.unit)} · `}
-            {lens.key === "custom" ? "Custom question" : lens.title}
-            {scope && (
+            {!inHub && (lens.key === "custom" ? "Custom question" : lens.title)}
+            {!inHub && scope && (
               <>
                 {" · "}
                 <Tooltip describeChild arrow title="What this run read">
@@ -266,7 +274,7 @@ export function ReportHeader({
             )}
             {summaryIncomplete(run) && (
               <>
-                {" · "}
+                {inHub ? "" : " · "}
                 <Tooltip
                   describeChild
                   arrow

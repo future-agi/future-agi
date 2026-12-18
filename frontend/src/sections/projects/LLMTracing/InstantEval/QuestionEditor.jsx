@@ -305,13 +305,19 @@ export default function QuestionEditor({
           {label || `Question ${index + 1}`}
         </Typography>
         {onRemove && (
-          <Tooltip title="Remove question">
+          <Tooltip title={bare ? "Remove this question" : "Remove question"}>
             <IconButton
               size="small"
               onClick={onRemove}
               aria-label={`Remove question ${index + 1}`}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              {/* The hub's panel removes with a trash can, as the design. */}
+              <Iconify
+                icon={
+                  bare ? "solar:trash-bin-trash-linear" : "solar:close-linear"
+                }
+                width={bare ? 14 : 16}
+              />
             </IconButton>
           </Tooltip>
         )}

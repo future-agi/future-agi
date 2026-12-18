@@ -420,6 +420,9 @@ export default function AskRail({
 }) {
   const { inHub } = useInsightsHub();
   const [search, setSearch] = useState("");
+  // The hub's rail is titled Questions, and its toggle says so.
+  const showLabel = inHub ? "Show questions" : "Show past questions";
+  const hideLabel = inHub ? "Hide questions" : "Hide past questions";
   const [query, setQuery] = useState("");
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), SEARCH_DEBOUNCE_MS);
@@ -511,12 +514,8 @@ export default function AskRail({
           bgcolor: "background.neutral",
         }}
       >
-        <Tooltip title="Show past questions" placement="right" arrow>
-          <IconButton
-            size="small"
-            aria-label="Show past questions"
-            onClick={onToggle}
-          >
+        <Tooltip title={showLabel} placement="right" arrow>
+          <IconButton size="small" aria-label={showLabel} onClick={onToggle}>
             <Iconify icon="solar:double-alt-arrow-right-linear" width={18} />
           </IconButton>
         </Tooltip>
@@ -579,10 +578,10 @@ export default function AskRail({
               New question
             </Button>
           )}
-          <Tooltip title="Hide past questions" arrow>
+          <Tooltip title={hideLabel} arrow>
             <IconButton
               size="small"
-              aria-label="Hide past questions"
+              aria-label={hideLabel}
               onClick={onToggle}
               sx={{ color: "text.secondary" }}
             >
@@ -663,16 +662,25 @@ export default function AskRail({
               variant="no-results"
               icon={query ? "solar:magnifer-linear" : "solar:history-linear"}
               title={
-                query
-                  ? `No past question matches “${query}”`
-                  : "No questions yet"
+                query ? `No questions match “${query}”` : "No questions yet"
               }
               description={
                 query
                   ? undefined
                   : "Questions you ask are kept here with their answers."
               }
-              onClearFilters={query ? () => setSearch("") : undefined}
+              // It clears a search, not a filter.
+              action={
+                query ? (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => setSearch("")}
+                  >
+                    Clear search
+                  </Button>
+                ) : undefined
+              }
               sx={{ px: 0 }}
             />
           )}

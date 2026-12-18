@@ -136,7 +136,9 @@ SplitCard.propTypes = {
  */
 export function AgreementChip({ agreement, answered }) {
   if (!agreement?.differs) return null;
-  const tip = `${pct(agreement.yes)} Yes vs Topics ${pct(agreement.topics)} resolved, give or take ${agreement.margin.toFixed(1)} points on a random ${answered.toLocaleString()}. A handover the user asked for counts as Yes.`;
+  // Topics' figure here counts a handover the user asked for as resolved,
+  // which its Resolved share does not: the tip names that measure.
+  const tip = `${pct(agreement.yes)} Yes vs Topics ${pct(agreement.topics)} resolved or handed over on request, give or take ${agreement.margin.toFixed(1)} points on a random ${answered.toLocaleString()}. A handover the user asked for counts as Yes.`;
   return (
     <Tooltip title={tip} arrow describeChild>
       <Stack

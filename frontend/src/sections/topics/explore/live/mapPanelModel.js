@@ -211,19 +211,28 @@ const handed = (points) =>
 const counted = (n, unit) =>
   `${formatCount(n)} ${n === 1 ? unit.one : unit.many}`;
 
+// The units the dots stand for (each dot may stand for many), never fewer
+// than the dots themselves.
+const representedBy = (points) =>
+  Math.max(points.length, summarizeDots(points).sessions);
+
 /**
- * Ask about some dots: a yes/no question for each unit handed over, scoped
- * "Map selection · N sessions". The dots are a sample, so N counts the
- * units handed over, not the units they stand for.
+ * Ask about some dots: a yes/no question for each unit handed over. The
+ * dots are a sample of the selection, so Ask counts the units handed over,
+ * and the label names the selection they were drawn from ("Map selection of
+ * 38,891 sessions") where the dots stand for more.
  */
 export function mapAskSeed({ points, unit, question, back, summary }) {
+  const total = representedBy(points);
   return {
     unit: unit.key,
     population: handed(points),
-    // Ask counts the units itself ("51 selected traces from Map
-    // selection"): the label names where they came from, without a second
-    // count in other words.
-    label: "Map selection",
+    // Ask counts the units itself ("432 selected sessions from Map
+    // selection of 38,891 sessions"): the label names where they came from.
+    label:
+      total > points.length
+        ? `Map selection of ${counted(total, unit)}`
+        : "Map selection",
     source: summary ? `Topics map: ${summary}` : "Topics map",
     back,
     questions: [{ question, answerType: "yes_no" }],
@@ -252,14 +261,22 @@ export function topicAskSeed({ topic, lens, unit, window, question, back }) {
   };
 }
 
-/** A new report over some dots: what they have in common. */
+/**
+ * A new report over some dots: what the units they stand for have in
+ * common, read from a sample of up to REPORT_SAMPLE of them ("Map selection
+ * · 129 of 11,584 sessions").
+ */
 export function mapReportSeed({ points, unit, back }) {
-  const n = points.length;
+  const read = Math.min(points.length, REPORT_SAMPLE);
+  const total = representedBy(points);
   return {
     unit: unit.key,
     population: handed(points).slice(0, REPORT_SAMPLE),
-    question: `What do these ${counted(n, unit)} have in common?`,
-    label: `Map selection · ${counted(n, unit)}`,
+    question: `What do these ${counted(total, unit)} have in common?`,
+    label:
+      total > read
+        ? `Map selection · ${formatCount(read)} of ${counted(total, unit)}`
+        : `Map selection · ${counted(read, unit)}`,
     source: "Topics map",
     back,
   };

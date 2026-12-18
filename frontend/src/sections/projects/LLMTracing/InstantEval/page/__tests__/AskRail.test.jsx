@@ -435,6 +435,33 @@ describe("the rail's cards inside the hub", () => {
     ).toBeInTheDocument();
   });
 
+  // The design's words: no question matches, and the button clears the
+  // search (there is no filter to clear).
+  it("says no question matches a search, and clears the search", async () => {
+    // The server finds nothing for the search.
+    history.runs = [];
+    renderRail(vi.fn(), {}, true);
+    const box = screen.getByRole("textbox", { name: "Search past questions" });
+    fireEvent.change(box, { target: { value: "zzqx" } });
+    expect(
+      await screen.findByText("No questions match “zzqx”"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(box).toHaveValue("");
+  });
+
+  it("names its toggle by the rail's title in the hub", () => {
+    history.runs = [done()];
+    renderRail(vi.fn(), {}, true);
+    expect(
+      screen.getByRole("button", { name: "Hide questions" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Hide past questions" }),
+    ).toBeNull();
+  });
+
   it("shows no Always on group without live questions", () => {
     history.runs = [done()];
     renderRail(vi.fn(), {}, true);

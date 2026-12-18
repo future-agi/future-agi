@@ -69,6 +69,9 @@ const TopicsExplore = lazy(() => import("./TopicsExplore"));
 // ?state=loading|error|empty previews those states, and ?state=running and
 // ?state=failed a lens whose report is running or whose last one failed.
 
+// The states live Topics previews itself (live/LiveBoundary.jsx).
+const LIVE_PREVIEWS = ["loading", "error", "empty"];
+
 // The report a ?state= preview shows the lens with.
 const PREVIEW_RUNS = {
   running: { status: "running", sample_size: 1000 },
@@ -661,12 +664,16 @@ export default function TopicsOverview() {
   ) : (
     <ProjectTopics key={observeId} observeId={observeId} />
   );
-  if (!live || params.has("state")) return fallback;
+  // With live Topics on, ?state=loading|error|empty previews live Topics'
+  // own states; ?state=running|failed preview a report lens, as before.
+  const state = params.get("state");
+  const livePreview = LIVE_PREVIEWS.includes(state) ? state : null;
+  if (!live || (state && !livePreview)) return fallback;
   return (
     <Suspense
       fallback={<Skeleton variant="rounded" height={280} sx={{ m: 3 }} />}
     >
-      <LiveBoundary projectId={observeId} key={observeId}>
+      <LiveBoundary projectId={observeId} key={observeId} preview={livePreview}>
         {fallback}
       </LiveBoundary>
     </Suspense>

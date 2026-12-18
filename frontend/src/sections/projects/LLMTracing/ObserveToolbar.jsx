@@ -9,6 +9,7 @@ import React, {
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
 import { useParams } from "react-router";
+import { Link as RouterLink } from "react-router-dom";
 import {
   Badge,
   Box,
@@ -560,7 +561,9 @@ const ObserveToolbar = ({
   };
   const meta = unitMeta(askUnit);
   const hasEvaluateActions = Boolean(
-    (canAsk && (onInstantEval || (!isSpansView && onInsights))) || onAddEvals,
+    (canAsk && (onInstantEval || (!isSpansView && onInsights))) ||
+      onAddEvals ||
+      topicsHref,
   );
   const phoneSheet = (
     <ClosableDialog
@@ -710,6 +713,20 @@ const ObserveToolbar = ({
                 <ListItemText
                   primary="Add evaluators"
                   secondary="Run saved evaluators on this view, once or continuously."
+                />
+              </ListItemButton>
+            )}
+            {/* As the desktop Evaluate menu: the project's Topics, which
+                sorts every unit on its own. */}
+            {topicsHref && (
+              <ListItemButton
+                component={RouterLink}
+                to={topicsHref}
+                onClick={closeSheet}
+              >
+                <ListItemText
+                  primary="Sort into topics"
+                  secondary={`Always on. Groups every ${meta.noun} by itself, in Insights › Topics.`}
                 />
               </ListItemButton>
             )}
