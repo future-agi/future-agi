@@ -1137,7 +1137,7 @@ def get_prompt_stats(run_prompters, dataset_id, row_ids=None):
         return {
             "prompt_result": prompt_result,
             "calculated_cost": (
-                calculated_cost.get("total_cost", 0) if calculated_cost else 0
+                (calculated_cost.get("total_cost") or 0) if calculated_cost else 0
             ),
             "total_response_time": total_response_time,
             "timed_cells_count": timed_cells_count,

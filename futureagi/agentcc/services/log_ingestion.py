@@ -403,28 +403,19 @@ def _compute_cost(entry):
     except (TypeError, ValueError):
         completion_tokens = 0
 
-    try:
-        input_characters = int(metadata.get("input_characters") or 0)
-    except (TypeError, ValueError):
-        input_characters = 0
-
-    try:
-        audio_seconds = float(metadata.get("audio_seconds") or 0)
-    except (TypeError, ValueError):
-        audio_seconds = 0.0
-
-    raw_images_generated = metadata.get("images_generated")
-    try:
-        images_generated = (
-            int(raw_images_generated) if raw_images_generated is not None else None
-        )
-    except (TypeError, ValueError):
-        images_generated = 0
-
-    quality = metadata.get("quality") or "standard"
-
-    from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+    from agentic_eval.core_evals.fi_utils.token_count_helper import (
+        calculate_total_cost,
+        optional_audio_seconds,
+        optional_usage_count,
+    )
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_info
+
+    input_characters = optional_usage_count(metadata.get("input_characters"))
+    output_characters = optional_usage_count(metadata.get("output_characters"))
+    audio_seconds = optional_audio_seconds(metadata.get("audio_seconds"))
+    images_generated = optional_usage_count(metadata.get("images_generated"))
+    num_images = optional_usage_count(metadata.get("num_images"))
+    quality = metadata.get("quality") or "standard"
 
     for model in [entry.get("resolved_model"), entry.get("model")]:
         if not model:
@@ -435,26 +426,45 @@ def _compute_cost(entry):
             model_info and model_info.get("mode") == "image_generation"
         )
 
-        if (
-            not prompt_tokens
-            and not completion_tokens
-            and not input_characters
-            and not audio_seconds
-            and not (images_generated or 0)
-            and not is_image_model
+        if not any(
+            (
+                prompt_tokens,
+                completion_tokens,
+                input_characters,
+                output_characters,
+                audio_seconds,
+                images_generated,
+                num_images,
+                is_image_model,
+            )
         ):
             continue
 
-        token_usage = {
+        token_usage: dict[str, int | float | str] = {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
-            "input_characters": input_characters,
-            "audio_seconds": audio_seconds,
         }
+        # Only include optional unit fields when reported so token-only requests
+        # do not fabricate character or audio usage for fallback selection.
+        if input_characters is not None:
+            token_usage["input_characters"] = input_characters
+        if output_characters is not None:
+            token_usage["output_characters"] = output_characters
+        if audio_seconds is not None:
+            token_usage["audio_seconds"] = audio_seconds
+        if num_images is not None:
+            token_usage["num_images"] = num_images
 
-        if images_generated is not None or is_image_model:
+        if "images_generated" in metadata or is_image_model:
             token_usage["images_generated"] = (
-                images_generated if images_generated is not None else 1
+                images_generated
+                if images_generated is not None
+                else (
+                    0
+                    if "images_generated" in metadata
+                    and metadata.get("images_generated") is not None
+                    else 1
+                )
             )
             token_usage["quality"] = quality
 
@@ -862,6 +872,10 @@ def _ingest_org_logs(org, logs):
             metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
             if is_cache_hit and not metadata.get("cost_source"):
                 metadata["cost_source"] = "cache_hit"
+            # The gateway sends the refusal code top level; the daily cap
+            # reader counts refusals by metadata.error_code.
+            if entry.get("error_code") in BUDGET_ERROR_CODES:
+                metadata["error_code"] = entry["error_code"]
 
             obj = AgentccRequestLog(
                 organization=org,
