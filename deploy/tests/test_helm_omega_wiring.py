@@ -360,6 +360,154 @@ class TestHelmOmegaWiring(unittest.TestCase):
                 {"name": "omega-ee-internal-secret", "key": "service-token"},
             )
 
+    def test_console_bundle_image_defaults_to_canonical_published_image(
+        self,
+    ) -> None:
+        proc = _helm_template(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "ingress.yaml"),
+            "-f",
+            str(CHART / "ci" / "omega.yaml"),
+        )
+        docs = _load_docs(proc.stdout)
+        errors = roc.check_omega(docs) + roc.check_sender_label("omega", docs)
+        self.assertEqual(errors, [], "\n".join(errors))
+
+        gw_dep = next(
+            d
+            for d in docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        pod_spec = gw_dep["spec"]["template"]["spec"]
+        init_containers = {c["name"]: c for c in pod_spec.get("initContainers", [])}
+        self.assertIn("copy-omega-console-bundle", init_containers)
+        init_c = init_containers["copy-omega-console-bundle"]
+        self.assertEqual(
+            init_c["image"],
+            "us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:1.0.0",
+        )
+        self.assertTrue(init_c["securityContext"]["readOnlyRootFilesystem"])
+        init_env = _env_map(init_c)
+        self.assertEqual(init_env["OMEGA_CONSOLE_TARGET_DIR"]["value"], "/out")
+        self.assertEqual(
+            init_env["OMEGA_CONSOLE_SOURCE_DIR"]["value"], "/srv/omega-console"
+        )
+        init_mounts = {m["name"]: m for m in init_c["volumeMounts"]}
+        self.assertEqual(init_mounts["omega-console-static"]["mountPath"], "/out")
+
+        gw_c = next(c for c in pod_spec["containers"] if c["name"] == "omega-gateway")
+        gw_env = _env_map(gw_c)
+        self.assertEqual(
+            gw_env["OMEGA_CONSOLE_STATIC_DIR"]["value"], "/srv/omega-console"
+        )
+        gw_mounts = {m["name"]: m for m in gw_c["volumeMounts"]}
+        self.assertEqual(
+            gw_mounts["omega-console-static"]["mountPath"], "/srv/omega-console"
+        )
+        self.assertTrue(gw_mounts["omega-console-static"]["readOnly"])
+
+        volumes = {v["name"]: v for v in pod_spec["volumes"]}
+        self.assertIn("omega-console-static", volumes)
+        self.assertIn("emptyDir", volumes["omega-console-static"])
+
+    def test_console_bundle_image_override_and_opt_out(self) -> None:
+        base_args = [
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "ingress.yaml"),
+            "-f",
+            str(CHART / "ci" / "omega.yaml"),
+        ]
+        proc = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.bundleImage.registry=registry.example",
+            "--set",
+            "omega.gateway.console.bundleImage.repository=futureagi/omega-console-static",
+            "--set",
+            "omega.gateway.console.bundleImage.tag=v1.0.0",
+        )
+        docs = _load_docs(proc.stdout)
+        gw_dep = next(
+            d
+            for d in docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        init_containers = {
+            c["name"]: c
+            for c in gw_dep["spec"]["template"]["spec"].get("initContainers", [])
+        }
+        self.assertEqual(
+            init_containers["copy-omega-console-bundle"]["image"],
+            "registry.example/futureagi/omega-console-static:v1.0.0",
+        )
+
+        # Opting out via empty repository leaves no bundle initContainer.
+        opt_out = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.bundleImage.repository=",
+        )
+        opt_out_docs = _load_docs(opt_out.stdout)
+        opt_out_gw = next(
+            d
+            for d in opt_out_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        opt_out_inits = {
+            c["name"]: c
+            for c in opt_out_gw["spec"]["template"]["spec"].get("initContainers", [])
+        }
+        self.assertNotIn("copy-omega-console-bundle", opt_out_inits)
+
+    def test_console_bundle_image_validation_refusals(self) -> None:
+        base_args = [
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "ingress.yaml"),
+            "-f",
+            str(CHART / "ci" / "omega.yaml"),
+        ]
+        missing_tag = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.bundleImage.repository=futureagi/omega-console-static",
+            "--set",
+            "omega.gateway.console.bundleImage.tag=",
+            check=False,
+        )
+        self.assertNotEqual(missing_tag.returncode, 0)
+        self.assertIn("needs tag or digest", missing_tag.stderr)
+
+        bad_source = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.bundleImage.repository=futureagi/omega-console-static",
+            "--set",
+            "omega.gateway.console.bundleImage.tag=v1.0.0",
+            "--set",
+            "omega.gateway.console.bundleImage.sourceDir=relative/dir",
+            check=False,
+        )
+        self.assertNotEqual(bad_source.returncode, 0)
+        self.assertIn("sourceDir must be an absolute path", bad_source.stderr)
+
+        bad_static = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.staticDir=relative/static",
+            check=False,
+        )
+        self.assertNotEqual(bad_static.returncode, 0)
+        self.assertIn("staticDir must be an absolute path", bad_static.stderr)
+
 
 class TestHelmOmegaValuesSchema(unittest.TestCase):
     def test_values_schema_accepts_omega_host_events_and_internal_token(self) -> None:

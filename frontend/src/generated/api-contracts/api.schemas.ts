@@ -17476,6 +17476,95 @@ export interface DatasetAddEmptyRowsRequestApi {
   num_rows?: number;
 }
 
+export type ExpressionColumnRequestApiScope =
+  (typeof ExpressionColumnRequestApiScope)[keyof typeof ExpressionColumnRequestApiScope];
+
+export const ExpressionColumnRequestApiScope = {
+  all: "all",
+  changed: "changed",
+  failed: "failed",
+} as const;
+
+export interface ExpressionColumnRequestApi {
+  /** @maxLength 255 */
+  new_column_name?: string;
+  /** @maxLength 255 */
+  name?: string;
+  /** @maxLength 2000 */
+  expr: string;
+  /** @maxItems 1000 */
+  reads?: string[];
+  dry_run?: boolean;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  first_n_rows?: number;
+  column_id?: string;
+  scope?: ExpressionColumnRequestApiScope;
+}
+
+export type ExpressionColumnResultApiDataType =
+  (typeof ExpressionColumnResultApiDataType)[keyof typeof ExpressionColumnResultApiDataType];
+
+export const ExpressionColumnResultApiDataType = {
+  text: "text",
+  integer: "integer",
+  float: "float",
+  boolean: "boolean",
+  json: "json",
+} as const;
+
+export type ExpressionPreviewCellApiStatus =
+  (typeof ExpressionPreviewCellApiStatus)[keyof typeof ExpressionPreviewCellApiStatus];
+
+export const ExpressionPreviewCellApiStatus = {
+  pass: "pass",
+  error: "error",
+} as const;
+
+export interface ExpressionPreviewCellApi {
+  row_id: string;
+  row_number: number;
+  output: string;
+  status: ExpressionPreviewCellApiStatus;
+  /** @minLength 1 */
+  error: string;
+}
+
+export type ExpressionColumnResultApiScope =
+  (typeof ExpressionColumnResultApiScope)[keyof typeof ExpressionColumnResultApiScope];
+
+export const ExpressionColumnResultApiScope = {
+  all: "all",
+  changed: "changed",
+  failed: "failed",
+} as const;
+
+export interface ExpressionColumnResultApi {
+  data_type: ExpressionColumnResultApiDataType;
+  preview_results?: ExpressionPreviewCellApi[];
+  /** @minLength 1 */
+  message?: string;
+  column_id?: string;
+  cells?: number;
+  /** @minLength 1 */
+  name?: string;
+  scope?: ExpressionColumnResultApiScope;
+  rows?: number;
+}
+
+export interface ExpressionColumnResponseApi {
+  status: boolean;
+  result: ExpressionColumnResultApi;
+}
+
+export interface ExpressionColumnErrorApi {
+  status: boolean;
+  /** @minLength 1 */
+  result: string;
+}
+
 export type DatasetMultipleStaticColumnsRequestApiColumnsItem = {
   [key: string]: unknown;
 };
@@ -80910,6 +80999,115 @@ export interface AdminInvoicePreviewResponseApi {
   result: AdminInvoicePreviewResultApi;
 }
 
+export type BillingPackCreateApiMetadata = { [key: string]: string };
+
+export interface BillingPackCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  slug: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  name: string;
+  description?: string;
+  monthly_price_usd?: string;
+  /** @maxLength 128 */
+  stripe_price_id?: string;
+  /** @maxLength 128 */
+  stripe_price_env?: string;
+  entitlement_flags?: string[];
+  enterprise_only_flags?: string[];
+  eligible_plans?: string[];
+  included_in_plans?: string[];
+  /** @minimum 1 */
+  max_quantity?: number;
+  is_active?: boolean;
+  metadata?: BillingPackCreateApiMetadata;
+}
+
+export type BillingPackDefinitionResponseApiMetadata = {
+  [key: string]: string;
+};
+
+export interface BillingPackDefinitionResponseApi {
+  /** @minLength 1 */
+  slug: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  monthly_price_usd: number;
+  stripe_price_id: string;
+  stripe_price_env: string;
+  entitlement_flags: string[];
+  enterprise_only_flags: string[];
+  eligible_plans: string[];
+  included_in_plans: string[];
+  max_quantity: number;
+  is_active: boolean;
+  metadata: BillingPackDefinitionResponseApiMetadata;
+}
+
+export type BillingPackUpdateApiMetadata = { [key: string]: string };
+
+export interface BillingPackUpdateApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  name?: string;
+  description?: string;
+  monthly_price_usd?: string;
+  /** @maxLength 128 */
+  stripe_price_id?: string;
+  /** @maxLength 128 */
+  stripe_price_env?: string;
+  entitlement_flags?: string[];
+  enterprise_only_flags?: string[];
+  eligible_plans?: string[];
+  included_in_plans?: string[];
+  /** @minimum 1 */
+  max_quantity?: number;
+  is_active?: boolean;
+  metadata?: BillingPackUpdateApiMetadata;
+}
+
+export interface AdminOrgPackAssignApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  organization_id: string;
+  /** @maxLength 32 */
+  plan_key?: string;
+  /** @minimum 1 */
+  quantity?: number;
+  /** @maxLength 128 */
+  stripe_subscription_item_id?: string;
+  bypass_plan_eligibility?: boolean;
+}
+
+export type OrgPackResponseApiMetadata = { [key: string]: string };
+
+export interface OrgPackResponseApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  organization_id: string;
+  pack: BillingPackDefinitionResponseApi;
+  /** @minLength 1 */
+  status: string;
+  quantity: number;
+  stripe_subscription_item_id: string;
+  /** @minLength 1 */
+  activated_at: string;
+  /** @minLength 1 */
+  canceled_at: string;
+  metadata: OrgPackResponseApiMetadata;
+}
+
 export interface AdminPricingTierApi {
   id?: number;
   /** @minLength 1 */
@@ -81589,6 +81787,49 @@ export interface UsageNotificationsResultApi {
 export interface UsageNotificationsResponseApi {
   status: boolean;
   result: UsageNotificationsResultApi;
+}
+
+export interface OrgPackDetachRequestApi {
+  [key: string]: unknown;
+}
+
+export type OrgPackDetachResponseApiPackFlags = { [key: string]: boolean };
+
+export interface OrgPackDetachResponseApi {
+  /** @minLength 1 */
+  organization_id: string;
+  /** @minLength 1 */
+  slug: string;
+  /** @minLength 1 */
+  status: string;
+  pack_flags: OrgPackDetachResponseApiPackFlags;
+}
+
+export interface OrgPackAttachApi {
+  /** @minimum 1 */
+  quantity?: number;
+}
+
+export type OrgPackAttachResponseApiMetadata = { [key: string]: string };
+
+export type OrgPackAttachResponseApiPackFlags = { [key: string]: boolean };
+
+export interface OrgPackAttachResponseApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  organization_id: string;
+  pack: BillingPackDefinitionResponseApi;
+  /** @minLength 1 */
+  status: string;
+  quantity: number;
+  stripe_subscription_item_id: string;
+  /** @minLength 1 */
+  activated_at: string;
+  /** @minLength 1 */
+  canceled_at: string;
+  metadata: OrgPackAttachResponseApiMetadata;
+  pack_flags: OrgPackAttachResponseApiPackFlags;
 }
 
 export interface PaymentMethodApi {

@@ -115,6 +115,7 @@ from model_hub.views.eval_runner import (
     EvalTemplateCreateView,
     EvalUserTemplateCreateView,
 )
+from model_hub.views.expression_columns import ExpressionColumnView
 from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
@@ -905,6 +906,11 @@ urlpatterns = [
         "develops/get-datasets-names/",
         GetDatasetsNamesView.as_view(),  # noqa: F405
         name="get-datasets-names",
+    ),
+    path(
+        "develops/<uuid:dataset_id>/add_expression_column/",
+        ExpressionColumnView.as_view(),
+        name="add-expression-column",
     ),
     path(
         "develops/<uuid:dataset_id>/add_static_column/",

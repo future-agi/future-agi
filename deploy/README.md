@@ -969,7 +969,8 @@ Compose refuses to start the overlay until each of these is set:
 | `OMEGA_ASSERTION_JWKS_FILE` | Host path of the Omega issuer JWKS file the gateway checks assertions with. |
 | `OMEGA_HOST_EVENTS_SECRETS_FILE` | Host path of the host-events secrets file that Omega EE also reads; `OMEGA_GATEWAY_HOST_EVENTS_KEY_ID` picks the key (default `selfhost-1`). |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
-| `OMEGA_CONSOLE_STATIC_DIR` | Host path of the built Omega Console. |
+| `OMEGA_CONSOLE_STATIC_DIR` | Optional host path of a locally built Omega Console (overrides the `omega_console_static` volume). |
+| `OMEGA_CONSOLE_STATIC_IMAGE` | Prebuilt `omega-console-static` bundle image used by `--profile omega-console-bundle` (default `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:1.0.0`; no local Omega EE checkout required). |
 
 `./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
 secrets file (`mode 0600`), and
@@ -1005,19 +1006,33 @@ so the Console's own CSP decides who may frame it. Without
 `OMEGA_CONSOLE_UPSTREAM`, `/omega/console/` answers 404 JSON, which the Console
 page reports as "not configured".
 
-1. Build the Console from Omega EE with its embed base: `apps/console`'s
-   `build:embed` script sets `OMEGA_CONSOLE_BASE=/omega/console/` and writes
-   `apps/console/dist-embed` (`console.html` is the entry, hashed files are
-   under `assets/`). The build can need more Node heap than the default
-   (`NODE_OPTIONS=--max-old-space-size=12288`). Then point
-   `OMEGA_CONSOLE_STATIC_DIR` in `.env` at that directory:
+1. Provide the embedded Console bundle (base `/omega/console/`):
+   - **Prebuilt bundle image (recommended — no Omega EE build required):**
+     enable `--profile omega-console-bundle` alongside `--profile omega`. By
+     default `OMEGA_CONSOLE_STATIC_IMAGE` pulls the canonical production bundle
+     image published by Omega EE's `publish-ee-registry` workflow:
 
-   ```bash
-   # In an Omega EE checkout (a pnpm workspace):
-   pnpm install --frozen-lockfile
-   NODE_OPTIONS=--max-old-space-size=12288 pnpm --filter @omega/console build:embed
-   # .env: OMEGA_CONSOLE_STATIC_DIR=/absolute/path/to/omega-ee/apps/console/dist-embed
-   ```
+     - **Registry:** `us-central1-docker.pkg.dev`
+     - **Repository:** `futureagiprimary/omega-ee/omega-console-static`
+     - **Default tag:** `1.0.0` (`us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:1.0.0`)
+     - **Staging / prerelease builds:** `us-central1-docker.pkg.dev/fagi-omega-staging/omega-staging/omega-console-static:<version>`
+
+     Authenticate Docker to the private Artifact Registry first
+     (`gcloud auth configure-docker us-central1-docker.pkg.dev`), or override
+     `OMEGA_CONSOLE_STATIC_IMAGE` in `.env` with a pinned tag or digest. The
+     `omega-console-bundle` init container unpacks `/srv/omega-console` into the
+     shared `omega_console_static` volume before `omega-gateway` starts.
+   - **Local source build (optional override):** in an Omega EE checkout, build
+     `apps/console` with `build:embed` (`OMEGA_CONSOLE_BASE=/omega/console/`,
+     output `apps/console/dist-embed`) and point `OMEGA_CONSOLE_STATIC_DIR` in
+     `.env` at that directory to bind-mount it directly:
+
+     ```bash
+     # Optional local build override in an Omega EE checkout:
+     pnpm install --frozen-lockfile
+     NODE_OPTIONS=--max-old-space-size=12288 pnpm --filter @omega/console build:embed
+     # .env: OMEGA_CONSOLE_STATIC_DIR=/absolute/path/to/omega-ee/apps/console/dist-embed
+     ```
 
 2. Leave `OMEGA_CONSOLE_FRAME_ANCESTORS` unset to allow the UI origin in
    `OMEGA_ALLOWED_ORIGINS` (default `http://localhost:${FRONTEND_PORT:-3000}`),
@@ -1035,10 +1050,14 @@ page reports as "not configured".
    The UI's Console page loads this URL in its frame.
 
 This same-origin route is for local installs. In production run the Console on
-its own origin (Helm: `omega.gateway.console.enabled` and
-`omega.gateway.console.host`) and point the UI at it with
-`VITE_OMEGA_CONSOLE_URL=https://<console host>/omega/console/?embed=1` (Helm:
-`frontend.extraEnv.VITE_OMEGA_CONSOLE_URL`).
+its own origin: on Helm, set `omega.gateway.console.enabled=true` and
+`omega.gateway.console.host` — `omega.gateway.console.bundleImage` defaults to
+`us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:1.0.0` (registry `us-central1-docker.pkg.dev`, repository
+`futureagiprimary/omega-ee/omega-console-static`, tag `1.0.0`; override `bundleImage.*` for a
+staging tag/digest or set `bundleImage.repository=""` with `staticDir` when
+using a gateway image that bundles the Console), and the chart derives
+`VITE_OMEGA_CONSOLE=1` and `VITE_OMEGA_CONSOLE_URL=https://<console host>/omega/console/?embed=1`
+on the frontend automatically (outside Helm, set `VITE_OMEGA_CONSOLE_URL` directly).
 
 ### Runtime frontend toggle
 
