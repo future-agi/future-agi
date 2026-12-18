@@ -219,7 +219,8 @@ export default function SaveAgentDialog() {
       }}
       isValid={isValid}
       isLoading={isSavingAgent}
-      modalWidth="920px"
+      modalWidth="100%"
+      paperSx={{ maxWidth: 920 }}
     >
       <form noValidate onSubmit={handleSubmit(handleSaveAgent)}>
         <Stack direction="column" gap={2}>

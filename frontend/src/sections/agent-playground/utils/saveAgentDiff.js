@@ -108,10 +108,13 @@ export function canonicalPromptTemplate(prompt) {
   if (!prompt) return null;
   return {
     model: prompt.model || null,
-    messages: (prompt.messages || []).map((message) => ({
-      role: message.role,
-      content: normalizeMessageContent(message.content),
-    })),
+    // The editor adds an empty system message; an empty message changes nothing.
+    messages: (prompt.messages || [])
+      .map((message) => ({
+        role: message.role,
+        content: normalizeMessageContent(message.content),
+      }))
+      .filter((message) => message.content.some((part) => part.text.trim())),
     response_format: prompt.response_format || prompt.responseFormat || "text",
     temperature: prompt.temperature ?? null,
     max_tokens: prompt.max_tokens ?? null,
@@ -119,17 +122,24 @@ export function canonicalPromptTemplate(prompt) {
     frequency_penalty: prompt.frequency_penalty ?? null,
     presence_penalty: prompt.presence_penalty ?? null,
     tools: prompt.tools || [],
-    tool_choice: prompt.tool_choice || prompt.toolChoice || "",
+    // Unset means the default, "auto".
+    tool_choice: prompt.tool_choice || prompt.toolChoice || "auto",
   };
 }
 
 function canonicalPorts(ports = []) {
-  return ports.map((port) => ({
-    key: port.key,
-    display_name: port.display_name || port.displayName,
-    direction: port.direction,
-    data_schema: port.data_schema || port.dataSchema || {},
-  }));
+  return ports
+    .map((port) => ({
+      key: port.key,
+      display_name: port.display_name || port.displayName,
+      direction: port.direction,
+      data_schema: port.data_schema || port.dataSchema || {},
+    }))
+    .sort((a, b) =>
+      `${a.direction}:${a.key}:${a.display_name}`.localeCompare(
+        `${b.direction}:${b.key}:${b.display_name}`,
+      ),
+    );
 }
 
 /**

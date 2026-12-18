@@ -392,3 +392,43 @@ describe("describeConfigChange", () => {
     );
   });
 });
+
+describe("editor normalisation", () => {
+  it("ignores an added empty system message, unset tools and port order", () => {
+    const ports = [
+      { key: "response", display_name: "response", direction: "output" },
+      { key: "custom", display_name: "customer", direction: "input" },
+    ];
+    const saved = {
+      ...node("a", "greeter"),
+      ports,
+      prompt_template: {
+        model: "gpt-4",
+        messages: [{ role: "user", content: "Greet {{customer}}" }],
+        tools: null,
+        tool_choice: null,
+      },
+    };
+    const edited = {
+      ...node("b", "greeter"),
+      ports: [...ports].reverse(),
+      prompt_template: {
+        model: "gpt-4",
+        messages: [
+          { role: "system", content: [{ type: "text", text: "" }] },
+          {
+            role: "user",
+            content: [{ type: "text", text: "Greet {{customer}}" }],
+          },
+        ],
+        tools: [],
+        tool_choice: "auto",
+      },
+    };
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([saved]),
+      currentSnapshot: snapshot([edited]),
+    });
+    expect(result.entries[0].status).toBe(CHANGE_STATUS.UNCHANGED);
+  });
+});
