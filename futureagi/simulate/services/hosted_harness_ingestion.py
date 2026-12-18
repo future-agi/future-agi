@@ -1856,9 +1856,8 @@ def _apply_receipt_to_call(
         _tool_evaluation_on,
         runnable_eval_config_ids,
     )
-    from simulate.services.scoring_status import locked_call_metadata_update
-
     from simulate.services.run_results_v3_scoring import HARNESS_ERROR, HARNESS_FAILED
+    from simulate.services.scoring_status import locked_call_metadata_update
 
     _apply_harness_evaluation_outputs(call)
     # Withhold passing harness verdicts before saving and before eval dispatch reads call_metadata.
