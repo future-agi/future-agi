@@ -14,10 +14,6 @@ if str(_project_root) not in sys.path:
 # The verify-ee-*.sh scripts still exercise OSS mode explicitly via subprocess
 # env toggling; this only affects the pytest process.
 os.environ.setdefault("EE_LICENSE_KEY", "test-license-key")
-# Default collector service grants ON during pytest so existing provider-import
-# and observability suites keep their baseline while capability and enforcement
-# tests toggle COLLECTOR_SERVICE_GRANTS_ENABLED=false / None explicitly.
-os.environ.setdefault("COLLECTOR_SERVICE_GRANTS_ENABLED", "true")
 
 # Point Redis-using code at the test compose sidecar at localhost:16379
 # (per docker-compose.test.yml). Without this, modules fall through to the
