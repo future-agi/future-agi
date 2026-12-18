@@ -707,9 +707,7 @@ def _finish_splits(topics, finished: str) -> None:
         if not parts or topic.status not in OPEN_STATUSES:
             continue
         if any(
-            part is None
-            or _sorting(part)
-            or (part.sort_progress or {}).get("error")
+            part is None or _sorting(part) or (part.sort_progress or {}).get("error")
             for part in parts
         ):
             continue

@@ -135,9 +135,7 @@ def _resort(project, call):
     )
 
 
-def test_split_then_undo_puts_every_session_back(
-    auth_client, observe_project, resorts
-):
+def test_split_then_undo_puts_every_session_back(auth_client, observe_project, resorts):
     live(observe_project, embed_model="m1")
     TopicTaxonomyVersion.objects.create(
         project=observe_project, lens="want", version=1, source="setup"

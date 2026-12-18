@@ -417,9 +417,15 @@ class _Recorder:
     keeps each one, as the client would send it after external data."""
 
     def __init__(self):
+        from types import SimpleNamespace
+
         from clickhouse_driver import Client
 
         self.driver = Client(host="localhost")
+        # Never connected, so tell the renderer the server's zone for dates.
+        self.driver.connection.context.server_info = SimpleNamespace(
+            get_timezone=lambda: "UTC"
+        )
         self.sizes: list[int] = []
         self.external = 0
 
