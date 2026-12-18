@@ -7,6 +7,7 @@ import {
   crossesLenses,
   featureRequest,
   liveCsv,
+  lensCatalog,
   lensOptions,
   liveLenses,
   liveRows,
@@ -783,6 +784,22 @@ describe("the toolbar's menus", () => {
       ],
       ["Your grouping: by plan tier", "Sorting"],
     ]);
+  });
+
+  it("offers no feeling's share on How users feel, whose rows are the feelings", () => {
+    const catalog = {
+      groups: [
+        {
+          label: "How users feel",
+          items: [{ id: "frustrated_share" }, { id: "satisfied_share" }],
+        },
+        { label: "This grouping", items: [{ id: "resolution_rate" }] },
+      ],
+    };
+    expect(lensCatalog(catalog, "feel").groups).toEqual([
+      { label: "This grouping", items: [{ id: "resolution_rate" }] },
+    ]);
+    expect(lensCatalog(catalog, "want")).toBe(catalog);
   });
 
   it("describes the Heatmap as requests against failures where it crosses them", () => {

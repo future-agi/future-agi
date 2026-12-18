@@ -354,6 +354,31 @@ export const supportedInBasic = (id) =>
   ].includes(id) ||
   id?.startsWith("attr:") ||
   id?.startsWith("eval:");
+// A feeling's share of each request: on How users feel the rows are the
+// feelings themselves, so each would read 0% or 100%.
+const FEELING_SHARES = new Set([
+  "frustrated_share",
+  "satisfied_share",
+  "confused_share",
+]);
+
+/** The measure catalog a grouping offers: How users feel drops the shares
+ * of a feeling, which only read across requests. */
+export function lensCatalog(catalog, lensId) {
+  if (lensId !== "feel" || !catalog?.groups) return catalog;
+  return {
+    ...catalog,
+    groups: catalog.groups
+      .map((group) => ({
+        ...group,
+        items: (group.items ?? []).filter(
+          (item) => !FEELING_SHARES.has(item.id),
+        ),
+      }))
+      .filter((group) => group.items.length > 0),
+  };
+}
+
 export function measureChoices(catalog, fallback, basic = false) {
   const options = (catalog?.groups ?? []).flatMap((group) => group.items ?? []);
   if (fallback?.id && !options.some((option) => option.id === fallback.id))

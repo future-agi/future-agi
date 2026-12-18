@@ -66,6 +66,7 @@ import {
   DEFAULT_SORT,
   reportWindow,
   liveLenses,
+  lensCatalog,
   measureChoices,
   scopeParams,
   liveTopicPath,
@@ -816,11 +817,8 @@ function ReadyDashboard({
     { project_id: projectId, lens: lensId },
     Boolean(lensId) && measured,
   );
-  const measures = measureChoices(
-    choices.isError ? null : choices.data,
-    null,
-    basic,
-  );
+  const catalog = lensCatalog(choices.isError ? null : choices.data, lensId);
+  const measures = measureChoices(catalog, null, basic);
   const preferred = params.get("measure");
   // Basic sorting identifies errors, but it cannot infer successful resolution.
   const measure =
@@ -956,10 +954,7 @@ function ReadyDashboard({
     counted.many === "calls",
     ["want", "short"].includes(lensId) && crossesLenses(lenses, scope),
   );
-  const measureEntries = measureMenu(
-    choices.isError ? null : choices.data,
-    basic,
-  );
+  const measureEntries = measureMenu(catalog, basic);
   // With Your order (Edit topics' drag) last once any topic has a place.
   const sorts = sortChoices(
     liveSorts({
