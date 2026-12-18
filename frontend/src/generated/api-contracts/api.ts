@@ -97,6 +97,7 @@ import type {
   AdminInvoiceGenerateResponseApi,
   AdminInvoicePreviewResponseApi,
   AdminInvoiceRequestApi,
+  AdminOrgPackAssignApi,
   AdminPricingListResponseApi,
   AdminPricingMutationRequestApi,
   AdminPricingMutationResponseApi,
@@ -378,6 +379,9 @@ import type {
   BestOfCreatedResponseApi,
   BestOfReadResponseApi,
   BestOfWriteApi,
+  BillingPackCreateApi,
+  BillingPackDefinitionResponseApi,
+  BillingPackUpdateApi,
   BillingPortalResponseApi,
   BoardDeletedResponseApi,
   BoardErrorResponseApi,
@@ -1639,6 +1643,11 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgPackAttachApi,
+  OrgPackAttachResponseApi,
+  OrgPackDetachRequestApi,
+  OrgPackDetachResponseApi,
+  OrgPackResponseApi,
   OrgTwoFactorAffectedKeysResponseApi,
   OrgTwoFactorPolicyApi,
   OrgTwoFactorPolicyResponseApi,
@@ -162225,7 +162234,7 @@ export const usageAdminPacksList = async (
 };
 
 export type usageAdminPacksCreateResponse201 = {
-  data: void;
+  data: BillingPackDefinitionResponseApi;
   status: 201;
 };
 
@@ -162255,6 +162264,7 @@ export const getUsageAdminPacksCreateUrl = () => {
  * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
  */
 export const usageAdminPacksCreate = async (
+  billingPackCreateApi: BillingPackCreateApi,
   options?: RequestInit,
 ): Promise<usageAdminPacksCreateResponse> => {
   return apiMutator<usageAdminPacksCreateResponse>(
@@ -162262,6 +162272,8 @@ export const usageAdminPacksCreate = async (
     {
       ...options,
       method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackCreateApi),
     },
   );
 };
@@ -162310,7 +162322,7 @@ export const usageAdminPacksRead = async (
 };
 
 export type usageAdminPacksUpdateResponse200 = {
-  data: void;
+  data: BillingPackDefinitionResponseApi;
   status: 200;
 };
 
@@ -162341,6 +162353,7 @@ export const getUsageAdminPacksUpdateUrl = (slug: string) => {
  */
 export const usageAdminPacksUpdate = async (
   slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
   options?: RequestInit,
 ): Promise<usageAdminPacksUpdateResponse> => {
   return apiMutator<usageAdminPacksUpdateResponse>(
@@ -162348,12 +162361,14 @@ export const usageAdminPacksUpdate = async (
     {
       ...options,
       method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
     },
   );
 };
 
 export type usageAdminPacksPartialUpdateResponse200 = {
-  data: void;
+  data: BillingPackDefinitionResponseApi;
   status: 200;
 };
 
@@ -162384,6 +162399,7 @@ export const getUsageAdminPacksPartialUpdateUrl = (slug: string) => {
  */
 export const usageAdminPacksPartialUpdate = async (
   slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
   options?: RequestInit,
 ): Promise<usageAdminPacksPartialUpdateResponse> => {
   return apiMutator<usageAdminPacksPartialUpdateResponse>(
@@ -162391,6 +162407,8 @@ export const usageAdminPacksPartialUpdate = async (
     {
       ...options,
       method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
     },
   );
 };
@@ -162438,18 +162456,18 @@ export const usageAdminPacksDelete = async (
   );
 };
 
-export type usageAdminPacksAssignCreateResponse201 = {
-  data: void;
-  status: 201;
+export type usageAdminPacksAssignCreateResponse200 = {
+  data: OrgPackResponseApi;
+  status: 200;
 };
 
 export type usageAdminPacksAssignCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type usageAdminPacksAssignCreateResponseSuccess =
-  usageAdminPacksAssignCreateResponse201 & {
+  usageAdminPacksAssignCreateResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type usageAdminPacksAssignCreateResponseError =
@@ -162470,6 +162488,7 @@ export const getUsageAdminPacksAssignCreateUrl = (slug: string) => {
  */
 export const usageAdminPacksAssignCreate = async (
   slug: string,
+  adminOrgPackAssignApi: AdminOrgPackAssignApi,
   options?: RequestInit,
 ): Promise<usageAdminPacksAssignCreateResponse> => {
   return apiMutator<usageAdminPacksAssignCreateResponse>(
@@ -162477,6 +162496,8 @@ export const usageAdminPacksAssignCreate = async (
     {
       ...options,
       method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(adminOrgPackAssignApi),
     },
   );
 };
@@ -166639,18 +166660,18 @@ export const usageV2PacksList = async (
   });
 };
 
-export type usageV2PacksCreateResponse201 = {
-  data: void;
-  status: 201;
+export type usageV2PacksCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
 };
 
 export type usageV2PacksCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type usageV2PacksCreateResponseSuccess =
-  usageV2PacksCreateResponse201 & {
+  usageV2PacksCreateResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type usageV2PacksCreateResponseError =
@@ -166671,6 +166692,7 @@ export const getUsageV2PacksCreateUrl = (slug: string) => {
  */
 export const usageV2PacksCreate = async (
   slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
   options?: RequestInit,
 ): Promise<usageV2PacksCreateResponse> => {
   return apiMutator<usageV2PacksCreateResponse>(
@@ -166678,6 +166700,8 @@ export const usageV2PacksCreate = async (
     {
       ...options,
       method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
     },
   );
 };
@@ -166725,18 +166749,18 @@ export const usageV2PacksDelete = async (
   );
 };
 
-export type usageV2PacksAttachCreateResponse201 = {
-  data: void;
-  status: 201;
+export type usageV2PacksAttachCreateResponse200 = {
+  data: OrgPackAttachResponseApi;
+  status: 200;
 };
 
 export type usageV2PacksAttachCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type usageV2PacksAttachCreateResponseSuccess =
-  usageV2PacksAttachCreateResponse201 & {
+  usageV2PacksAttachCreateResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type usageV2PacksAttachCreateResponseError =
@@ -166757,6 +166781,7 @@ export const getUsageV2PacksAttachCreateUrl = (slug: string) => {
  */
 export const usageV2PacksAttachCreate = async (
   slug: string,
+  orgPackAttachApi: OrgPackAttachApi,
   options?: RequestInit,
 ): Promise<usageV2PacksAttachCreateResponse> => {
   return apiMutator<usageV2PacksAttachCreateResponse>(
@@ -166764,22 +166789,24 @@ export const usageV2PacksAttachCreate = async (
     {
       ...options,
       method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackAttachApi),
     },
   );
 };
 
-export type usageV2PacksDetachCreateResponse201 = {
-  data: void;
-  status: 201;
+export type usageV2PacksDetachCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
 };
 
 export type usageV2PacksDetachCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
+  status: Exclude<HTTPStatusCodes, 200>;
 };
 
 export type usageV2PacksDetachCreateResponseSuccess =
-  usageV2PacksDetachCreateResponse201 & {
+  usageV2PacksDetachCreateResponse200 & {
     headers: ApiResponseHeaders;
   };
 export type usageV2PacksDetachCreateResponseError =
@@ -166800,6 +166827,7 @@ export const getUsageV2PacksDetachCreateUrl = (slug: string) => {
  */
 export const usageV2PacksDetachCreate = async (
   slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
   options?: RequestInit,
 ): Promise<usageV2PacksDetachCreateResponse> => {
   return apiMutator<usageV2PacksDetachCreateResponse>(
@@ -166807,6 +166835,8 @@ export const usageV2PacksDetachCreate = async (
     {
       ...options,
       method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
     },
   );
 };

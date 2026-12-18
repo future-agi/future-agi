@@ -1,7 +1,7 @@
 {
   "generated_from": "api_contracts/openapi/swagger.json",
   "summary": {
-    "mutation_endpoints_without_body_schema": 7,
+    "mutation_endpoints_without_body_schema": 0,
     "operations_without_response_schema": 0,
     "broad_success_response_schemas": 0,
     "operations_without_error_response_schema": 0,
@@ -135,7 +135,7 @@
       "broad_error_response_schemas": 0
     },
     "usage": {
-      "mutation_endpoints_without_body_schema": 7,
+      "mutation_endpoints_without_body_schema": 0,
       "operations_without_response_schema": 0,
       "broad_success_response_schemas": 0,
       "operations_without_error_response_schema": 0,
@@ -163,71 +163,7 @@
       "broad_error_response_schemas": 0
     }
   },
-  "mutation_endpoints_without_body_schema": [
-    {
-      "group": "usage",
-      "method": "POST",
-      "path": "/usage/admin/packs/",
-      "operation_id": "usage_admin_packs_create",
-      "tags": [
-        "usage"
-      ]
-    },
-    {
-      "group": "usage",
-      "method": "PUT",
-      "path": "/usage/admin/packs/{slug}/",
-      "operation_id": "usage_admin_packs_update",
-      "tags": [
-        "usage"
-      ]
-    },
-    {
-      "group": "usage",
-      "method": "PATCH",
-      "path": "/usage/admin/packs/{slug}/",
-      "operation_id": "usage_admin_packs_partial_update",
-      "tags": [
-        "usage"
-      ]
-    },
-    {
-      "group": "usage",
-      "method": "POST",
-      "path": "/usage/admin/packs/{slug}/assign/",
-      "operation_id": "usage_admin_packs_assign_create",
-      "tags": [
-        "usage"
-      ]
-    },
-    {
-      "group": "usage",
-      "method": "POST",
-      "path": "/usage/v2/packs/{slug}/",
-      "operation_id": "usage_v2_packs_create",
-      "tags": [
-        "usage"
-      ]
-    },
-    {
-      "group": "usage",
-      "method": "POST",
-      "path": "/usage/v2/packs/{slug}/attach/",
-      "operation_id": "usage_v2_packs_attach_create",
-      "tags": [
-        "usage"
-      ]
-    },
-    {
-      "group": "usage",
-      "method": "POST",
-      "path": "/usage/v2/packs/{slug}/detach/",
-      "operation_id": "usage_v2_packs_detach_create",
-      "tags": [
-        "usage"
-      ]
-    }
-  ],
+  "mutation_endpoints_without_body_schema": [],
   "operations_without_response_schema": [],
   "broad_success_response_schemas": []
 }
