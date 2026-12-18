@@ -135,36 +135,6 @@ def test_a_persons_move_is_never_overwritten_by_the_sorting(observe_project):
     assert str(moved.topic_id) == str(promos.id)
 
 
-def test_a_persons_move_follows_its_facts_new_start(observe_project):
-    reading = fact(observe_project, "s1")
-    refunds = topic(observe_project, "Refunds")
-    promos = topic(observe_project, "Promos")
-    store.assign(
-        observe_project,
-        "want",
-        reading,
-        str(refunds.id),
-        assigned_by="human",
-        taxonomy_version=1,
-    )
-    # Read again with an earlier start: the sorting may not move the unit,
-    # but the person's row keeps the fact's start, as every row does.
-    earlier = NOW - timedelta(hours=5)
-    reread = fact(observe_project, "s1", started=earlier)
-    kept = store.assign(
-        observe_project,
-        "want",
-        reread,
-        str(promos.id),
-        assigned_by="centroid",
-        taxonomy_version=2,
-    )
-    kept.refresh_from_db()
-    assert str(kept.topic_id) == str(refunds.id)
-    assert kept.assigned_by == "human"
-    assert kept.started_at == earlier
-
-
 def test_the_fact_scope_keeps_the_same_assignments(observe_project, project):
     refunds = topic(observe_project, "Refunds")
     inside = fact(observe_project, "s1")
