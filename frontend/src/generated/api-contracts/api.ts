@@ -97,6 +97,7 @@ import type {
   AdminInvoiceGenerateResponseApi,
   AdminInvoicePreviewResponseApi,
   AdminInvoiceRequestApi,
+  AdminOrgPackAssignApi,
   AdminPricingListResponseApi,
   AdminPricingMutationRequestApi,
   AdminPricingMutationResponseApi,
@@ -378,6 +379,9 @@ import type {
   BestOfCreatedResponseApi,
   BestOfReadResponseApi,
   BestOfWriteApi,
+  BillingPackCreateApi,
+  BillingPackDefinitionResponseApi,
+  BillingPackUpdateApi,
   BillingPortalResponseApi,
   BoardDeletedResponseApi,
   BoardErrorResponseApi,
@@ -490,6 +494,11 @@ import type {
   ConversationEvidenceResponseApi,
   ConversationListResponseApi,
   ConversationUpdateRequestApi,
+  CorrectionCreateApi,
+  CorrectionErrorApi,
+  CorrectionListResponseApi,
+  CorrectionPatchApi,
+  CorrectionResponseApi,
   CreateDatasetFromExperimentRequestApi,
   CreateDatasetFromLocalFileRequestApi,
   CreateEmptyDatasetRequestApi,
@@ -575,6 +584,7 @@ import type {
   DatasetColumnRunsStatusResponseApi,
   DatasetColumnsMutationResponseApi,
   DatasetCopyResponseApi,
+  DatasetCorrectionsListParams,
   DatasetCreateStartedResponseApi,
   DatasetCreationProgressResponseApi,
   DatasetDeleteApi,
@@ -632,11 +642,14 @@ import type {
   DatasetTaskReviewReadParams,
   DatasetTransferRequestApi,
   DatasetTransferResponseApi,
+  DatasetTranslateInfoParams,
   DatasetUpdateCellValueRequestApi,
   DatasetUpdateColumnNameRequestApi,
   DatasetUpdateColumnTypeRequestApi,
   DatasetVersionChangesParams,
   DatasetVersionChangesResponseApi,
+  DatasetVersionCreateApi,
+  DatasetVersionCreateResponseApi,
   DatasetVersionDetailResponseApi,
   DatasetVersionListResponseApi,
   DatasetVersionResolveResponseApi,
@@ -789,6 +802,8 @@ import type {
   ExecutionStatusOnlyApi,
   ExperimentAddEvalResponseApi,
   ExperimentAdditionalEvaluationsRequestApi,
+  ExperimentCarryOverPreviewApi,
+  ExperimentCarryOverPreviewResponseApi,
   ExperimentCiComment200,
   ExperimentCiCommentParams,
   ExperimentCiSummary200,
@@ -1639,6 +1654,11 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgPackAttachApi,
+  OrgPackAttachResponseApi,
+  OrgPackDetachRequestApi,
+  OrgPackDetachResponseApi,
+  OrgPackResponseApi,
   OrgTwoFactorAffectedKeysResponseApi,
   OrgTwoFactorPolicyApi,
   OrgTwoFactorPolicyResponseApi,
@@ -2730,6 +2750,9 @@ import type {
   TracerWhyExplanationsListParams,
   TracerWhyMarkersListParams,
   TracesTabApiResponseApi,
+  TranslationInfoResponseApi,
+  TranslationRequestApi,
+  TranslationResponseApi,
   TrendsTabApiResponseApi,
   TrialRoutesResponseApi,
   TriggerAnalysisApi,
@@ -45103,6 +45126,183 @@ export const modelHubDatasetsConditionalColumnCreate = async (
   );
 };
 
+export type datasetCorrectionsListResponse200 = {
+  data: CorrectionListResponseApi;
+  status: 200;
+};
+
+export type datasetCorrectionsListResponse400 = {
+  data: CorrectionErrorApi;
+  status: 400;
+};
+
+export type datasetCorrectionsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type datasetCorrectionsListResponseSuccess =
+  datasetCorrectionsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetCorrectionsListResponseError = (
+  | datasetCorrectionsListResponse400
+  | datasetCorrectionsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetCorrectionsListResponse =
+  | datasetCorrectionsListResponseSuccess
+  | datasetCorrectionsListResponseError;
+
+export const getDatasetCorrectionsListUrl = (
+  datasetId: string,
+  params?: DatasetCorrectionsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/corrections/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/corrections/`;
+};
+
+export const datasetCorrectionsList = async (
+  datasetId: string,
+  params?: DatasetCorrectionsListParams,
+  options?: RequestInit,
+): Promise<datasetCorrectionsListResponse> => {
+  return apiMutator<datasetCorrectionsListResponse>(
+    getDatasetCorrectionsListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetCorrectionsCreateResponse201 = {
+  data: CorrectionResponseApi;
+  status: 201;
+};
+
+export type datasetCorrectionsCreateResponse400 = {
+  data: CorrectionErrorApi;
+  status: 400;
+};
+
+export type datasetCorrectionsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400>;
+};
+
+export type datasetCorrectionsCreateResponseSuccess =
+  datasetCorrectionsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetCorrectionsCreateResponseError = (
+  | datasetCorrectionsCreateResponse400
+  | datasetCorrectionsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetCorrectionsCreateResponse =
+  | datasetCorrectionsCreateResponseSuccess
+  | datasetCorrectionsCreateResponseError;
+
+export const getDatasetCorrectionsCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/corrections/`;
+};
+
+export const datasetCorrectionsCreate = async (
+  datasetId: string,
+  correctionCreateApi: CorrectionCreateApi,
+  options?: RequestInit,
+): Promise<datasetCorrectionsCreateResponse> => {
+  return apiMutator<datasetCorrectionsCreateResponse>(
+    getDatasetCorrectionsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(correctionCreateApi),
+    },
+  );
+};
+
+export type datasetCorrectionsDecideResponse200 = {
+  data: CorrectionResponseApi;
+  status: 200;
+};
+
+export type datasetCorrectionsDecideResponse400 = {
+  data: CorrectionErrorApi;
+  status: 400;
+};
+
+export type datasetCorrectionsDecideResponse409 = {
+  data: CorrectionErrorApi;
+  status: 409;
+};
+
+export type datasetCorrectionsDecideResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 409>;
+};
+
+export type datasetCorrectionsDecideResponseSuccess =
+  datasetCorrectionsDecideResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetCorrectionsDecideResponseError = (
+  | datasetCorrectionsDecideResponse400
+  | datasetCorrectionsDecideResponse409
+  | datasetCorrectionsDecideResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetCorrectionsDecideResponse =
+  | datasetCorrectionsDecideResponseSuccess
+  | datasetCorrectionsDecideResponseError;
+
+export const getDatasetCorrectionsDecideUrl = (
+  datasetId: string,
+  correctionId: string,
+) => {
+  return `/model-hub/datasets/${datasetId}/corrections/${correctionId}/`;
+};
+
+export const datasetCorrectionsDecide = async (
+  datasetId: string,
+  correctionId: string,
+  correctionPatchApi: CorrectionPatchApi,
+  options?: RequestInit,
+): Promise<datasetCorrectionsDecideResponse> => {
+  return apiMutator<datasetCorrectionsDecideResponse>(
+    getDatasetCorrectionsDecideUrl(datasetId, correctionId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(correctionPatchApi),
+    },
+  );
+};
+
 export type datasetDerivedMetricsReadResponse200 = {
   data: DerivedMetricsResponseApi;
   status: 200;
@@ -47794,6 +47994,236 @@ export const modelHubDatasetsTransferCreate = async (
   );
 };
 
+export type datasetTranslateInfoResponse200 = {
+  data: TranslationInfoResponseApi;
+  status: 200;
+};
+
+export type datasetTranslateInfoResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetTranslateInfoResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetTranslateInfoResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetTranslateInfoResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetTranslateInfoResponse413 = {
+  data: ModelHubErrorResponseApi;
+  status: 413;
+};
+
+export type datasetTranslateInfoResponse422 = {
+  data: ModelHubErrorResponseApi;
+  status: 422;
+};
+
+export type datasetTranslateInfoResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetTranslateInfoResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetTranslateInfoResponse502 = {
+  data: ModelHubErrorResponseApi;
+  status: 502;
+};
+
+export type datasetTranslateInfoResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type datasetTranslateInfoResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 502 | 503
+  >;
+};
+
+export type datasetTranslateInfoResponseSuccess =
+  datasetTranslateInfoResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetTranslateInfoResponseError = (
+  | datasetTranslateInfoResponse400
+  | datasetTranslateInfoResponse403
+  | datasetTranslateInfoResponse404
+  | datasetTranslateInfoResponse409
+  | datasetTranslateInfoResponse413
+  | datasetTranslateInfoResponse422
+  | datasetTranslateInfoResponse429
+  | datasetTranslateInfoResponse500
+  | datasetTranslateInfoResponse502
+  | datasetTranslateInfoResponse503
+  | datasetTranslateInfoResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetTranslateInfoResponse =
+  | datasetTranslateInfoResponseSuccess
+  | datasetTranslateInfoResponseError;
+
+export const getDatasetTranslateInfoUrl = (
+  datasetId: string,
+  params?: DatasetTranslateInfoParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/datasets/${datasetId}/translate/?${stringifiedParams}`
+    : `/model-hub/datasets/${datasetId}/translate/`;
+};
+
+export const datasetTranslateInfo = async (
+  datasetId: string,
+  params?: DatasetTranslateInfoParams,
+  options?: RequestInit,
+): Promise<datasetTranslateInfoResponse> => {
+  return apiMutator<datasetTranslateInfoResponse>(
+    getDatasetTranslateInfoUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type datasetTranslateResponse200 = {
+  data: TranslationResponseApi;
+  status: 200;
+};
+
+export type datasetTranslateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetTranslateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetTranslateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetTranslateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetTranslateResponse413 = {
+  data: ModelHubErrorResponseApi;
+  status: 413;
+};
+
+export type datasetTranslateResponse422 = {
+  data: ModelHubErrorResponseApi;
+  status: 422;
+};
+
+export type datasetTranslateResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetTranslateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetTranslateResponse502 = {
+  data: ModelHubErrorResponseApi;
+  status: 502;
+};
+
+export type datasetTranslateResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type datasetTranslateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 422 | 429 | 500 | 502 | 503
+  >;
+};
+
+export type datasetTranslateResponseSuccess = datasetTranslateResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type datasetTranslateResponseError = (
+  | datasetTranslateResponse400
+  | datasetTranslateResponse403
+  | datasetTranslateResponse404
+  | datasetTranslateResponse409
+  | datasetTranslateResponse413
+  | datasetTranslateResponse422
+  | datasetTranslateResponse429
+  | datasetTranslateResponse500
+  | datasetTranslateResponse502
+  | datasetTranslateResponse503
+  | datasetTranslateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetTranslateResponse =
+  | datasetTranslateResponseSuccess
+  | datasetTranslateResponseError;
+
+export const getDatasetTranslateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/translate/`;
+};
+
+export const datasetTranslate = async (
+  datasetId: string,
+  translationRequestApi: TranslationRequestApi,
+  options?: RequestInit,
+): Promise<datasetTranslateResponse> => {
+  return apiMutator<datasetTranslateResponse>(
+    getDatasetTranslateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(translationRequestApi),
+    },
+  );
+};
+
 export type modelHubDatasetsVersionsListResponse200 = {
   data: DatasetVersionListResponseApi;
   status: 200;
@@ -47872,7 +48302,7 @@ export const getModelHubDatasetsVersionsListUrl = (
 };
 
 /**
- * List immutable versions for one visible dataset.
+ * Create and list immutable versions for one visible dataset.
  */
 export const modelHubDatasetsVersionsList = async (
   datasetId: string,
@@ -47884,6 +48314,89 @@ export const modelHubDatasetsVersionsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type datasetVersionsCreateResponse201 = {
+  data: DatasetVersionCreateResponseApi;
+  status: 201;
+};
+
+export type datasetVersionsCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type datasetVersionsCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type datasetVersionsCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type datasetVersionsCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type datasetVersionsCreateResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type datasetVersionsCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type datasetVersionsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 429 | 500>;
+};
+
+export type datasetVersionsCreateResponseSuccess =
+  datasetVersionsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type datasetVersionsCreateResponseError = (
+  | datasetVersionsCreateResponse400
+  | datasetVersionsCreateResponse403
+  | datasetVersionsCreateResponse404
+  | datasetVersionsCreateResponse409
+  | datasetVersionsCreateResponse429
+  | datasetVersionsCreateResponse500
+  | datasetVersionsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type datasetVersionsCreateResponse =
+  | datasetVersionsCreateResponseSuccess
+  | datasetVersionsCreateResponseError;
+
+export const getDatasetVersionsCreateUrl = (datasetId: string) => {
+  return `/model-hub/datasets/${datasetId}/versions/`;
+};
+
+/**
+ * Save operations or restore_from against base_version_id (409 on a stale base), returning result.version and result.row_id_map. New or restored live rows require ROW_ADD admission (429 on refusal). Alternatively, create a snapshot from an explicit items list of at most 10,000 entries and a JSON request body at most 10 MiB (10,485,760 bytes). Oversized bodies return 400 before JSON parsing. An empty list creates an empty version; the explicit-items branch never reads mutable rows. Requires workspace write access. Parent versions must belong to the same visible dataset. Returns version metadata; read items through the detail endpoint. Explicit-items retries create a fresh version; row-change retries with the previous base_version_id return 409.
+ */
+export const datasetVersionsCreate = async (
+  datasetId: string,
+  datasetVersionCreateApi: DatasetVersionCreateApi,
+  options?: RequestInit,
+): Promise<datasetVersionsCreateResponse> => {
+  return apiMutator<datasetVersionsCreateResponse>(
+    getDatasetVersionsCreateUrl(datasetId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(datasetVersionCreateApi),
     },
   );
 };
@@ -57420,6 +57933,82 @@ export const modelHubExperimentsV2Create = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(experimentCreateV2Api),
+    },
+  );
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse200 = {
+  data: ExperimentCarryOverPreviewResponseApi;
+  status: 200;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponseSuccess =
+  modelHubExperimentsV2CarryOverPreviewCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubExperimentsV2CarryOverPreviewCreateResponseError = (
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse400
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse403
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse404
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse409
+  | modelHubExperimentsV2CarryOverPreviewCreateResponse500
+  | modelHubExperimentsV2CarryOverPreviewCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubExperimentsV2CarryOverPreviewCreateResponse =
+  | modelHubExperimentsV2CarryOverPreviewCreateResponseSuccess
+  | modelHubExperimentsV2CarryOverPreviewCreateResponseError;
+
+export const getModelHubExperimentsV2CarryOverPreviewCreateUrl = () => {
+  return `/model-hub/experiments/v2/carry-over-preview/`;
+};
+
+/**
+ * What carrying over from an earlier experiment would copy. Writes nothing.
+ */
+export const modelHubExperimentsV2CarryOverPreviewCreate = async (
+  experimentCarryOverPreviewApi: ExperimentCarryOverPreviewApi,
+  options?: RequestInit,
+): Promise<modelHubExperimentsV2CarryOverPreviewCreateResponse> => {
+  return apiMutator<modelHubExperimentsV2CarryOverPreviewCreateResponse>(
+    getModelHubExperimentsV2CarryOverPreviewCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(experimentCarryOverPreviewApi),
     },
   );
 };
@@ -162185,6 +162774,357 @@ export const usageAdminInvoicePreviewCreate = async (
   );
 };
 
+export type usageAdminPacksListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageAdminPacksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksListResponseSuccess =
+  usageAdminPacksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksListResponseError =
+  usageAdminPacksListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksListResponse =
+  | usageAdminPacksListResponseSuccess
+  | usageAdminPacksListResponseError;
+
+export const getUsageAdminPacksListUrl = () => {
+  return `/usage/admin/packs/`;
+};
+
+/**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksList = async (
+  options?: RequestInit,
+): Promise<usageAdminPacksListResponse> => {
+  return apiMutator<usageAdminPacksListResponse>(getUsageAdminPacksListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type usageAdminPacksCreateResponse201 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 201;
+};
+
+export type usageAdminPacksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageAdminPacksCreateResponseSuccess =
+  usageAdminPacksCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksCreateResponseError =
+  usageAdminPacksCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksCreateResponse =
+  | usageAdminPacksCreateResponseSuccess
+  | usageAdminPacksCreateResponseError;
+
+export const getUsageAdminPacksCreateUrl = () => {
+  return `/usage/admin/packs/`;
+};
+
+/**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksCreate = async (
+  billingPackCreateApi: BillingPackCreateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksCreateResponse> => {
+  return apiMutator<usageAdminPacksCreateResponse>(
+    getUsageAdminPacksCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackCreateApi),
+    },
+  );
+};
+
+export type usageAdminPacksReadResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageAdminPacksReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksReadResponseSuccess =
+  usageAdminPacksReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksReadResponseError =
+  usageAdminPacksReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksReadResponse =
+  | usageAdminPacksReadResponseSuccess
+  | usageAdminPacksReadResponseError;
+
+export const getUsageAdminPacksReadUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksRead = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksReadResponse> => {
+  return apiMutator<usageAdminPacksReadResponse>(
+    getUsageAdminPacksReadUrl(slug),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageAdminPacksUpdateResponse200 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksUpdateResponseSuccess =
+  usageAdminPacksUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksUpdateResponseError =
+  usageAdminPacksUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksUpdateResponse =
+  | usageAdminPacksUpdateResponseSuccess
+  | usageAdminPacksUpdateResponseError;
+
+export const getUsageAdminPacksUpdateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksUpdate = async (
+  slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksUpdateResponse> => {
+  return apiMutator<usageAdminPacksUpdateResponse>(
+    getUsageAdminPacksUpdateUrl(slug),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
+    },
+  );
+};
+
+export type usageAdminPacksPartialUpdateResponse200 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksPartialUpdateResponseSuccess =
+  usageAdminPacksPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksPartialUpdateResponseError =
+  usageAdminPacksPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksPartialUpdateResponse =
+  | usageAdminPacksPartialUpdateResponseSuccess
+  | usageAdminPacksPartialUpdateResponseError;
+
+export const getUsageAdminPacksPartialUpdateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksPartialUpdate = async (
+  slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksPartialUpdateResponse> => {
+  return apiMutator<usageAdminPacksPartialUpdateResponse>(
+    getUsageAdminPacksPartialUpdateUrl(slug),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
+    },
+  );
+};
+
+export type usageAdminPacksDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageAdminPacksDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageAdminPacksDeleteResponseSuccess =
+  usageAdminPacksDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksDeleteResponseError =
+  usageAdminPacksDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksDeleteResponse =
+  | usageAdminPacksDeleteResponseSuccess
+  | usageAdminPacksDeleteResponseError;
+
+export const getUsageAdminPacksDeleteUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksDeleteResponse> => {
+  return apiMutator<usageAdminPacksDeleteResponse>(
+    getUsageAdminPacksDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type usageAdminPacksAssignCreateResponse200 = {
+  data: OrgPackResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksAssignCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksAssignCreateResponseSuccess =
+  usageAdminPacksAssignCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksAssignCreateResponseError =
+  usageAdminPacksAssignCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksAssignCreateResponse =
+  | usageAdminPacksAssignCreateResponseSuccess
+  | usageAdminPacksAssignCreateResponseError;
+
+export const getUsageAdminPacksAssignCreateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/assign/`;
+};
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const usageAdminPacksAssignCreate = async (
+  slug: string,
+  adminOrgPackAssignApi: AdminOrgPackAssignApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksAssignCreateResponse> => {
+  return apiMutator<usageAdminPacksAssignCreateResponse>(
+    getUsageAdminPacksAssignCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(adminOrgPackAssignApi),
+    },
+  );
+};
+
+export type usageAdminPacksAssignDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageAdminPacksAssignDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageAdminPacksAssignDeleteResponseSuccess =
+  usageAdminPacksAssignDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksAssignDeleteResponseError =
+  usageAdminPacksAssignDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksAssignDeleteResponse =
+  | usageAdminPacksAssignDeleteResponseSuccess
+  | usageAdminPacksAssignDeleteResponseError;
+
+export const getUsageAdminPacksAssignDeleteUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/assign/`;
+};
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const usageAdminPacksAssignDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksAssignDeleteResponse> => {
+  return apiMutator<usageAdminPacksAssignDeleteResponse>(
+    getUsageAdminPacksAssignDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type usageAdminPricingListResponse200 = {
   data: AdminPricingListResponseApi;
   status: 200;
@@ -166259,6 +167199,267 @@ export const usageV2NotificationsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type usageV2PacksListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2PacksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksListResponseSuccess = usageV2PacksListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type usageV2PacksListResponseError = usageV2PacksListResponseDefault & {
+  headers: ApiResponseHeaders;
+};
+
+export type usageV2PacksListResponse =
+  | usageV2PacksListResponseSuccess
+  | usageV2PacksListResponseError;
+
+export const getUsageV2PacksListUrl = () => {
+  return `/usage/v2/packs/`;
+};
+
+/**
+ * GET /usage/v2/packs/: list active add-on packs and resolved flags for caller org.
+ */
+export const usageV2PacksList = async (
+  options?: RequestInit,
+): Promise<usageV2PacksListResponse> => {
+  return apiMutator<usageV2PacksListResponse>(getUsageV2PacksListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type usageV2PacksCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksCreateResponseSuccess =
+  usageV2PacksCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksCreateResponseError =
+  usageV2PacksCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksCreateResponse =
+  | usageV2PacksCreateResponseSuccess
+  | usageV2PacksCreateResponseError;
+
+export const getUsageV2PacksCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksCreate = async (
+  slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
+  options?: RequestInit,
+): Promise<usageV2PacksCreateResponse> => {
+  return apiMutator<usageV2PacksCreateResponse>(
+    getUsageV2PacksCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
+    },
+  );
+};
+
+export type usageV2PacksDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageV2PacksDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageV2PacksDeleteResponseSuccess =
+  usageV2PacksDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDeleteResponseError =
+  usageV2PacksDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDeleteResponse =
+  | usageV2PacksDeleteResponseSuccess
+  | usageV2PacksDeleteResponseError;
+
+export const getUsageV2PacksDeleteUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageV2PacksDeleteResponse> => {
+  return apiMutator<usageV2PacksDeleteResponse>(
+    getUsageV2PacksDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type usageV2PacksAttachCreateResponse200 = {
+  data: OrgPackAttachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksAttachCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksAttachCreateResponseSuccess =
+  usageV2PacksAttachCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksAttachCreateResponseError =
+  usageV2PacksAttachCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksAttachCreateResponse =
+  | usageV2PacksAttachCreateResponseSuccess
+  | usageV2PacksAttachCreateResponseError;
+
+export const getUsageV2PacksAttachCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/attach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.
+ */
+export const usageV2PacksAttachCreate = async (
+  slug: string,
+  orgPackAttachApi: OrgPackAttachApi,
+  options?: RequestInit,
+): Promise<usageV2PacksAttachCreateResponse> => {
+  return apiMutator<usageV2PacksAttachCreateResponse>(
+    getUsageV2PacksAttachCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackAttachApi),
+    },
+  );
+};
+
+export type usageV2PacksDetachCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksDetachCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksDetachCreateResponseSuccess =
+  usageV2PacksDetachCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDetachCreateResponseError =
+  usageV2PacksDetachCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDetachCreateResponse =
+  | usageV2PacksDetachCreateResponseSuccess
+  | usageV2PacksDetachCreateResponseError;
+
+export const getUsageV2PacksDetachCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/detach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDetachCreate = async (
+  slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
+  options?: RequestInit,
+): Promise<usageV2PacksDetachCreateResponse> => {
+  return apiMutator<usageV2PacksDetachCreateResponse>(
+    getUsageV2PacksDetachCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
+    },
+  );
+};
+
+export type usageV2PacksDetachDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageV2PacksDetachDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageV2PacksDetachDeleteResponseSuccess =
+  usageV2PacksDetachDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDetachDeleteResponseError =
+  usageV2PacksDetachDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDetachDeleteResponse =
+  | usageV2PacksDetachDeleteResponseSuccess
+  | usageV2PacksDetachDeleteResponseError;
+
+export const getUsageV2PacksDetachDeleteUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/detach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDetachDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageV2PacksDetachDeleteResponse> => {
+  return apiMutator<usageV2PacksDetachDeleteResponse>(
+    getUsageV2PacksDetachDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
