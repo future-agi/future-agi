@@ -81,6 +81,7 @@ def test_observed_value_envelope_describes_the_index_page_only(
         next_cursor="next-page" if has_more else None,
         attribute_types=("array",),
         query_count=2,
+        complete=True,
     )
     with (
         patch(

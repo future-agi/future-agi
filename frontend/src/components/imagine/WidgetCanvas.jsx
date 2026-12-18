@@ -2,10 +2,11 @@ import React, { useMemo, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import WidgetRenderer from "./WidgetRenderer";
 import { resolveBindings } from "./resolveBindings";
 import useDynamicAnalysis, { runAnalysis } from "./useDynamicAnalysis";
-import useImagineStore from "./useImagineStore";
+import useImagineStore, { analysisKey } from "./useImagineStore";
 
 const DEFAULT_ROW_HEIGHT = 260;
 
@@ -15,38 +16,54 @@ const DEFAULT_ROW_HEIGHT = 260;
  *
  * Widgets with `dataBinding` are resolved against the current traceData,
  * making saved views dynamic across traces.
+ *
+ * `savedViewId` is this canvas's own saved view (null when not saved yet):
+ * analysis runs and is cached under it, never under another drawer's view.
  */
 export default function WidgetCanvas({
   widgets,
   traceData,
   emptyState,
-  chatRef,
   traceId,
+  projectId,
+  savedViewId,
+  onSaveView,
 }) {
   // Cache lookup function for dynamic analysis widgets
   const analysisCache = useImagineStore((s) => s.analysisCache);
   const getAnalysisCache = useMemo(
     () =>
-      traceId
+      traceId && savedViewId
         ? (widgetId) =>
-            analysisCache[`${traceId}::${widgetId}`]?.content || null
+            analysisCache[analysisKey(savedViewId, traceId, widgetId)]
+              ?.content || null
         : null,
-    [traceId, analysisCache],
+    [savedViewId, traceId, analysisCache],
+  );
+
+  // What a view that is not saved yet is showing, to match Falcon's summaries.
+  const draftSource = useMemo(
+    () => (savedViewId ? null : { traceId, projectId }),
+    [savedViewId, traceId, projectId],
   );
 
   // Resolve data bindings — converts dataBinding → config using live trace data
   const resolvedWidgets = useMemo(
-    () => resolveBindings(widgets, traceData, getAnalysisCache),
-    [widgets, traceData, getAnalysisCache],
+    () => resolveBindings(widgets, traceData, getAnalysisCache, draftSource),
+    [widgets, traceData, getAnalysisCache, draftSource],
   );
 
-  // Watch for Falcon WS updates and cache analysis results
-  useDynamicAnalysis(resolvedWidgets, traceData, chatRef, traceId);
+  // Run and poll analysis for this canvas's saved view
+  useDynamicAnalysis(resolvedWidgets, traceData, {
+    traceId,
+    projectId,
+    savedViewId,
+  });
 
-  // Handler for "Run Analysis" / "Rerun" button on dynamic widgets
+  // Handler for the "Rerun" button on dynamic widgets
   const handleRunAnalysis = useCallback(
-    (widget) => runAnalysis(widget, traceId),
-    [traceId],
+    (widget) => runAnalysis(widget, { traceId, projectId, savedViewId }),
+    [traceId, projectId, savedViewId],
   );
 
   if (!resolvedWidgets?.length) {
@@ -122,10 +139,21 @@ export default function WidgetCanvas({
               },
             }}
           >
+            {/* The widget read a side that holds only a preview; its config
+                shows the unavailable value in its place, never the preview. */}
+            {widget.contentUnavailable?.length > 0 && (
+              <Box sx={{ flexShrink: 0, px: 1.5, pt: 1 }}>
+                <ContentUnavailableChip
+                  sides={widget.contentUnavailable}
+                  previewShown={false}
+                />
+              </Box>
+            )}
             <WidgetRenderer
               widget={widget}
               traceData={traceData}
-              onRunAnalysis={handleRunAnalysis}
+              onRunAnalysis={savedViewId ? handleRunAnalysis : undefined}
+              onSaveView={!savedViewId ? onSaveView : undefined}
             />
           </Box>
         );
@@ -143,6 +171,8 @@ WidgetCanvas.propTypes = {
   ),
   traceData: PropTypes.object,
   emptyState: PropTypes.node,
-  chatRef: PropTypes.object,
   traceId: PropTypes.string,
+  projectId: PropTypes.string,
+  savedViewId: PropTypes.string,
+  onSaveView: PropTypes.func,
 };

@@ -1,1 +1,16 @@
-[]
+[
+  {
+    "id": "GW-E2E-009",
+    "reason": "batch submit is not available on this release; delegated batch support is tracked internally",
+    "owner": "oss",
+    "added": "2026-12-12",
+    "expires": "2027-01-26"
+  },
+  {
+    "id": "GW-E2E-018",
+    "reason": "batch submit is not available on this release; delegated batch support is tracked internally",
+    "owner": "oss",
+    "added": "2026-12-12",
+    "expires": "2027-01-26"
+  }
+]

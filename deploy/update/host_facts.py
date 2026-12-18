@@ -243,7 +243,7 @@ def executor_implementation_sha256(root):
         'update_rehearsal_resources.py', 'update_rehearsal_spool.py', 'update_rehearsal_trace_reference.py',
         'update_rehearsal_eval_task_reference.py', 'update_rehearsal_usage_reference.py',
         'update_rehearsal_investigation_reference.py', 'update_rehearsal_call_snapshot_reference.py',
-        'update_rehearsal_test_execution_reference.py')]
+        'update_rehearsal_test_execution_reference.py', 'update_rehearsal_model_hub_reference.py', 'update_rehearsal_model_hub_cell_reference.py')]
     paths.extend(root / name for name in ('bin/update', 'deploy/standalone/bin/start',
         'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf', *HOST_RUNTIME_CONTRACTS))
     base = safe_path(root / 'deploy/update', directory=True)
@@ -397,14 +397,19 @@ class EnrolledFacts:
             require(_private_bytes(directory, 'predecessor.json', 1024 * 1024) == raw
                     and _private_bytes(directory, 'predecessor.bundle', 1024 * 1024) == bundle,
                     ReasonCode.IMMUTABLE_RELEASE_CHANGED)
-        layout = topology_profile(binding.topology, binding.profiles)
+        model = installation.service_model(refresh=True)
+        services = installation.config(refresh=True).get('services', {})
+        layout = topology_profile(
+            binding.topology,
+            binding.profiles,
+            has_code_executor=(binding.topology == 'standalone' and not binding.profiles
+                               and 'code-executor' in services),
+        )
         require(type(document['state_epochs']) is dict and set(document['state_epochs']) == set(layout.domains)
                 and all(type(v) is int and v >= 0 for v in document['state_epochs'].values()),
                 ReasonCode.INITIALIZATION_REQUIRED)
         require(document['persistence'] == dict(layout.persistence)
                 and all(type(v) is bool for v in document['persistence'].values()), ReasonCode.UNSUPPORTED_INSTALLATION)
-        model = installation.service_model(refresh=True)
-        services = installation.config(refresh=True).get('services', {})
         wanted = {s for s, _ in layout.products} | set(layout.dependencies)
         require(model.get('complete') is True and set(services) == wanted
                 and all(not s.get('build') for s in services.values()), ReasonCode.UNSUPPORTED_INSTALLATION)

@@ -127,7 +127,20 @@ func jittered(d time.Duration) time.Duration {
 // until that half first loads, in either sync: until then the startup sync is
 // the one that warns about a long outage. Blocks; run it in a goroutine.
 func RunControlPlaneSync(ctx context.Context, startup bool, interval time.Duration, baseURL, adminToken string, store *Store, keyStore *auth.KeyStore) {
+	RunControlPlaneSyncWithReady(ctx, startup, interval, baseURL, adminToken, store, keyStore, nil)
+}
+
+// RunControlPlaneSyncWithReady behaves like RunControlPlaneSync and invokes
+// onReady once the initial control-plane sync has loaded both org configs and
+// API keys (or immediately when startup sync is disabled).
+func RunControlPlaneSyncWithReady(ctx context.Context, startup bool, interval time.Duration, baseURL, adminToken string, store *Store, keyStore *auth.KeyStore, onReady func()) {
+	if keyStore != nil {
+		keyStore.SetDelegationSyncInterval(interval)
+	}
 	if !startup {
+		if onReady != nil {
+			onReady()
+		}
 		StartPeriodicSync(ctx, interval, baseURL, adminToken, store, keyStore)
 		return
 	}
@@ -137,6 +150,8 @@ func RunControlPlaneSync(ctx context.Context, startup bool, interval time.Durati
 		defer close(periodic)
 		runPeriodicSync(ctx, interval, baseURL, adminToken, store, keyStore, loaded)
 	}()
-	syncOnStartup(ctx, baseURL, adminToken, store, keyStore, loaded)
+	if syncOnStartup(ctx, baseURL, adminToken, store, keyStore, loaded) && onReady != nil {
+		onReady()
+	}
 	<-periodic
 }

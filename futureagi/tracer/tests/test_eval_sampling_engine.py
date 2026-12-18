@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 from tracer.models.eval_sampling import EvalSamplingCohort, EvalSamplingMember
 from tracer.models.eval_task import EvalTask, RunType
@@ -171,6 +172,99 @@ def test_closed_membership_frozen_and_all_late_contact_rows_selected(
     assert sum("WHERE selected" in sql for sql in calls) == 1
     assert EvalSamplingMember.objects.filter(cohort__task=task).count() == 1
     assert EvalSamplingCohort.objects.get(task=task).complete
+
+
+def test_sampled_pass_logs_one_summary_line(project, custom_eval_config, monkeypatch):
+    task = make_task(project, custom_eval_config)
+    trace = Trace.objects.create(project=project, name="selected rows")
+    rows = [
+        [
+            ("trace-a-span", "session:chosen", "", 0, False),
+            ("trace-b-span", "session:chosen", "", 0, False),
+            ("other-span", "session:other", "", 0, False),
+        ]
+    ]
+
+    def stream(sql, params):
+        if "WHERE selected" in sql:
+            yield [("session:chosen", '["control",[]]', 0.5, 2)]
+        else:
+            for block in rows:
+                yield [row for row in block if row[1] in params["sp_member_units"]]
+
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.sampling.service.stream_query", stream
+    )
+
+    def span_fks(_reader, _row_type, ids, *, project_id):
+        assert project_id == str(project.pk)
+        return {key: {"trace_id": trace.id, "observation_span_id": key} for key in ids}
+
+    with (
+        capture_logs() as logs,
+        patch("tracer.services.eval_tasks.entries.get_reader"),
+        patch("tracer.services.eval_tasks.entries._resolve_entry_fks", span_fks),
+    ):
+        result = reconcile(task)
+
+    (line,) = [e for e in logs if e["event"] == "eval_task_continuous_pass"]
+    # Counts and window bounds only, never row ids or sampling units.
+    assert set(line) == {
+        "event",
+        "log_level",
+        "task_id",
+        "sampled",
+        "candidates",
+        "matched",
+        "created",
+        "skipped",
+        "requeued",
+        "dropped",
+        "window_floor",
+        "covered_through",
+        "duration_ms",
+    }
+    assert line["task_id"] == str(task.id)
+    assert line["sampled"] is True
+    assert line["candidates"] == line["matched"] == 2
+    assert line["created"] == result.created == 2
+    assert EvalLogger.objects.filter(eval_task_id=str(task.id)).count() == 2
+    assert line["skipped"] == 0
+    assert line["requeued"] == result.requeued
+    assert line["dropped"] == result.dropped
+    # The first pass is a full read: no arrival floor.
+    assert line["window_floor"] is None
+    assert line["covered_through"] is not None
+    assert isinstance(line["duration_ms"], int)
+
+
+def test_restored_sample_result_is_not_a_new_entry(
+    project, custom_eval_config, observation_span, monkeypatch
+):
+    from tracer.services.eval_tasks.recalculate import begin_recalculation
+
+    task = make_task(project, custom_eval_config)
+    previous = EvalLogger.objects.create(
+        trace_id=observation_span.trace_id,
+        observation_span=observation_span,
+        custom_eval_config=custom_eval_config,
+        eval_task_id=str(task.id),
+        target_type="span",
+        status=EvalEntryStatus.COMPLETED,
+    )
+    replacement = begin_recalculation(previous)
+    EvalLogger.objects.filter(pk=replacement.pk).update(status=EvalEntryStatus.PENDING)
+    monkeypatch.setattr(
+        "tracer.services.eval_tasks.sampling.service.stream_query", lambda *_: iter(())
+    )
+
+    with capture_logs() as logs:
+        result = reconcile(task)
+
+    (line,) = [e for e in logs if e["event"] == "eval_task_continuous_pass"]
+    assert result.created == line["created"] == 0
+    assert result.dropped == line["dropped"] == 1
+    assert EvalLogger.objects.get(eval_task_id=str(task.id)).pk == previous.pk
 
 
 def test_partial_freeze_failure_rolls_back_cohort_entries_and_cursor(
@@ -1422,15 +1516,27 @@ def test_preview_rejects_a_statement_over_its_compiler_budget_as_a_client_error(
 ):
     from django.core.cache import cache
 
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryReadState,
+        pinned_read_state,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import pinned_compacted_scope
     from tracer.services.eval_tasks.sampling import query
 
     cache.clear()
     # The real compiler and stream_query run; only the byte budget is lowered
     # so an ordinary policy exceeds it. No statement may reach ClickHouse.
+    # The trajectory read state and scope gate are pinned: whatever an earlier
+    # test left cached (or nothing, when no earlier test in this process
+    # probed), their probes are not the statement under test.
     monkeypatch.setitem(query.READ_SETTINGS, "max_query_size", 64)
-    with patch(
-        "tracer.services.clickhouse.v2.query_service.get_v2_query_client"
-    ) as client:
+    with (
+        pinned_read_state(TrajectoryReadState.READY),
+        pinned_compacted_scope(True),
+        patch(
+            "tracer.services.clickhouse.v2.query_service.get_v2_query_client"
+        ) as client,
+    ):
         response = _preview(
             auth_client, project, make_task(project, custom_eval_config).sampling_policy
         )

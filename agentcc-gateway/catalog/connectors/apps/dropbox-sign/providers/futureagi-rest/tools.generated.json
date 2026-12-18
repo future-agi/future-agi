@@ -1,0 +1,729 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.hellosign.com/api/reference/",
+    "sha256": "e7c824bd9d0b2125fcf43f5e3d9836d9650d1b308025ca9c6c99545f63acbf87"
+  },
+  "tools": [
+    {
+      "name": "list_dbs_sig_requests",
+      "title": "List Dropbox Sign dbs sig requests",
+      "description": "Retrieve a paginated list of dbs sig requests from Dropbox Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/signature_request"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Filter by sender account"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbs sig requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbs_sig_request",
+      "title": "Get Dropbox Sign dbs sig request",
+      "description": "Fetch full details for one Dropbox Sign dbs sig request by dbs_sig_request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/signature_request/{dbs_sig_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Filter by sender account"
+          },
+          "dbs_sig_request_id": {
+            "type": "string",
+            "description": "Dropbox Sign dbs sig request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "dbs_sig_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dbs_sig_request",
+      "title": "Create Dropbox Sign dbs sig request",
+      "description": "Create a new dbs sig request record in Dropbox Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/signature_request"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Filter by sender account"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "signers": {
+            "type": "array",
+            "description": "Signer names and emails",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file_urls": {
+            "type": "array",
+            "description": "Source PDF URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "title",
+          "signers",
+          "file_urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dbs_sig_request",
+      "title": "Update Dropbox Sign dbs sig request",
+      "description": "Update fields on an existing Dropbox Sign dbs sig request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/signature_request/{dbs_sig_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Filter by sender account"
+          },
+          "dbs_sig_request_id": {
+            "type": "string",
+            "description": "Dropbox Sign dbs sig request identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "signers": {
+            "type": "array",
+            "description": "Signer names and emails",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file_urls": {
+            "type": "array",
+            "description": "Source PDF URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "dbs_sig_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbs_templates",
+      "title": "List Dropbox Sign dbs templates",
+      "description": "Retrieve a paginated list of dbs templates from Dropbox Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Filter by owner"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbs templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbs_template",
+      "title": "Get Dropbox Sign dbs template",
+      "description": "Fetch full details for one Dropbox Sign dbs template by dbs_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/template/{dbs_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Filter by owner"
+          },
+          "dbs_template_id": {
+            "type": "string",
+            "description": "Dropbox Sign dbs template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "dbs_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dbs_template",
+      "title": "Create Dropbox Sign dbs template",
+      "description": "Create a new dbs template record in Dropbox Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Filter by owner"
+          },
+          "title": {
+            "type": "string",
+            "description": "Reusable template title"
+          },
+          "signer_roles": {
+            "type": "array",
+            "description": "Defined signer role names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "title",
+          "signer_roles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dbs_template",
+      "title": "Delete Dropbox Sign dbs template",
+      "description": "Permanently delete a dbs template from Dropbox Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/template/{dbs_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Filter by owner"
+          },
+          "dbs_template_id": {
+            "type": "string",
+            "description": "Dropbox Sign dbs template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "dbs_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbs_bulk_sends",
+      "title": "List Dropbox Sign dbs bulk sends",
+      "description": "Retrieve a paginated list of dbs bulk sends from Dropbox Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bulk_send_job"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Pagination page"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbs bulk sends per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbs_bulk_send",
+      "title": "Get Dropbox Sign dbs bulk send",
+      "description": "Fetch full details for one Dropbox Sign dbs bulk send by dbs_bulk_send_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bulk_send_job/{dbs_bulk_send_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Pagination page"
+          },
+          "dbs_bulk_send_id": {
+            "type": "string",
+            "description": "Dropbox Sign dbs bulk send identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "dbs_bulk_send_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_dbs_bulk_sends",
+      "title": "Search Dropbox Sign dbs bulk sends",
+      "description": "Search and filter Dropbox Sign dbs bulk sends by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/bulk_send_job/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "Pagination page"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for dbs bulk sends"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbs_unclaimed_drafts",
+      "title": "List Dropbox Sign dbs unclaimed drafts",
+      "description": "Retrieve a paginated list of dbs unclaimed drafts from Dropbox Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/unclaimed_draft"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_mode": {
+            "type": "boolean",
+            "description": "Filter sandbox drafts"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbs unclaimed drafts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbs_unclaimed_draft",
+      "title": "Get Dropbox Sign dbs unclaimed draft",
+      "description": "Fetch full details for one Dropbox Sign dbs unclaimed draft by dbs_unclaimed_draft_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/unclaimed_draft/{dbs_unclaimed_draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_mode": {
+            "type": "boolean",
+            "description": "Filter sandbox drafts"
+          },
+          "dbs_unclaimed_draft_id": {
+            "type": "string",
+            "description": "Dropbox Sign dbs unclaimed draft identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "dbs_unclaimed_draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dbs_unclaimed_draft",
+      "title": "Create Dropbox Sign dbs unclaimed draft",
+      "description": "Create a new dbs unclaimed draft record in Dropbox Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/unclaimed_draft"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_mode": {
+            "type": "boolean",
+            "description": "Filter sandbox drafts"
+          },
+          "type": {
+            "type": "string",
+            "description": "send_document or request_signature"
+          },
+          "file_urls": {
+            "type": "array",
+            "description": "Draft PDF URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "type",
+          "file_urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dbs_unclaimed_draft",
+      "title": "Update Dropbox Sign dbs unclaimed draft",
+      "description": "Update fields on an existing Dropbox Sign dbs unclaimed draft.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/unclaimed_draft/{dbs_unclaimed_draft_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_mode": {
+            "type": "boolean",
+            "description": "Filter sandbox drafts"
+          },
+          "dbs_unclaimed_draft_id": {
+            "type": "string",
+            "description": "Dropbox Sign dbs unclaimed draft identifier"
+          },
+          "type": {
+            "type": "string",
+            "description": "send_document or request_signature"
+          },
+          "file_urls": {
+            "type": "array",
+            "description": "Draft PDF URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "dbs_unclaimed_draft_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_dbs_request",
+      "title": "Cancel Dropbox Sign Request",
+      "description": "Cancel an incomplete signature request and invalidate signer links.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/signature_request/cancel/{sig_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sig_request_id": {
+            "type": "string",
+            "description": "Signature request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "sig_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "remind_dbs_signer",
+      "title": "Remind Dropbox Sign Signer",
+      "description": "Send an automated email reminder to a pending document signer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/signature_request/remind/{sig_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sig_request_id": {
+            "type": "string",
+            "description": "Signature request ID"
+          },
+          "email_address": {
+            "type": "string",
+            "description": "Pending signer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "sig_request_id",
+          "email_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dbs_signed_pdf",
+      "title": "Download Signed Dropbox PDF",
+      "description": "Retrieve completed signed document bundle with certificate of completion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/signature_request/files/{sig_request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sig_request_id": {
+            "type": "string",
+            "description": "Signature request ID"
+          },
+          "file_type": {
+            "type": "string",
+            "description": "pdf or zip"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hellosign.com",
+        "required": [
+          "sig_request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

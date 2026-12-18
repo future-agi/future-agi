@@ -4,13 +4,14 @@ Tests for the TraceToGraphView API endpoint.
 POST /agent-playground/graphs/from-trace/
 
 Collector traces live only in ClickHouse: there is no Postgres Trace row. The
-view resolves the trace's project as trace detail does (the caller's org and
-workspace projects, optionally pinned by ``project_id``; the newest live copy
-wins) and builds the graph from that project's spans. The ClickHouse reader is
-faked with per-project copies; Postgres scope, the view and the converter run
-for real.
+view resolves the trace's project as trace detail does (the projects of the
+caller's current workspace, read with the caller's current access to it,
+optionally pinned by ``project_id``; the newest live copy wins) and builds the
+graph from that project's spans. The ClickHouse reader is faked with
+per-project copies; Postgres scope, the view and the converter run for real.
 """
 
+import inspect
 import json
 import uuid
 from datetime import timedelta
@@ -22,14 +23,36 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from agent_playground.models.graph import Graph
 from agent_playground.models.node import Node
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 
 NO_LLM_SPANS = "This trace contains no LLM spans to iterate on."
+
+
+@pytest.fixture(autouse=True)
+def workspace_member(db, user, organization, workspace):
+    """The caller is a member of the workspace it imports from and into."""
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=user, organization=organization
+    )
+    member, _ = WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_MEMBER,
+            "level": Level.WORKSPACE_MEMBER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
+    return member
 
 
 def _project(organization, workspace, name):
@@ -373,6 +396,73 @@ class TestTraceToGraphAPI:
             assert response.status_code == status.HTTP_404_NOT_FOUND
 
         assert not _graphs_from(trace_id).exists()
+
+    def test_a_new_default_workspace_stays_outside_an_import_from_the_old_default(
+        self,
+        authenticated_client,
+        clickhouse,
+        organization,
+        workspace,
+        user,
+        llm_node_template,
+        monkeypatch,
+    ):
+        """An in-flight request still carries the old default workspace while
+        another workspace of the organization becomes the default. The caller
+        is a member of the old default only: its traces import, and the new
+        default's trace is neither read nor imported, pinned or not."""
+        client_module = inspect.getmodule(type(authenticated_client))
+        Workspace.no_workspace_objects.filter(id=workspace.id).update(is_default=False)
+        new_default = Workspace.no_workspace_objects.create(
+            name="Trace Import New Default Workspace",
+            organization=organization,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        original_initial = client_module._initial_with_context
+
+        def initial_with_earlier_default(view, request, *args, **kwargs):
+            result = original_initial(view, request, *args, **kwargs)
+            request.workspace.is_default = True
+            return result
+
+        monkeypatch.setattr(
+            client_module, "_initial_with_context", initial_with_earlier_default
+        )
+        own_project = _project(organization, workspace, "Old default project")
+        new_project = _project(organization, new_default, "New default project")
+        own_trace, new_trace = uuid.uuid4(), uuid.uuid4()
+        clickhouse.add(
+            own_project,
+            own_trace,
+            name="Old default trace",
+            version=1,
+            spans=[_ch_span("Old default LLM")],
+        )
+        clickhouse.add(
+            new_project,
+            new_trace,
+            name="New default trace",
+            version=1,
+            spans=[_ch_span("New default LLM")],
+        )
+
+        own = authenticated_client.post(
+            self.URL, data={"trace_id": str(own_trace)}, format="json"
+        )
+        assert own.status_code == status.HTTP_201_CREATED, own.data
+        assert _node_names(own) == ["Old default LLM"]
+
+        for data in (
+            {"trace_id": str(new_trace)},
+            {"trace_id": str(new_trace), "project_id": str(new_project.id)},
+        ):
+            response = authenticated_client.post(self.URL, data=data, format="json")
+            assert response.status_code == status.HTTP_404_NOT_FOUND
+
+        assert (str(new_trace), str(new_project.id)) not in clickhouse.span_reads
+        assert not _graphs_from(new_trace).exists()
 
     def test_trace_no_llm_spans(
         self, authenticated_client, trace_no_llm, llm_node_template

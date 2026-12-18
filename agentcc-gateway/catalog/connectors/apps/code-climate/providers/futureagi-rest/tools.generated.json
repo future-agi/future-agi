@@ -1,0 +1,611 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.codeclimate.com/",
+    "sha256": "74f158c014c94fe85b6e5821e8d6c7748dc88e7283dd0f76aa5d7d27151baea1"
+  },
+  "tools": [
+    {
+      "name": "list_cclim_repos",
+      "title": "List Code Climate cclim repos",
+      "description": "Retrieve a paginated list of cclim repos from Code Climate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Code Climate org ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cclim repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cclim_repo",
+      "title": "Get Code Climate cclim repo",
+      "description": "Fetch full details for one Code Climate cclim repo by repo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org_id}/repos/{repo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Code Climate org ID"
+          },
+          "repo_id": {
+            "type": "string",
+            "description": "Code Climate cclim repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "org_id",
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cclim_repo",
+      "title": "Create Code Climate cclim repo",
+      "description": "Create a new cclim repo record in Code Climate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org_id}/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Code Climate org ID"
+          },
+          "url": {
+            "type": "string",
+            "description": "Git repository URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "org_id",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cclim_repo",
+      "title": "Delete Code Climate cclim repo",
+      "description": "Permanently delete a cclim repo from Code Climate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org_id}/repos/{repo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Code Climate org ID"
+          },
+          "repo_id": {
+            "type": "string",
+            "description": "Code Climate cclim repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "org_id",
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cclim_snapshots",
+      "title": "List Code Climate cclim snapshots",
+      "description": "Retrieve a paginated list of cclim snapshots from Code Climate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cclim snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cclim_snapshot",
+      "title": "Get Code Climate cclim snapshot",
+      "description": "Fetch full details for one Code Climate cclim snapshot by snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/snapshots/{snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Code Climate cclim snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cclim_test_reports",
+      "title": "List Code Climate cclim test reports",
+      "description": "Retrieve a paginated list of cclim test reports from Code Climate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/test_reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cclim test reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cclim_test_report",
+      "title": "Get Code Climate cclim test report",
+      "description": "Fetch full details for one Code Climate cclim test report by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/test_reports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "report_id": {
+            "type": "string",
+            "description": "Code Climate cclim test report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id",
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cclim_builds",
+      "title": "List Code Climate cclim builds",
+      "description": "Retrieve a paginated list of cclim builds from Code Climate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cclim builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cclim_build",
+      "title": "Get Code Climate cclim build",
+      "description": "Fetch full details for one Code Climate cclim build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "Code Climate cclim build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cclim_build",
+      "title": "Create Code Climate cclim build",
+      "description": "Create a new cclim build record in Code Climate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{repo_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "commit_sha": {
+            "type": "string",
+            "description": "Commit SHA to analyze"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id",
+          "commit_sha"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cclim_snap_issues",
+      "title": "List Code Climate snapshot issues",
+      "description": "Fetch cognitive complexity, duplication, and lint findings for a snapshot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/snapshots/{snapshot_id}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Snapshot ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cclim_files",
+      "title": "List Code Climate file grades",
+      "description": "Retrieve per-file maintainability ratings (A-F) and remediation hours.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/snapshots/{snapshot_id}/files"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "description": "Snapshot ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id",
+          "snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_cclim_repo",
+      "title": "Refresh Code Climate repo analysis",
+      "description": "Trigger an immediate maintainability scan on the default branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{repo_id}/refreshes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cclim_org_repos",
+      "title": "Search Code Climate repos by slug",
+      "description": "Look up a Code Climate repository metadata record by GitHub slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "github_slug": {
+            "type": "string",
+            "description": "owner/repo GitHub slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "github_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_cclim_test_files",
+      "title": "List Code Climate file coverage",
+      "description": "Retrieve per-file line coverage percentages from a test report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{repo_id}/test_reports/{report_id}/test_file_reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "string",
+            "description": "Repository ID"
+          },
+          "report_id": {
+            "type": "string",
+            "description": "Test report ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.codeclimate.com",
+        "required": [
+          "repo_id",
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

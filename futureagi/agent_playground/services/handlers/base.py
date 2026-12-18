@@ -43,4 +43,4 @@ class NodePortHandler(abc.ABC):
         user/organization/workspace are passed for handlers needing request scope.
         """
         if "ports" in data:
-            _replace_output_ports(node, data["ports"])
+            _replace_output_ports(node, data["ports"], organization, workspace)

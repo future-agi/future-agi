@@ -7,7 +7,7 @@ import React, {
   useState,
 } from "react";
 import { Box, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import useUsersStore from "./Store/usersStore";
@@ -22,6 +22,7 @@ import { readQuery, endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import { useDebounce } from "src/hooks/use-debounce";
 import PropTypes from "prop-types";
+import ErrorState from "src/components/error-state";
 import NoRowsOverlay from "src/sections/project-detail/CompareDrawer/NoRowsOverlay";
 import { APP_CONSTANTS } from "src/utils/constants";
 import {
@@ -57,6 +58,7 @@ import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
+import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
 
 const getUsersGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -377,6 +379,7 @@ const UsersGrid = React.forwardRef(
           let pageNumber = 0;
           let requestGeneration = null;
           let continuationPending = false;
+          let readFailed = false;
           try {
             if (!isGridApiLive(params.api)) return;
             loadingOwner = {
@@ -735,13 +738,17 @@ const UsersGrid = React.forwardRef(
               syncContinuationNotice();
             }
             setReadError(QUERY_FAILED_RETRY_MESSAGE);
+            readFailed = true;
             setSearchState("error");
             failServerSideGridRead({ ...params, fail: finishRequest });
           } finally {
             // AG Grid releases its shared loader slot only via a callback,
             // even when the obsolete cache ignores the result. A scheduled
             // continuation owns completion until its resume callback runs.
-            if (!continuationPending) finishRequest();
+            if (!continuationPending) {
+              finishRequest();
+              endObserveListTimers(readFailed ? "error" : "ok");
+            }
             if (loadingOwner) {
               // Obsolete reads cannot release loading during a filter handoff,
               // and callbacks that never acquired ownership cannot release it.
@@ -955,19 +962,44 @@ const UsersGrid = React.forwardRef(
         localStorage.removeItem(sortStorageKey);
       }
     };
+    const showErrorState = Boolean(readError && !continuationNotice);
+    const retryUsersRead = useCallback(() => {
+      setReadError(null);
+      const api = gridApiRef.current?.api;
+      if (isGridApiLive(api)) {
+        api.refreshServerSide?.({ purge: true });
+      }
+    }, []);
+    const activeGridWrapperStyle = useMemo(
+      () =>
+        showErrorState
+          ? { ...gridWrapperStyle, display: "none" }
+          : gridWrapperStyle,
+      [gridWrapperStyle, showErrorState],
+    );
+
     return (
       <Box sx={containerStyle}>
         <ListCursorContinuationNotice
           pending={continuationNotice}
           onContinue={continueCursorSearch}
         />
+        {showErrorState && (
+          <ErrorState
+            role="alert"
+            title="Couldn't load users"
+            detail={readError}
+            onRetry={retryUsersRead}
+            sx={{ flex: 1 }}
+          />
+        )}
         <Box
           className={`ag-theme-quartz ${cellHeight && cellHeight !== "Short" ? "cell-wrap" : ""}`}
-          sx={gridWrapperStyle}
+          sx={activeGridWrapperStyle}
         >
           <Box className="ag-theme-quartz" sx={fullHeightStyle}>
             <AgGridReact
-              className={`clean-data-table${continuationNotice ? " ag-grid-cursor-paused" : ""}`}
+              className={`clean-data-table${continuationNotice ? " ag-grid-cursor-paused" : ""}${showErrorState ? " ag-grid-read-error" : ""}`}
               ref={(params) => {
                 gridApiRef.current = params;
               }}
@@ -1010,12 +1042,10 @@ const UsersGrid = React.forwardRef(
                 }
               }}
               noRowsOverlayComponent={() =>
-                continuationNotice
+                continuationNotice || showErrorState
                   ? null
                   : NoRowsOverlay(
-                      <span role={readError ? "alert" : undefined}>
-                        {readError || "No active users for current filters"}
-                      </span>,
+                      <span>No active users for current filters</span>,
                     )
               }
             />

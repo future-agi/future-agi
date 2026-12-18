@@ -153,10 +153,18 @@ class AutomaticRuntime:
         model = inst.config(refresh=True)
         services = model.get('services', {})
         need(model.get('name') == self.binding['project']
-             and set(services) == set(expected_images) == {'app', 'postgres', 'clickhouse'},
+             and set(services) == set(expected_images)
+             and {'app', 'postgres', 'clickhouse'} <= set(services) <= {'app', 'code-executor', 'postgres', 'clickhouse'},
              ReasonCode.UNSUPPORTED_INSTALLATION)
         need(all(not s.get('build') and s.get('restart', 'no') in ('unless-stopped', 'no')
                  and isinstance(s.get('image'), str) for s in services.values()), ReasonCode.UNSUPPORTED_INSTALLATION)
+        if 'code-executor' in services:
+            ce = services['code-executor']
+            tmpfs = ce.get('tmpfs') or []
+            tmpfs = [tmpfs] if isinstance(tmpfs, str) else tmpfs
+            need(not ce.get('volumes') and isinstance(tmpfs, list) and all(isinstance(t, str) for t in tmpfs)
+                 and sorted(t.split(':', 1)[0] for t in tmpfs) == ['/sandbox/scripts', '/tmp'],
+                 ReasonCode.UNSUPPORTED_INSTALLATION)
         for name, service in services.items():
             local = inst.image(service['image'])
             need(local is not None and local['id'] == expected_images[name], ReasonCode.IMAGE_DIGEST_MISMATCH)
@@ -198,7 +206,7 @@ class AutomaticRuntime:
         # behavior. create never starts a dependency (unlike up --no-start).
         self.installation.compose_run('create', '--no-build', '--pull', 'never', '--force-recreate')
         containers = self._read_installation().containers()
-        need(len(containers) == 3 and {c['service'] for c in containers} == set(expected_images),
+        need(len(containers) == len(expected_images) and {c['service'] for c in containers} == set(expected_images),
              ReasonCode.RESTORE_CHILD_AMBIGUOUS)
         from .standalone_backup import _identity
         roster = {}
@@ -212,10 +220,19 @@ class AutomaticRuntime:
                  and row['Config']['Labels'].get('com.docker.compose.service') == service,
                  ReasonCode.RESTORE_CHILD_AMBIGUOUS)
             expected_mounts = {key: volume['Name'] for key, volume in self.binding['volumes'].items()}
-            allowed_roles = {'app': {'app-data'}, 'postgres': {'postgres-data'}, 'clickhouse': {'clickhouse-data'}}[service]
+            allowed_roles = {'app': {'app-data'}, 'postgres': {'postgres-data'},
+                             'clickhouse': {'clickhouse-data'}, 'code-executor': set()}[service]
             actual_volumes = {mount.get('Name') for mount in row['Mounts'] if mount.get('Type') == 'volume'}
             need(actual_volumes == {expected_mounts[key] for key in allowed_roles},
                  ReasonCode.RESTORE_CHILD_AMBIGUOUS)
+            expected_tmpfs = ['/sandbox/scripts', '/tmp'] if service == 'code-executor' else []
+            if service == 'code-executor':
+                need(not row['Mounts'], ReasonCode.RESTORE_CHILD_AMBIGUOUS)
+            host_tmpfs = row.get('HostConfig', {}).get('Tmpfs')
+            if host_tmpfs is None:
+                host_tmpfs = {}
+            need(isinstance(host_tmpfs, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in host_tmpfs.items())
+                 and sorted(host_tmpfs) == expected_tmpfs, ReasonCode.RESTORE_CHILD_AMBIGUOUS)
             roster[service] = _identity(row)
         # Compare the selected model and image IDs AGAIN after Compose: a local
         # tag race never authorizes starting the wrong image.
@@ -375,6 +392,8 @@ class AutomaticRuntime:
         phase_started = self.clock()
         remaining_startup = startup_budget - (phase_started - start)
         need(remaining_startup > 0, ReasonCode.READINESS_FAILED)
+        if 'code-executor' in roster:
+            self._start(roster['code-executor'])
         self._start(roster['app'])
         self.ledger.checkpoint(prefix + '_verifying')
         readiness = AutomaticReadiness(clock=self.clock, sleep=self.sleep)

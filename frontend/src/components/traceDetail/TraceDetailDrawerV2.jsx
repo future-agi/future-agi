@@ -15,7 +15,6 @@ import {
   Button,
   Chip,
   Collapse,
-  Drawer,
   Menu,
   MenuItem,
   Portal,
@@ -24,9 +23,10 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useGetTraceDetail } from "src/api/project/trace-detail";
+import { endActionTimer, startActionTimer } from "src/utils/actionTimer";
 import { useSharedIssueTrace } from "src/api/shared-links";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints, traceSkillsEndpoint } from "src/utils/axios";
@@ -53,6 +53,9 @@ import { useResponsive } from "src/hooks/use-responsive";
 import SpanTreeTimeline from "./SpanTreeTimeline";
 import SpanDetailPane from "./SpanDetailPane";
 import LeftPanelSplit from "./TraceLeftPanel";
+import TraceCallPanel from "./TraceCallPanel";
+import { isAttachmentCall } from "./attachmentCall";
+import { uuid } from "../attachments/contract";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import FalconAISidebar from "src/sections/falcon-ai/FalconAISidebar";
 import {
@@ -66,12 +69,19 @@ import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-
 import AddDataset from "src/components/traceDetailDrawer/addToDataset/add-dataset";
 import AnnotationSidebarContent from "src/components/traceDetailDrawer/AnnotationSidebarContent";
 import AddLabelDrawer from "src/components/traceDetailDrawer/AddLabelDrawer";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSources";
 import AddTagsPopover from "./AddTagsPopover";
 import SaveViewPopover from "./SaveViewDialog";
-import { buildPromptConfigFromSpan } from "./promptFromSpan";
+import {
+  buildPromptConfigFromSpan,
+  PROMPT_SEED_UNAVAILABLE_MESSAGE,
+  PromptSeedUnavailableError,
+} from "./promptFromSpan";
 import { getSummaryRootSpanId } from "./traceUsageTotals";
 import { useNavigate } from "react-router";
+import { paths } from "src/routes/paths";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import ImagineTab from "src/components/imagine/ImagineTab";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
@@ -97,6 +107,7 @@ import {
 } from "src/sections/projects/LLMTracing/skillFilters";
 
 const PANEL_WIDTH = "60vw";
+const TRACE_DETAIL_OPEN_TIMER = "trace.detail.open";
 
 const CREATE_PROMPT_ERROR = "Failed to create prompt. Please try again.";
 
@@ -162,6 +173,16 @@ const ACTION_ITEMS = [
     icon: "solar:list-plus-linear",
   },
 ];
+
+// A call whose recording is an attachment (LiveKit, Pipecat) can also open
+// as the Voice Observability left panel. The tab is pinned beside Trace and
+// is never a saved view.
+const CALL_TAB = {
+  id: "conversation",
+  label: "Conversation",
+  icon: "solar:chat-round-line-linear",
+  isDefault: true,
+};
 
 function getSpan(entry) {
   return entry?.observation_span || {};
@@ -516,6 +537,8 @@ const TraceDetailDrawerV2 = ({
   open,
   onClose,
   projectId,
+  clusterId = null,
+  defaultCompressed = false,
   testExecutionId,
   onPrev,
   onNext,
@@ -652,6 +675,12 @@ const TraceDetailDrawerV2 = ({
 
   const [activeDrawerTab, setActiveDrawerTab] = useState("trace");
   const [deleteTabId, setDeleteTabId] = useState(null);
+  // The Conversation view is layered over the Trace tab: saved views, their
+  // auto-save and the defaults all still see "trace" while it is shown.
+  const [callView, setCallView] = useState(false);
+  useEffect(() => {
+    if (activeDrawerTab !== "trace") setCallView(false);
+  }, [activeDrawerTab]);
 
   const drawerTabs = useMemo(() => {
     const tabs = [
@@ -733,7 +762,11 @@ const TraceDetailDrawerV2 = ({
         showAgentGraph,
         filters: spanFilters,
       };
-      localStorage.setItem(storageKey, JSON.stringify(config));
+      try {
+        localStorage?.setItem(storageKey, JSON.stringify(config));
+      } catch {
+        // Storage can be unavailable in restricted/private environments.
+      }
       return;
     }
     // Skip auto-save for imagine tabs (they save via their own Save View button)
@@ -908,15 +941,27 @@ const TraceDetailDrawerV2 = ({
     setActiveDrawerTab("__new_imagine__");
   }, []);
 
+  const issueScopeKey = `${traceId || ""}::${clusterId || ""}`;
+  const [selectedIssue, setSelectedIssue] = useState({
+    scopeKey: issueScopeKey,
+    clusterId: clusterId || null,
+  });
+  const activeClusterId =
+    selectedIssue.scopeKey === issueScopeKey
+      ? selectedIssue.clusterId
+      : clusterId || null;
+
   const queryClient = useQueryClient();
   // A shared issue's viewer may be signed out: read through the share token.
   const ownTrace = useGetTraceDetail(open && !sharedToken ? traceId : null, {
     projectId,
     testExecutionId,
+    ...(activeClusterId ? { clusterId: activeClusterId } : {}),
   });
   const sharedTrace = useSharedIssueTrace(
     sharedToken,
     open && sharedToken ? traceId : null,
+    ...(activeClusterId ? [{ clusterId: activeClusterId }] : []),
   );
   const {
     data: traceData,
@@ -939,6 +984,17 @@ const TraceDetailDrawerV2 = ({
   const skillCoverage = traceSkillsQuery.data?.coverage ?? null;
   const accessDenied = error?.statusCode === 401 || error?.statusCode === 403;
 
+  // Times opening a trace (or stepping to another one) until its spans are
+  // on screen. The name carries no trace id so every open groups together.
+  useEffect(() => {
+    if (open && traceId) startActionTimer(TRACE_DETAIL_OPEN_TIMER);
+  }, [open, traceId]);
+  useEffect(() => {
+    if (open && traceId && !isLoading) {
+      endActionTimer(TRACE_DETAIL_OPEN_TIMER, isError ? "error" : "ok");
+    }
+  }, [open, traceId, isLoading, isError]);
+
   const handleRefresh = useCallback(() => {
     refetch();
   }, [refetch]);
@@ -946,6 +1002,41 @@ const TraceDetailDrawerV2 = ({
   const rawSpans = data?.observation_spans;
   const summary = data?.summary;
   const graph = data?.graph;
+
+  // Only an open, writable drawer outside a shared link, scoped to a project
+  // UUID, offers the Conversation view, and only for a call recorded as an
+  // attachment.
+  const hasCall = useMemo(
+    () =>
+      open &&
+      !readOnly &&
+      !sharedToken &&
+      uuid.safeParse(projectId).success &&
+      isAttachmentCall(rawSpans),
+    [open, readOnly, sharedToken, projectId, rawSpans],
+  );
+  const inCall = callView && hasCall && activeDrawerTab === "trace";
+  const showTimeline = !inCall && viewMode === "timeline";
+  const toolbarTabs = useMemo(
+    () =>
+      hasCall ? [drawerTabs[0], CALL_TAB, ...drawerTabs.slice(1)] : drawerTabs,
+    [hasCall, drawerTabs],
+  );
+  const handleToolbarTabChange = useCallback(
+    (tabId) => {
+      if (tabId === CALL_TAB.id) {
+        if (activeDrawerTab !== "trace") handleTabChange("trace");
+        setCallView(true);
+        return;
+      }
+      setCallView(false);
+      // Leaving the Conversation view for Trace keeps the trace view as it
+      // was, rather than resetting it to the defaults.
+      if (inCall && tabId === "trace") return;
+      handleTabChange(tabId);
+    },
+    [activeDrawerTab, handleTabChange, inCall],
+  );
 
   // Apply span type filter + span filters to the tree
   // A caller that pins the span it opened (an evaluation's source span)
@@ -1058,9 +1149,12 @@ const TraceDetailDrawerV2 = ({
     setSelectedSpanId(initialSpanId || rootSpanId || null);
   }, [traceId, rootSpanId, initialSpanId]);
 
-  // Find selected span in tree
+  // Find selected span in tree. The Conversation view hides the trace
+  // filters, so it looks in the unfiltered tree: a saved type filter must
+  // not hide the span a conversation row opens.
+  const detailSpans = inCall ? rawSpans : spans;
   const selectedSpanData = useMemo(() => {
-    if (!selectedSpanId || !spans) return null;
+    if (!selectedSpanId || !detailSpans) return null;
     function find(entries) {
       for (const entry of entries) {
         const span = getSpan(entry);
@@ -1072,8 +1166,8 @@ const TraceDetailDrawerV2 = ({
       }
       return null;
     }
-    return find(spans);
-  }, [selectedSpanId, spans]);
+    return find(detailSpans);
+  }, [selectedSpanId, detailSpans]);
 
   const handleSelectSpan = useCallback((spanId) => {
     setSelectedSpanId((prev) => (prev === spanId ? null : spanId));
@@ -1123,6 +1217,23 @@ const TraceDetailDrawerV2 = ({
             );
             break;
           }
+          // The input is only a shortened preview: never seed a prompt from it.
+          if (isSideUnavailable(span, "input")) {
+            enqueueSnackbar(PROMPT_SEED_UNAVAILABLE_MESSAGE, {
+              variant: "warning",
+            });
+            break;
+          }
+          let promptConfig;
+          try {
+            promptConfig = buildPromptConfigFromSpan(span);
+          } catch (err) {
+            if (!(err instanceof PromptSeedUnavailableError)) throw err;
+            enqueueSnackbar(PROMPT_SEED_UNAVAILABLE_MESSAGE, {
+              variant: "warning",
+            });
+            break;
+          }
           const {
             messages,
             variableNames,
@@ -1130,7 +1241,7 @@ const TraceDetailDrawerV2 = ({
             provider,
             parameters,
             responseFormat,
-          } = buildPromptConfigFromSpan(span);
+          } = promptConfig;
           (async () => {
             try {
               // Resolve the trace model to one catalog entry; set it only when sure
@@ -1263,10 +1374,6 @@ const TraceDetailDrawerV2 = ({
     activeDrawerTab === "__new_imagine__" ||
     drawerTabs.find((t) => t.id === activeDrawerTab)?.tabType === "imagine";
 
-  const covered = useDrawerCovered(open);
-  const annotateCovered = useDrawerCovered(Boolean(annotateDrawerOpen), {
-    overlay: true,
-  });
 
   return (
     // A persistent drawer renders in place, not in a portal. Opened from
@@ -1274,12 +1381,11 @@ const TraceDetailDrawerV2 = ({
     // drawer's panel and be hidden with it when the drawer stack covers it.
     // A modal host can instead keep it inside its own focus/ARIA boundary.
     <Portal disablePortal={disablePortal}>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={open}
         onClose={onClose}
         variant="persistent"
-        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             width: isFullscreen || isPhone
@@ -1290,7 +1396,6 @@ const TraceDetailDrawerV2 = ({
             position: "fixed",
             right: `${falconOffsetPx}px`,
             borderRadius: 0,
-            bgcolor: "background.paper",
             display: "flex",
             flexDirection: "column",
             borderLeft: isFullscreen ? "none" : "1px solid",
@@ -1349,6 +1454,8 @@ const TraceDetailDrawerV2 = ({
           onNext={onNext}
           hasPrev={hasPrev}
           hasNext={hasNext}
+          // While the Conversation view is shown, J/K go to its transcript.
+          navigationShortcuts={!inCall}
           onFullscreen={
             initialFullscreen
               ? undefined
@@ -1387,10 +1494,10 @@ const TraceDetailDrawerV2 = ({
 
         {/* Toolbar — tab bar + filter/display/save buttons */}
         <DrawerToolbar
-          tabs={drawerTabs}
-          activeTabId={activeDrawerTab}
+          tabs={toolbarTabs}
+          activeTabId={inCall ? CALL_TAB.id : activeDrawerTab}
           readOnly={readOnly}
-          onTabChange={handleTabChange}
+          onTabChange={handleToolbarTabChange}
           onCloseTab={handleCloseTab}
           onCreateTab={handleCreateView}
           onCreateImagineTab={handleCreateImagineTab}
@@ -1415,7 +1522,8 @@ const TraceDetailDrawerV2 = ({
           onFilterOpen={(e) => setFilterAnchorEl(e?.currentTarget || e)}
           onDisplayOpen={(el) => setDisplayAnchorEl(el)}
           hasActiveFilter={spanFilters.length > 0}
-          hideFilter={readOnly}
+          hideFilter={readOnly || inCall}
+          hideDisplay={inCall}
         />
 
         {/* Display options popover — hidden on Imagine tab */}
@@ -1456,7 +1564,7 @@ const TraceDetailDrawerV2 = ({
         )}
 
         {/* Active filter chips row — hidden on Imagine tab */}
-        {!isImagineActive && spanFilters.length > 0 && (
+        {!isImagineActive && !inCall && spanFilters.length > 0 && (
           <Box
             sx={{
               display: "flex",
@@ -1610,18 +1718,26 @@ const TraceDetailDrawerV2 = ({
           sx={{
             flex: 1,
             display: "flex",
-            flexDirection: isImagineActive || viewMode === "timeline" || isPhone
-              ? "column"
-              : "row",
+            flexDirection:
+              isImagineActive || showTimeline || isPhone ? "column" : "row",
             overflow: "hidden",
           }}
         >
           {isError ? (
             <Box sx={{ p: 3, width: "100%" }}>
+              {(() => {
+                const statusCode = error?.statusCode;
+                const isRetryableError =
+                  !accessDenied &&
+                  statusCode !== 400 &&
+                  statusCode !== 401 &&
+                  statusCode !== 403 &&
+                  statusCode !== 404;
+                return (
               <Alert
                 severity="error"
                 action={
-                  !accessDenied && (
+                  isRetryableError && (
                     <Button
                       color="inherit"
                       size="small"
@@ -1634,16 +1750,18 @@ const TraceDetailDrawerV2 = ({
                 }
               >
                 <AlertTitle>Unable to load trace</AlertTitle>
-                {error?.statusCode === 401
+                {statusCode === 401
                   ? "Sign in again to view this trace."
-                  : error?.statusCode === 403
+                  : statusCode === 403
                     ? "You do not have permission to view this trace. Ask your workspace administrator for access."
-                    : error?.statusCode === 404
+                    : statusCode === 404
                       ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
-                      : error?.statusCode === 503
+                      : statusCode === 503
                         ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
                         : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
               </Alert>
+                );
+              })()}
             </Box>
           ) : isImagineActive ? (
             <ImagineTab
@@ -1664,11 +1782,13 @@ const TraceDetailDrawerV2 = ({
                 drawerTabs.find((t) => t.id === activeDrawerTab)?.config
                   ?.conversationId
               }
-              onSaved={() =>
+              onSaved={(viewId) => {
                 queryClient.invalidateQueries({
                   queryKey: ["saved-views", projectId],
-                })
-              }
+                });
+                // Open the view just saved, so its analysis can run
+                if (viewId) setActiveDrawerTab(viewId);
+              }}
             />
           ) : isLoading ? (
             <Box
@@ -1681,7 +1801,7 @@ const TraceDetailDrawerV2 = ({
             >
               <ContentSkeleton variant="panel" />
             </Box>
-          ) : viewMode === "timeline" ? (
+          ) : showTimeline ? (
             /* ── Timeline layout: full-width timeline on top, detail panel on bottom ── */
             <>
               {/* Top: Timeline (full width) */}
@@ -1714,6 +1834,8 @@ const TraceDetailDrawerV2 = ({
                   }}
                 >
                   <SpanDetailPane
+                    conversationTree={data?.observation_spans}
+                    callRecording={hasCall}
                     entry={selectedSpanData}
                     allSpans={spans}
                     traceStartTime={
@@ -1737,21 +1859,72 @@ const TraceDetailDrawerV2 = ({
           ) : (
             /* ── Tree layout: left/right split ── */
             <>
-              {/* Left Panel: Tree + Agent Graph with resizable split */}
-              <LeftPanelSplit
-                stacked={isPhone}
-                leftPanelWidth={leftPanelWidth}
-                viewMode={viewMode}
-                spans={spans}
-                selectedSpanId={selectedSpanId}
-                onSelectSpan={handleSelectSpan}
-                visibleMetrics={visibleMetrics}
-                setVisibleMetrics={setVisibleMetrics}
-                showAgentGraph={showAgentGraph}
-                onRefresh={handleRefresh}
-                traceSummary={summary}
-                summaryRootSpanId={rootSpanId}
-              />
+              {/* Left Panel: Tree + Agent Graph with resizable split; in the
+                  Conversation view, the call's Voice Observability panel */}
+              {inCall ? (
+                <Box
+                  component="section"
+                  aria-label="Conversation"
+                  sx={{
+                    width: isPhone ? "100%" : `${leftPanelWidth}%`,
+                    ...(isPhone && { flexBasis: "40%", minHeight: 0 }),
+                    minWidth: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    overflow: "hidden",
+                    [isPhone ? "borderBottom" : "borderRight"]: "1px solid",
+                    borderColor: "divider",
+                    flexShrink: 0,
+                  }}
+                >
+                  <TraceCallPanel
+                    traceId={traceId}
+                    projectId={projectId}
+                    spans={rawSpans}
+                    onSelectSpan={handleViewSpan}
+                  />
+                </Box>
+              ) : (
+                <LeftPanelSplit
+                  stacked={isPhone}
+                  leftPanelWidth={leftPanelWidth}
+                  viewMode={viewMode}
+                  spans={spans}
+                  selectedSpanId={selectedSpanId}
+                  onSelectSpan={handleSelectSpan}
+                  visibleMetrics={visibleMetrics}
+                  setVisibleMetrics={setVisibleMetrics}
+                  showAgentGraph={showAgentGraph}
+                  onRefresh={handleRefresh}
+                  traceIssues={data?.issues || []}
+                  activeClusterId={
+                    activeClusterId || data?.active_cluster_id || null
+                  }
+                  defaultCompressed={defaultCompressed}
+                  onSelectIssue={(nextCid) => {
+                    setSelectedIssue({
+                      scopeKey: issueScopeKey,
+                      clusterId: nextCid,
+                    });
+                    const target = (data?.issues || []).find(
+                      (iss) => iss.cluster_id === nextCid,
+                    );
+                    if (target?.origin_span_id) {
+                      setSelectedSpanId(target.origin_span_id);
+                    }
+                  }}
+                  onOpenIssue={
+                    readOnly || sharedToken
+                      ? undefined
+                      : (cid) => {
+                          onClose?.();
+                          navigate(paths.dashboard.errorFeed.detail(cid));
+                        }
+                  }
+                  traceSummary={summary}
+                  summaryRootSpanId={rootSpanId}
+                />
+              )}
 
               {/* Resizable divider with visual handle */}
               <Box
@@ -1806,10 +1979,14 @@ const TraceDetailDrawerV2 = ({
               >
                 {selectedSpanData ? (
                   <SpanDetailPane
+                    conversationTree={data?.observation_spans}
+                    callRecording={hasCall}
                     entry={selectedSpanData}
-                    allSpans={spans}
+                    allSpans={detailSpans}
                     traceStartTime={
-                      spans?.length ? getSpan(spans[0])?.start_time : null
+                      detailSpans?.length
+                        ? getSpan(detailSpans[0])?.start_time
+                        : null
                     }
                     isRootSpan={selectedSpanId === rootSpanId}
                     traceSummary={summary}
@@ -1900,23 +2077,47 @@ const TraceDetailDrawerV2 = ({
             const span = selectedSpanData ? getSpan(selectedSpanData) : null;
             const type = (span?.observation_type || "").toLowerCase();
             return item.spanTypes.includes(type);
-          }).map((item) => (
-            <MenuItem
-              key={item.id}
-              onClick={(e) => handleAction(item.id, e.currentTarget)}
-              disabled={
-                (item.id === "workbench" && isCreatingDraft) ||
-                (item.id === "playground" && isCreatingGraph)
-              }
-            >
-              <Iconify icon={item.icon} width={16} />
-              {item.id === "workbench" && isCreatingDraft
-                ? "Creating prompt..."
-                : item.id === "playground" && isCreatingGraph
-                  ? "Creating agent graph..."
-                  : item.label}
-            </MenuItem>
-          ))}
+          }).map((item) => {
+            const span = selectedSpanData ? getSpan(selectedSpanData) : null;
+            // A saved prompt template opens as is; otherwise the prompt would
+            // be seeded from an input that is only a shortened preview.
+            const workbenchInputUnavailable =
+              item.id === "workbench" &&
+              !(span?.prompt_template_id || span?.promptTemplateId) &&
+              isSideUnavailable(span, "input");
+            // A disabled MenuItem has pointer-events: none; re-enable them on
+            // the marker so its tooltip can explain why. A click on it bubbles
+            // to handleAction, whose guard only shows the warning.
+            const workbenchMarkerSx = workbenchInputUnavailable
+              ? {
+                  "&.Mui-disabled [data-testid='content-unavailable-chip']": {
+                    pointerEvents: "auto",
+                  },
+                }
+              : undefined;
+            return (
+              <MenuItem
+                key={item.id}
+                onClick={(e) => handleAction(item.id, e.currentTarget)}
+                disabled={
+                  workbenchInputUnavailable ||
+                  (item.id === "workbench" && isCreatingDraft) ||
+                  (item.id === "playground" && isCreatingGraph)
+                }
+                sx={workbenchMarkerSx}
+              >
+                <Iconify icon={item.icon} width={16} />
+                {item.id === "workbench" && isCreatingDraft
+                  ? "Creating prompt..."
+                  : item.id === "playground" && isCreatingGraph
+                    ? "Creating agent graph..."
+                    : item.label}
+                {workbenchInputUnavailable && (
+                  <ContentUnavailableChip sides={["input"]} compact />
+                )}
+              </MenuItem>
+            );
+          })}
         </Menu>
 
         {/* Share Dialog */}
@@ -1950,18 +2151,16 @@ const TraceDetailDrawerV2 = ({
         />
 
         {/* Annotate Drawer — new sidebar UI */}
-        <Drawer
-          anchor="right"
+        <SideDrawer
+          size="sm"
+          overlay
           open={Boolean(annotateDrawerOpen)}
           onClose={() => setAnnotateDrawerOpen(null)}
           variant="temporary"
-          sx={coveredDrawerSx(annotateCovered)}
           PaperProps={{
             sx: {
-              width: 480,
               height: "100vh",
               borderRadius: 0,
-              bgcolor: "background.paper",
             },
           }}
           ModalProps={{
@@ -1998,7 +2197,7 @@ const TraceDetailDrawerV2 = ({
             }}
             showHeader
           />
-        </Drawer>
+        </SideDrawer>
 
         {/* Add Label Drawer — opens from AnnotationSidebarContent "+ Add Label" */}
         <AddLabelDrawer
@@ -2023,6 +2222,7 @@ const TraceDetailDrawerV2 = ({
             onClose={() => setTagsAnchorEl(null)}
             traceId={traceId}
             spanId={selectedSpanId}
+            projectId={projectId}
             currentTags={
               selectedSpanData
                 ? getSpan(selectedSpanData)?.tags || []
@@ -2072,7 +2272,7 @@ const TraceDetailDrawerV2 = ({
             </Button>
           }
         />
-      </Drawer>
+      </SideDrawer>
     </Portal>
   );
 };
@@ -2082,6 +2282,8 @@ TraceDetailDrawerV2.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   projectId: PropTypes.string,
+  clusterId: PropTypes.string,
+  defaultCompressed: PropTypes.bool,
   testExecutionId: PropTypes.string,
   onPrev: PropTypes.func,
   onNext: PropTypes.func,

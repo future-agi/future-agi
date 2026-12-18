@@ -16,16 +16,17 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from evaluations.engine.instance import resolve_pass_threshold
 from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from model_hub.types import CompositeChildResult
-from tfc.utils.evaluation_denials import EvaluationDenied
 from model_hub.utils.composite_aggregation import (
     aggregate_error_localizers,
     aggregate_scores,
     aggregate_summaries,
 )
-from evaluations.engine.instance import resolve_pass_threshold
+from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.scoring import determine_pass_fail, score_eval_output
+from tfc.utils.evaluation_denials import EvaluationDenied
 
 logger = logging.getLogger(__name__)
 
@@ -141,17 +142,20 @@ def resolve_child_binding(
     # pins are ignored only when building from saved versions is enabled.
     live_pin = _live_pinned_version(link)
     if live_pin is not None:
-        if live_pin.config_snapshot:
-            runtime_config.update(live_pin.config_snapshot)
+        if isinstance(live_pin.config_snapshot, dict) and live_pin.config_snapshot:
+            runtime_config.update(without_call_context_urls(live_pin.config_snapshot))
         if live_pin.criteria:
             runtime_config["criteria"] = live_pin.criteria
         if live_pin.model:
             runtime_config["model"] = live_pin.model
 
     link_config = link.config or {}
-    if link_config:
-        link_params = link_config.get("params")
-        runtime_config.update({k: v for k, v in link_config.items() if k != "params"})
+    if isinstance(link_config, dict) and link_config:
+        cleaned_link_config = without_call_context_urls(link_config)
+        link_params = cleaned_link_config.get("params")
+        runtime_config.update(
+            {k: v for k, v in cleaned_link_config.items() if k != "params"}
+        )
         if isinstance(link_params, dict):
             existing_params = runtime_config.get("params")
             runtime_config["params"] = {
@@ -192,6 +196,7 @@ def _execute_child(
     call_context: dict | None,
     error_localizer: bool,
     source: str,
+    agent_context_evidence: bool = True,
     resolved_version: Any = _UNSET,
 ) -> CompositeChildResult:
     """Run a single child eval and return a normalized result row.
@@ -233,6 +238,7 @@ def _execute_child(
             trace_context=trace_context,
             session_context=session_context,
             call_context=call_context,
+            agent_context_evidence=agent_context_evidence,
             resolved_version=effective_resolved_version,
         )
 
@@ -267,15 +273,23 @@ def _execute_child(
         )
 
     except Exception as e:  # noqa: BLE001
-        from tfc.ee_gates import jev_error_message
+        from evaluations.engine.refusals import input_too_large_refusal
+        from model_hub.views.utils.evals import failed_evaluation_reason
 
-        logger.warning("Child eval %s failed: %s", child_template.name, str(e))
+        # The judge's text can quote a provider's reply: record the fixed
+        # reason and log only the error class.
+        logger.warning(
+            "Child eval %s failed: %s", child_template.name, type(e).__name__
+        )
+        refusal = input_too_large_refusal(e)
         return CompositeChildResult(
             child_id=str(child_template.id),
             child_name=child_template.name,
             order=link.order,
             status="failed",
-            error=jev_error_message(e) or str(e),
+            error=(
+                str(refusal) if refusal is not None else failed_evaluation_reason(e)
+            ),
             weight=weight,
         )
 
@@ -419,6 +433,7 @@ def execute_composite_children_sync(
     error_localizer: bool = False,
     source: str = "composite_eval",
     weight_overrides: dict[str, float] | None = None,
+    agent_context_evidence: bool = True,
     prepared_children: dict[str, tuple[EvalTemplate, Any]] | None = None,
 ) -> CompositeRunOutcome:
     """Run every child of a composite against shared inputs and aggregate.
@@ -444,6 +459,10 @@ def execute_composite_children_sync(
       parent declares one. This helper trusts what it is handed.
     - Providing resolved (non-template) mapping values. For dataset-row
       callers that means inputs already pulled from cells.
+
+    `agent_context_evidence` is handed to each child's agent evaluator (eval
+    tasks pass False while AGENT_EVAL_CONTEXT_DIGEST_TASKS is off; see
+    EvalRequest.agent_context_evidence).
     """
     from model_hub.services.eval_template_as_of import is_template_version_copy
 
@@ -482,6 +501,7 @@ def execute_composite_children_sync(
                 call_context=call_context,
                 error_localizer=error_localizer,
                 source=source,
+                agent_context_evidence=agent_context_evidence,
             )
         )
 

@@ -1,5 +1,4 @@
 import {
-  Drawer,
   IconButton,
   Stack,
   Typography,
@@ -29,7 +28,7 @@ import {
 } from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { useActiveSocket } from "src/hooks/use-active-socket";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const schema = z.object({
   prompt: z.string().min(1, "Prompt is required"),
@@ -73,7 +72,33 @@ export default function GeneratePromptDrawer({
   };
 
   const { mutate: generatePrompt } = useMutation({
-    mutationFn: (prompt) => {
+    mutationFn: async (prompt) => {
+      let resolvedUrl;
+      try {
+        resolvedUrl =
+          typeof promptStreamUrl === "function"
+            ? await promptStreamUrl()
+            : promptStreamUrl;
+      } catch (err) {
+        setIsGeneratingPrompt(false);
+        setLoadingStage("");
+        setGeneratedPrompt("");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+      if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+        setIsGeneratingPrompt(false);
+        setLoadingStage("");
+        setGeneratedPrompt("");
+        const err = new Error("Prompt stream WebSocket URL is unavailable");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+
       return new Promise((resolve, reject) => {
         // We can receive two different "completed" messages:
         // one from llm streaming activity completion and one canonical final completion.
@@ -99,7 +124,7 @@ export default function GeneratePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url: promptStreamUrl,
+          url: resolvedUrl,
           payload: {
             statement: prompt,
             type: "generate_prompt",
@@ -197,8 +222,6 @@ export default function GeneratePromptDrawer({
     generatePrompt(data?.prompt);
   };
 
-  const covered = useDrawerCovered(open);
-
   const handleClose = (force = false) => {
     const forceOrEvent = typeof force === "boolean" ? force : false;
     if (!forceOrEvent && (isDirty || promptGeneratingMode)) {
@@ -225,18 +248,15 @@ export default function GeneratePromptDrawer({
 
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="md"
         open={open}
         onClose={handleClose}
-        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             height: "100vh",
-            width: "640px",
             position: "fixed",
             zIndex: 2,
-            backgroundColor: "background.paper",
             overflow: "visible",
           },
         }}
@@ -412,7 +432,7 @@ export default function GeneratePromptDrawer({
             </Typography>
           </LoadingButton>
         </Stack>
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to close? Your work will be lost"
         action={

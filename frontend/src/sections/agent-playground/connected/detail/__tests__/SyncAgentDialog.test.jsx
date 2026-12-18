@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "src/utils/test-utils";
 import SyncAgentDialog from "../SyncAgentDialog";
+import { PROMPT_MAX } from "../syncAgentValues";
 
 const mockSnackbar = vi.fn();
 const mockMutate = vi.fn();
@@ -120,6 +121,23 @@ describe("SyncAgentDialog", () => {
     expect(save()).toBeEnabled();
   });
 
+  it("counts the trimmed prompt in the character counter, matching validation", () => {
+    renderDialog();
+    const prompt = screen.getByTestId("sync-agent-prompt");
+    const padded = `   ${"a".repeat(PROMPT_MAX - 2)}   `;
+    fireEvent.change(prompt, { target: { value: padded } });
+    fireEvent.blur(prompt);
+
+    const expectedCount = `${(PROMPT_MAX - 2).toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`;
+    expect(screen.getByText(new RegExp(expectedCount))).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        new RegExp(`Keep it under ${PROMPT_MAX.toLocaleString()} characters`),
+      ),
+    ).not.toBeInTheDocument();
+    expect(save()).toBeEnabled();
+  });
+
   it("shows why a number is wrong after leaving the field and won't save it", () => {
     renderDialog();
     const phone = screen.getByTestId("sync-agent-phone");
@@ -158,6 +176,33 @@ describe("SyncAgentDialog", () => {
     );
   });
 
+  it.each([
+    [false, ["ver-3"]],
+    [true, []],
+  ])(
+    "reports a made version only when it is new (up to date: %s)",
+    (upToDate, made) => {
+      mockMutate.mockImplementation((_body, { onSuccess }) =>
+        onSuccess({
+          version: { id: "ver-3", version_name_display: "v3", is_active: true },
+          up_to_date: upToDate,
+        }),
+      );
+      const onMade = vi.fn();
+      render(
+        <SyncAgentDialog
+          agent={PHONE_AGENT}
+          onClose={vi.fn()}
+          onMade={onMade}
+        />,
+      );
+      fireEvent.click(screen.getByLabelText("Agent speaks first"));
+      fireEvent.click(save());
+
+      expect(onMade.mock.calls.map(([id]) => id)).toEqual(made);
+    },
+  );
+
   it("asks a LiveKit agent for its worker name, not a number", () => {
     renderDialog(LIVEKIT_AGENT);
     expect(screen.getByLabelText(/LiveKit agent name/)).toHaveValue(
@@ -175,7 +220,11 @@ describe("SyncAgentDialog", () => {
     const saveDraft = () => {
       mockMutate.mockImplementation((_body, { onSuccess }) =>
         onSuccess({
-          version: { id: "ver-3", version_name_display: "v3", is_active: false },
+          version: {
+            id: "ver-3",
+            version_name_display: "v3",
+            is_active: false,
+          },
           up_to_date: false,
         }),
       );
@@ -193,11 +242,13 @@ describe("SyncAgentDialog", () => {
       const { onClose } = saveDraft();
 
       expect(onClose).not.toHaveBeenCalled();
-      expect(screen.getByTestId("add-version-not-production")).toHaveTextContent(
-        "v3 is not in production",
-      );
+      expect(
+        screen.getByTestId("add-version-not-production"),
+      ).toHaveTextContent("v3 is not in production");
       fireEvent.click(forBuildsButton());
-      expect(mockSetProduction.mock.calls[0][0]).toEqual({ versionId: "ver-3" });
+      expect(mockSetProduction.mock.calls[0][0]).toEqual({
+        versionId: "ver-3",
+      });
       expect(onClose).toHaveBeenCalled();
     });
 
@@ -251,15 +302,19 @@ describe("SyncAgentDialog", () => {
       );
       act(() =>
         finish.onSuccess({
-          version: { id: "ver-3", version_name_display: "v3", is_active: false },
+          version: {
+            id: "ver-3",
+            version_name_display: "v3",
+            is_active: false,
+          },
           up_to_date: false,
         }),
       );
 
       expect(screen.queryByRole("progressbar")).toBeNull();
-      expect(screen.getByTestId("add-version-not-production")).toHaveTextContent(
-        "v3 is not in production",
-      );
+      expect(
+        screen.getByTestId("add-version-not-production"),
+      ).toHaveTextContent("v3 is not in production");
       expect(forBuildsButton()).toBeEnabled();
       expect(onClose).not.toHaveBeenCalled();
     });

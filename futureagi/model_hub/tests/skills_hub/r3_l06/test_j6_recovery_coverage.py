@@ -564,6 +564,47 @@ def test_late_delivery_from_a_closed_thread_is_not_recovery(
             assert_unrecovered(row)
 
 
+@pytest.mark.parametrize("days", [7, 30])
+def test_instance_close_retires_session_bound_delivery(
+    principal, context, context_version, binding, credential, days
+):
+    version = context_version(context)
+    point(context, version)
+    request = session_request()
+    opened = open_context_session(
+        principal=credential(version),
+        binding_id=binding["id"],
+        request=request,
+        idempotency_key=uuid4(),
+    )
+    instance = request["incarnation_id"]
+    report(
+        principal,
+        binding,
+        receipt_for(
+            version,
+            stage="instructions_delivered",
+            sequence=1,
+            session=opened["session_id"],
+            instance=instance,
+        ),
+    )
+    row = adoption_summary(
+        principal=principal, context_id=context.pk, window={"window_days": days}
+    )["results"][0]
+    assert "matches_target" in row["states"]
+    # A sessionless close of the instance outranks its earlier delivery.
+    report(
+        principal,
+        binding,
+        receipt_for(version, stage="closed", sequence=2, instance=instance),
+    )
+    row = adoption_summary(
+        principal=principal, context_id=context.pk, window={"window_days": days}
+    )["results"][0]
+    assert "matches_target" not in row["states"]
+
+
 def test_summary_does_not_mix_earlier_delivery_with_later_closure(
     monkeypatch, principal, context, context_version, binding, credential
 ):

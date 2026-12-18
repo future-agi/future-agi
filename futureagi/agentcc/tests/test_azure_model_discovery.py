@@ -50,5 +50,5 @@ def test_saved_azure_openai_compatible_connection_keeps_its_protocol():
     session.get.assert_called_once_with(
         "https://resource.example.test/openai/v1/models",
         headers={"Authorization": "Bearer synthetic-key"},
-        timeout=15,
+        timeout=(3.05, 15),
     )

@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
+import { unsavedNote } from "./workspace.constants";
 
 // A rail tab's or second-row view's label: its name, an optional item count, and — when the tab owns a
 // blocking setup gap — an amber attention dot. The count is hidden while the
@@ -8,8 +9,10 @@ import { Box, Stack, Typography } from "@mui/material";
 export default function WorkspaceTabLabel({
   label,
   count,
+  unsaved = 0,
   gaps,
   small = false,
+  live = false,
 }) {
   const hasGaps = gaps && gaps.length > 0;
 
@@ -25,12 +28,30 @@ export default function WorkspaceTabLabel({
       >
         {label}
       </Typography>
+      {live && (
+        <Box
+          role="img"
+          aria-label="Training run live"
+          sx={{
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            flexShrink: 0,
+            bgcolor: "status.success.fg",
+          }}
+        />
+      )}
       {count != null && count > 0 && (
         <Typography
           component="span"
-          sx={{ typography: "s3", color: "text.subtitle", fontVariantNumeric: "tabular-nums" }}
+          sx={{
+            typography: "s3",
+            color: "text.subtitle",
+            fontVariantNumeric: "tabular-nums",
+          }}
         >
           {count}
+          {unsavedNote(unsaved)}
         </Typography>
       )}
       {hasGaps && (
@@ -54,8 +75,12 @@ export default function WorkspaceTabLabel({
 WorkspaceTabLabel.propTypes = {
   label: PropTypes.string.isRequired,
   count: PropTypes.number,
+  // Scenarios waiting unsaved beyond the saved count.
+  unsaved: PropTypes.number,
   // The smaller type of a group's second row.
   small: PropTypes.bool,
+  // Something is running here now (a training run): a green dot before the count.
+  live: PropTypes.bool,
   gaps: PropTypes.arrayOf(
     PropTypes.shape({ id: PropTypes.string, title: PropTypes.string }),
   ),

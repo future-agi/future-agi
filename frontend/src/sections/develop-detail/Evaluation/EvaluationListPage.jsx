@@ -22,6 +22,7 @@ import { camelCaseToTitleCase } from "src/utils/utils";
 import DeleteEval from "../Common/AddEvaluation/DeleteEval";
 import PromptEvaluationListPage from "./PromptEvaluationListPage";
 import HelperText from "../Common/HelperText";
+import { displayEvalDescription } from "../Common/EvaluationConfigure/instanceDescription";
 
 const EvaluationListPage = ({
   onClose,
@@ -51,10 +52,15 @@ const EvaluationListPage = ({
     useMutation({
       mutationFn: (d) =>
         axios.post(endpoints.develop.eval.runEvals(datasetId), d),
-      onSuccess: () => {
-        enqueueSnackbar("Evaluations started successfully", {
-          variant: "success",
-        });
+      onSuccess: (res) => {
+        // L7c g7 (dsdrawer:run): unchanged evals keep their stored results.
+        const said = res?.data?.result;
+        enqueueSnackbar(
+          typeof said === "string" && said.startsWith("Nothing changed")
+            ? said
+            : "Evaluations started successfully",
+          { variant: "success" },
+        );
         refreshGrid();
         onClose();
       },
@@ -260,7 +266,7 @@ const EvaluationListPage = ({
                   .join(", ")}
                 model={eachUserEval?.model}
                 name={eachUserEval?.name}
-                description={eachUserEval?.description}
+                description={displayEvalDescription(eachUserEval)}
                 setSelectedUserEvalList={setSelectedUserEvalList}
                 selectedUserEvalList={selectedUserEvalList}
                 selected={Boolean(

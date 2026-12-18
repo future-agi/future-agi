@@ -15,7 +15,10 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
-from simulate.serializers.harness_release import HarnessDesignRequestSerializer
+from simulate.serializers.harness_release import (
+    HarnessDesignRequestSerializer,
+    HarnessReleaseCustomizeRequestSerializer,
+)
 from simulate.services import (
     harness_designs as designs,
 )
@@ -188,18 +191,32 @@ def test_environment_file_survives_reload_through_repair_and_accept(
     assert result["snapshot_digest"].startswith("sha256:")
 
 
-def _create(request, key, **kwargs):
-    serializer = HarnessDesignRequestSerializer(
-        data={
-            "name": "Orders",
-            "requirements": "Handle purchase inquiries",
-            "idempotency_key": key,
-            **kwargs,
-        }
-    )
+def _create(request, key, *, customize=False, **kwargs):
+    if customize:
+        serializer = HarnessReleaseCustomizeRequestSerializer(
+            data={
+                "name": "Orders copy",
+                "change": "",
+                "idempotency_key": key,
+                "suite_id": kwargs.pop("template_suite_id"),
+                **kwargs,
+            }
+        )
+    else:
+        serializer = HarnessDesignRequestSerializer(
+            data={
+                "name": "Orders",
+                "requirements": "Handle purchase inquiries",
+                "idempotency_key": key,
+                **kwargs,
+            }
+        )
     serializer.is_valid(raise_exception=True)
     request.validated_data = serializer.validated_data
-    response = HostedHarnessProvider().create_design(request)
+    provider = HostedHarnessProvider()
+    response = (provider.create_customization if customize else provider.create_design)(
+        request
+    )
     assert response.status_code == 202, response.data
     return HostedHarnessJob.no_workspace_objects.get(idempotency_key=key)
 
@@ -286,15 +303,19 @@ def test_source_free_design_starts_directly(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("templated", "uploads", "kb"),
+    ("templated", "uploads", "kb", "customize"),
     [
-        (False, True, False),
-        (False, False, True),
-        (False, True, True),
-        (True, True, True),
+        (False, True, False, False),
+        (False, False, True, False),
+        (False, True, True, False),
+        (True, True, True, False),
+        (True, True, False, True),
+        (True, False, True, True),
+        (True, True, True, True),
     ],
 )
 def test_review_then_dispatch_one_design(
+    customize,
     templated,
     uploads,
     kb,
@@ -341,6 +362,10 @@ def test_review_then_dispatch_one_design(
         ]
     launches, usage = [], []
     monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: False,
+    )
+    monkeypatch.setattr(
         "simulate.temporal.client.start_hosted_harness_gateway_workflow",
         lambda *args, **kwargs: launches.append(args[0]),
     )
@@ -353,14 +378,26 @@ def test_review_then_dispatch_one_design(
         if templated
         else {}
     )
-    job = _create(request, "sourced", source_selection=selection, **template)
+    launch_for = (
+        releases.customization_launch_for if customize else designs.design_launch_for
+    )
+    job = _create(
+        request, "sourced", customize=customize, source_selection=selection, **template
+    )
     assert (
-        _create(request, "sourced", source_selection=selection, **template).id == job.id
+        _create(
+            request,
+            "sourced",
+            customize=customize,
+            source_selection=selection,
+            **template,
+        ).id
+        == job.id
     )
     assert not launches and not usage and not job.attempts.exists()
     assert job.current_stage == designs.AWAITING_REVIEW
     with pytest.raises(HostedHarnessError, match="Accept"):
-        designs.design_launch_for(job)
+        launch_for(job)
     ref = job.payload["metadata"]["source_review_id"]
     review = reviews.get_review(request, ref)
     assert review["state"] == "ready", review
@@ -403,7 +440,7 @@ def test_review_then_dispatch_one_design(
             reviews.accept_review(request, ref, **args)
     job.refresh_from_db()
     assert launches == [str(job.id)] and len(usage) == 1
-    launch = designs.design_launch_for(job)
+    launch = launch_for(job)
     assert (
         "--reviewed-snapshot" in launch.command
         and "chmod 0600" in launch.prepare_command
@@ -432,7 +469,7 @@ def test_review_then_dispatch_one_design(
             ),
             job.payload["metadata"]["design_source_pin"],
         )
-    if not templated and uploads and kb:
+    if uploads and kb and (not templated or customize):
         from simulate.services.harness_capacity import SandboxCapacity
         from simulate.services.hosted_harness_gateway import HostedHarnessGateway
         from simulate.tests.test_hosted_harness_gateway import _Daytona
@@ -466,6 +503,18 @@ def test_review_then_dispatch_one_design(
             in cmd
             for cmd in gateway.client.sandbox.process.exec_calls
         )
+        if customize:
+            assert shared_job["metadata"]["customization"]["source"]["suite_id"] == str(
+                template["template_suite_id"]
+            )
+            # A retry/continued copy reloads the same accepted snapshot.
+            repeated = launch_for(job)
+            assert repeated.receipt == launch.receipt
+            assert (
+                dict(repeated.uploads)[designs.PRIVATE_SNAPSHOT]
+                == dict(launch.uploads)[designs.PRIVATE_SNAPSHOT]
+            )
+            return
         job.state = HostedHarnessJob.State.FAILED
         job.failure = {"code": "design_waiting"}
         job.save(update_fields=["state", "failure"])
@@ -597,6 +646,10 @@ def test_dispatch_failure_can_retry_without_duplicate_start(
             raise ConnectionError()
 
     monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: False,
+    )
+    monkeypatch.setattr(
         "simulate.temporal.client.start_hosted_harness_gateway_workflow", start
     )
     with pytest.raises(HostedHarnessError) as exc:
@@ -607,6 +660,153 @@ def test_dispatch_failure_can_retry_without_duplicate_start(
     for _ in range(2):
         designs.dispatch_reviewed_design(job.id, "http://testserver")
     assert len(calls) == 2 and calls[0] == calls[1]
+    # With no run of its workflow open, an approval may replay a closed one.
+    assert calls[0][1]["allow_completed_replay"] is True
+
+
+def _approved_again_after_attempts(user, workspace, key):
+    """A build approved again, waiting to start, after it ran two attempts."""
+    from simulate.services.hosted_harness import create_hosted_job
+
+    payload = designs.design_payload(
+        user.organization, name="desk", requirements="", modality="chat"
+    )
+    job, _ = create_hosted_job(
+        user.organization, payload, idempotency_key=key, workspace=workspace
+    )
+    job.current_stage = designs.PENDING_DISPATCH
+    job.current_attempt_number = 2
+    job.save(update_fields=["current_stage", "current_attempt_number"])
+    return job
+
+
+@pytest.mark.django_db
+def test_a_build_approved_again_after_attempts_is_dispatched_once(
+    user, workspace, monkeypatch
+):
+    job = _approved_again_after_attempts(user, workspace, "again")
+    asked, calls = [], []
+    monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: asked.append(job_id) or False,
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    for _ in range(2):
+        designs.dispatch_reviewed_design(job.id, "http://testserver")
+
+    # Started once, as a replay of the build's own workflow, after asking whether
+    # its previous run had returned.
+    assert len(calls) == 1
+    assert calls[0][0][0] == str(job.id)
+    assert calls[0][1]["allow_completed_replay"] is True
+    assert asked == [str(job.id)]
+    job.refresh_from_db()
+    assert job.current_stage == "queued"
+
+
+def _still_running(job_id):
+    return True
+
+
+def _temporal_down(job_id):
+    raise RuntimeError("temporal down")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("running", "status", "code"),
+    [
+        (_still_running, 409, "build_still_stopping"),
+        (_temporal_down, 503, "scheduler_unavailable"),
+    ],
+)
+def test_a_build_approved_again_waits_for_its_previous_workflow(
+    user, workspace, monkeypatch, running, status, code
+):
+    job = _approved_again_after_attempts(user, workspace, f"wait-{status}")
+    calls = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running", running
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    with pytest.raises(HostedHarnessError) as exc:
+        designs.dispatch_reviewed_design(job.id, "http://testserver")
+
+    assert exc.value.code == code
+    assert exc.value.status_code == status
+    assert calls == []
+    job.refresh_from_db()
+    # Still waiting to start, so the approval is dispatched once the run returns.
+    assert job.current_stage == designs.PENDING_DISPATCH
+
+
+@pytest.mark.django_db
+def test_recovery_dispatches_a_build_approved_again_after_attempts(
+    user, workspace, monkeypatch
+):
+    job = _approved_again_after_attempts(user, workspace, "recover")
+    calls = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: False,
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    designs.recover_reviewed_designs("http://testserver")
+
+    assert [args[0] for args, _ in calls] == [str(job.id)]
+    job.refresh_from_db()
+    assert job.current_stage == "queued"
+
+
+@pytest.mark.django_db
+def test_a_build_whose_workflow_closed_before_any_attempt_is_started_again(
+    user, workspace, monkeypatch
+):
+    from simulate.services.hosted_harness import create_hosted_job
+
+    payload = designs.design_payload(
+        user.organization, name="desk", requirements="", modality="chat"
+    )
+    job, _ = create_hosted_job(
+        user.organization, payload, idempotency_key="no-attempt", workspace=workspace
+    )
+    # Approved again after its earlier gateway workflow ran and closed without
+    # registering an attempt, as when the build is stopped before its first one.
+    job.current_stage = designs.PENDING_DISPATCH
+    job.save(update_fields=["current_stage"])
+    assert job.current_attempt_number == 0
+    asked, calls = [], []
+    monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: asked.append(job_id) or False,
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    designs.dispatch_reviewed_design(job.id, "http://testserver")
+
+    # Temporal is asked even with no attempt on record, and the start may replay
+    # the closed run, so the approval launches the build rather than being refused.
+    assert asked == [str(job.id)]
+    assert len(calls) == 1
+    assert calls[0][0][0] == str(job.id)
+    assert calls[0][1]["allow_completed_replay"] is True
+    job.refresh_from_db()
+    assert job.current_stage == "queued"
 
 
 @pytest.mark.django_db
@@ -934,3 +1134,93 @@ def test_accepted_policy_rule_is_titled_and_recorded(
             "rules": ["Responses must include “approved”"],
         }
     ]
+
+
+@pytest.mark.django_db
+def test_custom_copy_uses_approved_policy_without_changing_source(
+    user,
+    workspace,
+    request,
+    tmp_path,
+    monkeypatch,
+    alk_source_cli,
+    django_capture_on_commit_callbacks,
+):
+    storage = request.getfixturevalue("_object_storage")
+    req = _request(user, workspace)
+    suite = _template(user.organization, storage, tmp_path)
+    original = (suite.digest, suite.environment.digest, dict(storage.objects))
+    doc = designs.store_design_document(
+        user.organization,
+        workspace,
+        user,
+        name="refunds.pdf",
+        body=_pdf('Refund responses must contain "approved".'),
+    )
+    launched = []
+    monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: False,
+    )
+    monkeypatch.setattr(
+        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+        lambda *args, **kwargs: launched.append(args[0]),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring", lambda *_: None
+    )
+    job = _create(
+        req,
+        "policy-copy",
+        customize=True,
+        template_suite_id=suite.id,
+        source_selection={
+            "document_ids": [str(doc.id)],
+            "document_purposes": {str(doc.id): "policy"},
+        },
+    )
+    ref = job.payload["metadata"]["source_review_id"]
+    review = reviews.get_review(req, ref)
+    assert review["state"] == "ready", review
+    [rule] = review["preview"]["proposals"]["policy_rules"]
+    source_id = review["preview"]["sources"][0]["pin"]["source_id"]
+    assert not launched
+    with django_capture_on_commit_callbacks(execute=True):
+        reviews.accept_review(
+            req,
+            ref,
+            expected_revision=review["revision"],
+            expected_draft_digest=review["draft_digest"],
+            expected_schema_digest=review["scope"]["schema_digest"],
+            idempotency_key="approve-policy",
+            decisions={
+                "policy_reviews": [
+                    {
+                        "source_id": source_id,
+                        "visibility": "agent_visible",
+                        "rules": [{"proposal": rule, "decision": "accepted"}],
+                    }
+                ]
+            },
+        )
+    job.refresh_from_db()
+    assert launched == [str(job.id)]
+    launch = releases.customization_launch_for(job)
+    raw = dict(launch.uploads)[designs.PRIVATE_SNAPSHOT]
+    assert rule["rule_id"] in raw.decode()
+    assert source_id in raw.decode()
+    assert designs._expected_design(job, {})["source"] == {
+        "id": job.payload["metadata"]["design_source_pin"]["id"],
+        "digest": job.payload["metadata"]["design_source_pin"]["digest"],
+    }
+    suite.refresh_from_db()
+    suite.environment.refresh_from_db()
+    assert (suite.digest, suite.environment.digest) == original[:2]
+    for key, body in original[2].items():
+        assert storage.objects[key] == body
+    # An altered approval cannot be used to launch or register this copy.
+    job.payload["metadata"]["design_source_pin"]["digest"] = "sha256:" + "f" * 64
+    with pytest.raises(HostedHarnessError):
+        releases.customization_launch_for(job)
+    with pytest.raises(HostedHarnessError):
+        designs._expected_design(job, {})

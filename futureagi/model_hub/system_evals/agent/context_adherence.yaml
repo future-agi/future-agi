@@ -1,5 +1,6 @@
 eval_id: 5
 name: context_adherence
+display_name: "Context Adherence"
 description: Measures how well responses stay within the provided context
 criteria: "You are evaluating how faithfully the output adheres to the information provided in the context.\n\n## Criteria\n\
   \n1. Supported claims: Every factual statement in the output must be directly supported by the context.\n   - Pass: Output\

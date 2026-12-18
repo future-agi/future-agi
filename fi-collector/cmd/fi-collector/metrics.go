@@ -33,10 +33,39 @@ func writeMetric(w io.Writer, name, kind, help, value string) {
 	_, _ = io.WriteString(w, "# HELP "+name+" "+helpEscaper.Replace(help)+"\n# TYPE "+name+" "+kind+"\n"+name+" "+value+"\n")
 }
 
+// writeAuthMetrics writes the auth enabled gauge and the auth refusal counters
+// by transport and reason. They are always written: 0 while auth is disabled.
+func writeAuthMetrics(w io.Writer, a auth.AuthSnapshot) {
+	enabled := "0"
+	if a.Enabled {
+		enabled = "1"
+	}
+	writeMetric(w, "fi_collector_auth_enabled", "gauge",
+		"1 when the collector checks API keys, 0 when auth is disabled and the auth refusal counters stay 0.", enabled)
+	for _, t := range []struct {
+		name, kind, refused string
+		counts              auth.RefusalCounts
+	}{
+		{"http", "HTTP requests", "401", a.HTTP},
+		{"grpc", "gRPC calls", "UNAUTHENTICATED", a.GRPC},
+	} {
+		writeMetric(w, "fi_collector_auth_"+t.name+"_refused_invalid_key_total", "counter",
+			t.kind+" refused with "+t.refused+" during initial authentication because the presented key pair was not accepted for collector ingestion, including disallowed key types. Expiry refusals are counted separately.",
+			strconv.FormatInt(t.counts.InvalidKey, 10))
+		writeMetric(w, "fi_collector_auth_"+t.name+"_refused_expired_key_total", "counter",
+			t.kind+" refused with "+t.refused+" during initial authentication because the API key has expired, since the process started.",
+			strconv.FormatInt(t.counts.ExpiredKey, 10))
+		writeMetric(w, "fi_collector_auth_"+t.name+"_refused_missing_credentials_total", "counter",
+			t.kind+" refused with "+t.refused+" during initial authentication because the API key or the secret is missing, since the process started.",
+			strconv.FormatInt(t.counts.MissingCredentials, 10))
+	}
+}
+
 // writeMetrics renders the admin /metrics body. stats are the span writer's
-// counters, always written. usage is nil when usage events are disabled: the
-// enabled gauge is then 0 and no usage series is written.
-func writeMetrics(w io.Writer, stats chwriter.Stats, usage usageReporter, start time.Time) {
+// counters and authStats the auth refusal counters, always written. usage is
+// nil when usage events are disabled: the enabled gauge is then 0 and no usage
+// series is written.
+func writeMetrics(w io.Writer, stats chwriter.Stats, authStats auth.AuthSnapshot, usage usageReporter, start time.Time) {
 	enabled := "0"
 	if usage != nil {
 		enabled = "1"
@@ -70,6 +99,8 @@ func writeMetrics(w io.Writer, stats chwriter.Stats, usage usageReporter, start 
 	writeMetric(w, "fi_collector_writer_curated_rows_lost_total", "counter",
 		"Curated rows whose insert and dead-letter write both failed since the process started.",
 		strconv.FormatUint(stats.CuratedRowsLost, 10))
+	// Before the usage series: with usage events disabled they are not written.
+	writeAuthMetrics(w, authStats)
 	if usage == nil {
 		return
 	}
@@ -94,6 +125,8 @@ func writePIIMetrics(w io.Writer, p server.PIIScrubStats) {
 	}
 	counter("scrubbed_spans", "Accepted spans scanned for redaction.", p.ScrubbedSpans)
 	counter("dropped_spans", "Spans reported through partial success for an unresolved project setting.", p.DroppedSpans)
+	counter("dropped_metadata", "Flattened metadata entries omitted at the map rename limit.", p.DroppedMetadata)
+	counter("dropped_identities", "End-user identities omitted at the map rename limit, for a structured ID refused under a project key, or for disagreeing user.id.type values.", p.DroppedIdentities)
 	counter("unscannable_values", "Values masked because they could not be scanned.", p.UnscannableValues)
 	const masks = "fi_collector_pii_masked_values_total"
 	_, _ = io.WriteString(w, "# HELP "+masks+" Unscannable values in accepted requests by reason.\n# TYPE "+masks+" counter\n")
@@ -126,23 +159,56 @@ func writePIIProjectMetrics(w io.Writer, projects map[string]server.PIIScrubProj
 	}
 	counter("scrubbed_spans", "Accepted spans scanned for redaction by project.", func(p server.PIIScrubProjectStats) int64 { return p.ScrubbedSpans })
 	counter("dropped_spans", "Spans rejected through partial success by project.", func(p server.PIIScrubProjectStats) int64 { return p.DroppedSpans })
+	counter("dropped_metadata", "Flattened metadata entries omitted at the map rename limit by project.", func(p server.PIIScrubProjectStats) int64 { return p.DroppedMetadata })
+	counter("dropped_identities", "End-user identities omitted at the map rename limit, for a structured ID refused under a project key, or for disagreeing user.id.type values by project.", func(p server.PIIScrubProjectStats) int64 { return p.DroppedIdentities })
 	counter("unscannable_values", "Values masked because scanning failed by project.", func(p server.PIIScrubProjectStats) int64 { return p.UnscannableValues })
 	counter("stale_redacts", "Decisions to redact an aged off reading by project.", func(p server.PIIScrubProjectStats) int64 { return p.StaleRedacts })
 	counter("grace_passes", "Decisions to pass within the failed-read grace interval by project.", func(p server.PIIScrubProjectStats) int64 { return p.GracePasses })
 	counter("refusals", "Refusals attributed to an unresolved project setting.", func(p server.PIIScrubProjectStats) int64 { return p.Refusals })
 }
 
+func isBusyRejectionKey(key string) bool {
+	return strings.HasSuffix(key, "/503") || strings.HasSuffix(key, "/Unavailable")
+}
+
+func writeIngestMetrics(w io.Writer, ingest server.IngestStats) {
+	var busyTotal int64
+	for k, n := range ingest.Rejected {
+		if isBusyRejectionKey(k) {
+			busyTotal += n
+		}
+	}
+	writeMetric(w, "fi_collector_busy_refusals_total", "counter",
+		"OTLP requests refused as busy (HTTP 503 or gRPC Unavailable) since the process started.",
+		strconv.FormatInt(busyTotal, 10))
+	if len(ingest.Rejected) == 0 {
+		return
+	}
+	keys := slices.Sorted(maps.Keys(ingest.Rejected))
+	escape := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
+	const name = "fi_collector_ingest_rejected_total"
+	_, _ = io.WriteString(w, "# HELP "+name+" Refused OTLP ingest requests by transport/reason/status since the process started.\n# TYPE "+name+" counter\n")
+	for _, k := range keys {
+		_, _ = io.WriteString(w, name+`{reason="`+escape.Replace(k)+`"} `+strconv.FormatInt(ingest.Rejected[k], 10)+"\n")
+	}
+}
+
 // metricsHandler serves writeMetrics. It always answers 200: a scrape reports
 // the writer and usage counters even while /healthz reports the writer
-// unhealthy. A nil writer reports its counters as 0.
-func metricsHandler(writer *chwriter.Writer, usage usageReporter, pii piiReporter) http.HandlerFunc {
+// unhealthy. A nil writer reports its counters as 0; a nil authStats reports
+// auth disabled.
+func metricsHandler(writer *chwriter.Writer, authStats authReporter, usage usageReporter, pii piiReporter) http.HandlerFunc {
 	return func(rw http.ResponseWriter, _ *http.Request) {
 		var stats chwriter.Stats
 		if writer != nil {
 			stats = writer.Snapshot()
 		}
+		var authSnap auth.AuthSnapshot
+		if authStats != nil {
+			authSnap = authStats.AuthSnapshot()
+		}
 		var body bytes.Buffer
-		writeMetrics(&body, stats, usage, processStart)
+		writeMetrics(&body, stats, authSnap, usage, processStart)
 		var totals server.PIIScrubStats
 		var projects map[string]server.PIIScrubProjectStats
 		if pii != nil {
@@ -150,6 +216,11 @@ func metricsHandler(writer *chwriter.Writer, usage usageReporter, pii piiReporte
 		}
 		writePIIMetrics(&body, totals)
 		writePIIProjectMetrics(&body, projects)
+		var ingest server.IngestStats
+		if ir, ok := pii.(ingestReporter); ok && ir != nil {
+			ingest = ir.IngestStats()
+		}
+		writeIngestMetrics(&body, ingest)
 		rw.Header().Set("Content-Type", metricsContentType)
 		rw.WriteHeader(http.StatusOK)
 		_, _ = rw.Write(body.Bytes())

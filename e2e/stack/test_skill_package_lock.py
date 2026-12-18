@@ -109,10 +109,38 @@ class PairLockTests(unittest.TestCase):
             with self.subTest(scope=scope, key=key), patch.dict(source[scope], {key: value}):
                 with self.assertRaisesRegex(ValueError, "contract provenance"):
                     verify(self.dist, self.lock(), self.sources)
-        for owned in [[], ["nope"], ["skills", "skills"], "skills", ["epoch"], ["sql", "epoch"], ["skills", "epoch"]]:
+        for owned in [[], ["nope"], ["skills", "skills"], "skills", ["epoch"], ["sql", "epoch"], ["skills", "epoch"], ["rl"]]:
             with self.subTest(owned=owned), patch.dict(self.contract, owned_scopes=owned):
                 with self.assertRaisesRegex(ValueError, "contract provenance"):
                     verify(self.dist, self.lock(), self.sources)
+
+    def test_optional_rl_scope_is_validated_with_independent_backend_commit(self):
+        source = self.contract["source"]
+        rl_row = {
+            "backend_commit": "9" * 40,
+            "openapi_sha256": "a" * 64,
+            "mcp_sha256": "b" * 64,
+            "tools_yaml_sha256": "c" * 64,
+            "tools": ["create_rl_run", "list_rl_run_episodes"],
+        }
+        source["rl"] = dict(rl_row)
+        self.assertEqual(verify(self.dist, self.lock(), self.sources), self.items)
+        # Also works under product pairing (owned_scopes=['skills']) when sql/epoch have their own commit.
+        pinned = {"backend_commit": "5" * 40, "openapi_sha256": "6" * 64,
+                  "mcp_sha256": "7" * 64, "tools_yaml_sha256": "8" * 64}
+        for scope in ("sql", "epoch"):
+            source[scope] = {**pinned, "tools": source[scope]["tools"]}
+        self.contract["owned_scopes"] = ["skills"]
+        self.assertEqual(verify(self.dist, self.lock(), self.sources), self.items)
+        # Malformed rl inputs, colliding tools, or unknown extra scopes are still rejected.
+        for key, value in [("backend_commit", "bad"), ("openapi_sha256", "short"),
+                           ("tools", []), ("tools", ["run_sql"]), ("tools", ["z", "a"])]:
+            with self.subTest(rl_key=key), patch.dict(source["rl"], {key: value}):
+                with self.assertRaisesRegex(ValueError, "contract provenance"):
+                    verify(self.dist, self.lock(), self.sources)
+        with patch.dict(source, {"unknown_scope": rl_row}):
+            with self.assertRaisesRegex(ValueError, "contract provenance"):
+                verify(self.dist, self.lock(), self.sources)
 
     def test_legacy_receipts_are_distinct_from_scoped_swagger(self):
         self.contract["sync_mode"] = "full"

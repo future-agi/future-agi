@@ -132,13 +132,13 @@ class TestLoginWith2FA:
         assert "access" in tokens
         assert "refresh" in tokens
 
-    def test_full_login_with_recovery(self, user, auth_client):
+    def test_full_login_with_recovery(self, user, signed_in_client):
         """Full login flow: email+password -> challenge -> recovery -> tokens."""
         # Setup TOTP via API to get recovery codes
-        setup_resp = auth_client.post("/accounts/2fa/totp/setup/")
+        setup_resp = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = setup_resp.json()["secret"]
         totp = pyotp.TOTP(secret)
-        confirm_resp = auth_client.post(
+        confirm_resp = signed_in_client.post(
             "/accounts/2fa/totp/confirm/", {"code": totp.now()}
         )
         recovery_codes = confirm_resp.json()["recovery_codes"]
@@ -204,12 +204,12 @@ class TestLoginWith2FA:
         assert body["message"] == "Invalid or expired verification session."
         assert "access" not in body
 
-    def test_verify_recovery_invalid_code(self, user, auth_client):
+    def test_verify_recovery_invalid_code(self, user, signed_in_client):
         """Wrong recovery code during login verify is rejected."""
-        setup_resp = auth_client.post("/accounts/2fa/totp/setup/")
+        setup_resp = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = setup_resp.json()["secret"]
         totp = pyotp.TOTP(secret)
-        auth_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
+        signed_in_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
 
         client = APIClient()
         login_resp = client.post(

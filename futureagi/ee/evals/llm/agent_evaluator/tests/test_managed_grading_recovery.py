@@ -35,6 +35,16 @@ def sse_content(content):
     return ("data: " + json.dumps(chunk) + "\n\n").encode()
 
 
+class UnreadJSONStream(httpx.AsyncByteStream):
+    """An error body that, like a real stream, is only there if read."""
+
+    def __init__(self, payload):
+        self._payload = json.dumps(payload).encode()
+
+    async def __aiter__(self):
+        yield self._payload
+
+
 class InterruptedStream(httpx.AsyncByteStream):
     async def __aiter__(self):
         # Even a complete-looking grade is unusable if the stream fails later.
@@ -90,7 +100,9 @@ def managed_transport(monkeypatch, request):
                 return httpx.Response(
                     response,
                     headers={"Retry-After": "0"},
-                    json={"error": {"message": "synthetic upstream failure"}},
+                    stream=UnreadJSONStream(
+                        {"error": {"message": "synthetic upstream failure"}}
+                    ),
                 )
             if response == "partial":
                 return httpx.Response(200, stream=InterruptedStream())
@@ -139,6 +151,29 @@ def test_managed_transient_failure_recovers_within_shared_budget(
     assert not [event for event in logs if event.get("log_level") == "error"]
 
 
+@pytest.mark.parametrize("first", [VALID, "```json\n" + VALID + "\n```"])
+def test_usable_first_answer_makes_no_structured_recovery_call(
+    managed_transport, first
+):
+    calls, sleep = managed_transport([first, VALID])
+    _, result, error, _ = evaluate()
+    assert error is None
+    assert len(calls) == 1
+    graded = result.eval_results[0]
+    assert graded["data"]["result"] == "Pass"
+    assert graded["reason"] == "Correct."
+    sleep.assert_not_awaited()
+
+
+def test_unusable_first_answer_gets_exactly_one_recovery_call(managed_transport):
+    calls, _ = managed_transport([TRUNCATED, TRUNCATED, VALID])
+    _, result, error, _ = evaluate()
+    assert len(calls) == 2
+    assert not calls[1].get("tools")
+    assert result is None
+    assert error.code == "invalid_output"
+
+
 @pytest.mark.parametrize("failure", TRANSIENT_FAILURES)
 def test_managed_transient_retry_exhaustion_is_ungraded(managed_transport, failure):
     calls, sleep = managed_transport([failure])
@@ -161,7 +196,14 @@ def test_managed_deterministic_rejection_does_not_retry(managed_transport, statu
     _, result, error, logs = evaluate()
     assert result is None
     assert len(calls) == 1
-    assert str(error) == USER_FACING_EVAL_FAILED
+    if status in (401, 403):
+        # The gateway's own credential/licence answer: no provider reason.
+        assert str(error) == USER_FACING_EVAL_FAILED
+    else:
+        # A provider refusal passed through the gateway names its reason.
+        assert str(error) == (
+            f"Provider rejected request (HTTP {status}): synthetic upstream failure"
+        )
     assert error.code == "upstream_rejected"
     assert isinstance(error.__cause__, (ManagedServiceError, httpx.HTTPStatusError))
     assert len([event for event in logs if event.get("log_level") == "error"]) == 1

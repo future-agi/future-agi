@@ -4,6 +4,7 @@ Note: OTel imports are lazy to avoid slow startup when OTEL_ENABLED=false.
 """
 
 import os
+import sys
 from typing import TYPE_CHECKING, Optional
 
 import structlog
@@ -22,8 +23,29 @@ def _str_to_bool(val: Optional[str]) -> bool:
     return val.lower() not in ("false", "0", "no", "off", "disabled")
 
 
+def _is_test_settings() -> bool:
+    """Return True when Django is configured with the test settings module."""
+    if os.getenv("DJANGO_SETTINGS_MODULE") == "tfc.settings.test":
+        return True
+    if "tfc.settings.test" in sys.modules:
+        return True
+    django_conf = sys.modules.get("django.conf")
+    settings = getattr(django_conf, "settings", None)
+    if settings is None or not settings.configured:
+        return False
+    return bool(getattr(settings, "TESTING", False))
+
+
+def _resolve_otel_enabled() -> bool:
+    """Resolve OTEL_ENABLED from the environment, defaulting off in test runs."""
+    raw = os.getenv("OTEL_ENABLED")
+    if raw is not None and raw.strip():
+        return _str_to_bool(raw.strip())
+    return not _is_test_settings()
+
+
 # Global flag to check if OTel is enabled
-OTEL_ENABLED = _str_to_bool(os.getenv("OTEL_ENABLED", "true"))
+OTEL_ENABLED = _resolve_otel_enabled()
 
 # Singleton for initialized state
 _initialized = False
@@ -114,30 +136,41 @@ def _create_exporter():
 
     Supports both gRPC and HTTP protocols.
     """
+    from .checkout_output import span_exporter
+
     protocol = get_otlp_protocol()
     endpoint = get_otlp_endpoint()
 
     if protocol == "http/protobuf":
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
-            OTLPSpanExporter,
-        )
-
         # HTTP endpoint typically uses /v1/traces path
         if not endpoint.endswith("/v1/traces"):
             endpoint = f"{endpoint.rstrip('/')}/v1/traces"
+        return span_exporter(protocol, endpoint=endpoint)
+    return span_exporter(protocol, endpoint=endpoint, insecure=True)
 
-        return OTLPSpanExporter(
-            endpoint=endpoint,
-        )
-    else:  # grpc (default)
-        from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
-            OTLPSpanExporter,
-        )
 
-        return OTLPSpanExporter(
-            endpoint=endpoint,
-            insecure=True,  # Use insecure for internal cluster communication
+def build_span_processor(exporter, use_batch_processor: bool = True):
+    """The exporting processor, behind the credential and checkout boundaries.
+
+    Every span, whichever instrumentor made it, has its credentials masked
+    (tfc.telemetry.credentials) and is then redacted for checkout values,
+    before the batch queue or the exporter sees it.
+    """
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
+
+    from .credentials import CredentialMaskingSpanProcessor
+    from .redaction import CheckoutRedactingSpanProcessor
+
+    if use_batch_processor:
+        processor = BatchSpanProcessor(
+            exporter,
+            max_queue_size=2048,
+            max_export_batch_size=512,
+            schedule_delay_millis=5000,
         )
+    else:
+        processor = SimpleSpanProcessor(exporter)
+    return CredentialMaskingSpanProcessor(CheckoutRedactingSpanProcessor(processor))
 
 
 def init_telemetry(
@@ -196,7 +229,6 @@ def init_telemetry(
     from opentelemetry.propagators.composite import CompositePropagator
     from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
     from opentelemetry.sdk.trace import TracerProvider
-    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
     from opentelemetry.trace.propagation.tracecontext import (
         TraceContextTextMapPropagator,
     )
@@ -227,18 +259,16 @@ def init_telemetry(
     _tracer_provider = TracerProvider(resource=resource, sampler=sampler)
 
     try:
-        exporter = _create_exporter()
-        if use_batch_processor:
-            processor = BatchSpanProcessor(
-                exporter,
-                max_queue_size=2048,
-                max_export_batch_size=512,
-                schedule_delay_millis=5000,
-            )
-        else:
-            processor = SimpleSpanProcessor(exporter)
+        from .credentials import CredentialMaskingSpanExporter
+        from .span_redaction import TokenPathRedactingSpanExporter
 
-        _tracer_provider.add_span_processor(processor)
+        # Credentials are masked on every exported span (always on).
+        exporter = TokenPathRedactingSpanExporter(
+            CredentialMaskingSpanExporter(_create_exporter())
+        )
+        _tracer_provider.add_span_processor(
+            build_span_processor(exporter, use_batch_processor)
+        )
         logger.info(
             "otel_exporter_configured",
             endpoint=get_otlp_endpoint(),
