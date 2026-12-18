@@ -93,7 +93,9 @@ cannot be proved: verify and repair the installation manually using a Compose
 release that records it. There is no adoption flag, automatic deletion, or
 ownership bypass.
 
-An install that followed `:latest` (empty version keys) is pinned to the
+An install with empty version keys (which runs the release pinned in the
+checked-out compose files, or a local build with `--from-source`, rather than
+floating `:latest`) is pinned to the
 release's version tags by its first update. On a Distributed install that
 includes `FI_COLLECTOR_VERSION`: `./bin/install` then pulls the published
 fi-collector instead of building it from the checkout. From then on `./bin/install` keeps
@@ -103,6 +105,7 @@ checked-out compose files pin) before re-running `./bin/install`. bin/update
 refuses to apply a release while another service runs a `latest` or untagged
 image (a compose override, say) unless `FI_ALLOW_FLOATING_IMAGES=1` is set in
 the shell or the env file; a rollback and an automatic update only warn.
+After upgrading, confirm the running images with `docker compose images`.
 
 ## Update a Standalone or Distributed install
 
