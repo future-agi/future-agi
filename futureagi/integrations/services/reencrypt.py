@@ -14,8 +14,12 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccEmailAlert.encrypted_config``
   - ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
   - ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
+  - ``agentcc.AgentccSIEMDestination.encrypted_secret``
   - ``agentcc.AgentccMCPCredential.encrypted_secret`` and ``encrypted_refresh``
   - ``agentcc.AgentccMCPConnectState.encrypted_verifier``
+  - ``agentcc.AgentccMCPVendorBinding.encrypted_bearer``
+  - ``agentcc.AgentccMCPVendorConnection.encrypted_session`` and ``encrypted_endpoint``
+  - ``agentcc.AgentccMCPVendorCleanup.encrypted_session``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``agentcc.AgentccMCPOAuthSigningKey.encrypted_private``
@@ -73,7 +77,13 @@ from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+from agentcc.models.mcp_vendor import (
+    AgentccMCPVendorBinding,
+    AgentccMCPVendorCleanup,
+    AgentccMCPVendorConnection,
+)
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.models.siem import AgentccSIEMDestination
 from integrations.models import IntegrationConnection
 from integrations.services.credentials import (
     CredentialManager,
@@ -110,9 +120,13 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (AgentccEmailAlert, ("encrypted_config",)),
     (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
     (AgentccAccountPoolRecord, ("encrypted_credentials",)),
+    (AgentccSIEMDestination, ("encrypted_secret",)),
     (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
     (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
     (AgentccMCPConnectState, ("encrypted_verifier",)),
+    (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+    (AgentccMCPVendorConnection, ("encrypted_session", "encrypted_endpoint")),
+    (AgentccMCPVendorCleanup, ("encrypted_session",)),
     (ProviderCredentials, ("api_key", "api_secret")),
     (HarnessCredentialFile, ("encrypted_content",)),
     (HarnessEnvironmentCredentials, ("encrypted_environment",)),

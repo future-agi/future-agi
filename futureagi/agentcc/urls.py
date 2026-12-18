@@ -7,12 +7,14 @@ from agentcc.urls_connector_oauth_clients import (
     urlpatterns as connector_oauth_clients_urlpatterns,
 )
 from agentcc.urls_mcp_analytics import urlpatterns as mcp_analytics_urlpatterns
+from agentcc.urls_mcp_approvals import urlpatterns as mcp_approvals_urlpatterns
 from agentcc.urls_mcp_connect import urlpatterns as mcp_connect_urlpatterns
 from agentcc.urls_mcp_credentials import urlpatterns as mcp_credentials_urlpatterns
 from agentcc.urls_mcp_registry import urlpatterns as mcp_registry_urlpatterns
 from agentcc.urls_mcp_revisions import urlpatterns as mcp_revisions_urlpatterns
 from agentcc.urls_mcp_toolcalls import urlpatterns as mcp_toolcalls_urlpatterns
 from agentcc.urls_mcp_vendors import urlpatterns as mcp_vendors_urlpatterns
+from agentcc.urls_siem import urlpatterns as siem_urlpatterns
 from agentcc.views.analytics import AgentccAnalyticsViewSet
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from agentcc.views.api_key_bulk import APIKeyBulkView
@@ -30,6 +32,11 @@ from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
 from agentcc.views.guardrail_feedback import AgentccGuardrailFeedbackViewSet
 from agentcc.views.guardrail_policy import AgentccGuardrailPolicyViewSet
 from agentcc.views.managed_tool_pricing import ManagedToolPriceCardsInternalView
+from agentcc.views.managed_tool_usage import (
+    ManagedToolSettingsView,
+    ManagedToolUsageView,
+)
+from agentcc.views.mcp_internal_tool_prices import ManagedToolPriceRatesInternalView
 from agentcc.views.org_config import AgentccOrgConfigViewSet
 from agentcc.views.org_config_bulk import OrgConfigBulkView
 from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
@@ -135,7 +142,23 @@ urlpatterns = [
         ManagedToolPriceCardsInternalView.as_view(),
         name="agentcc-internal-mcp-tool-price-cards",
     ),
+    path(
+        "internal/mcp/tool-price-rates/",
+        ManagedToolPriceRatesInternalView.as_view(),
+        name="agentcc-internal-mcp-tool-price-rates",
+    ),
+    path(
+        "managed-tools/usage/",
+        ManagedToolUsageView.as_view(),
+        name="agentcc-managed-tools-usage",
+    ),
+    path(
+        "managed-tools/settings/",
+        ManagedToolSettingsView.as_view(),
+        name="agentcc-managed-tools-settings",
+    ),
     *mcp_analytics_urlpatterns,
+    *mcp_approvals_urlpatterns,
     *mcp_connect_urlpatterns,
     *mcp_credentials_urlpatterns,
     path("", include("agentcc.urls_mcp_oauth")),
@@ -146,6 +169,7 @@ urlpatterns = [
     *connector_oauth_clients_urlpatterns,
     *mcp_vendors_urlpatterns,
     *account_pools_urlpatterns,
+    *siem_urlpatterns,
     path("", include("agentcc.urls_billing")),
     *router.urls,
 ]
