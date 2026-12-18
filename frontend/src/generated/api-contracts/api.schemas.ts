@@ -5167,63 +5167,6 @@ export interface ManagedCreditSettingsRequestApi {
   auto_reload: ManagedCreditAutoReloadRequestApi;
 }
 
-export interface SettledEntriesSubjectApi {
-  /** @minLength 1 */
-  orgId: string;
-  /** @minLength 1 */
-  faOrgId: string;
-}
-
-export interface SettledEntriesListRequestApi {
-  subject: SettledEntriesSubjectApi;
-  cursor: string;
-}
-
-export type SettledEntriesAnswerApiKind =
-  (typeof SettledEntriesAnswerApiKind)[keyof typeof SettledEntriesAnswerApiKind];
-
-export const SettledEntriesAnswerApiKind = {
-  ok: "ok",
-  refused: "refused",
-} as const;
-
-export type SettledEntriesAnswerApiValue = { [key: string]: string };
-
-export type SettledEntriesAnswerApiRefusal = { [key: string]: string };
-
-export interface SettledEntriesAnswerApi {
-  kind: SettledEntriesAnswerApiKind;
-  value?: SettledEntriesAnswerApiValue;
-  refusal?: SettledEntriesAnswerApiRefusal;
-}
-
-export interface SettledEntriesAckRequestApi {
-  subject: SettledEntriesSubjectApi;
-  cursor: string;
-  /** @minLength 1 */
-  pageId: string;
-}
-
-export type SettledEntriesRecoverReasonApiKind =
-  (typeof SettledEntriesRecoverReasonApiKind)[keyof typeof SettledEntriesRecoverReasonApiKind];
-
-export const SettledEntriesRecoverReasonApiKind = {
-  cursor_expired: "cursor_expired",
-  checkpoint_lost: "checkpoint_lost",
-} as const;
-
-export interface SettledEntriesRecoverReasonApi {
-  kind: SettledEntriesRecoverReasonApiKind;
-  cursor?: string;
-}
-
-export interface SettledEntriesRecoverRequestApi {
-  subject: SettledEntriesSubjectApi;
-  /** @minLength 1 */
-  recoveryId: string;
-  reason: SettledEntriesRecoverReasonApi;
-}
-
 export interface CreditsByKindApi {
   topup: number;
   grant: number;
