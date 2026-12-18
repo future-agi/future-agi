@@ -935,9 +935,13 @@ def start_next_batch(
                         status=EvidenceImportCase.Status.QUEUED
                     ).exists():
                         import_id_str = str(locked.id)
-                        transaction.on_commit(
-                            lambda eid=import_id_str: _continue_later(eid)
-                        )
+
+                        def _schedule_continuation(
+                            eid: str = import_id_str,
+                        ) -> None:
+                            _continue_later(eid)
+
+                        transaction.on_commit(_schedule_continuation)
                     return None
                 continue
             # Each batch is a builder turn the organization pays for. A refusal
