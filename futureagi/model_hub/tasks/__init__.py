@@ -14,3 +14,4 @@ from .prompt_template_optimizer import *  # noqa: F403
 from .remote_eval import score_remote_run  # noqa: F401
 from .run_prompt import *  # noqa: F403
 from .user_evaluation import *  # noqa: F403
+from .version_evaluations import run_version_evaluation  # noqa: F401
