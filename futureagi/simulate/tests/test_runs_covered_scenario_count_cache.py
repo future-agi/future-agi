@@ -204,3 +204,71 @@ def test_covered_scenario_count_query_count_is_constant_for_one_vs_many_runs() -
     # 2 aggregate calls (cold + warm) and 1 values_list scan (cold only).
     assert qs_one.aggregate_calls == qs_many.aggregate_calls == 2
     assert qs_one.values_list_calls == qs_many.values_list_calls == 1
+
+
+def test_covered_scenario_count_invalidates_when_total_scenarios_changes_in_place_without_updated_at() -> (
+    None
+):
+    fake_cache = _InMemoryCache()
+    ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+    qs_before = _FakeQuerySet(
+        watermark={
+            "execution_count": 1,
+            "max_id": "exec-1",
+            "max_created_at": ts,
+            "max_updated_at": ts,
+            "total_scenarios_sum": 1,
+        },
+        rows=[(["s1"], None)],
+    )
+    qs_after = _FakeQuerySet(
+        watermark={
+            "execution_count": 1,
+            "max_id": "exec-1",
+            "max_created_at": ts,
+            "max_updated_at": ts,
+            "total_scenarios_sum": 3,
+        },
+        rows=[(["s1", "s2", "s3"], None)],
+    )
+    run_test = SimpleNamespace(id="rt-inplace")
+
+    with patch.object(run_test_views, "cache", fake_cache):
+        with patch.object(run_test_views, "user_executions", return_value=qs_before):
+            assert run_test_views._covered_scenario_count(run_test) == 1
+        with patch.object(run_test_views, "user_executions", return_value=qs_after):
+            assert run_test_views._covered_scenario_count(run_test) == 3
+
+    assert qs_after.values_list_calls == 1
+
+
+def test_begin_scenarios_save_includes_updated_at() -> None:
+    import ast
+    import inspect
+    import textwrap
+
+    from simulate.services import hosted_harness
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(hosted_harness.begin_scenarios)))
+    found = False
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "save"
+        ):
+            for kw in node.keywords:
+                if kw.arg == "update_fields" and isinstance(kw.value, ast.List):
+                    elts = {
+                        elt.value
+                        for elt in kw.value.elts
+                        if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                    }
+                    if {
+                        "scenario_ids",
+                        "total_scenarios",
+                        "execution_metadata",
+                    }.issubset(elts):
+                        assert "updated_at" in elts
+                        found = True
+    assert found

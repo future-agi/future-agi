@@ -6208,6 +6208,7 @@ def _covered_scenario_count_cache_key(
     max_id: Any,
     max_created_at: Any,
     max_updated_at: Any,
+    total_scenarios_sum: int = 0,
 ) -> str:
     created_ts = (
         max_created_at.isoformat()
@@ -6221,7 +6222,7 @@ def _covered_scenario_count_cache_key(
     )
     return (
         f"{_COVERED_SCENARIO_COUNT_CACHE_PREFIX}:"
-        f"{run_test_id}:{execution_count}:{max_id or ''}:{created_ts}:{updated_ts}"
+        f"{run_test_id}:{execution_count}:{max_id or ''}:{created_ts}:{updated_ts}:{total_scenarios_sum}"
     )
 
 
@@ -6239,6 +6240,7 @@ def _covered_scenario_count(run_test) -> int:
         max_id=Max(Cast("id", TextField())),
         max_created_at=Max("created_at"),
         max_updated_at=Max("updated_at"),
+        total_scenarios_sum=Coalesce(Sum("total_scenarios"), 0),
     )
     execution_count = int(watermark.get("execution_count") or 0)
     if execution_count == 0:
@@ -6251,6 +6253,7 @@ def _covered_scenario_count(run_test) -> int:
         max_id=watermark.get("max_id"),
         max_created_at=watermark.get("max_created_at"),
         max_updated_at=watermark.get("max_updated_at"),
+        total_scenarios_sum=int(watermark.get("total_scenarios_sum") or 0),
     )
     try:
         cached = cache.get(cache_key)
