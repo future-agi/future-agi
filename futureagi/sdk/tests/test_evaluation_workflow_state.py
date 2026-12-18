@@ -7,7 +7,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from temporalio.service import RPCError, RPCStatusCode
 
-from sdk.utils.evaluation_workflow_state import ABSENT, RUNNING, UNKNOWN, workflow_state
+from sdk.utils.evaluation_workflow_state import (
+    ABSENT,
+    RUNNING,
+    UNKNOWN,
+    workflow_id_state,
+    workflow_state,
+)
 
 EVAL_ID = "11111111-1111-1111-1111-111111111111"
 
@@ -63,3 +69,32 @@ def test_running_workflow_is_running():
 def test_closed_workflow_is_absent(name):
     client = _client(describe=_status(name))
     assert _run(AsyncMock(return_value=client)) == ABSENT
+
+
+def test_workflow_id_state_queries_arbitrary_batch_workflow_id():
+    batch_wf_id = "evaluation-batch-sdk-1234abcd"
+    client = _client(describe=_status("RUNNING"))
+    with (
+        patch("tfc.temporal.common.client.get_client", AsyncMock(return_value=client)),
+        patch(
+            "tfc.temporal.common.client._run_async_in_sync_context",
+            side_effect=lambda fn: asyncio.run(fn()),
+        ),
+    ):
+        assert workflow_id_state(batch_wf_id) == RUNNING
+
+    client.get_workflow_handle.assert_called_once_with(batch_wf_id)
+
+    err = RPCError("nf", RPCStatusCode.NOT_FOUND, b"")
+    absent_client = _client(describe_error=err)
+    with (
+        patch(
+            "tfc.temporal.common.client.get_client",
+            AsyncMock(return_value=absent_client),
+        ),
+        patch(
+            "tfc.temporal.common.client._run_async_in_sync_context",
+            side_effect=lambda fn: asyncio.run(fn()),
+        ),
+    ):
+        assert workflow_id_state(batch_wf_id) == ABSENT

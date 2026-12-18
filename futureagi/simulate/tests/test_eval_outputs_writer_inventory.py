@@ -116,6 +116,11 @@ WRITERS = {
         "a failed harness dispatch: puts back what its own placeholder replaced; "
         "the request's rows stay, as the job may still run",
     ),
+    "simulate/services/run_calibration.py::_put_back": Filed(
+        PUTS_BACK,
+        "a calibration re-grade that raised: puts back the verdict pend_evals "
+        "replaced for that call; the kept copy stays",
+    ),
     # --- graders ----------------------------------------------------------------
     "simulate/services/scoring_status.py::locked_store_eval_row": Filed(
         GRADES,
@@ -552,6 +557,7 @@ def test_both_routes_that_grade_again_go_through_the_one_pending_step():
     assert _callers_of("pend_evals") == {
         "simulate/services/run_regrade.py::regrade_run_evals",
         f"{_VIEWS}::UpdateEvalConfigView.post",
+        "simulate/services/run_calibration.py::regrade_labelled_calls",
     }
 
 
@@ -826,6 +832,12 @@ DISPATCHERS = {
     f"{_VIEWS}::UpdateEvalConfigView.post": Filed(
         "grades again",
         "editing an eval with run set: after pend_evals kept each verdict",
+    ),
+    "simulate/services/run_calibration.py::_grade_call": Filed(
+        "skip_existing=False",
+        "grader calibration: grades only the labelled calls' slots that "
+        "regrade_labelled_calls set pending through pend_evals, which kept "
+        "each verdict first",
     ),
     f"{_EXECUTOR}::run_new_evals_on_call_executions_task": Filed(
         "skip_existing=False",

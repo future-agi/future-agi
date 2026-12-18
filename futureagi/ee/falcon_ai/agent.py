@@ -397,14 +397,24 @@ class AgentLoop:
     @database_sync_to_async
     def _load_mcp_tools_sync(self):
         """Load MCP connector tools (sync, called via database_sync_to_async)."""
-        from ee.falcon_ai.mcp_tools import load_mcp_tools
+        from ee.falcon_ai.mcp_tools import (
+            disambiguate_mcp_tool_names,
+            load_gateway_mcp_tools,
+            load_mcp_tools,
+        )
 
         with authenticated_tool_scope(self.tool_context):
-            return load_mcp_tools(
+            falcon_tools = load_mcp_tools(
                 organization=self.tool_context.organization,
                 workspace=self.tool_context.workspace,
                 user=self.tool_context.user,
             )
+            gateway_tools = load_gateway_mcp_tools(
+                organization=self.tool_context.organization,
+                workspace=self.tool_context.workspace,
+                user=self.tool_context.user,
+            )
+            return disambiguate_mcp_tool_names([*falcon_tools, *gateway_tools])
 
     async def _load_mcp_tools(self):
         """Load external MCP connector tools for this org/workspace."""
@@ -2091,16 +2101,14 @@ class AgentLoop:
             with authenticated_tool_scope(dispatch_context):
                 return tool.run(params, dispatch_context)
         except Exception as e:
-            logger.error(
+            logger.exception(
                 "tool_execution_error",
                 tool=tool.name,
                 error=str(e),
-                exc_info=True,
+                error_type=type(e).__name__,
             )
-            return ToolResult.error(
-                f"Tool {tool.name} failed: {e}",
-                error_code="tool_execution_error",
-            )
+            # Same masking as a database tool: never return raw exception text.
+            return AgentLoop._sanitize_tool_exception(e)
 
     @database_sync_to_async
     def _execute_db_tool(self, tool, params):

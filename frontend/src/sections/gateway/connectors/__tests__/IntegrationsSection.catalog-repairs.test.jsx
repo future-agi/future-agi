@@ -212,20 +212,22 @@ describe("the off line and admin-only controls, by role", () => {
     expect(screen.queryByRole("link", { name: "the MCP page" })).toBeNull();
   });
 
-  it("shows a member no Custom MCP server action in the header", async () => {
+  it("shows a member no Custom MCP server action in the header menu", async () => {
     org.level = 3;
     renderPage();
     await screen.findAllByTestId(/^row-/);
+    await userEvent.click(screen.getByTestId("connectors-more-actions-btn"));
     expect(
-      screen.queryByRole("link", { name: "Custom MCP server" }),
+      screen.queryByRole("menuitem", { name: "Custom MCP server" }),
     ).toBeNull();
   });
 
-  it("keeps the admin's Custom MCP server action in the header", async () => {
+  it("keeps the admin's Custom MCP server action in the header More actions menu", async () => {
     renderPage();
     await screen.findAllByTestId(/^row-/);
+    await userEvent.click(screen.getByTestId("connectors-more-actions-btn"));
     expect(
-      screen.getByRole("link", { name: "Custom MCP server" }),
+      screen.getByRole("menuitem", { name: "Custom MCP server" }),
     ).toBeVisible();
   });
 

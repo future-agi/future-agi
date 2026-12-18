@@ -55,6 +55,17 @@ from tracer.utils.otel import AttributeDecoder
 logger = structlog.get_logger(__name__)
 
 
+# The seeded Demo-dataset's Groundedness column: each template variable and the
+# demo table column (its ID in demo_dataset/table_data.json) it reads. Every
+# required key of the Groundedness template (system eval 47) must be here, or
+# every re-run of the seeded column fails before scoring.
+DEMO_GROUNDEDNESS_MAPPING = {
+    "output": "4a502202-ad6e-4cea-a295-426cf977dfb4",  # generated answer
+    "input": "cf635e5b-92af-460d-a62b-8b22c64287d9",  # question
+    "context": "2e25aa95-7fb0-4804-8319-219cb7981c63",  # context
+}
+
+
 def update_dict_values(d, func):
     return {key: func(value) for key, value in d.items()}
 
@@ -490,15 +501,11 @@ def upload_demo_dataset(organization_id, user_id):
                             instance_config = {
                                 "config": {},
                                 "mapping": {
-                                    "output": rev_col_map[
-                                        "4a502202-ad6e-4cea-a295-426cf977dfb4"
-                                    ],
-                                    "input": rev_col_map[
-                                        "cf635e5b-92af-460d-a62b-8b22c64287d9"
-                                    ],  # 'question' column ID
-                                    "context": rev_col_map[
-                                        "2e25aa95-7fb0-4804-8319-219cb7981c63"
-                                    ],  # 'context' column ID
+                                    key: rev_col_map[demo_column_id]
+                                    for (
+                                        key,
+                                        demo_column_id,
+                                    ) in DEMO_GROUNDEDNESS_MAPPING.items()
                                 },
                             }
                         else:

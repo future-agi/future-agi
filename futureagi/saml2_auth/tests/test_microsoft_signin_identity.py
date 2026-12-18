@@ -290,7 +290,9 @@ def _assert_refused(client, response, before, reason):
 
 def _assert_signed_in(response, user, before, *, new_user="false"):
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
     assert query["sso_code"]
     assert "sso_token" not in query
     assert query["is_new_user"] == [new_user]

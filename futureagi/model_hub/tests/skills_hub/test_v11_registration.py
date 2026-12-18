@@ -21,6 +21,7 @@ def test_native_workflows_and_activities_registered_on_tasks_l():
         "skills_finish_job",
         "reconcile_skills_jobs",
         "purge_skills_payloads",
+        "record_skill_label_consequences",
     } <= names
     assert "model_hub.tasks.skills_hub_v11" in registry.TEMPORAL_ACTIVITY_MODULES
 
@@ -38,6 +39,8 @@ def test_maintenance_schedules_and_standalone_polling():
     assert schedules["reconcile_skills_jobs"].interval_seconds == 30
     assert schedules["purge_skills_payloads"].queue == "tasks_l"
     assert schedules["purge_skills_payloads"].interval_seconds == 86400
+    assert schedules["record_skill_label_consequences"].queue == "tasks_l"
+    assert schedules["record_skill_label_consequences"].interval_seconds == 900
 
 
 def test_embedded_standalone_worker_plans_register_skills_maintenance_activities():
@@ -50,4 +53,8 @@ def test_embedded_standalone_worker_plans_register_skills_maintenance_activities
         for fn in plans["tasks_l"].activities
         if (definition := activity._Definition.from_callable(fn)) is not None
     }
-    assert {"reconcile_skills_jobs", "purge_skills_payloads"} <= names
+    assert {
+        "reconcile_skills_jobs",
+        "purge_skills_payloads",
+        "record_skill_label_consequences",
+    } <= names

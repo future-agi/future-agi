@@ -1007,7 +1007,15 @@ def _run_single_evaluation(
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
         metadata = call_execution.call_metadata or {}
-        row_id = getattr(call_execution, "row_id", None) or metadata.get("row_id")
+        detached_template = metadata.get("persona_attribution") in (
+            "mapped",
+            "unknown",
+        )
+        row_id = (
+            None
+            if detached_template
+            else (getattr(call_execution, "row_id", None) or metadata.get("row_id"))
+        )
         if row_id and cell_column_ids:
             for cell in Cell.objects.filter(
                 row=row_id, column__in=cell_column_ids, deleted=False
