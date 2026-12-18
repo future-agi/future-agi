@@ -1,0 +1,59 @@
+# Hand-curated REST tool overlay for elasticsearch/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://raw.githubusercontent.com/elastic/elasticsearch-specification/main/output/openapi/elasticsearch-openapi.json.
+schema: connector-gen/rest-overlay/v1
+server: https://your-cluster.es.io
+serverSource: https://raw.githubusercontent.com/elastic/elasticsearch-specification/main/output/openapi/elasticsearch-openapi.json
+tools:
+  - name: get_cluster_health
+    title: "Get Elasticsearch cluster health"
+    description: "Check green/yellow/red cluster health, node counts, and shard allocation."
+    operation: { method: GET, path: "/_cluster/health" }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_indices
+    title: "List Elasticsearch indices"
+    description: "List indices, doc counts, and storage size via _cat/indices?format=json."
+    operation: { method: GET, path: "/_cat/indices" }
+    params:
+      describe:
+        format: "json"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: search_index
+    title: "Search Elasticsearch index"
+    description: "Execute an Elasticsearch Query DSL search against an index or data stream."
+    operation: { method: POST, path: "/{index}/_search" }
+    params:
+      describe:
+        index: "Index name or pattern"
+    body:
+      fields: ["query", "size"]
+      required: ["query"]
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: index_document
+    title: "Index Elasticsearch document"
+    description: "Index a JSON document into an Elasticsearch index."
+    operation: { method: POST, path: "/{index}/_doc" }
+    params:
+      describe:
+        index: "Index name"
+    body:
+      fields: ["document"]
+      required: ["document"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: delete_document
+    title: "Delete Elasticsearch document"
+    description: "Delete a document by ID from an Elasticsearch index."
+    operation: { method: DELETE, path: "/{index}/_doc/{id}" }
+    params:
+      describe:
+        index: "Index name"
+        id: "Document ID"
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }
+    posture: deny
