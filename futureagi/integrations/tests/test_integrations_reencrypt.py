@@ -444,6 +444,11 @@ class TestIntegrationsReencryptLifecycle:
         from agentcc.models.mcp_credential import AgentccMCPCredential
         from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
         from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+        from agentcc.models.mcp_vendor import (
+            AgentccMCPVendorBinding,
+            AgentccMCPVendorCleanup,
+            AgentccMCPVendorConnection,
+        )
         from agentcc.models.provider_credential import AgentccProviderCredential
         from agentcc.models.siem import AgentccSIEMDestination
         from model_hub.models.api_key import ApiKey, SecretModel
@@ -473,6 +478,12 @@ class TestIntegrationsReencryptLifecycle:
             (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
             (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
             (AgentccMCPConnectState, ("encrypted_verifier",)),
+            (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+            (
+                AgentccMCPVendorConnection,
+                ("encrypted_session", "encrypted_endpoint"),
+            ),
+            (AgentccMCPVendorCleanup, ("encrypted_session",)),
             (ProviderCredentials, ("api_key", "api_secret")),
             (HarnessCredentialFile, ("encrypted_content",)),
             (HarnessEnvironmentCredentials, ("encrypted_environment",)),
