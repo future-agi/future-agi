@@ -557,7 +557,12 @@ def _aggregate_request(window, unit_ids, topic_ids) -> dict:
 def shared_users(project, lens: str, *, window, unit_ids, stamp: str) -> dict:
     """The lens's distinct users by topic in the window, kept as
     ``topic_aggregates`` keeps them (so a prefetch serves it)."""
-    qs = _store().assignments(project, lens, window=window, unit_ids=unit_ids)
+    store = _store()
+    qs = store.with_fact_scope(
+        store.assignments(project, lens, window=window, unit_ids=unit_ids),
+        project,
+        window,
+    )
     return shared_read(
         "users",
         project,
@@ -597,12 +602,18 @@ def topic_aggregates(
         other = None
     # The Other topic also takes the hidden and unsorted units: read them.
     read_ids = None if other else topic_ids
-    qs = store.assignments(
+    # Every read here joins the facts: scoped on their side too, they are
+    # read from the facts' window index, not the whole table.
+    qs = store.with_fact_scope(
+        store.assignments(
+            project,
+            lens,
+            window=window,
+            unit_ids=unit_ids,
+            topic_ids=read_ids,
+        ),
         project,
-        lens,
-        window=window,
-        unit_ids=unit_ids,
-        topic_ids=read_ids,
+        window,
     )
     # Kept under the topics actually read, so a read widened for the Other
     # topic shares the whole lens's copy.
@@ -1699,6 +1710,9 @@ def daily(
         unit_ids=unit_ids,
         topic_ids=read_ids,
     )
+    if agg_measure:
+        # Joined to the facts for the measure: read them from their window.
+        qs = store.with_fact_scope(qs, project, span)
     annotations = {"n": Count("id")}
     derived = derived_parts(agg_measure)
     if derived:

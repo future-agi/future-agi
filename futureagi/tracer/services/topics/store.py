@@ -234,6 +234,18 @@ def assign(
                 )
                 if row is not None:
                     if row.assigned_by == HUMAN and assigned_by != HUMAN:
+                        # A person's placement stays, but it follows the
+                        # fact's start, as every assignment does: the reads
+                        # scope the joined facts by the same window
+                        # (``with_fact_scope``).
+                        timing = {
+                            "unit_id": fact.unit_id,
+                            "started_at": fact.started_at,
+                        }
+                        if any(getattr(row, k) != v for k, v in timing.items()):
+                            for name, value in timing.items():
+                                setattr(row, name, value)
+                            row.save(update_fields=[*timing, "updated_at"])
                         return row
                     for name, value in fields.items():
                         setattr(row, name, value)
@@ -358,6 +370,22 @@ def assignments(
         qs = qs.filter(Q(topic_id__in=ids) | Q(sub_topic_id__in=ids))
     if not include_other:
         qs = qs.filter(topic__isnull=False)
+    return qs
+
+
+def with_fact_scope(qs, project, window: Window | None = None):
+    """The assignments ``qs`` with their scope said of the joined facts too:
+    the project, live, and the window. It keeps the same rows: an assignment
+    is only ever written for a live fact of its own project, with the
+    fact's start (``assign``), and a tombstone takes the fact and its
+    assignments together. A read that joins the facts can then take them
+    from the facts' window index (project, start) instead of reading every
+    fact of every project."""
+    qs = qs.filter(fact__project_id=_pid(project), fact__deleted=False)
+    if window is not None:
+        qs = qs.filter(
+            fact__started_at__gte=window[0], fact__started_at__lt=window[1]
+        )
     return qs
 
 
