@@ -14022,6 +14022,58 @@
                 }
             ]
         },
+        "/agentcc/gateways/{id}/test-playground-stream/": {
+            "post": {
+                "operationId": "agentcc_gateways_test_playground_stream",
+                "description": "Stream a real chat completion through the gateway as Server-Sent Events.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/GatewayPlaygroundTestRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Server-Sent Events stream of playground chat completion chunks.",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/gateways/{id}/test-playground/": {
             "post": {
                 "operationId": "agentcc_gateways_test_playground",
@@ -172252,6 +172304,23 @@
                 "system_prompt": {
                     "title": "System prompt",
                     "type": "string"
+                },
+                "temperature": {
+                    "title": "Temperature",
+                    "type": "number",
+                    "maximum": 2.0,
+                    "minimum": 0.0
+                },
+                "max_tokens": {
+                    "title": "Max tokens",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "top_p": {
+                    "title": "Top p",
+                    "type": "number",
+                    "maximum": 1.0,
+                    "minimum": 0.0
                 },
                 "tools": {
                     "type": "array",
