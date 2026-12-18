@@ -343,7 +343,9 @@ describe("TrendCard with one completed run", () => {
     );
     fireEvent.click(more);
     expect(screen.getByRole("button", { name: "Topic 9" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Topic 10" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Topic 10" }),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Show fewer" }));
     expect(screen.queryByRole("button", { name: "Topic 9" })).toBeNull();
   });

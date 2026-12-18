@@ -370,12 +370,15 @@ RestItem.propTypes = {
   onToggle: PropTypes.func.isRequired,
 };
 
-function TrendLegend({ items, onCategory }) {
-  // "N more" opens into the categories it holds, each one clickable.
+function TrendLegend({ items, onCategory, expandRest = false }) {
+  // The run's bar: its "N more" opens into the categories it holds, each
+  // one clickable.
   const [restOpen, setRestOpen] = useState(false);
+  const opens = (item) =>
+    expandRest && item.id === REST_ID && restMembers(item).length > 0;
   const shown = restOpen
     ? items.flatMap((item) =>
-        item.id === REST_ID ? [...restMembers(item), item] : [item],
+        opens(item) ? [...restMembers(item), item] : [item],
       )
     : items;
   return (
@@ -389,7 +392,7 @@ function TrendLegend({ items, onCategory }) {
       sx={{ m: 0, p: 0, listStyle: "none" }}
     >
       {shown.map((item) => {
-        if (item.id === REST_ID)
+        if (opens(item))
           return (
             <RestItem
               key={item.id}
@@ -465,6 +468,8 @@ function TrendLegend({ items, onCategory }) {
 TrendLegend.propTypes = {
   items: PropTypes.array.isRequired,
   onCategory: PropTypes.func,
+  // The one run's bar: "N more" names and opens the categories it holds.
+  expandRest: PropTypes.bool,
 };
 
 function RunPager({ runs, runId, onSelectRun }) {
@@ -677,6 +682,7 @@ export default function TrendCard({
               : currentSegments
           }
           onCategory={onCategory}
+          expandRest={!chart}
         />
       </Box>
 

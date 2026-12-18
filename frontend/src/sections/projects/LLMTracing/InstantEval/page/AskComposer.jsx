@@ -1836,9 +1836,7 @@ export default function AskComposer({
   const readsTitle = (value) => readWords(value).label;
   const readsMenu = readChoices.map((value) => (
     <MenuItem key={value} value={value} sx={{ display: "block" }}>
-      <Typography variant="body2">
-        {readWords(value).label}
-      </Typography>
+      <Typography variant="body2">{readWords(value).label}</Typography>
       <Typography
         variant="caption"
         color="text.secondary"

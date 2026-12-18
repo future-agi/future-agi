@@ -2381,6 +2381,11 @@ describe("InsightsView", () => {
     renderAt(`?report=${CONFIG_ID}`);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("presentation");
+    // The scope reads as it is until Change scope opens it, as the design's
+    // drawer shows it.
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Change scope" }),
+    );
     // A report saved with "All" reads all time until a date is chosen.
     fireEvent.click(within(drawer).getByRole("button", { name: "All time" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Past 30D" }));

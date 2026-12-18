@@ -855,26 +855,13 @@ def _pipeline():
 
 def _setup_problem() -> dict | None:
     """Why no report can run on this install until an administrator changes
-    its setup, as a run's first step would fail with it (``{code,
-    message}``: Future AGI's managed models with no license key); None when
-    a run can start. The agent engine reads on its own models, so only the
-    built-in engine's are asked about. Never asks the managed service, and
-    never blocks on its own failure."""
+    its setup (``ee_boundary.insights_setup_refusal``), or None. Never blocks
+    on its own failure: a preflight that can't tell lets the run try."""
     try:
-        from ee.agenthub.insights import agent as insight_agent
-        from ee.agenthub.insights.llm import setup_refusal
-    except ImportError:
-        return None
-    try:
-        if insight_agent.enabled():
-            return None
-        refused = setup_refusal()
+        return ee_boundary.insights_setup_refusal()
     except Exception:  # noqa: BLE001 - a preflight that can't tell lets the run try
         logger.warning("insight_setup_preflight_failed", exc_info=True)
         return None
-    if refused is None:
-        return None
-    return {"code": refused.code, "message": str(refused)}
 
 
 def _billing():
