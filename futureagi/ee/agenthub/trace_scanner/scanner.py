@@ -27,6 +27,7 @@ from ee.agenthub.trace_scanner.compress import (
     build_trace_payload,
     extract_programmatic_metadata,
     flatten_spans,
+    is_provider_sentinel,
     recover_verbatim,
     structural_prefilter_with_ids,
     unwrap_output,
@@ -93,7 +94,8 @@ def _trace_has_captured_content(trace) -> bool:
         span = stack.pop()
         attrs = span.get("span_attributes") or {}
         for key in ("input.value", "output.value"):
-            if str(attrs.get(key) or "").strip():
+            val = str(attrs.get(key) or "").strip()
+            if val and not is_provider_sentinel(val):
                 return True
         stack.extend(span.get("child_spans") or [])
     return False
