@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.17.1, sha256 `b28040debf37de38ddfea4bea900d6b0da485acebbdd33cb57a615c38e878e7f`, built from commit `8aaa6f3a14ee3c08eb458987c3dd5ed0ce0b2bc4`.
+This generation is bundle version 2026.12.18.0, sha256 `3ca612a54ec564375a286decbbce8a6ee016f1503117dfdd09e139e08e3e99fd`, built from commit `8aaa6f3a14ee3c08eb458987c3dd5ed0ce0b2bc4`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -620,7 +620,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/gladia` | `gladia/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/glitchtip` | `glitchtip/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/global-e` | `global-e/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/gmail` | `gmail/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/gmail` | `gmail/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/golioth` | `golioth/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goodhire` | `goodhire/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goodtime-hire` | `goodtime-hire/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -738,7 +738,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/jbhunt-360` | `jbhunt-360/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/jenkins` | `jenkins/futureagi-rest@1.0.3` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/jfrog-artifactory` | `jfrog-artifactory/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/jira` | `jira/futureagi-rest@2.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/jira` | `jira/futureagi-rest@2.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/jobvite` | `jobvite/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/judge-me` | `judge-me/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/juniper-square` | `juniper-square/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1326,7 +1326,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/tuya-iot` | `tuya-iot/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twelve-data` | `twelve-data/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twenty-crm` | `twenty-crm/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/twilio` | `twilio/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/twilio` | `twilio/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twist-bioscience` | `twist-bioscience/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/twitch` | `twitch/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/uber-direct` | `uber-direct/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
