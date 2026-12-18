@@ -10,6 +10,7 @@ from model_hub.serializers.dataset_results import (
     DatasetResultsResponseSerializer,
 )
 from model_hub.services.results_catalog import ResultsReadError
+from model_hub.services.results_csv import build_results_csv_response
 from model_hub.services.results_grid import grid_results
 from model_hub.services.results_matrix import matrix_results
 from model_hub.services.results_selection import select_results
@@ -27,13 +28,15 @@ class DatasetResultsView(APIView):
         responses={200: DatasetResultsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
         reject_unknown_fields=True,
         operation_id="dataset_results_read",
-        operation_description="Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.",
+        operation_description="Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Supports export=csv (up to 8 runs) for RFC-4180 CSV download. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.",
     )
     @primary_required
     def get(self, request, dataset_id):
         try:
             query = request.validated_query_data
             selection = select_results(request, dataset_id, query)
+            if query.get("export") == "csv":
+                return build_results_csv_response(selection)
             project = matrix_results if query["shape"] == "matrix" else grid_results
             return GeneralMethods().success_response(project(selection, query))
         except ResultsReadError as exc:
