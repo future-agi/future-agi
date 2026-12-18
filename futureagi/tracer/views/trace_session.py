@@ -3809,7 +3809,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
                     logger.info(
                         "session_list_page_depth_exceeded",
-                        project_id=str(project_id) if project_id is not None else "",
+                        project_id=str(project_id) if project_id else None,
                         page_number=page_number,
                         page_size=page_size,
                     )
@@ -4131,7 +4131,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     state=read_state,
                     surface="session_csv" if export else "session_list",
                     csv=bool(export),
-                    project_id=str(project_id) if project_id else None,
+                    project_id=str(project_id) if project_id is not None else "",
                 )
                 for row in hydration_rows:
                     sides = row.pop(SESSION_MESSAGES_UNAVAILABLE_KEY, None)
