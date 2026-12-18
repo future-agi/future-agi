@@ -312,12 +312,7 @@ describe("AgentEnvValues", () => {
     };
 
     render(
-      <AgentEnvValues
-        agentId="agent-1"
-        agent={agent}
-        versionId="v4"
-        canEdit
-      />,
+      <AgentEnvValues agentId="agent-1" agent={agent} versionId="v4" canEdit />,
     );
 
     expect(state.asked).toEqual(["agent-1", "v4"]);
@@ -340,5 +335,74 @@ describe("AgentEnvValues", () => {
       },
       expect.any(Object),
     );
+  });
+
+  const failedV4 = () => ({
+    data: {
+      pages: [
+        {
+          results: [
+            {
+              id: "v4",
+              version_number: 4,
+              version_name_display: "v4",
+              is_latest: true,
+              check: { status: "failed" },
+            },
+            {
+              id: "v2",
+              version_number: 2,
+              version_name_display: "v2",
+              is_production: true,
+              check: { status: "passed" },
+            },
+          ],
+        },
+      ],
+    },
+    isLoading: false,
+  });
+
+  it("does not carry a value typed on one version into a save from another", () => {
+    state.versions = failedV4();
+    const at = (versionId) => (
+      <AgentEnvValues
+        agentId="agent-1"
+        agent={agent}
+        versionId={versionId}
+        canEdit
+      />
+    );
+    const { rerender } = render(at(undefined));
+
+    typeKey("typed-on-v2");
+    rerender(at("v4"));
+
+    expect(
+      screen.queryByRole("button", { name: "Save as a new version" }),
+    ).toBeNull();
+    expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveValue("");
+
+    rerender(at(undefined));
+
+    expect(screen.getByTestId(`agent-env-value-${KEY}`)).toHaveValue(
+      "typed-on-v2",
+    );
+  });
+
+  it("says production stays put when saving from a non-production version", () => {
+    state.versions = failedV4();
+    render(
+      <AgentEnvValues agentId="agent-1" agent={agent} versionId="v4" canEdit />,
+    );
+
+    typeKey("sk-v4-fixed");
+
+    expect(
+      screen.getByText(/Production stays on v2: once the check passes/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Once its check passes it becomes the production/),
+    ).toBeNull();
   });
 });

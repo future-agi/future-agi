@@ -24,7 +24,11 @@ from simulate.services.agent_version_steps import (
     document_reading_applies,
     workflow_applies,
 )
-from simulate.services.agent_versions import credentials_version, set_production
+from simulate.services.agent_versions import (
+    change_version,
+    credentials_version,
+    set_production,
+)
 from simulate.services.harness_agent_versions import (
     _schedule_preflight,
     create_agent_version,
@@ -492,3 +496,39 @@ def test_credentials_version_with_source_version_id_forks_from_non_production_dr
         )
     assert exc_info.value.code == "version_not_found"
     assert exc_info.value.status_code == 404
+
+
+def test_the_same_change_from_a_non_production_version_twice_returns_one_version(
+    agent,
+):
+    first = _connect(agent)
+    assert _pass(first).status == Status.PASSED
+    failed_code = create_agent_version(
+        agent,
+        parent=first,
+        env=None,
+        source=_source("new-code"),
+        trigger=Trigger.UPLOAD,
+        activate=False,
+    )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=failed_code
+    ).update(preflight_status=Status.FAILED)
+    values = {"AGENTCC_MODEL": "gemini-3.8-flash"}
+
+    one = change_version(
+        agent,
+        kind="credentials",
+        secret_values=values,
+        source_version_id=failed_code.id,
+    )
+    two = change_version(
+        agent,
+        kind="credentials",
+        secret_values=values,
+        source_version_id=failed_code.id,
+    )
+
+    assert one.created is True
+    assert two.created is False
+    assert two.version.id == one.version.id

@@ -1456,7 +1456,8 @@ def _match(
 ) -> HarnessAgentVersionRuntime | None:
     """The live version that stands for ``runtime``'s content: production where it has
     it, else the newest one. A ``values`` change takes only what an earlier click made:
-    from today's production, never production itself and asked for by no environment.
+    from the version it was made from, never production itself and asked for by no
+    environment.
     Where none is taken ``runtime`` is left with an identity of its own."""
     # Locked, so a check finishing meanwhile waits and then sees this request.
     live = (
@@ -1473,6 +1474,15 @@ def _match(
     today = own.filter(agent_version=production or parent).first()
     if not force_new and today is not None and _runtime_hash(today) == runtime.hash:
         return today
+    made_from = (
+        getattr(today, "id", None)
+        if parent is None or getattr(today, "agent_version_id", None) == parent.id
+        else HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=parent
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
     every = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=runtime.agent_definition_id
@@ -1497,7 +1507,7 @@ def _match(
         if not force_new and (
             not values
             or (
-                match.parent_id == getattr(today, "id", None)
+                match.parent_id == made_from
                 and match.agent_version.status == AgentVersion.StatusChoices.DRAFT
                 and not stored.get("requested_by_environments")
                 and not stored.get("created_for_environment")

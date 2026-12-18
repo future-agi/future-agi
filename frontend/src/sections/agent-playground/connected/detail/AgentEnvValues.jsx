@@ -68,14 +68,22 @@ const monoInputSx = {
 
 const noteSx = { typography: "s2", color: "text.secondary" };
 
-function useDraft(agentId) {
+function useDraft(agentId, versionId) {
   const page = useOutletContext();
   const own = useState(null);
   const [held, setHeld] = page?.valuesDraft ?? own;
-  const of = (one) => (one?.agentId === agentId ? one.draft : emptyDraft());
+  const of = (one) =>
+    one?.agentId === agentId && one?.versionId === versionId
+      ? one.draft
+      : emptyDraft();
   return [
     of(held),
-    (change) => setHeld((current) => ({ agentId, draft: change(of(current)) })),
+    (change) =>
+      setHeld((current) => ({
+        agentId,
+        versionId,
+        draft: change(of(current)),
+      })),
   ];
 }
 
@@ -496,9 +504,10 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
   const onBase = !!shownId && shownId === baseId;
   const shownVersion = recent.find((v) => v.id === shownId) ?? null;
   const shownLabel = onBase ? baseLabel : shownVersion?.label ?? "this version";
+  const promotes = !productionId || shownId === productionId;
   const values = useAgentVersionValues(agentId, shownId);
   const checking = recent.find((v) => v.check === "pending") ?? null;
-  const [draft, setDraft] = useDraft(agentId);
+  const [draft, setDraft] = useDraft(agentId, versionId ?? null);
   const [pasting, setPasting] = useState(false);
   const [note, setNote] = useState(null);
   const [saveError, setSaveError] = useState(null);
@@ -794,8 +803,9 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
             ))}
             <Typography sx={noteSx}>
               Saving makes a new version from {shownLabel}, and it is checked.
-              Once its check passes it becomes the production version, and the
-              environments that follow production move to it.
+              {promotes
+                ? " Once its check passes it becomes the production version, and the environments that follow production move to it."
+                : ` Production stays on ${baseLabel}: once the check passes, the environments are offered the new version, and it becomes production only when you set it as production.`}
               {summary.namesChange
                 ? " A name added or removed: each environment is prepared again before its next run."
                 : ""}
