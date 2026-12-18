@@ -473,10 +473,19 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
     const cells = new Map(
       (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
     );
+    // A story that counts (falls short's "2× as often"): its number is units
+    // a day against a count goal, not the measure.
+    const countStory = hero && counts && card.kind === "regression";
     return {
       ...topic,
       // Read from the server's live tables, not from a saved report.
       live: true,
+      // The server picked this card as the one worth fixing first.
+      hero,
+      // The card's own number (a peak's share of one ask against all).
+      cardValue: card?.value ?? null,
+      countValue: countStory ? card.value : null,
+      countGoal: countStory && Number.isFinite(card.goal) ? card.goal : null,
       basic,
       outcomes: basic ? null : topic.outcomes,
       chips: topic.chips ?? [],
@@ -498,14 +507,15 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       filtered,
       daily,
       marker:
-        day && aligned
+        day && (aligned || countStory)
           ? { date: day, label: card.marker.name, release: true }
           : null,
       goal: aligned ? card.goal ?? null : null,
       // Why the goal is where it is, for its tooltip.
       goalWhy: aligned ? card.goal_why || null : null,
       why: topic.why ?? card?.why ?? null,
-      headline: aligned && card.title ? card.title : topic.name,
+      headline:
+        (aligned || countStory) && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
       facts: { cost: { per_session: topic.cost?.per_session_usd } },
       cells: (split?.values ?? []).map(({ v }) => {
@@ -532,9 +542,11 @@ export function rankedHighlights(rows, payload, measureId) {
       .slice(0, 3);
   }
   // The server's cards are still loading. Returning no lead keeps the page
-  // from showing a guessed lead that swaps when the cards arrive. A failed
-  // read (null) still falls back to the topics themselves.
+  // from showing a guessed lead that swaps when the cards arrive. With no
+  // read (null: off, or failed) there is no server ranking (undefined), so
+  // the topics themselves are ranked; a read with no cards ranks none.
   if (payload === undefined) return null;
+  if (payload === null) return undefined;
   const cards = [...(payload?.cards ?? [])].sort(
     (a, b) =>
       Number(b.id === payload.hero_id) - Number(a.id === payload.hero_id),
@@ -640,13 +652,21 @@ const utcToday = () => new Date().toISOString().slice(0, 10);
 // today: then `partial` says the count is so far today.
 export function newTopicDays(sparkline, today = utcToday()) {
   const all = (sparkline ?? []).slice(-14);
-  const whole = all.at(-1)?.date === today ? all.slice(0, -1) : all;
-  const points = whole.some((p) => p.value > 0) ? whole : all;
+  // Today counts once it has any (the card's chart runs to today); with
+  // none yet it is still filling up and is left out.
+  const points =
+    all.at(-1)?.date === today && !(all.at(-1).value > 0)
+      ? all.slice(0, -1)
+      : all;
   const first = points.findIndex((p) => p.value > 0);
-  const last = points.at(-1) ?? null;
+  // The latest day with any, so a filter that keeps only today's never
+  // reads "0 sessions on" the day before; none at all leaves the card its
+  // period's total.
+  const lastSeen = points.findLastIndex((p) => p.value > 0);
+  const last = lastSeen < 0 ? null : points[lastSeen];
   return {
     last,
-    days: first < 0 ? [] : points.slice(first),
+    days: first < 0 ? [] : points.slice(first, lastSeen + 1),
     partial: last?.date === today,
   };
 }

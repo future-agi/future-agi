@@ -255,8 +255,28 @@ TopicChip.propTypes = {
 
 // What the lead's chart draws: the selected measure a day when the server
 // sends it, else the topic's units a day over the server's 14 days.
+// Under filters a day with only a few units reads as a jump (0% on one
+// session); such days are left out of the line.
+const FEW_A_DAY = 5;
 function trendOf(topic, measure, units) {
-  const observations = topic.daily.filter((d) => Number.isFinite(d.value));
+  const observations = topic.daily.filter(
+    (d) =>
+      Number.isFinite(d.value) &&
+      !(
+        topic.filtered &&
+        Number.isFinite(d.sessions) &&
+        d.sessions < FEW_A_DAY
+      ),
+  );
+  // A story that counts draws its units a day against its count goal.
+  if (topic.countValue)
+    return {
+      points: topic.trend ?? topic.sparkline,
+      unit: "count",
+      label: `${capital(units.many)} a day`,
+      daily: false,
+      goal: Number.isFinite(topic.countGoal) ? topic.countGoal : null,
+    };
   if (observations.length >= 2)
     return {
       points: observations,
@@ -291,7 +311,13 @@ function axisTicks(lo, hi, unit) {
 function Trend({ topic, measure, units }) {
   const theme = useTheme();
   const [cursor, setCursor] = useState(null);
-  const { points, unit, label, daily } = trendOf(topic, measure, units);
+  const {
+    points,
+    unit,
+    label,
+    daily,
+    goal: countGoal = null,
+  } = trendOf(topic, measure, units);
   const live = Boolean(topic.live);
   // A saved report draws its daily sessions behind the line; a live chart
   // draws the line alone.
@@ -304,7 +330,11 @@ function Trend({ topic, measure, units }) {
     : 0;
   const color = seriesColor(theme, 0);
   const previous = daily ? topic.measure.previous : null;
-  const goal = daily && Number.isFinite(topic.goal) ? topic.goal : null;
+  const goal = daily
+    ? Number.isFinite(topic.goal)
+      ? topic.goal
+      : null
+    : countGoal;
   const reference = goal ?? previous;
   if (points.length < 2)
     return (
@@ -347,17 +377,21 @@ function Trend({ topic, measure, units }) {
   const index = cursor == null ? last : Math.min(last, cursor);
   const active = points[index];
   const valueText = `${shortDay(active.date)} · ${metric(active.value, unit)}`;
-  const hib = measure.higher_is_better;
+  // A story that counts is better lower, whatever the measure.
+  const hib = topic.countValue ? false : measure.higher_is_better;
   // A live line turns red only for a change big enough for its chip, so the
-  // line, the number and the chip agree.
-  const belowTarget =
-    Number.isFinite(previous) &&
-    hib != null &&
-    (hib ? topic.measure.value < previous : topic.measure.value > previous) &&
-    (!live || strongChange(topic.measure, measure.unit));
+  // line, the number and the chip agree; a count, once it is over its goal.
+  const belowTarget = topic.countValue
+    ? Number.isFinite(countGoal) && topic.countValue.now > countGoal
+    : Number.isFinite(previous) &&
+      hib != null &&
+      (hib ? topic.measure.value < previous : topic.measure.value > previous) &&
+      (!live || strongChange(topic.measure, measure.unit));
   const line = belowTarget ? theme.palette.error.main : color;
   const onset =
-    daily && topic.marker && points.find((p) => p.date === topic.marker.date);
+    (daily || Boolean(topic.countValue)) &&
+    topic.marker &&
+    points.find((p) => p.date === topic.marker.date);
   // Where the line takes the alarm colour: at the release, or else (live)
   // after the last reading on the right side of the goal or of the value
   // before, so a stretch that was fine is never drawn as the problem.
@@ -396,7 +430,8 @@ function Trend({ topic, measure, units }) {
         display: "flex",
         flexDirection: "column",
         mt: 1,
-        minHeight: { xs: 156, md: 204 },
+        // The plot itself is 184px tall on a wide screen, as designed.
+        minHeight: { xs: 156, md: 232 },
       }}
     >
       <Stack
@@ -753,6 +788,36 @@ DayBars.propTypes = {
 
 // A card's ⋯ menu. It sits beside the card's button, never inside it, so
 // opening it never opens the topic.
+const stop = (event) => event.stopPropagation();
+
+// A peak's two bars: the share of that ask, then of everyone.
+function PeakBars({ peak }) {
+  const rows = [
+    ["That ask", peak.now, "status.danger.solid"],
+    ["All", peak.before, "border.strong"],
+  ];
+  return (
+    <Stack gap={0.25} sx={{ width: "100%" }}>
+      {rows.map(([label, value, color]) => (
+        <Stack key={label} direction="row" alignItems="center" gap={0.75}>
+          <Box sx={{ ...caption, width: 52, flexShrink: 0 }}>{label}</Box>
+          <Box sx={{ flex: 1, height: 6, bgcolor: "action.hover" }}>
+            <Box
+              sx={{
+                height: 6,
+                borderRadius: "2px",
+                bgcolor: color,
+                width: `${Math.min(100, 100 * (Number(value) || 0))}%`,
+              }}
+            />
+          </Box>
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+PeakBars.propTypes = { peak: PropTypes.object.isRequired };
+
 function CardMenu({ topic }) {
   const [anchor, setAnchor] = useState(null);
   const copy = async () => {
@@ -838,7 +903,19 @@ function Side({ topic, measure, volume, onOpen, units, onFix, onHover }) {
   const menu = Boolean(live) && topic.action?.id === "copy_request";
   let figure;
   let chart;
-  if (fresh) {
+  // A peak (falls short on one ask) shows the comparison it exists for:
+  // that ask's share against everyone's.
+  const peak =
+    live && kind === "peaks" && Number.isFinite(topic.cardValue?.now)
+      ? topic.cardValue
+      : null;
+  if (peak) {
+    figure = [
+      metric(peak.now, "pct"),
+      `vs ${metric(peak.before, "pct")} across all`,
+    ];
+    chart = <PeakBars peak={peak} />;
+  } else if (fresh) {
     const { last, days: seen, partial } = newTopicDays(days);
     figure = last
       ? [
@@ -939,7 +1016,12 @@ function Side({ topic, measure, volume, onOpen, units, onFix, onHover }) {
         }}
       >
         <Stack {...horizontal} sx={{ pr: menu ? 3.5 : 0 }}>
-          <Typography noWrap title={topic.name} sx={{ ...titleStyle, flex: 1 }}>
+          {/* The title carries the card's story too, as its chip does. */}
+          <Typography
+            noWrap
+            title={story ? `${topic.name}: ${story}` : topic.name}
+            sx={{ ...titleStyle, flex: 1 }}
+          >
             {topic.name}
           </Typography>
           {chips.map((id) => (
@@ -1011,7 +1093,14 @@ function Side({ topic, measure, volume, onOpen, units, onFix, onHover }) {
         </Box>
       )}
       {menu && (
-        <Box sx={{ position: "absolute", top: 8, right: 8 }}>
+        // Focus moving into the ⋯ and its menu (a click, a tap, the menu's
+        // own items) is not the card's hover: it never re-renders the page
+        // under the opening menu.
+        <Box
+          sx={{ position: "absolute", top: 8, right: 8 }}
+          onFocus={stop}
+          onBlur={stop}
+        >
           <CardMenu topic={topic} />
         </Box>
       )}
@@ -1141,15 +1230,17 @@ export default function TopicAttention({
   // lead never swaps for the server's one.
   if (ranked === null) return <Loading onMore={onMore} />;
   const units = topics.find((t) => t.units)?.units ?? SESSIONS;
-  // A topic with no sessions in scope is never worth attention.
-  const [lead, ...others] = ranked?.length
+  // The server's ranking (an array) is the cards it chose: none means no
+  // story, and the section is not shown. Without one (a saved report, or
+  // a read that is off or failed) the topics themselves are ranked. A
+  // topic with no sessions in scope is never worth attention.
+  const byServer = Array.isArray(ranked);
+  const withSessions = topics.filter((t) => t.sessions > 0);
+  const [lead, ...others] = byServer
     ? ranked
-    : highlights(
-        topics.filter((t) => t.sessions > 0),
-        measure,
-      );
+    : highlights(withSessions, measure);
   if (!lead)
-    return topics.length ? (
+    return topics.length && !(byServer && withSessions.length) ? (
       <Empty
         onMore={onMore}
         units={units}
@@ -1157,9 +1248,44 @@ export default function TopicAttention({
       />
     ) : null;
   const live = Boolean(lead.live);
-  const volume = lead.measure.value == null;
+  // The server picked no card worth fixing first (a grouping where no fix
+  // can be simulated): its cards stand side by side, none of them a hero.
+  // (Basic error counts rank their own lead, with no server cards.)
+  if (byServer && live && !lead.hero && !lead.basic)
+    return (
+      <Box component="section" aria-label="Worth your attention">
+        <Heading onMore={onMore} />
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: {
+              xs: "minmax(0,1fr)",
+              md: `repeat(${Math.min(3, ranked.length)},minmax(0,1fr))`,
+            },
+            gap: 1.5,
+          }}
+        >
+          {ranked.map((topic) => (
+            <Side
+              key={topic.id}
+              topic={topic}
+              measure={measure}
+              onOpen={onOpen}
+              units={units}
+              onFix={onFix}
+              onHover={onHover}
+            />
+          ))}
+        </Box>
+      </Box>
+    );
+  // A story that counts ("2× as often" on falls short) reads units a day
+  // against a count goal, not the measure.
+  const perDay = live && lead.countValue ? lead.countValue : null;
+  const volume = !perDay && lead.measure.value == null;
   // A live card shows a change only as big as a table row would show.
-  const change = !live || strongChange(lead.measure, measure.unit);
+  const change =
+    !perDay && (!live || strongChange(lead.measure, measure.unit));
   const declining =
     change &&
     Number.isFinite(lead.measure.delta) &&
@@ -1184,12 +1310,34 @@ export default function TopicAttention({
         ? "Why it dropped"
         : "Why it rose"
       : "Explain change";
-  const goal = !volume && Number.isFinite(lead.goal) ? lead.goal : null;
-  const goalText =
-    goal == null
+  const goal =
+    !volume && !perDay && Number.isFinite(lead.goal) ? lead.goal : null;
+  const goalText = perDay
+    ? Number.isFinite(lead.countGoal)
+      ? `goal < ${formatCount(Math.round(lead.countGoal))}`
+      : null
+    : goal == null
       ? null
       : `goal ${measure.higher_is_better === false ? "< " : ""}${metric(goal, measure.unit)}`;
-  const simulate = Boolean(onFix) && !NO_SIMULATION.has(lead.kind);
+  // A live card offers Simulate fix only where the server says a fix can be
+  // tried; a saved report's, by its kind.
+  const simulate =
+    Boolean(onFix) &&
+    (live
+      ? lead.action?.id === "simulate_fix"
+      : !NO_SIMULATION.has(lead.kind));
+  // The big number's tip: what it is, and what it was before.
+  const valueTip = perDay
+    ? `${capital(units.many)} a day${Number.isFinite(perDay.before) ? ` · Was ${formatCount(Math.round(perDay.before))} a day` : ""}`
+    : volume
+      ? null
+      : [
+          measure.label,
+          Number.isFinite(lead.measure.previous) &&
+            `Was ${metric(lead.measure.previous, measure.unit)}${lead.comparison ? ` (${lead.comparison.toLowerCase()})` : ""}`,
+        ]
+          .filter(Boolean)
+          .join(" · ");
   // The title already says a drop, a cost or where it is concentrated.
   const chips = lead.chip
     ? shownChips([lead.chip], ["got_worse", "costs_most", "concentrated"])
@@ -1267,19 +1415,27 @@ export default function TopicAttention({
                   {metric(lead.measure.previous, measure.unit)} →
                 </Box>
               )}
-            <Box
-              sx={{
-                ...number,
-                color: declining ? "error.main" : "text.primary",
-              }}
-            >
-              {volume
-                ? formatCount(lead.sessions)
-                : metric(lead.measure.value, measure.unit)}
-            </Box>
+            <Tooltip title={valueTip || ""} arrow describeChild>
+              <Box
+                sx={{
+                  ...number,
+                  color:
+                    declining || (perDay && perDay.delta > 0)
+                      ? "error.main"
+                      : "text.primary",
+                }}
+              >
+                {perDay
+                  ? formatCount(Math.round(perDay.now))
+                  : volume
+                    ? formatCount(lead.sessions)
+                    : metric(lead.measure.value, measure.unit)}
+              </Box>
+            </Tooltip>
+            {perDay && <Box sx={caption}>{`${units.many} a day`}</Box>}
             {volume && <Box sx={caption}>{units.many}</Box>}
             {/* A live lead always names its measure beside its number. */}
-            {!volume && live && (
+            {!volume && !perDay && live && (
               <Box sx={caption}>{measure.label.toLowerCase()}</Box>
             )}
             {change && (
@@ -1305,6 +1461,13 @@ export default function TopicAttention({
               </Tooltip>
             )}
           </Stack>
+          {/* The filters keep only the release's units: there is no before,
+              and the card says so where its change would be. */}
+          {live && lead.filteredNote && (
+            <Typography variant="s1" color="text.secondary" sx={{ mt: 0.5 }}>
+              {lead.filteredNote}
+            </Typography>
+          )}
           <Trend key={lead.id} topic={lead} measure={measure} units={units} />
           <Stack
             {...horizontal}
@@ -1313,17 +1476,24 @@ export default function TopicAttention({
             sx={{ mt: 1.5 }}
           >
             {simulate && (
-              <Button
-                size="small"
-                variant="contained"
-                color="inherit"
-                disabled={busy || !lead.sessions}
-                sx={{ mr: "auto" }}
-                onClick={() => onFix(lead)}
-                startIcon={<Iconify icon="solar:play-linear" width={15} />}
+              <Tooltip
+                title="Replays 200 sessions in Simulate"
+                arrow
+                describeChild
               >
-                Simulate fix
-              </Button>
+                <Box component="span" sx={{ mr: "auto" }}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="inherit"
+                    disabled={busy || !lead.sessions}
+                    onClick={() => onFix(lead)}
+                    startIcon={<Iconify icon="solar:play-linear" width={15} />}
+                  >
+                    Simulate fix
+                  </Button>
+                </Box>
+              </Tooltip>
             )}
             {onWhy && (
               // The cause the saved explanation names, in the button's

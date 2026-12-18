@@ -983,7 +983,12 @@ def _cards_body(
         }
         picks = []
         for (tid, wid), n in cross.items():
-            if tid not in by_id or wid not in want_names or n < PEAK_MIN_N:
+            if (
+                tid not in by_id
+                or analytics._is_other(by_id[tid])
+                or wid not in want_names
+                or n < PEAK_MIN_N
+            ):
                 continue
             w_n = int((want_rows.get(wid) or {}).get("n") or 0)
             t_n = n_of(tid)
@@ -1050,11 +1055,17 @@ def _cards_body(
             if filtered:
                 note = filtered[1]
                 if filtered[0] == "only":
+                    # No before: the card names the topic, not a drop.
                     value["before"] = None
                     value["delta"] = None
+                    title = row["name"]
                 marker = None
             elif marker and hib:
                 title = f"{row['name']} dropped after {_short_marker(marker['name'])}"
+        elif kind == "regression" and unit_ids is None:
+            # A count that jumped (falls short) marks the release it jumped
+            # at, as a drop does.
+            marker = _attributed_marker(project, lens, tid, release_span, measure_id)
         # Only a drop's card draws the goal: the other kinds' numbers are not
         # the measure the goal is set on.
         goal = fr["goal"] if kind in ("regression", "mix_changed") else None
@@ -1141,10 +1152,12 @@ def _cards_body(
         row = card.pop("_row")
         bad = card.pop("_bad")
         fr = card.pop("_frame")
+        # The catch-all Other is not a kind of request anyone can fix.
         eligible = (
             lens != "feel"
             and card["kind"] not in NOT_HERO
             and card["topic_id"] not in handoffs
+            and not analytics._is_other(row)
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
         )
@@ -1203,7 +1216,10 @@ def _concentration_cards(
         for tid, row in sorted(
             by_id.items(), key=lambda pair: -int(pair[1]["sessions"] or 0)
         )
-        if tid not in used and int(row["sessions"] or 0) >= MIN_N and frame(tid)["bad"]
+        if tid not in used
+        and not analytics._is_other(row)
+        and int(row["sessions"] or 0) >= MIN_N
+        and frame(tid)["bad"]
     ][:CONCENTRATION_TOPICS]
     for tid in bad:
         item = _concentration(project, lens, tid, window, measure_id, unit_ids)

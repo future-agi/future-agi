@@ -44,6 +44,7 @@ const refund = {
   name: "Refund status",
   lens: "want",
   live: true,
+  hero: true,
   basic: false,
   sessions: 12500,
   measure: { value: 0.61, previous: 0.92, delta: 0.61 - 0.92 },
@@ -402,7 +403,11 @@ describe("Worth your attention on live Topics", () => {
   it.each(["new", "unmet", "cost", "mix_changed"])(
     "offers no simulation when the lead's change is %s",
     (kind) => {
-      renderCards({ ranked: [{ ...refund, kind }] });
+      renderCards({
+        ranked: [
+          { ...refund, kind, action: { id: "open_topic", label: "Open" } },
+        ],
+      });
       expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
       expect(
         screen.getByRole("button", { name: "Open topic" }),
@@ -410,8 +415,97 @@ describe("Worth your attention on live Topics", () => {
     },
   );
 
-  it("falls back to the topics themselves when there are no server cards", () => {
+  it("offers Simulate fix on a live lead only where the server says a fix can be tried", () => {
+    renderCards({
+      ranked: [{ ...refund, action: { id: "open_topic", label: "Open" } }],
+    });
+    expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
+  });
+
+  it("reads a story that counts as units a day against its count goal", () => {
+    const tool = {
+      ...refund,
+      id: "tool",
+      name: "Said it was done but the tool failed",
+      headline: "Said it was done but the tool failed: 2×",
+      countValue: { now: 1268.4, before: 646, unit: "count", delta: 622 },
+      countGoal: 640,
+      goal: null,
+      marker: null,
+      trend: days([600, 650, 640, 1200, 1250, 1268]),
+    };
+    renderCards({ topics: [tool], ranked: [tool] });
+    expect(
+      screen.getByRole("heading", {
+        level: 3,
+        name: "Said it was done but the tool failed: 2×",
+      }),
+    ).toBeVisible();
+    expect(screen.getByText("1,268")).toBeVisible();
+    expect(screen.getByText("sessions a day")).toBeVisible();
+    expect(screen.getByText("goal < 640")).toBeVisible();
+    expect(screen.queryByText("resolution rate")).toBeNull();
+  });
+
+  it("says there is no before when the filters keep only the release", () => {
+    const note = "Filtered to v2.4 only, so there is no before";
+    renderCards({
+      ranked: [
+        {
+          ...refund,
+          headline: "Refund status",
+          measure: { value: 0.58, previous: null, delta: null },
+          filteredNote: note,
+        },
+      ],
+    });
+    expect(screen.getByText(note)).toBeVisible();
+  });
+
+  it("shows a peak's share of that ask against everyone's", () => {
+    const peak = {
+      ...address,
+      id: "cant",
+      name: "Can't do this (no tool)",
+      kind: "peaks",
+      chip: "concentrated",
+      action: { id: "open_topic", label: "Open topic" },
+      cardValue: { now: 0.79, before: 0.04, unit: "pct", delta: null },
+    };
+    renderCards({ ranked: [refund, peak] });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Can't do this (no tool)",
+    });
+    expect(within(card).getByText("79%")).toBeVisible();
+    expect(within(card).getByText("vs 4% across all")).toBeVisible();
+  });
+
+  it("shows no section when the server has no story", () => {
     renderCards({ ranked: [] });
+    expect(
+      screen.queryByRole("region", { name: "Worth your attention" }),
+    ).toBeNull();
+  });
+
+  it("draws equal cards and no hero when the server picks none", () => {
+    renderCards({ ranked: [{ ...refund, hero: false }, cancel, address] });
+    expect(
+      screen.getByRole("region", { name: "Worth your attention" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Simulate fix" })).toBeNull();
+    for (const name of [
+      "Refund status",
+      "Cancel subscription",
+      "Change delivery address",
+    ])
+      expect(
+        screen.getByRole("button", { name: `Open topic: ${name}` }),
+      ).toBeInTheDocument();
+  });
+
+  it("falls back to the topics themselves when there is no server ranking", () => {
+    renderCards({ ranked: undefined });
     expect(
       screen.getByRole("region", { name: "Worth your attention" }),
     ).toBeInTheDocument();
@@ -422,7 +516,7 @@ describe("Worth your attention on live Topics", () => {
   it("never promotes a topic with no sessions in scope", () => {
     renderCards({
       topics: [{ ...refund, sessions: 0 }, cancel, address],
-      ranked: [],
+      ranked: undefined,
     });
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
       "Change delivery address",

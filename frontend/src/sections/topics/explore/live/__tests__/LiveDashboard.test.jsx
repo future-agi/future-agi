@@ -365,9 +365,17 @@ describe("Worth your attention", () => {
       measure: { value: 0.92, previous: 0.61, delta: 0.31, significant: true },
       why: { explanation_id: "e1", clickable: true },
     };
+    // The server's lead is a topic that grew, whose number improved.
+    const grew = {
+      ...DROP,
+      kind: "grew",
+      chip: "grew",
+      title: "Refunds grew",
+      value: { now: 0.92, before: 0.61, unit: "pct", delta: 0.31 },
+    };
     serve({
       overview: () => ok(overviewOf([rose])),
-      changes: () => ok({ hero_id: null, cards: [] }),
+      changes: () => ok({ hero_id: "c1", cards: [grew] }),
     });
     setup();
     await lead(/^Refunds/);
@@ -468,22 +476,19 @@ describe("Worth your attention", () => {
     noExplanation();
   });
 
-  // No server card matches a row shown: the card picks its own lead.
-  it("offers to explain a change on a lead picked with no server card", async () => {
-    serve({ changes: () => ok({ hero_id: null, cards: [] }) });
-    setup();
-    expect(await lead(/^Refunds/)).toBeVisible();
-    expect(within(attention()).getByRole("button", explain)).toBeVisible();
-  });
-
-  it("offers no explanation on a lead picked with no server card and a small change", async () => {
+  // The server found no story: the page invents no lead and shows no
+  // Worth your attention at all.
+  it("shows no lead when the server has no card", async () => {
     serve({
       overview: () => ok(overviewOf([dip])),
       changes: () => ok({ hero_id: null, cards: [] }),
     });
     setup();
-    expect(await lead(/^Refunds/)).toBeVisible();
-    noExplanation();
+    await table();
+    await waitFor(() => expect(readsOf("changes")).toBe(1));
+    expect(
+      screen.queryByRole("region", { name: "Worth your attention" }),
+    ).toBeNull();
   });
 });
 

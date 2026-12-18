@@ -414,7 +414,8 @@ StatusItem.propTypes = {
 // sessions. None while the server's cards load.
 function attentionLead(shown, ranked, measure) {
   if (ranked === null || !measure) return null;
-  if (ranked?.length) return ranked[0];
+  // The server's ranking: its first card, or none when it has none.
+  if (Array.isArray(ranked)) return ranked[0] ?? null;
   return (
     highlights(
       shown.filter((t) => t.sessions > 0),

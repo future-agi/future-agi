@@ -298,8 +298,9 @@ describe("live Topics", () => {
     const topics = liveRows(overview, undefined);
     // Loading: nothing to show yet, so no guessed lead swaps out later.
     expect(rankedHighlights(topics, undefined, "resolution_rate")).toBeNull();
-    // Failed (null) or empty: the page falls back to the topics themselves.
-    expect(rankedHighlights(topics, null, "resolution_rate")).toEqual([]);
+    // Failed or off (null): no server ranking, so the page ranks the topics
+    // itself. A read with no cards ranks none: the section is not shown.
+    expect(rankedHighlights(topics, null, "resolution_rate")).toBeUndefined();
     expect(
       rankedHighlights(topics, { hero_id: null, cards: [] }, "resolution_rate"),
     ).toEqual([]);
@@ -629,7 +630,31 @@ describe("attention side cards", () => {
     expect(days.map((d) => d.value)).toEqual([1100, 0, 1240]);
     expect(newTopicDays([])).toEqual({ last: null, days: [], partial: false });
   });
-  it("leaves out today, which is still filling up", () => {
+  it("reads today once it has any, as the card's chart runs to today", () => {
+    const sparkline = [
+      { date: "2026-12-16", value: 1280 },
+      { date: "2026-12-17", value: 1240 },
+    ];
+    expect(newTopicDays(sparkline, "2026-12-17")).toEqual({
+      last: { date: "2026-12-17", value: 1240 },
+      days: sparkline,
+      partial: true,
+    });
+    // A filter that keeps only today's never reads "0 on" the day before.
+    const filtered = [
+      { date: "2026-12-15", value: 1 },
+      { date: "2026-12-16", value: 0 },
+      { date: "2026-12-17", value: 66 },
+    ];
+    expect(newTopicDays(filtered, "2026-12-17").last).toEqual({
+      date: "2026-12-17",
+      value: 66,
+    });
+    expect(
+      newTopicDays([{ date: "2026-12-16", value: 0 }], "2026-12-17").last,
+    ).toBeNull();
+  });
+  it("leaves out today while it has none, as it is still filling up", () => {
     const sparkline = [
       { date: "2026-12-12", value: 1100 },
       { date: "2026-12-13", value: 1240 },
