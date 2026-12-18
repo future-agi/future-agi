@@ -613,7 +613,8 @@ function Blocked({
                 key={item.key}
                 size="small"
                 variant="outlined"
-                title={`${item.key} · ${splitBadge({ key: item.key })}`}
+                // A System key reads as one (prompt_version · System).
+                title={`${item.key} · ${splitBadge({ key: item.key, type: item.type })}`}
                 onClick={() => onSplit(item)}
               >
                 {cutMiddle(item.label || item.key, 28)}
@@ -789,6 +790,7 @@ export default function LiveSplitView({
   units = { one: "session", many: "sessions" },
   topicPath,
   filterCount = 0,
+  keyFiltered = false,
   onBack,
   onSplit,
   onRemoveFilter,
@@ -818,7 +820,7 @@ export default function LiveSplitView({
   const clear = unit === "pct" ? "8 points" : "12%";
   const notes = splitNotes(breakdown);
   if (MULTI_KEY.test(property.key ?? "")) notes.push(MULTI_NOTE);
-  const scope = scopeLine(breakdown, filterCount, units);
+  const scope = scopeLine(breakdown, filterCount, units, keyFiltered);
   const tip = `One dot per value of ${splitName}. Red is clearly worse than the rest of the same topic, green clearly better. A value turns red when it is ${clear} or more worse than the other values of the same topic, on 30 or more ${units.many}. ${OTHER_NAME} and Not set are never called out.`;
   const dotRow = (entry, compact) => (
     <DotRow
@@ -934,6 +936,8 @@ LiveSplitView.propTypes = {
   topicPath: PropTypes.func.isRequired,
   /** How many filters narrow the page; a filtered split says so. */
   filterCount: PropTypes.number,
+  // A filter is on the split's own key: its tip says how many values it kept.
+  keyFiltered: PropTypes.bool,
   /** Turns Split by off. */
   onBack: PropTypes.func.isRequired,
   /** Splits by a suggestion ({key, label}). */

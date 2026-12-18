@@ -192,17 +192,28 @@ export function splitNotes(breakdown) {
  * The filter-scope line of a filtered split: "12,400 sessions · 2 filters",
  * and its tooltip. Null with no filters.
  */
-export function scopeLine(breakdown, filterCount, units) {
+export function scopeLine(breakdown, filterCount, units, keyFiltered = false) {
   if (!filterCount) return null;
   const sessions = Number(breakdown?.sessions_total) || 0;
   const many = units?.many || "sessions";
   const one = units?.one || "session";
   const key = breakdown?.property?.label || breakdown?.property?.key;
-  const narrowed = /Filtered to \d+ values? of/.test(breakdown?.note ?? "");
+  const narrowed =
+    keyFiltered || /Filtered to \d+ values? of/.test(breakdown?.note ?? "");
+  // The values the filter kept (Other and Not set are not values).
+  const kept = (breakdown?.values ?? []).filter(
+    (value) => !value?.is_other && !value?.is_unset,
+  ).length;
+  const which =
+    narrowed && key
+      ? kept
+        ? ` Filtered to ${kept} ${kept === 1 ? "value" : "values"} of ${key}.`
+        : ` Only the values of ${key} the filter keeps are shown.`
+      : "";
   return {
     count: sessions.toLocaleString("en-US"),
     text: ` ${sessions === 1 ? one : many} · ${filterCount} ${filterCount === 1 ? "filter" : "filters"}`,
-    tip: `Each value is compared with the rest of its topic inside the filter.${narrowed && key ? ` Only the values of ${key} the filter keeps are shown.` : ""}`,
+    tip: `Each value is compared with the rest of its topic inside the filter.${which}`,
   };
 }
 

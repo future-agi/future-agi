@@ -798,7 +798,7 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
       }}
     />
   );
-  return (
+  const tile = (
     <ButtonBase
       onClick={onOpen}
       aria-label={`${item.name}: ${formatCount(item.this_week)} this week${badge ? `, ${badge}` : ""}${kind ? `, ${kind}` : ""}`}
@@ -863,6 +863,19 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
         )}
       </Stack>
     </ButtonBase>
+  );
+  // Its hover names what it holds and where a click goes.
+  return (
+    <RowTip
+      lines={[
+        item.name,
+        `${formatCount(item.this_week)} this week${badge ? ` · ${badge}` : ""}`,
+        kind,
+      ]}
+      go={openGo(item.name)}
+    >
+      {tile}
+    </RowTip>
   );
 }
 TrendTile.propTypes = {
@@ -2785,16 +2798,14 @@ function EvalsView({ data, items, open }) {
                     },
                   }}
                 >
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    gap={0.75}
-                    sx={{ minWidth: 0 }}
-                  >
+                  {/* The chip sits under the name, so the name keeps the
+                      tile's width. */}
+                  <Stack gap={0.5} alignItems="flex-start" sx={{ minWidth: 0 }}>
                     <Typography
                       variant="s1"
                       noWrap
-                      sx={{ flex: 1, minWidth: 0 }}
+                      title={item.name}
+                      sx={{ maxWidth: "100%" }}
                     >
                       {item.name}
                     </Typography>

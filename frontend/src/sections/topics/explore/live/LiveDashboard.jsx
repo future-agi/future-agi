@@ -1282,6 +1282,9 @@ function ReadyDashboard({
       units={counted}
       topicPath={topicPath}
       filterCount={filters.length}
+      keyFiltered={
+        rowsWithoutSplitKey(rows, breakdown.property?.key).length < rows.length
+      }
       onBack={() => setSplit(null)}
       onSplit={(item) => setSplit(splitFromKey(item))}
       onRemoveFilter={() =>
