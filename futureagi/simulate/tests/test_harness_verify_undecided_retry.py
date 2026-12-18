@@ -173,3 +173,69 @@ def test_failed_and_canceled_verifies_remain_retryable(state):
 
     assert result is new_verify
     create_mock.assert_called_once()
+
+
+def test_undecided_completed_verify_stays_final_when_its_cases_were_dropped():
+    suite_id = uuid.uuid4()
+    env = SimpleNamespace(id=uuid.uuid4(), suite_version_id=suite_id, payload={})
+    agent_version_id = uuid.uuid4()
+    chosen = _frozen_held_back(suite_id)
+
+    prior = SimpleNamespace(
+        id=uuid.uuid4(),
+        state=hb_mod.HostedHarnessJob.State.COMPLETED,
+        payload={"metadata": {"selected_scenario_keys": ["case-a", "case-b"]}},
+    )
+
+    with (
+        patch.object(hv_mod, "version_verify", return_value=prior),
+        patch.object(hv_mod, "ensure_held_back", return_value=chosen),
+        patch.object(
+            hb_mod,
+            "verify_result",
+            return_value={"passed": 0, "failed": 0, "total": 2},
+        ),
+        patch.object(hv_mod, "_suite_keys", return_value=["case-c"]),
+        patch.object(hv_mod, "create_selected_harness_run") as create_mock,
+    ):
+        result = hv_mod.start_verify(env, agent_version_id=agent_version_id, trials=2)
+
+    assert result is prior
+    create_mock.assert_not_called()
+
+
+def test_undecided_completed_sample_verify_stays_final_after_lock_changes():
+    suite_id = uuid.uuid4()
+    env = SimpleNamespace(id=uuid.uuid4(), suite_version_id=suite_id, payload={})
+    agent_version_id = uuid.uuid4()
+    locked_chosen = hb_mod.HeldBack(
+        suite_version_id=suite_id,
+        scenario_keys=("case-c",),
+        seen_keys=("case-a",),
+        read_keys=(),
+        locked_version_id=uuid.uuid4(),
+    )
+
+    prior_sample = SimpleNamespace(
+        id=uuid.uuid4(),
+        state=hb_mod.HostedHarnessJob.State.COMPLETED,
+        payload={"metadata": {"selected_scenario_keys": ["case-a", "case-b"]}},
+    )
+
+    with (
+        patch.object(hv_mod, "version_verify", return_value=prior_sample),
+        patch.object(hv_mod, "ensure_held_back", return_value=locked_chosen),
+        patch.object(
+            hb_mod,
+            "verify_result",
+            return_value={"passed": 0, "failed": 0, "total": 2},
+        ),
+        patch.object(
+            hv_mod, "_suite_keys", return_value=["case-a", "case-b", "case-c"]
+        ),
+        patch.object(hv_mod, "create_selected_harness_run") as create_mock,
+    ):
+        result = hv_mod.start_verify(env, agent_version_id=agent_version_id, trials=2)
+
+    assert result is prior_sample
+    create_mock.assert_not_called()
