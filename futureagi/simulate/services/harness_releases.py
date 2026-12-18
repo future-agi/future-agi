@@ -52,6 +52,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.services.connected_agent_config import is_http_url
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
@@ -1919,15 +1920,49 @@ def adaptation_of(job: HostedHarnessJob) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def chat_endpoint_config(agent_version: AgentVersion) -> dict[str, Any] | None:
+    """The config a run reaches a version's HTTP chat endpoint with: the URL and model its
+    runtime pins, each falling back to the agent's, and the agent's prompt. A version that
+    pins an HTTP chat connector is a chat endpoint whatever its agent now says; one that
+    pins none is when its agent is an "others" text agent. None for any other version. The
+    URL is returned as found, unchecked."""
+    definition = agent_version.agent_definition
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=agent_version.id
+        )
+        .only("agent_payload")
+        .first()
+    )
+    payload = (runtime.agent_payload or {}) if runtime is not None else {}
+    if payload.get("connector") in HTTP_CHAT_CONNECTORS:
+        pinned = payload.get("config") or {}
+    elif (
+        str(definition.provider or "").strip().lower() == "others"
+        and str(definition.agent_type or "").strip().lower() == "text"
+    ):
+        pinned = {}
+    else:
+        return None
+    config: dict[str, Any] = {
+        "url": str(pinned.get("url") or definition.websocket_url or "").strip()
+    }
+    model_name = str(pinned.get("model") or definition.model or "").strip()
+    if model_name:
+        config["model"] = model_name
+    prompt_text = str(definition.description or "").strip()
+    if prompt_text:
+        config["target_system_prompt"] = prompt_text
+    return config
+
+
 def connected_agent_connection(
     organization, agent_version: AgentVersion
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """How a run reaches the hosted agent of a version connected on the Agents page: an
     adaptation's `agent`, and the key from the version's stored credentials, stored as a
-    secret only once a job is made. A version that pins an HTTP chat connector is reached at
-    its pinned URL and model, each falling back to the definition's; an "others" text agent
-    without one at the definition's URL; Retell and Vapi agents by the definition's provider
-    agent id (contract §7.5)."""
+    secret only once a job is made. A chat endpoint is reached with `chat_endpoint_config`;
+    Retell and Vapi agents by the definition's provider agent id (contract §7.5)."""
     from simulate.services.harness_agent_versions import (
         _own_provider_row,
         _row_values,
@@ -1937,33 +1972,14 @@ def connected_agent_connection(
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
     agent_type = str(definition.agent_type or "").strip().lower()
-    runtime = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version=agent_version
-        )
-        .only("agent_payload")
-        .first()
-    )
-    payload = (runtime.agent_payload or {}) if runtime is not None else {}
-    pins_endpoint = payload.get("connector") in HTTP_CHAT_CONNECTORS
-    if pins_endpoint or (provider == "others" and agent_type == "text"):
-        pinned = (payload.get("config") or {}) if pins_endpoint else {}
-        endpoint_url = str(pinned.get("url") or definition.websocket_url or "").strip()
-        if not endpoint_url.lower().startswith(("http://", "https://")):
+    config = chat_endpoint_config(agent_version)
+    if config is not None:
+        if not is_http_url(config["url"]):
             raise _error(
                 "adaptation_agent_unsupported",
                 "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
                 409,
             )
-        config: dict[str, Any] = {"url": endpoint_url}
-        model_name = str(
-            pinned.get("model") or getattr(definition, "model", "") or ""
-        ).strip()
-        if model_name:
-            config["model"] = model_name
-        prompt_text = str(getattr(definition, "description", "") or "").strip()
-        if prompt_text:
-            config["target_system_prompt"] = prompt_text
         secret_values: dict[str, str] = {}
         stored = _version_values(organization.id, agent_version.id) or {}
         api_key = str(

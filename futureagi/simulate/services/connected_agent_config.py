@@ -47,11 +47,15 @@ def _text(value: Any) -> str:
     return str(value or "").strip()
 
 
+def is_http_url(url: Any) -> bool:
+    return _text(url).lower().startswith(("http://", "https://"))
+
+
 def is_chat_endpoint(provider: Any, agent_type: Any, url: Any) -> bool:
     return (
         _text(provider).lower() == "others"
         and _text(agent_type).lower() == "text"
-        and _text(url).lower().startswith(("http://", "https://"))
+        and is_http_url(url)
     )
 
 

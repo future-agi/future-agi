@@ -52,6 +52,7 @@ from simulate.services.hosted_harness_gateway import (
     _bound_agent_definition,
     _ExportRefused,
 )
+from simulate.tests import test_harness_release_fit as release_fit
 from simulate.tests.test_harness_agent_creation import (
     PREFLIGHT_URL,
     _agents_page_livekit,
@@ -84,6 +85,8 @@ pytestmark = pytest.mark.django_db
 NUDGE = "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
 PUBLIC_ONLY = "simulate.services.harness_agent_changes.validate_github_source"
 INSTALLED = "integrations.services.github_app.installation_connected"
+retail = release_fit.retail
+fitted = release_fit.fitted
 
 
 @pytest.fixture(autouse=True)
@@ -1071,30 +1074,60 @@ UNREACHABLE_URLS = pytest.mark.parametrize(
 
 
 @UNREACHABLE_URLS
-def test_a_chat_endpoint_version_is_reached_at_its_pinned_url_after_the_agent_moves(
-    auth_client, url
+def test_a_chat_endpoint_version_installs_at_its_pinned_url_after_the_agent_moves(
+    auth_client, retail, fitted, monkeypatch, url
 ):
+    from simulate.services import harness_provider
+    from simulate.temporal import client as temporal_client
+
+    monkeypatch.setattr(
+        temporal_client, "start_hosted_harness_gateway_workflow", lambda *args: None
+    )
+    monkeypatch.setattr(
+        harness_provider, "_validate_known_hosted_egress", lambda *args: None
+    )
+    retail.personas = [{"name": "Gareth Hughes"}]
+    retail.save(update_fields=["personas"])
     definition = _made_with_nothing_to_connect(
         auth_client,
         **CHAT_FIELDS,
         authentication_method="api_key",
         api_key="sk-chat-test",
     )
-    AgentDefinition.objects.filter(id=definition.id).update(websocket_url=url, model="")
     version = AgentVersion.objects.get(agent_definition=definition)
+    with patch(NUDGE):
+        _preflight(version)
+    AgentDefinition.objects.filter(id=definition.id).update(websocket_url=url, model="")
+    version = AgentVersion.objects.get(id=version.id)
+    pinned = {
+        "url": CHAT_URL,
+        "model": "gpt-4o-mini",
+        "target_system_prompt": "Answer billing questions briefly.",
+    }
 
     agent, secrets = connected_agent_connection(definition.organization, version)
-
-    assert agent == {
-        "connector": "http",
-        "mode": "connect_only",
-        "config": {
-            "url": CHAT_URL,
-            "model": "gpt-4o-mini",
-            "target_system_prompt": "Answer billing questions briefly.",
+    installed = auth_client.post(
+        f"{release_fit.ADAPTATIONS}/",
+        {
+            "suite_id": str(retail.id),
+            "agent_version_id": str(version.id),
+            "name": "Retail",
+            "idempotency_key": f"adapt-{uuid.uuid4()}",
+            "mode": "review",
         },
-    }
+        format="json",
+    )
+
+    assert agent == {"connector": "http", "mode": "connect_only", "config": pinned}
     assert secrets == {"ALK_RUNNER_TARGET_API_KEY": "sk-chat-test"}
+    assert installed.status_code == status.HTTP_202_ACCEPTED, installed.content
+    job = HostedHarnessJob.no_workspace_objects.get(
+        organization=definition.organization,
+        payload__metadata__adaptation__isnull=False,
+    )
+    assert job.payload["agent"]["connector"] == "http"
+    assert job.payload["agent"]["config"]["url"] == CHAT_URL
+    assert job.payload["agent"]["config"]["model"] == "gpt-4o-mini"
 
 
 @UNREACHABLE_URLS
