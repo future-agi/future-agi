@@ -76,6 +76,16 @@ const Share = ({ open, title = "Share as link", body, onClose }) => {
           {body}
         </Typography>
 
+        <Typography
+          mb={2}
+          variant="caption"
+          color="text.secondary"
+          fontWeight={typographyTheme.fontWeightRegular}
+        >
+          This copies the page link. Only people with access to this workspace
+          can open it.
+        </Typography>
+
         <Box display="flex" alignItems="center" gap={theme.spacing(1)} mt={2}>
           <Box flex={8}>
             <TextField
@@ -129,7 +139,7 @@ const Share = ({ open, title = "Share as link", body, onClose }) => {
       >
         <Box display="flex" width="100%" gap={theme.spacing(1)}>
           <Button
-            aria-label="Cancel-share-project"
+            aria-label="close-share-project"
             variant="outlined"
             color="inherit"
             onClick={onClose}
@@ -137,18 +147,7 @@ const Share = ({ open, title = "Share as link", body, onClose }) => {
               flex: 1,
             }}
           >
-            Cancel
-          </Button>
-          <Button
-            aria-label="finish-share-project"
-            variant="contained"
-            color="primary"
-            onClick={onClose}
-            sx={{
-              flex: 1,
-            }}
-          >
-            Done
+            Close
           </Button>
         </Box>
       </DialogActions>

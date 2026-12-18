@@ -37,6 +37,7 @@ ERROR_FEED_ALERTS = "error_feed_alerts"
 EVAL_BLOCKED_BY_PLAN = "eval_blocked_by_plan"
 INTEGRATION_ERRORS = "integration_errors"
 MONITOR_ALERTS = "monitor_alerts"
+SUITE_SCHEDULE_ALERTS = "suite_schedule_alerts"
 
 SCOPED_CATEGORIES = frozenset({MONITOR_ALERTS, ERROR_FEED_ALERTS})
 
@@ -50,6 +51,7 @@ CATEGORY_LABELS = {
     EVAL_BLOCKED_BY_PLAN: "Eval task blocked by plan emails",
     INTEGRATION_ERRORS: "integration error emails",
     MONITOR_ALERTS: "alert emails for this monitor",
+    SUITE_SCHEDULE_ALERTS: "scheduled run regression emails",
 }
 
 USER_CONFIG_KEY = "email_optouts"

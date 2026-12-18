@@ -3,10 +3,11 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import ButtonBase from "@mui/material/ButtonBase";
 import Divider from "@mui/material/Divider";
+import Tab from "@mui/material/Tab";
 import Typography from "@mui/material/Typography";
-import { alpha, useTheme } from "@mui/material/styles";
+
+import { SegmentedTabs } from "src/components/tabs/tabs";
 
 import { GatewayStatusChip } from "../components/frame";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
@@ -115,84 +116,68 @@ export function mapLegacyMcpSlugToHub(slug) {
   }
 }
 
-export function InnerPillSwitch({ items, value, onChange, ariaLabel }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
+function SubTabLabel({ label, badgeCount }) {
   return (
     <Box
-      role="tablist"
-      aria-label={ariaLabel}
-      sx={{
-        display: "inline-flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: 0.5,
-        p: 0.45,
-        borderRadius: 1.25,
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: isDark
-          ? alpha(theme.palette.common.white, 0.025)
-          : alpha(theme.palette.grey[500], 0.055),
-        alignSelf: "flex-start",
-        maxWidth: "100%",
-      }}
+      component="span"
+      sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}
     >
-      {items.map((item) => {
-        const active = value === item.id;
-        return (
-          <ButtonBase
-            key={item.id}
-            role="tab"
-            aria-selected={active}
-            data-testid={`hub-subtab-${item.id}`}
-            onClick={() => onChange(item.id)}
-            sx={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 0.75,
-              px: 1.35,
-              py: 0.6,
-              borderRadius: 1,
-              fontSize: 13,
-              fontWeight: active ? 600 : 500,
-              color: active ? "text.primary" : "text.secondary",
-              bgcolor: active ? "background.paper" : "transparent",
-              boxShadow: active
-                ? isDark
-                  ? "0 1px 3px rgba(0,0,0,0.45)"
-                  : "0 1px 3px rgba(15,23,42,0.08)"
-                : "none",
-              transition: "all 130ms ease",
-              "&:hover": { color: "text.primary" },
-            }}
-          >
-            <span>{item.label}</span>
-            {typeof item.badgeCount === "number" && item.badgeCount > 0 && (
-              <Box
-                component="span"
-                data-testid="approvals-pending-count"
-                sx={{
-                  minWidth: 18,
-                  height: 18,
-                  px: 0.6,
-                  borderRadius: 99,
-                  bgcolor: "warning.main",
-                  color: "warning.contrastText",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  lineHeight: "18px",
-                  textAlign: "center",
-                }}
-              >
-                {item.badgeCount}
-              </Box>
-            )}
-          </ButtonBase>
-        );
-      })}
+      <span>{label}</span>
+      {typeof badgeCount === "number" && badgeCount > 0 && (
+        <Box
+          component="span"
+          data-testid="approvals-pending-count"
+          sx={{
+            minWidth: 18,
+            height: 18,
+            px: 0.6,
+            borderRadius: 99,
+            bgcolor: "warning.main",
+            color: "warning.contrastText",
+            fontSize: 11,
+            fontWeight: 600,
+            lineHeight: "18px",
+            textAlign: "center",
+          }}
+        >
+          {badgeCount}
+        </Box>
+      )}
     </Box>
+  );
+}
+
+SubTabLabel.propTypes = {
+  label: PropTypes.string.isRequired,
+  badgeCount: PropTypes.number,
+};
+
+// A sub-view switch inside one hub: the design-system segmented tabs, so the
+// strip is one Tab stop, arrow keys / Home / End move between the enabled
+// tabs (disabled ones are skipped) and Enter or Space opens the focused tab.
+export function InnerPillSwitch({ items, value, onChange, ariaLabel }) {
+  const selected = items.some((item) => item.id === value) ? value : false;
+
+  return (
+    <SegmentedTabs
+      wrap
+      value={selected}
+      onChange={(_event, next) => onChange(next)}
+      aria-label={ariaLabel}
+      sx={{ alignSelf: "flex-start" }}
+    >
+      {items.map((item) => (
+        <Tab
+          key={item.id}
+          value={item.id}
+          disabled={Boolean(item.disabled)}
+          data-testid={`hub-subtab-${item.id}`}
+          label={
+            <SubTabLabel label={item.label} badgeCount={item.badgeCount} />
+          }
+        />
+      ))}
+    </SegmentedTabs>
   );
 }
 
@@ -202,6 +187,7 @@ InnerPillSwitch.propTypes = {
       id: PropTypes.string.isRequired,
       label: PropTypes.string.isRequired,
       badgeCount: PropTypes.number,
+      disabled: PropTypes.bool,
     }),
   ).isRequired,
   value: PropTypes.string.isRequired,

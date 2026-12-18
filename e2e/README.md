@@ -236,8 +236,23 @@ and `e2e-stack-profile.yml` pass `VITE_INSIGHTS_HUB=on` into the container at ru
 writing `/config.js`), so the `flows/insights-hub/` specs (`INSIGHTSHUB-E2E-nnn`) run in the
 ordinary suite. Local `bin/e2e build frontend` and `bin/e2e build standalone` also bake both
 flags on as build-time defaults; `bin/install --from-source` and production builds keep the
-Dockerfile default, `off`. With the flag on, hand-off links still open the Observe Insights and
-Ask pages, so the existing Observe flows keep their URLs.
+Dockerfile default, `off`. Existing Observe links keep their project-level Insights and Ask
+URLs. The Insights hub opens Topics before Ask and Reports when Topics is enabled.
+
+**Topics inside Insights.** The ordinary E2E jobs set `VITE_TOPICS_TAB=on` and
+`VITE_TOPICS_EXPLORE=on`. A new visitor opens Observe → Insights at
+`/dashboard/insights/topics` and picks a project. Returning visitors open their last project
+on Topics. Use the View menu for Map. The Ask and Reports tabs keep the selected project.
+`VITE_TOPICS_LIVE=off` is the default for saved reports. Project changes requires
+`VITE_WHY_EXPLAINER=on` on the frontend and `WHY_EXPLAINER=on` on the backend and worker.
+
+Run `bin/e2e test flows/insights-hub/` to exercise the shared navigation and all three tabs.
+
+| Flow | What it checks |
+| --- | --- |
+| `INSIGHTSHUB-E2E-003` | An unlicensed user can choose a project but the upgrade gate prevents reads of reports, topics and change explanations. |
+| `INSIGHTSHUB-E2E-024` | A completed report keeps its topic totals after session details expire. Map shows no points. The topic opens the exact run in Reports. Switching tabs preserves the project and its original Observe Insights URL still opens the report. |
+| `INSIGHTSHUB-E2E-022` | Twelve hourly traces drive an error-rate change. The flow starts an explanation, checks the saved result and reopens it from Project changes. |
 
 **Which one to use when.**
 
@@ -281,6 +296,34 @@ E2E_STACK=standalone bin/e2e down -v
 from the four component images already built with that tag. The managed-mock inspection
 (`lib/managed-mock.ts`) checks the Standalone stack against its own spec
 (`lib/managed-mock-standalone.ts`). The Distributed-only background attestation is skipped there.
+
+### Attachments on the Distributed stack (`OBS-E2E-066`)
+
+The Distributed overlay runs trace attachments end to end; the Standalone stack does not, and the
+flow skips there. `docker-compose.e2e.yml` sets `FI_ATTACHMENTS_ENABLED=true` (and the private
+storage settings) on `postgres-schema-bootstrap`, `backend` and `worker`, so the binding,
+outbox-drain and lifecycle schedules are registered and drained; `e2e.env` sets the same flag for
+`fi-collector`. It adds:
+
+- `attachments-s3` — the versioned object store (moto) for this flow. Only the E2E image's
+  settings select its adapter. Both bucket resource identities start with `e2e-double://`;
+  the wire protocol is S3, but a pass does not qualify AWS or MinIO. The bootstrap creates
+  private, versioned buckets. The service uses HTTPS with a certificate for `attachments-s3`;
+  only its public certificate enters the app image. No ambient AWS endpoint redirects the application.
+  The fixture verifies the SHA-256 of the received body even when the SDK sends only the digest
+  header. The app uses its normal supervised PUT and exact-version HEAD.
+  Moto is in-memory. Recreating it alone does not reset PostgreSQL: old binding identities
+  and in-flight reservations can outlive the fixture. Use a fresh paired test stack for an
+  independent run; do not edit admission counters or historical bindings.
+- `attachments-origin` — Caddy on `https://localhost:23443` (`E2E.attachmentsAppUrl`), the
+  `FI_ATTACHMENTS_MEDIA_ORIGIN`. Media sessions and the gateway are https and same-origin with the
+  app, so it sends the attachment paths to the backend and everything else to the SPA. Its
+  certificate comes from Caddy's internal CA; the flow sets `ignoreHTTPSErrors`.
+- The API and worker have separate mode-0700 scratch mounts owned by the image runtime UID.
+  Bubblewrap must be able to traverse this directory to bind its input file. The validation worker runs
+  the production bubblewrap sandbox; import and derivative jobs use the seccomp decoder.
+- `POST /tracer/e2e/attachment-scope/` (test image only) — the operator opt-in. The product has no
+  API, UI or command that enables a project's attachment scope.
 
 ### The live observed-catalog backfill harness (`harness/catalog-backfill.spec.ts`)
 
@@ -562,6 +605,31 @@ so the continuation cannot pass merely by hitting a fresh ref cache. This models
 a later user check without sleeps, SQL changes or treating `unchanged_commit` as
 proof of replacement. Only the E2E overlay installs the clock/cache adapters; the
 normal image and the disabled overlay retain the original clock and cache policy.
+
+### Skills label consequences
+
+The bootstrap registers `record-skill-label-consequences` along with every other schedule. It
+fires every 900 s, epoch-aligned, on `tasks_l`, which the `ALL_QUEUES` worker serves. Its job does
+nothing unless `SKILLS_LABEL_CONSEQUENCES_ENABLED` is on (off in `settings.py` until a deploy turns
+it on). Both overlays set it to `true` on the processes that run Skills: Distributed `backend`,
+`worker` and `worker-tasks-l`, and the Standalone `app`.
+
+A move settles early only as `regressed`, which needs at least 30 traces from one agent on each
+side. `SKILLS-E2E-154` sends that evidence as OTLP `skill.load` spans and then starts the
+registered schedule with the operator command
+(`python manage.py register_temporal_schedules --trigger record-skill-label-consequences`) in the
+backend container, and the worker runs the real activity. Like `./bin/dev manage`, that one `docker
+exec` sets `NO_STARTUP_DB_MUTATIONS=false`, which local stacks need for an explicit management
+command; the container's own processes keep it `true`. The flow triggers once per attempt, at
+most twice, and between triggers only reads the move's consequence row. A run that reads the move
+before its after-move traces are readable parks it for an hour. To avoid that, the flow moves the
+label and sends those traces inside one gap between scheduled runs: at least 120 s after a slot,
+which covers a run that starts up to 120 s late, and with 95 s left before the next. Each side's
+sends and reads must finish within 90 s, so the after-move deadline ends at least 5 s before the
+next slot. Before the first trigger the flow checks that no run has read the move yet, unless a
+scheduled run has already recorded the expected regression, in which case it does not trigger. If
+a run parks the move, or settles it with any other outcome, the flow fails at once with its state;
+for a parked move that includes the time of its next attempt.
 
 ### Harness self-tests
 
@@ -1335,7 +1403,8 @@ ephemeral runner, all seven in parallel:
 
 The override is for occasional, explicitly chosen runs only. If hosted runners
 stop being free or stop fitting, the next tier is the GCP test project, not
-Blacksmith. While set, the override applies to every journey of every run and
+Blacksmith. Runs there set `CTXHUB_GCP_PROJECT` to that project; while it is
+unset, the runner approves no GCP host. While set, the override applies to every journey of every run and
 nothing caps it, so clear it afterwards: total Blacksmith spend must stay within
 $10 per day. Actions expression comparison ignores case, so `Blacksmith`
 also selects it. Both runners share the same 185-minute job limit (170 minutes

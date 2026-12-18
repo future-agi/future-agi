@@ -26,9 +26,11 @@ from model_hub.serializers.develop_dataset_contracts import (
 )
 from model_hub.services.knowledge_base_scope import (
     KnowledgeBaseUnavailable,
+    knowledge_base_has_indexed_content,
     resolve_request_knowledge_base,
 )
 from model_hub.tasks.develop_dataset import (
+    clear_synthetic_generation_error,
     create_synthetic_dataset,
     generate_new_columns,
     generate_new_rows,
@@ -101,9 +103,13 @@ def _knowledge_base_refusal(gm, request, validated_data):
     if not kb_id:
         return None
     try:
-        resolve_request_knowledge_base(kb_id, request)
+        kb = resolve_request_knowledge_base(kb_id, request)
     except KnowledgeBaseUnavailable:
         return gm.bad_request(get_error_message("KNOWLEDGE_BASE_NOT_FOUND"))
+    if not knowledge_base_has_indexed_content(kb):
+        return gm.bad_request(
+            "Knowledge base has no indexed files available for synthetic data generation."
+        )
     return None
 
 
@@ -266,6 +272,8 @@ class CreateSyntheticDataset(APIView):
                         config_data["kb_id"] = str(config_data["kb_id"])
 
                     dataset.synthetic_dataset_config = config_data
+                    dataset.failure_reason = None
+                    dataset.status = StatusType.RUNNING.value
                     dataset.save()
 
                     column_order = []
@@ -501,9 +509,15 @@ class UpdateSyntheticDatasetConfigView(APIView):
                     if config_data.get("kb_id"):
                         config_data["kb_id"] = str(config_data["kb_id"])
                     dataset.synthetic_dataset_config = config_data
+                    if isinstance(dataset.dataset_config, dict):
+                        dataset.dataset_config.pop("synthetic_generation_error", None)
+                        dataset.dataset_config.pop("synthetic_generation_status", None)
                     dataset.save()
 
                 request_uuid = task_manager.start_task(str(dataset.id))
+                # Clear again after registering request_uuid so a replaced run
+                # that failed before start_task cannot leave a stale error behind.
+                clear_synthetic_generation_error(dataset.id, request_uuid)
                 create_synthetic_dataset.delay(
                     validated_data=validated_data,
                     dataset_id=dataset.id,

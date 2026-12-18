@@ -68,6 +68,9 @@ from agentcc.services.guardrail_sync import (
     seed_preserved_secrets_for_rotation,
     strip_internal_check_keys,
 )
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_servers_write_error,
+)
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
     credentials_changed,
@@ -348,6 +351,12 @@ class AgentccOrgConfigViewSet(
                     restore_mcp_secrets(data.get("mcp", {}), saved_mcp), saved_mcp
                 )
                 if reason := mcp_server_id_error(mcp, stored_mcp=saved_mcp):
+                    raise SettingsRefused(reason)
+                if reason := mcp_managed_servers_write_error(
+                    data.get("mcp", {}),
+                    stored_mcp=saved_mcp,
+                    allow_unchanged_saved=True,
+                ):
                     raise SettingsRefused(reason)
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One

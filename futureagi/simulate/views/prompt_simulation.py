@@ -40,6 +40,7 @@ from simulate.services.eval_config_edit import (
     resolve_eval_groups,
     visible_eval_template_query,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.views.run_test import (
@@ -579,6 +580,7 @@ class ExecutePromptSimulationView(APIView):
         responses={
             200: ExecutePromptSimulationResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
@@ -670,6 +672,9 @@ class ExecutePromptSimulationView(APIView):
             gate_response = check_scenarios_incomplete(final_scenario_ids, run_test)
             if gate_response is not None:
                 return gate_response
+            refusal = call_usage_response(run_test)
+            if refusal is not None:
+                return refusal
 
             # Use the existing TestExecutor
             test_executor = TestExecutor()

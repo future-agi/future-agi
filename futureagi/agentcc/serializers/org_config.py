@@ -28,6 +28,7 @@ from agentcc.guardrail_settings import (
 from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models import AgentccAPIKey, AgentccGuardrailPolicy, AgentccOrgConfig
 from agentcc.org_config_defaults import (
+    cache_semantic_threshold_error,
     default_cache_config,
     default_cost_tracking_config,
     normalize_cache_config,
@@ -752,6 +753,17 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
     def validate_cache(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("cache must be a JSON object")
+        semantic = value.get("semantic")
+        if (
+            isinstance(semantic, dict)
+            and "enabled" in semantic
+            and not isinstance(semantic["enabled"], bool)
+        ):
+            raise serializers.ValidationError(
+                "cache.semantic.enabled must be a boolean"
+            )
+        if reason := cache_semantic_threshold_error(value):
+            raise serializers.ValidationError(reason)
         return normalize_cache_config(value)
 
     def validate_rate_limiting(self, value):
@@ -905,3 +917,22 @@ class AgentccOrgConfigWriteSerializer(serializers.Serializer):
                     "model_map must be a mapping of string model names to string provider IDs"
                 )
         return value
+
+
+_CATALOG_REF_KEYS = ("catalog_ref", "catalogRef")
+
+
+def connector_catalog_ref(entry: object) -> str | None:
+    """Return a server entry's catalog_ref under the first spelling present."""
+    if not isinstance(entry, dict):
+        return None
+    for key in _CATALOG_REF_KEYS:
+        if key in entry:
+            value = entry[key]
+            return value if isinstance(value, str) and value else None
+    return None
+
+
+def has_catalog_ref_key(entry: object) -> bool:
+    """Return whether an entry carries a catalog_ref key under any spelling."""
+    return isinstance(entry, dict) and any(key in entry for key in _CATALOG_REF_KEYS)

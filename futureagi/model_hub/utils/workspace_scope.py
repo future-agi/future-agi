@@ -4,7 +4,8 @@ from django.db.models import Q
 
 from model_hub.models.ai_model import AIModel
 from model_hub.models.column_config import ColumnConfig
-from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.dataset_versions import DatasetVersion
+from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBaseFile
 from model_hub.models.develop_optimisation import OptimizationDataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.optimize_dataset import OptimizeDataset
@@ -13,6 +14,7 @@ from tfc.middleware.workspace_context import (
     get_current_user,
     get_current_workspace,
     no_workspace_access_bound,
+    workspace_scope_is_empty,
 )
 from tfc.utils.base_viewset import workspace_read_allowed
 
@@ -235,6 +237,19 @@ def workspace_filter(workspace, field_name="workspace"):
     return Q(**{field_name: workspace})
 
 
+def legacy_dataset_filter(workspace, field_name="workspace"):
+    """Datasets visible in ``workspace``, closed when there is no workspace.
+
+    The same rule as ``workspace_filter`` (a default workspace also sees the
+    organization's datasets with no workspace), except that no workspace, or an
+    authenticated empty scope, matches nothing instead of everything. The caller
+    adds the organization filter.
+    """
+    if workspace is None or workspace_scope_is_empty():
+        return Q(pk__in=[])
+    return workspace_filter(workspace, field_name=field_name)
+
+
 def scoped_dataset_queryset(request=None):
     _caller, organization, workspace, allowed = _resolve_scope(request)
     if not allowed or organization is None:
@@ -244,6 +259,18 @@ def scoped_dataset_queryset(request=None):
         organization=organization,
         deleted=False,
     )
+
+
+def scoped_dataset_version_queryset(request=None):
+    """Return dataset versions visible in the current org/workspace context."""
+
+    if request_organization(request) is None:
+        return DatasetVersion.no_workspace_objects.none()
+    queryset = DatasetVersion.no_workspace_objects.filter(
+        dataset__in=scoped_dataset_queryset(request),
+        deleted=False,
+    )
+    return queryset
 
 
 def scoped_column_queryset(request=None):
@@ -293,6 +320,18 @@ def scoped_ai_model_queryset(request=None):
     return AIModel.objects.filter(
         workspace_filter(workspace),
         organization=organization,
+    )
+
+
+def scoped_knowledge_base_queryset(request=None):
+    """Knowledge bases the caller may read: its organization and workspace only."""
+    _caller, organization, workspace, allowed = _resolve_scope(request)
+    if not allowed or organization is None:
+        return KnowledgeBaseFile.no_workspace_objects.none()
+    return KnowledgeBaseFile.no_workspace_objects.filter(
+        workspace_filter(workspace),
+        organization=organization,
+        deleted=False,
     )
 
 

@@ -44,3 +44,31 @@ def test_numeric_score_matches_builtin(output, expected, via_wrapper, builtin_sc
     else:
         score = calculate_numeric_similarity(output, expected)["result"]
     assert score == reference["score"]
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        ("1,234", "1234"),
+        ("$1,234.56", "1234.56"),
+        ("1.5E3", "1500"),
+        ("Rs.500", "500"),
+        ("lower bound 2..10", "2"),
+        ("version 1.2", "1"),
+        ("invoice ID 1234567890123456", "invoice ID 1234567890123457"),
+        ("9007199254740993", "9007199254740992"),
+        ("1e999", "1"),
+        ("1e-9999999999999999999", "0"),
+        ("no number", "5"),
+        ("", "5"),
+        (None, "5"),
+        (3, 3.0),
+    ],
+)
+def test_sdk_parser_matches_builtin(output, expected, builtin_score):
+    reference = builtin_score(
+        input=None, output=output, expected=expected, context=None
+    )
+    assert (
+        calculate_numeric_similarity(output, expected)["result"] == reference["score"]
+    )

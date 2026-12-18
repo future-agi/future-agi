@@ -8,6 +8,10 @@ import TextField from "@mui/material/TextField";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
+import Link from "@mui/material/Link";
+import { useInRouterContext } from "react-router-dom";
+
+import { RouterLink } from "src/routes/components";
 
 import { formatDuration } from "../lib/format";
 import {
@@ -26,8 +30,12 @@ import {
   templateChoices,
   ttlOptions,
 } from "../lib/createForm";
-import { networkOffText } from "../lib/offerCopy";
-import { isSandboxRouteEnabled } from "../lib/routeCapabilities";
+import { SANDBOX_SETTINGS_PATH } from "../lib/links";
+import { WORKSPACE_NETWORK_DISABLED, networkOffText } from "../lib/offerCopy";
+import {
+  isSandboxRouteEnabled,
+  UNSUPPORTED_CAPABILITY_COPY,
+} from "../lib/routeCapabilities";
 import SandboxRateBadge from "../components/SandboxRateBadge";
 import SizeCards from "./SizeCards";
 import TemplateGallery from "./TemplateGallery";
@@ -356,6 +364,7 @@ export default function CreateSandboxForm({
   environments,
 }) {
   const set = (key) => (event) => onChange({ [key]: event.target.value });
+  const inRouter = useInRouterContext();
   const networkOffered = canUseNetwork(caps);
   const networkOn = form.network === "full";
   const selectedSize =
@@ -437,6 +446,18 @@ export default function CreateSandboxForm({
                   ? "With networking selected, outbound access depends on this deployment's network controls. Where per-sandbox network policy is enabled, sandboxes created here start with outbound IP traffic blocked until you set an allowed policy through the Sandboxes API."
                   : "Off by default. The container has no network interface besides loopback, so nothing inside can reach the internet, your services or cloud metadata."}
             </Typography>
+            {!networkOffered &&
+              caps?.networkUnavailableCode === WORKSPACE_NETWORK_DISABLED &&
+              caps?.settings?.canEdit === true && (
+                <Link
+                  component={inRouter ? RouterLink : "a"}
+                  href={SANDBOX_SETTINGS_PATH}
+                  typography="s2"
+                  data-testid="create-network-settings-link"
+                >
+                  Open Sandbox settings
+                </Link>
+              )}
           </Box>
           <Switch
             checked={networkOn}
@@ -464,7 +485,9 @@ export default function CreateSandboxForm({
           </Typography>
         )}
         {networkOffered && networkOn && (
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 0.5 }}>
+          <Box
+            sx={{ display: "flex", flexDirection: "column", gap: 1, pt: 0.5 }}
+          >
             <ToggleButtonGroup
               exclusive
               size="small"
@@ -480,10 +503,7 @@ export default function CreateSandboxForm({
               >
                 Allowlist
               </ToggleButton>
-              <ToggleButton
-                value="full"
-                data-testid="create-network-mode-full"
-              >
+              <ToggleButton value="full" data-testid="create-network-mode-full">
                 Full public
               </ToggleButton>
             </ToggleButtonGroup>
@@ -501,6 +521,13 @@ export default function CreateSandboxForm({
         )}
       </Group>
 
+      {!isSandboxRouteEnabled(caps, "volumes") && (
+        <Group label="Persistent volume" testId="create-volume-unavailable">
+          <Typography typography="s2" color="text.secondary">
+            {UNSUPPORTED_CAPABILITY_COPY.volumes}
+          </Typography>
+        </Group>
+      )}
       {isSandboxRouteEnabled(caps, "volumes") && (
         <Group label="Persistent volume" testId="create-volume">
           <Box
@@ -516,7 +543,8 @@ export default function CreateSandboxForm({
                 Attach persistent workspace volume
               </Typography>
               <Typography typography="s2" color="text.secondary">
-                Keep data mounted across container restarts and hibernate cycles. First 5 GiB free.
+                Keep data mounted across container restarts and hibernate
+                cycles. First 5 GiB free.
               </Typography>
             </Box>
             <Switch

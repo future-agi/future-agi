@@ -16,6 +16,7 @@ import RoleProtection from "../components/role-protection";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
 import GatewayNotFound from "src/sections/gateway/components/GatewayNotFound";
 import GatewayRedirect from "src/sections/gateway/shell/GatewayRedirect";
+import BudgetsTabRedirect from "src/sections/gateway/budgets/BudgetsTabRedirect";
 import CapabilitiesRedirect from "src/sections/gateway/shell/CapabilitiesRedirect";
 import {
   hiddenPageRedirect,
@@ -26,7 +27,9 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
+import DatasetListPageGate from "./DatasetListPageGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -65,6 +68,9 @@ const ExperimentSummary = lazyWithRetry(
 const TaskCompare = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/TaskCompare"),
 );
+const Leaderboards = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/Leaderboards"),
+);
 const EditSyntheticDataDrawer = lazyWithRetry(
   () =>
     import(
@@ -94,9 +100,6 @@ const DeveloperSettingsPage = lazyWithRetry(
 );
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
-);
-const FalconAIConnectorsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
 );
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
@@ -525,6 +528,10 @@ const WorkspaceGeneral = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceGeneral"),
 );
+const WorkspaceAuditLog = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAuditLog"),
+);
 const FalconAIPage = lazyWithRetry(
   () => import("src/pages/dashboard/falcon-ai/FalconAI"),
 );
@@ -543,6 +550,36 @@ const InsightsHubPage = lazyWithRetry(
 );
 const InsightsHubPickProject = lazyWithRetry(
   () => import("src/sections/insights-hub/PickProject"),
+);
+// Preserve shared links from the early standalone Topics preview.
+function TopicPreviewRedirect() {
+  const { observeId, lens, topicId, explanationId } = useParams();
+  const { pathname, search, hash, state } = useLocation();
+  const hub = paths.dashboard.insightsHub;
+  const target = !observeId
+    ? hub.root
+    : topicId
+      ? hub.topic(observeId, lens, topicId)
+      : explanationId
+        ? hub.why(observeId, explanationId)
+        : pathname.replace(/\/$/, "").endsWith("/changes")
+          ? hub.whyList(observeId)
+          : hub.overview(observeId);
+  return (
+    <Navigate replace to={{ pathname: target, search, hash }} state={state} />
+  );
+}
+
+const TopicsOverview = lazyWithRetry(
+  () => import("src/sections/topics/explore/TopicsOverview"),
+);
+const TopicPage = lazyWithRetry(
+  () => import("src/sections/topics/explore/TopicPage"),
+);
+// The change explainer under the hub's Reports (behind the whyExplainer flag).
+const WhyPage = lazyWithRetry(() => import("src/sections/topics/why/WhyPage"));
+const WhyListPage = lazyWithRetry(
+  () => import("src/sections/topics/why/WhyListPage"),
 );
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
@@ -588,6 +625,17 @@ const MCP_SLUG_TO_HUB = {
   trust: { hub: "security", sub: "trust" },
   calls: { hub: "calls", sub: "" },
 };
+
+function LegacyConnectorsRedirect() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      to={{ pathname: paths.dashboard.gateway.connectors, search, hash }}
+      state={state}
+      replace
+    />
+  );
+}
 
 function McpUnifiedHubRedirect() {
   const { tab: pathTab } = useParams();
@@ -791,10 +839,14 @@ const DashboardRoutes = () => {
   );
 };
 
+// `whyExplainer`: whether the change explainer routes (the list and one
+// explanation) are registered. The Router passes useWhyExplainerRoute();
+// with it false (the default) their URLs reach the 404, as before the pages
+// existed.
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false, omega } = {},
+  { isCloud = false, whyExplainer = false, omega } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -844,6 +896,14 @@ export const dashboardRoutes = (
       element: (
         <RoleProtection allowedRoles={["Owner", "Admin"]}>
           <OrgSettings />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "audit-log",
+      element: (
+        <RoleProtection allowedRoles={["Owner", "Admin"]}>
+          <WorkspaceAuditLog />
         </RoleProtection>
       ),
     },
@@ -980,10 +1040,22 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
+    // Legacy settings connector paths redirect to AI Gateway Connectors.
     {
       path: "falcon-ai-connectors",
-      element: <Navigate to="/dashboard/settings/connectors" replace />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <LegacyConnectorsRedirect />
+        </RoleProtection>
+      ),
     },
     {
       path: "connectors",
@@ -997,7 +1069,7 @@ export const dashboardRoutes = (
             "workspace_member",
           ]}
         >
-          <FalconAIConnectorsPage />
+          <LegacyConnectorsRedirect />
         </RoleProtection>
       ),
     },
@@ -1160,6 +1232,14 @@ export const dashboardRoutes = (
                   allowedRoles={["workspace_admin", "workspace_member"]}
                 >
                   <WorkspaceAIProviders />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
+              path: "audit-log",
+              element: (
+                <WorkspaceRoleProtection allowedRoles={["workspace_admin"]}>
+                  <WorkspaceAuditLog />
                 </WorkspaceRoleProtection>
               ),
             },
@@ -1486,7 +1566,11 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Develop />,
+          element: (
+            <DatasetListPageGate>
+              <Develop />
+            </DatasetListPageGate>
+          ),
         },
         // Synthetic data ships open on self-hosted; cloud plans enforce via
         // the backend capability check. Gate the routes too (not just the
@@ -1512,6 +1596,25 @@ export const dashboardRoutes = (
         {
           path: ":dataset/compare/tasks",
           element: <TaskCompare />,
+        },
+        // Keep the deep-link routes ahead of the dataset wildcard. When the
+        // launch surface is off, redirect at the route boundary so the page
+        // never mounts and cannot start Leaderboards queries.
+        {
+          path: "leaderboards",
+          element: isSurfaceShown("exp.leaderboards") ? (
+            <Leaderboards />
+          ) : (
+            <Navigate to="/404" replace />
+          ),
+        },
+        {
+          path: "leaderboards/:leaderboardId",
+          element: isSurfaceShown("exp.leaderboards") ? (
+            <Leaderboards />
+          ) : (
+            <Navigate to="/404" replace />
+          ),
         },
         {
           path: ":dataset",
@@ -1752,7 +1855,14 @@ export const dashboardRoutes = (
         },
       ],
     },
-    // The Insights hub: Ask and Reports (the Observe Insights tab) for any
+    ...[
+      "topics",
+      "topics/:observeId",
+      "topics/:observeId/topic/:lens/:topicId",
+      "topics/:observeId/changes",
+      "topics/:observeId/changes/:explanationId",
+    ].map((path) => ({ path, element: <TopicPreviewRedirect /> })),
+    // The Insights hub: Topics, Ask and Reports for any
     // project. With the insightsHub flag off every path here opens Observe.
     // The tabs mount the same pages, in the same gates, as the Observe routes.
     {
@@ -1760,6 +1870,11 @@ export const dashboardRoutes = (
       element: <InsightsHubGate />,
       children: [
         { index: true, element: <InsightsHubLanding /> },
+        // Topics needs the topicsTab flag too (PickProject, InsightsHubPage).
+        {
+          path: HUB_TABS.TOPICS,
+          element: <InsightsHubPickProject tab={HUB_TABS.TOPICS} />,
+        },
         {
           path: HUB_TABS.ASK,
           element: <InsightsHubPickProject tab={HUB_TABS.ASK} />,
@@ -1772,6 +1887,22 @@ export const dashboardRoutes = (
           path: ":observeId",
           element: <InsightsHubPage />,
           children: [
+            {
+              path: HUB_TABS.TOPICS,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicsOverview />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: `${HUB_TABS.TOPICS}/:lens/:topicId`,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <TopicPage />
+                </CapabilityGate>
+              ),
+            },
             {
               path: HUB_TABS.ASK,
               element: (
@@ -1788,6 +1919,28 @@ export const dashboardRoutes = (
                 </CapabilityGate>
               ),
             },
+            // The saved change explanations and each one, pages of Reports
+            // in the same Insights gate.
+            ...(whyExplainer
+              ? [
+                  {
+                    path: `${HUB_TABS.REPORTS}/why`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyListPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                  {
+                    path: `${HUB_TABS.REPORTS}/why/:explanationId`,
+                    element: (
+                      <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                        <WhyPage />
+                      </CapabilityGate>
+                    ),
+                  },
+                ]
+              : []),
           ],
         },
       ],
@@ -2089,7 +2242,7 @@ export const dashboardRoutes = (
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },
-            { path: "budgets/:tab", element: <GatewayBudgets /> },
+            { path: "budgets/:tab", element: <BudgetsTabRedirect /> },
             { path: "monitoring", element: <GatewayMonitoring /> },
             { path: "monitoring/:tab", element: <GatewayMonitoring /> },
             { path: "logs", element: <GatewayLogs /> },
