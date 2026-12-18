@@ -7478,3 +7478,51 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         return results
     finally:
         close_old_connections()
+
+
+@temporal_activity(
+    time_limit=600,
+    max_retries=0,
+    retry_delay=300,
+    queue="tasks_xl",
+)
+def dispatch_harness_run_eval_batch_task(batch, test_execution_id):
+    """Dispatch per-call evaluation tasks for a bounded chunk of stamped calls."""
+    from simulate.services.harness_run_evals import (
+        _clear_queued_stamps,
+        _dispatch_one,
+    )
+
+    dispatched = 0
+    try:
+        close_old_connections()
+        for index, entry in enumerate(batch):
+            call_execution_id, eval_config_ids = str(entry[0]), list(entry[1])
+            try:
+                _dispatch_one(call_execution_id, eval_config_ids)
+                dispatched += 1
+            except Exception as exc:  # noqa: BLE001 - stop chunk and unstamp rest
+                remaining = batch[index:]
+                logger.exception(
+                    "harness_run_eval_dispatch_failed",
+                    call_execution_id=call_execution_id,
+                    eval_config_ids=eval_config_ids,
+                    test_execution_id=str(test_execution_id),
+                    remaining_count=len(remaining),
+                    error=str(exc),
+                )
+                unreached: dict[str, list[str]] = {}
+                for rem_entry in remaining:
+                    rem_call_id, rem_cfg_ids = str(rem_entry[0]), rem_entry[1]
+                    for cfg_id in rem_cfg_ids:
+                        unreached.setdefault(str(cfg_id), []).append(rem_call_id)
+                for cfg_id, call_ids in unreached.items():
+                    _clear_queued_stamps(
+                        call_ids,
+                        cfg_id,
+                        test_execution_id=str(test_execution_id),
+                    )
+                break
+        return {"dispatched": dispatched, "total": len(batch)}
+    finally:
+        close_old_connections()
