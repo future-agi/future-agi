@@ -1779,15 +1779,25 @@ def run_call_facets(
     rows: Callable[[], list[dict[str, Any]]],
     calls: Callable[[], QuerySet],
     facets_cache_key: str | None = None,
+    *,
+    timeout: int = 60 * 60,
 ) -> dict[str, list[dict[str, Any]]]:
     """Facets of the call-value rows; ``calls`` are the same calls, unannotated."""
-    if facets_cache_key and (cached := cache.get(facets_cache_key)) is not None:
-        return cached
+    if facets_cache_key:
+        try:
+            cached = cache.get(facets_cache_key)
+        except Exception:
+            cached = None
+        if cached is not None:
+            return cached
     facets = row_facets(rows())
     facets["sub_goal"] = _sub_goal_facet(calls())
     facets["actor"] = cast(list[dict[str, Any]], _call_actor_facet(calls()))
     if facets_cache_key:
-        cache.set(facets_cache_key, facets, timeout=60 * 60)
+        try:
+            cache.set(facets_cache_key, facets, timeout=timeout)
+        except Exception:
+            pass
     return facets
 
 
