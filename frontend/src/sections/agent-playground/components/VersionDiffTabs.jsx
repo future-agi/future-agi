@@ -61,7 +61,7 @@ export default function VersionDiffTabs({
         aligned={diff?.aligned}
         totals={diff?.totals}
         perNode={diff?.perNode}
-        otherLines={diff?.otherLines}
+        connectionLines={diff?.connectionLines}
         hasBaseline={diff?.hasBaseline}
         modifiedTitle={modifiedTitle}
       />

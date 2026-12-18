@@ -146,7 +146,7 @@ export default function SaveAgentCodeTab({
   aligned = { left: [], right: [] },
   totals = { added: 0, removed: 0 },
   perNode = [],
-  otherLines = { added: 0, removed: 0 },
+  connectionLines = { added: 0, removed: 0 },
   hasBaseline = false,
   modifiedTitle = "Modified",
 }) {
@@ -263,11 +263,11 @@ export default function SaveAgentCodeTab({
                 testId={`save-code-node-stats-${node.name}`}
               />
             ))}
-            {otherLines.added || otherLines.removed ? (
+            {connectionLines.added || connectionLines.removed ? (
               <LineStatsRow
-                label="Connections and layout"
-                lines={otherLines}
-                testId="save-code-other-stats"
+                label="Connections"
+                lines={connectionLines}
+                testId="save-code-connection-stats"
               />
             ) : null}
           </Stack>
@@ -292,7 +292,7 @@ SaveAgentCodeTab.propTypes = {
       removed: PropTypes.number,
     }),
   ),
-  otherLines: LINES_SHAPE,
+  connectionLines: LINES_SHAPE,
   hasBaseline: PropTypes.bool,
   modifiedTitle: PropTypes.string,
 };

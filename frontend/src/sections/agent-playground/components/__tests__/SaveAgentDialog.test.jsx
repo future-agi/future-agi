@@ -297,6 +297,37 @@ describe("SaveAgentDialog changelog", () => {
     ).toHaveTextContent(`Version created ${fToNow("2025-01-01T00:00:00Z")}`);
   });
 
+  it("shows a connections row for a connection-only change", () => {
+    const base = mockDetails["active-1"];
+    mockDetails["draft-1"] = {
+      ...mockDetails["draft-1"],
+      nodes: base.nodes,
+      node_connections: [
+        { source_node_id: "old-prompt", target_node_id: "old-output" },
+      ],
+    };
+    renderDialog();
+    fireEvent.click(screen.getByTestId("save-agent-tab-code"));
+    const row = screen.getByTestId("save-code-connection-stats");
+    expect(row).toHaveTextContent("Connections");
+    expect(row).toHaveTextContent("+1");
+    expect(row).toHaveTextContent("-1");
+    expect(
+      screen.getByTestId("save-code-node-stats-Prompt node"),
+    ).toHaveTextContent("0");
+  });
+
+  it("hides the connections row when no connection changed", () => {
+    renderDialog();
+    fireEvent.click(screen.getByTestId("save-agent-tab-code"));
+    expect(
+      screen.getByTestId("save-code-node-stats-Output node"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("save-code-connection-stats"),
+    ).not.toBeInTheDocument();
+  });
+
   it("diffs the draft against its base_version, not the latest version", () => {
     renderDialog();
     const fetched = mockDetailCalls

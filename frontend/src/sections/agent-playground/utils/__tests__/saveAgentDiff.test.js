@@ -248,12 +248,61 @@ describe("line counts", () => {
         ],
       ),
     });
-    const { totals, aligned, perNode, otherLines } = result;
+    const { totals, aligned, perNode, connectionLines } = result;
     expect(totals.added).toBe(count(aligned.right, "added"));
     expect(totals.removed).toBe(count(aligned.left, "removed"));
-    expect(totals.added).toBe(sum(perNode, "added") + otherLines.added);
-    expect(totals.removed).toBe(sum(perNode, "removed") + otherLines.removed);
-    expect(otherLines.added).toBeGreaterThan(0);
+    expect(totals.added).toBe(sum(perNode, "added") + connectionLines.added);
+    expect(totals.removed).toBe(
+      sum(perNode, "removed") + connectionLines.removed,
+    );
+    expect(connectionLines.added).toBeGreaterThan(0);
+  });
+
+  it("counts a created or deleted node's own lines, with no connection lines", () => {
+    const bodyLines = (doc, name) =>
+      definitionToJson(doc.nodes.find((body) => body.name === name))
+        .trimEnd()
+        .split("\n").length;
+    const rows = (result) =>
+      Object.fromEntries(result.perNode.map((row) => [row.name, row]));
+
+    const created = classifySaveChanges({
+      previousSnapshot: snapshot([node("a", "Alpha")]),
+      currentSnapshot: snapshot([node("a2", "Alpha"), node("z2", "Zeta")]),
+    });
+    expect(rows(created).Zeta).toMatchObject({
+      added: bodyLines(created.currentDocument, "Zeta"),
+      removed: 0,
+    });
+    expect(rows(created).Alpha).toMatchObject({ added: 0, removed: 0 });
+    expect(created.connectionLines).toEqual({ added: 0, removed: 0 });
+
+    const deleted = classifySaveChanges({
+      previousSnapshot: snapshot([node("a", "Alpha"), node("d", "Delta")]),
+      currentSnapshot: snapshot([node("a2", "Alpha")]),
+    });
+    expect(rows(deleted).Delta).toMatchObject({
+      added: 0,
+      removed: bodyLines(deleted.previousDocument, "Delta"),
+    });
+    expect(rows(deleted).Alpha).toMatchObject({ added: 0, removed: 0 });
+    expect(deleted.connectionLines).toEqual({ added: 0, removed: 0 });
+  });
+
+  it("does not highlight a line that only gains a trailing comma", () => {
+    const result = classifySaveChanges({
+      previousSnapshot: snapshot([node("a", "Alpha")]),
+      currentSnapshot: snapshot([node("a2", "Alpha"), node("z2", "Zeta")]),
+    });
+    const index = result.aligned.right.findIndex(
+      (row) => row.text === "    },",
+    );
+    expect(index).toBeGreaterThan(-1);
+    expect(result.aligned.right[index].type).toBe("unchanged");
+    expect(result.aligned.left[index]).toMatchObject({
+      text: "    }",
+      type: "unchanged",
+    });
   });
 
   it("gives unchanged and rerouted nodes no line changes", () => {

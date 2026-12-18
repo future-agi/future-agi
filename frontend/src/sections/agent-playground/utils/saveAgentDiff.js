@@ -347,8 +347,17 @@ export function describeChange(status, previousBody, currentBody) {
   }
 }
 
+// A line that differs only by its trailing comma (a sibling added or removed
+// after it) is not a change.
+const withoutTrailingComma = (line) => line.replace(/,?(\r?\n)?$/, "");
+const sameLine = (left, right) =>
+  withoutTrailingComma(left) === withoutTrailingComma(right);
+
 export function computeAlignedLineDiff(original, current) {
-  const parts = diffLines(original || "", current || "");
+  const parts = diffLines(original || "", current || "", {
+    comparator: sameLine,
+  });
+  const originalLines = splitDiffLines(original || "");
   const left = [];
   const right = [];
   let leftLine = 0;
@@ -359,7 +368,11 @@ export function computeAlignedLineDiff(original, current) {
       if (side === "both") {
         leftLine += 1;
         rightLine += 1;
-        left.push({ text: line, type: "unchanged", lineNumber: leftLine });
+        left.push({
+          text: originalLines[leftLine - 1] ?? line,
+          type: "unchanged",
+          lineNumber: leftLine,
+        });
         right.push({ text: line, type: "unchanged", lineNumber: rightLine });
       } else if (side === "left") {
         leftLine += 1;
@@ -434,8 +447,7 @@ export function definitionToJson(document) {
 
 /**
  * Map each 1-based line of a definition document to the node whose body it
- * belongs to. A node's closing-brace line, connections and brackets stay
- * unowned, so a trailing comma added after a node is not counted against it.
+ * belongs to. Connection lines stay unowned.
  */
 function lineOwners(document) {
   const lines = splitDiffLines(definitionToJson(document));
@@ -444,7 +456,7 @@ function lineOwners(document) {
   if (line < 2) return owners;
   document.nodes.forEach((body) => {
     const count = splitDiffLines(definitionToJson(body)).length;
-    for (let i = 0; i < count - 1; i += 1) owners[line + i] = body.name;
+    for (let i = 0; i < count; i += 1) owners[line + i] = body.name;
     line += count;
   });
   return owners;
@@ -452,16 +464,16 @@ function lineOwners(document) {
 
 /**
  * Count the highlighted rows of the aligned diff once, and split them by node
- * so the totals always equal the per-node counts plus the other lines.
+ * so the totals always equal the per-node counts plus the connection lines.
  */
 function attributeLineChanges(aligned, previousOwners, currentOwners) {
   const totals = { added: 0, removed: 0 };
-  const otherLines = { added: 0, removed: 0 };
+  const connectionLines = { added: 0, removed: 0 };
   const nodeLines = new Map();
   const tally = (name, key) => {
     totals[key] += 1;
     if (name == null) {
-      otherLines[key] += 1;
+      connectionLines[key] += 1;
       return;
     }
     if (!nodeLines.has(name)) nodeLines.set(name, { added: 0, removed: 0 });
@@ -474,7 +486,7 @@ function attributeLineChanges(aligned, previousOwners, currentOwners) {
   aligned.right.forEach((row) => {
     if (row.type === "added") tally(currentOwners[row.lineNumber], "added");
   });
-  return { totals, nodeLines, otherLines };
+  return { totals, nodeLines, connectionLines };
 }
 
 const STATUS_ORDER = {
@@ -582,7 +594,7 @@ export function classifySaveChanges({
   const previousJson = definitionToJson(previousDoc);
   const currentJson = definitionToJson(currentDoc);
   const aligned = computeAlignedLineDiff(previousJson, currentJson);
-  const { totals, nodeLines, otherLines } = attributeLineChanges(
+  const { totals, nodeLines, connectionLines } = attributeLineChanges(
     aligned,
     lineOwners(previousDoc),
     lineOwners(currentDoc),
@@ -602,7 +614,7 @@ export function classifySaveChanges({
     totals,
     aligned,
     perNode,
-    otherLines,
+    connectionLines,
     hasBaseline: previous.nodes.length > 0 || previous.connections.length > 0,
   };
 }
