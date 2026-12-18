@@ -769,6 +769,9 @@ def test_a_large_filtered_topic_is_counted_on_the_list_builders_in_one_statement
     monkeypatch.setattr(users_service, "count_view", REAL_COUNT_VIEW)
     monkeypatch.setattr(rows_service, "count_population", REAL_COUNT_POPULATION)
     client = Client("localhost")
+    # The window's times are written in the server's zone; this client never
+    # connects, so it is given one.
+    client.connection.context.server_info = SimpleNamespace(get_timezone=lambda: "UTC")
     sent: list[tuple[int, list]] = []
 
     def native_count(sql: str, params: dict) -> list[dict]:
