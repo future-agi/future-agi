@@ -20,7 +20,8 @@ switch (KILLED) and with the items gone, a reader never shows a preview:
 - the Why example pair rebuilds each turn from its items, cut as the inline
   read cuts, and gives no example when a turn cannot be rebuilt.
 
-A database without 040 runs the Why transcript read while NOT_READY.
+While NOT_READY the Why reads name no pointer column (the dev statement,
+which ``test_why_behaviour_ch25`` runs on a spans table without them).
 """
 
 from __future__ import annotations
@@ -583,39 +584,13 @@ def test_why_transcript_marks_each_side_it_cannot_rebuild(ch, monkeypatch):
 
 
 # --------------------------------------------------------------------------- #
-# Dormant: the Why transcript read runs on a database without 040
+# Dormant: NOT_READY reads with the dev statement, naming no pointer column
+# (``test_why_behaviour_ch25`` runs it on a spans table without them)
 # --------------------------------------------------------------------------- #
-@pytest.fixture(scope="module")
-def pre040():
-    from tracer.tests.test_trajectory_dormant_ch25 import _apply_pre040_schema
-
-    stack, _database, http, native = _open("test_tw_pre_", _apply_pre040_schema)
-    with stack:
-        spans, _items = _why_rows(WHY_INLINE, compact=False)
-        # Rows as a release without 040 writes them: no pointer column.
-        _insert(
-            http,
-            "spans",
-            [
-                {k: v for k, v in row.items() if k not in POINTER_COLUMNS}
-                for row in spans
-            ],
-        )
-        yield SimpleNamespace(analytics=_Analytics(native))
-
-
-def test_flag_off_why_example_runs_without_040(pre040, monkeypatch):
-    from tracer.services.why import pairs
-
-    monkeypatch.setattr(pairs, "_deleted", lambda *args: False)
-
-    def run(sql, params):
-        return pre040.analytics.execute_ch_query(sql, params).data
-
-    with pinned_read_state(NOT_READY):
-        example = pairs._example(
-            WHY_INLINE, *WINDOW, PAIR, LABELS, pairs.ERROR_WORDS, run
-        )
-    assert example is not None
-    assert example["after"]["turns"][0]["text"].startswith("Has my refund")
-    assert not any("payload_" in s for s in pre040.analytics.statements)
+def test_flag_off_why_example_names_no_pointer_column(ch, why):
+    statements = ch.analytics.statements
+    seen = len(statements)
+    assert why(WHY_INLINE, NOT_READY) is not None
+    read = statements[seen:]
+    assert read, "the example read nothing"
+    assert not any(column in s for s in read for column in POINTER_COLUMNS)
