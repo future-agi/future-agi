@@ -208,8 +208,10 @@ describe("a sample of a resolution question, against Topics", () => {
     renderRun(runOf({ origin, sample: SAMPLE }));
     const chip = await screen.findByText("Differs from Topics");
     fireEvent.mouseOver(chip);
+    // It names Topics' measure, which a handover asked for counts towards,
+    // so it is not read against Topics' Resolved share.
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "60.0% Yes vs Topics 71.2% resolved, give or take 3.0 points on a random 1,000.",
+      "60.0% Yes vs Topics 71.2% resolved or handed over on request, give or take 3.0 points on a random 1,000.",
     );
     const asked = http.get.mock.calls.find(([url]) =>
       url.includes("topics/rate"),
