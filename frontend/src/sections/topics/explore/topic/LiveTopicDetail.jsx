@@ -744,24 +744,43 @@ function ScopedTopic({
         />
       </Box>
     );
+  // A merged topic keeps its breadcrumb and name, with the design's banner:
+  // where it went, a way there and, for those who may, Unmerge.
   if (topic.merged_into)
     return (
-      <Alert
-        severity="info"
-        sx={{ m: 3 }}
-        action={
-          canRun ? (
-            <Button color="inherit" size="small" onClick={unmerge}>
-              Unmerge
-            </Button>
-          ) : undefined
-        }
-      >
-        This topic moved to{" "}
-        <Link component={RouterLink} to={path(topic.merged_into.id)}>
-          {topic.merged_into.name}
-        </Link>
-      </Alert>
+      <Stack spacing={2} sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
+        <Crumbs back={back} lensName={lensName} name={topic.name} />
+        <Typography
+          component="h2"
+          variant="m1"
+          sx={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}
+        >
+          {topic.name}
+        </Typography>
+        <Alert
+          severity="info"
+          data-testid="merged-banner"
+          action={
+            <Stack direction="row" gap={1}>
+              <Button
+                color="inherit"
+                size="small"
+                component={RouterLink}
+                to={path(topic.merged_into.id)}
+              >
+                Open it
+              </Button>
+              {canRun && (
+                <Button color="inherit" size="small" onClick={unmerge}>
+                  Unmerge
+                </Button>
+              )}
+            </Stack>
+          }
+        >
+          Merged into “{topic.merged_into.name}”. Its {units} count there now.
+        </Alert>
+      </Stack>
     );
   // The server's goal for this window and these filters; else the one the
   // Topics list suggested, which the address keeps only while the window
@@ -1578,15 +1597,25 @@ function ScopedTopic({
               .filter((property) => property?.key)}
             units={units}
             focus={exploreFocus}
-            onOpenTopic={(item, then) =>
+            onOpenTopic={(item, then) => {
+              // A step of this topic's own sub-topic opens its sessions
+              // ("Topic › sub-topic"), as the Sub-topics card does.
+              const id = item.topic_id || item.id;
+              const sub = !then
+                ? (data.subtopics ?? []).find((s) => s.id === id)
+                : null;
+              const subLink = sub
+                ? sessionsOf(sub.id, `${topic.name} › ${sub.name}`)
+                : null;
               navigate(
-                liveTopicPath(
-                  scope,
-                  { id: item.topic_id || item.id, lens: item.lens || lens },
-                  then ?? "explore",
-                ),
-              )
-            }
+                subLink ??
+                  liveTopicPath(
+                    scope,
+                    { id, lens: item.lens || lens },
+                    then ?? "explore",
+                  ),
+              );
+            }}
           />
         </>
       )}

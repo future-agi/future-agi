@@ -1222,7 +1222,17 @@ describe("live topic changes", () => {
       data: detail({ topic: { merged_into: { id: "t2", name: "Orders" } } }),
     });
     mount();
-    expect(screen.getByText(/This topic moved to/)).toBeVisible();
+    // The page keeps its breadcrumb and name, with the design's banner.
+    expect(
+      screen.getByRole("heading", { name: "Refund status" }),
+    ).toBeVisible();
+    expect(screen.getByTestId("merged-banner")).toHaveTextContent(
+      "Merged into “Orders”. Its sessions count there now.",
+    );
+    expect(screen.getByRole("link", { name: "Open it" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("/topics/want/t2"),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Unmerge" }));
     await waitFor(() =>
       expect(h.edit).toHaveBeenCalledWith({
@@ -2452,6 +2462,22 @@ describe("live topic hand-offs from the Topics tab", () => {
     expect(h.fold).toHaveBeenLastCalledWith(
       expect.objectContaining({ focus: null }),
     );
+  });
+
+  it("opens a What moved step's sub-topic in Sessions, another topic's page", () => {
+    const TID = "8f3a51c2-0000-4000-8000-000000000001";
+    const SID = "8f3a51c2-0000-4000-8000-000000000002";
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { id: TID },
+        subtopics: [{ id: SID, name: "Late refund", sessions: 400 }],
+      }),
+    });
+    mount({ topicId: TID });
+    const { onOpenTopic } = h.fold.mock.calls.at(-1)[0];
+    act(() => onOpenTopic({ topic_id: SID, name: "Late refund" }));
+    expect(pathname()).toBe("/dashboard/observe/p1/sessions");
+    expect(search().get("topicName")).toBe("Refund status › Late refund");
   });
 
   it("opens the ⋯ menu on its changes from ?action=edit", async () => {
