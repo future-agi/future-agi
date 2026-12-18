@@ -162,6 +162,20 @@ def _target(item, by_topic: dict[str, list[dict]]):
     return None
 
 
+def _suggested_name(item) -> str | None:
+    """The name of the topic the item would merge into, when that topic is
+    open and in the item's lens, dots on the map or not."""
+    from tracer.services.topics import store
+
+    suggested = getattr(item, "merge_suggestion", None)
+    if suggested is None:
+        return None
+    target = store.resolve_topic(suggested)
+    if target is None or target.status not in OPEN_STATUSES:
+        return None
+    return target.name if target.lens == item.lens else None
+
+
 def _nearest(project, island_centre, by_topic: dict[str, list[dict]]):
     from tracer.models.topics import Topic
 
@@ -215,9 +229,13 @@ def build(project, item, layout) -> dict:
         key = str(point["topic_id"]) if point.get("topic_id") else OTHER_GROUP
         groups.setdefault(key, []).append(point)
     by_topic = {k: v for k, v in groups.items() if k != OTHER_GROUP}
-    found = _target(item, by_topic) or _nearest(
-        project, island_ring["centroid"], by_topic
-    )
+    # The caption names the merge suggestion, as Review's Merge into does,
+    # even when it has too few dots to ring; only with none is it the
+    # nearest topic.
+    suggested = _suggested_name(item)
+    found = _target(item, by_topic)
+    if found is None and suggested is None:
+        found = _nearest(project, island_ring["centroid"], by_topic)
     target = None
     target_id = None
     target_name = None
@@ -241,7 +259,7 @@ def build(project, item, layout) -> dict:
         "island": island_ring,
         "target": target,
         "caption": (
-            f"Sits next to {target_name or 'Other'} · "
+            f"Sits next to {target_name or suggested or 'Other'} · "
             f"{int(item.sessions or 0):,} {_units_word(project, config)}"
         ),
         "bounds": (
