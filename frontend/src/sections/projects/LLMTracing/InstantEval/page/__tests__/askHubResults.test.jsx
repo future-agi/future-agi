@@ -46,7 +46,6 @@ import {
 import { ROWS_PAGE } from "../useAskRows";
 import { summarizeRecords } from "../viz/askSummary";
 import {
-  OUTAGE_COUNT,
   QUESTIONS,
   syntheticRun,
 } from "../viz/__tests__/fixtures/syntheticRun";
@@ -396,9 +395,8 @@ describe("a pattern's Show in the hub", () => {
     const item = within(patterns)
       .getByText(/2–5 PM/)
       .closest("li");
-    fireEvent.click(
-      within(item).getByRole("button", { name: `Show ${OUTAGE_COUNT}` }),
-    );
+    // In the hub the whole callout is the button, as the design draws it.
+    fireEvent.click(within(item).getByRole("button"));
   };
 
   it("scrolls to the answers table", () => {

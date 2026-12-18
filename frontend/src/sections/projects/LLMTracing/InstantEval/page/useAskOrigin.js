@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { splitParam } from "./askOrigin";
+import { askRunKeys } from "./useAskRun";
 
 // What a run's origin adds to its page, read once the run has settled: the
 // split by version a change explanation asked for (the summary with its
@@ -19,7 +20,9 @@ const Z95 = 1.96;
 export function useAskSplit({ projectId, taskId, tz, origin, done }) {
   const split = splitParam(origin);
   const query = useQuery({
-    queryKey: ["ask-split", projectId, taskId, tz, split],
+    // One of the run's reads: a deleted run's leaves the cache with the rest
+    // (runQueryFilter).
+    queryKey: askRunKeys.split(projectId, taskId, tz, split),
     enabled: Boolean(projectId && taskId && split && done),
     queryFn: async ({ signal }) => {
       const url = endpoints.project.instantEvalSummary();

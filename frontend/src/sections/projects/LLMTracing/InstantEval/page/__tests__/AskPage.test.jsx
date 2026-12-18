@@ -3768,14 +3768,16 @@ describe("Keep answering", () => {
       };
     };
 
-    it("is offered in the Insights hub once the run is done", () => {
+    // As the design has it, the hub offers Keep answering in the run's ⋯,
+    // not as a button beside Run again.
+    it("is offered in the Insights hub's run menu once the run is done", () => {
       fakes.askRuns["task-sessions"] = sessionRun();
       renderAt(OPEN_SESSIONS, { hub: true });
-      expect(fakes.keep.at(-1)).toMatchObject({
-        unit: "sessions",
-        billed: true,
-        run: { items: QUESTIONS, scopeFilters: [STATUS] },
-      });
+      expect(fakes.keep).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      expect(
+        screen.getByRole("menuitem", { name: "Keep answering" }),
+      ).toBeInTheDocument();
     });
 
     it("isn't offered on the Observe Ask page", () => {

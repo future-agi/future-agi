@@ -79,6 +79,14 @@ export const askRunKeys = {
   summary: (projectId, taskId, tz) => ["ask-summary", projectId, taskId, tz],
   records: (projectId, taskId, tz) => ["ask-records", projectId, taskId, tz],
   rows: (projectId, taskId) => ["ask-rows", projectId, taskId],
+  // Its answers split as its origin asks (useAskOrigin's useAskSplit).
+  split: (projectId, taskId, tz, split) => [
+    "ask-split",
+    projectId,
+    taskId,
+    tz,
+    split,
+  ],
 };
 
 /**
