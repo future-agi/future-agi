@@ -389,12 +389,18 @@ def _launch_reproduce_chunks(
         for idx, start in enumerate(range(0, len(cases), per_chunk))
     ]
 
+    non_terminal_indices = {
+        idx
+        for idx, rr in existing_by_chunk.items()
+        if rr.run.state not in _TERMINAL_STATES
+    }
     if active_chunk_indices is None:
-        active_count = sum(
-            1 for rr in existing_by_chunk.values() if _is_chunk_active(rr)
-        )
+        active_indices = non_terminal_indices | {
+            idx for idx, rr in existing_by_chunk.items() if _is_chunk_active(rr)
+        }
     else:
-        active_count = len(active_chunk_indices)
+        active_indices = non_terminal_indices | active_chunk_indices
+    active_count = len(active_indices)
     open_slots = max(0, _max_concurrent_chunks() - active_count)
 
     pending_chunks = [
@@ -457,6 +463,8 @@ def _launch_reproduce_chunks(
                 reproduce_chunk_index=idx,
                 reproduce_case_ids=[str(c.id) for c in chunk],
             )
+            if run.state not in _TERMINAL_STATES:
+                any_active = True
             if created or run.state == HostedHarnessJob.State.QUEUED:
                 _dispatch_run(run)
             running_payload = CaseReproduction(
@@ -661,6 +669,8 @@ def advance_reproduce(evidence_import_id: str) -> bool:
             or c.reproduction.get("status") in ("pending", "running")
         ]
         if not unsettled:
+            if run.state not in _TERMINAL_STATES:
+                active_chunk_indices.add(repro_run.chunk_index)
             continue
         timed_out = now - repro_run.created_at > REPRODUCE_TIMEOUT
         evals_done = (

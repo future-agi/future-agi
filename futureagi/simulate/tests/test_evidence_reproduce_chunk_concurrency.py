@@ -263,3 +263,44 @@ def test_advance_reproduce_holds_slots_while_test_execution_is_evaluating(
     assert repro.advance_reproduce(str(state.imp.id)) is False
     assert state.settled_chunk_indices == [0]
     assert [rr.chunk_index for rr in state.runs] == [0, 1, 2]
+
+
+def test_dispatch_failure_after_create_still_counts_toward_concurrency_cap(
+    monkeypatch, settings
+):
+    settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 1
+    settings.EVIDENCE_REPRODUCE_MAX_CONCURRENT_CHUNKS = 2
+    state = _InMemoryState(num_cases=3, trials=1)
+    state.install(monkeypatch)
+
+    dispatch_calls = 0
+
+    def _flaky_dispatch(run):
+        nonlocal dispatch_calls
+        dispatch_calls += 1
+        if dispatch_calls == 1:
+            raise RuntimeError("broker unavailable")
+        state.dispatched_run_ids.append(str(run.id))
+        run.state = HostedHarnessJob.State.RUNNING
+
+    monkeypatch.setattr(repro, "_dispatch_run", _flaky_dispatch)
+
+    # Tick 1: chunk 0 is created (QUEUED) then dispatch raises -> case marked failed;
+    # chunk 1 is created and dispatched (RUNNING). Cap of 2 holds chunk 2 pending.
+    assert repro.advance_reproduce(str(state.imp.id)) is False
+    assert [rr.chunk_index for rr in state.runs] == [0, 1]
+    assert state.runs[0].run.state == HostedHarnessJob.State.QUEUED
+    assert state.cases[0].reproduction["status"] == "failed"
+    assert state.cases[1].reproduction["status"] == "running"
+    assert state.cases[2].reproduction["status"] == "pending"
+
+    # Tick 2: chunk 0 is still non-terminal even though its case is failed; it must
+    # still occupy a concurrency slot so chunk 2 is NOT launched yet.
+    assert repro.advance_reproduce(str(state.imp.id)) is False
+    assert [rr.chunk_index for rr in state.runs] == [0, 1]
+    assert state.cases[2].reproduction["status"] == "pending"
+
+    # Tick 3: once chunk 0 reaches a terminal state, one slot opens and chunk 2 launches.
+    state.runs[0].run.state = HostedHarnessJob.State.COMPLETED
+    assert repro.advance_reproduce(str(state.imp.id)) is False
+    assert [rr.chunk_index for rr in state.runs] == [0, 1, 2]
