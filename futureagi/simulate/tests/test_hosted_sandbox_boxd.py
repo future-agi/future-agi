@@ -8,6 +8,7 @@ real ones. Machine calls (create, get, delete, the lease) are recorded.
 from __future__ import annotations
 
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -1004,20 +1005,19 @@ def _start(boxd, token, *, steps=_STEPS):
     return command
 
 
-def _tokenless_wrapper(command_dir, token: str) -> str:
-    """The background command as it was submitted before commands carried a recovery
-    token: its log and exit file are named by a random token of its own."""
-    return (
-        f"set +e; ( sleep 30 ) > {command_dir}/{token}.log 2>&1; "
-        "_futureagi_code=$?; "
-        f"printf '%s' \"$_futureagi_code\" > {command_dir}/{token}.exit; "
-        'exit "$_futureagi_code"'
-    )
+def _wrapper(token: str, body: str = "sleep 30; true") -> str:
+    """The script of a background command's wrapper, as boxd starts it. A command that
+    was submitted before commands carried a recovery token has the same wrapper, named by
+    a random token of its own. Its ``( body )`` subshell keeps the wrapper's command line."""
+    from simulate.services.hosted_sandbox import session_commands
+
+    log_path, exit_path = session_commands.command_paths(token)
+    return session_commands.plain_session_command(body, log_path, exit_path)
 
 
-def _running(*command_lines):
-    """Local processes whose command lines are ``command_lines``, as ps lists them."""
-    return [subprocess.Popen(["/bin/sh", "-c", line]) for line in command_lines]
+def _running(*scripts):
+    """Local processes running ``/bin/bash -c <script>``, as the container lists them."""
+    return [subprocess.Popen(["/bin/bash", "-c", script]) for script in scripts]
 
 
 def _stop(processes):
@@ -1059,18 +1059,41 @@ def test_boxd_recovers_a_running_entrypoint_by_its_token(boxd, command_dir):
     token = uuid.uuid4()
     _start(boxd, token)
     # The submission reply was lost while the wrapper still runs.
-    alive = _running("sleep 30; true", f"sleep 30; echo {command_dir}/{token.hex}.exit")
+    alive = _running(_wrapper(token.hex))
     try:
         process = _sandbox(boxd).process
         recovered = process.recover_command_id("entry", token, request_timeout=5)
 
-        assert recovered == f"{alive[1].pid}:{token.hex}"
+        # The wrapper itself, not its subshell, which has the same command line.
+        assert recovered == f"{alive[0].pid}:{token.hex}"
         assert process.get_session_command("entry", recovered).status == "running"
     finally:
         _stop(alive)
-    # The listing names no token, so it never finds itself.
-    listing = next(s for s in boxd.streams if "ps -ww -eo" in s.command)
+    # The token reaches the listing on stdin, so the listing never looks like it.
+    listing = next(s for s in boxd.streams if "FUTUREAGI_FIND" in s.command)
     assert token.hex not in listing.command
+    assert token.hex.encode() in listing.stdin
+
+
+def test_boxd_recovery_ignores_other_processes_that_carry_the_token(boxd, command_dir):
+    token = uuid.uuid4().hex
+    wrapper = _wrapper(token)
+    # The launch still starting the wrapper, and another worker's status probe.
+    alive = _running(
+        f"setsid nohup /bin/bash -c {shlex.quote(wrapper)} > /dev/null & sleep 0; "
+        "kill $!; sleep 30",
+        f"[ -f {command_dir}/{token}.exit ] || sleep 30",
+        f"sleep 30; echo {wrapper}",
+    )
+    try:
+        recovered = _sandbox(boxd).process.recover_command_id(
+            "entry", uuid.UUID(token), request_timeout=5
+        )
+    finally:
+        _stop(alive)
+
+    # Until the wrapper itself runs, the outcome is unknown.
+    assert recovered is None
 
 
 def test_boxd_recovers_a_running_entrypoint_submitted_without_a_token(
@@ -1078,8 +1101,8 @@ def test_boxd_recovers_a_running_entrypoint_submitted_without_a_token(
 ):
     legacy, chat = uuid.uuid4().hex, uuid.uuid4().hex
     alive = _running(
-        f"sleep 30; echo hosted_chat_entrypoint {command_dir}/{chat}.exit",
-        _tokenless_wrapper(command_dir, legacy),
+        _wrapper(chat, "python -m fi.alk.harness.hosted_chat_entrypoint; sleep 30"),
+        _wrapper(legacy),
     )
     try:
         process = _sandbox(boxd).process
@@ -1138,6 +1161,29 @@ def test_boxd_recovers_a_finished_entrypoint_submitted_without_a_token(
         )
         is None
     )
+
+
+def test_boxd_recovery_listing_is_capped(boxd, command_dir):
+    # The guest names its own files: past the listing's cap, nothing is guessed.
+    for index in range(boxd_module._WRAPPER_LINES + 1):
+        (command_dir / f"{index:032x}.exit").write_text("0")
+
+    recovered = _sandbox(boxd).process.recover_command_id(
+        "entry", uuid.uuid4(), request_timeout=5, legacy_others=[]
+    )
+
+    assert recovered is None
+
+
+def test_boxd_recovery_listing_that_fails_is_a_provider_error(boxd, command_dir):
+    boxd.script = lambda stream: (
+        (1, b"", b"no python3") if "FUTUREAGI_FIND" in stream.command else None
+    )
+
+    with pytest.raises(SandboxProviderError, match="could not list"):
+        _sandbox(boxd).process.recover_command_id(
+            "entry", uuid.uuid4(), request_timeout=5
+        )
 
 
 def test_boxd_recovered_finished_command_without_its_exit_file_is_gone(

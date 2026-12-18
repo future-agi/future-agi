@@ -73,6 +73,58 @@ _MACHINE_COMMAND_TIMEOUT_SECONDS = 60
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DOWNLOAD_CHUNK = 1 << 20
 
+# Lists the session wrappers in the container, run as the sandbox user with python3 (the
+# image has it). A wrapper is a process whose command line is exactly /bin/bash -c and a
+# script the wrapper functions in session_commands.py start; its subshells share that
+# command line and are left out by their parent. Only what is asked for leaves the
+# container: "R <pid> <token>" per running wrapper, "F <token>" per exit file when no token
+# is asked for, at most _WRAPPER_LINES lines, then "OVER". A command line is read up to
+# 1 MiB; a wrapper whose exit path lies past that is not found.
+_WRAPPER_LINES = 1000
+_LIST_WRAPPERS_SCRIPT = "\n".join(
+    (
+        "import os, re",
+        'top = os.environ["FUTUREAGI_DIR"]',
+        'find = os.environ.get("FUTUREAGI_FIND", "")',
+        'skip = [p for p in os.environ.get("FUTUREAGI_SKIP", "").split("\\n") if p]',
+        'exit_path = re.compile(re.escape(top) + r"/([0-9a-f]{32})\\.exit")',
+        'starts = ("mkdir -p ", "install -d -m 0700 ")',
+        "wrappers = {}",
+        'for name in os.listdir("/proc"):',
+        "    if not name.isdigit():",
+        "        continue",
+        "    try:",
+        '        with open(f"/proc/{name}/cmdline", "rb") as f:',
+        '            argv = f.read(1 << 20).decode("utf-8", "replace").split("\\0")',
+        '        with open(f"/proc/{name}/stat", "rb") as f:',
+        '            ppid = int(f.read(4096).rsplit(b")", 1)[1].split()[1])',
+        "    except (OSError, ValueError, IndexError):",
+        "        continue",
+        '    if len(argv) < 3 or argv[:2] != ["/bin/bash", "-c"]:',
+        "        continue",
+        "    script = argv[2]",
+        "    if not script.startswith(starts) or (find and find not in script):",
+        "        continue",
+        "    if any(part in script for part in skip):",
+        "        continue",
+        "    wrappers[int(name)] = (ppid, sorted(set(exit_path.findall(script))))",
+        "lines = []",
+        "for pid, (ppid, tokens) in sorted(wrappers.items()):",
+        "    if ppid not in wrappers:",
+        '        lines += [f"R {pid} {token}" for token in tokens]',
+        "if not find:",
+        "    try:",
+        "        names = sorted(os.listdir(top))",
+        "    except OSError:",
+        "        names = []",
+        '    lines += ["F " + n[:-5] for n in names if re.fullmatch(r"[0-9a-f]{32}\\.exit", n)]',
+        f"for line in lines[:{_WRAPPER_LINES}]:",
+        "    print(line)",
+        f"if len(lines) > {_WRAPPER_LINES}:",
+        '    print("OVER")',
+    )
+)
+
 PUBLIC_INGRESS_UNSUPPORTED = (
     "the boxd sandbox provider has no public ingress: hosted callbacks into the "
     "sandbox are not supported"
@@ -504,7 +556,8 @@ class BoxdProcess:
         if not separator or not token or not re.fullmatch(r"[0-9a-f]+", token):
             raise ValueError("invalid boxd command identifier")
         # Only a process id: no sign, no spaces. 0 alone is a recovered command that
-        # had finished, whose pid is never asked for.
+        # had finished: its status comes from its exit file, and without one, no
+        # process 0 is found, so it reads as gone, never as running.
         if not (pid.isascii() and pid.isdigit()) or (pid != "0" and int(pid) <= 0):
             raise ValueError("invalid boxd command identifier")
         return int(pid), token
@@ -532,62 +585,68 @@ class BoxdProcess:
             )
         if status.stdout.strip():
             return f"0:{token.hex}"
-        # Listed by a command line without the token, so the listing never finds itself.
-        processes = self._processes(request_timeout)
-        for pid, line in processes:
-            if token.hex in line:
-                return f"{pid}:{token.hex}"
+        listed = self._list_wrappers(request_timeout, find=token.hex)
+        if listed is None:
+            return None
+        running, _ = listed
+        if token.hex in running:
+            return f"{running[token.hex]}:{token.hex}"
         if legacy_others is None:
             return None
-        return self._legacy_command_id(processes, legacy_others, request_timeout)
+        return self._legacy_command_id(legacy_others, request_timeout)
 
-    def _processes(self, request_timeout: int) -> list[tuple[int, str]]:
-        """The container's processes, as their pid and command line."""
-        listing = self.exec("ps -ww -eo pid=,args=", timeout=request_timeout)
+    def _list_wrappers(
+        self, request_timeout: int, *, find: str = "", skip: Collection[str] = ()
+    ) -> tuple[dict[str, int], set[str]] | None:
+        """The session wrappers running in the container, as their tokens and pids, and,
+        without ``find``, the tokens of the finished ones. None when the guest listed more
+        than the cap."""
+        listing = self.exec(
+            f"python3 -I -c {shlex.quote(_LIST_WRAPPERS_SCRIPT)}",
+            # On stdin with the environment: in a command line, the token would make
+            # the listing, or any shell that carries it, look like the wrapper.
+            env={
+                "FUTUREAGI_DIR": posixpath.dirname(command_paths("")[1]),
+                "FUTUREAGI_FIND": find,
+                "FUTUREAGI_SKIP": "\n".join(skip),
+            },
+            timeout=request_timeout,
+        )
         if listing.exit_code != 0:
-            raise SandboxProviderError("boxd could not list the sandbox's processes")
-        processes = []
+            raise SandboxProviderError("boxd could not list the sandbox's commands")
+        running: dict[str, int] = {}
+        finished: set[str] = set()
         for line in listing.stdout.splitlines():
-            pid, _, command_line = line.strip().partition(" ")
-            if pid.isascii() and pid.isdigit():
-                processes.append((int(pid), command_line))
-        return processes
+            kind, _, rest = line.partition(" ")
+            if kind == "OVER":
+                return None
+            if kind == "R":
+                pid, _, found = rest.partition(" ")
+                # The lowest pid, as a token's wrapper is listed once per relaunch.
+                running.setdefault(found, int(pid))
+            elif kind == "F":
+                finished.add(rest)
+        return running, finished
 
     def _legacy_command_id(
-        self,
-        processes: list[tuple[int, str]],
-        others: Collection[str],
-        request_timeout: int,
+        self, others: Collection[str], request_timeout: int
     ) -> str | None:
         """The command submitted before commands carried a recovery token, whose wrapper
         named a random token of its own. ``others`` identifies the sandbox's other
         commands, by command id or by part of their command line. The one wrapper left,
         running or else finished, is taken; with none or several the outcome stays
         unknown, as a wrong command would be read as the entrypoint's."""
-        command_dir = posixpath.dirname(command_paths("")[1])
-        exit_path = re.compile(re.escape(command_dir) + r"/([0-9a-f]{32})\.exit")
-        exit_name = re.compile(r"[0-9a-f]{32}\.exit")
         skip = {other.partition(":")[2] or other for other in others}
-        running: dict[str, int] = {}
-        for pid, line in processes:
-            if any(part in line for part in skip):
-                continue
-            for found in exit_path.findall(line):
-                running[found] = pid
+        listed = self._list_wrappers(request_timeout, skip=sorted(skip))
+        if listed is None:
+            return None
+        running, finished = listed
         if running:
             if len(running) != 1:
                 return None
             ((found, pid),) = running.items()
             return f"{pid}:{found}"
-        listing = self.exec(
-            f"ls -1 {shlex.quote(command_dir)} 2>/dev/null",
-            timeout=request_timeout,
-        )
-        finished = {
-            name.removesuffix(".exit")
-            for name in listing.stdout.split()
-            if exit_name.fullmatch(name)
-        } - skip
+        finished -= skip
         if len(finished) != 1:
             return None
         return f"0:{finished.pop()}"
