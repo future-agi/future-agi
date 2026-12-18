@@ -10,8 +10,11 @@ import { isFailure } from "src/sections/projects/LLMTracing/InstantEval/instantE
 // refund was done while the tool said pending?") has "Yes" for its problem
 // answer; one asking whether it went right ("Did the assistant resolve the
 // issue?") has "No".
+// Only words that leave no doubt: "without", "escalate" or "repeat" can sit
+// in a question about what went right ("Did it resolve without
+// escalating?"), so they decide nothing and "No" stays the problem.
 const ASKS_WHAT_WENT_WRONG =
-  /\b(fail\w*|wrong\w*|errors?|incorrect\w*|hallucinat\w*|mislead\w*|frustrat\w*|angry|complain\w*|escalat\w*|refus\w*|ignor\w*|contradict\w*|unresolved|unhelpful|gave up|give up|abandon\w*|repeat\w*|stuck|confus\w*|without|while the tool|did not|didn't|could not|couldn't|was not|wasn't)\b/i;
+  /\b(fail(?:s|ed|ing|ure)?|wrong|incorrect(?:ly)?|hallucinat\w*|mislead\w*|frustrated|angry|complain\w*|refus\w*|ignor(?:e|ed|ing)|contradict\w*|unresolved|unhelpful|gave up|give up|stuck|confused|while the tool)\b/i;
 
 const YES_NO = new Set(["Yes", "No"]);
 

@@ -533,6 +533,37 @@ def test_track_an_order_has_a_cheaper_route(organization, workspace):
     # About 60% lower than the topic's mix, well past the 20% a route needs.
     assert 1 - cheaper["cost"] / per >= 0.5
 
+    # Its page offers the route (Cut the cost, the Cheaper model step), and
+    # Spend tags it, by the same rule; a well-served topic with no cheaper
+    # model serving it gets neither.
+    from tracer.services.topics import topic_detail
+    from tracer.services.topics.explore import spend
+
+    cache.clear()
+    page = topic_detail.detail(
+        project,
+        track,
+        window=window,
+        compare="none",
+        measure_id="resolution_rate",
+        unit_ids=None,
+    )
+    assert page["route"]["model"] == "claude-haiku-5-5"
+    assert page["route"]["saving"] >= 0.5
+    out = spend.compute(
+        project,
+        lens="want",
+        window=window,
+        compare="none",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={},
+        source="live",
+    )
+    cheaper_tags = {i["name"] for i in out["items"] if i["could_run_cheaper"]}
+    assert cheaper_tags == {"Track an order"}
+
 
 def test_a_topic_whose_rate_held_reads_as_normal_ups_and_downs(organization, workspace):
     _run(organization, workspace, scale=STORY_SCALE)

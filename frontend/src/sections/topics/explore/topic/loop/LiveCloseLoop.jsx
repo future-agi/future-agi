@@ -1,7 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Box, Button, Link, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Link,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
@@ -261,7 +269,13 @@ export default function LiveCloseLoop({
         <Tooltip
           arrow
           describeChild
-          title={planTip({ name: topic.name, line, route, silent })}
+          title={planTip({
+            name: topic.name,
+            line,
+            route,
+            silent,
+            steps: steps.length,
+          })}
         >
           <Box
             component="span"
@@ -338,6 +352,29 @@ export default function LiveCloseLoop({
           <React.Fragment key={id}>{stepOf(id, i + 1)}</React.Fragment>
         ))}
       </Box>
+      {/* Simulate fix was asked for (the overview's or the explainer's
+          button) where nothing can replay the cases: say what to set up. */}
+      {params.get("action") === "simulate" &&
+        environments.isSuccess &&
+        !simulate && (
+          <Alert
+            severity="info"
+            data-testid="close-loop-no-environment"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() =>
+                  navigate(paths.dashboard.simulate.environments.root)
+                }
+              >
+                Open Simulate
+              </Button>
+            }
+          >
+            {`Simulate fix needs an environment that can replay this topic's ${units.many}, and this project has none yet. Build one in Simulate › Environments.`}
+          </Alert>
+        )}
       {showErrors && (
         <Stack
           direction="row"

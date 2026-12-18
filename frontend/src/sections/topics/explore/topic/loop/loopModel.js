@@ -129,7 +129,9 @@ export const goalTip = (line) =>
  * The card's ⓘ: what fixing the topic means, its goal and why, a silent
  * failure, and how the steps work (topic.js:1500-1503).
  */
-export function planTip({ name, line, route, silent }) {
+const STEP_COUNT = ["No", "One", "Two", "Three", "Four"];
+
+export function planTip({ name, line, route, silent, steps = 4 }) {
   const parts = [];
   if (route) {
     const saving = Math.round(route.saving * 100);
@@ -149,8 +151,9 @@ export function planTip({ name, line, route, silent }) {
       "Silent failure: nothing reaches Error Feed, so the eval is the only way to catch it.";
     parts.push(text);
   }
+  // The steps the card shows (Simulate fix waits for an environment).
   parts.push(
-    "Four steps in any order. Each one shows what it creates before you confirm.",
+    `${STEP_COUNT[steps] ?? steps} steps in any order. Each one shows what it creates before you confirm.`,
   );
   return parts.join(" ");
 }

@@ -242,6 +242,23 @@ describe("Close the loop's head", () => {
     mount();
     expect(within(card()).queryByText("Simulate fix")).toBeNull();
     expect(within(card()).getByText("0/3 done")).toBeVisible();
+    expect(screen.queryByTestId("close-loop-no-environment")).toBeNull();
+  });
+
+  it("says what Simulate fix needs when a button asked for it", async () => {
+    h.linked.mockReturnValue({ data: [], isSuccess: true });
+    mount({}, "/topic?action=simulate");
+    expect(screen.getByTestId("close-loop-no-environment")).toHaveTextContent(
+      "Simulate fix needs an environment that can replay this topic's sessions",
+    );
+    fireEvent.mouseOver(
+      screen.getByRole("img", { name: "About the fix plan" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Three steps in any order/,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Simulate" }));
+    expect(where()).toBe("/dashboard/simulate/environments");
   });
 
   it("gives the goal's reason and opens Watch after release from it", async () => {

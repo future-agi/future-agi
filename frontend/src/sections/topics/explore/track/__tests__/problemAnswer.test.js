@@ -26,9 +26,18 @@ describe("the answer Track as topic counts", () => {
     expect(
       problemAnswer({ question: "Did the assistant give a wrong price?" }),
     ).toBe("Yes");
+    expect(problemAnswer({ question: "Did the tool call fail?" })).toBe("Yes");
+  });
+
+  it("reads a word that can go either way as nothing", () => {
     expect(
-      problemAnswer({ question: "Did the user have to repeat themselves?" }),
-    ).toBe("Yes");
+      problemAnswer({
+        question: "Did it resolve the issue without escalating?",
+      }),
+    ).toBe("No");
+    expect(
+      problemAnswer({ question: "Did the agent repeat the order number back?" }),
+    ).toBe("No");
   });
 
   it("reads a question about what went right as No being the problem", () => {

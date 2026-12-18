@@ -53,6 +53,7 @@ OTHER_LABEL = "Other"
 MAX_CHIPS = 2
 CHIP_ORDER = (
     "sorting",
+    "unsorted",
     "new",
     "got_worse",
     "no_tool",
@@ -337,11 +338,21 @@ def topic_aggregates(
     units, users (unless ``with_users`` is False), the five outcome buckets,
     the four feelings, no-tool, silent, errored, the four signals, cost, and
     the measure's aggregates (with its ``value``). Merged topics count under
-    the topic they went into; hidden topics count as Other (None), or, read
-    over the whole lens, under the lens's own Other topic when it has one."""
+    the topic they went into; hidden topics count as Other (None), or under
+    the lens's own Other topic when it has one, as its row, its page and its
+    daily bars all read it."""
     store = _store()
+    other = catch_all(project, lens)
+    wanted = None if topic_ids is None else {str(t) for t in topic_ids}
+    if wanted is not None and other not in wanted:
+        other = None
+    # The Other topic also takes the hidden and unsorted units: read them.
     qs = store.assignments(
-        project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
+        project,
+        lens,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=None if other else topic_ids,
     )
     rows = list(
         qs.order_by()
@@ -351,7 +362,6 @@ def topic_aggregates(
     raw_ids = [r["topic_id"] for r in rows if r["topic_id"] is not None]
     alias = _merge_targets(project, lens, raw_ids)
     hidden = _hidden(project, [alias.get(str(t), str(t)) for t in raw_ids])
-    other = catch_all(project, lens) if topic_ids is None else None
 
     groups: dict = {}
     members: dict = {}
@@ -377,6 +387,8 @@ def topic_aggregates(
                 group[field] = (group.get(field) or 0) + (row.get(field) or 0)
         group["_folded"] = True
 
+    if other and wanted is not None:
+        groups = {key: group for key, group in groups.items() if key in wanted}
     for key, group in groups.items():
         folded = group.pop("_folded", False)
         if measure_id and folded:
@@ -493,6 +505,18 @@ def _sorting(topic) -> dict | None:
     return {"done": done, "total": total, "pct": _ratio(done, total) or 0.0}
 
 
+def _unsorted(topic) -> bool:
+    """A person's topic (added, accepted, tracked, split off) whose sorting
+    finished without its sessions because nothing could seed it on this
+    deployment (its words alone can't be compared with the sessions). It
+    reads as finished, so it says why it holds nothing."""
+    progress = getattr(topic, "sort_progress", None) or {}
+    if not isinstance(progress, dict) or not progress.get("finished_at"):
+        return False
+    person = (getattr(topic, "origin", "") or "discovered") != "discovered"
+    return person and progress.get("error") == "no_seed"
+
+
 def is_worse(delta, hib: bool) -> bool:
     """Whether a change went the wrong way for the measure's direction."""
     return delta is not None and ((delta < 0) if hib else (delta > 0))
@@ -505,6 +529,8 @@ def _chips(
     found = set()
     if _sorting(topic):
         found.add("sorting")
+    elif _unsorted(topic):
+        found.add("unsorted")
     first_seen = getattr(topic, "first_seen_at", None)
     if first_seen is not None and first_seen >= start:
         found.add("new")

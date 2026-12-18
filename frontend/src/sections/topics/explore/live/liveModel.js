@@ -602,6 +602,7 @@ export function worsened(reading, measure) {
 // Every chip the server sends, on a topic row or on a change card.
 export const CHIP_LABELS = {
   sorting: "Sorting",
+  unsorted: "Couldn't sort",
   new: "New",
   got_worse: "Got worse",
   no_tool: "No tool",
@@ -628,6 +629,8 @@ export const CHIP_LABELS = {
 };
 export const CHIP_TIPS = {
   sorting: "Still sorting past sessions into this topic",
+  unsorted:
+    "Topics couldn't match this topic to your sessions here, so it holds none: its words alone can't be compared with them. Add it again from example sessions, or remove it.",
   new: "First seen this period",
   got_worse: "Its measure got worse than in the period before",
   no_tool: "Users ask for it, but the agent has no tool that can do it",
