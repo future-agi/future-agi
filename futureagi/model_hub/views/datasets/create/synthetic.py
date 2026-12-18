@@ -112,12 +112,20 @@ def normalize_synthetic_dataset_config(raw_config, *, live_row_count=None):
 
     if is_batch_semantics:
         total_rows = _coerce_non_negative_int(config.get("total_num_rows"))
-        if total_rows is None and live_row_count is not None:
-            total_rows = max(int(live_row_count), 0)
+        active_rows = (
+            max(int(live_row_count), 0) if live_row_count is not None else None
+        )
         if total_rows is None:
-            total_rows = raw_num_rows if raw_num_rows is not None else 0
+            if active_rows is not None:
+                total_rows = active_rows
+            else:
+                total_rows = raw_num_rows if raw_num_rows is not None else 0
+        elif active_rows is not None and total_rows < active_rows:
+            total_rows = active_rows
         if "batch_num_rows" not in config and raw_num_rows is not None:
             config["batch_num_rows"] = raw_num_rows
+        if "total_num_rows" in config:
+            config["total_num_rows"] = total_rows
         config["num_rows"] = total_rows
         config["num_rows_semantics"] = SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
     else:
@@ -147,10 +155,7 @@ def read_synthetic_dataset_config(dataset):
         and version >= 2
         and raw_semantics != SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
     )
-    needs_live_count = raw_num_rows is None or (
-        is_batch_semantics
-        and _coerce_non_negative_int(raw_config.get("total_num_rows")) is None
-    )
+    needs_live_count = raw_num_rows is None or is_batch_semantics
     live_row_count = (
         Row.objects.filter(dataset=dataset, deleted=False).count()
         if needs_live_count and getattr(dataset, "pk", None) is not None

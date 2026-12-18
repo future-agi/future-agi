@@ -237,6 +237,216 @@ def test_synthetic_config_tolerant_reader_handles_legacy_and_batch_shapes():
     assert data["config_version"] == 2
     assert data["num_rows_semantics"] == synthetic.SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
 
+    # Case D: batch-marked config with stale total_num_rows=0 on 12 active rows
+    # must never report fewer than the live active row count (12).
+    Dataset._base_manager.filter(pk=dataset.pk).update(
+        synthetic_dataset_config={
+            "dataset": legacy_config["dataset"],
+            "num_rows": 5,
+            "config_version": 2,
+            "num_rows_semantics": synthetic.SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH,
+            "total_num_rows": 0,
+            "columns": legacy_config["columns"],
+        }
+    )
+    dataset.refresh_from_db()
+    req = factory.get(f"/model-hub/develops/{dataset.id}/synthetic-config/")
+    force_authenticate(req, user=user)
+    req.organization = org
+    req.workspace = default_ws
+    resp = get_view(req, dataset_id=dataset.id)
+    assert resp.status_code == status.HTTP_200_OK
+    data = resp.data["result"]["data"]
+    assert data["num_rows"] == 12
+    assert data["total_num_rows"] == 12
+    assert data["batch_num_rows"] == 5
+    assert data["config_version"] == 2
+    assert data["num_rows_semantics"] == synthetic.SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    # Stored row remains untouched by read.
+    dataset.refresh_from_db()
+    assert isinstance(dataset.synthetic_dataset_config, dict)
+    assert dataset.synthetic_dataset_config["total_num_rows"] == 0
+
+    # Larger stored total_num_rows (>= active rows) is preserved intact.
+    Dataset._base_manager.filter(pk=dataset.pk).update(
+        synthetic_dataset_config={
+            "dataset": legacy_config["dataset"],
+            "num_rows": 5,
+            "config_version": 2,
+            "num_rows_semantics": synthetic.SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH,
+            "total_num_rows": 20,
+            "columns": legacy_config["columns"],
+        }
+    )
+    dataset.refresh_from_db()
+    req = factory.get(f"/model-hub/develops/{dataset.id}/synthetic-config/")
+    force_authenticate(req, user=user)
+    req.organization = org
+    req.workspace = default_ws
+    resp = get_view(req, dataset_id=dataset.id)
+    assert resp.status_code == status.HTTP_200_OK
+    data = resp.data["result"]["data"]
+    assert data["num_rows"] == 20
+    assert data["total_num_rows"] == 20
+    assert data["batch_num_rows"] == 5
+
+
+@pytest.mark.django_db
+def test_synthetic_get_to_regenerate_put_round_trip_recovers_failed_generation(
+    monkeypatch,
+):
+    """Spreading marker-bearing GET synthetic-config/ into regenerate PUT succeeds while unknown fields still 400."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-upgrade-key")
+    org, user, default_ws, _ = _make_org_user_workspaces("syn-regen-rt")
+    stored_config = {
+        "dataset": {
+            "name": "Failed Synthetic Dataset",
+            "description": "Retry after failed generation",
+            "objective": "Support",
+            "patterns": "Concise",
+        },
+        "num_rows": 5,
+        "config_version": 2,
+        "num_rows_semantics": synthetic.SYNTHETIC_NUM_ROWS_SEMANTICS_BATCH,
+        "total_num_rows": 0,
+        "columns": [
+            {
+                "name": "question",
+                "data_type": "text",
+                "description": "Question text",
+                "property": "short",
+            }
+        ],
+    }
+    dataset = Dataset.no_workspace_objects.create(
+        name="Failed Synthetic Dataset",
+        organization=org,
+        workspace=default_ws,
+        user=user,
+        synthetic_dataset_config=stored_config,
+        dataset_config={
+            "synthetic_generation_status": "failed",
+            "synthetic_generation_error": "Provider quota exceeded",
+        },
+    )
+    col = Column.no_workspace_objects.create(
+        name="question",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    dataset.column_order = [str(col.id)]
+    dataset.column_config = {str(col.id): {"is_visible": True, "is_frozen": None}}
+    dataset.save(update_fields=["column_order", "column_config"])
+    for i in range(12):
+        row = Row.no_workspace_objects.create(dataset=dataset, order=i)
+        Cell.no_workspace_objects.create(
+            dataset=dataset,
+            column=col,
+            row=row,
+            value=f"prior-{i}",
+            status=CellStatus.PASS.value,
+        )
+
+    queued_creates = []
+    cleared_errors = []
+    monkeypatch.setattr(
+        synthetic.SyntheticTaskManager,
+        "operation_regenerate_key",
+        lambda self, *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        synthetic.SyntheticTaskManager,
+        "start_task",
+        lambda self, *args, **kwargs: "regen-req-uuid-1",
+    )
+    monkeypatch.setattr(
+        synthetic,
+        "clear_synthetic_generation_error",
+        lambda ds_id, req_uuid: cleared_errors.append((str(ds_id), req_uuid)),
+    )
+    monkeypatch.setattr(
+        synthetic.create_synthetic_dataset,
+        "delay",
+        lambda *args, **kwargs: queued_creates.append(kwargs),
+    )
+
+    factory = APIRequestFactory()
+    get_view = synthetic.GetSyntheticDatasetConfigView.as_view()
+    put_view = synthetic.UpdateSyntheticDatasetConfigView.as_view()
+
+    # Step 1: GET returns normalized config with version/semantics markers.
+    get_req: Any = factory.get(f"/model-hub/develops/{dataset.id}/synthetic-config/")
+    force_authenticate(get_req, user=user)
+    get_req.organization = org
+    get_req.workspace = default_ws
+    get_resp = get_view(get_req, dataset_id=dataset.id)
+    assert get_resp.status_code == status.HTTP_200_OK
+    get_payload = get_resp.data["result"]["data"]
+    assert get_payload["num_rows"] == 12
+    assert get_payload["config_version"] == 2
+    assert (
+        get_payload["num_rows_semantics"]
+        == synthetic.SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    )
+
+    # Step 2: Unknown fields are still rejected with 400.
+    bad_req: Any = factory.put(
+        f"/model-hub/develops/{dataset.id}/update-synthetic-config/",
+        {**get_payload, "regenerate": True, "unexpected_extra_field": "boom"},
+        format="json",
+    )
+    force_authenticate(bad_req, user=user)
+    bad_req.organization = org
+    bad_req.workspace = default_ws
+    bad_resp = put_view(bad_req, dataset_id=dataset.id)
+    assert bad_resp.status_code == status.HTTP_400_BAD_REQUEST
+    assert "unexpected_extra_field" in str(bad_resp.data)
+    assert len(queued_creates) == 0
+
+    # Step 3: Exact GET payload spread with regenerate=True succeeds (200 OK).
+    regen_req: Any = factory.put(
+        f"/model-hub/develops/{dataset.id}/update-synthetic-config/",
+        {**get_payload, "regenerate": True},
+        format="json",
+    )
+    force_authenticate(regen_req, user=user)
+    regen_req.organization = org
+    regen_req.workspace = default_ws
+    regen_resp = put_view(regen_req, dataset_id=dataset.id)
+    assert regen_resp.status_code == status.HTTP_200_OK
+    assert len(queued_creates) == 1
+    assert cleared_errors == [(str(dataset.id), "regen-req-uuid-1")]
+    queued_validated = queued_creates[0]["validated_data"]
+    assert queued_validated["num_rows"] == 12
+    assert queued_validated["regenerate"] is True
+    for meta_key in (
+        "config_version",
+        "num_rows_semantics",
+        "batch_num_rows",
+        "total_num_rows",
+    ):
+        assert meta_key not in queued_validated
+
+    dataset.refresh_from_db()
+    assert isinstance(dataset.synthetic_dataset_config, dict)
+    assert dataset.synthetic_dataset_config["num_rows"] == 12
+    assert (
+        dataset.synthetic_dataset_config["config_version"]
+        == synthetic.SYNTHETIC_CONFIG_VERSION
+    )
+    assert (
+        dataset.synthetic_dataset_config["num_rows_semantics"]
+        == synthetic.SYNTHETIC_NUM_ROWS_SEMANTICS_TOTAL
+    )
+    assert "batch_num_rows" not in dataset.synthetic_dataset_config
+    assert "total_num_rows" not in dataset.synthetic_dataset_config
+    assert isinstance(dataset.dataset_config, dict)
+    assert "synthetic_generation_error" not in dataset.dataset_config
+    assert "synthetic_generation_status" not in dataset.dataset_config
+    assert Row.no_workspace_objects.filter(dataset=dataset, deleted=False).count() == 12
+    assert Row._base_manager.filter(dataset=dataset, deleted=True).count() == 12
+
 
 @pytest.mark.django_db
 def test_synthetic_update_stamps_version_marker_on_seeded_legacy_dataset(monkeypatch):
