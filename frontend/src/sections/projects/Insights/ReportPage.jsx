@@ -263,8 +263,7 @@ export function ReportHeader({
             }}
           >
             {!inHub && `${unitTitle(config.unit)} · `}
-            {!inHub &&
-              (lens.key === "custom" ? "Custom question" : lens.title)}
+            {!inHub && (lens.key === "custom" ? "Custom question" : lens.title)}
             {!inHub && scope && (
               <>
                 {" · "}

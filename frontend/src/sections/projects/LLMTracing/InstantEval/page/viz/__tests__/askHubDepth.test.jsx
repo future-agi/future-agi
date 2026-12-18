@@ -384,9 +384,9 @@ describe("AskPatterns in the hub", () => {
     const { container } = renderViz(AskPatterns);
     expect(screen.queryByText(/2–5 PM/)).toBeNull();
     const quiet = [...container.querySelectorAll("[data-quiet]")];
-    expect(
-      quiet.some((line) => /too few to tell/.test(line.textContent)),
-    ).toBe(true);
+    expect(quiet.some((line) => /too few to tell/.test(line.textContent))).toBe(
+      true,
+    );
   });
 
   it("gives each group a delta chip against the whole run", () => {
@@ -558,12 +558,15 @@ describe("AskPatterns in the hub", () => {
       ...rowsOn(12, [...times(5, "Yes"), "No"]),
       ...rowsOn(13, [...times(9, "Yes"), ...times(9, "No")]),
     ];
+    // Counted as the hub counts it, with its floor.
     const result = findPatterns({
       records,
       questions: [QUESTIONS[0]],
       focus: { configId: RESOLVED, answer: null },
       unit: "sessions",
       window: run.window,
+      topics: true,
+      floor: true,
     });
     expect(result.patterns).toHaveLength(0);
     expect(result.unclear).toBeGreaterThan(0);

@@ -37,6 +37,11 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: () => false,
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// Run again's Jev check (its own reads): a saved key, so the reads counted
+// here are the answers table's alone.
+vi.mock("../../useJevAvailability", () => ({
+  useJevAvailability: () => ({ available: true, isLoading: false }),
+}));
 
 import AskRunView from "../AskRunView";
 import {

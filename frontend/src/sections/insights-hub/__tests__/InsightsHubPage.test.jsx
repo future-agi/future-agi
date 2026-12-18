@@ -358,6 +358,32 @@ describe("InsightsHubPage", () => {
     ).toHaveAttribute("href", "/dashboard/insights/reports");
   });
 
+  // A mistyped link: no retry can find it, so it is the unavailable page
+  // with its way back, and no Auto refresh for a project that isn't there.
+  it("shows a link whose id is no project id as unavailable, with no Auto refresh", () => {
+    setTopicsTabOverride(true);
+    try {
+      state.details["not-a-project"] = {
+        data: undefined,
+        error: { statusCode: 400, message: "Invalid project id" },
+        isError: true,
+        refetch: state.refetch,
+      };
+      renderHub("/dashboard/insights/not-a-project/ask");
+      expect(screen.getByText(PROJECT_GONE)).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "Back to Insights" }),
+      ).toHaveAttribute("href", "/dashboard/insights/ask");
+      expect(screen.queryByText("Could not load this project")).toBeNull();
+      expect(
+        screen.queryByRole("switch", { name: "Auto refresh (10s)" }),
+      ).toBeNull();
+      expect(state.mounted).toEqual([]);
+    } finally {
+      setTopicsTabOverride(null);
+    }
+  });
+
   it("offers a retry for a transient failure instead of the tab", () => {
     state.details.p1 = {
       data: undefined,

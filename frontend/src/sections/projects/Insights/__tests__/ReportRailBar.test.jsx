@@ -145,9 +145,7 @@ describe("Reports rail card bar", () => {
     await new Promise((resolve) => {
       setTimeout(resolve, 50);
     });
-    expect(
-      screen.getByRole("textbox", { name: "Report name" }),
-    ).toHaveFocus();
+    expect(screen.getByRole("textbox", { name: "Report name" })).toHaveFocus();
     expect(screen.getByRole("textbox", { name: "Report name" })).toHaveValue(
       config.name,
     );

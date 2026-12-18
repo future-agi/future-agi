@@ -828,6 +828,7 @@ export default function HubFrame({
   tabs,
   trackView = true,
   firstVisitStrip = false,
+  autoRefresh = true,
   children,
 }) {
   const navigate = useNavigate();
@@ -984,7 +985,7 @@ export default function HubFrame({
               }
               actions={
                 <>
-                  {topicsOn && projectId && <HubAutoRefresh />}
+                  {topicsOn && projectId && autoRefresh && <HubAutoRefresh />}
                   <ProjectPicker
                     projectId={projectId}
                     activeTab={activeTab}
@@ -1144,5 +1145,7 @@ HubFrame.propTypes = {
   tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS))).isRequired,
   trackView: PropTypes.bool,
   firstVisitStrip: PropTypes.bool,
+  // Offer Auto refresh (off for a project that can't be shown).
+  autoRefresh: PropTypes.bool,
   children: PropTypes.node,
 };

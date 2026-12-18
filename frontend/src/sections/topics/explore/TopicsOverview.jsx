@@ -673,11 +673,7 @@ export default function TopicsOverview() {
     <Suspense
       fallback={<Skeleton variant="rounded" height={280} sx={{ m: 3 }} />}
     >
-      <LiveBoundary
-        projectId={observeId}
-        key={observeId}
-        preview={livePreview}
-      >
+      <LiveBoundary projectId={observeId} key={observeId} preview={livePreview}>
         {fallback}
       </LiveBoundary>
     </Suspense>

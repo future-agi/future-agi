@@ -11,7 +11,10 @@ import ErrorState from "src/components/error-state";
 import TabErrorBoundary from "src/components/tab-error-boundary";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
-import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
+import {
+  RESOURCE_NOT_FOUND,
+  getResourceUnavailableKind,
+} from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { paths } from "src/routes/paths";
@@ -37,6 +40,10 @@ import {
 // which previews its own first-visit state. A page below a tab (a topic page,
 // reports/why/:explanationId) previews its own states once the project and
 // tab checks below pass, so the hub leaves ?state= to it.
+
+// A project's id, as the server makes them.
+const PROJECT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const Loader = () => (
   <LoadingScreen
@@ -95,10 +102,16 @@ export default function InsightsHubPage() {
   } = useGetProjectDetails(observeId, Boolean(observeId));
 
   // The legacy 400 can also mean a transient failure: keep cached content
-  // then, but honour a definitive refusal even after a successful load.
-  const unavailable = getResourceUnavailableKind(error, {
-    acceptLegacy400: !project,
-  });
+  // then, but honour a definitive refusal even after a successful load. A
+  // 400 for an id that is no project id at all (a mistyped link) is final
+  // too: no retry can find it.
+  const malformedLink =
+    !project &&
+    Number(error?.statusCode ?? error?.response?.status) === 400 &&
+    !PROJECT_ID.test(String(observeId ?? ""));
+  const unavailable = malformedLink
+    ? RESOURCE_NOT_FOUND
+    : getResourceUnavailableKind(error, { acceptLegacy400: !project });
   const requestedTab = isHubTab(segment) ? segment : null;
   const source = project?.source;
   const { enabled: topics, ready: topicsKnown } = useTopicsTabFlag();
@@ -112,7 +125,8 @@ export default function InsightsHubPage() {
   }, [unavailable, currentWorkspaceId, observeId]);
 
   // A tab that can show counts as a view and may show the first-visit strip.
-  const frame = (activeTab, content, trackView = false) => (
+  // A project that can't be shown offers no Auto refresh.
+  const frame = (activeTab, content, trackView = false, gone = false) => (
     <HubFrame
       projectId={observeId}
       projectSource={source}
@@ -120,6 +134,7 @@ export default function InsightsHubPage() {
       tabs={tabs}
       trackView={trackView}
       firstVisitStrip={trackView}
+      autoRefresh={!gone}
     >
       {content}
     </HubFrame>
@@ -149,12 +164,16 @@ export default function InsightsHubPage() {
         backTo={hubPath(null, shownTab)}
         backLabel="Back to Insights"
       />,
+      false,
+      true,
     );
   }
   if (isError && !project) {
     return frame(
       shownTab,
       <ErrorState title="Could not load this project" onRetry={refetch} />,
+      false,
+      true,
     );
   }
   if (!project) return frame(shownTab, <Loader />);

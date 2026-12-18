@@ -516,9 +516,7 @@ describe("findPatterns", () => {
     });
     expect(listed.some((p) => p.where.includes("Refund status"))).toBe(true);
     expect(listed.some((p) => p.where.includes("Gift cards"))).toBe(false);
-    expect(found.chance.some((c) => c.where.includes("Gift cards"))).toBe(
-      true,
-    );
+    expect(found.chance.some((c) => c.where.includes("Gift cards"))).toBe(true);
     expect(found.unclear).toBe(found.chance.length);
     // Without the floor, the small group can stand out on its own.
     const loose = findPatterns({

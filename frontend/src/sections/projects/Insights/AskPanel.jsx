@@ -46,7 +46,7 @@ import { CategoryLink, ErrorText } from "./parts";
 import ActionCreditNote from "./ActionCreditNote";
 
 // What an answer here is read from, and where to check one thing everywhere.
-export const ANSWERED_FROM =
+const ANSWERED_FROM =
   "Answered from this report only. To check one thing in every session, use the Ask tab.";
 
 // `line` keeps the chips on one row, each shrinking to fit. In the hub they

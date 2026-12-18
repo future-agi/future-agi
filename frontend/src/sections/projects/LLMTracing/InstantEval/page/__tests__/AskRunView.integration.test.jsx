@@ -410,7 +410,7 @@ describe("the run's recovery and confidence headline", () => {
       expect(button).toBeDisabled();
       fireEvent.click(button);
       expect(retry).not.toHaveBeenCalled();
-      fireEvent.mouseOver(button.parentElement);
+      fireEvent.mouseOver(screen.getByLabelText("Why it can't run again"));
       expect(
         await screen.findByText("Jev runs on your own TypeSafe key."),
       ).toBeInTheDocument();
