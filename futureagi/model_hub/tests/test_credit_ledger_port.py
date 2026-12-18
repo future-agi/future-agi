@@ -3028,9 +3028,21 @@ class TestMonotonicAttestationR8:
 
 @pytest.mark.django_db(transaction=True)
 class TestOssClaimFallbackR8:
-    @pytest.fixture(autouse=True)
-    def _require_dispatch_claims(self):
-        pytest.importorskip("agentcc.services.dispatch_claims")
+    @staticmethod
+    def _install_dispatch_claims_module(
+        monkeypatch, claim_fn=None, *, include_attr=True
+    ):
+        import sys
+        import types
+
+        import agentcc.services as agentcc_services
+
+        mod = types.ModuleType("agentcc.services.dispatch_claims")
+        if include_attr:
+            mod.__dict__["claim_dispatch_once"] = claim_fn
+        monkeypatch.setitem(sys.modules, "agentcc.services.dispatch_claims", mod)
+        monkeypatch.setattr(agentcc_services, "dispatch_claims", mod, raising=False)
+        return mod
 
     @pytest.mark.parametrize("is_async", [False, True])
     @pytest.mark.parametrize(
@@ -3062,9 +3074,11 @@ class TestOssClaimFallbackR8:
         )
         primitive_calls, entered = [], []
         if mode == "missing_module":
+            import agentcc.services as agentcc_services
+
             monkeypatch.setitem(sys.modules, "agentcc.services.dispatch_claims", None)
+            monkeypatch.delattr(agentcc_services, "dispatch_claims", raising=False)
         else:
-            from agentcc.services import dispatch_claims
 
             def claim(key):
                 primitive_calls.append(key)
@@ -3077,12 +3091,10 @@ class TestOssClaimFallbackR8:
                 return {"false": False, "none": None, "truthy": 1}[mode]
 
             if mode == "missing_function":
-                monkeypatch.delattr(dispatch_claims, "claim_dispatch_once")
+                self._install_dispatch_claims_module(monkeypatch, include_attr=False)
             else:
-                monkeypatch.setattr(
-                    dispatch_claims,
-                    "claim_dispatch_once",
-                    None if mode == "noncallable" else claim,
+                self._install_dispatch_claims_module(
+                    monkeypatch, None if mode == "noncallable" else claim
                 )
 
         def run():
@@ -3118,8 +3130,6 @@ class TestOssClaimFallbackR8:
         from asgiref.sync import async_to_sync
         from django.db import transaction
 
-        from agentcc.services import dispatch_claims
-
         ledger = cl.MockCreditLedger(default_balance="1")
         ledger.claim_dispatch_once = None
         primitive_calls, entered = [], []
@@ -3128,7 +3138,7 @@ class TestOssClaimFallbackR8:
             primitive_calls.append(key)
             return True
 
-        monkeypatch.setattr(dispatch_claims, "claim_dispatch_once", claim)
+        self._install_dispatch_claims_module(monkeypatch, claim)
         meter = _meter(_org(), None, route=_managed())
 
         def run():
