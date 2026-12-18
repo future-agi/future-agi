@@ -18806,8 +18806,69 @@ export type EvalPlayGroundApiSessionContext = { [key: string]: unknown };
 
 export type EvalPlayGroundApiCallContext = { [key: string]: unknown };
 
-export interface EvalPlayGroundApi {
+export type EvalMetricEntryApiConfig = { [key: string]: unknown };
+
+export type EvalMetricEntryApiCompositeWeightOverrides = {
+  [key: string]: unknown;
+};
+
+export interface EvalMetricEntryApi {
+  id?: string;
   template_id: string;
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  name: string;
+  config: EvalMetricEntryApiConfig;
+  /** @maxLength 255 */
+  model?: string;
+  error_localizer?: boolean;
+  kb_id?: string;
+  composite_weight_overrides?: EvalMetricEntryApiCompositeWeightOverrides;
+}
+
+export type ExperimentPreviewApiOutputType =
+  (typeof ExperimentPreviewApiOutputType)[keyof typeof ExperimentPreviewApiOutputType];
+
+export const ExperimentPreviewApiOutputType = {
+  text: "text",
+  boolean: "boolean",
+  integer: "integer",
+  float: "float",
+  json: "json",
+  array: "array",
+  image: "image",
+  images: "images",
+  datetime: "datetime",
+  audio: "audio",
+  document: "document",
+  others: "others",
+  persona: "persona",
+} as const;
+
+export type ExperimentPreviewApiOutput = { [key: string]: unknown };
+
+export type ExperimentPreviewApiMessagesItem = { [key: string]: string };
+
+export interface ExperimentPreviewApi {
+  dataset_id: string;
+  dataset_version_id: string;
+  version_item_id: string;
+  evaluator: EvalMetricEntryApi;
+  output: ExperimentPreviewApiOutput;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  output_name?: string;
+  output_type?: ExperimentPreviewApiOutputType;
+  messages?: ExperimentPreviewApiMessagesItem[];
+}
+
+export interface EvalPlayGroundApi {
+  experiment_preview?: ExperimentPreviewApi;
+  template_id?: string;
   /** @maxLength 100 */
   model?: string;
   kb_id?: string;
@@ -19650,6 +19711,78 @@ export interface DagInputsResponseApi {
   result: DagInputsApi;
 }
 
+export type EvaluatorDocumentApiFormat =
+  (typeof EvaluatorDocumentApiFormat)[keyof typeof EvaluatorDocumentApiFormat];
+
+export const EvaluatorDocumentApiFormat = {
+  "futureagi-evaluator/1": "futureagi-evaluator/1",
+} as const;
+
+export type EvaluatorDocumentApiKind =
+  (typeof EvaluatorDocumentApiKind)[keyof typeof EvaluatorDocumentApiKind];
+
+export const EvaluatorDocumentApiKind = {
+  llm: "llm",
+  code: "code",
+} as const;
+
+export type EvaluatorDocumentConfigApiOutputType =
+  (typeof EvaluatorDocumentConfigApiOutputType)[keyof typeof EvaluatorDocumentConfigApiOutputType];
+
+export const EvaluatorDocumentConfigApiOutputType = {
+  pass_fail: "pass_fail",
+  percentage: "percentage",
+  deterministic: "deterministic",
+} as const;
+
+export type EvaluatorDocumentConfigApiTemplateFormat =
+  (typeof EvaluatorDocumentConfigApiTemplateFormat)[keyof typeof EvaluatorDocumentConfigApiTemplateFormat];
+
+export const EvaluatorDocumentConfigApiTemplateFormat = {
+  mustache: "mustache",
+  jinja: "jinja",
+} as const;
+
+export type EvaluatorDocumentConfigApiCodeLanguage =
+  (typeof EvaluatorDocumentConfigApiCodeLanguage)[keyof typeof EvaluatorDocumentConfigApiCodeLanguage];
+
+export const EvaluatorDocumentConfigApiCodeLanguage = {
+  python: "python",
+  javascript: "javascript",
+} as const;
+
+export type EvaluatorDocumentConfigApiMessagesItem = { [key: string]: string };
+
+export type EvaluatorDocumentConfigApiChoiceScores = { [key: string]: number };
+
+export interface EvaluatorDocumentConfigApi {
+  instructions?: string;
+  messages?: EvaluatorDocumentConfigApiMessagesItem[];
+  /** @minLength 1 */
+  model?: string;
+  output_type?: EvaluatorDocumentConfigApiOutputType;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  pass_threshold?: number;
+  choice_scores?: EvaluatorDocumentConfigApiChoiceScores;
+  multi_choice?: boolean;
+  template_format?: EvaluatorDocumentConfigApiTemplateFormat;
+  check_internet?: boolean;
+  code?: string;
+  code_language?: EvaluatorDocumentConfigApiCodeLanguage;
+}
+
+export interface EvaluatorDocumentApi {
+  format: EvaluatorDocumentApiFormat;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  kind: EvaluatorDocumentApiKind;
+  config: EvaluatorDocumentConfigApi;
+}
+
 export interface EvalTemplateListChartsRequestApi {
   template_ids: string[];
 }
@@ -19933,6 +20066,106 @@ export interface RemoteTestResponseApi {
   result: RemoteTestResultApi;
 }
 
+export interface EvalAgreementSourceApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  /** @minLength 1 */
+  binding_name: string;
+  /** @minLength 1 */
+  label_name: string;
+}
+
+export interface EvalAgreementLabelStatisticsApi {
+  /** @minLength 1 */
+  label: string;
+  precision: number;
+  recall: number;
+  f1: number;
+  support: number;
+}
+
+export type EvalAgreementPairApiHuman = { [key: string]: unknown };
+
+export type EvalAgreementPairApiJudge = { [key: string]: unknown };
+
+export interface EvalAgreementPairApi {
+  row_id: string;
+  human: EvalAgreementPairApiHuman;
+  judge: EvalAgreementPairApiJudge;
+}
+
+export type EvalAgreementReportApiCompare = { [key: string]: string };
+
+export interface EvalAgreementReportApi {
+  /** @minLength 1 */
+  key: string;
+  /** @minLength 1 */
+  dataset_name: string;
+  /** @minLength 1 */
+  binding_name: string;
+  /** @minLength 1 */
+  label_name: string;
+  n: number;
+  binding_id: string;
+  dataset_id: string;
+  label_id: string;
+  /** @minLength 1 */
+  label_type: string;
+  numeric: boolean;
+  accuracy: number;
+  kappa: number;
+  mad: number;
+  spearman: number;
+  labels: string[];
+  matrix: number[][];
+  per_label: EvalAgreementLabelStatisticsApi[];
+  excluded: number;
+  disagreements: EvalAgreementPairApi[];
+  labelled_rows?: string[];
+  compare?: EvalAgreementReportApiCompare;
+}
+
+export type EvalAgreementImprovementApiMode =
+  (typeof EvalAgreementImprovementApiMode)[keyof typeof EvalAgreementImprovementApiMode];
+
+export const EvalAgreementImprovementApiMode = {
+  improve: "improve",
+} as const;
+
+export interface EvalAgreementImprovementApi {
+  from_saved: boolean;
+  version: number;
+  /** @minLength 1 */
+  judge_model: string;
+  mode: EvalAgreementImprovementApiMode;
+}
+
+export type EvalAgreementResultApiTraining = { [key: string]: string };
+
+export type EvalAgreementResultApiRunsItem = { [key: string]: string };
+
+export type EvalAgreementResultApiBinsItem = { [key: string]: string };
+
+export interface EvalAgreementResultApi {
+  sources?: EvalAgreementSourceApi[];
+  report?: EvalAgreementReportApi;
+  improvement?: EvalAgreementImprovementApi;
+  pairs?: EvalAgreementPairApi[];
+  training?: EvalAgreementResultApiTraining;
+  runs?: EvalAgreementResultApiRunsItem[];
+  /** @minLength 1 */
+  run_id?: string;
+  n?: number;
+  bins?: EvalAgreementResultApiBinsItem[];
+}
+
+export interface EvalAgreementResponseApi {
+  status: boolean;
+  result: EvalAgreementResultApi;
+}
+
 export interface CompositeEvalDetailResponseResultApi {
   id: string;
   /** @minLength 1 */
@@ -20046,6 +20279,197 @@ export interface CompositeEvalExecuteRequestApi {
   session_context?: CompositeEvalExecuteRequestApiSessionContext;
   call_context?: CompositeEvalExecuteRequestApiCallContext;
   row_context?: CompositeEvalExecuteRequestApiRowContext;
+}
+
+export interface JuryReportRunApi {
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+}
+
+export type JuryReportSeatApiKind =
+  (typeof JuryReportSeatApiKind)[keyof typeof JuryReportSeatApiKind];
+
+export const JuryReportSeatApiKind = {
+  eval: "eval",
+  check: "check",
+} as const;
+
+export type JuryReportSeatApiLevel =
+  (typeof JuryReportSeatApiLevel)[keyof typeof JuryReportSeatApiLevel];
+
+export const JuryReportSeatApiLevel = {
+  row: "row",
+  step: "step",
+} as const;
+
+export type JuryReportSeatApiStepKind =
+  (typeof JuryReportSeatApiStepKind)[keyof typeof JuryReportSeatApiStepKind];
+
+export const JuryReportSeatApiStepKind = {
+  llm: "llm",
+  tool: "tool",
+} as const;
+
+export type JuryReportSeatApiReduce =
+  (typeof JuryReportSeatApiReduce)[keyof typeof JuryReportSeatApiReduce];
+
+export const JuryReportSeatApiReduce = {
+  all_pass: "all_pass",
+  mean: "mean",
+  min: "min",
+} as const;
+
+export interface JuryReportSeatApi {
+  /** @minLength 1 */
+  id: string;
+  kind: JuryReportSeatApiKind;
+  child_id?: string;
+  model?: string;
+  level?: JuryReportSeatApiLevel;
+  step_kind?: JuryReportSeatApiStepKind;
+  reduce?: JuryReportSeatApiReduce;
+  /** @minLength 1 */
+  check_key?: string;
+  weight: number;
+  /** @minLength 1 */
+  child_name: string;
+  score: number;
+  passed: boolean;
+  threshold: number;
+  /** @minLength 1 */
+  status: string;
+  reason: string;
+  error: string;
+  steps: CompositeChildResultApi[];
+}
+
+export type JuryReportApiKind =
+  (typeof JuryReportApiKind)[keyof typeof JuryReportApiKind];
+
+export const JuryReportApiKind = {
+  dataset: "dataset",
+} as const;
+
+export interface JuryDatasetRowApi {
+  row_id: string;
+  row_number: number;
+  evaluation_id: string;
+  seats: JuryReportSeatApi[];
+  complete: boolean;
+  disagreement: boolean;
+  aggregate_score: number;
+}
+
+export interface JurySeatSummaryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  judge_model: string;
+  n: number;
+  pass_rate: number;
+}
+
+export interface JuryPairApi {
+  /** @minLength 1 */
+  a: string;
+  /** @minLength 1 */
+  b: string;
+  n: number;
+  agreement: number;
+  ci: number[];
+  kappa: number;
+  low_sample: boolean;
+}
+
+export interface JuryReportApi {
+  runs: JuryReportRunApi[];
+  run_id?: string;
+  seats?: JuryReportSeatApi[];
+  aggregate_score?: number;
+  aggregate_pass?: boolean;
+  disagreement?: boolean;
+  complete?: boolean;
+  kind?: JuryReportApiKind;
+  dataset_id?: string;
+  experiment_id?: string;
+  version_id?: string;
+  n?: number;
+  rows?: JuryDatasetRowApi[];
+  children?: JurySeatSummaryApi[];
+  pairs?: JuryPairApi[];
+  split_rows?: string[];
+}
+
+export interface JuryReportResponseApi {
+  result: JuryReportApi;
+}
+
+export type JurySeatApiKind =
+  (typeof JurySeatApiKind)[keyof typeof JurySeatApiKind];
+
+export const JurySeatApiKind = {
+  eval: "eval",
+  check: "check",
+} as const;
+
+export type JurySeatApiLevel =
+  (typeof JurySeatApiLevel)[keyof typeof JurySeatApiLevel];
+
+export const JurySeatApiLevel = {
+  row: "row",
+  step: "step",
+} as const;
+
+export type JurySeatApiStepKind =
+  (typeof JurySeatApiStepKind)[keyof typeof JurySeatApiStepKind];
+
+export const JurySeatApiStepKind = {
+  llm: "llm",
+  tool: "tool",
+} as const;
+
+export type JurySeatApiReduce =
+  (typeof JurySeatApiReduce)[keyof typeof JurySeatApiReduce];
+
+export const JurySeatApiReduce = {
+  all_pass: "all_pass",
+  mean: "mean",
+  min: "min",
+} as const;
+
+export interface JurySeatApi {
+  /**
+   * @minLength 1
+   * @pattern ^[a-zA-Z0-9_-]{1,64}$
+   */
+  id: string;
+  kind: JurySeatApiKind;
+  child_id?: string;
+  /** @maxLength 200 */
+  model?: string;
+  level?: JurySeatApiLevel;
+  step_kind?: JurySeatApiStepKind;
+  reduce?: JurySeatApiReduce;
+  /**
+   * @minLength 1
+   * @pattern ^[a-zA-Z0-9_.-]{1,128}$
+   */
+  check_key?: string;
+  /**
+   * @minimum 0.001
+   * @maximum 10
+   */
+  weight?: number;
+}
+
+export interface JuryDefinitionApi {
+  seats: JurySeatApi[];
+}
+
+export interface JuryDefinitionResponseApi {
+  result: JuryDefinitionApi;
 }
 
 export type DagDetailApiDag = { [key: string]: unknown };
@@ -20255,6 +20679,11 @@ export interface EvalTemplateDetailResponseApi {
   result: EvalTemplateDetailResponseResultApi;
 }
 
+export interface EvaluatorExportResponseApi {
+  status: boolean;
+  result: EvaluatorDocumentApi;
+}
+
 export interface EvalFeedbackListItemApi {
   id: string;
   value: string;
@@ -20380,6 +20809,191 @@ export interface GroundTruthUploadResponseResultApi {
 export interface GroundTruthUploadResponseApi {
   status: boolean;
   result: GroundTruthUploadResponseResultApi;
+}
+
+export type EvalImproveEditApiKind =
+  (typeof EvalImproveEditApiKind)[keyof typeof EvalImproveEditApiKind];
+
+export const EvalImproveEditApiKind = {
+  add: "add",
+  remove: "remove",
+} as const;
+
+export type EvalImproveEditApiFrom = { [key: string]: unknown };
+
+export interface EvalImproveEditApi {
+  kind: EvalImproveEditApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  clause: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  source?: string;
+  from?: EvalImproveEditApiFrom;
+}
+
+export interface EvalImproveRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  source_key: string;
+  source_template_id?: string;
+  draft_share: number;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  seed: string;
+  edits?: EvalImproveEditApi[];
+  /**
+   * @minLength 1
+   * @maxLength 16000
+   */
+  instructions?: string;
+}
+
+export interface EvalImproveCurrentApi {
+  from_saved: boolean;
+  version: number;
+  /** @minLength 1 */
+  judge_model: string;
+}
+
+export interface EvalImproveSplitApi {
+  draft_rows: string[];
+  check_rows: string[];
+  /** @minLength 1 */
+  seed: string;
+  draft_share: number;
+}
+
+export interface EvalImproveAgreementApi {
+  draft: number;
+  check: number;
+  all: number;
+  stored?: number;
+}
+
+export type EvalImproveCandidateApiKind =
+  (typeof EvalImproveCandidateApiKind)[keyof typeof EvalImproveCandidateApiKind];
+
+export const EvalImproveCandidateApiKind = {
+  add: "add",
+  remove: "remove",
+} as const;
+
+export type EvalImprovePairApiHuman = { [key: string]: unknown };
+
+export type EvalImprovePairApiJudge = { [key: string]: unknown };
+
+export interface EvalImprovePairApi {
+  row_id: string;
+  human: EvalImprovePairApiHuman;
+  judge: EvalImprovePairApiJudge;
+}
+
+export type EvalImproveCandidateApiFrom = { [key: string]: unknown };
+
+export interface EvalImproveCandidateApi {
+  kind: EvalImproveCandidateApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 4000
+   */
+  clause: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  source?: string;
+  /** @minLength 1 */
+  instructions: string;
+  agreement: EvalImproveAgreementApi;
+  disagreements: EvalImprovePairApi[];
+  from?: EvalImproveCandidateApiFrom;
+}
+
+export interface EvalImproveDraftApi {
+  /** @minLength 1 */
+  instructions: string;
+}
+
+export type EvalImproveVerdictApiPart =
+  (typeof EvalImproveVerdictApiPart)[keyof typeof EvalImproveVerdictApiPart];
+
+export const EvalImproveVerdictApiPart = {
+  draft: "draft",
+  check: "check",
+} as const;
+
+export type EvalImproveVerdictApiHuman = { [key: string]: unknown };
+
+export type EvalImproveVerdictApiStored = { [key: string]: unknown };
+
+export type EvalImproveVerdictApiBefore = { [key: string]: unknown };
+
+export type EvalImproveVerdictApiAfter = { [key: string]: unknown };
+
+export interface EvalImproveVerdictApi {
+  row_id: string;
+  /** @minLength 1 */
+  row_label: string;
+  part: EvalImproveVerdictApiPart;
+  human: EvalImproveVerdictApiHuman;
+  stored: EvalImproveVerdictApiStored;
+  before: EvalImproveVerdictApiBefore;
+  after: EvalImproveVerdictApiAfter;
+}
+
+export type EvalImproveFlipApiPart =
+  (typeof EvalImproveFlipApiPart)[keyof typeof EvalImproveFlipApiPart];
+
+export const EvalImproveFlipApiPart = {
+  draft: "draft",
+  check: "check",
+} as const;
+
+export type EvalImproveFlipApiHuman = { [key: string]: unknown };
+
+export type EvalImproveFlipApiStored = { [key: string]: unknown };
+
+export type EvalImproveFlipApiBefore = { [key: string]: unknown };
+
+export type EvalImproveFlipApiAfter = { [key: string]: unknown };
+
+export interface EvalImproveFlipApi {
+  row_id: string;
+  /** @minLength 1 */
+  row_label: string;
+  part: EvalImproveFlipApiPart;
+  human: EvalImproveFlipApiHuman;
+  stored: EvalImproveFlipApiStored;
+  before: EvalImproveFlipApiBefore;
+  after: EvalImproveFlipApiAfter;
+  toward_reviewer: boolean;
+}
+
+export interface EvalImproveResultApi {
+  current: EvalImproveCurrentApi;
+  split: EvalImproveSplitApi;
+  draft_notes: number;
+  before: EvalImproveAgreementApi;
+  candidates?: EvalImproveCandidateApi[];
+  draft?: EvalImproveDraftApi;
+  after?: EvalImproveAgreementApi;
+  verdicts?: EvalImproveVerdictApi[];
+  flips?: EvalImproveFlipApi[];
+  disagreements?: EvalImprovePairApi[];
+}
+
+export interface EvalImproveResponseApi {
+  status: boolean;
+  result: EvalImproveResultApi;
 }
 
 export interface JudgeAgreementSkippedApi {
@@ -20779,6 +21393,117 @@ export interface EvalTemplateVersionRestoreResponseResultApi {
 export interface EvalTemplateVersionRestoreResponseApi {
   status: boolean;
   result: EvalTemplateVersionRestoreResponseResultApi;
+}
+
+export type EvalVersionActionApiKind =
+  (typeof EvalVersionActionApiKind)[keyof typeof EvalVersionActionApiKind];
+
+export const EvalVersionActionApiKind = {
+  experiment: "experiment",
+  external: "external",
+} as const;
+
+export interface EvalVersionActionApi {
+  kind: EvalVersionActionApiKind;
+  metric_id: string;
+  experiment_id: string;
+  /** @minLength 1 */
+  reason: string;
+}
+
+export interface EvalVersionImpactChangeApi {
+  /** @minLength 1 */
+  field: string;
+  /** @minLength 1 */
+  label: string;
+  from: string;
+  to: string;
+}
+
+export interface EvalVersionImpactModelApi {
+  /** @minLength 1 */
+  model: string;
+  /** @minimum 0 */
+  calls: number;
+}
+
+export type EvalVersionImpactSampledScoreApiStatus =
+  (typeof EvalVersionImpactSampledScoreApiStatus)[keyof typeof EvalVersionImpactSampledScoreApiStatus];
+
+export const EvalVersionImpactSampledScoreApiStatus = {
+  assessed: "assessed",
+  not_assessed: "not_assessed",
+  error: "error",
+} as const;
+
+export interface EvalVersionImpactSampledScoreApi {
+  example_id: string;
+  /** @minimum 1 */
+  trial_number: number;
+  /** @minimum 1 */
+  row_number: number;
+  old_score: number;
+  old_passed: boolean;
+  new_score: number;
+  new_passed: boolean;
+  flipped: boolean;
+  status: EvalVersionImpactSampledScoreApiStatus;
+  explanation?: string;
+}
+
+export interface EvalVersionImpactResultApi {
+  version_action: EvalVersionActionApi;
+  template_id: string;
+  eval_key: string;
+  /** @minLength 1 */
+  eval_name: string;
+  /** @minLength 1 */
+  version: string;
+  run_id: string;
+  /** @minLength 1 */
+  run_label: string;
+  /** @minLength 1 */
+  run_version: string;
+  changes: EvalVersionImpactChangeApi[];
+  would_flip: string[];
+  would_flip_rows: number[];
+  /** @minimum 0 */
+  fail_to_pass: number;
+  /** @minimum 0 */
+  pass_to_fail: number;
+  /** @minimum 0 */
+  cells: number;
+  /** @minimum 0 */
+  kept: number;
+  /** @minimum 0 */
+  judge_calls: number;
+  by_model: EvalVersionImpactModelApi[];
+  /** @minimum 0 */
+  estimate_usd: number;
+  preview_complete: boolean;
+  definition_complete: boolean;
+  /** @minimum 0 */
+  uncomputed_cells: number;
+  /** @minimum 0 */
+  unassessed_cells: number;
+  /** @minLength 1 */
+  preview_message: string;
+  /**
+   * @minimum 0
+   * @maximum 20
+   */
+  sampled_cells?: number;
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  sample_limit?: number;
+  sampled_scores?: EvalVersionImpactSampledScoreApi[];
+}
+
+export interface EvalVersionImpactResponseApi {
+  status: boolean;
+  result: EvalVersionImpactResultApi;
 }
 
 export type EvalUserTemplateApiConfig = { [key: string]: unknown };
@@ -21381,28 +22106,6 @@ export interface PromptConfigEntryApi {
   output_format?: string;
   messages?: MessageItemApi[];
   voice_input_column_id?: string;
-}
-
-export type EvalMetricEntryApiConfig = { [key: string]: unknown };
-
-export type EvalMetricEntryApiCompositeWeightOverrides = {
-  [key: string]: unknown;
-};
-
-export interface EvalMetricEntryApi {
-  id?: string;
-  template_id: string;
-  /**
-   * @minLength 1
-   * @maxLength 2000
-   */
-  name: string;
-  config: EvalMetricEntryApiConfig;
-  /** @maxLength 255 */
-  model?: string;
-  error_localizer?: boolean;
-  kb_id?: string;
-  composite_weight_overrides?: EvalMetricEntryApiCompositeWeightOverrides;
 }
 
 export interface ExperimentCreateV2Api {
@@ -87334,6 +88037,72 @@ export type ModelHubEvalGroupsReadParams = {
   name?: string;
 };
 
+export type ModelHubEvalTemplatesAgreementListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  source?: string;
+  dataset_id?: string;
+  label_id?: string;
+  include?: ModelHubEvalTemplatesAgreementListInclude;
+  view?: ModelHubEvalTemplatesAgreementListView;
+  run_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  compare_judge_model?: string;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  train_share?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  validation_share?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  test_share?: number;
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  seed?: string;
+};
+
+export type ModelHubEvalTemplatesAgreementListInclude =
+  (typeof ModelHubEvalTemplatesAgreementListInclude)[keyof typeof ModelHubEvalTemplatesAgreementListInclude];
+
+export const ModelHubEvalTemplatesAgreementListInclude = {
+  pairs: "pairs",
+  training: "training",
+} as const;
+
+export type ModelHubEvalTemplatesAgreementListView =
+  (typeof ModelHubEvalTemplatesAgreementListView)[keyof typeof ModelHubEvalTemplatesAgreementListView];
+
+export const ModelHubEvalTemplatesAgreementListView = {
+  confidence: "confidence",
+} as const;
+
+export type ModelHubEvalTemplatesCompositeJuryListParams = {
+  run_id?: string;
+  dataset_id?: string;
+};
+
+export type ModelHubEvalTemplatesCompositeJuryConfigListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 36
+   */
+  version_id?: string;
+};
+
 export type ModelHubEvalTemplatesDagPathsListParams = {
   run_id?: string;
 };
@@ -87410,6 +88179,21 @@ export const ModelHubEvalTemplatesUsageListPeriod = {
   "180d": "180d",
   "365d": "365d",
 } as const;
+
+export type EvalTemplateVersionPreviewParams = {
+  run_id: string;
+  metric_id?: string;
+  /**
+   * Run the selected version on up to 20 stored outputs without persisting changes.
+   * @minimum 1
+   * @maximum 20
+   */
+  sample_size?: number;
+  /**
+   * When true and sample_size is omitted, evaluate up to 20 stored outputs with the selected version.
+   */
+  run_sample?: boolean;
+};
 
 export type ModelHubExperimentDetailListParams = {
   /**

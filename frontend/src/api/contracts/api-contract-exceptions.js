@@ -83,4 +83,7 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/model-hub/eval-templates/{template_id}/composite/jury/config/":
     MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
+  "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/list-tools/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/call/": MODEL_HUB_ENDPOINTS,
 });
