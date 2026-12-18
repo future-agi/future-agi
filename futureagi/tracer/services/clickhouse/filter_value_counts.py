@@ -158,10 +158,12 @@ def count_system_filter_values(
             error_type=type(exc).__name__,
         )
         return {}
+    rows = [row for row in (result.data or []) if isinstance(row, dict)]
+    if any(not isinstance(row.get("n"), int) for row in rows):
+        # Not an answer to this statement: no counts rather than wrong ones.
+        return {}
     counts = {
-        str(row["val"]): int(row["n"] or 0)
-        for row in (result.data or [])
-        if row.get("val") is not None
+        str(row["val"]): int(row["n"]) for row in rows if row.get("val") is not None
     }
     cache.set(key, counts, CACHE_SECONDS)
     return counts

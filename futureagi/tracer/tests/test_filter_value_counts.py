@@ -87,6 +87,11 @@ def test_a_failed_count_leaves_no_counts_and_the_next_read_tries_again():
     assert _count(working) == {"claude": 3}
 
 
+def test_rows_that_are_not_counts_give_no_counts():
+    analytics = Analytics([{"val": "claude"}])
+    assert _count(analytics) == {}
+
+
 def test_a_count_is_kept_for_the_hour():
     first = Analytics([{"val": "claude", "n": 3}])
     assert _count(first) == {"claude": 3}
