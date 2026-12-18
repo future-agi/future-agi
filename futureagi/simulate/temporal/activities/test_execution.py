@@ -17,7 +17,7 @@ from collections import defaultdict
 from typing import Any
 
 from asgiref.sync import sync_to_async
-from django.db import close_old_connections, transaction
+from django.db import DatabaseError, close_old_connections, transaction
 from temporalio import activity
 
 from simulate.services.call_rerun import has_active_eval_only_claim
@@ -300,6 +300,10 @@ def _build_voice_settings(
     }
 
 
+class _ChunkPersistenceError(RuntimeError):
+    """Raised when a call-record chunk fails to persist so Temporal retries the activity."""
+
+
 _CALL_RECORD_BATCH_SIZE = 500
 _ROW_PREFETCH_CHUNK_SIZE = 500
 
@@ -500,13 +504,18 @@ async def create_call_execution_records(
             chunk_creates = pending_create_calls[:]
             pending_call_executions.clear()
             pending_create_calls.clear()
-            await persist_chunk(
-                CallExecution,
-                CreateCallExecution,
-                chunk_calls,
-                chunk_creates,
-                _CALL_RECORD_BATCH_SIZE,
-            )
+            try:
+                await persist_chunk(
+                    CallExecution,
+                    CreateCallExecution,
+                    chunk_calls,
+                    chunk_creates,
+                    _CALL_RECORD_BATCH_SIZE,
+                )
+            except Exception as exc:
+                raise _ChunkPersistenceError(
+                    f"Failed to persist call record chunk: {exc}"
+                ) from exc
             for created_call in chunk_calls:
                 call_ids.append(str(created_call.id))
             newly_created += len(chunk_calls)
@@ -721,6 +730,10 @@ async def create_call_execution_records(
             total_created=len(call_ids),
         )
 
+    except (_ChunkPersistenceError, DatabaseError) as e:
+        error_msg = f"Retryable persistence failure while creating call records: {e}"
+        activity.logger.exception(error_msg)
+        raise
     except Exception as e:
         error_msg = f"Failed to create call records: {str(e)}"
         activity.logger.error(error_msg)

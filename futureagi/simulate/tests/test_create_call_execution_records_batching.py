@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 from simulate.temporal.activities import test_execution as te_mod
 
 
@@ -330,10 +332,11 @@ def test_bulk_creates_call_and_create_call_records_in_500_row_chunks_with_heartb
 
 def test_idempotent_retry_skips_existing_calls_and_creates_zero_duplicates():
     row_ids = [str(uuid.uuid4()) for _ in range(700)]
-    # First attempt commits chunk 1 (500 rows) then fails on chunk 2 (200 rows).
+    # First attempt commits chunk 1 (500 rows) then fails on chunk 2 (200 rows);
+    # the persistence error must propagate so Temporal retries the activity.
     state = _build_harness(row_ids, fail_on_chunk=2)
-    first = _run_activity(state, row_ids)
-    assert first.error is not None
+    with pytest.raises(RuntimeError, match="simulated transient chunk failure"):
+        _run_activity(state, row_ids)
     assert len(state.stored_calls) == 500
 
     # Temporal retry resumes: skips the 500 existing rows and inserts only the
@@ -391,12 +394,13 @@ def test_missing_row_logs_warning_and_still_creates_call_with_empty_row_data():
 
 def test_mid_loop_chunk_failure_propagates_and_retry_recovers_all_calls():
     row_ids = [str(uuid.uuid4()) for _ in range(700)]
-    # Chunk 1 fails during the in-loop 500-row flush; error must propagate.
+    # Chunk 1 fails during the in-loop 500-row flush; error must propagate
+    # out of the activity so Temporal's DB_RETRY_POLICY retries it.
     state = _build_harness(row_ids, fail_on_chunk=1)
 
-    first = _run_activity(state, row_ids)
+    with pytest.raises(RuntimeError, match="simulated transient chunk failure"):
+        _run_activity(state, row_ids)
 
-    assert first.error is not None
     assert len(state.stored_calls) == 0
     assert len(state.stored_creates) == 0
 
