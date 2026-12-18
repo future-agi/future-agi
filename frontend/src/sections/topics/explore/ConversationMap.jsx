@@ -67,7 +67,7 @@ import {
   zoomCamera,
 } from "./conversationLayout";
 import { usePopover } from "src/components/custom-popover";
-import { isolate, legendMarks, mapScale } from "./live/mapScale";
+import { isolate, legendMarks, mapScale, storyKeys } from "./live/mapScale";
 import {
   ColourBy,
   DotScale,
@@ -783,6 +783,7 @@ export function MapView({
   readings = null,
   range = null,
   releasesOf = null,
+  baseline = null,
 }) {
   const { days } = model;
   const theme = useTheme();
@@ -875,20 +876,25 @@ export function MapView({
     setWin({ start: from, len: WEEK });
     setPlaying(true);
   };
-  // Play steps the week one day every 700ms until it ends on the last day.
+  // Play steps the week one day every 700ms until it ends on the last day:
+  // a steady clock, so drawing a day never stretches the step.
+  const winNow = useRef(win);
+  winNow.current = win;
   useEffect(() => {
     if (!playing) return undefined;
-    const next = nextWindow(win.start, days.length);
-    if (next == null || win.len !== WEEK) {
-      setPlaying(false);
-      return undefined;
-    }
-    const timer = setTimeout(() => {
+    const step = () => {
+      const now = winNow.current;
+      const next = nextWindow(now.start, days.length);
+      if (next == null || now.len !== WEEK) {
+        setPlaying(false);
+        return;
+      }
       setFadeDay(days[next + WEEK - 1]);
       setWin({ start: next, len: WEEK });
-    }, 700);
-    return () => clearTimeout(timer);
-  }, [playing, win, days]);
+    };
+    const timer = setInterval(step, 700);
+    return () => clearInterval(timer);
+  }, [playing, days]);
   useEffect(() => {
     if (!fadeDay) return undefined;
     if (!window.requestAnimationFrame || reducedMotion()) {
@@ -910,13 +916,25 @@ export function MapView({
     () => new Set(days.slice(win.start, win.start + win.len)),
     [days, win],
   );
-  const ghostDays = useMemo(
-    () =>
-      compare && win.len === WEEK
-        ? new Set(days.slice(Math.max(0, win.start - WEEK), win.start))
-        : null,
-    [compare, days, win],
-  );
+  // The hub's Compare set to a release draws the week before that release
+  // as the rings ("Before Prompt v2.4"); otherwise the week before the one
+  // shown.
+  const release = useMemo(() => {
+    if (!baseline?.startsWith("release:")) return null;
+    const releases = meta.releases ?? [];
+    const found = releases.find(
+      (r) => `release:${r.id}` === baseline && Number.isInteger(r.day),
+    );
+    return found ?? null;
+  }, [baseline, meta.releases]);
+  const ghostDays = useMemo(() => {
+    if (!compare) return null;
+    if (release && release.day > 0)
+      return new Set(days.slice(Math.max(0, release.day - WEEK), release.day));
+    return win.len === WEEK
+      ? new Set(days.slice(Math.max(0, win.start - WEEK), win.start))
+      : null;
+  }, [compare, release, days, win]);
   // This week drawn: exactly the last seven days, the server's own week.
   const thisWeek =
     win.len === Math.min(WEEK, days.length) &&
@@ -954,7 +972,12 @@ export function MapView({
       .map((g) => {
         const name = names.get(g.topic.id);
         if (!name) return g;
-        return { ...g, topic: { ...g.topic, name, localName: name } };
+        // Its label reads the new name too (a behaviour's label is its
+        // short name).
+        return {
+          ...g,
+          topic: { ...g.topic, name, shortName: name, localName: name },
+        };
       });
     if (!focusId) return all;
     const near = all.find((g) => g.topic.id === focusId)?.topic.neighbors;
@@ -1353,7 +1376,7 @@ export function MapView({
         lens={lens}
         value={colorId}
         attrKeys={meta.attr_keys ?? []}
-        storyKey={meta.story_key}
+        storyKeys={storyKeys(meta)}
         topicPage={Boolean(focusId)}
         onChange={(next) => {
           setMode(next);
@@ -1363,12 +1386,16 @@ export function MapView({
       {dimToggle}
       {!focusId && selectButton}
       <Tooltip
-        title="Compare with last week: last week shows as faint rings"
+        title={
+          release
+            ? `Compare with the week before ${release.name}: it shows as faint rings`
+            : "Compare with last week: last week shows as faint rings"
+        }
         describeChild
         arrow
       >
         <FormControlLabel
-          label="Compare"
+          label={release ? `Before ${release.name}` : "Compare"}
           labelPlacement="start"
           slotProps={{ typography: { variant: "s1" } }}
           sx={{ ml: 0.5, mr: 0, gap: 0.5 }}
@@ -1399,7 +1426,7 @@ export function MapView({
       : formatDay(days[Math.min(days.length - 1, win.start + win.len - 1)]);
   const end = spatial && (
     <>
-      {moved && days.length > 0 && (
+      {moved && !playing && days.length > 0 && (
         <Typography
           variant="s1"
           role="status"
@@ -1611,7 +1638,10 @@ export function MapView({
               <ShowMe
                 highlights={meta.highlights ?? []}
                 max={full ? 3 : 2}
-                onPick={(link) => flyTo(link.cluster_id, link.lobe_id)}
+                // A failing part's link opens that part's own panel.
+                onPick={(link) =>
+                  flyTo(link.cluster_id, link.lobe_id, Boolean(link.lobe_id))
+                }
               />
             )
           ) : (
@@ -1686,6 +1716,27 @@ export function MapView({
                   : undefined
               }
             >
+              {spatial && playing && days.length > 0 && (
+                // While Play runs, the day it has reached, large over the
+                // map's top centre.
+                <Typography
+                  variant="l3"
+                  role="status"
+                  sx={{
+                    position: "absolute",
+                    top: 12,
+                    left: "50%",
+                    transform: "translateX(-50%)",
+                    fontWeight: 600,
+                    color: "text.secondary",
+                    whiteSpace: "nowrap",
+                    pointerEvents: "none",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {dayText}
+                </Typography>
+              )}
               {spatial && pickedPoints.length > 0 && (
                 <MapSelectionBar
                   points={pickedPoints}
@@ -1925,6 +1976,8 @@ MapView.propTypes = {
     start: PropTypes.string,
     end: PropTypes.string,
   }),
+  // The hub's Compare: "release:<id>" compares with the week before it.
+  baseline: PropTypes.string,
 };
 
 // The existing Explore hook fetches the bounded report sample, 200 rows per

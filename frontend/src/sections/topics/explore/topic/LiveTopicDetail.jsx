@@ -92,6 +92,8 @@ const DAY = 86400000;
 const HOUR = 3600000;
 // A little longer than a drawer's closing slide.
 const DRAWER_CLOSE_MS = 320;
+// The next whole hour, where the page's own windows end.
+const nextHour = () => Math.ceil(Date.now() / HOUR) * HOUR;
 // The addresses an Explore view opens this page with.
 const EXPLORE_ACTIONS = ["explore", "evals"];
 // The most sessions a report reads, so the most a topic hands it.
@@ -412,8 +414,10 @@ export default function LiveTopicDetail() {
   // A voice project filters its calls by their own fields.
   const voice = useOutletContext()?.project?.source === SIMULATOR_SOURCE;
   // A link without a window opens on the Topics list's own default period
-  // (Past 7D), so a topic shows the numbers of the row it came from.
-  const [initial] = useState(() => reportWindow(DEFAULT_PERIOD, Date.now()));
+  // (Past 7D), so a topic shows the numbers of the row it came from. Windows
+  // end on the next whole hour, as the Topics list's do, so a topic opened
+  // again within the hour is read from the server's copy.
+  const [initial] = useState(() => reportWindow(DEFAULT_PERIOD, nextHour()));
   const start = params.get("start") || initial.start;
   const end = params.get("end") || initial.end;
   // The preset whose window this is (Yesterday, not Past 24h, for a whole
@@ -435,7 +439,7 @@ export default function LiveTopicDetail() {
   // window and filters, so it does not carry over to new ones.
   const choosePeriod = (id) => {
     if (!PERIODS.some((period) => period.id === id)) return;
-    const span = reportWindow(id, Math.floor(Date.now() / 30000) * 30000);
+    const span = reportWindow(id, nextHour());
     const next = new URLSearchParams(params);
     next.set("start", span.start);
     next.set("end", span.end);

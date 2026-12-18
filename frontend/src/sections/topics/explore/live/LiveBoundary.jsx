@@ -112,7 +112,10 @@ export default function LiveBoundary({ projectId, children }) {
             projectId={projectId}
             config={item}
             canWrite={canWrite}
-            onSettings={() => setSettings(true)}
+            // A section id ("groupings") opens the settings there.
+            onSettings={(section) =>
+              setSettings(typeof section === "string" ? section : true)
+            }
             onRefresh={config.refetch}
             addGrouping={adding}
             onAddGroupingClosed={() => setAdding(false)}
@@ -149,6 +152,7 @@ export default function LiveBoundary({ projectId, children }) {
           config={item}
           onAddGrouping={item.status === "live" ? addGrouping : undefined}
           onClose={() => setSettings(false)}
+          section={typeof settings === "string" ? settings : null}
         />
       )}
       {settings && canWrite && !active && (

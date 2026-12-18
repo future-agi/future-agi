@@ -24,6 +24,9 @@ import {
   summarizeDots,
 } from "./mapPanelModel";
 
+// How much more common than on the whole map a value must be to show.
+const STANDS_OUT = 0.05;
+
 /**
  * The bar over the map while dots are selected: how many units they stand
  * for and how many failed, the value that stands out most, Name as topic,
@@ -54,7 +57,12 @@ export default function MapSelectionBar({
   );
   const read = useMapExplain({ projectId, lens, layoutVersion, target, week });
   const explain = read.data ?? null;
-  const top = explain?.stands_out?.[0] ?? null;
+  // The chip names a value that is more common in the selection than on
+  // the whole map (5 points or more), never one that is rarer here.
+  const rows = explain?.stands_out ?? [];
+  const commoner = (row) =>
+    row.share - overallShare(mapPoints, row.key, row.v) >= STANDS_OUT;
+  const top = rows.find(commoner) ?? null;
   const overall = top ? overallShare(mapPoints, top.key, top.v) : 0;
   const unit = handoffs.unit;
   const failedTip = `Failed = ${String(words.unresolved).toLowerCase()} or ${String(words.escalated).toLowerCase()}`;
@@ -99,10 +107,12 @@ export default function MapSelectionBar({
         transform: "translateX(-50%)",
         zIndex: 5,
         maxWidth: "calc(100% - 24px)",
-        minHeight: 40,
+        // One 40px line: the chip gives way first.
+        height: 40,
         pl: 1.5,
         pr: 0.5,
-        flexWrap: "wrap",
+        flexWrap: "nowrap",
+        whiteSpace: "nowrap",
         border: "1px solid",
         borderColor: "divider",
         borderRadius: 1,
@@ -112,7 +122,7 @@ export default function MapSelectionBar({
       onPointerDown={(event) => event.stopPropagation()}
     >
       <Tooltip title={failedTip} describeChild>
-        <Typography variant="s1" noWrap role="status">
+        <Typography variant="s1" noWrap role="status" sx={{ flexShrink: 0 }}>
           <Box component="span" sx={{ fontWeight: 600 }}>
             {formatCount(sum.sessions)}
           </Box>{" "}
@@ -125,11 +135,16 @@ export default function MapSelectionBar({
             size="small"
             variant="outlined"
             label={`${attrValueName(top)} · ${pct(top.share)} vs ${pct(overall)} overall`}
-            sx={{ maxWidth: 260 }}
+            sx={{ maxWidth: 220, minWidth: 0, flexShrink: 1 }}
           />
         </Tooltip>
       )}
-      <Stack direction="row" alignItems="center" gap={0.5}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        gap={0.5}
+        sx={{ flexShrink: 0 }}
+      >
         {write && (
           <Tooltip title="Name as a new topic" arrow>
             <Button
@@ -199,7 +214,8 @@ export default function MapSelectionBar({
         <NamePopover
           anchor={naming}
           title="Name as a new topic"
-          initial={guess === "Selection" ? "" : guess}
+          // "Across 3 groups" says where the dots are, not what they are.
+          initial={/^(Selection|Across \d+ groups)$/.test(guess) ? "" : guess}
           action="Create"
           onClose={() => setNaming(null)}
           onSave={async (name) => {

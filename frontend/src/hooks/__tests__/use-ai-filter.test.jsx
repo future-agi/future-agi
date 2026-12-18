@@ -10,6 +10,7 @@ vi.mock("src/utils/axios", () => ({
 
 import {
   SMART_AI_FILTER_TIMEOUT_MS,
+  refusalOf,
   useAIFilter,
 } from "src/hooks/use-ai-filter";
 
@@ -100,6 +101,24 @@ describe("useAIFilter smart grounding contract", () => {
         "AI value grounding needs a more specific value.",
       ),
     );
+    // A refusal says what to change; the panel shows it instead of
+    // "AI unavailable".
+    expect(result.current.refusal).toBe(
+      "AI value grounding needs a more specific value.",
+    );
+  });
+
+  it("reads an outage, a timeout or a rate limit as no refusal", () => {
+    expect(
+      refusalOf({ response: { status: 503, data: { result: "Down" } } }),
+    ).toBeNull();
+    expect(
+      refusalOf({ response: { status: 429, data: { result: "Slow down" } } }),
+    ).toBeNull();
+    expect(refusalOf(new Error("timed out"))).toBeNull();
+    expect(
+      refusalOf({ response: { status: 422, data: { result: " Refine it " } } }),
+    ).toBe("Refine it");
   });
 
   it("refuses smart mode without project scope before making a request", async () => {

@@ -200,6 +200,13 @@ class TopicUnitLabelSerializer(serializers.Serializer):
     many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
+class TopicTranscriptReadingSerializer(serializers.Serializer):
+    # What the user asked for and what the agent did, one line each.
+    asked = serializers.CharField(allow_blank=True)
+    did = serializers.CharField(allow_blank=True)
+    quotes = serializers.ListField(child=serializers.CharField())
+
+
 class TopicTranscriptSerializer(serializers.Serializer):
     unit_id = serializers.CharField()
     unit = serializers.ChoiceField(choices=("sessions", "traces"))
@@ -212,6 +219,10 @@ class TopicTranscriptSerializer(serializers.Serializer):
     timeline = TopicTranscriptTimelineSerializer(many=True)
     turns = TopicTranscriptTurnSerializer(many=True)
     links = TopicTranscriptLinksSerializer()
+    # Additive: the conversation's text can't be read (no longer stored),
+    # and what its reading recorded instead.
+    text_missing = serializers.BooleanField(required=False)
+    reading = TopicTranscriptReadingSerializer(required=False, allow_null=True)
 
 
 class TopicTranscriptResponseSerializer(serializers.Serializer):

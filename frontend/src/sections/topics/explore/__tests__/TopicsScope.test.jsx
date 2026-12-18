@@ -114,6 +114,21 @@ describe("the Filter pill", () => {
     ).toHaveAttribute("aria-expanded", "true");
   });
 
+  it("keeps the panel mounted when it closes, so a pending edit is applied", async () => {
+    render(<Scope />);
+    fireEvent.click(screen.getByRole("button", { name: "Filter · 2 applied" }));
+    expect(await screen.findByTestId("filter-panel")).toBeInTheDocument();
+    expect(panel.props.open).toBe(true);
+    // Esc or a click away: the panel is told it closed (and flushes its
+    // pending edit) instead of being unmounted with the edit in it.
+    act(() => panel.props.onClose());
+    expect(screen.getByTestId("filter-panel")).toBeInTheDocument();
+    expect(panel.props.open).toBe(false);
+    expect(
+      screen.getByRole("button", { name: "Filter · 2 applied" }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("gives a voice project its calls' fields", () => {
     expect(hubFilterConfig("traces", true)).toMatchObject({
       tab: "voiceCalls",

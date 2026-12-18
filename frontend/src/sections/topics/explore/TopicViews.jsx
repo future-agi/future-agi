@@ -349,6 +349,7 @@ function TopicGrid({
         handoffs={handoffs}
         askDenied={askDenied}
         limit={limit}
+        noProblem={noProblem}
       />
     );
   return (

@@ -971,9 +971,10 @@ describe("Struggles with no error", () => {
       extra: { signal: "reasked", avg_signal_rate: 0.12, avg_error_rate: 0.05 },
     });
     const { onOpen } = setup("silent");
+    // With no way into its sessions the signal opens the topic.
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Promo code not working: 38% re-asked. Open its sessions",
+        name: "Promo code not working: 38% re-asked. Open the topic",
       }),
     );
     expect(onOpen).toHaveBeenCalledWith(
@@ -1036,6 +1037,91 @@ describe("Struggles with no error", () => {
       screen.getByRole("button", { name: "See Repeated the same answer →" }),
     );
     expect(onLens).toHaveBeenCalledWith("short");
+  });
+
+  it("switches the signal when the quiet topic is in this grouping under another", () => {
+    const onLens = vi.fn();
+    reads.views.silent = envelope("silent", {
+      items: silentItems,
+      extra: {
+        signal: "left_mid",
+        avg_signal_rate: 0.12,
+        requested_lens: "want",
+        see_topic: {
+          lens: "want",
+          lens_name: "What users want",
+          topic_id: "promo",
+          name: "Promo code not working",
+          signal: "corrected",
+          signal_label: "Corrected the agent",
+          rate: 0.18,
+        },
+      },
+    });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <LiveInsights
+              scope={scope}
+              measure={measure}
+              view="silent"
+              onView={vi.fn()}
+              onOpen={vi.fn()}
+              onLens={onLens}
+              lensNames={{
+                want: "What users want",
+                short: "Where it falls short",
+              }}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "See Promo code not working →" }),
+    );
+    // Same grouping: only the signal changes, and the card reads it again.
+    expect(onLens).not.toHaveBeenCalled();
+    const last = reads.calls.filter((call) => call.params.view === "silent");
+    expect(last.at(-1).params.signal).toBe("corrected");
+  });
+
+  it("opens a signal's sessions in Sessions when the list can", () => {
+    reads.views.silent = envelope("silent", {
+      items: silentItems,
+      extra: { signal: "reasked", avg_signal_rate: 0.12, row_lens: "want" },
+    });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ThemeProvider theme={theme}>
+          <MemoryRouter>
+            <LiveInsights
+              scope={scope}
+              measure={measure}
+              view="silent"
+              onView={vi.fn()}
+              onOpen={vi.fn()}
+              units={{ one: "session", many: "sessions" }}
+              sessionsOf={(item) =>
+                `/sessions?topic=${item.lens}:${item.topic_id}`
+              }
+            />
+            <Where />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Promo code not working: 38% re-asked. Open its sessions",
+      }),
+    );
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      "/sessions?topic=want:promo",
+    );
   });
 });
 
@@ -1574,6 +1660,35 @@ describe("What to fix first, by the kind of fix", () => {
       }),
     ).toBeVisible();
   });
+
+  it("draws the Others row when every lost unit is in hidden topics", () => {
+    reads.views.fixfirst = envelope("fixfirst", {
+      answer: { text: "Others (3) · 18 runs lost" },
+      items: [],
+      extra: { total_lost: 18, hidden_lost: 18, hidden_count: 3 },
+    });
+    setup("fixfirst");
+    expect(screen.getByText("Others (3) · 18 runs lost")).toBeVisible();
+    expect(
+      screen.getByRole("button", {
+        name: "Others (3): 18 lost in hidden topics",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("No qualifying groups in this period."),
+    ).toBeNull();
+  });
+
+  it("puts the rule under the rows the answer adds up", () => {
+    reads.views.fixfirst = envelope("fixfirst", {
+      items: ["a", "b", "c", "d"].map((id) =>
+        row({ topic_id: id, name: `Topic ${id}`, chips: ["always_low"] }),
+      ),
+      extra: { total_lost: 400, rule_k: 2, rule_share: 0.5, hidden_lost: 0 },
+    });
+    setup("fixfirst");
+    expect(screen.getByText("Top 2 · 50% of everything lost")).toBeVisible();
+  });
 });
 
 // Each Where the money goes row's chips, and call time on a voice project.
@@ -1613,7 +1728,8 @@ describe("Where the money goes, row by row", () => {
     const address = screen.getByRole("button", {
       name: /^Change delivery address/,
     });
-    expect(within(address).getByText("Costs 3x its traffic")).toBeVisible();
+    // One decimal under 10x, so 2.5x never reads as 3x.
+    expect(within(address).getByText("Costs 3.1x its traffic")).toBeVisible();
     // A cheaper model that would do is named on its row, and the row opens
     // the topic's plan at its Cheaper model step.
     const track = screen.getByRole("button", { name: /^Track an order/ });

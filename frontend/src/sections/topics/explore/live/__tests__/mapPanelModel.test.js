@@ -138,7 +138,7 @@ describe("a selection on the map", () => {
     const ask = mapAskSeed({ points, unit, question: "Q?", back });
     expect(ask).toMatchObject({
       unit: "sessions",
-      label: "Map selection · 2 sessions",
+      label: "Map selection",
       questions: [{ question: "Q?", answerType: "yes_no" }],
       back,
     });

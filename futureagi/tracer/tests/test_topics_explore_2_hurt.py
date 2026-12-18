@@ -370,8 +370,10 @@ def test_rank_rules(identity_bh):
     assert out[0]["gap"] == pytest.approx(-0.30)
     assert "p" not in out[0] and "mag" not in out[0]
     assert out[0]["q"] == pytest.approx(0.001)
+    # Locked: no per-attribute cap, and t4's 50 points pass Split view's rule
+    # although the test across groups does not.
     locked = hurt.rank(candidates, locked=True)
-    assert len(locked) == 4
+    assert len(locked) == 5
 
 
 def test_rank_clear_at_the_split_view_rule(identity_bh):
@@ -390,10 +392,67 @@ def test_rank_keeps_ten_and_one_per_result_field(identity_bh):
 
 def test_rank_by_ratio_on_falls_short(identity_bh):
     out = hurt.rank(
-        [cand("t1", "a", 0.1, ratio=1.4), cand("t2", "b", 0.05, ratio=4.1)], short=True
+        [
+            cand("t1", "a", 0.1, ratio=1.6),
+            cand("t2", "b", 0.05, ratio=4.1),
+            # Under 1.5x as often is not "hit hardest", however significant.
+            cand("t3", "c", 0.3, ratio=1.4),
+        ],
+        short=True,
     )
-    assert [i["ratio"] for i in out] == [4.1, 1.4]
-    assert [i["clear"] for i in out] == [True, False]
+    assert [i["ratio"] for i in out] == [4.1, 1.6]
+    assert [i["clear"] for i in out] == [True, True]
+
+
+def test_a_locked_card_flags_what_split_view_flags(identity_bh):
+    # Not significant across the test, but 26 points on 30+ sessions: Split
+    # view marks it worse, so the card locked to that attribute lists it.
+    out = hurt.rank([cand("t1", "ide", 0.26, p=0.4)], locked=True)
+    assert [i["topic_id"] for i in out] == ["t1"]
+    assert out[0]["clear"] is True
+    assert hurt.rank([cand("t1", "ide", 0.26, p=0.4)]) == []
+
+
+def test_rank_leaves_out_gaps_under_5_points(identity_bh):
+    out = hurt.rank(
+        [cand("t1", "a", 0.04), cand("t2", "b", 0.01), cand("t3", "c", 0.05)],
+        locked=True,
+    )
+    assert [i["topic_id"] for i in out] == ["t3"]
+
+
+def test_weak_rows_are_the_biggest_gaps_never_clear():
+    rows = hurt.weak_rows(
+        [
+            cand("t1", "a", 0.02),
+            cand("t1", "a", 0.03),
+            cand("t2", "b", 0.04),
+            cand("t3", "c", 0.01),
+            cand("t4", "d", 0.005),
+        ]
+    )
+    assert [(i["topic_id"], i["gap"]) for i in rows] == [
+        ("t2", -0.04),
+        ("t1", -0.03),
+        ("t3", -0.01),
+    ]
+    assert all(i["weak"] and not i["clear"] for i in rows)
+    assert all("p" not in i and "mag" not in i for i in rows)
+
+
+def test_a_value_keeps_its_own_case():
+    plan = {"key": "metadata.channel", "type": "attribute"}
+    assert hurt.friendly(plan, "iOS", "Channel") == "iOS channel"
+    assert hurt.friendly(plan, "ios", "Channel") == "iOS channel"
+    assert hurt.friendly(plan, "web", "Channel") == "Web channel"
+
+
+def test_a_split_from_suggested_takes_the_catalogs_name():
+    prop = hurt.split_prop(
+        {"key": "language", "label": "language"},
+        {"language": {"key": "language", "label": "Language"}},
+    )
+    assert prop["label"] == "Language"
 
 
 # --------------------------------------------------------------------------
@@ -523,9 +582,10 @@ def test_answer_words():
     long = {**row, "name": "Change the delivery address on an order"}
     assert hurt.answer_for([long])["text"] == "Prompt v2.4 · 55% vs 91%"
     short = {**row, "ratio": 4.1}
+    # Falls short names the topic first, then how often the group hits it.
     assert (
         hurt.answer_for([short], short=True)["text"]
-        == "Prompt v2.4 in Refund status · 4.1x"
+        == "Refund status · Prompt v2.4: 4.1x as often"
     )
     assert (
         hurt.answer_for([{**row, "clear": False}])["text"]
@@ -703,7 +763,8 @@ def test_locked_split_blocked_on_one_value(fakes):
 def test_nothing_clear_is_weak(fakes):
     out = run()
     assert out["state"] == "weak"
-    assert out["note"] == "No group is clearly worse than the rest this week."
+    # The answer says it; the note no longer says it again.
+    assert out["note"] is None
     assert out["answer"]["text"] == "No group clearly worse this week"
 
 

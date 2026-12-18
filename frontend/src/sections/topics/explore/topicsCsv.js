@@ -70,11 +70,12 @@ const slug = (text) =>
 
 /**
  * topics-<project>-<grouping>.csv ("topics-support-agent-what-users-want"):
- * the project id stands in for a missing name, the lens id for a grouping
- * name that has no letters to keep.
+ * the grouping by its name when given, else its id for a name that is
+ * missing or has no letters to keep; the project id stands in for a
+ * missing name.
  */
-export const topicsCsvName = (project, projectId, grouping, lensId = "") =>
-  `topics-${slug(project) || slug(projectId) || "project"}-${slug(grouping) || slug(lensId) || "topics"}.csv`;
+export const topicsCsvName = (project, projectId, lensId, lensName) =>
+  `topics-${slug(project) || slug(projectId) || "project"}-${slug(lensName) || slug(lensId) || "topics"}.csv`;
 
 /**
  * Saves the text as a file in the browser's downloads. The byte order mark

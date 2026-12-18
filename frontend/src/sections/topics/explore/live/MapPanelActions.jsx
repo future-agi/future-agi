@@ -17,6 +17,7 @@ import Iconify from "src/components/iconify";
 import CustomPopover from "src/components/custom-popover";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { keepTyping } from "./mapPanelModel";
 
 // The pieces of the map's group panel and selection bar: the footer with
 // its ⋯ actions, the name popover (Rename, Name as a new topic) and the
@@ -31,6 +32,7 @@ export function NamePopover({
   action,
   onSave,
   onClose,
+  label = "Topic name",
 }) {
   const [value, setValue] = useState(initial ?? "");
   const save = () => {
@@ -54,7 +56,7 @@ export function NamePopover({
         <TextField
           size="small"
           autoFocus
-          label="Topic name"
+          label={label}
           value={value}
           onChange={(event) => setValue(event.target.value)}
           onFocus={(event) => event.target.select()}
@@ -87,6 +89,17 @@ NamePopover.propTypes = {
   action: PropTypes.string.isRequired,
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
+  // The field's name: a group with no topic of its own is a "Group name".
+  label: PropTypes.string,
+};
+
+// A long group name ends in an ellipsis before its count.
+const NAME_CELL = {
+  flex: 1,
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
 };
 
 /**
@@ -117,13 +130,16 @@ export function PickMenu({
     const items = section.items.map((item) => (
       <MenuItem
         key={`${section.title ?? ""}:${item.id}`}
+        title={item.name}
         onClick={() => onPick(item)}
       >
-        <Box sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
-          {item.name}
-        </Box>
+        <Box sx={NAME_CELL}>{item.name}</Box>
         {Number.isFinite(item.size) && (
-          <Typography variant="s3" color="text.secondary" sx={{ pl: 2 }}>
+          <Typography
+            variant="s3"
+            color="text.secondary"
+            sx={{ pl: 2, flexShrink: 0 }}
+          >
             {formatCount(item.size)} {unit}
           </Typography>
         )}
@@ -145,7 +161,7 @@ export function PickMenu({
       slotProps={{ paper: { sx: { width: 300 } } }}
     >
       {search && (
-        <Box sx={{ px: 1, pb: 0.5 }} onKeyDown={(e) => e.stopPropagation()}>
+        <Box sx={{ px: 1, pb: 0.5 }} onKeyDown={keepTyping}>
           <FormSearchField
             fullWidth
             searchQuery={query}
@@ -356,6 +372,7 @@ export function PanelFooter({
         <NamePopover
           anchor={naming}
           title="Rename group"
+          label={routed ? "Topic name" : "Group name"}
           initial={topic.name}
           action="Save"
           onClose={() => setNaming(null)}

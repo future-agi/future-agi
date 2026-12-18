@@ -31,9 +31,22 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Count, Exists, OuterRef, Q, Subquery
+from django.db.models import (
+    Case,
+    CharField,
+    Count,
+    Exists,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+    When,
+    Window,
+)
 from django.db.models.fields.json import KeyTransform
-from django.db.models.functions import MD5
+from django.db.models.functions import MD5, RowNumber
 from django.utils import timezone
 
 logger = structlog.get_logger(__name__)
@@ -63,6 +76,9 @@ FACT_OUTCOMES = {
 }
 BAD = frozenset({"unresolved", "escalated"})
 CAT_SEQ = (2, 6, 3, 5, 7, 4)
+# Groups whose centres are closer than this many times their two radii
+# together count as side by side and never share a colour.
+NEAR_RADII = 2.0
 EMERGING_COLOR = 1
 OTHER_COLOR = 8
 OTHER = "other"
@@ -80,8 +96,18 @@ KIND_OF_LENS = {
 }
 # The lens each cluster's links pair with (exact aggregate).
 LINK_LENS = {"want": "short", "short": "want", "feel": "want", "did": "want"}
+# Groupings a lens also links to, after its paired one: a want topic's panel
+# lists What the AI did.
+EXTRA_LINK_LENS = {"want": ("did",)}
 DID_CAPTION = "Showing what the AI did · Group by still applies to the other views"
+# One build per project, grouping, layout and hour serves every read of it:
+# the hub map, a topic page, the Explore tile, a group panel and filtered
+# reads. An edit to the grouping's topics or a decided suggestion changes the
+# key, so names, hides and merges show on the next read.
 CACHE_SECONDS = 300
+FULL_POINTS = 6000
+# A topic page draws its topic and its nearest groups.
+FOCUS_NEIGHBOURS = 3
 KICK_SECONDS = 3600
 SUMMARY_CHARS = 160
 SHORT_NAME_CHARS = 28
@@ -94,6 +120,7 @@ ATTR_VALUES = (2, 50)
 ATTR_KEYS_MAX = 8
 STORY_MIN_DOTS = 30
 STORY_MIN_GAP = 0.08
+STORY_KEYS_MAX = 3
 NEIGHBOURS = 3
 LINKS_TOP = 3
 PARTS_TOP = 3
@@ -380,30 +407,38 @@ def _positions(project, lens: str, layout_version: str, fact_ids: list) -> dict:
 
 
 # ─── The model ───────────────────────────────────────────────────────────────
-def _cache_key(
-    project, lens, layout_version, window, topic_id, unit_ids, max_points, compare
-):
-    start, end = window
-    if unit_ids is None:
-        scope = "all"
-    else:
-        scope = hashlib.sha256(
-            "\n".join(sorted(str(u) for u in unit_ids)).encode()
-        ).hexdigest()[:16]
+def _cache_key(project, lens, layout_version, end) -> str:
+    """The one build of a grouping for the hour ``end`` falls in. The read's
+    start, focus topic, filters, point budget and Compare never change what
+    is built: they are applied to the build (``_focus``, ``_matched``,
+    ``_thin``)."""
     return ":".join(
         [
             "topics-map",
             str(project.id),
             lens,
             str(layout_version),
-            start.date().isoformat(),
             end.strftime("%Y-%m-%dT%H"),
-            str(topic_id or ""),
-            scope,
-            str(max_points),
-            str(int(bool(compare))),
         ]
     )
+
+
+def _topics_changed(project, lens: str) -> str:
+    """A short fingerprint of the grouping's topics and of the edits made to
+    it (how many, and the latest), two indexed aggregates, so a cached map
+    never outlives a rename, hide, merge, move, undo or decided suggestion.
+    Edits are only ever added, an undo too."""
+    from django.db.models import Max
+
+    from tracer.models.topics import Topic, TopicEdit
+
+    parts = []
+    for model, field in ((Topic, "updated_at"), (TopicEdit, "at")):
+        rows = model.no_workspace_objects.filter(project=project, lens=lens)
+        found = rows.aggregate(n=Count("id"), at=Max(field))
+        at = found.get("at")
+        parts.append(f"{found.get('n') or 0}-{at.isoformat() if at else '-'}")
+    return ":".join(parts)
 
 
 def _outcome_labels(project, unit: str) -> dict[str, str]:
@@ -433,6 +468,11 @@ def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
         "caption": DID_CAPTION if lens == "did" else None,
         "attr_keys": [],
         "story_key": None,
+        # The story's attributes, first first, and the value each tells it
+        # in ("prompt_version": "v2.4"): Colour by suggests them and marks
+        # the value.
+        "story_keys": [],
+        "story_values": {},
         "filter_note": None,
         "matched": None,
         "state": "ok",
@@ -507,29 +547,57 @@ def _week_counts(base, this_start, resolve) -> dict[str, dict]:
     """Exact per-cluster counts: this week, last week, this week's outcome
     buckets and units without a tool call."""
     this = Q(started_at__gte=this_start)
+    last = Q(started_at__lt=this_start)
     aggregates = {
         "this": Count("id", filter=this),
-        "last": Count("id", filter=Q(started_at__lt=this_start)),
+        "last": Count("id", filter=last),
         "no_tool": Count("id", filter=this & Q(fact__no_tool=True)),
     }
     for bucket, outcomes in FACT_OUTCOMES.items():
         aggregates[f"o_{bucket}"] = Count(
             "id", filter=this & Q(fact__outcome__in=outcomes)
         )
+        aggregates[f"l_{bucket}"] = Count(
+            "id", filter=last & Q(fact__outcome__in=outcomes)
+        )
     counts: dict[str, dict] = {}
     for row in base.order_by().values("topic_id").annotate(**aggregates):
         topic_id = str(row["topic_id"]) if row["topic_id"] else None
         key = resolve(topic_id) if topic_id else OTHER
-        entry = counts.setdefault(
-            key,
-            {"this": 0, "last": 0, "no_tool": 0, "mix": dict.fromkeys(BUCKETS, 0)},
-        )
+        entry = counts.setdefault(key, _no_counts())
         entry["this"] += row["this"]
         entry["last"] += row["last"]
         entry["no_tool"] += row["no_tool"]
         for bucket in BUCKETS:
             entry["mix"][bucket] += row[f"o_{bucket}"]
+            entry["mix_last"][bucket] += row[f"l_{bucket}"]
     return counts
+
+
+def _no_counts() -> dict:
+    return {
+        "this": 0,
+        "last": 0,
+        "no_tool": 0,
+        "mix": dict.fromkeys(BUCKETS, 0),
+        "mix_last": dict.fromkeys(BUCKETS, 0),
+    }
+
+
+def largest_remainder(total: int, weights: Mapping[str, float]) -> dict[str, int]:
+    """``total`` split over the keys in proportion to ``weights``, each
+    share rounded so they add up to ``total`` exactly (largest remainder;
+    ties go to the larger weight, then the key)."""
+    whole = sum(max(0.0, float(w)) for w in weights.values())
+    if total <= 0 or whole <= 0:
+        return dict.fromkeys(weights, 0)
+    exact = {k: total * max(0.0, float(w)) / whole for k, w in weights.items()}
+    out = {k: int(math.floor(v)) for k, v in exact.items()}
+    left = total - sum(out.values())
+    order = sorted(exact, key=lambda k: (-(exact[k] - out[k]), -exact[k], str(k)))
+    for k in order[:left]:
+        out[k] += 1
+    return out
 
 
 def _sample(
@@ -543,10 +611,17 @@ def _sample(
     fields,
     vector_lens=None,
     other_ids=(),
+    mix=None,
 ):
     """Up to ``limit`` assignments of the cluster (``members`` topic ids, or
     None for Other: no topic, or one of ``other_ids``) in ``week`` that have a
-    map position, in md5 order."""
+    map position, in md5 order.
+
+    With ``mix`` (the cluster's exact outcome counts in ``week``) the dots
+    are drawn per outcome, as many of each as its share of ``limit``, so the
+    dots' outcomes times the units each stands for give the group's own
+    shares (SPEC-v9-map §11.3); an outcome with too few mapped units leaves
+    its dots to the others."""
     from tracer.models.topics import TopicMapPoint
 
     if limit <= 0:
@@ -570,7 +645,47 @@ def _sample(
     if vector_lens:
         rows = rows.annotate(vector=KeyTransform(vector_lens, "fact__embeddings"))
         names.append("vector")
-    return list(rows.order_by("order_hash", "unit_id").values(*names)[:limit])
+    quotas = largest_remainder(limit, mix) if mix and sum(mix.values()) else None
+    if not quotas:
+        return list(rows.order_by("order_hash", "unit_id").values(*names)[:limit])
+    names.append("order_hash")
+    # Each outcome's first units in md5 order, in one read: a rank within
+    # the outcome, kept while it is under that outcome's quota.
+    stratum = Case(
+        *(
+            When(fact__outcome__in=outcomes, then=Value(bucket))
+            for bucket, outcomes in FACT_OUTCOMES.items()
+        ),
+        default=Value("unclear"),
+        output_field=CharField(),
+    )
+    allowed = Case(
+        *(When(stratum=bucket, then=Value(n)) for bucket, n in quotas.items() if n > 0),
+        default=Value(0),
+        output_field=IntegerField(),
+    )
+    ranked = rows.annotate(stratum=stratum).annotate(
+        rank=Window(
+            RowNumber(),
+            partition_by=[F("stratum")],
+            order_by=[F("order_hash").asc(), F("unit_id").asc()],
+        ),
+        allowed=allowed,
+    )
+    picked = list(
+        ranked.filter(rank__lte=F("allowed"))
+        .order_by("order_hash", "unit_id")
+        .values(*names)
+    )
+    short = limit - len(picked)
+    if short > 0:
+        # Too few mapped units of some outcome: the rest of the cluster's
+        # dots, in md5 order, fill its place.
+        have = {row["unit_id"] for row in picked}
+        more = rows.exclude(unit_id__in=list(have)) if have else rows
+        picked.extend(more.order_by("order_hash", "unit_id").values(*names)[:short])
+        picked.sort(key=lambda row: (row["order_hash"], row["unit_id"]))
+    return picked
 
 
 def _open_suggestions(project, lens: str) -> str:
@@ -605,7 +720,101 @@ def _emerging_items(project, lens, config) -> list[dict]:
         vector = _unit_vector(getattr(item, "centroid", None))
         if vector is None:
             continue
-        items.append({"item": item, "id": f"sug:{item.id}", "vector": vector})
+        sessions = int(item.sessions or 0)
+        items.append(
+            {
+                "item": item,
+                "id": f"sug:{item.id}",
+                "vector": vector,
+                "open": True,
+                # Its units this week, all of them still in Other.
+                "size": sessions,
+                "carve": sessions,
+            }
+        )
+    return items
+
+
+def _sorting(topic) -> bool:
+    progress = getattr(topic, "sort_progress", None) or {}
+    return bool(progress.get("started_at")) and not progress.get("finished_at")
+
+
+def _removed(topic) -> bool:
+    ref = getattr(topic, "origin_ref", None)
+    return isinstance(ref, dict) and bool(ref.get("removed"))
+
+
+def _added(topic) -> bool:
+    """A topic a person just added (by hand, from a suggestion or a split)
+    that is still having the last 30 days sorted into it."""
+    origin = str(getattr(topic, "origin", "") or "")
+    status = str(getattr(topic, "status", "") or "")
+    return _sorting(topic) and (status == "candidate" or origin in ("review", "user"))
+
+
+def _regrouping(tops, open_statuses) -> float | None:
+    """How far a grouping sorted again as a whole has got (0–1), or None
+    when it isn't: most of its open topics are sorting and none was just
+    added. A topic or two sorting in leaves the rest of the map drawn."""
+    live = [
+        t
+        for t in tops
+        if str(t.status) in open_statuses and not _catch_all(t) and not _added(t)
+    ]
+    sorting = [t for t in live if _sorting(t)]
+    if not live or 2 * len(sorting) <= len(live):
+        return None
+    done = total = 0
+    for topic in sorting:
+        progress = getattr(topic, "sort_progress", None) or {}
+        if isinstance(progress.get("total"), int | float) and progress["total"] > 0:
+            total += progress["total"]
+            done += min(progress.get("done") or 0, progress["total"])
+    return round(done / total, 4) if total else 0.0
+
+
+def _added_items(project, lens, config, tops, counts) -> list[dict]:
+    """Suggestions just added as topics, while the last 30 days are still
+    sorted into them: each draws where its island was (carved out of Other
+    by the suggestion's centre), at the suggestion's size, as an "added"
+    group, instead of an empty topic and its units in Other."""
+    from tracer.models.topics import TopicReviewItem
+
+    embed_model = getattr(config, "embed_model", "") or ""
+    if lens != "want" or not embed_model:
+        return []
+    review_of = {}
+    for topic in tops:
+        ref = topic.origin_ref if isinstance(topic.origin_ref, dict) else {}
+        if _added(topic) and ref.get("review_id"):
+            review_of[str(ref["review_id"])] = topic
+    if not review_of:
+        return []
+    items = []
+    rows = TopicReviewItem.no_workspace_objects.filter(
+        project=project, lens=lens, id__in=list(review_of)
+    )
+    for item in sorted(rows, key=lambda i: (-(i.sessions or 0), str(i.id))):
+        topic = review_of[str(item.id)]
+        if (getattr(item, "embed_model", "") or "") != embed_model:
+            continue
+        vector = _unit_vector(getattr(item, "centroid", None))
+        if vector is None:
+            continue
+        own = counts.get(str(topic.id), {}).get("this", 0)
+        sessions = int(item.sessions or 0)
+        items.append(
+            {
+                "item": item,
+                "id": str(topic.id),
+                "vector": vector,
+                "open": False,
+                "size": max(own, sessions),
+                # Units already sorted in have left Other.
+                "carve": max(0, sessions - own),
+            }
+        )
     return items
 
 
@@ -704,26 +913,57 @@ def _neighbours(clusters: list[dict]) -> None:
         cluster["neighbors"] = [cid for _, cid in others[:NEIGHBOURS]]
 
 
+def _near_pairs(clusters: list[dict]) -> list[tuple[str, str]]:
+    """Pairs of drawn groups whose halos sit close: centres closer than
+    ``NEAR_RADII`` times their radii together."""
+    drawn = [
+        c
+        for c in clusters
+        if c.get("centroid")
+        and c.get("dots")
+        and c.get("kind") != "other"
+        and not c["flags"].get("merged")
+    ]
+    pairs = []
+    for i, a in enumerate(drawn):
+        for b in drawn[i + 1 :]:
+            gap = math.hypot(
+                a["centroid"][0] - b["centroid"][0], a["centroid"][1] - b["centroid"][1]
+            )
+            reach = NEAR_RADII * ((a.get("radius") or 0) + (b.get("radius") or 0))
+            if gap < reach:
+                pairs.append((a["id"], b["id"]))
+    return pairs
+
+
 def color_indexes(clusters: list[dict]) -> None:
-    """Greedy by size: each cluster takes the first categorical colour that
-    none of its near clusters (its neighbours, and the clusters that list it
-    as a neighbour) already has. Suggestions get 1, Other gets 8, a merged
-    cluster its target's colour."""
+    """Greedy by size: each cluster takes a categorical colour that none of
+    its near clusters (its neighbours, the clusters that list it as a
+    neighbour, and those whose halos sit close) already has, the one used
+    least so far, so every colour gets used and two groups side by side never
+    share one. Suggestions get 1, Other gets 8, a merged cluster its
+    target's colour."""
     by_id = {c["id"]: c for c in clusters}
     near: dict[str, set] = defaultdict(set)
     for cluster in clusters:
         for other in cluster.get("neighbors") or []:
             near[cluster["id"]].add(other)
             near[other].add(cluster["id"])
+    for a, b in _near_pairs(clusters):
+        near[a].add(b)
+        near[b].add(a)
     for cluster in clusters:
         if cluster["kind"] == "other":
             cluster["color_index"] = OTHER_COLOR
-        elif cluster["kind"] == "emerging":
+        elif cluster["kind"] in ("emerging", "added"):
+            # Violet is kept for what is new: a suggestion, and a topic just
+            # added that is still sorting in.
             cluster["color_index"] = EMERGING_COLOR
     order = sorted(
         (c for c in clusters if c["color_index"] is None and not c["flags"]["merged"]),
         key=lambda c: (-c["size"], c["id"]),
     )
+    taken: Counter = Counter()
     for cluster in order:
         used = Counter(
             by_id[other]["color_index"]
@@ -731,11 +971,12 @@ def color_indexes(clusters: list[dict]) -> None:
             if other in by_id and by_id[other]["color_index"] is not None
         )
         free = [index for index in CAT_SEQ if index not in used]
-        cluster["color_index"] = (
-            free[0]
-            if free
-            else min(CAT_SEQ, key=lambda index: (used[index], CAT_SEQ.index(index)))
+        pool = free or list(CAT_SEQ)
+        cluster["color_index"] = min(
+            pool,
+            key=lambda index: (used[index], taken[index], CAT_SEQ.index(index)),
         )
+        taken[cluster["color_index"]] += 1
     for cluster in clusters:
         if cluster["flags"]["merged"]:
             target = by_id.get(cluster.get("merged_into") or "")
@@ -832,41 +1073,136 @@ def map_model(
             meta["reason"] = "no_vectors"
         return _empty(meta)
 
-    key = _cache_key(
-        project,
-        lens,
-        layout.layout_version,
-        window,
-        topic_id,
-        unit_ids,
-        max_points,
-        compare,
-    )
-    # A suggestion added, merged or ignored is no longer an island: a read
-    # after the decision is not served the island from the cache.
-    key = f"{key}:{_open_suggestions(project, lens)}"
-    cached: dict | None = cache.get(key)
-    if cached is not None:
-        return cached
-    result: dict = _build(
-        project,
-        config,
-        lens,
-        unit,
-        layout,
-        meta,
-        day0,
-        this_start,
-        end,
-        unit_ids,
-        topic_id,
-        max_points,
-    )
-    # A grouping still sorting is asked for again every few seconds: only a
-    # drawable map is kept.
-    if result["meta"]["state"] == "ok":
-        cache.set(key, result, timeout=CACHE_SECONDS)
+    # A suggestion added, merged or ignored is no longer an island, and a
+    # renamed, hidden or merged topic reads as it is now: a read after an
+    # edit or a decision is never served the map from before it.
+    fresh = f"{_open_suggestions(project, lens)}:{_topics_changed(project, lens)}"
+    key = f"{_cache_key(project, lens, layout.layout_version, end)}:{fresh}"
+    result: dict | None = cache.get(key)
+    if result is None:
+        result = _build(
+            project,
+            config,
+            lens,
+            unit,
+            layout,
+            meta,
+            day0,
+            this_start,
+            end,
+            None,
+            None,
+            FULL_POINTS,
+        )
+        # A grouping still sorting is asked for again every few seconds: only
+        # a drawable map is kept, and one with a topic still sorting in only
+        # briefly, so its sorted dots follow soon after.
+        if result["meta"]["state"] == "ok":
+            sorting = any(c["flags"].get("sorting") for c in result["clusters"])
+            cache.set(key, result, timeout=60 if sorting else CACHE_SECONDS)
+    if result["meta"]["state"] != "ok":
+        return result
+    # A topic page draws its dots as the hub's map does (one dot stands for
+    # as many units on both); a smaller read (a tile) gets fewer dots.
+    if max_points < FULL_POINTS and not topic_id:
+        result = _thin(result, max_points)
+    if topic_id:
+        result = _focus(project, lens, result, str(topic_id), this_start, end)
+    if unit_ids is not None:
+        result = _matched(project, lens, result, unit_ids, (day0, end), this_start)
     return result
+
+
+def _thin(model: dict, max_points: int) -> dict:
+    """The build drawn in at most ``max_points`` dots: each group keeps the
+    first of its dots (the same md5 order every read samples in), as many
+    as a build of that size would give it, each standing for its share of
+    the group. Sizes, outcome mixes, centres and parts stay exact."""
+    clusters = model["clusters"]
+    this = {c["id"]: c["size"] for c in clusters if not c["flags"].get("merged")}
+    last = {c["id"]: c["prev_size"] for c in clusters if not c["flags"].get("merged")}
+    spp, q_this, q_last = plan_dots(this, last, max_points)
+    kept: list[dict] = []
+    taken: Counter = Counter()
+    for point in model["points"]:
+        week = "this" if point["day"] >= WEEK else "last"
+        quotas = q_this if week == "this" else q_last
+        key = (point["cluster_id"], week)
+        if taken[key] >= quotas.get(point["cluster_id"], 0):
+            continue
+        taken[key] += 1
+        kept.append(point)
+    points = []
+    for point in kept:
+        week = "this" if point["day"] >= WEEK else "last"
+        sizes = this if week == "this" else last
+        dots = taken[(point["cluster_id"], week)] or 1
+        points.append(
+            {**point, "sessions": round(sizes.get(point["cluster_id"], 0) / dots, 1)}
+        )
+    return {
+        **model,
+        "meta": {**model["meta"], "sessions_per_point": spp},
+        "points": points,
+        "clusters": [
+            {**c, "dots": taken[(c["id"], "this")]} if c["dots"] else c
+            for c in clusters
+        ],
+    }
+
+
+def _focus(project, lens, model: dict, topic_id: str, this_start, end) -> dict:
+    """A topic page's map: the build's own dots (one dot stands for as many
+    units as on the hub's map), with the topic's subtopics, drawing the topic
+    and its nearest groups only."""
+    from tracer.models.topics import Topic
+    from tracer.services.topics import store
+
+    clusters = [dict(c) for c in model["clusters"]]
+    focus = next((c for c in clusters if c["id"] == topic_id), None)
+    if focus is None:
+        return model
+    every = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
+    by_id = {str(t.id): t for t in every}
+    resolve = _resolver(by_id)
+    members: dict[str, list[str]] = {topic_id: [topic_id]}
+    for t in every:
+        if str(t.id) != topic_id and resolve(str(t.id)) == topic_id:
+            members[topic_id].append(str(t.id))
+    base = store.assignments(
+        project, lens, window=(this_start, end), include_other=True
+    )
+    _subtopics(base, by_id, clusters, members, topic_id, this_start, end)
+    keep = {topic_id, *(focus.get("neighbors") or [])[:FOCUS_NEIGHBOURS]}
+    return {
+        **model,
+        "clusters": [
+            c for c in clusters if c["id"] in keep or c.get("merged_into") in keep
+        ],
+        "points": [p for p in model["points"] if p["cluster_id"] in keep],
+    }
+
+
+def _matched(project, lens, model: dict, unit_ids, window, this_start) -> dict:
+    """The build with the hub's filters drawn on it: dots that don't match
+    fade (``matches``), and ``meta.matched`` counts this week's matching
+    units. The layout and every group stay as they are."""
+    from tracer.services.topics import store
+
+    wanted = {str(u) for u in unit_ids}
+    base = store.assignments(project, lens, window=window, include_other=True)
+    if lens == "short":
+        base = base.filter(topic_id__isnull=False)
+    matched = 0
+    if wanted:
+        matched = base.filter(
+            started_at__gte=this_start, unit_id__in=list(wanted)
+        ).count()
+    return {
+        **model,
+        "meta": {**model["meta"], "matched": matched},
+        "points": [{**p, "matches": p["id"] in wanted} for p in model["points"]],
+    }
 
 
 def _build(
@@ -894,11 +1230,22 @@ def _build(
     }
     open_ = {str(s) for s in (TopicStatus.ACTIVE, TopicStatus.CANDIDATE)}
     tops = [t for t in every if t.parent_id is None and str(t.status) in shown]
+    # A topic added and then undone while it was still sorting in was never
+    # filled: it is not drawn, and what counts under it draws as Other.
+    removed = {str(t.id) for t in tops if _removed(t)}
+    tops = [t for t in tops if str(t.id) not in removed]
     if not any(str(t.status) in open_ for t in tops):
         meta["state"] = "sorting"
         meta["sorting_pct"] = _sorting_pct(project)
         return _empty(meta, layout)
-    catch_all = {str(t.id) for t in tops if _catch_all(t)}
+    regrouping = _regrouping(tops, open_)
+    if regrouping is not None:
+        # The whole grouping is being sorted again: its topics have lost their
+        # units for now, so the map waits instead of drawing them all as Other.
+        meta["state"] = "sorting"
+        meta["sorting_pct"] = regrouping
+        return _empty(meta, layout)
+    catch_all = {str(t.id) for t in tops if _catch_all(t)} | removed
     resolve = _folding(base_resolve, catch_all)
     tops = [t for t in tops if str(t.id) not in catch_all]
     # Every topic that counts under a catch-all one draws as Other.
@@ -922,37 +1269,37 @@ def _build(
         base = base.filter(topic_id__isnull=False)
     counts = _week_counts(base, this_start, resolve)
     for t in tops:
-        counts.setdefault(
-            str(t.id),
-            {"this": 0, "last": 0, "no_tool": 0, "mix": dict.fromkeys(BUCKETS, 0)},
-        )
+        counts.setdefault(str(t.id), _no_counts())
     if lens != "short":
-        counts.setdefault(
-            OTHER,
-            {"this": 0, "last": 0, "no_tool": 0, "mix": dict.fromkeys(BUCKETS, 0)},
-        )
+        counts.setdefault(OTHER, _no_counts())
     counts = {k: v for k, v in counts.items() if k == OTHER or k in members}
 
+    # Open suggestions are islands carved out of Other; so is a suggestion
+    # just added as a topic, until the last 30 days are sorted into it.
     islands = _emerging_items(project, lens, config)
-    island_sessions = sum(int(island["item"].sessions or 0) for island in islands)
+    islands += _added_items(project, lens, config, tops, counts)
     sizes_this = {k: v["this"] for k, v in counts.items()}
     sizes_last = {k: v["last"] for k, v in counts.items()}
     if islands:
-        sizes_this[OTHER] = max(0, sizes_this.get(OTHER, 0) - island_sessions)
+        carved_out = sum(island["carve"] for island in islands)
+        sizes_this[OTHER] = max(0, sizes_this.get(OTHER, 0) - carved_out)
         for island in islands:
-            sizes_this[island["id"]] = int(island["item"].sessions or 0)
+            sizes_this[island["id"]] = island["size"]
     total = sum(v["this"] for v in counts.values())
     total_all = store.facts(project, unit=unit, window=(this_start, end)).count()
     spp, q_this, q_last = plan_dots(sizes_this, sizes_last, max_points)
 
     fields = POINT_FIELDS + (DID_FIELDS if lens == "did" else ())
     weeks = {"this": (this_start, end), "last": (day0, this_start)}
+    added_ids = {island["id"] for island in islands if not island["open"]}
     sampled: list[tuple[str, str, dict]] = []  # (cluster id, week, row)
     for key in counts:
         if key == OTHER and islands:
             continue
         ids = None if key == OTHER else members[key]
         for week, quotas in (("this", q_this), ("last", q_last)):
+            if week == "this" and key in added_ids:
+                continue
             rows = _sample(
                 base,
                 project,
@@ -963,6 +1310,7 @@ def _build(
                 quotas.get(key, 0),
                 fields,
                 other_ids=other_ids,
+                mix=counts[key]["mix" if week == "this" else "mix_last"],
             )
             sampled.extend((key, week, row) for row in rows)
     if islands:
@@ -995,6 +1343,7 @@ def _build(
             q_last.get(OTHER, 0),
             fields,
             other_ids=other_ids,
+            mix=counts.get(OTHER, _no_counts())["mix_last"],
         )
         sampled.extend((OTHER, "last", row) for row in rows)
 
@@ -1067,10 +1416,14 @@ def _build(
         total,
         this_start,
         day0,
+        meta["days"],
     )
+    if islands:
+        _island_mixes(clusters, pts, islands)
     _neighbours(clusters)
     color_indexes(clusters)
-    _cluster_links(project, lens, base, clusters, members, resolve, this_start, end)
+    totals = {key: entry["this"] for key, entry in counts.items()}
+    _cluster_links(project, lens, base, clusters, totals, resolve, this_start, end)
     if lens == "feel":
         _feel_parts(project, clusters, pts)
     if topic_id:
@@ -1080,6 +1433,8 @@ def _build(
     if lens == "did":
         _hook_regions(clusters, private)
     meta["releases"] = _releases(project, day0, end)
+    meta["story_keys"], meta["story_values"] = _stories(clusters, meta["story_key"])
+    meta["story_key"] = meta["story_keys"][0] if meta["story_keys"] else None
 
     meta.update(
         sessions_per_point=spp,
@@ -1154,18 +1509,51 @@ def _collect_did(private: dict, key: str, row: dict) -> None:
         entry[name] += bool(signals.get(name)) if isinstance(signals, dict) else 0
 
 
-def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, this_start):
-    first_seen = getattr(topic, "first_seen_at", None) if topic else None
-    progress = (getattr(topic, "sort_progress", None) or {}) if topic else {}
-    sorting = bool(progress.get("started_at")) and not progress.get("finished_at")
+def _aware(at):
+    if isinstance(at, datetime) and timezone.is_naive(at):
+        return at.replace(tzinfo=UTC)
+    return at
+
+
+def since_label(at, day0: datetime, days: list[str] | None) -> str | None:
+    """The day a group started, as the map names its days: each of the 14
+    days is the 24 hours from ``day0 + i`` and is named by the date it
+    starts on, so a group's "since" falls on the day of its first dots (and
+    of the Per day bar that first counts it). Outside the 14 days, the
+    calendar date."""
+    at = _aware(at)
+    if not isinstance(at, datetime):
+        return None
+    index = int((at - day0).total_seconds() // 86400)
+    if days and 0 <= index < len(days):
+        try:
+            return _day(datetime.fromisoformat(days[index]))
+        except ValueError:
+            pass
+    return _day(at)
+
+
+def _cluster(
+    cid, kind, topic, name, size, prev, total, mix, no_tool, this_start, day0, days
+):
+    first_seen = _aware(getattr(topic, "first_seen_at", None)) if topic else None
+    sorting = _sorting(topic) if topic else False
     status = getattr(topic, "status", "") if topic else ""
     new = bool(first_seen and first_seen >= this_start)
+    ref = getattr(topic, "origin_ref", None) if topic else None
+    ref = ref if isinstance(ref, dict) else {}
+    # A short name given when the group was named ("Said done, was pending"),
+    # else the name cut at a word.
+    shortened = str(ref.get("short_name") or "").strip() or short_name(name)
+    since = None
+    if new and first_seen is not None:
+        since = since_label(first_seen, day0, days)
     return {
         "id": cid,
         "kind": kind,
         "topic_id": str(topic.id) if topic else None,
         "name": name,
-        "short_name": short_name(name),
+        "short_name": shortened,
         "centroid": [0.0, 0.0, 0.0],
         "radius": RADIUS_MIN,
         "size": int(size),
@@ -1182,7 +1570,7 @@ def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, this_start
             "merged": status == "merged",
             "sorting": sorting,
         },
-        "since": _day(first_seen) if new and first_seen is not None else None,
+        "since": since,
         "emerging": None,
         "lobes": [],
         "neighbors": [],
@@ -1208,9 +1596,11 @@ def _clusters(
     total,
     this_start,
     day0,
+    days=None,
 ):
     kind = KIND_OF_LENS.get(lens, "topic")
     empty_mix = dict.fromkeys(BUCKETS, 0)
+    island_of = {island["id"]: island for island in islands}
     clusters = []
     for topic in sorted(
         tops, key=lambda t: (-counts.get(str(t.id), {}).get("this", 0), str(t.id))
@@ -1218,29 +1608,36 @@ def _clusters(
         entry = counts.get(str(topic.id))
         if entry is None:
             continue
-        progress = getattr(topic, "sort_progress", None) or {}
-        added = (
-            topic.status == "candidate"
-            and bool(progress.get("started_at"))
-            and not progress.get("finished_at")
+        island = island_of.get(str(topic.id))
+        cluster = _cluster(
+            str(topic.id),
+            "added" if _added(topic) else kind,
+            topic,
+            topic.name,
+            island["size"] if island else entry["this"],
+            entry["last"],
+            total,
+            empty_mix if island else entry["mix"],
+            entry["no_tool"],
+            this_start,
+            day0,
+            days,
         )
-        clusters.append(
-            _cluster(
-                str(topic.id),
-                "added" if added else kind,
-                topic,
-                topic.name,
-                entry["this"],
-                entry["last"],
-                total,
-                entry["mix"],
-                entry["no_tool"],
-                this_start,
-            )
-        )
+        if island:
+            # A suggestion just added: drawn where its island was, at its size,
+            # until the last 30 days are sorted into it. It is a topic now
+            # (it opens its topic page), so it carries no suggestion.
+            cluster["flags"]["new"] = True
+            cluster["since"] = _island_since(island["item"], day0, days)
+        ref = topic.origin_ref if isinstance(topic.origin_ref, dict) else {}
+        if lens == "did" and ref.get("region"):
+            # The region the behaviour was given when it was named.
+            cluster["_region"] = str(ref["region"])
+        clusters.append(cluster)
     for island in islands:
+        if not island["open"]:
+            continue
         item = island["item"]
-        first_seen = getattr(item, "first_seen", None)
         cluster = _cluster(
             island["id"],
             "emerging",
@@ -1252,27 +1649,11 @@ def _clusters(
             empty_mix,
             0,
             this_start,
+            day0,
+            days,
         )
-        daily = [int(v) for v in (item.daily or []) if isinstance(v, int | float)][
-            -DAYS:
-        ]
-        suggestion = (
-            getattr(item, "merge_suggestion", None)
-            if getattr(item, "merge_suggestion_id", None)
-            else None
-        )
-        cluster["emerging"] = {
-            "review_id": str(item.id),
-            "first_seen": first_seen.date().isoformat() if first_seen else None,
-            "sessions": int(item.sessions or 0),
-            "daily": [0] * (DAYS - len(daily)) + daily,
-            "merge_into": (
-                {"topic_id": str(suggestion.id), "name": suggestion.name}
-                if suggestion
-                else None
-            ),
-        }
-        cluster["since"] = _day(first_seen) if first_seen else None
+        cluster["emerging"] = _emerging(item, day0, days)
+        cluster["since"] = _island_since(item, day0, days)
         cluster["flags"]["new"] = True
         clusters.append(cluster)
     if OTHER in counts:
@@ -1289,6 +1670,8 @@ def _clusters(
                 entry["mix"],
                 entry["no_tool"],
                 this_start,
+                day0,
+                days,
             )
         )
     by_cluster: dict[str, list[dict]] = defaultdict(list)
@@ -1310,6 +1693,7 @@ def _clusters(
             for point in own:
                 gap = math.hypot(point["x"] - centre[0], point["y"] - centre[1])
                 point["edge"] = bool(rms and gap > limit)
+    _island_radii(clusters, set(island_of))
     by_id_cluster = {c["id"]: c for c in clusters}
     for topic in merged:
         target = resolve(str(topic.id))
@@ -1324,6 +1708,8 @@ def _clusters(
             empty_mix,
             0,
             this_start,
+            day0,
+            days,
         )
         cluster["flags"]["merged"] = True
         cluster["merged_into"] = target if target in by_id_cluster else None
@@ -1333,31 +1719,190 @@ def _clusters(
     return clusters
 
 
-def _cluster_links(project, lens, base, clusters, members, resolve, this_start, end):
-    """Each cluster's top 3 groups in the paired lens, by share of its units
-    this week (exact)."""
-    from tracer.models.topics import Topic, TopicAssignment
+def _seen_day(item, day0, days) -> str | None:
+    """The map's day (ISO) a suggestion was first seen on, named as the map
+    names its days, so it agrees with its first dots; without a first-seen
+    time, the day of its first Per day count."""
+    first_seen = _aware(getattr(item, "first_seen", None))
+    if isinstance(first_seen, datetime):
+        index = int((first_seen - day0).total_seconds() // 86400)
+        if days and 0 <= index < len(days):
+            return days[index]
+        return first_seen.date().isoformat()
+    daily = _padded_daily(item)
+    first = next((i for i, n in enumerate(daily) if n > 0), None)
+    return days[first] if first is not None and days else None
 
+
+def _padded_daily(item) -> list[int]:
+    daily = [int(v) for v in (item.daily or []) if isinstance(v, int | float)][-DAYS:]
+    return [0] * (DAYS - len(daily)) + daily
+
+
+def _emerging(item, day0, days) -> dict:
+    """A suggestion's island facts: its review item, sessions this week, its
+    14 days of counts lined up with the map's days, the day it was first
+    seen, and the topic it would merge into."""
+    suggestion = (
+        getattr(item, "merge_suggestion", None)
+        if getattr(item, "merge_suggestion_id", None)
+        else None
+    )
+    return {
+        "review_id": str(item.id),
+        "first_seen": _seen_day(item, day0, days),
+        "sessions": int(item.sessions or 0),
+        "daily": _padded_daily(item),
+        "merge_into": (
+            {"topic_id": str(suggestion.id), "name": suggestion.name}
+            if suggestion
+            else None
+        ),
+    }
+
+
+def _island_since(item, day0, days) -> str | None:
+    """An island's "since": the map's day it was first seen on (the day its
+    first dots fall on)."""
+    seen = _seen_day(item, day0, days)
+    return _day(datetime.fromisoformat(seen)) if seen else None
+
+
+def _island_radii(clusters: list[dict], island_ids: set[str]) -> None:
+    """Islands are drawn as big as their share, on the same scale as the
+    groups around them (radius ∝ √share), not as big as their few dots
+    spread."""
+    if not island_ids:
+        return
+    scales = sorted(
+        c["radius"] / math.sqrt(c["share"])
+        for c in clusters
+        if c["id"] not in island_ids
+        and c["kind"] in ("topic", "behaviour", "feeling")
+        and c["dots"]
+        and c["share"] > 0
+    )
+    if not scales:
+        return
+    scale = scales[len(scales) // 2]
+    for cluster in clusters:
+        if cluster["id"] in island_ids and cluster["share"] > 0:
+            radius = scale * math.sqrt(cluster["share"])
+            cluster["radius"] = round(_clamp(radius, PART_RADIUS_MIN, RADIUS_MAX), 3)
+
+
+def _island_mixes(clusters: list[dict], pts: list[dict], islands: list[dict]):
+    """How the islands ended, from their dots, at their size; and Other's
+    own outcome mix, without the units carved out of it into the islands
+    (the exact counts covered both)."""
+    outcomes: dict[str, Counter] = defaultdict(Counter)
+    for point in pts:
+        if point["day"] >= WEEK:
+            outcomes[point["cluster_id"]][point["outcome"]] += 1
+    by_id = {c["id"]: c for c in clusters}
+    carved = dict.fromkeys(BUCKETS, 0)
+    for island in islands:
+        cluster = by_id.get(island["id"])
+        if cluster is None:
+            continue
+        seen = {b: outcomes[island["id"]].get(b, 0) for b in BUCKETS}
+        cluster["outcome_mix"] = largest_remainder(cluster["size"], seen)
+        for bucket, n in largest_remainder(island["carve"], seen).items():
+            carved[bucket] += n
+    other = by_id.get(OTHER)
+    if other is None:
+        return
+    own = {b: max(0, other["outcome_mix"].get(b, 0) - carved[b]) for b in BUCKETS}
+    if sum(own.values()) != other["size"]:
+        own = largest_remainder(other["size"], own)
+    other["outcome_mix"] = own
+
+
+def _stories(clusters: list[dict], fallback: str | None) -> tuple[list[str], dict]:
+    """The attributes the map's story is told in, first first: the value
+    that runs through each failing part ("Prompt v2.4" on Refund status's),
+    the part with the most failing units first, then the attribute whose
+    values fail most differently across the dots. ``(keys, {key: value})``
+    for Colour by's suggestions and the dot card."""
+    found: list[tuple[float, str, str, object]] = []
+    for cluster in clusters:
+        handoff = bool(cluster["flags"].get("handoff_expected"))
+        for lobe in cluster.get("lobes") or []:
+            mix = lobe.get("outcome_mix") or {}
+            failing = (mix.get("unresolved") or 0) + (
+                0 if handoff else (mix.get("escalated") or 0)
+            )
+            rows = [
+                row
+                for row in lobe.get("top_attrs") or []
+                if isinstance(row, dict) and row.get("key") not in MAPPED
+            ]
+            if not rows:
+                continue
+            row = min(
+                rows,
+                key=lambda r: (-(r.get("share") or 0), -(r.get("lift") or 0)),
+            )
+            found.append((-failing, str(lobe.get("id")), str(row["key"]), row["v"]))
+    keys: list[str] = []
+    values: dict[str, object] = {}
+    for _, _, key, value in sorted(found, key=lambda f: (f[0], f[1])):
+        if key not in values:
+            keys.append(key)
+            values[key] = value
+    if fallback and fallback not in values:
+        keys.append(fallback)
+    return keys[:STORY_KEYS_MAX], values
+
+
+def _cluster_links(project, lens, base, clusters, totals, resolve, this_start, end):
+    """Each cluster's top 3 groups in the paired lens, by share of its units
+    this week (exact). What users want also pairs with What the AI did (its
+    links follow, marked ``lens: "did"``), counted the same way as What the
+    AI did's own links back, so both directions agree. ``totals`` holds each
+    cluster's units this week."""
     other_lens = LINK_LENS.get(lens)
     if not other_lens:
         return
-    paired = TopicAssignment.no_workspace_objects.filter(
-        project=project, lens=other_lens, fact_id=OuterRef("fact_id")
-    ).values("topic_id")[:1]
+    pairs = [other_lens, *EXTRA_LINK_LENS.get(lens, ())]
+    for cluster in clusters:
+        cluster["links"] = []
+    for paired_lens in pairs:
+        links = _links_to(base, resolve, paired_lens, this_start, end, totals)
+        for cluster in clusters:
+            if cluster["size"]:
+                cluster["links"].extend(links.get(cluster["id"], []))
+
+
+def _links_to(base, resolve, other_lens, this_start, end, totals) -> dict:
+    """{cluster id: its top links in ``other_lens``}. One grouped read that
+    joins each unit's assignment in the other grouping (one per unit); the
+    units with none there are Other, except in Where it falls short, where
+    a unit with no shortfall has no link."""
+    from tracer.models.topics import Topic
+
     rows = (
         base.filter(started_at__gte=this_start, started_at__lt=end)
-        .annotate(paired=Subquery(paired))
+        .filter(fact__assignments__lens=other_lens, fact__assignments__deleted=False)
         .order_by()
-        .values("topic_id", "paired")
+        .values("topic_id", "fact__assignments__topic_id")
         .annotate(n=Count("id"))
     )
     table: dict[str, Counter] = defaultdict(Counter)
+    matched: Counter = Counter()
     for row in rows:
         own = resolve(str(row["topic_id"])) if row["topic_id"] else OTHER
-        target = str(row["paired"]) if row["paired"] else None
+        paired = row["fact__assignments__topic_id"]
+        matched[own] += row["n"]
+        target = str(paired) if paired else None
         if target is None and other_lens == "short":
             continue
         table[own][target or OTHER] += row["n"]
+    if other_lens != "short":
+        for own, total in (totals or {}).items():
+            unpaired = total - matched[own]
+            if unpaired > 0:
+                table[own][OTHER] += unpaired
     ids = {tid for counter in table.values() for tid in counter if tid != OTHER}
     names = {
         str(k): v
@@ -1365,12 +1910,10 @@ def _cluster_links(project, lens, base, clusters, members, resolve, this_start, 
             "id", "name"
         )
     }
-    for cluster in clusters:
-        counter = table.get(cluster["id"])
-        if not counter or not cluster["size"]:
-            continue
+    found: dict[str, list[dict]] = {}
+    for own, counter in table.items():
         whole = sum(counter.values()) or 1
-        cluster["links"] = [
+        found[own] = [
             {
                 "lens": other_lens,
                 "cluster_id": target,
@@ -1379,6 +1922,7 @@ def _cluster_links(project, lens, base, clusters, members, resolve, this_start, 
             }
             for target, n in counter.most_common(LINKS_TOP)
         ]
+    return found
 
 
 def _feel_parts(project, clusters, pts) -> None:
@@ -1472,8 +2016,16 @@ def _hook_lobes(project, lens, clusters, pts, days=None) -> None:
         for c in clusters
         if c["kind"] in ("topic", "behaviour", "feeling") and c["dots"]
     }
+    # Groups where a hand-over is the expected end: an escalation there is
+    # the group working, not a failing part.
+    handoff = {
+        c["id"]
+        for c in clusters
+        if c["id"] in targets and c["flags"].get("handoff_expected")
+    }
+    extra = {"handoff": handoff} if handoff else {}
     try:
-        found = lobes_for(project, lens, targets, days=days) or {}
+        found = lobes_for(project, lens, targets, days=days, **extra) or {}
     except Exception:  # noqa: BLE001 - failing parts are optional; the map still draws
         logger.exception("topics_map_lobes_failed", project_id=str(project.id))
         return
@@ -1516,6 +2068,7 @@ def _hook_regions(clusters, private) -> None:
             "_silent_share",
             "_failure_share",
             "_no_tool_share",
+            "_region",
         ):
             cluster.pop(private_key, None)
 

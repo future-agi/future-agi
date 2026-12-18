@@ -381,6 +381,50 @@ def test_e12_a_unit_with_no_text_is_not_found(
 
 
 @pytest.mark.django_db
+def test_e12_a_reading_whose_text_is_gone_shows_what_it_recorded(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    fact = _reading(observe_project, SID)
+    fact.lens_readings = {
+        "want": {"answer": "Wanted to know where a refund is", "label": "Refunds"},
+        "did": {"answer": "it said the refund was done", "label": "Said done"},
+    }
+    fact.quotes = [{"quote": "Where is my refund?", "turn": 1}, {"turn": 2}]
+    fact.save(update_fields=["lens_readings", "quotes"])
+    _loaded(monkeypatch, {})
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert result["text_missing"] is True
+    assert result["turns"] == [] and result["timeline"] == []
+    assert result["summary"] == "Asked where a refund is"
+    assert result["outcome"] == "unresolved"
+    assert result["chips"][0]["value"] == "v2.4"
+    assert result["reading"] == {
+        "asked": "Wanted to know where a refund is",
+        "did": "it said the refund was done",
+        "quotes": ["Where is my refund?"],
+    }
+
+
+@pytest.mark.django_db
+def test_e12_a_readable_conversation_has_no_reading(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    _reading(observe_project, SID)
+    _loaded(monkeypatch, {SID: SESSION_TEXT})
+
+    result = read(auth_client, observe_project, SID).json()["result"]
+
+    assert result["text_missing"] is False
+    assert result["reading"] is None
+
+
+@pytest.mark.django_db
 def test_e12_a_failed_read_is_a_retryable_error(
     topics_on, auth_client, observe_project, monkeypatch
 ):

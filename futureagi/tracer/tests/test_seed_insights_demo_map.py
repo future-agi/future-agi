@@ -3,6 +3,7 @@ view, Other as a loose cloud with the Review queue's suggestions carved out
 of it, a few hollow dots, a failing part and the behaviour regions, read back
 through the map's own read."""
 
+import math
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -148,6 +149,95 @@ def test_the_release_part_sits_tight_beside_its_topic():
     assert lean[0] > away[0]
 
 
+def test_the_story_part_is_the_units_that_fell_short_the_story_way():
+    assert seed.story_lobe("support", "refund-status", "tool-failed")
+    assert not seed.story_lobe("support", "refund-status", "")
+    assert not seed.story_lobe("support", "refund-status", "timeout")
+    assert not seed.story_lobe("support", "track-order", "tool-failed")
+    assert seed.story_lobe("coding", "upgrade-dep", "fake-api")
+    assert seed.story_lobe("voice", "reschedule", "misheard")
+
+
+def test_the_story_units_carry_the_story_value():
+    attrs = {"repo_language": "Python", "model": "x"}
+    tagged = [
+        seed.story_attrs("coding", i, "fake-api", attrs)["repo_language"]
+        for i in range(400)
+    ]
+    # Most made-up-API runs are Go; the rest keep what they drew.
+    assert 0.7 < tagged.count("Go") / len(tagged) < 0.9
+    assert set(tagged) == {"Go", "Python"}
+    assert seed.story_attrs("coding", 3, "lint-loop", attrs) == attrs
+    calls = [
+        seed.story_attrs("voice", i, "misheard", {"language": "English"})
+        for i in range(200)
+    ]
+    assert sum(c["language"] == "Spanish" for c in calls) >= 180
+    assert seed.story_attrs("support", 1, "tool-failed", attrs) == attrs
+    # The same unit always gets the same value, and the input is untouched.
+    first = seed.story_attrs("coding", 5, "fake-api", attrs)
+    assert seed.story_attrs("coding", 5, "fake-api", attrs) == first
+    assert attrs == {"repo_language": "Python", "model": "x"}
+
+
+def test_every_behaviour_has_its_region_and_short_label():
+    regions = {"failed_quietly", "loops", "dead_ends", "hand_over", "worked"}
+    # The design's tables (SPEC-v9-map §4.1): a voice agent never says it
+    # did what it didn't, so voice has no quiet failures.
+    expected = {
+        "support": regions,
+        "coding": regions,
+        "voice": regions - {"failed_quietly"},
+    }
+    for key, spec in seed.DID_SPECS.items():
+        shapes = seed.DID_SHAPES[key]
+        assert {b[0] for b in spec.behaviours} == set(shapes), key
+        assert {region for region, _ in shapes.values()} == expected[key], key
+        assert all(len(label) <= 30 for _, label in shapes.values()), key
+    assert seed.did_ref("loops", "Asked again") == {
+        "region": "loops",
+        "short_name": "Asked again",
+    }
+    assert seed.did_ref("", "") == {}
+
+
+def test_each_feeling_has_lobes_for_its_biggest_requests():
+    rows = []
+    wants = ["refund"] * 6 + ["track"] * 5 + ["login"] * 4 + ["promo"] * 2
+    for i, want in enumerate(wants + ["other"] * 9 + ["sug:x"] * 9):
+        rows.append(_row(i, {"want": want, "feel": "frustrated"}))
+    rows.append(_row(99, {"want": "promo", "feel": "satisfied"}))
+
+    lobes = seed.feel_lobes(rows)
+
+    assert lobes == {
+        ("frustrated", "refund"),
+        ("frustrated", "track"),
+        ("frustrated", "login"),
+        ("satisfied", "promo"),
+    }
+    # A lobe's units sit out towards what they asked for, tighter.
+    groups = {"want": "refund-status", "feel": "frustrated"}
+    plain = [seed.map_point("support", "feel", _row(i, groups), 0.6) for i in range(60)]
+    lobe = [
+        seed.map_point("support", "feel", _row(i, groups), 0.6, lobe=True)
+        for i in range(60)
+    ]
+    home = seed.map_place("support", "feel", "frustrated")
+    want = seed.map_place("support", "want", "refund-status")
+    towards = (want[0] - home[0], want[1] - home[1])
+
+    def centre(points):
+        return (
+            sum(p[0] for p in points) / len(points),
+            sum(p[1] for p in points) / len(points),
+        )
+
+    moved = (centre(lobe)[0] - centre(plain)[0], centre(lobe)[1] - centre(plain)[1])
+    assert moved[0] * towards[0] + moved[1] * towards[1] > 0
+    assert math.hypot(*moved) > 0.6
+
+
 def test_suggestions_take_units_of_the_catch_all_topic_without_moving_counts():
     writer = _writer()
     absorb = next(topic for topic in seed.SUPPORT.want if topic.absorb)
@@ -247,7 +337,23 @@ def test_the_map_reads_the_seeded_story(organization, workspace):
     highlights = [h["kind"] for h in want["meta"]["highlights"]]
     assert highlights, "no highlights"
     assert refunds["lobes"], f"refund lobes none; highlights {highlights}"
+    # The failing part is the units that said done while the tool said
+    # pending (named after that shortfall), with dots of its own, and its
+    # fact is the release they all carry.
+    lobe = refunds["lobes"][0]
+    assert lobe["rule"]["source"] == "link", lobe["name"]
+    lobed = [p for p in want["points"] if p["lobe_id"] == lobe["id"]]
+    assert len(lobed) >= 10
+    assert lobe["why"].startswith("Prompt v2.4 "), lobe["why"]
+    assert "prompt_version" in want["meta"]["story_keys"]
 
     did = read("did")
     regions = {c["region"] for c in did["clusters"] if c["region"]}
-    assert {"worked", "failed_quietly"} <= regions, f"regions {sorted(regions)}"
+    expected = {"worked", "failed_quietly", "loops", "dead_ends", "hand_over"}
+    assert regions == expected, f"regions {sorted(regions)}"
+    shorts = {c["short_name"] for c in did["clusters"]}
+    assert "Said done, was pending" in shorts
+
+    feel = read("feel")
+    lobed = [c for c in feel["clusters"] if c["kind"] == "feeling" and c["parts"]]
+    assert lobed, "no feeling has parts"

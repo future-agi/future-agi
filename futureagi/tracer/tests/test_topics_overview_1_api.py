@@ -169,7 +169,9 @@ def test_the_catalog_works_while_topics_is_off(auth_client, observe_project):
     assert response.status_code == status.HTTP_200_OK, response.content
     result = response.json()["result"]
     assert result["default"] == "ended_badly"
-    assert result["groups"][0]["id"] == "builtin"
+    # Falls short's own measure leads, under This grouping.
+    assert result["groups"][0]["id"] == "grouping"
+    assert result["groups"][1]["id"] == "builtin"
 
 
 # ─── Validation ─────────────────────────────────────────────────────────────

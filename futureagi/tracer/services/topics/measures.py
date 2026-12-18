@@ -51,11 +51,13 @@ logger = structlog.get_logger(__name__)
 
 # ── Groups and ids ──────────────────────────────────────────────────────────
 MEASURE_GROUPS: list[dict] = [
-    {"id": "builtin", "label": "This grouping"},
+    # Falls short's own measure (Ended badly), alone at the top.
+    {"id": "grouping", "label": "This grouping"},
+    {"id": "builtin", "label": "Built in"},
     {"id": "signals", "label": "Detected from behaviour"},
     {"id": "feelings", "label": "How users feel"},
-    {"id": "evals", "label": "Evals"},
-    {"id": "attributes", "label": "Attributes"},
+    {"id": "evals", "label": "Your evals"},
+    {"id": "attributes", "label": "Your attributes"},
 ]
 GROUP_LABELS = {group["id"]: group["label"] for group in MEASURE_GROUPS}
 
@@ -319,6 +321,8 @@ SHORT_ORDER = (
     "escalation_rate",
     "unresolved_rate",
 )
+# Falls short's own measure, in its menu's "This grouping".
+SHORT_OWN = "ended_badly"
 
 
 # ── Ids ─────────────────────────────────────────────────────────────────────
@@ -925,17 +929,26 @@ def build_catalog(project, lens: str, sample: list[dict], unit: str) -> dict:
     }
     if lens == "feel":
         groups.append(feelings)
+    if lens == "short":
+        # Falls short's own measure leads alone, as the design's menu does;
+        # the rest are built in.
+        own = [item for item in builtin if item["id"] == SHORT_OWN]
+        builtin = [item for item in builtin if item["id"] != SHORT_OWN]
+        groups.append(
+            {"id": "grouping", "label": GROUP_LABELS["grouping"], "items": own}
+        )
     groups.append({"id": "builtin", "label": GROUP_LABELS["builtin"], "items": builtin})
     # Basic reading writes every signal as 0: shown only once a model read
-    # some units, never as false zeros (C8).
-    if has["model_reading"]:
-        groups.append(
-            {
-                "id": "signals",
-                "label": GROUP_LABELS["signals"],
-                "items": [_builtin_item(m, words, default_id) for m in SIGNAL_OF],
-            }
-        )
+    # some units, never as false zeros (C8). The design lists them last.
+    signals = (
+        {
+            "id": "signals",
+            "label": GROUP_LABELS["signals"],
+            "items": [_builtin_item(m, words, default_id) for m in SIGNAL_OF],
+        }
+        if has["model_reading"]
+        else None
+    )
 
     eval_ids: set[str] = set()
     for row in sample:
@@ -965,6 +978,8 @@ def build_catalog(project, lens: str, sample: list[dict], unit: str) -> dict:
                 "items": attribute_items,
             }
         )
+    if signals:
+        groups.append(signals)
     return {"default": default_id, "caption": CAPTION, "groups": groups}
 
 

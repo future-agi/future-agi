@@ -627,6 +627,54 @@ def test_stands_out_needs_enough_dots_to_fail():
     assert [(r["v"], r["kind"]) for r in rows] == [("us", "more")]
 
 
+def test_a_selection_stands_out_only_by_what_is_more_common_in_it():
+    # Every selected dot is on v2.4, against 85% of the rest of the map: 15
+    # points more, though not 1.3× as common. UK dots fail far more inside
+    # the selection but are rarer in it than elsewhere; afternoons are 3
+    # points more common.
+    inside = []
+    for k in range(120):
+        inside.append(
+            dot(
+                f"s{k}",
+                "c",
+                0,
+                0,
+                outcome="unresolved" if k < 12 else "resolved",
+                attrs={
+                    "prompt_version": "v2.4",
+                    "country": "UK" if k < 12 else "US",
+                    "time": "Afternoon" if k < 52 else "Morning",
+                },
+            )
+        )
+    compare = []
+    for k in range(400):
+        compare.append(
+            dot(
+                f"x{k}",
+                "d",
+                0,
+                0,
+                attrs={
+                    "prompt_version": "v2.4" if k < 340 else "v2.3",
+                    "country": "UK" if k < 52 else "US",
+                    "time": "Afternoon" if k < 160 else "Morning",
+                },
+            )
+        )
+    keys = ["prompt_version", "country", "time"]
+
+    rows = stands_out(inside, compare, keys, selection=True)
+
+    assert [(r["key"], r["v"], r["kind"]) for r in rows] == [
+        ("prompt_version", "v2.4", "more")
+    ]
+    assert rows[0]["share"] == 1.0 and rows[0]["rest"] == 0.85
+    # A group's own panel keeps the stricter rule.
+    assert all(r["key"] != "prompt_version" for r in stands_out(inside, compare, keys))
+
+
 def test_typical_rows_are_the_nearest_distinct_members(world, explain):
     result = explain(world, {"cluster_id": world["R"]})
     typical = [row["unit_id"] for row in result["typical"]]
@@ -948,7 +996,9 @@ def test_a_selection_mostly_in_one_failing_part(world, explain):
 
 def test_a_selection_across_groups(world, explain):
     result = explain(world, {"unit_ids": ["ra0", "b0", "s0"]})
-    assert result["suggested_name"] == "Selection"
+    # Nothing in common to name it by: it says where it lies, never
+    # "Selection" (the chip already says that).
+    assert result["suggested_name"] == "Across 3 groups"
     assert result["definition"] == "Across 3 groups · 0% failed"
     assert result["text"] == "30 sessions · across 3 groups · 0% failed"
 

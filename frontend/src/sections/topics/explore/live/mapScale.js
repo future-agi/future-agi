@@ -74,6 +74,12 @@ export function mapColors(theme) {
         ? status.neutral.solid
         : status.neutral.border,
     ramp: seriesColor(theme, 0),
+    // The open group's outline: the selection border, which on a dark
+    // surface reads as the first chart colour (the design's map selection).
+    selected:
+      theme.palette.mode === "dark"
+        ? seriesColor(theme, 0)
+        : theme.palette.border.selected,
   };
 }
 
@@ -137,6 +143,14 @@ export function valueLabel(key, value) {
     return `Agent ${text}`;
   if (key === "gen_ai.voice.tts.model") return `Voice ${text}`;
   return text;
+}
+
+/** The attributes the map's story is told in, first first: the server's
+ * list, else its one story attribute. */
+export function storyKeys(meta) {
+  if (Array.isArray(meta?.story_keys) && meta.story_keys.length)
+    return meta.story_keys;
+  return meta?.story_key ? [meta.story_key] : [];
 }
 
 // The value a dot's card names: the one being coloured, else the
@@ -418,8 +432,9 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
   }
   if (typeof colorBy === "string" && colorBy.startsWith("attr:")) {
     const key = colorBy.slice(5);
-    const story =
-      meta.story_key === key ? storyValue(allPoints(groups), key) : null;
+    const story = storyKeys(meta).includes(key)
+      ? meta.story_values?.[key] ?? storyValue(allPoints(groups), key)
+      : null;
     return {
       ...group,
       id: colorBy,

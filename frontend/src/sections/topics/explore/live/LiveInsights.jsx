@@ -25,6 +25,7 @@ import Iconify from "src/components/iconify";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
 import { seriesColor } from "src/theme/data-colors";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { askLink } from "src/sections/projects/observeHandoff";
@@ -115,6 +116,9 @@ function notesFor(data, view, hasRows) {
   if (note) return [note];
   if (hasRows)
     return state === "sorting" && !data?.sorting_note ? [SORTING_MORE] : [];
+  // Who is hit hardest's weak answer already says no group is clearly
+  // worse; a note would say it again.
+  if (view === "hurt" && state === "weak" && data?.answer?.text) return [];
   if (state === "sorting") return [SORTING];
   if (state === "bridge_unavailable") return [BRIDGE];
   // A view that can't draw says why in its answer line.
@@ -429,6 +433,17 @@ function WaterfallColumn({
           <TopicChip id="expected_here" dense />
         </Box>
       )}
+      {/* A topic first seen this period says so under its name, as a
+          release names the cause under a step. */}
+      {column.item?.is_new && !cause && (
+        <Typography
+          variant="s2"
+          color="text.secondary"
+          sx={{ textAlign: "center" }}
+        >
+          New
+        </Typography>
+      )}
       {cause && !onWhy && (
         <Typography
           variant="s2"
@@ -440,10 +455,10 @@ function WaterfallColumn({
       )}
     </>
   );
+  // The steps share the card's whole width, as the design's bridge does.
   const sx = {
     flex: "1 1 0",
     minWidth: 72,
-    maxWidth: 168,
     display: "flex",
     flexDirection: "column",
     alignItems: "stretch",
@@ -496,7 +511,6 @@ function WaterfallColumn({
       sx={{
         flex: "1 1 0",
         minWidth: 72,
-        maxWidth: 168,
         display: "flex",
         flexDirection: "column",
       }}
@@ -784,7 +798,7 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
       }}
     />
   );
-  return (
+  const tile = (
     <ButtonBase
       onClick={onOpen}
       aria-label={`${item.name}: ${formatCount(item.this_week)} this week${badge ? `, ${badge}` : ""}${kind ? `, ${kind}` : ""}`}
@@ -849,6 +863,19 @@ function TrendTile({ item, days, now, before, short, onOpen }) {
         )}
       </Stack>
     </ButtonBase>
+  );
+  // Its hover names what it holds and where a click goes.
+  return (
+    <RowTip
+      lines={[
+        item.name,
+        `${formatCount(item.this_week)} this week${badge ? ` · ${badge}` : ""}`,
+        kind,
+      ]}
+      go={openGo(item.name)}
+    >
+      {tile}
+    </RowTip>
   );
 }
 TrendTile.propTypes = {
@@ -1221,14 +1248,15 @@ function PairsGrid({ grid, open }) {
                   key={j}
                   sx={cell?.worse ? worseCell(theme, cell.sev) : undefined}
                 >
-                  <ButtonBase
-                    sx={cellButton}
-                    title={cellTip(topic, columns[j] ?? {}, cell)}
-                    aria-label={cellTip(topic, columns[j] ?? {}, cell)}
-                    onClick={() => open(topic)}
-                  >
-                    {cellText(cell)}
-                  </ButtonBase>
+                  <Tooltip title={cellTip(topic, columns[j] ?? {}, cell)} arrow>
+                    <ButtonBase
+                      sx={cellButton}
+                      aria-label={cellTip(topic, columns[j] ?? {}, cell)}
+                      onClick={() => open(topic)}
+                    >
+                      {cellText(cell)}
+                    </ButtonBase>
+                  </Tooltip>
                 </Box>
               ))}
             </tr>
@@ -1240,9 +1268,18 @@ function PairsGrid({ grid, open }) {
           {`${formatCount(grid.quiet_count)} more ${grid.quiet_count === 1 ? "topic" : "topics"}: no big difference`}
         </Typography>
       )}
+      {/* A large project's grid is read from a sample, so its counts and
+          rates can differ a little from the ranked rows above. */}
+      {grid.sampled && (
+        <Typography variant="s1" color="text.secondary" display="block">
+          {`Estimated from a sample of ${formatCount(GRID_SAMPLE)} ${grid.unit_label?.many ?? "sessions"}: the counts in the grid are the sample's.`}
+        </Typography>
+      )}
     </Box>
   );
 }
+// The most units the pairs grid reads (hurt_grid.MAX_FACTS).
+const GRID_SAMPLE = 60000;
 PairsGrid.propTypes = {
   grid: PropTypes.object.isRequired,
   open: PropTypes.func.isRequired,
@@ -1363,7 +1400,7 @@ function HurtView({ data, items, open, pairs, explain }) {
           short ? "How often it happens" : "0–100%",
           "",
           {
-            text: "Gap",
+            text: short ? "How often" : "Gap",
             align: "right",
             tip: short
               ? "How many times as often as everyone else"
@@ -1459,7 +1496,7 @@ function HurtView({ data, items, open, pairs, explain }) {
                   </Box>
                 </ButtonBase>
               </RowTip>
-              {explain && item.topic_id && (
+              {explain && item.topic_id && !item.weak && (
                 <Button
                   size="small"
                   color="inherit"
@@ -1503,6 +1540,14 @@ HurtView.propTypes = {
 // ---- What to fix first: topics by sessions lost --------------------------
 
 const FIX_COLUMNS = "minmax(200px,1.3fr) minmax(160px,2fr) 88px";
+// Each row's action sits in a column of one width, so every row's grid is
+// as wide as the next and the bars and running shares line up.
+const actionColumn = {
+  width: { xs: "auto", md: 176 },
+  flexShrink: 0,
+  display: "flex",
+  justifyContent: "flex-end",
+};
 // The red bar already says a topic got worse, so its chip is left out.
 const fixChips = (item) =>
   (item.chips ?? []).filter((id) => id !== "got_worse").slice(0, 2);
@@ -1651,7 +1696,9 @@ function FixRow({ item, peak, worse, open, ask }) {
           </Box>
         </ButtonBase>
       </RowTip>
-      <FixAction item={item} open={open} ask={ask} />
+      <Box sx={actionColumn}>
+        <FixAction item={item} open={open} ask={ask} />
+      </Box>
     </Box>
   );
 }
@@ -1674,6 +1721,10 @@ function FixFirstView({ data, items, open, ask, onSort }) {
   const peak = Math.max(1, hiddenLost, ...ranked.map((item) => item.lost ?? 0));
   const worse = (item) => (item.chips ?? []).includes("got_worse");
   const shown = ranked;
+  // The dashed rule sits under the rows the answer adds up: the top 2 on
+  // falls short, else the top 3.
+  const ruleK = Number(extra.rule_k) > 0 ? Number(extra.rule_k) : 3;
+  const ruleShare = extra.rule_share ?? extra.top3_share;
   // The server words both notes; an answer without them gets the same facts.
   const names = notRanked.map((topic) => topic.name).join(", ");
   const notRankedNote =
@@ -1722,60 +1773,63 @@ function FixFirstView({ data, items, open, ask, onSort }) {
               open={open}
               ask={ask}
             />
-            {i === 2 && shown.length > 3 && (
+            {i === ruleK - 1 && shown.length > ruleK && (
               <Box sx={rowDivider}>
-                Top 3 · {formatPercent(extra.top3_share)} of everything lost
+                Top {ruleK} · {formatPercent(ruleShare)} of everything lost
               </Box>
             )}
           </React.Fragment>
         ))}
         {hiddenLost > 0 && (
-          <RowTip
-            lines={[
-              `Others (${formatCount(hiddenCount)})`,
-              `${formatCount(hiddenLost)} lost, added up across hidden topics`,
-            ]}
-            go={
-              onSort
-                ? "Click to open the Outcome bars by most unresolved"
-                : null
-            }
-          >
-            <ButtonBase
-              onClick={onSort}
-              disabled={!onSort}
-              aria-label={`Others (${formatCount(hiddenCount)}): ${formatCount(hiddenLost)} lost in hidden topics`}
-              sx={rowStyle(FIX_COLUMNS)}
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            <RowTip
+              lines={[
+                `Others (${formatCount(hiddenCount)})`,
+                `${formatCount(hiddenLost)} lost, added up across hidden topics`,
+              ]}
+              go={
+                onSort
+                  ? "Click to open the Outcome bars by most unresolved"
+                  : null
+              }
             >
-              <NameCell name={`Others (${formatCount(hiddenCount)})`} />
-              <Box
-                sx={{
-                  ...trackCell,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 0.75,
-                }}
+              <ButtonBase
+                onClick={onSort}
+                disabled={!onSort}
+                aria-label={`Others (${formatCount(hiddenCount)}): ${formatCount(hiddenLost)} lost in hidden topics`}
+                sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
               >
+                <NameCell name={`Others (${formatCount(hiddenCount)})`} />
                 <Box
                   sx={{
-                    flexShrink: 0,
-                    height: 10,
-                    minWidth: 2,
-                    width: `${(80 * hiddenLost) / peak}%`,
-                    borderRadius: "2px",
-                    border: "1px dashed",
-                    borderColor: "border.strong",
+                    ...trackCell,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 0.75,
                   }}
-                />
-                <Box component="span" sx={{ whiteSpace: "nowrap" }}>
-                  {compactCount(hiddenLost)}
+                >
+                  <Box
+                    sx={{
+                      flexShrink: 0,
+                      height: 10,
+                      minWidth: 2,
+                      width: `${(80 * hiddenLost) / peak}%`,
+                      borderRadius: "2px",
+                      border: "1px dashed",
+                      borderColor: "border.strong",
+                    }}
+                  />
+                  <Box component="span" sx={{ whiteSpace: "nowrap" }}>
+                    {compactCount(hiddenLost)}
+                  </Box>
                 </Box>
-              </Box>
-              <Box sx={{ textAlign: "right", color: "text.secondary" }}>
-                100%
-              </Box>
-            </ButtonBase>
-          </RowTip>
+                <Box sx={{ textAlign: "right", color: "text.secondary" }}>
+                  100%
+                </Box>
+              </ButtonBase>
+            </RowTip>
+            <Box sx={actionColumn} />
+          </Box>
         )}
       </Box>
       {extra.lost_note && shown.length > 0 && (
@@ -1857,14 +1911,22 @@ Total.propTypes = {
 // A Where the money goes row's chips: its overspend ("Costs 3x its
 // traffic"), a cheaper model that would do, and the most escalated topic on
 // a voice project.
+// "2.5x" under 10x, so a ratio of 2.51 never reads as 3x.
+const timesText = (ratio) =>
+  ratio < 10
+    ? `${(Math.floor(ratio * 10) / 10).toFixed(1)}x`
+    : `${Math.floor(ratio)}x`;
+
 function spendChips(item, mostEscalated) {
   const chips = [];
+  // A topic where handing over is expected is never flagged for its cost.
+  if (item.handoff_expected) chips.push({ id: "expected_here" });
   if (item.overspend && Number.isFinite(item.ratio))
     chips.push({
       id: "overspend",
       label:
         item.ratio >= 2
-          ? `Costs ${Math.round(item.ratio)}x its traffic`
+          ? `Costs ${timesText(item.ratio)} its traffic`
           : "Overspend",
     });
   if (item.could_run_cheaper) chips.push({ id: "cheaper" });
@@ -1962,7 +2024,12 @@ function SpendView({ data, items, open }) {
                   open(item, item.could_run_cheaper ? "route" : undefined)
                 }
                 aria-label={`${item.name}: ${amount(spendOf(item))}, ${formatPercent(item.spend_share)} of ${what} for ${formatPercent(item.session_share)} of sessions`}
-                sx={rowStyle(SPEND_COLUMNS)}
+                sx={{
+                  ...rowStyle(SPEND_COLUMNS),
+                  // Handing over is expected here: faded, as the design
+                  // fades it in every Explore view.
+                  ...(item.handoff_expected && { opacity: 0.45 }),
+                }}
               >
                 <Stack
                   direction="row"
@@ -2046,9 +2113,30 @@ SpendView.propTypes = {
 const SILENT_COLUMNS =
   "minmax(180px,1.2fr) minmax(100px,1fr) minmax(140px,1.4fr) 56px";
 
-function SilentView({ data, items, open, signals, ask, onLens }) {
+// An expected hand-off's bar: hatched, so it never reads as a problem.
+const hatch = (theme) =>
+  `repeating-linear-gradient(135deg, ${theme.palette.text.disabled} 0 2px, ${theme.palette.action.hover} 2px 5px)`;
+
+function SilentView({
+  data,
+  items,
+  open,
+  signals,
+  ask,
+  onLens,
+  onSignal,
+  lensNames,
+  sessionsOf,
+  projectId,
+  units,
+}) {
   const navigate = useNavigate();
   const extra = data.extra ?? {};
+  const many = units?.many ?? "sessions";
+  // A grouping by the name the toolbar gives it.
+  const lensName = (id) =>
+    lensNames?.[id] ??
+    (id === "short" ? "Where AI falls short" : "What users want");
   const signal =
     signals.find((option) => option.id === extra.signal)?.label ?? "Signal";
   const average = extra.avg_signal_rate;
@@ -2080,7 +2168,7 @@ function SilentView({ data, items, open, signals, ask, onLens }) {
           display="block"
           sx={{ mb: 1 }}
         >
-          {`Nothing fails quietly in ${extra.requested_lens === "short" ? "Where AI falls short" : "What users want"}, so these rows are from ${borrowed === "short" ? "Where AI falls short" : "What users want"}.`}
+          {`Nothing fails quietly in ${lensName(extra.requested_lens)}, so these rows are from ${lensName(borrowed)}.`}
         </Typography>
       )}
       {see?.topic_id && (
@@ -2088,13 +2176,19 @@ function SilentView({ data, items, open, signals, ask, onLens }) {
           <Typography variant="s1" color="text.secondary">
             {`${see.name} shows ${formatPercent(see.rate)} ${String(see.signal_label ?? "").toLowerCase()} in ${see.lens_name}.`}
           </Typography>
-          {onLens && (
+          {(onLens || onSignal) && (
             <Link
               component="button"
               type="button"
               variant="s1"
               underline="hover"
-              onClick={() => onLens(see.lens)}
+              onClick={() => {
+                // The quiet topic may be under another signal of this
+                // grouping, or in the other grouping: switch to both.
+                if (see.signal && onSignal) onSignal(see.signal);
+                if (see.lens && see.lens !== extra.requested_lens && onLens)
+                  onLens(see.lens);
+              }}
             >
               {`See ${see.name} →`}
             </Link>
@@ -2118,10 +2212,15 @@ function SilentView({ data, items, open, signals, ask, onLens }) {
       <Box sx={fadeOthers}>
         {shown.map((item, i) => {
           const chip = item.expected
-            ? "expected_handoff"
+            ? "expected_here"
             : item.silent
               ? "no_errors"
               : null;
+          // The signal's own sessions, filtered to the topic, when the
+          // list can open them; else the topic.
+          const sessions = item.topic_id
+            ? sessionsOf?.({ ...item, lens: extra.row_lens || undefined })
+            : null;
           // A quiet topic (not one where a handover is expected) can be
           // asked about directly.
           const askable = ask && item.topic_id && !item.expected;
@@ -2165,7 +2264,14 @@ function SilentView({ data, items, open, signals, ask, onLens }) {
                 go="Click to open Error Feed"
               >
                 <ButtonBase
-                  onClick={() => navigate(paths.dashboard.errorFeed.root)}
+                  onClick={() => {
+                    // Error Feed opens on this project, not every project.
+                    if (projectId)
+                      useErrorFeedStore
+                        .getState()
+                        .setSelectedProject(projectId);
+                    navigate(paths.dashboard.errorFeed.root);
+                  }}
                   aria-label={`${item.name}: ${formatPercent(item.error_rate)} with an error. Open Error Feed`}
                   sx={{
                     ...cell,
@@ -2214,11 +2320,15 @@ function SilentView({ data, items, open, signals, ask, onLens }) {
                     ? `${formatPercent(average)} across the project`
                     : null,
                 ]}
-                go={`Click to see ${item.name}'s sessions`}
+                go={
+                  sessions
+                    ? `Click to see the ${item.name} ${many}`
+                    : `Click to open ${item.name}`
+                }
               >
                 <ButtonBase
-                  onClick={() => open(item)}
-                  aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}. Open its sessions`}
+                  onClick={() => (sessions ? navigate(sessions) : open(item))}
+                  aria-label={`${item.name}: ${formatPercent(item.signal_rate)} ${signal.toLowerCase()}. ${sessions ? `Open its ${many}` : "Open the topic"}`}
                   sx={{
                     ...cell,
                     ...trackCell,
@@ -2238,9 +2348,10 @@ function SilentView({ data, items, open, signals, ask, onLens }) {
                       height: 10,
                       width: at(item.signal_rate, 90),
                       borderRadius: "0 2px 2px 0",
-                      bgcolor: item.expected
-                        ? "text.disabled"
-                        : "status.info.solid",
+                      // Expected here: hatched and faded, never a problem.
+                      ...(item.expected
+                        ? { backgroundImage: hatch, opacity: 0.45 }
+                        : { bgcolor: "status.info.solid" }),
                     }}
                   />
                   {Number.isFinite(average) && (
@@ -2267,7 +2378,11 @@ function SilentView({ data, items, open, signals, ask, onLens }) {
             <React.Fragment key={item.topic_id}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 {row}
-                {askable && <AskTopicButton item={item} ask={ask} />}
+                {ask && (
+                  <Box sx={actionColumn}>
+                    {askable && <AskTopicButton item={item} ask={ask} />}
+                  </Box>
+                )}
               </Box>
               {i === divideAt && (
                 <Box sx={rowDivider}>{extra.others_label}</Box>
@@ -2288,6 +2403,13 @@ SilentView.propTypes = {
   ask: PropTypes.func,
   // Switches Group by (the "See <topic> →" link to the other grouping).
   onLens: PropTypes.func,
+  // Switches the card's Signal (the "See <topic> →" link to another one).
+  onSignal: PropTypes.func,
+  lensNames: PropTypes.object,
+  // (row) => its topic's sessions in Sessions, or null.
+  sessionsOf: PropTypes.func,
+  projectId: PropTypes.string,
+  units: PropTypes.object,
 };
 
 // ---- Did your evals notice where users lost out? ------------------------
@@ -2673,16 +2795,14 @@ function EvalsView({ data, items, open }) {
                     },
                   }}
                 >
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    gap={0.75}
-                    sx={{ minWidth: 0 }}
-                  >
+                  {/* The chip sits under the name, so the name keeps the
+                      tile's width. */}
+                  <Stack gap={0.5} alignItems="flex-start" sx={{ minWidth: 0 }}>
                     <Typography
                       variant="s1"
                       noWrap
-                      sx={{ flex: 1, minWidth: 0 }}
+                      title={item.name}
+                      sx={{ maxWidth: "100%" }}
                     >
                       {item.name}
                     </Typography>
@@ -2963,6 +3083,9 @@ export default function LiveInsights({
   compare,
   onLens,
   canReport = false,
+  lensNames,
+  sessionsOf,
+  units,
 }) {
   const [signal, setSignal] = useState("reasked");
   const [evalId, setEvalId] = useState("");
@@ -3021,6 +3144,10 @@ export default function LiveInsights({
       question: `Why is “${item.name}” worse on ${group}?`,
     });
   const retry = <Button onClick={() => query.refetch()}>Retry</Button>;
+  // A view draws its rows; Fix first also draws when every lost unit is in
+  // hidden topics, as their Others row.
+  const drawn =
+    rows.length > 0 || (view === "fixfirst" && Number(extra.hidden_lost) > 0);
   return (
     <Box sx={panel}>
       <Stack
@@ -3033,10 +3160,25 @@ export default function LiveInsights({
           gap={1}
           sx={{ flex: "1 1 180px", minWidth: 0, flexWrap: "wrap" }}
         >
+          {/* The title and an ⓘ beside it carry how to read the card. */}
           <Tooltip title={how} arrow describeChild placement="bottom-start">
-            <Typography component="h2" tabIndex={0} sx={titleStyle}>
-              {title}
-            </Typography>
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={0.5}
+              tabIndex={0}
+              sx={{ minWidth: 0 }}
+            >
+              <Typography component="h2" sx={titleStyle}>
+                {title}
+              </Typography>
+              <Iconify
+                icon="solar:info-circle-linear"
+                width={14}
+                aria-hidden
+                sx={{ color: "text.disabled", flexShrink: 0 }}
+              />
+            </Stack>
           </Tooltip>
           {data?.scope_tag && (
             <Box
@@ -3124,7 +3266,7 @@ export default function LiveInsights({
               />
             )}
           </Stack>
-          {notesFor(data, view, rows.length > 0).map((note) => (
+          {notesFor(data, view, drawn).map((note) => (
             <Typography
               key={note}
               variant="s1"
@@ -3135,7 +3277,7 @@ export default function LiveInsights({
               {note}
             </Typography>
           ))}
-          {rows.length > 0 && (
+          {drawn && (
             <View
               view={view}
               data={data}
@@ -3148,6 +3290,11 @@ export default function LiveInsights({
               explain={view === "hurt" && canReport ? explain : undefined}
               compare={view === "moved" ? compare : undefined}
               onLens={onLens}
+              onSignal={setSignal}
+              lensNames={lensNames}
+              sessionsOf={sessionsOf}
+              projectId={scope.project_id}
+              units={units}
               onSort={
                 onView
                   ? () => onView("bars", { sort: "unresolved" })
@@ -3199,4 +3346,10 @@ LiveInsights.propTypes = {
   onLens: PropTypes.func,
   // Whether the person may start a report (Explain in Reports on a row).
   canReport: PropTypes.bool,
+  // {grouping id: its name}, as the toolbar names the groupings.
+  lensNames: PropTypes.object,
+  // (row) => the address of its topic's sessions, or null.
+  sessionsOf: PropTypes.func,
+  // The project's unit words ({one, many}).
+  units: PropTypes.object,
 };

@@ -1819,6 +1819,88 @@ export function supplementCatalogSearchCategoryCounts({
   return nextCounts;
 }
 
+// Which System definitions each AI filter request source binds, as the
+// server's property registry allows them (_SYSTEM_DEFINITION_ALLOWED_
+// TRANSPORTS); a source not listed binds its own definitions only.
+const AI_SYSTEM_SOURCES = {
+  traces: new Set(["traces", "spans", "voice_calls", "prompts"]),
+  spans: new Set(["traces", "spans", "voice_calls", "prompts"]),
+  sessions: new Set(["sessions", "users"]),
+  users: new Set(["sessions", "users"]),
+};
+
+/**
+ * Whether the AI filter request for `source` can bind a schema row: a
+ * System row whose definition belongs to another source is refused by the
+ * server, and with it the whole request. Rows with no registry id, and
+ * every other kind, are left to the server.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function aiSchemaAccepts(registryId, source) {
+  const [kind, definition] = String(registryId ?? "").split(":");
+  if (kind !== "system_attribute" || !definition) return true;
+  const allowed = AI_SYSTEM_SOURCES[source] ?? new Set([source]);
+  return allowed.has(definition);
+}
+
+// A query-mode field ({value, label, type…}) for a property entry.
+const queryFieldOf = ([identity, p]) => {
+  const type =
+    p.type === "json" &&
+    normalizeFieldType(p.type, p.attributeTypes) === "string"
+      ? "string"
+      : p.type || "string";
+  return {
+    value: identity,
+    label: p.name,
+    type,
+    choices: p.choices,
+    allowCustomValue:
+      p.allowCustomValue === true ||
+      (p.category === "annotation" && p.type === "categorical"),
+    panelType: type,
+    category: p.category, // system, eval, annotation, attribute
+    rawCategory: p.rawCategory,
+    registryId: p.registryId || p.property_id,
+    apiColType: p.apiColType,
+    attributeTypes: p.attributeTypes,
+    attributeTypesExact: p.attributeTypesExact,
+    // Opt-ins (see FilterRow): one token per row group, the names a
+    // token shows for values that are ids, and a typed value that
+    // differs from an option only in case kept as typed.
+    ...(p.rowGroup ? { rowGroup: p.rowGroup } : {}),
+    ...(p.choiceLabels ? { choiceLabels: p.choiceLabels } : {}),
+    ...(p.caseSensitive ? { caseSensitive: true } : {}),
+    // Fixed values (a schema field with allowCustomValue: false; never
+    // the allowCustomValue above, false for most Tracing fields): the
+    // value is an option, never typed text, and the screen's own read
+    // of the options shows under the input.
+    ...(p.fixedValues
+      ? {
+          fixedValues: true,
+          valuesLoading: Boolean(p.valuesLoading),
+          valuesFailed: Boolean(p.valuesFailed),
+          ...(typeof p.onValuesRetry === "function"
+            ? { onValuesRetry: p.onValuesRetry }
+            : {}),
+          ...(p.noValuesText ? { noValuesText: p.noValuesText } : {}),
+        }
+      : {}),
+  };
+};
+
+/**
+ * The Query tab's field map: every property a made token may name (read
+ * without the field search), then the search's own fields. A search that
+ * narrows the suggestions never drops a made token's field, so its label
+ * and its field stay as they were.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function queryTokenFieldMap(knownEntries, searchedFields) {
+  const fields = [...(knownEntries ?? []).map(queryFieldOf), ...searchedFields];
+  return Object.fromEntries(fields.map((field) => [field.value, field]));
+}
+
 export function buildQueryPropertyEntries(properties) {
   return {
     entries: (properties || []).map((property) => [
@@ -3451,6 +3533,16 @@ export function PropertyPicker({
           }}
         >
           <Box sx={{ p: 1.5 }}>
+            {/* Split by's lines on what it affects, as each toolbar menu
+                opens with one. */}
+            {(splitMode?.caption ?? []).map((line) => (
+              <Typography
+                key={line}
+                sx={{ mb: 0.75, fontSize: 12, color: "text.secondary" }}
+              >
+                {line}
+              </Typography>
+            ))}
             <TextField
               size="small"
               fullWidth
@@ -5456,6 +5548,7 @@ function FilterRow({
               }}
               sx={NUMERIC_TEXTFIELD_SX}
               inputProps={{
+                inputMode: "decimal",
                 style: { fontSize: 12, height: 12, padding: "6px 8px" },
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -5480,6 +5573,7 @@ function FilterRow({
               }}
               sx={NUMERIC_TEXTFIELD_SX}
               inputProps={{
+                inputMode: "decimal",
                 style: { fontSize: 12, height: 12, padding: "6px 8px" },
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -5505,6 +5599,7 @@ function FilterRow({
             position: "relative",
           }}
           inputProps={{
+            inputMode: "decimal",
             style: { fontSize: 12, height: 12, padding: "6px 8px" },
           }}
           FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -5719,6 +5814,7 @@ function FilterRow({
 
       <IconButton
         size="small"
+        aria-label="Remove filter"
         onClick={() => onRemove(index)}
         sx={{ p: 0.25, flexShrink: 0, ml: "auto" }}
       >
@@ -5973,6 +6069,10 @@ const TraceFilterPanel = ({
     () =>
       properties
         .filter((p) => p.category !== "attribute")
+        // Only fields the request's source can bind: a sessions panel's
+        // trace-level System fields are refused, and one refused row
+        // refuses the whole request.
+        .filter((p) => aiSchemaAccepts(p.registryId, source))
         .map((p) => {
           const type = ["number", "integer", "float"].includes(p.type)
             ? "number"
@@ -5989,7 +6089,7 @@ const TraceFilterPanel = ({
               : {}),
           };
         }),
-    [properties],
+    [properties, source],
   );
   // Schema grounding: the properties Ask AI may answer with and the schema
   // built from them (buildSchemaAiFilterSchema). Null for smart grounding.
@@ -6005,6 +6105,7 @@ const TraceFilterPanel = ({
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
+    refusal: aiRefusal,
   } = useAIFilter(schemaAi ? schemaAi.schema : aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
   // The caller's typed property gets the same registry identity as a listed
@@ -6269,55 +6370,40 @@ const TraceFilterPanel = ({
 
   // QueryInput needs a unique UI identity for same-id fields. The converter
   // below maps that identity back to the raw backend id before applying.
-  const queryFilterFields = useMemo(() => {
-    return queryPropertyEntries.map(([identity, p]) => {
-      const type =
-        p.type === "json" &&
-        normalizeFieldType(p.type, p.attributeTypes) === "string"
-          ? "string"
-          : p.type || "string";
-      return {
-        value: identity,
-        label: p.name,
-        type,
-        choices: p.choices,
-        allowCustomValue:
-          p.allowCustomValue === true ||
-          (p.category === "annotation" && p.type === "categorical"),
-        panelType: type,
-        category: p.category, // system, eval, annotation, attribute
-        rawCategory: p.rawCategory,
-        registryId: p.registryId || p.property_id,
-        apiColType: p.apiColType,
-        attributeTypes: p.attributeTypes,
-        attributeTypesExact: p.attributeTypesExact,
-        // Opt-ins (see FilterRow): one token per row group, the names a
-        // token shows for values that are ids, and a typed value that
-        // differs from an option only in case kept as typed.
-        ...(p.rowGroup ? { rowGroup: p.rowGroup } : {}),
-        ...(p.choiceLabels ? { choiceLabels: p.choiceLabels } : {}),
-        ...(p.caseSensitive ? { caseSensitive: true } : {}),
-        // Fixed values (a schema field with allowCustomValue: false; never
-        // the allowCustomValue above, false for most Tracing fields): the
-        // value is an option, never typed text, and the screen's own read
-        // of the options shows under the input.
-        ...(p.fixedValues
-          ? {
-              fixedValues: true,
-              valuesLoading: Boolean(p.valuesLoading),
-              valuesFailed: Boolean(p.valuesFailed),
-              ...(typeof p.onValuesRetry === "function"
-                ? { onValuesRetry: p.onValuesRetry }
-                : {}),
-              ...(p.noValuesText ? { noValuesText: p.noValuesText } : {}),
-            }
-          : {}),
-      };
-    });
-  }, [queryPropertyEntries]);
+  const queryFilterFields = useMemo(
+    () => queryPropertyEntries.map(queryFieldOf),
+    [queryPropertyEntries],
+  );
+  // The properties a made token may name, read without the field search:
+  // typing the next field narrows only the suggestions, so it never renames,
+  // relabels or resets the tokens already made.
+  const queryTokenEntries = useMemo(() => {
+    const selectedById = new Map();
+    for (const property of [
+      ...selectedQueryAttributeProperties,
+      ...pinnedQueryAttributeProperties,
+    ]) {
+      selectedById.set(property.id, property);
+    }
+    const discovered = mergeRetainedAttributeProperties(
+      properties,
+      queryAttributeProperties,
+      { canonical: queryUsesRetainedAttributePages },
+    );
+    const known = mergeRetainedAttributeProperties(discovered, [
+      ...selectedById.values(),
+    ]);
+    return buildQueryPropertyEntries(known).entries;
+  }, [
+    pinnedQueryAttributeProperties,
+    properties,
+    queryAttributeProperties,
+    queryUsesRetainedAttributePages,
+    selectedQueryAttributeProperties,
+  ]);
   const queryFieldMap = useMemo(
-    () => Object.fromEntries(queryFilterFields.map((f) => [f.value, f])),
-    [queryFilterFields],
+    () => queryTokenFieldMap(queryTokenEntries, queryFilterFields),
+    [queryTokenEntries, queryFilterFields],
   );
   // A property whose text box is kept out of session replay (see FilterRow)
   // keeps the whole Query input out too: a token can hold that text.
@@ -6326,15 +6412,18 @@ const TraceFilterPanel = ({
     [properties],
   );
   const queryPropertyById = useMemo(
-    () => Object.fromEntries(queryPropertyEntries),
-    [queryPropertyEntries],
+    () => Object.fromEntries([...queryTokenEntries, ...queryPropertyEntries]),
+    [queryTokenEntries, queryPropertyEntries],
   );
   const queryIdentityForFilter = useCallback(
     (filter) => {
-      const property = findTraceFilterProperty(queryProperties, filter);
+      const known = queryTokenEntries.map(([, p]) => p);
+      const property =
+        findTraceFilterProperty(known, filter) ??
+        findTraceFilterProperty(queryProperties, filter);
       return property ? queryPropertyIdentity(property) : filter.field;
     },
-    [queryProperties],
+    [queryTokenEntries, queryProperties],
   );
   const queryCatalogSearchPageActive = Boolean(
     unifiedPropertyCatalogActive && queryCatalogSearchOwnsResults,
@@ -6742,11 +6831,16 @@ const TraceFilterPanel = ({
         queryPropertyById[field],
       );
       const allowed = operatorFilter ? ops.filter(operatorFilter) : ops;
-      return allowed.map((op) =>
-        NO_VALUE_OPS.has(op.value) ? { ...op, noValue: true } : op,
-      );
+      return allowed.map((op) => {
+        const named =
+          // The hub reads a value list as Basic and the chips do ("is").
+          valueListWords && LIST_VALUE_WORDS[op.value]
+            ? { ...op, label: LIST_VALUE_WORDS[op.value][0] }
+            : op;
+        return NO_VALUE_OPS.has(op.value) ? { ...named, noValue: true } : named;
+      });
     },
-    [operatorFilter, queryPropertyById],
+    [operatorFilter, queryPropertyById, valueListWords],
   );
 
   // Auto-apply: filters take effect as soon as a value is chosen (debounced),
@@ -6846,6 +6940,13 @@ const TraceFilterPanel = ({
   // Whether any row is a whole filter (a property and, unless its operator
   // takes none, a value): Clear all and the match count wait for one.
   const hasCompleteFilter = Boolean(computeValidFilters(rows));
+  // The count shows for a whole filter, and keeps showing while a row being
+  // edited holds the filters already applied (a range with one end).
+  const holdingApplied =
+    lastAppliedRef.current !== serializeFilterSet(null) &&
+    (hasIncompleteNumericRow(rows) || hasIncompleteMapRow(rows));
+  const shownMatchCount =
+    hasCompleteFilter || holdingApplied ? matchCount : null;
 
   const handleAiFilter = useCallback(async () => {
     if (!aiQuery.trim()) return;
@@ -7050,7 +7151,9 @@ const TraceFilterPanel = ({
                 variant="caption"
                 sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
               >
-                AI unavailable, use filters below
+                {/* A request the server refused says what to change; only
+                    an outage or a timeout is "unavailable". */}
+                {aiRefusal || "AI unavailable, use filters below"}
               </Typography>
             )}
             {aiEmpty && !aiError && !aiLoading && (
@@ -7224,7 +7327,7 @@ const TraceFilterPanel = ({
                 alignItems="center"
                 sx={{ ml: "auto" }}
               >
-                <MatchCount count={hasCompleteFilter ? matchCount : null} />
+                <MatchCount count={shownMatchCount} />
                 {/* Shown once a row is complete: before, nothing to clear. */}
                 {hasCompleteFilter && (
                   <Button
@@ -7254,6 +7357,8 @@ const TraceFilterPanel = ({
               // the field list leaves that group out too.
               heldRowGroups={rowGroupByQueryField}
               resetKey={queryTokensReset}
+              // The hub's design shows its tokens side by side, no AND.
+              showJoiner={!valueListWords}
               onApply={handleQueryTokensChange}
               initialTokens={rows
                 .filter((r) => {
@@ -7368,7 +7473,7 @@ const TraceFilterPanel = ({
               spacing={1}
               sx={{ mt: 1 }}
             >
-              <MatchCount count={hasCompleteFilter ? matchCount : null} />
+              <MatchCount count={shownMatchCount} />
               {hasCompleteFilter && (
                 <Button
                   size="small"

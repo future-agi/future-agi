@@ -159,11 +159,15 @@ describe("live Topics", () => {
       ],
     };
     const [, shipping] = liveRows(overview, { hero_id: "c1", cards: [count] });
-    // Units a day are not the measure, and a count a day is not its goal.
+    // Units a day are not the measure, and a count a day is not its goal on
+    // the measure; the hero reads them as its own count story ("Shipping:
+    // 1.4×", units a day against goal < 510), as the design draws it.
     expect(shipping).toMatchObject({
       daily: [],
       goal: null,
-      headline: "Shipping",
+      headline: "Shipping: 1.4×",
+      countValue: { unit: "count", now: 700, before: 500 },
+      countGoal: 510,
     });
     // When the server sends the measure a day too, the chart reads it.
     const measured = {
@@ -299,8 +303,9 @@ describe("live Topics", () => {
     const topics = liveRows(overview, undefined);
     // Loading: nothing to show yet, so no guessed lead swaps out later.
     expect(rankedHighlights(topics, undefined, "resolution_rate")).toBeNull();
-    // Failed (null) or empty: the page falls back to the topics themselves.
-    expect(rankedHighlights(topics, null, "resolution_rate")).toEqual([]);
+    // Failed or off (null): no server ranking, so the page ranks the topics
+    // itself. A read with no cards ranks none: the section is not shown.
+    expect(rankedHighlights(topics, null, "resolution_rate")).toBeUndefined();
     expect(
       rankedHighlights(topics, { hero_id: null, cards: [] }, "resolution_rate"),
     ).toEqual([]);
@@ -630,7 +635,31 @@ describe("attention side cards", () => {
     expect(days.map((d) => d.value)).toEqual([1100, 0, 1240]);
     expect(newTopicDays([])).toEqual({ last: null, days: [], partial: false });
   });
-  it("leaves out today, which is still filling up", () => {
+  it("reads today once it has any, as the card's chart runs to today", () => {
+    const sparkline = [
+      { date: "2026-12-16", value: 1280 },
+      { date: "2026-12-17", value: 1240 },
+    ];
+    expect(newTopicDays(sparkline, "2026-12-17")).toEqual({
+      last: { date: "2026-12-17", value: 1240 },
+      days: sparkline,
+      partial: true,
+    });
+    // A filter that keeps only today's never reads "0 on" the day before.
+    const filtered = [
+      { date: "2026-12-15", value: 1 },
+      { date: "2026-12-16", value: 0 },
+      { date: "2026-12-17", value: 66 },
+    ];
+    expect(newTopicDays(filtered, "2026-12-17").last).toEqual({
+      date: "2026-12-17",
+      value: 66,
+    });
+    expect(
+      newTopicDays([{ date: "2026-12-16", value: 0 }], "2026-12-17").last,
+    ).toBeNull();
+  });
+  it("leaves out today while it has none, as it is still filling up", () => {
     const sparkline = [
       { date: "2026-12-12", value: 1100 },
       { date: "2026-12-13", value: 1240 },
@@ -821,7 +850,9 @@ describe("the toolbar's menus", () => {
     const [, plain] = viewMenu(options, words);
     expect(plain.detail).toBe("Sessions per topic, day by day");
     const [, crossed] = viewMenu(options, words, false, true);
-    expect(crossed.detail).toBe("Which requests hit which failures");
+    expect(crossed.detail).toBe(
+      "What users want (rows) against where the AI fell short (columns)",
+    );
   });
 
   it("lists the views under See your topics and Explore, by card title", () => {
@@ -844,6 +875,19 @@ describe("the toolbar's menus", () => {
       "Where call time goes",
     ]);
     expect(menu[2].detail).toBe("Calls per topic, day by day");
+    // With both groupings on, the heatmap is requests × failures.
+    const crossed = viewMenu(
+      [{ id: "matrix", label: "Heatmap" }],
+      { one: "session", many: "sessions" },
+      false,
+      true,
+    );
+    expect(crossed[1]).toMatchObject({
+      id: "matrix",
+      label: "Requests × failures",
+      detail:
+        "What users want (rows) against where the AI fell short (columns)",
+    });
     expect(menu[4]).toMatchObject({
       id: "moved",
       icon: "solar:sort-vertical-linear",

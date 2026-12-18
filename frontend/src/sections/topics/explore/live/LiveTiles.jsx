@@ -146,6 +146,9 @@ function Sketch({ id }) {
   const theme = useTheme();
   const quiet = theme.palette.text.disabled;
   const ink = theme.palette.text.tertiary;
+  // Each sketch marks its lead in red, as every other tile does: the users'
+  // line the eval missed, and the top row's struggle with no error.
+  const hot = theme.palette.status.danger.solid;
   return (
     <Box
       component="svg"
@@ -168,7 +171,7 @@ function Sketch({ id }) {
           <polyline
             points={EVALS_SKETCH.users}
             fill="none"
-            stroke={ink}
+            stroke={hot}
             strokeWidth={1.75}
             strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
@@ -200,7 +203,7 @@ function Sketch({ id }) {
                 width={right}
                 height={5}
                 rx={1.5}
-                fill={ink}
+                fill={i === 0 ? hot : ink}
               />
             </React.Fragment>
           ))}

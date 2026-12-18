@@ -5,6 +5,18 @@ import { getThrottledMessage } from "src/utils/errorUtils";
 
 export const SMART_AI_FILTER_TIMEOUT_MS = ANALYTICS_REQUEST_TIMEOUT_MS;
 
+/**
+ * The server's own sentence when it refused the request (a 4xx other than
+ * the rate limit): what the person can change. Null for an outage, a
+ * timeout or a rate limit, which read as "unavailable".
+ */
+export function refusalOf(err) {
+  const status = err?.response?.status;
+  if (!(status >= 400 && status < 500) || status === 429) return null;
+  const result = err.response.data?.result;
+  return typeof result === "string" && result.trim() ? result.trim() : null;
+}
+
 const aiFilterTimeoutError = () => {
   const error = new Error("AI filter request timed out. Please retry.");
   error.code = "ai_filter_timeout";
@@ -60,6 +72,9 @@ export function useAIFilter(schema) {
   const [error, setError] = useState(null);
   // The server's sentence when the smart filter's limit refused the request.
   const [limitMessage, setLimitMessage] = useState(null);
+  // The server's sentence when it refused the request itself (a 4xx, such
+  // as a query too broad to ground): what to change, not an outage.
+  const [refusal, setRefusal] = useState(null);
 
   const callBackend = useCallback(async (payload, config) => {
     const { data } = await axios.post(
@@ -88,6 +103,7 @@ export function useAIFilter(schema) {
       setLoading(true);
       setError(null);
       setLimitMessage(null);
+      setRefusal(null);
 
       const startedAt = Date.now();
       const controller = new AbortController();
@@ -229,6 +245,7 @@ export function useAIFilter(schema) {
           typeof message === "string" ? message : JSON.stringify(message),
         );
         setLimitMessage(getThrottledMessage(err));
+        setRefusal(refusalOf(err));
         throw err;
       } finally {
         clearTimeout(deadlineTimer);
@@ -239,5 +256,5 @@ export function useAIFilter(schema) {
     [schema, callBackend],
   );
 
-  return { parseQuery, loading, error, limitMessage };
+  return { parseQuery, loading, error, limitMessage, refusal };
 }

@@ -3,7 +3,11 @@ import PropTypes from "prop-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import TraceFilterPanel from "../TraceFilterPanel";
+import TraceFilterPanel, {
+  aiSchemaAccepts,
+  buildQueryPropertyEntries,
+  queryTokenFieldMap,
+} from "../TraceFilterPanel";
 
 // What the Insights hub asks of the shared filter panel: Clear all only once
 // a row is a whole filter, an empty value that opens the property picker,
@@ -166,6 +170,29 @@ describe("Basic or Query", () => {
     );
   });
 
+  it("reads Query tokens with Basic's words, side by side with no AND", () => {
+    panel({
+      showQueryTab: true,
+      valueListWords: true,
+      currentFilters: [
+        modelRow(["gpt-5.1"]),
+        {
+          field: "latency",
+          fieldName: "Latency",
+          fieldCategory: "system",
+          fieldType: "number",
+          operator: "greater_than",
+          value: "2000",
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("tab", { name: "Query" }));
+    expect(screen.getByText(/^Model is gpt-5\.1$/)).toBeVisible();
+    expect(screen.getByText(/^Latency greater than 2000$/)).toBeVisible();
+    expect(screen.queryByText("AND")).toBeNull();
+    expect(screen.queryByText(/equals/)).toBeNull();
+  });
+
   it("opens on Basic where nothing is kept", () => {
     const first = panel({ showQueryTab: true, modeMemoryKey: "hub" });
     fireEvent.click(screen.getByRole("tab", { name: "Query" }));
@@ -239,5 +266,49 @@ describe("the match count", () => {
   it("waits for a whole filter", () => {
     panel({ matchCount: count });
     expect(screen.queryByText("1,204")).toBeNull();
+  });
+});
+
+// Typing the next Query field searches the catalog; the search's narrower
+// list must not drop the field a made token names, or the token falls back
+// to its raw id and the half-typed field is reset.
+describe("the Query tab's fields while a search runs", () => {
+  it("keeps a made token's field beside the search's own", () => {
+    const known = buildQueryPropertyEntries(PROPERTIES).entries;
+    const [latencyId] = known.find(([, p]) => p.id === "latency");
+    // The search for "Model" lists only Model.
+    const searched = known
+      .filter(([, p]) => p.id === "model")
+      .map(([value, p]) => ({ value, label: p.name, type: p.type }));
+    const map = queryTokenFieldMap(known, searched);
+    expect(map[latencyId]).toMatchObject({ label: "Latency", type: "number" });
+    expect(Object.values(map).map((field) => field.label)).toEqual(
+      expect.arrayContaining(["Model", "Latency"]),
+    );
+  });
+});
+
+// Ask AI sends only the fields the request's source can bind: one System
+// field of another source made the server refuse the whole request.
+describe("the Ask AI schema", () => {
+  it("keeps a sessions panel to session fields, a trace panel to trace ones", () => {
+    expect(aiSchemaAccepts("system_attribute:traces:model", "sessions")).toBe(
+      false,
+    );
+    expect(
+      aiSchemaAccepts("system_attribute:sessions:duration", "sessions"),
+    ).toBe(true);
+    expect(aiSchemaAccepts("system_attribute:users:user_id", "sessions")).toBe(
+      true,
+    );
+    expect(aiSchemaAccepts("system_attribute:spans:model", "traces")).toBe(
+      true,
+    );
+    expect(
+      aiSchemaAccepts("system_attribute:sessions:duration", "traces"),
+    ).toBe(false);
+    // Evals, annotations and rows with no registry id are the server's call.
+    expect(aiSchemaAccepts("eval_config:abc", "sessions")).toBe(true);
+    expect(aiSchemaAccepts(undefined, "sessions")).toBe(true);
   });
 });

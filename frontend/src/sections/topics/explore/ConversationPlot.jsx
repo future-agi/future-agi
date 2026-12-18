@@ -33,7 +33,7 @@ import {
   moveRings,
   wholeLobe,
 } from "./live/mapLayers";
-import { mapColors, pointValue } from "./live/mapScale";
+import { mapColors, pointValue, storyKeys } from "./live/mapScale";
 import { pointsInLasso } from "./live/mapPanelModel";
 
 const position = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
@@ -553,6 +553,11 @@ export default function ConversationPlot({
       fit();
       return;
     }
+    // A double-click opens the group and flies in to it, as its label does.
+    if (onOpenGroup) {
+      onOpenGroup(hit.group.topic.id, null);
+      return;
+    }
     onPick(hit.group.topic.id);
     if (flies) fly(focusCamera(camera, hit.group, width, height));
   };
@@ -785,7 +790,7 @@ export default function ConversationPlot({
           let dash;
           let strokeWidth = 1.25;
           if (active) {
-            stroke = theme.palette.border.selected;
+            stroke = palette.selected;
             strokeWidth = 1.5;
           } else if (kind === "emerging") {
             stroke = palette.suggested;
@@ -993,7 +998,7 @@ export default function ConversationPlot({
           hover={hover}
           frame={{ width, height }}
           avoid={hoverAvoid}
-          describe={(p) => pointValue(p, scale, meta.story_key)}
+          describe={(p) => pointValue(p, scale, storyKeys(meta)[0])}
           meta={meta}
           color={pointColor ?? hoverColor}
         />

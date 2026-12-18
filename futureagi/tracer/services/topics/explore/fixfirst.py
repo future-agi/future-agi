@@ -195,12 +195,32 @@ def compact(n) -> str:
     return f"{round(n):,}"
 
 
-def answer_for(ranked: list[dict], total: int, row_lens: str) -> dict:
+def rule_k(row_lens: str) -> int:
+    """How many rows the answer adds up, and the dashed rule sits under:
+    the top 2 on falls-short, else the top 3."""
+    return 2 if row_lens == SHORT else 3
+
+
+def answer_for(
+    ranked: list[dict],
+    total: int,
+    row_lens: str,
+    *,
+    hidden_count: int = 0,
+    many: str = "sessions",
+) -> dict:
     """The answer (explore.js:832-837): the top topic when it is 45% or more
-    of everything lost, else the top 3 (top 2 on falls-short)."""
+    of everything lost, else the top 3 (top 2 on falls-short). When every
+    lost unit is in hidden topics, their Others row is the answer."""
     ranked = [i for i in ranked if i.get("ranked", True)]
-    if not ranked or not total:
-        return {"text": NOTHING, "value": total or 0, "tone": "neutral"}
+    if not total:
+        return {"text": NOTHING, "value": 0, "tone": "neutral"}
+    if not ranked:
+        return {
+            "text": f"Others ({hidden_count:,}) · {compact(total)} {many} lost",
+            "value": total,
+            "tone": "neutral",
+        }
 
     def share(k: int) -> int:
         lost: int = sum(i["lost"] for i in ranked[:k])
@@ -404,12 +424,17 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
     ]
     items, numbers = rank(items, data["hidden_lost"])
     total = numbers["total_lost"]
+    k = rule_k(row_lens)
+    ranked_lost = [i["lost"] for i in items if i.get("ranked", True)]
     extra = {
         **numbers,
         "hidden_lost": data["hidden_lost"],
         "hidden_count": data["hidden_count"],
         "sessions": data["sessions"],
         "row_lens": row_lens,
+        # The dashed rule under the rows the answer adds up.
+        "rule_k": k,
+        "rule_share": round(sum(ranked_lost[:k]) / total, 4) if total else 0.0,
     }
     if "sample" in data:
         extra["sample"] = data["sample"]
@@ -418,7 +443,13 @@ def _compute(project, *, lens, window, compare, unit_ids, params, source) -> dic
     return envelope(
         title=TITLE,
         scope_tag=f"{lens_name(config, row_lens)} · {total:,} {many} lost",
-        answer=answer_for(items, total, row_lens),
+        answer=answer_for(
+            items,
+            total,
+            row_lens,
+            hidden_count=int(data["hidden_count"] or 0),
+            many=many,
+        ),
         state=state,
         note=None,
         items=items,

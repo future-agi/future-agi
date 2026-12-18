@@ -24,7 +24,13 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from tracer.models.topics import Topic, TopicStatus
-from tracer.services.topics import analytics, changes, store, topic_detail
+from tracer.services.topics import (
+    analytics,
+    changes,
+    measures,
+    store,
+    topic_detail,
+)
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -467,13 +473,194 @@ def test_the_list_reads_the_facts_four_times_then_from_its_copy(world):
     with CaptureQueriesContext(connection) as warm:
         second = overview(world)
 
-    # The totals, this week's topics, last week's topics and last week's
-    # total; the trend reads the assignments alone. Plus the newest read,
-    # which names the copy, and the measures' sample (kept 5 minutes). It
-    # was 8: the count, the trend and this week's total each read them too.
-    assert fact_reads(cold) <= 6
+    # The totals, this week's topics, this week's users, last week's topics
+    # and last week's total; the trend reads the assignments alone. Plus the
+    # newest read, which names the copy, and the measures' sample (kept 5
+    # minutes). It was 8: the count, the trend and this week's total each
+    # read them too. The users are a read of their own since a distinct
+    # count inside the topics' read sorted every joined row to disk.
+    assert fact_reads(cold) <= 7
     assert fact_reads(warm) == 1
     assert second == first
+
+
+def distinct_reads(queries) -> int:
+    return sum(
+        1 for query in queries.captured_queries if "COUNT(DISTINCT" in query["sql"]
+    )
+
+
+def test_a_new_order_is_read_from_the_copy(world):
+    overview(world)
+    with CaptureQueriesContext(connection) as warm:
+        result = overview(world, sort="name")
+
+    assert fact_reads(warm) == 1
+    assert [row["name"] for row in result["topics"]] == [
+        "Billing",
+        "New thing",
+        "Refunds",
+    ]
+    assert [row["name"] for row in overview(world, sort="sessions")["topics"]] == [
+        "Refunds",
+        "Billing",
+        "New thing",
+    ]
+
+
+def test_a_switch_between_outcome_rates_reads_nothing_new(world):
+    first = by_name(overview(world))
+    with CaptureQueriesContext(connection) as switched:
+        result = overview(world, measure="escalation_rate")
+    rows = by_name(result)
+
+    # Only the newest read (which names the copy) and the measures' sample:
+    # the counts every outcome rate is read off are already kept.
+    assert fact_reads(switched) <= 2
+    assert distinct_reads(switched) == 0
+    assert {name: row["users"] for name, row in rows.items()} == {
+        name: row["users"] for name, row in first.items()
+    }
+    # Refunds: 1 of 6 escalated this week, 0 of 4 the week before.
+    assert rows["Refunds"]["measure"]["value"] == pytest.approx(1 / 6)
+    assert rows["Refunds"]["measure"]["previous"] == pytest.approx(0.0)
+    # The totals: 2 escalated of 16 (Refunds, Old billing), 0 of 7 before.
+    assert result["totals"]["measure"]["value"] == pytest.approx(2 / 16)
+    assert result["totals"]["measure"]["previous"] == pytest.approx(0.0)
+
+
+def test_a_derived_rate_reads_as_the_measures_own_aggregates_do(world):
+    # The same numbers as a read of the measure's own aggregates, for a
+    # topic and for the window's units.
+    project, refunds = world["project"], world["refunds"]
+    asg = store.assignments(project, "want", window=WINDOW).filter(topic_id=refunds.id)
+    facts = store.facts(project, unit="sessions", window=WINDOW)
+    for measure in ("resolution_rate", "ended_badly", "signal_reasked"):
+        groups = analytics.topic_aggregates(
+            project, "want", window=WINDOW, unit_ids=None, measure_id=measure
+        )
+        own = asg.order_by().aggregate(**measures.aggregates(measure, "fact__"))
+        assert groups[str(refunds.id)]["value"] == pytest.approx(
+            measures.from_aggregates(measure, own)
+        )
+        assert analytics.measure_over(facts, measure) == pytest.approx(
+            measures.value(measure, facts)
+        )
+
+
+def test_a_prefetch_runs_every_read_and_survives_a_failed_one(world):
+    ran = []
+
+    def boom():
+        ran.append("boom")
+        raise RuntimeError("down")
+
+    # In a transaction (as here) the reads run one after another; a failed
+    # one is only logged, and the caller reads it again by itself.
+    analytics.prefetch([lambda: ran.append("a"), boom, lambda: ran.append("b")])
+    assert ran == ["a", "boom", "b"]
+
+
+def test_the_first_read_is_the_same_after_a_prefetch(world):
+    # The prefetch fills the copies the overview then reads: the numbers are
+    # the ones a read with nothing kept gives.
+    first = overview(world)
+    cache.clear()
+    project = world["project"]
+    analytics.prefetch(
+        [
+            lambda: analytics.shared_users(
+                project,
+                "want",
+                window=WINDOW,
+                unit_ids=None,
+                stamp=analytics.data_stamp(
+                    analytics._latest_read(project),
+                    analytics._taxonomy_version(project, "want"),
+                    analytics.topics_stamp(project, "want"),
+                ),
+            )
+        ]
+    )
+    assert overview(world) == first
+
+
+def test_which_rates_are_read_off_the_shared_counts():
+    assert analytics.derived_parts("resolution_rate") == ("o_resolved",)
+    assert analytics.derived_parts("ended_badly") == ("o_escalated", "o_unresolved")
+    assert analytics.derived_parts("signal_reasked") == ("s_reasked",)
+    for measure in ("cost_per_session", "latency_p95", "error_share", None):
+        assert analytics.derived_parts(measure) is None
+
+
+def test_the_change_cards_reuse_the_lists_grouped_reads(world):
+    overview(world)
+    with CaptureQueriesContext(connection) as cards:
+        changes.cards(
+            world["project"],
+            "want",
+            window=WINDOW,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids=None,
+            filters=[],
+        )
+
+    # The cards read their own extras, but not this week's users again.
+    assert distinct_reads(cards) == 0
+
+
+def test_a_read_already_running_is_waited_for(world, monkeypatch):
+    project = world["project"]
+    stamp = "stamp"
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return {"n": 1}
+
+    # Another request holds the read; its copy lands while this one waits.
+    raw = analytics.json.dumps(
+        {"payload": {"a": 1}, "stamp": stamp}, sort_keys=True, default=str
+    )
+    digest = analytics.hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    key = f"{analytics.SHARED_CACHE_PREFIX}:rows:{project.pk}:want:{digest}"
+    cache.add(f"{key}:running", 1, 60)
+
+    def land(_seconds):
+        cache.set(key, {"value": {"n": 2}}, 60)
+
+    monkeypatch.setattr(analytics.time, "sleep", land)
+    found = analytics.shared_read(
+        "rows", project, "want", {"a": 1}, compute, stamp=stamp
+    )
+
+    assert found == {"n": 2}
+    assert calls == []
+
+
+def test_a_read_whose_runner_never_lands_is_read_here(world, monkeypatch):
+    project = world["project"]
+    monkeypatch.setattr(analytics, "SHARED_WAIT_S", 0.01)
+    raw = analytics.json.dumps(
+        {"payload": {"b": 1}, "stamp": "s"}, sort_keys=True, default=str
+    )
+    digest = analytics.hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
+    cache.add(
+        f"{analytics.SHARED_CACHE_PREFIX}:rows:{project.pk}:want:{digest}:running",
+        1,
+        60,
+    )
+
+    found = analytics.shared_read(
+        "rows", project, "want", {"b": 1}, lambda: {"n": 3}, stamp="s"
+    )
+
+    assert found == {"n": 3}
+    # And it is kept for the next read.
+    assert analytics.shared_read(
+        "rows", project, "want", {"b": 1}, lambda: {"n": 4}, stamp="s"
+    ) == {"n": 3}
 
 
 def test_a_new_name_is_read_again_at_once(world):

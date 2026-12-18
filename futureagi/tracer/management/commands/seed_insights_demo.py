@@ -186,11 +186,16 @@ MAP_SPREAD = (0.2, 0.5)
 MAP_OTHER_SPREAD = 1.0
 MAP_SUB_OFFSET = 0.55
 MAP_SUB_SPREAD = 0.65
-MAP_LOBE_OFFSET = 1.0
+MAP_LOBE_OFFSET = 1.6
 MAP_LOBE_SPREAD = 0.3
-# A feeling's units sit a little towards the place of what they asked for,
-# so each feeling shows lobes for its biggest requests.
+# A feeling's units sit a little towards the place of what they asked for;
+# those asking for one of its 3 biggest requests gather in a lobe of their
+# own (SPEC-v9-map §4), this many spreads out towards that request's place
+# and this much tighter, so a feeling is not one plain blob.
 MAP_FEEL_PULL = 0.15
+MAP_FEEL_LOBES = 3
+MAP_FEEL_LOBE_OFFSET = 1.6
+MAP_FEEL_LOBE_SPREAD = 0.45
 MAP_BOX = (9.8, 9.8, 2.9)
 # The units read in about the last hour are drawn hollow, as the 10-minute
 # placer leaves them after the nightly layout: at most this share of a
@@ -1742,6 +1747,101 @@ DID_SPECS = {
     ),
 }
 
+# Each "What the AI did" group's region of the map and its short label, as
+# the design names them (SPEC-v9-map §4.1): kept on the group when it is
+# named (``origin_ref``), so the map lays its regions out and labels it
+# without cutting its name.
+FAILED, LOOPS, DEAD, HANDOVER, WORKED = (
+    "failed_quietly",
+    "loops",
+    "dead_ends",
+    "hand_over",
+    "worked",
+)
+DID_SHAPES = {
+    "support": {
+        "said-done-pending": (FAILED, "Said done, was pending"),
+        "retry-done": (FAILED, "Retried, said done"),
+        "discount-loop": (LOOPS, "Discount loop"),
+        "cant-no-next": (DEAD, "Can't, no next step"),
+        "repeat-reply": (LOOPS, "Same reply again"),
+        "kept-answering": (HANDOVER, "Ignored a request for a human"),
+        "asked-again": (LOOPS, "Asked again"),
+        "old-policy": (DEAD, "Old policy"),
+        "handoff-1": (HANDOVER, "Quick hand-over"),
+        "lookup-answer": (WORKED, "Looked up, answered"),
+        "kb-answer": (WORKED, "Help article answer"),
+    },
+    "coding": {
+        "made-up-api": (FAILED, "Made-up APIs"),
+        "tests-unrun": (FAILED, "Unrun tests"),
+        "lint-loop": (LOOPS, "Lint loop"),
+        "wrong-file": (DEAD, "Wrong file"),
+        "context-full": (DEAD, "Context full"),
+        "stopped": (DEAD, "Stopped halfway"),
+        "handed-back": (HANDOVER, "Passed back"),
+        "explain-only": (WORKED, "Explained only"),
+        "read-edit-test": (WORKED, "Edit, test, done"),
+    },
+    "voice": {
+        "readback-no": (LOOPS, "Wrong read-back"),
+        "talked-over": (LOOPS, "Talked over"),
+        "silent-wait": (DEAD, "Long silence"),
+        "asked-twice": (LOOPS, "Asked twice"),
+        "transfer-no-reason": (HANDOVER, "Transfer, no reason"),
+        "hung-up": (DEAD, "Hung up"),
+        "transfer-1": (HANDOVER, "Quick transfer"),
+        "calendar-booked": (WORKED, "Booked, read back"),
+        "info-answer": (WORKED, "Clinic info answer"),
+    },
+}
+
+# Each project's story part: the want topic whose units that fell short this
+# way sit pulled out of it on the map (its failing part), and the attribute
+# value those units carry (SPEC-v9-map §10: the made-up APIs are mostly Go,
+# the misheard dates are Spanish calls). ``(want, falls-short, attribute,
+# value, share)``; the support story's attribute is its release's prompt.
+STORY_PARTS = {
+    "support": ("refund-status", "tool-failed", "", "", 0.0),
+    "coding": ("upgrade-dep", "fake-api", "repo_language", "Go", 0.8),
+    "voice": ("reschedule", "misheard", "language", "Spanish", 0.95),
+}
+
+
+def did_ref(region: str, label: str) -> dict:
+    """A "What the AI did" group's ``origin_ref``: its region and short
+    label, when it has them."""
+    ref = {}
+    if region:
+        ref["region"] = region
+    if label:
+        ref["short_name"] = label
+    return ref
+
+
+def story_share(project_key: str, index: int) -> float:
+    """Where unit ``index`` falls in [0, 1) for its project's story
+    attribute: a hash, so taking it draws nothing from the seed's stream."""
+    key = f"{SEED_MARK}:{project_key}:story-attr:{index}"
+    digest = hashlib.sha256(key.encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64
+
+
+def story_attrs(project_key: str, index: int, short_key: str, attrs: dict) -> dict:
+    """A unit's attributes with its project's story value on it when it fell
+    short the story's way (most such units: ``share`` of them)."""
+    _, short, key, value, share = STORY_PARTS.get(project_key, ("", "", "", "", 0))
+    if not key or short_key != short or story_share(project_key, index) >= share:
+        return attrs
+    return {**attrs, key: value}
+
+
+def story_lobe(project_key: str, want_key: str, short_key: str) -> bool:
+    """Whether a unit sits in its want topic's pulled-out failing part on the
+    map: the project's story topic, fallen short the story's way."""
+    want, short, *_ = STORY_PARTS.get(project_key, ("", "", "", "", 0))
+    return bool(want) and want_key == want and short_key == short
+
 
 # ── Suggestions and the map's arrangement ───────────────────────────────────
 @dataclass(frozen=True)
@@ -2028,15 +2128,17 @@ def map_spread(size: int, largest: int) -> float:
     return least + extra * math.sqrt(size / max(1, largest))
 
 
-def map_point(project_key: str, lens: str, row: dict, spread: float):
+def map_point(project_key: str, lens: str, row: dict, spread: float, lobe=False):
     """Where one unit (a ``map_rows`` entry) sits on the map of ``lens``:
     around its group's place, ``spread`` away on average. Other is a loose
     cloud; a subtopic gathers on its own side of its topic; the release's
     part sits tight at its group's right; a feeling leans towards what its
-    unit asked for. From the unit's own stream, so it draws nothing from
-    the seed's."""
+    unit asked for, and with ``lobe`` (one of the feeling's biggest
+    requests) gathers in that request's lobe. From the unit's own stream,
+    so it draws nothing from the seed's."""
     group = row["groups"][lens]
     x, y, z = map_place(project_key, lens, group)
+    home_x, home_y = x, y
     stream = random.Random(f"{SEED_MARK}:{project_key}:place:{lens}:{row['index']}")
     if group == "other":
         spread = MAP_OTHER_SPREAD
@@ -2052,6 +2154,12 @@ def map_point(project_key: str, lens: str, row: dict, spread: float):
         want_x, want_y, _ = map_place(project_key, "want", row["groups"]["want"])
         x += MAP_FEEL_PULL * want_x
         y += MAP_FEEL_PULL * want_y
+        if lobe:
+            away_x, away_y = want_x - home_x, want_y - home_y
+            norm = math.hypot(away_x, away_y) or 1.0
+            x += MAP_FEEL_LOBE_OFFSET * spread * away_x / norm
+            y += MAP_FEEL_LOBE_OFFSET * spread * away_y / norm
+            spread *= MAP_FEEL_LOBE_SPREAD
     box_x, box_y, box_z = MAP_BOX
     return (
         round(max(-box_x, min(box_x, x + stream.gauss(0.0, spread))), 4),
@@ -2390,9 +2498,12 @@ class ProjectSeed:
             row = self._topic_row("feel", key, name, description)
             row.first_seen_at = enabled_at
             tops.append(row)
+        shapes = DID_SHAPES.get(self.spec.key, {})
         for key, name, description, _ in self.did.behaviours:
             row = self._topic_row(DID, key, name, description)
             row.first_seen_at = enabled_at
+            region, label = shapes.get(key, ("", ""))
+            row.origin_ref = did_ref(region, label)
             tops.append(row)
         Topic.no_workspace_objects.bulk_create(tops)
         by_key = {(row.lens, row.id): row for row in tops}
@@ -2638,10 +2749,11 @@ class ProjectSeed:
     def _map_row(self, i, fact_pk, unit_id, read_at, topic, reading) -> None:
         """Keeps a unit with map vectors for the map's layout: its group in
         each grouping it has a vector for, its subtopic, and the groupings
-        where it is part of the release's failing part (every release unit
-        of its topic in "What users want"; the release's failures in the
+        where it is part of a failing part (in "What users want", the units
+        of the story topic that fell short the story's way, so the part the
+        map finds is the one pulled out; the release's failures in the
         failure's own groups)."""
-        suggestion, short, feeling, did, sub, on_release, failure = reading
+        suggestion, short, feeling, did, sub, _, failure = reading
         release = self.spec.release
         want = "other" if topic.absorb else topic.key
         if suggestion is not None:
@@ -2650,7 +2762,7 @@ class ProjectSeed:
         if short is not None:
             groups["short"] = short.key
         lobes = set()
-        if release is not None and topic.key == release.topic and on_release:
+        if story_lobe(self.spec.key, topic.key, short.key if short else ""):
             lobes.add("want")
         if failure and short is not None and short.key == release.short_topic:
             lobes.update(("short", DID))
@@ -2803,6 +2915,8 @@ class ProjectSeed:
         # What the AI did comes from a rule and the map vectors from their own
         # stream, so neither moves a draw of ``rng``.
         did = self.did.pick(topic.key, short.key if short else "", bucket)
+        # Units that fell short the project's story way carry its value.
+        attrs = story_attrs(spec.key, i, short.key if short else "", attrs)
         embeddings: dict = {}
         fact_pk = seed_id(pid, "fact", i)
         if self.map_share and map_position(spec.key, i) < self.map_share:
@@ -4087,6 +4201,26 @@ def lay_out_maps(seeds) -> list[str]:
     return lines
 
 
+def feel_lobes(rows: list[dict]) -> set[tuple[str, str]]:
+    """Each feeling's ``MAP_FEEL_LOBES`` biggest requests, as ``(feeling,
+    want group)``: the lobes the feelings map draws. Other and suggestions
+    are no request of their own."""
+    counts = Counter(
+        (row["groups"]["feel"], row["groups"]["want"])
+        for row in rows
+        if row["groups"]["want"] != "other"
+        and not row["groups"]["want"].startswith("sug:")
+    )
+    by_feeling: dict[str, list[tuple[int, str]]] = {}
+    for (feeling, want), n in counts.items():
+        by_feeling.setdefault(feeling, []).append((n, want))
+    lobes = set()
+    for feeling, wants in by_feeling.items():
+        wants.sort(key=lambda item: (-item[0], item[1]))
+        lobes.update((feeling, want) for _, want in wants[:MAP_FEEL_LOBES])
+    return lobes
+
+
 def recent_map_rows(seed, rows: list[dict]) -> list[dict]:
     """The units the 10-minute placer would have placed since the nightly
     layout: the newest read, in the last ``RECENT_WINDOW``, at most
@@ -4110,6 +4244,7 @@ def write_map_layout(seed, lens: str) -> tuple[int, int]:
         return 0, 0
     sizes = Counter(row["groups"][lens] for row in rows)
     largest = max(sizes.values())
+    lobes = feel_lobes(rows) if lens == "feel" else set()
     recent = recent_map_rows(seed, rows)
     hollow = {row["index"] for row in recent}
     computed_at = seed.timeline.end - RECENT_WINDOW
@@ -4120,7 +4255,8 @@ def write_map_layout(seed, lens: str) -> tuple[int, int]:
     points = []
     for row in rows:
         spread = map_spread(sizes[row["groups"][lens]], largest)
-        x, y, z = map_point(seed.spec.key, lens, row, spread)
+        lobe = (row["groups"][lens], row["groups"]["want"]) in lobes
+        x, y, z = map_point(seed.spec.key, lens, row, spread, lobe=lobe)
         points.append(
             TopicMapPoint(
                 id=seed_id(seed.project.id, "map-point", lens, row["index"]),

@@ -133,11 +133,19 @@ def _short_marker(name: str) -> str:
     return name
 
 
-def _period_words(window) -> tuple[str, str]:
+def _period_words(window, compared: dict | None = None) -> tuple[str, str]:
+    """(this period, the period before) in words. A compare longer than the
+    window (the 30 days before a week) is named for what its counts are: a
+    stretch as long as this one, read off the 30 days before."""
     days = (window[1] - window[0]).total_seconds() / 86400
+    longer = analytics.count_scale(compared) != 1
     if 6.5 <= days <= 7.5:
-        return "this week", "the week before"
-    return "this period", "the period before"
+        return "this week", (
+            "a week in the 30 days before" if longer else "the week before"
+        )
+    return "this period", (
+        "as long in the 30 days before" if longer else "the period before"
+    )
 
 
 # ── Goals (overview.js:607-678) ─────────────────────────────────────────────
@@ -470,6 +478,11 @@ def cards(
     one window. A drop's why link is looked up on every read, outside the
     copy."""
     measure_id = measures.parse_id(measure_id)
+    stamp = analytics.data_stamp(
+        analytics._latest_read(project),
+        analytics._taxonomy_version(project, lens),
+        analytics.topics_stamp(project, lens),
+    )
     key = _cards_key(
         project,
         lens,
@@ -478,6 +491,7 @@ def cards(
         measure_id=measure_id,
         unit_ids=unit_ids,
         filters=filters,
+        stamp=stamp,
     )
     try:
         cached = cache.get(key)
@@ -503,6 +517,7 @@ def cards(
         unit_ids=unit_ids,
         filters=filters,
         why_rows=why_rows,
+        stamp=stamp,
     )
     try:
         cache.set(key, {"result": result, "why_rows": why_rows}, CARDS_CACHE_S)
@@ -511,23 +526,18 @@ def cards(
     return result
 
 
-def _cards_key(project, lens, *, window, compare, measure_id, unit_ids, filters) -> str:
-    ids = (
-        None
-        if unit_ids is None
-        else hashlib.sha1(
-            "\n".join(sorted(str(u) for u in unit_ids)).encode(), usedforsecurity=False
-        ).hexdigest()
-    )
+def _cards_key(
+    project, lens, *, window, compare, measure_id, unit_ids, filters, stamp: str
+) -> str:
+    """The cards' copy: the request and the lens's ``analytics.data_stamp``
+    (the newest read, the taxonomy version and the topics)."""
     payload = {
         "window": [analytics._iso(window[0]), analytics._iso(window[1])],
         "compare": compare,
         "measure": measure_id,
-        "ids": ids,
+        "ids": analytics.ids_digest(unit_ids),
         "filters": filters or [],
-        "read": analytics._iso(analytics._latest_read(project)),
-        "version": analytics._taxonomy_version(project, lens),
-        "topics": analytics.topics_stamp(project, lens),
+        "stamp": stamp,
     }
     raw = json.dumps(payload, sort_keys=True, default=str)
     digest = hashlib.sha1(raw.encode(), usedforsecurity=False).hexdigest()
@@ -544,9 +554,11 @@ def _cards_body(
     unit_ids,
     filters: list[dict],
     why_rows: list[dict],
+    stamp: str | None = None,
 ) -> dict:
     """The cards (``cards``); ``why_rows`` gets the drops' rows the why
-    lookup reads, so a copy can look their links up again."""
+    lookup reads, so a copy can look their links up again. ``stamp`` shares
+    the grouped reads with the Topics list (``analytics.shared_read``)."""
     from tracer.models.topics import Topic, TopicConfig
 
     measure_id = measures.parse_id(measure_id)
@@ -560,10 +572,23 @@ def _cards_body(
     # A worse change is a drop where higher is better, else a rise.
     move = "drop" if hib else "rise"
     start, end = window
-    this_period, period_before = _period_words(window)
-    store = _store()
 
-    context: dict[str, Any] = {"config": config}
+    # The window's units and the measure over them, read once and kept beside
+    # the Topics list's (whose read is the same).
+    totals = analytics.window_totals(
+        project,
+        lens,
+        unit,
+        window,
+        unit_ids,
+        analytics.resolved_measure(project, measure_id, window),
+        stamp=stamp,
+    )
+    context: dict[str, Any] = {
+        "config": config,
+        "stamp": stamp,
+        "matched": totals["matched"],
+    }
     rows = analytics.topic_rows(
         project,
         lens,
@@ -579,6 +604,7 @@ def _cards_body(
     now, prev = context["now"], context["prev"]
     compared = context["compare"]
     agg_measure = context["agg_measure"]
+    this_period, period_before = _period_words(window, compared)
     by_id = {row["id"]: row for row in rows}
     topics = {
         str(t.id): t for t in Topic.objects.filter(project=project, id__in=list(by_id))
@@ -589,9 +615,8 @@ def _cards_body(
         tid for tid, t in topics.items() if getattr(t, "expected_handoff", False)
     }
 
-    facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
-    total = context.get("matched") or facts.count()
-    average = measures.value(agg_measure, facts) if agg_measure else None
+    total = totals["matched"]
+    average = totals["measure"] if agg_measure else None
     days = max(1.0, (end - start).total_seconds() / 86400)
     prev_days = days
     if compared["start"] is not None:
@@ -605,7 +630,11 @@ def _cards_body(
     goal_before = (
         f"before {compared_marker['name']}"
         if isinstance(compared_marker, dict) and compared_marker.get("name")
-        else f"of {period_before}"
+        else (
+            "of the 30 days before"
+            if analytics.count_scale(compared) != 1
+            else f"of {period_before}"
+        )
     )
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
@@ -620,6 +649,7 @@ def _cards_body(
         window=window,
         measure_id=measure_id,
         unit_ids=_series_ids(project, unit, filters, span),
+        _stamp=stamp,
     )
 
     unfiltered_before: dict[str, dict] = {}
@@ -633,6 +663,8 @@ def _cards_body(
                 window=(compared["start"], compared["end"]),
                 unit_ids=None,
                 measure_id=agg_measure,
+                with_users=False,
+                _stamp=stamp,
             )
         return unfiltered_before["groups"]
 
@@ -912,11 +944,16 @@ def _cards_body(
                 volume=False,
             )
 
-    # Volume: the biggest change in units.
+    # Volume: the biggest change in units. A compare longer than the window
+    # (the 30 days before a week) is counted at the window's length.
+    scale = analytics.count_scale(compared)
     volume = []
     for tid in by_id:
-        n, n0 = n_of(tid), n_of(tid, prev)
-        if n0 < VOLUME_MIN_PREV:
+        n, n0_raw = n_of(tid), n_of(tid, prev)
+        if n0_raw < VOLUME_MIN_PREV:
+            continue
+        n0 = round(n0_raw * scale) if scale != 1 else n0_raw
+        if not n0:
             continue
         r = (n - n0) / n0
         if abs(r) >= VOLUME_CHANGE:
@@ -966,8 +1003,15 @@ def _cards_body(
         cross = _cross(project, lens, "want", window, unit_ids)
         if not cross:
             return
+        # Only the want topics' sizes: no users (a distinct count costs more
+        # than the rest of the read).
         want_rows = analytics.topic_aggregates(
-            project, "want", window=window, unit_ids=unit_ids, measure_id=None
+            project,
+            "want",
+            window=window,
+            unit_ids=unit_ids,
+            measure_id=None,
+            with_users=False,
         )
         want_names = {
             str(t.id): t.name
@@ -977,7 +1021,12 @@ def _cards_body(
         }
         picks = []
         for (tid, wid), n in cross.items():
-            if tid not in by_id or wid not in want_names or n < PEAK_MIN_N:
+            if (
+                tid not in by_id
+                or analytics._is_other(by_id[tid])
+                or wid not in want_names
+                or n < PEAK_MIN_N
+            ):
                 continue
             w_n = int((want_rows.get(wid) or {}).get("n") or 0)
             t_n = n_of(tid)
@@ -1044,8 +1093,10 @@ def _cards_body(
             if filtered:
                 note = filtered[1]
                 if filtered[0] == "only":
+                    # No before: the card names the topic, not a drop.
                     value["before"] = None
                     value["delta"] = None
+                    title = row["name"]
                 marker = None
             elif marker and hib:
                 title = f"{row['name']} dropped after {_short_marker(marker['name'])}"
@@ -1135,10 +1186,12 @@ def _cards_body(
         row = card.pop("_row")
         bad = card.pop("_bad")
         fr = card.pop("_frame")
+        # The catch-all Other is not a kind of request anyone can fix.
         eligible = (
             lens != "feel"
             and card["kind"] not in NOT_HERO
             and card["topic_id"] not in handoffs
+            and not analytics._is_other(row)
             and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
             and bad
         )
@@ -1197,7 +1250,10 @@ def _concentration_cards(
         for tid, row in sorted(
             by_id.items(), key=lambda pair: -int(pair[1]["sessions"] or 0)
         )
-        if tid not in used and int(row["sessions"] or 0) >= MIN_N and frame(tid)["bad"]
+        if tid not in used
+        and not analytics._is_other(row)
+        and int(row["sessions"] or 0) >= MIN_N
+        and frame(tid)["bad"]
     ][:CONCENTRATION_TOPICS]
     for tid in bad:
         item = _concentration(project, lens, tid, window, measure_id, unit_ids)
@@ -1247,7 +1303,12 @@ def _mix_changed(candidates, project, lens, window, unit_ids, start, measure_id,
         return
     cross = _cross(project, lens, "want", window, unit_ids)
     want_rows = analytics.topic_aggregates(
-        project, "want", window=window, unit_ids=unit_ids, measure_id="resolution_rate"
+        project,
+        "want",
+        window=window,
+        unit_ids=unit_ids,
+        measure_id="resolution_rate",
+        with_users=False,
     )
     for candidate in drops:
         tid = candidate["topic_id"]

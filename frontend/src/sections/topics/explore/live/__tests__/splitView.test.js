@@ -202,6 +202,13 @@ describe("scopeLine", () => {
   it("is none without filters", () => {
     expect(scopeLine(breakdown, 0)).toBeNull();
   });
+
+  it("says how many values a filter on the split's key kept", () => {
+    const units = { one: "session", many: "sessions" };
+    const line = scopeLine(breakdown, 1, units, true);
+    // v2.4 and v2.3; Other and Not set are not values.
+    expect(line.tip).toMatch(/Filtered to 2 values of Prompt Version\.$/);
+  });
 });
 
 describe("a blocked split's ways on", () => {

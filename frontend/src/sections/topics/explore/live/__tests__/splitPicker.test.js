@@ -69,6 +69,39 @@ describe("splitPickerProperties", () => {
     });
     expect(toSplit(CATALOG[0])).toBeNull();
   });
+
+  it("lists each System field once, and only those topics keep", () => {
+    const { usable, unavailable } = splitPickerProperties([
+      { id: "model", name: "Model", category: "system", type: "string" },
+      // The spans' copy of the same field.
+      { id: "model", name: "Model", category: "system", type: "string" },
+      {
+        id: "user_id_type",
+        name: "User ID Type",
+        category: "system",
+        type: "string",
+      },
+      {
+        id: "user_id_type_2",
+        name: "User Id Type",
+        category: "system",
+        type: "string",
+      },
+      { id: "trace_name", name: "Trace Name", category: "system" },
+      { id: "input", name: "Input", category: "system", type: "string" },
+      { id: "user", name: "User", category: "system", type: "string" },
+    ]);
+    expect(usable.filter((p) => p.id === "model")).toHaveLength(1);
+    const reasons = Object.fromEntries(
+      unavailable.map(({ property, reason }) => [property.id, reason]),
+    );
+    expect(reasons).toEqual({
+      user_id_type: "Not kept with topics: can’t be split",
+      trace_name: "Not kept with topics: can’t be split",
+      input: "Not kept with topics: can’t be split",
+      user: "Per-user ID: can’t be split",
+    });
+  });
 });
 
 describe("a suggested split", () => {
@@ -97,6 +130,28 @@ describe("a suggested split", () => {
         value_type: "string",
       }),
     ).toMatchObject({ type: "system", label: "Prompt version" });
+  });
+
+  it("takes the name the list gives the same key", () => {
+    const catalog = [
+      {
+        id: "prompt_version",
+        name: "Prompt Version",
+        category: "system",
+        type: "string",
+      },
+    ];
+    expect(
+      suggestionProperty(
+        {
+          key: "prompt_version",
+          label: "Prompt version",
+          type: "system",
+          value_type: "string",
+        },
+        catalog,
+      ),
+    ).toMatchObject({ key: "prompt_version", label: "Prompt Version" });
   });
 
   it("shows its gap as a chip, the sentence behind it on hover", () => {

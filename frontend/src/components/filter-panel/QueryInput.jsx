@@ -596,6 +596,7 @@ const QueryInput = forwardRef(function QueryInput(
     blockReplay = false,
     heldRowGroups = NO_ROW_GROUPS_BY_FIELD,
     resetKey,
+    showJoiner = true,
   },
   ref,
 ) {
@@ -1326,10 +1327,11 @@ const QueryInput = forwardRef(function QueryInput(
 
   // Shared chip/prefix render — used by both the Autocomplete renderInput
   // startAdornment and the range-phase Box below. Query filters are always
-  // combined with AND on the server, so a static AND sits between chips.
+  // combined with AND on the server, so a static AND sits between chips
+  // (unless the caller's design shows the tokens side by side).
   const tokenChips = tokens.map((token, idx) => (
     <React.Fragment key={idx}>
-      {idx > 0 && (
+      {idx > 0 && showJoiner && (
         <Typography
           component="span"
           variant="s3"
@@ -1738,6 +1740,8 @@ QueryInput.propTypes = {
   blockReplay: PropTypes.bool,
   heldRowGroups: PropTypes.objectOf(PropTypes.string),
   resetKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  // A static AND between tokens (off where the design shows none).
+  showJoiner: PropTypes.bool,
 };
 
 export { QueryInput };

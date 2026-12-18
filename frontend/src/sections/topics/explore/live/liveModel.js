@@ -65,7 +65,7 @@ export const periodDays = (id) =>
 export const BASELINES = [
   { id: "prev7", label: "Previous 7 days" },
   { id: "prev30", label: "Previous 30 days" },
-  { id: "none", label: "Off" },
+  { id: "none", label: "None" },
 ];
 // The Explore views: a tile's short name (`label`), the card's title (the
 // View menu's name for it), its icon and what its picture is.
@@ -131,6 +131,12 @@ const VIEW_LINES = {
   ],
   table: ["solar:list-check-linear", "Every number in rows"],
 };
+// The heatmap's name and line when it crosses the two groupings.
+const CROSS_VIEW = [
+  "Requests × failures",
+  "solar:widget-4-linear",
+  "What users want (rows) against where the AI fell short (columns)",
+];
 const inWords = (text, words) =>
   text
     .replace("{many}", words.many)
@@ -164,22 +170,28 @@ export function overviewCall(params, host = "") {
 /**
  * The View menu: "See your topics" (each picture with its icon and what it
  * shows), then "Explore" (each view by its card's title). `options` are the
- * views the page offers; `voice` names Spend by call time; `crossed` says
+ * views the page offers; `voice` names Spend by call time; `cross` says
  * the Heatmap draws requests against failures on this grouping.
  */
 export function viewMenu(
   options,
   words = { many: "sessions" },
   voice = false,
-  crossed = false,
+  cross = false,
 ) {
   const explore = new Map(DIAGNOSTICS.map((d) => [d.id, d]));
   const pictures = options.filter((o) => !explore.has(o.id));
   const views = options.filter((o) => explore.has(o.id));
   const line = (o) => {
+    // With both groupings on, the heatmap is requests × failures.
+    if (cross && o.id === "matrix")
+      return {
+        ...o,
+        label: CROSS_VIEW[0],
+        icon: CROSS_VIEW[1],
+        detail: CROSS_VIEW[2],
+      };
     const [icon, detail] = VIEW_LINES[o.id] ?? [];
-    if (crossed && o.id === "matrix")
-      return { ...o, icon, detail: "Which requests hit which failures" };
     return { ...o, icon, detail: detail ? inWords(detail, words) : o.detail };
   };
   const card = (o) => {
@@ -501,10 +513,19 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
     const cells = new Map(
       (splitRows.get(topic.id)?.cells ?? []).map((c) => [c.v, c]),
     );
+    // A story that counts (falls short's "2× as often"): its number is units
+    // a day against a count goal, not the measure.
+    const countStory = hero && counts && card.kind === "regression";
     return {
       ...topic,
       // Read from the server's live tables, not from a saved report.
       live: true,
+      // The server picked this card as the one worth fixing first.
+      hero,
+      // The card's own number (a peak's share of one ask against all).
+      cardValue: card?.value ?? null,
+      countValue: countStory ? card.value : null,
+      countGoal: countStory && Number.isFinite(card.goal) ? card.goal : null,
       basic,
       outcomes: basic ? null : topic.outcomes,
       chips: topic.chips ?? [],
@@ -528,14 +549,14 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       filtered,
       daily,
       marker:
-        day && aligned
+        day && (aligned || countStory)
           ? { date: day, label: card.marker.name, release: true }
           : null,
       goal: aligned ? card.goal ?? null : null,
       // Why the goal is where it is, for its tooltip.
       goalWhy: aligned ? card.goal_why || null : null,
       why: topic.why ?? card?.why ?? null,
-      headline: aligned && card.title ? card.title : topic.name,
+      headline: (aligned || countStory) && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
       facts: { cost: { per_session: topic.cost?.per_session_usd } },
       cells: (split?.values ?? []).map(({ v }) => {
@@ -562,9 +583,11 @@ export function rankedHighlights(rows, payload, measureId) {
       .slice(0, 3);
   }
   // The server's cards are still loading. Returning no lead keeps the page
-  // from showing a guessed lead that swaps when the cards arrive. A failed
-  // read (null) still falls back to the topics themselves.
+  // from showing a guessed lead that swaps when the cards arrive. With no
+  // read (null: off, or failed) there is no server ranking (undefined), so
+  // the topics themselves are ranked; a read with no cards ranks none.
   if (payload === undefined) return null;
+  if (payload === null) return undefined;
   const cards = [...(payload?.cards ?? [])].sort(
     (a, b) =>
       Number(b.id === payload.hero_id) - Number(a.id === payload.hero_id),
@@ -673,13 +696,21 @@ const utcToday = () => new Date().toISOString().slice(0, 10);
 // today: then `partial` says the count is so far today.
 export function newTopicDays(sparkline, today = utcToday()) {
   const all = (sparkline ?? []).slice(-14);
-  const whole = all.at(-1)?.date === today ? all.slice(0, -1) : all;
-  const points = whole.some((p) => p.value > 0) ? whole : all;
+  // Today counts once it has any (the card's chart runs to today); with
+  // none yet it is still filling up and is left out.
+  const points =
+    all.at(-1)?.date === today && !(all.at(-1).value > 0)
+      ? all.slice(0, -1)
+      : all;
   const first = points.findIndex((p) => p.value > 0);
-  const last = points.at(-1) ?? null;
+  // The latest day with any, so a filter that keeps only today's never
+  // reads "0 sessions on" the day before; none at all leaves the card its
+  // period's total.
+  const lastSeen = points.findLastIndex((p) => p.value > 0);
+  const last = lastSeen < 0 ? null : points[lastSeen];
   return {
     last,
-    days: first < 0 ? [] : points.slice(first),
+    days: first < 0 ? [] : points.slice(first, lastSeen + 1),
     partial: last?.date === today,
   };
 }

@@ -1,4 +1,11 @@
-import React, { lazy, Suspense, useId, useState } from "react";
+import React, {
+  lazy,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import {
   Badge,
@@ -317,6 +324,15 @@ export function ScopeFilter({
   const shared = typeof onAnchor === "function";
   const anchor = shared ? sharedAnchor ?? null : ownAnchor;
   const setAnchor = shared ? onAnchor : setOwnAnchor;
+  // Once opened, the panel stays mounted and is closed through `open`, so
+  // closing it (Esc, a click away) applies an edit still waiting for its
+  // debounce instead of dropping it with the panel.
+  const [opened, setOpened] = useState(false);
+  const lastAnchor = useRef(null);
+  if (anchor) lastAnchor.current = anchor;
+  useEffect(() => {
+    if (anchor) setOpened(true);
+  }, [anchor]);
   const applied = rows.length;
   const icon = <Iconify icon="solar:filter-linear" width={16} />;
   return (
@@ -342,13 +358,13 @@ export function ScopeFilter({
         )}
         Filter
       </ButtonBase>
-      {anchor && (
+      {(anchor || opened) && (
         <Suspense fallback={null}>
           <TraceFilterPanel
             {...hubFilterConfig(unit, voice)}
             aiPlaceholder={hubAiPlaceholder(units?.many)}
-            anchorEl={anchor}
-            open
+            anchorEl={anchor ?? lastAnchor.current}
+            open={Boolean(anchor)}
             projectId={projectId}
             currentFilters={rows}
             onClose={() => setAnchor(null)}

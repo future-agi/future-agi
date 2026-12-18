@@ -365,9 +365,17 @@ describe("Worth your attention", () => {
       measure: { value: 0.92, previous: 0.61, delta: 0.31, significant: true },
       why: { explanation_id: "e1", clickable: true },
     };
+    // The server's lead is a topic that grew, whose number improved.
+    const grew = {
+      ...DROP,
+      kind: "grew",
+      chip: "grew",
+      title: "Refunds grew",
+      value: { now: 0.92, before: 0.61, unit: "pct", delta: 0.31 },
+    };
     serve({
       overview: () => ok(overviewOf([rose])),
-      changes: () => ok({ hero_id: null, cards: [] }),
+      changes: () => ok({ hero_id: "c1", cards: [grew] }),
     });
     setup();
     await lead(/^Refunds/);
@@ -468,22 +476,19 @@ describe("Worth your attention", () => {
     noExplanation();
   });
 
-  // No server card matches a row shown: the card picks its own lead.
-  it("offers to explain a change on a lead picked with no server card", async () => {
-    serve({ changes: () => ok({ hero_id: null, cards: [] }) });
-    setup();
-    expect(await lead(/^Refunds/)).toBeVisible();
-    expect(within(attention()).getByRole("button", explain)).toBeVisible();
-  });
-
-  it("offers no explanation on a lead picked with no server card and a small change", async () => {
+  // The server found no story: the page invents no lead and shows no
+  // Worth your attention at all.
+  it("shows no lead when the server has no card", async () => {
     serve({
       overview: () => ok(overviewOf([dip])),
       changes: () => ok({ hero_id: null, cards: [] }),
     });
     setup();
-    expect(await lead(/^Refunds/)).toBeVisible();
-    noExplanation();
+    await table();
+    await waitFor(() => expect(readsOf("changes")).toBe(1));
+    expect(
+      screen.queryByRole("region", { name: "Worth your attention" }),
+    ).toBeNull();
   });
 });
 
@@ -494,6 +499,21 @@ describe("the status line", () => {
     setup({ config: { coverage: { sessions_sorted: 184230 } } });
     await table();
     expect(status()).toHaveTextContent(/^184k sessions$/);
+  });
+
+  it("says Sorting while a grouping is sorted again, never every one counted", async () => {
+    setup({
+      config: {
+        coverage: {
+          sessions_sorted: 1857,
+          sorting: { done: 52865, total: 132164, pct: 0.4 },
+        },
+      },
+    });
+    await table();
+    expect(status()).toHaveTextContent(/^Sorting 40%$/);
+    expect(status()).toHaveAccessibleDescription(/^Sorting: /);
+    expect(status()).not.toHaveAccessibleDescription(/every one counted/);
   });
 
   it("counts the chosen period's sessions once they are read", async () => {
@@ -544,9 +564,9 @@ describe("the status line", () => {
       liveCohorts,
       config: { coverage: { sessions_sorted: 184230 } },
     });
+    // Both numbers compact; "Filtered" and the filters are in the tooltip.
     await waitFor(
-      () =>
-        expect(status()).toHaveTextContent(/^Filtered · 0 of 184k sessions$/),
+      () => expect(status()).toHaveTextContent(/^0 of 184k sessions$/),
       { timeout: 8000 },
     );
     expect(status()).toHaveAccessibleDescription(
@@ -780,6 +800,31 @@ describe("the toolbar's menus", () => {
     expect(sent.every((sort) => sort === undefined)).toBe(true);
   });
 
+  it("keeps Measure and Compare on Over time, saying what they leave as they are", async () => {
+    setup({ entry: "/?view=time" });
+    expect(
+      await screen.findByRole("button", { name: "Sort: by change" }),
+    ).toBeDisabled();
+    // The measures are read beside the topics.
+    expect(
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
+    ).toBeInTheDocument();
+    open("Compare: Previous 7 days");
+    const compare = within(menu("Compare"));
+    // Previous 7 and 30 days, then None (the releases go between).
+    expect(
+      compare.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Previous 7 days/),
+      expect.stringMatching(/^Previous 30 days/),
+      expect.stringMatching(/^None/),
+    ]);
+  });
+
   it("names the sorts by the measure and the compare, and keeps Over time's order", async () => {
     setup();
     await table();
@@ -867,6 +912,22 @@ describe("the toolbar's menus", () => {
     expect(
       await screen.findByRole("button", { name: /^Split by/ }),
     ).toBeVisible();
+  });
+
+  it("leaves Split by off the map's toolbar", async () => {
+    setup({
+      entry: "/?view=map",
+      config: {
+        lenses: [
+          { id: "want", name: "What users want" },
+          { id: "did", name: "What the AI did", map_only: true },
+        ],
+      },
+    });
+    expect(
+      await screen.findByRole("button", { name: "View: Map" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Split by/ })).toBeNull();
   });
 });
 

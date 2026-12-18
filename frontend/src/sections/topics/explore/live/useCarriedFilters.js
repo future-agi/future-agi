@@ -58,7 +58,23 @@ export function useCarriedFilters({
     sourceScope: voice ? "voice_calls" : config.attributeSource || "traces",
     isSimulator: voice,
   });
-  const ready = Boolean(carried) && !catalog.isLoading;
+  // An attribute the catalog's first page does not list can't be called
+  // missing while more pages wait, so the catalog is searched for its key:
+  // a key this project lacks is then removed rather than kept to match
+  // nothing.
+  const attributeKey =
+    (carried?.rows ?? []).find((row) => row.fieldCategory === "attribute")
+      ?.field ?? "";
+  const searched = useTraceFilterProperties(projectId, {
+    enabled: Boolean(carried) && Boolean(attributeKey),
+    sourceScope: voice ? "voice_calls" : config.attributeSource || "traces",
+    isSimulator: voice,
+    search: attributeKey,
+  });
+  const ready =
+    Boolean(carried) &&
+    !catalog.isLoading &&
+    !(attributeKey && searched.isLoading);
   useEffect(() => {
     if (!ready) return;
     const taken = store.takeCarried();
@@ -68,10 +84,24 @@ export function useCarriedFilters({
       isSpansView: false,
       source: config.source,
       propertyNamespace: config.propertyNamespace,
-      dynamicProperties: catalog.data ?? [],
+      dynamicProperties: [
+        ...(catalog.data ?? []),
+        ...(attributeKey ? searched.data ?? [] : []),
+      ],
       filterFields: config.filterFields,
     });
-    const complete = !catalog.hasNextPage && !catalog.isError;
+    // The search for the carried attribute's key settles it, read whole.
+    const keySettled =
+      Boolean(attributeKey) && !searched.hasNextPage && !searched.isError;
+    const complete =
+      (!catalog.hasNextPage && !catalog.isError) ||
+      (keySettled &&
+        taken.rows.every(
+          (row) =>
+            !row.fieldCategory ||
+            row.fieldCategory === "system" ||
+            row.field === attributeKey,
+        ));
     const { kept, dropped } = supportedRows(taken.rows, properties, complete);
     if (kept.length) onApply(kept);
     if (dropped.length)
@@ -86,6 +116,10 @@ export function useCarriedFilters({
     catalog.data,
     catalog.hasNextPage,
     catalog.isError,
+    attributeKey,
+    searched.data,
+    searched.hasNextPage,
+    searched.isError,
     onApply,
     projectName,
   ]);

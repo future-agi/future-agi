@@ -67,6 +67,8 @@ Q = 0.1
 # Falls-short: called out from 1.5x as often; ranked above 1.05x.
 RATIO_CLEAR = 1.5
 RATIO_MIN = 1.05
+# The smallest gap on a rate a row is listed for (explore.js gapPts >= 5).
+MIN_GAP_POINTS = 0.05
 DEFAULT_MAX = 16
 CHECK_MAX = 24
 # Seconds of split work, after the units are read, before the view answers
@@ -302,11 +304,14 @@ def split_prop(raw, catalog_by: dict) -> dict | None:
     key = str(raw["key"])
     ckey = f"{EVAL}{key}" if raw.get("type") == "eval" else key
     base = prop_for(ckey, catalog_by)
+    # The catalog's name wins: a split picked from Suggested may carry the
+    # raw key as its label ("language"), the list names it "Language".
+    known = (catalog_by.get(ckey) or {}).get("label")
     return {
         "key": key,
         "type": raw.get("type") or base["type"],
         "value_type": raw.get("value_type") or base["value_type"],
-        "label": raw.get("label") or base["label"],
+        "label": known or raw.get("label") or base["label"],
     }
 
 
@@ -317,6 +322,21 @@ def split_prop(raw, catalog_by: dict) -> dict | None:
 
 def _text(value) -> str:
     return vkey(value) or ""
+
+
+# Values whose case is not a capital first letter.
+DISPLAY_V = {"ios": "iOS", "macos": "macOS", "ipados": "iPadOS"}
+
+
+def _display(text: str) -> str:
+    """A stored value as people write it: its own case when it has a
+    capital past the first letter ("iOS"), a known spelling, else with a
+    capital first letter ("Business")."""
+    if text.lower() in DISPLAY_V:
+        return DISPLAY_V[text.lower()]
+    if any(c.isupper() for c in text[1:]):
+        return text.replace("_", " ").strip()
+    return humanise(text)
 
 
 def friendly(prop: dict, v, label: str, unset: bool = False) -> str:
@@ -330,7 +350,7 @@ def friendly(prop: dict, v, label: str, unset: bool = False) -> str:
         return FRIENDLY_V[key][text]
     last = key.split(".")[-1]
     if last in FRIENDLY_SUFFIX:
-        return humanise(text) + FRIENDLY_SUFFIX[last]
+        return _display(text) + FRIENDLY_SUFFIX[last]
     if "prompt" in label.lower() and re.match(r"^v?\d", text):
         return f"Prompt {text}"
     if text and text[0] in "<>≤≥":
@@ -568,7 +588,22 @@ def rank(
     qs = stats.bh([c["p"] for c in candidates])
     best: dict = {}
     for c, q in zip(candidates, qs, strict=True):
-        if q is None or q >= Q:
+        # Locked to Split by's attribute, the card flags what Split view
+        # flags (8 points, or 1.5x, on 30+ units), so the two never disagree;
+        # otherwise a gap must pass the test across every group checked.
+        split_rule = locked and (
+            (c.get("ratio") or 0) >= RATIO_CLEAR - 1e-9
+            if short
+            else c["mag"] >= WORSE_POINTS - 1e-9
+        )
+        if not split_rule and (q is None or q >= Q):
+            continue
+        # A significant gap still has to be big enough to be "hit hardest":
+        # 5 points on a rate, 1.5x as often on falls short, however many
+        # attributes were checked.
+        if short and (c.get("ratio") or 0) < RATIO_CLEAR - 1e-9:
+            continue
+        if not short and c["mag"] < MIN_GAP_POINTS - 1e-9:
             continue
         pair = (c["topic_id"], c["property"]["key"])
         score = c["ratio"] if short else c["mag"]
@@ -599,6 +634,31 @@ def rank(
     return out
 
 
+WEAK_ROWS = 3
+
+
+def weak_rows(candidates: list[dict], *, short: bool = False) -> list[dict]:
+    """When no group is clearly worse: the biggest gaps there are (at most
+    WEAK_ROWS, one per topic and attribute), marked ``weak`` and never
+    ``clear``, so the card draws them in neutral ink."""
+    best: dict = {}
+    for c in candidates:
+        pair = (c["topic_id"], c["property"]["key"])
+        score = (c.get("ratio") or 0) if short else c["mag"]
+        if pair not in best or score > best[pair][0]:
+            best[pair] = (score, c)
+    out = []
+    for _score, c in sorted(best.values(), key=lambda sc: -sc[0])[:WEAK_ROWS]:
+        item = {k: v for k, v in c.items() if k not in ("p", "mag")}
+        for key in ("value", "rest", "gap"):
+            item[key] = round(item[key], 4)
+        item["ci95"] = [round(x, 4) for x in item["ci95"]]
+        item["clear"] = False
+        item["weak"] = True
+        out.append(item)
+    return out
+
+
 def _pct(x: float) -> str:
     return f"{math.floor(x * 100 + 0.5)}%"
 
@@ -610,21 +670,20 @@ def answer_for(items: list[dict], *, short: bool = False) -> dict:
     first = next((i for i in items if i.get("clear")), None)
     if first is None:
         return {"text": NONE_TEXT, "value": None, "tone": "neutral"}
-    tail = (
-        f"{first['ratio']:.1f}x"
-        if short
-        else f"{_pct(first['value'])} vs {_pct(first['rest'])}"
-    )
     label = first["v_label"]
+    if short:
+        # "Said it was done but the tool failed · Prompt v2.4: 1.8x as often"
+        return {
+            "text": f"{first['name']} · {label}: {first['ratio']:.1f}x as often",
+            "value": first["ratio"],
+            "tone": "bad",
+        }
+    tail = f"{_pct(first['value'])} vs {_pct(first['rest'])}"
     if len(f"{label} {first['name']}".split()) > 6:
         head = label
     else:
         head = f"{label} in {first['name']}"
-    return {
-        "text": f"{head} · {tail}",
-        "value": first["ratio"] if short else first["gap"],
-        "tone": "bad",
-    }
+    return {"text": f"{head} · {tail}", "value": first["gap"], "tone": "bad"}
 
 
 def cut_text(text: str, size: int) -> str:
@@ -1088,6 +1147,11 @@ def _compute(
             candidates.extend(want_candidates(res, prop, names, hib=hib))
 
     items = rank(candidates, locked=locked, short=short)
+    weak = not items
+    if weak:
+        # Nothing clearly worse: the chart still draws what there is, the
+        # biggest gaps in neutral ink, under the answer that says so.
+        items = weak_rows(candidates, short=short)
     if params.get("grid"):
         extra["grid"] = call_grid(
             project,
@@ -1100,9 +1164,10 @@ def _compute(
             measure_id=m,
         )
     note = f"Checked {checked} of {len(props)} attributes" if extra["partial"] else None
-    if not items:
+    if weak:
+        # The answer already says no group is clearly worse; the note would
+        # say it again.
         state = "weak"
-        note = note or WEAK_NOTE
     return envelope(
         title=title,
         scope_tag=scope_tag,

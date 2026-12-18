@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -237,7 +238,7 @@ describe("live conversation map", () => {
     expect(failed).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("lists the groups by size and opens one", () => {
+  it("lists the groups by size and opens one", async () => {
     view();
     fireEvent.click(screen.getByRole("button", { name: "More map options" }));
     fireEvent.click(
@@ -247,6 +248,11 @@ describe("live conversation map", () => {
     const rows = within(list).getAllByRole("option");
     expect(rows[0]).toHaveTextContent("Refunds");
     expect(rows[1]).toHaveTextContent("Promo code");
+    // Focus moves into the list once the menu has closed, so the arrows
+    // move through it straight away.
+    await waitFor(() => expect(rows[0]).toHaveFocus());
+    fireEvent.keyDown(rows[0], { key: "ArrowDown" });
+    expect(rows[1]).toHaveFocus();
     fireEvent.click(rows[1]);
     const panel = screen.getByRole("complementary", {
       name: "Cluster details",
@@ -445,15 +451,15 @@ describe("live conversation map", () => {
       screen.getByRole("button", { name: /Price match request, 1,180/ }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
+    // The design's sentence: what happens to its sessions, and to it.
+    const ignored =
+      "Ignored “Price match request”. Its sessions stay under Other, and it will not be suggested again unless it doubles.";
     await vi.waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "Suggestion ignored",
-        expect.anything(),
-      ),
+      expect(enqueueSnackbar).toHaveBeenCalledWith(ignored, expect.anything()),
     );
     expect(decide.mock.calls[0][0]).toMatchObject({ action: "ignore" });
     const [, options] = enqueueSnackbar.mock.calls.find(
-      ([text]) => text === "Suggestion ignored",
+      ([text]) => text === ignored,
     );
     render(options.action("toast-1"));
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -474,6 +480,10 @@ describe("live conversation map", () => {
     const rows = within(menu).getAllByRole("menuitem");
     expect(rows[0]).toHaveTextContent("Promo code");
     expect(rows[1]).toHaveTextContent("Refunds");
+    // The suggested topic is listed once, under Suggested.
+    expect(
+      rows.filter((row) => row.textContent.startsWith("Promo code")),
+    ).toHaveLength(1);
     fireEvent.click(rows[0]);
     await vi.waitFor(() =>
       expect(decide).toHaveBeenCalledWith(
@@ -543,14 +553,49 @@ describe("live conversation map", () => {
     expect(screen.getByText(/9,000 sessions · \d+% failed/)).toBeVisible();
   });
 
-  it("opens a Show me link's group", () => {
+  it("shows what the AI did from the map before the panel's read", () => {
+    explained.data = null;
+    const linked = semanticCloud(
+      {
+        ...payload,
+        clusters: payload.clusters.map((c) =>
+          c.id === "Promo code"
+            ? {
+                ...c,
+                links: [
+                  { lens: "short", cluster_id: "s1", name: "Tool failed" },
+                  { lens: "did", cluster_id: "d1", name: "Looked it up" },
+                  { lens: "did", cluster_id: "other", name: "Other" },
+                ],
+              }
+            : c,
+        ),
+      },
+      7,
+    );
+    view({ model: linked, shown: linked.groups.map((g) => g.topic) });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
+    );
+    const panel = screen.getByRole("complementary", {
+      name: "Cluster details",
+    });
+    expect(within(panel).getByText("What the AI did")).toBeInTheDocument();
+    expect(within(panel).getByText("Looked it up")).toBeInTheDocument();
+    expect(within(panel).queryByText("Tool failed")).toBeNull();
+  });
+
+  it("opens a Show me link's failing part in its own panel", () => {
     view();
     fireEvent.click(
       screen.getByRole("button", { name: "Refunds: failing part" }),
     );
+    const panel = screen.getByRole("complementary", {
+      name: "Cluster details",
+    });
     expect(
-      screen.getByRole("complementary", { name: "Cluster details" }),
-    ).toHaveTextContent("Refunds");
+      within(panel).getByRole("heading", { name: "Prompt v2.4 part" }),
+    ).toBeInTheDocument();
   });
 
   it("hides Other from ⋯ and keeps 2D after a remount", () => {
@@ -612,6 +657,49 @@ describe("live conversation map", () => {
     expect(
       screen.getByRole("button", { name: "Colour by: Channel" }),
     ).toBeInTheDocument();
+  });
+
+  it("suggests every story attribute and marks the story's value", () => {
+    const meta = {
+      ...payload.meta,
+      attr_keys: ["country", "prompt_version", "repo_language"],
+      story_key: "prompt_version",
+      story_keys: ["prompt_version", "repo_language"],
+      story_values: { prompt_version: "v2.4" },
+    };
+    const story = semanticCloud(
+      {
+        ...payload,
+        meta,
+        points: payload.points.map((p, i) => ({
+          ...p,
+          attrs: { prompt_version: i % 2 ? "v2.4" : "v2.3", country: "US" },
+        })),
+      },
+      7,
+    );
+    render(
+      <ThemeProvider theme={theme}>
+        <MapView
+          model={story}
+          shown={story.groups.map((g) => g.topic)}
+          onOpenTopic={vi.fn()}
+        />
+      </ThemeProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Colour by: Topic" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Any attribute/ }));
+    const picker = screen.getByLabelText("Colour by an attribute");
+    const rows = within(picker)
+      .getAllByRole("menuitem")
+      .map((row) => row.textContent);
+    // Both story attributes lead, in the story's order.
+    expect(rows.slice(0, 2)).toEqual(["Prompt version", "Repo language"]);
+    fireEvent.click(
+      within(picker).getByRole("menuitem", { name: "Prompt version" }),
+    );
+    const marked = document.querySelector("[data-story='true']");
+    expect(marked).toHaveTextContent("Prompt v2.4");
   });
 
   it("colours by day with the first and last day on a gradient", () => {
@@ -797,6 +885,16 @@ describe("a group's panel and a selection", () => {
     expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
   });
 
+  it("names only a value more common in the selection on its bar", () => {
+    const rarer = { ...refunds.stands_out[0], share: 0, kind: "fails" };
+    const { panel } = openRefunds();
+    explained.data = { ...refunds, stands_out: [rarer] };
+    fireEvent.click(within(panel).getByRole("button", { name: "Select it" }));
+    const bar = screen.getByRole("toolbar", { name: "Selection" });
+    expect(bar).not.toHaveTextContent("Prompt v2.4");
+    explained.data = refunds;
+  });
+
   it("offers Open topic, Why different? and the ⋯ actions", () => {
     const onWhy = vi.fn();
     const onNavigate = vi.fn();
@@ -955,6 +1053,37 @@ describe("a group's panel and a selection", () => {
     );
   });
 
+  it("adds selected dots to a topic and says how many units moved", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e3" } });
+    enqueueSnackbar.mockClear();
+    explained.data = { ...refunds, kind: "selection" };
+    view();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Select it" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "More selection actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to topic" }));
+    const menu = screen.getByRole("menu", { name: "Add to topic" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /Promo code/ }));
+    await vi.waitFor(() =>
+      expect(edits.post).toHaveBeenCalledWith(
+        expect.objectContaining({ op: "move_session", into: "Promo code" }),
+      ),
+    );
+    // Six dots of 90 sessions each: six units moved, and the message says
+    // what the dots stand for.
+    await vi.waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Moved 6 sessions (one for each dot; the dots stand for about 540) to “Promo code”. Their dots move on the map in about 10 minutes.",
+        expect.anything(),
+      ),
+    );
+  });
+
   it("splits the failing part off as a topic and selects its dots", async () => {
     edits.post.mockReset();
     edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e2" } });
@@ -979,8 +1108,10 @@ describe("a group's panel and a selection", () => {
     await vi.waitFor(() =>
       expect(screen.getByRole("toolbar", { name: "Selection" })).toBeVisible(),
     );
+    // The part's one dot stands for 300 sessions: the message says it was
+    // seeded with that dot's own session.
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "Split “Refunds” into 2 topics in What users want. They fill in as sessions are re-sorted.",
+      "Split “Refunds” into 2 topics in What users want · seeded with 1 of its about 300 sessions, one for each dot. They fill in as sessions are re-sorted.",
       expect.objectContaining({ variant: "success" }),
     );
   });
@@ -1068,6 +1199,18 @@ describe("the map's days", () => {
     vi.useRealTimers();
   });
 
+  it("shows the day Play has reached large over the map", () => {
+    // Dots on every day, so the first week Play draws has some.
+    const points = payload.points.map((p, i) => ({ ...p, day: i % 14 }));
+    const spread = semanticCloud({ ...payload, points }, 7);
+    view({ model: spread, shown: spread.groups.map((g) => g.topic) });
+    fireEvent.click(screen.getByRole("button", { name: "Play the 14 days" }));
+    // Play starts on the first week, which ends on Dec 7.
+    const said = screen.getAllByRole("status").map((s) => s.textContent);
+    expect(said).toContain("Dec 7");
+    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+  });
+
   it("compares with last week: rings, a Before row and what grew", () => {
     view();
     fireEvent.click(screen.getByLabelText("Compare"));
@@ -1078,6 +1221,21 @@ describe("the map's days", () => {
         name: "Refunds, 12,480 sessions, Grew +24860%",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("compares with the week before a release the hub compares to", () => {
+    const meta = {
+      ...payload.meta,
+      releases: [{ id: "r1", name: "Prompt v2.4", at: "", day: 9 }],
+    };
+    const released = semanticCloud({ ...payload, meta }, 7);
+    view({
+      model: released,
+      shown: released.groups.map((g) => g.topic),
+      baseline: "release:r1",
+    });
+    fireEvent.click(screen.getByLabelText("Before Prompt v2.4"));
+    expect(screen.getByText("Before")).toBeInTheDocument();
   });
 
   it("fades the dots the hub's filters leave out, where they sit", () => {
@@ -1177,6 +1335,42 @@ describe("a dot read over the map", () => {
     expect(screen.getByText("Conversation unavailable")).toBeInTheDocument();
     // With no topic page to open, there is no Open button.
     expect(screen.queryByRole("button", { name: /^Open / })).toBeNull();
+    transcript.read = { data: null, isLoading: false };
+  });
+
+  it("reads what its reading recorded when the conversation is gone", () => {
+    transcript.read = {
+      isLoading: false,
+      data: {
+        topic: { id: "Refunds", name: "Refunds", lens: "want" },
+        turns: [],
+        text_missing: true,
+        reading: {
+          asked: "wanted to know where the refund is",
+          did: "it said the refund was done",
+          quotes: ["Where is my refund?"],
+        },
+        links: {},
+      },
+    };
+    reader();
+    expect(
+      screen.getByRole("heading", { name: "What they asked" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Wanted to know where the refund is."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "What the AI did" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("It said the refund was done."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("“Where is my refund?”")).toBeInTheDocument();
+    // Each heading stands on its own, never run into the text after it.
+    expect(
+      screen.getByRole("heading", { name: "Conversation" }),
+    ).toBeInTheDocument();
     transcript.read = { data: null, isLoading: false };
   });
 });

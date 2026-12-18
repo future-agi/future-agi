@@ -196,6 +196,29 @@ describe("live topics table", () => {
     expect(none).toHaveTextContent("52k");
   });
 
+  it("adds the No problem found row to the table, so the rows add up", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <MemoryRouter>
+          <Results
+            topics={topics}
+            model={{ measure, splits: [], source: "live" }}
+            view="table"
+            lens={{ id: "short", name: "Where AI falls short" }}
+            topicPath={(t) => `/topics/${t.id}`}
+            onOpen={vi.fn()}
+            handoffs={{ live: true, busy: false, whyOn: false }}
+            noProblem={{ sessions: 52000, share: 0.72 }}
+          />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    const none = screen.getByTestId("no-problem-table-row");
+    expect(none).toHaveTextContent("No problem found");
+    expect(none).toHaveTextContent("52,000");
+    expect(none).toHaveTextContent("72%");
+  });
+
   it("names a row by its description and share, and its New chip's day", () => {
     renderTable({ source: "live" }, [
       row("cancel", "Cancel subscription", 7200, 0.29, 0.29, {

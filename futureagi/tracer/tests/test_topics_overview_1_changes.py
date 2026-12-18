@@ -320,6 +320,33 @@ def test_an_expected_handoff_is_never_concentrated_or_the_hero(
         assert result["hero_id"] == card["id"]
 
 
+def test_the_catch_all_other_is_never_concentrated_or_the_hero(
+    observe_project, monkeypatch
+):
+    live(observe_project)
+    other = topic(observe_project, "Other")
+    booking = topic(observe_project, "Book an appointment")
+    many(observe_project, other, 100, 20)
+    many(observe_project, other, 100, 20, started_at=LAST_WEEK)
+    many(observe_project, booking, 100, 95)
+    many(observe_project, booking, 100, 95, started_at=LAST_WEEK)
+    monkeypatch.setattr(
+        split,
+        "suggest",
+        lambda *args, **kwargs: [
+            {"gap": -0.21, "why": "clinic = Downtown is 21 points lower"}
+        ],
+    )
+
+    result = cards(observe_project)
+    card = by_topic(result).get(str(other.id))
+    # Nobody can fix Other as a topic: no "worst on" card, never the hero.
+    assert card is None or card["kind"] != "concentration"
+    assert result["hero_id"] is None or (
+        card is None or result["hero_id"] != card["id"]
+    )
+
+
 def test_a_new_topic_card(observe_project):
     live(observe_project)
     fresh = topic(observe_project, "Gift cards", first_seen_at=NOW - timedelta(days=2))
@@ -576,7 +603,8 @@ def test_filtered_to_the_release_only_there_is_no_before(observe_project, monkey
     assert first["filtered_note"] == "Filtered to v2.4 only, so there is no before"
     assert first["marker"] is None
     assert first["value"]["before"] is None
-    assert first["title"] == "Refund status dropped"
+    # With no before there is no drop to name: the card names the topic.
+    assert first["title"] == "Refund status"
 
 
 def test_filters_that_leave_the_release_out(observe_project, monkeypatch):
@@ -682,7 +710,8 @@ def test_filtered_to_a_prompt_release_by_the_version_it_names(
     )
     assert first["marker"] is None
     assert first["value"]["before"] is None
-    assert first["title"] == "Refund status dropped"
+    # With no before there is no drop to name: the card names the topic.
+    assert first["title"] == "Refund status"
 
 
 def test_no_cards_without_topics(observe_project):

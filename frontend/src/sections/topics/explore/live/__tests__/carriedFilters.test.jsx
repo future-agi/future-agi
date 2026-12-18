@@ -11,16 +11,21 @@ import {
 // next project, which keeps those it has and says it removed the rest.
 
 const toast = vi.hoisted(() => vi.fn());
-const catalog = vi.hoisted(() => ({ current: { data: [], isLoading: false } }));
+const catalog = vi.hoisted(() => ({
+  current: { data: [], isLoading: false },
+  searched: null,
+}));
 vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: toast,
 }));
+// The catalog's first page, and (catalog.searched) its search for a key.
 vi.mock(
   "src/sections/projects/LLMTracing/TraceFilterPanel",
   async (importOriginal) => ({
     ...(await importOriginal()),
-    useTraceFilterProperties: () => catalog.current,
+    useTraceFilterProperties: (_projectId, { search } = {}) =>
+      search && catalog.searched ? catalog.searched : catalog.current,
   }),
 );
 
@@ -164,6 +169,39 @@ describe("useCarriedFilters", () => {
       { variant: "info" },
     );
     expect(store.peekCarried()).toBeNull();
+  });
+
+  it("removes an attribute the project lacks, though its catalog has more pages", () => {
+    toast.mockReset();
+    // A first page that lists another attribute, with more to come; the
+    // search for the carried key finds nothing.
+    catalog.current = {
+      data: [{ id: "org_plan", name: "org_plan", category: "attribute" }],
+      isLoading: false,
+      hasNextPage: true,
+    };
+    catalog.searched = { data: [], isLoading: false, hasNextPage: false };
+    const store = createLiveCohorts("coding", "ws", "u1", {
+      rows: [MODEL, PLAN],
+      from: "support",
+    });
+    const onApply = vi.fn();
+    renderHook(() =>
+      useCarriedFilters({
+        store,
+        projectId: "coding",
+        unit: "traces",
+        projectName: "coding-agent",
+        onApply,
+      }),
+    );
+    const [kept] = onApply.mock.calls[0];
+    expect(kept.map((row) => row.field)).toEqual(["model"]);
+    expect(toast).toHaveBeenCalledWith(
+      "Filters that coding-agent does not have were removed.",
+      { variant: "info" },
+    );
+    catalog.searched = null;
   });
 
   it("does nothing without carried filters", () => {

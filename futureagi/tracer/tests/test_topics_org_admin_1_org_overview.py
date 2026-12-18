@@ -676,3 +676,15 @@ def test_each_project_names_the_rate_in_its_own_words():
     calls = {"one": "call", "many": "calls"}
     assert org_overview.measure_label_for(calls) == "Call resolved"
     assert org_overview.measure_label_for(None) == "Resolution rate"
+
+
+def test_a_longer_compare_is_counted_at_the_windows_length():
+    # Previous 30 days on a week: the 30 days' count is set against a week.
+    end = datetime(2026, 12, 17, tzinfo=UTC)
+    week = (end - timedelta(days=7), end)
+    month_before = (week[0] - timedelta(days=30), week[0])
+    assert org_overview._compare_scale(week, month_before) == pytest.approx(7 / 30)
+    # As long as the window, or none: counts as they are.
+    week_before = (week[0] - timedelta(days=7), week[0])
+    assert org_overview._compare_scale(week, week_before) == 1
+    assert org_overview._compare_scale(week, None) == 1

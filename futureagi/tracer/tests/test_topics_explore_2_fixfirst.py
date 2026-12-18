@@ -212,6 +212,17 @@ def test_answer_with_nothing_lost():
     assert fixfirst.answer_for([], 0, "want")["text"] == "Nothing lost in this window"
 
 
+def test_answer_when_every_lost_unit_is_in_hidden_topics():
+    out = fixfirst.answer_for([], 18, "want", hidden_count=3, many="runs")
+    assert out["text"] == "Others (3) · 18 runs lost"
+    assert out["value"] == 18
+
+
+def test_the_rule_sits_under_the_rows_the_answer_adds_up():
+    assert fixfirst.rule_k("short") == 2
+    assert fixfirst.rule_k("want") == 3
+
+
 def test_compact():
     assert fixfirst.compact(4100) == "4.1k"
     assert fixfirst.compact(4000) == "4k"
@@ -316,6 +327,8 @@ def test_compute_live(monkeypatch):
     assert extra["not_ranked_note"] == "Not ranked: Talk to a human (hand-off expected)"
     assert extra["hidden_count"] == 2
     assert extra["sessions"] == 60000
+    assert extra["rule_k"] == 3
+    assert extra["rule_share"] == round((5232 + 3920 + 3200) / extra["total_lost"], 4)
     lost = f"{extra['total_lost']:,}"
     assert out["scope_tag"] == f"What users want · {lost} sessions lost"
     assert out["answer"]["text"].startswith("Top 3 · ")

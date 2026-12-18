@@ -20,8 +20,47 @@ const SERVER_DIMS = {
   tool_name: "Tool",
 };
 const FALLBACK_REASON = "Can’t be split";
+// System fields the topics' server keeps per unit and can split by: its own
+// keys and the names the catalog gives some of them. Any other System
+// field (Trace Name, Tag, Service Name, Input) has no value on a topic's
+// units, so a split by it would always come back empty.
+const SERVER_SPLITS = new Set([
+  ...Object.keys(SERVER_DIMS),
+  "tool.name",
+  "gen_ai.tool.name",
+  "llm.prompt_template.version",
+]);
+const PER_USER = new Set(["user", "user_id", "user.id"]);
+const NOT_KEPT = "Not kept with topics: can’t be split";
+const PER_USER_REASON = "Per-user ID: can’t be split";
+const lowerCategory = (property) =>
+  String(property?.category ?? "").toLowerCase();
 
-const eligible = (property) => splitEligibility(property).eligible;
+function topicsReason(property) {
+  if (lowerCategory(property) !== "system") return null;
+  const key = String(property.id ?? property.key ?? "").toLowerCase();
+  if (PER_USER.has(key)) return PER_USER_REASON;
+  return SERVER_SPLITS.has(key) ? null : NOT_KEPT;
+}
+
+const eligible = (property) =>
+  splitEligibility(property).eligible && !topicsReason(property);
+
+// One row per name in each category: the catalog lists some System fields
+// twice (from traces and from spans), and "User ID Type" as "User Id Type".
+function distinctByName(properties) {
+  const seen = new Set();
+  return properties.filter((property) => {
+    const name = String(property.name ?? property.id ?? "")
+      .toLowerCase()
+      .replace(/[\s_.-]+/g, " ")
+      .trim();
+    const key = `${lowerCategory(property)}:${name}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 /**
  * `{usable, unavailable, eligible, toSplit}` for a catalog: the properties
@@ -31,7 +70,7 @@ const eligible = (property) => splitEligibility(property).eligible;
  * can't split).
  */
 export function splitPickerProperties(catalog) {
-  const listed = [...(catalog ?? [])];
+  const listed = distinctByName([...(catalog ?? [])]);
   const ids = new Set(listed.map((property) => property.id));
   const wanted = (key) => SERVER_DIMS[key] && !ids.has(key);
   const extra = SYSTEM_DIMS.filter(wanted).map((key) => ({
@@ -51,7 +90,10 @@ export function splitPickerProperties(catalog) {
       .filter((property) => !eligible(property))
       .map((property) => ({
         property,
-        reason: splitEligibility(property).reason || FALLBACK_REASON,
+        reason:
+          splitEligibility(property).reason ||
+          topicsReason(property) ||
+          FALLBACK_REASON,
       })),
     eligible,
     toSplit: (property) =>
@@ -64,18 +106,24 @@ export function splitPickerProperties(catalog) {
  * trigger and the view's title, as the picker lists them; System fields by
  * their name.
  */
-export function suggestionProperty(item) {
+export function suggestionProperty(item, catalog = []) {
   const type = item?.type === "system" ? "system" : "attribute";
   const raw = String(item?.value_type ?? "string").toLowerCase();
   let valueType = "string";
   if (raw === "number") valueType = "number";
   else if (raw === "bool" || raw === "boolean") valueType = "bool";
   const key = String(item.key);
+  // Named as the list names the same property ("Prompt Version"), so one
+  // key never reads two ways on the trigger.
+  const listed = (catalog ?? []).find(
+    (property) => String(property.id ?? property.key) === key,
+  );
+  const named = listed ? toSplitProperty(listed)?.label : null;
   return {
     key,
     type,
     value_type: valueType,
-    label: type === "attribute" ? key : String(item.label || key),
+    label: named || (type === "attribute" ? key : String(item.label || key)),
   };
 }
 
