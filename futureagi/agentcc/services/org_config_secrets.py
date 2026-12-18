@@ -25,13 +25,18 @@ compares URLs.
 import copy
 import re
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from agentcc.mcp_settings import MCP_CREDENTIAL_CHANGED, MCPTextRefused
 from agentcc.services.credential_manager import is_secret_name
-from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL, SENSITIVE_KEYS
+from agentcc.services.outbound_settings import (
+    ENCRYPTED_SENTINEL,
+    SENSITIVE_KEYS,
+    is_plaintext_guardrail_secret,
+)
 
 # The org config sections whose credentials only this module masks, in the
 # order a read masks them. The MCP section, shared with agentcc.mcp_settings,
@@ -952,6 +957,243 @@ def mask_mcp_diff_pair(old, new, shown_old, shown_new):
     return shown_old, shown_new
 
 
+def _guardrail_check_entries(guardrails: object) -> list[tuple[object, dict]]:
+    """(name, check) for each entry of a guardrails section's checks and rules.
+
+    A checks map gives each check its key as the name; a list gives the
+    check's own ``name``. These are the entries the upgrade moves plain-text
+    credentials out of (``encrypt_stored_guardrail_secrets``).
+    """
+    if not isinstance(guardrails, dict):
+        return []
+    entries: list[tuple[object, dict]] = []
+    checks = guardrails.get("checks")
+    if isinstance(checks, dict):
+        entries.extend(
+            (name, check) for name, check in checks.items() if isinstance(check, dict)
+        )
+    elif isinstance(checks, list):
+        entries.extend(
+            (check.get("name"), check) for check in checks if isinstance(check, dict)
+        )
+    rules = guardrails.get("rules")
+    if isinstance(rules, list):
+        entries.extend(
+            (rule.get("name"), rule) for rule in rules if isinstance(rule, dict)
+        )
+    return entries
+
+
+def _check_secret_places(check: dict) -> list[dict]:
+    """The dicts of one check that can hold a credential: itself and its config."""
+    places = [check]
+    if isinstance(check.get("config"), dict):
+        places.append(check["config"])
+    return places
+
+
+def _decrypted_blob(blob: bytes | memoryview | None) -> dict | None:
+    """A policy's decrypted credentials, or None when the blob cannot be read."""
+    from integrations.services.credentials import CredentialManager
+
+    if not blob:
+        return {}
+    try:
+        value = CredentialManager.decrypt(bytes(blob))
+    except (TypeError, ValueError):
+        # Missing or changed key, or a blob that is not ours.
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _paged(queryset, batch_size: int):
+    """Rows of ``queryset`` in primary-key pages, with no long transaction."""
+    last_pk = None
+    while True:
+        page_qs = queryset.order_by("pk")
+        if last_pk is not None:
+            page_qs = page_qs.filter(pk__gt=last_pk)
+        page = list(page_qs[:batch_size])
+        if not page:
+            return
+        yield from page
+        last_pk = page[-1].pk
+
+
+def _single_valued_plaintext_keys(check: dict, held: dict) -> set[str]:
+    """The plain-text credential keys of one check that hold a single value.
+
+    The encrypted blob keeps one value per check name and key, but a check can
+    hold the same key at its top level and in its config. A key whose places
+    disagree (two different plain texts, or a plain text and a placeholder
+    standing for a different encrypted value) keeps its plain text, so moving
+    it never overwrites one of the values.
+    """
+    values: dict[str, list] = {}
+    plain: set[str] = set()
+    for place in _check_secret_places(check):
+        for key, value in place.items():
+            if is_plaintext_guardrail_secret(key, value):
+                plain.add(key)
+                values.setdefault(key, []).append(value)
+            elif value == ENCRYPTED_SENTINEL and key in held:
+                values.setdefault(key, []).append(held[key])
+    return {key for key in plain if all(v == values[key][0] for v in values[key])}
+
+
+def _encrypt_policy_plaintext(policy) -> int:
+    """Move a policy's plain-text check credentials into its encrypted blob.
+
+    Returns how many values moved. The plain text wins over an encrypted value
+    already held for the same check and key that no placeholder of the check
+    stands for: it is what the gateway was being sent. A name saved more than
+    once is left alone (a push never fills it), and so is a row whose blob
+    cannot be decrypted and a key whose places in one check disagree
+    (``_single_valued_plaintext_keys``), so nothing is lost.
+    """
+    from agentcc.guardrail_settings import ambiguous_check_names
+    from integrations.services.credentials import CredentialManager
+
+    checks = policy.checks
+    if not isinstance(checks, list) or not contains_plaintext_guardrail_secret(
+        {"checks": checks}
+    ):
+        return 0
+    stored = _decrypted_blob(policy.encrypted_check_configs)
+    if stored is None:
+        return 0
+    repeated = ambiguous_check_names(checks)
+    new_checks = copy.deepcopy(checks)
+    found: dict[str, dict[str, str]] = {}
+    for check in new_checks:
+        if not isinstance(check, dict):
+            continue
+        name = check.get("name")
+        if not isinstance(name, str) or not name or name in repeated:
+            continue
+        held = stored.get(name)
+        movable = _single_valued_plaintext_keys(
+            check, held if isinstance(held, dict) else {}
+        )
+        for place in _check_secret_places(check):
+            for key, value in list(place.items()):
+                if key in movable and is_plaintext_guardrail_secret(key, value):
+                    found.setdefault(name, {})[key] = value
+                    place[key] = ENCRYPTED_SENTINEL
+    if not found:
+        return 0
+    for name, values in found.items():
+        held = stored.get(name)
+        stored[name] = {**(held if isinstance(held, dict) else {}), **values}
+    try:
+        blob = CredentialManager.encrypt(stored)
+    except (TypeError, ValueError):
+        # No usable encryption key: keep the plain text (a push still sends
+        # it) rather than fail the upgrade.
+        return 0
+    type(policy)._base_manager.filter(pk=policy.pk).update(
+        checks=new_checks,
+        encrypted_check_configs=blob,
+    )
+    policy.checks = new_checks
+    return sum(len(values) for values in found.values())
+
+
+def _encrypt_config_plaintext(config, policy_model, policies: dict) -> int:
+    """Replace an org config's plain-text check credentials with the placeholder.
+
+    Only a value a push puts back unchanged is replaced: the check links a
+    policy of the same org (``_policy``) that holds the same value for that
+    check name and destination. Anything else keeps its plain text, which a
+    push sends as before. Returns how many values were replaced.
+    """
+    from agentcc.services.config_push import _inject_guardrail_credentials
+
+    guardrails = config.guardrails
+    if not contains_plaintext_guardrail_secret(guardrails):
+        return 0
+    new_guardrails = copy.deepcopy(guardrails)
+    replaced = 0
+    for name, check in _guardrail_check_entries(new_guardrails):
+        pid = check.get("_policy")
+        if not name or not pid:
+            continue
+        places = [
+            (place, key)
+            for place in _check_secret_places(check)
+            for key, value in place.items()
+            if is_plaintext_guardrail_secret(key, value)
+        ]
+        if not places:
+            continue
+        pid = str(pid)
+        if pid not in policies:
+            policies[pid] = (
+                policy_model._base_manager.filter(
+                    pk=pid, organization_id=config.organization_id
+                ).first()
+                if _is_uuid(pid)
+                else None
+            )
+        policy = policies[pid]
+        if policy is None:
+            continue
+        candidate = copy.deepcopy(check)
+        for place in _check_secret_places(candidate):
+            for key, value in list(place.items()):
+                if is_plaintext_guardrail_secret(key, value):
+                    place[key] = ENCRYPTED_SENTINEL
+        # The placeholder is kept only when a push sends exactly what it sent
+        # before: both versions are filled the way a push fills them.
+        pushed_before = {name: copy.deepcopy(check)}
+        pushed_after = {name: copy.deepcopy(candidate)}
+        for pushed in (pushed_before, pushed_after):
+            _inject_guardrail_credentials(
+                pushed, config.organization_id, policies=[policy]
+            )
+        if pushed_after != pushed_before:
+            continue
+        check.clear()
+        check.update(candidate)
+        replaced += len(places)
+    if replaced:
+        type(config)._base_manager.filter(pk=config.pk).update(
+            guardrails=new_guardrails
+        )
+    return replaced
+
+
+def _is_uuid(value: str) -> bool:
+    import uuid
+
+    try:
+        uuid.UUID(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def encrypt_stored_guardrail_secrets(
+    policy_model, config_model, *, batch_size: int = 500
+) -> dict[str, int]:
+    """Encrypt guardrail credentials that existing rows hold in plain text.
+
+    Run by a data migration when a key joins ``SENSITIVE_KEYS``: reads mask
+    every such value, and a save keeps a masked value only when an encrypted
+    copy exists. Policies go first, so each org config placeholder points at an
+    encrypted value its linked policy already holds. Rows are read in
+    primary-key pages, each written on its own; a second run changes nothing.
+    """
+    page_size = max(1, int(batch_size))
+    stats = {"policy_values": 0, "config_values": 0}
+    for policy in _paged(policy_model._base_manager.all(), page_size):
+        stats["policy_values"] += _encrypt_policy_plaintext(policy)
+    for config in _paged(config_model._base_manager.all(), page_size):
+        # Policies are looked up per org config row, so the cache stays small.
+        stats["config_values"] += _encrypt_config_plaintext(config, policy_model, {})
+    return stats
+
+
 def _is_guardrail_secret_key(key: object) -> bool:
     if not isinstance(key, str):
         return False
@@ -961,33 +1203,18 @@ def _is_guardrail_secret_key(key: object) -> bool:
     return normalized in _EXTRA_SECRET_NAMES
 
 
-def _has_secret_value(value: object) -> bool:
-    if isinstance(value, str):
-        return bool(value.strip())
-    return value not in (None, [], {})
-
-
-def _is_plaintext_secret_value(value: object) -> bool:
-    if not _has_secret_value(value):
-        return False
-    if isinstance(value, str):
-        return value.strip() != ENCRYPTED_SENTINEL
-    if isinstance(value, dict):
-        return any(_is_plaintext_secret_value(v) for v in value.values())
-    if isinstance(value, list):
-        return any(_is_plaintext_secret_value(v) for v in value)
-    return True
-
-
 def contains_plaintext_guardrail_secret(node: object) -> bool:
-    """Return True if ``node`` contains any non-sentinel plaintext secret value."""
+    """Whether ``node`` holds a guardrail credential in plain text, at any depth.
+
+    Uses the one rule a save encrypts by (``is_plaintext_guardrail_secret``),
+    so anything this finds a read masks and a save can restore.
+    """
     if isinstance(node, dict):
-        for key, item in node.items():
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(item):
-                return True
-            if contains_plaintext_guardrail_secret(item):
-                return True
-        return False
+        return any(
+            is_plaintext_guardrail_secret(key, item)
+            or contains_plaintext_guardrail_secret(item)
+            for key, item in node.items()
+        )
     if isinstance(node, list):
         return any(contains_plaintext_guardrail_secret(item) for item in node)
     return False
@@ -995,31 +1222,29 @@ def contains_plaintext_guardrail_secret(node: object) -> bool:
 
 def _mask_guardrail_node(node: object) -> object:
     if isinstance(node, dict):
-        masked: dict[object, object] = {}
-        for key, item in node.items():
-            if _is_guardrail_secret_key(key) and _has_secret_value(item):
-                if isinstance(item, dict):
-                    # Preserve nested dict shape while masking every non-empty leaf.
-                    masked[key] = {
-                        k: (ENCRYPTED_SENTINEL if _has_secret_value(v) else v)
-                        for k, v in item.items()
-                    }
-                else:
-                    masked[key] = ENCRYPTED_SENTINEL
-            else:
-                masked[key] = _mask_guardrail_node(item)
-        return masked
+        return {
+            key: (
+                ENCRYPTED_SENTINEL
+                if is_plaintext_guardrail_secret(key, item)
+                else _mask_guardrail_node(item)
+            )
+            for key, item in node.items()
+        }
     if isinstance(node, list):
         return [_mask_guardrail_node(item) for item in node]
     return node
 
 
 def mask_guardrail_secrets(guardrails: object) -> object:
-    """Recursively mask sensitive guardrail credentials at every depth.
+    """A copy of a guardrails section with each stored credential masked.
 
-    Covers nested check/rule configs (e.g. ``checks.<name>.config.api_key``),
-    key policies, and credentials stored one level up (e.g.
-    ``checks.<name>.api_key`` or top-level ``guardrails.api_key``).
+    Masks exactly what a save encrypts (``is_plaintext_guardrail_secret``), at
+    every depth: nested check and rule configs (``checks.<name>.config.auth.
+    api_key``, ``config.headers.Authorization``), credentials one level up
+    (``checks.<name>.api_key``) and on the section itself. A mapping is walked,
+    never masked whole, so check names and settings such as ``max_secrets``
+    stay as they are. A save that sends the placeholder back keeps the
+    encrypted value.
     """
     if not isinstance(guardrails, dict):
         return guardrails
@@ -1109,3 +1334,68 @@ def scrub_existing_guardrail_secrets(organization=None) -> dict[str, int]:
         "rows_scrubbed": rows_scrubbed,
         "secrets_migrated": secrets_migrated,
     }
+
+
+MASK_STEM = "__encrypted__"
+_MASK_FINGERPRINT_LEN = 16
+_MASK_TOKEN_RE = re.compile(
+    re.escape(MASK_STEM) + rf"(?:[0-9a-f]{{{_MASK_FINGERPRINT_LEN}}})?"
+)
+_MCP_MANAGED_TOOLS_SECTIONS = ("managed_tools", "managedTools")
+
+
+def is_mask(value: object) -> bool:
+    """Return True when ``value`` is a read-back secret mask sentinel."""
+    return isinstance(value, str) and _MASK_TOKEN_RE.fullmatch(value) is not None
+
+
+def _clear_mcp_secret_leaf(container: dict[str, object], key: str) -> None:
+    """Decrypt an inline ``enc::`` ciphertext leaf in place, or drop an unreadable one."""
+    from agentcc.models.mcp_credential import _is_fernet_token
+    from agentcc.services.credential_manager import ENCRYPTED_PREFIX, decrypt_token
+
+    value = container.get(key)
+    if not isinstance(value, str) or not value.startswith(ENCRYPTED_PREFIX):
+        return
+    try:
+        container[key] = decrypt_token(value)
+    except Exception:  # noqa: BLE001 - unreadable ciphertext is dropped rather than sent literally
+        if _is_fernet_token(value[len(ENCRYPTED_PREFIX) :]):
+            del container[key]
+
+
+def clear_mcp_secrets(mcp):
+    """Return a deep copy of an ``mcp`` section with inline ``enc::`` secrets decrypted.
+
+    Well-formed Fernet tokens that cannot be decrypted with the current key are
+    removed (matching push behavior), while clear values are preserved as-is.
+    The input ``mcp`` mapping is never mutated.
+    """
+    if not isinstance(mcp, Mapping):
+        return mcp
+    clear = copy.deepcopy(dict(mcp))
+    servers = clear.get("servers")
+    if isinstance(servers, dict):
+        for server in servers.values():
+            if not isinstance(server, dict):
+                continue
+            auth = server.get("auth")
+            if isinstance(auth, dict):
+                for key in ("token", "key"):
+                    if key in auth:
+                        _clear_mcp_secret_leaf(auth, key)
+            credential = server.get("credential")
+            secret = credential.get("secret") if isinstance(credential, dict) else None
+            if isinstance(secret, dict) and "value" in secret:
+                _clear_mcp_secret_leaf(secret, "value")
+    for section in _MCP_MANAGED_TOOLS_SECTIONS:
+        managed = clear.get(section)
+        credentials = managed.get("credentials") if isinstance(managed, dict) else None
+        if isinstance(credentials, dict):
+            for entry in credentials.values():
+                if not isinstance(entry, dict):
+                    continue
+                secret = entry.get("secret")
+                if isinstance(secret, dict) and "value" in secret:
+                    _clear_mcp_secret_leaf(secret, "value")
+    return clear

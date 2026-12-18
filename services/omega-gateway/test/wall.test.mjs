@@ -371,6 +371,23 @@ test("the compiler is strict: a typo can never widen the wall", () => {
     assert.throws(() => compile(source), reason);
 });
 
+test("manifest compiler accepts eeOnly /os routes and keeps them closed on the browser surface", () => {
+  const { triggerSignature } = fixturePolicy();
+  const withOsEeOnly = {
+    ...raw,
+    eeOnly: [
+      ...raw.eeOnly,
+      { ...raw.eeOnly[0], method: "GET", path: "/os/connectors" },
+      { ...raw.eeOnly[0], method: "GET", path: "/os/custom-connectors" },
+    ],
+  };
+  const compiled = compileConsoleRouteManifest(withOsEeOnly, {
+    triggerSignatureRoutes: triggerSignature,
+  });
+  assert.equal(decide("GET", "/os/connectors", compiled).allowed, false);
+  assert.equal(decide("GET", "/os/custom-connectors", compiled).allowed, false);
+});
+
 test("a member can read a listed read-only route while related paths and other methods stay closed", () => {
   const readOnly = "/workspace/x-fixture/platform";
   const status = decide("GET", readOnly);

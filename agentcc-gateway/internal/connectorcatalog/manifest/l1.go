@@ -119,7 +119,9 @@ var knownFixedNonCustomerHosts = map[string]string{
 
 // selfHostedAppIDs lists self-hosted products whose active REST providers carry
 // customer credentials and therefore MUST declare a customer host_selector
-// credential part instead of routing to a single hard-coded origin.
+// credential part instead of routing to a single hard-coded origin. That part
+// must use hostMatch "self_hosted": customers run these products on their own
+// domains, so a vendor-domain allowlist would refuse every real instance.
 var selfHostedAppIDs = map[string]bool{
 	"jenkins":            true,
 	"discourse":          true,
@@ -142,6 +144,10 @@ var selfHostedAppIDs = map[string]bool{
 	"backstage":          true,
 	"backstage-spotify":  true,
 	"gitlab-self-hosted": true,
+	"woocommerce":        true,
+	"ghost-cms":          true,
+	"metabase":           true,
+	"elasticsearch":      true,
 }
 
 func matchesHostOrSubdomain(host, blocked string) bool {
@@ -235,8 +241,16 @@ func checkRestDemoOrigins(p *Provider, tools []Tool) []error {
 	if strings.TrimSpace(p.HostKind) == "" {
 		errs = append(errs, fmt.Errorf("%s: active REST provider %s/%s must declare hostKind (vendor_saas or self_hosted)", p.path, p.App, p.ID))
 	}
-	if (p.HostKind == "self_hosted" || selfHostedAppIDs[strings.ToLower(strings.TrimSpace(p.App))]) && hasSecretCredential && !hasHostSelector {
+	selfHostedApp := p.HostKind == "self_hosted" || selfHostedAppIDs[strings.ToLower(strings.TrimSpace(p.App))]
+	if selfHostedApp && hasSecretCredential && !hasHostSelector {
 		errs = append(errs, fmt.Errorf("%s: self-hosted REST provider %s/%s carries secret credentials without a host_selector credential part", p.path, p.App, p.ID))
+	}
+	if selfHostedApp {
+		for _, cp := range p.Auth.CredentialParts {
+			if cp.Kind == "host_selector" && cp.HostMatch != "self_hosted" {
+				errs = append(errs, fmt.Errorf("%s: self-hosted REST provider %s/%s host_selector %s has hostMatch %q, want \"self_hosted\" so a customer's own instance is accepted", p.path, p.App, p.ID, cp.Name, cp.HostMatch))
+			}
+		}
 	}
 	for i, t := range tools {
 		if len(t.InputSchema) == 0 {

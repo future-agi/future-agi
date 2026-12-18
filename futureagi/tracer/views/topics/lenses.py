@@ -1,0 +1,303 @@
+"""
+A project's own lenses.
+
+POST   /tracer/topics/lenses/            add a lens
+POST   /tracer/topics/lenses/preview/    try a lens on a few sessions first
+
+A new lens is sorted over the project's sessions, so adding one needs Topics
+live for the project and answers 409 until Topics is turned on. Trying a lens
+reads a few sessions with the model and stores nothing; it works before
+Topics is on, and its model spend is charged as AI credits.
+
+Every view needs the topics entitlement, answers 404 while Topics is off for
+the caller's organization, and reads only projects in the caller's
+organization and workspace. Both need write access to the workspace; trying
+a lens also needs the model gate and a place in the organization's hourly
+bound.
+"""
+
+import re
+from datetime import timedelta
+from typing import cast
+
+import structlog
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_serializers import ApiErrorResponseSerializer
+from tfc.utils.general_methods import GeneralMethods
+from tracer.models.topics import TopicConfig
+from tracer.serializers.topics import (
+    BUILTIN_LENSES,
+    MAX_LENSES,
+    TopicLensCreatedResponseSerializer,
+    TopicLensPreviewRequestSerializer,
+    TopicLensPreviewResponseSerializer,
+)
+from tracer.serializers.topics_setup import TopicLensCreateV2RequestSerializer
+from tracer.services.topics import setup_preview
+from tracer.services.topics.gate import topics_gated
+from tracer.views._license import TopicsLicenseRequired
+from tracer.views.topics._common import (
+    ERROR_RESPONSES,
+    charge,
+    credits_refused,
+    lens_ids,
+    model_gate,
+    rate_limited,
+    request_organization,
+    scoped_project,
+    topics_off,
+    within_hourly_bound,
+)
+
+logger = structlog.get_logger(__name__)
+
+LENS_PREVIEWS_PER_HOUR = 30
+LENS_PREVIEW_BOUND = "lens_preview"
+LENS_ID_CHARS = 56
+UNREAD = "The sessions couldn't be read right now. Try again shortly."
+NOT_STARTED = "The grouping couldn't be started. Try again shortly."
+ESTIMATE_DAYS = 30
+
+
+def _start_lens_backfill(project_id: str, organization_id: str, lens_id: str) -> str:
+    from tfc.temporal.topics.starters import start_lens_backfill
+    from tracer.views.topics.enable import settled
+
+    started = settled(start_lens_backfill(project_id, organization_id, lens_id))
+    # settled() hands back the starter's own result, a str.
+    return cast(str, started)
+
+
+def _estimate(project, config: TopicConfig, organization) -> dict:
+    """Units a month the new lens sorts (from the facts Topics read in the
+    last 30 days, scaled by the coverage) and what that costs."""
+    now = timezone.now()
+    rate = max(float(config.coverage_rate or 0), 0.01)
+    try:
+        from tracer.services.topics import store
+
+        read = store.facts(
+            project,
+            unit=getattr(config, "unit", None) or setup_preview.SESSIONS,
+            window=(now - timedelta(days=ESTIMATE_DAYS), now),
+        ).count()
+    except ImportError:
+        read = 0
+    sessions_per_month = round(read / rate)
+    credits = setup_preview.credits_for(
+        min(sessions_per_month, setup_preview.BACKFILL_MAX_UNITS),
+        organization,
+        getattr(config, "reading_model", None) or "fast",
+    )
+    return {"sessions_per_month": sessions_per_month, "credits_per_month": credits}
+
+
+def _forget_lens(project, lens_id: str) -> None:
+    """Takes back a lens whose sorting could not be started."""
+    with transaction.atomic():
+        config = (
+            TopicConfig.objects.select_for_update(of=("self",))
+            .filter(project=project)
+            .first()
+        )
+        if config is None:
+            return
+        config.lenses = [
+            lens
+            for lens in config.lenses or []
+            if not (isinstance(lens, dict) and lens.get("id") == lens_id)
+        ]
+        progress = dict(config.backfill_progress or {})
+        lenses = dict(progress.get("lenses") or {})
+        lenses.pop(lens_id, None)
+        progress["lenses"] = lenses
+        config.backfill_progress = progress
+        config.save(update_fields=["lenses", "backfill_progress", "updated_at"])
+
+
+def _new_lens_id(name: str, taken: set[str]) -> str:
+    """An id for a new lens from its name: lowercase letters, digits and -,
+    unlike any lens's id."""
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:LENS_ID_CHARS]
+    base = base.strip("-") or "lens"
+    lens_id, n = base, 2
+    while lens_id in taken or lens_id in BUILTIN_LENSES:
+        lens_id = f"{base}-{n}"
+        n += 1
+    return lens_id
+
+
+class TopicLensCreateView(TopicsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @topics_gated
+    @validated_request(
+        request_serializer=TopicLensCreateV2RequestSerializer,
+        responses={
+            200: TopicLensCreatedResponseSerializer,
+            409: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+            **ERROR_RESPONSES,
+        },
+    )
+    def post(self, request):
+        """Add a lens of the project's own: a question its sessions are
+        sorted by. Its sorting starts at once: this week first, then the
+        rest of the last 30 days. Returns the new lens's id and what sorting
+        a month costs."""
+        data = request.validated_data
+        organization = request_organization(request)
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        denied = model_gate(self._gm, organization)
+        if denied:
+            return denied
+        with transaction.atomic():
+            configs = TopicConfig.objects.select_for_update(of=("self",))
+            config = configs.filter(project=project).first()
+            off = topics_off(self._gm, config)
+            if off:
+                return off
+            # topics_off answers 409 when the project has no config.
+            assert config is not None
+            lenses = list(config.lenses or BUILTIN_LENSES)
+            if len(lenses) >= MAX_LENSES:
+                return self._gm.bad_request(
+                    f"A project can have up to {MAX_LENSES} lenses."
+                )
+            lens_id = _new_lens_id(data["name"], set(lens_ids(config)))
+            lens = {
+                "id": lens_id,
+                "name": data["name"],
+                "question": data["question"],
+                "mode": data["mode"],
+                "labels": data["labels"],
+                "enabled": True,
+            }
+            if data.get("from"):
+                lens["from"] = data["from"]
+            config.lenses = [*lenses, lens]
+            progress = dict(config.backfill_progress or {})
+            progress["lenses"] = {
+                **(progress.get("lenses") or {}),
+                lens_id: {
+                    "done": 0,
+                    "total": None,
+                    "started_at": timezone.now().isoformat(),
+                    "finished_at": None,
+                },
+            }
+            config.backfill_progress = progress
+            config.save(update_fields=["lenses", "backfill_progress", "updated_at"])
+        try:
+            _start_lens_backfill(str(project.id), str(organization.id), lens_id)
+        except Exception:
+            logger.exception(
+                "topics_lens_backfill_not_started",
+                project_id=str(project.id),
+                lens=lens_id,
+            )
+            _forget_lens(project, lens_id)
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE, NOT_STARTED
+            )
+        return self._gm.success_response(
+            {
+                "lens_id": lens_id,
+                "status": "sorting",
+                "estimate": _estimate(project, config, organization),
+            }
+        )
+
+
+class TopicLensPreviewView(TopicsLicenseRequired, APIView):
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @topics_gated
+    @validated_request(
+        request_serializer=TopicLensPreviewRequestSerializer,
+        responses={
+            200: TopicLensPreviewResponseSerializer,
+            422: ApiErrorResponseSerializer,
+            429: ApiErrorResponseSerializer,
+            503: ApiErrorResponseSerializer,
+            **ERROR_RESPONSES,
+        },
+    )
+    def post(self, request):
+        """Read a few of the project's sessions through a lens before adding
+        it: each session's opening words and the label the lens gives it.
+        Nothing is stored."""
+        from tracer.services.filter_principal_context import (
+            bind_request_my_annotations_principal,
+        )
+        from tracer.services.instant_eval_rows import PopulationUnavailable
+
+        data = request.validated_data
+        organization = request_organization(request)
+        project = scoped_project(request, data["project_id"])
+        if project is None:
+            return self._gm.not_found("Project not found")
+        denied = model_gate(self._gm, organization)
+        if denied:
+            return denied
+        if not within_hourly_bound(
+            LENS_PREVIEW_BOUND, organization.id, LENS_PREVIEWS_PER_HOUR
+        ):
+            return rate_limited(
+                self._gm, "Too many lens previews this hour. Try again later."
+            )
+        refused = credits_refused(self._gm, organization, project)
+        if refused:
+            return refused
+        try:
+            from ee.agenthub.insights.llm import InsightModelError, Spend
+            from ee.agenthub.topics import lens_preview
+        except ImportError:
+            return self._gm.custom_error_response(
+                status.HTTP_403_FORBIDDEN,
+                "Topics is not available in this edition.",
+                code="feature_unavailable",
+            )
+        config = TopicConfig.objects.filter(project=project).first()
+        scope = list(config.scope_filters or []) if config else []
+        spend = Spend()
+        try:
+            rows = lens_preview.preview(
+                str(project.id),
+                question=data["question"],
+                mode=data["mode"],
+                labels=data["labels"],
+                scope_filters=bind_request_my_annotations_principal(request, scope),
+                redact_pii=bool(config and config.redact_pii),
+                sample_size=data["sample_size"],
+                spend=spend,
+                unit=setup_preview.unit_for(project),
+            )
+        except InsightModelError:
+            logger.warning("topics_lens_preview_unread", project_id=str(project.id))
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE, UNREAD, code="topics_unavailable"
+            )
+        except PopulationUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "These sessions can't be counted right now. Try again.",
+                code="population_unavailable",
+            )
+        except Exception:
+            logger.exception("topics_lens_preview_failed", project_id=str(project.id))
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE, UNREAD, code="topics_unavailable"
+            )
+        charge(organization, spend, "topics_lens_preview", project.id)
+        return self._gm.success_response({"rows": rows})

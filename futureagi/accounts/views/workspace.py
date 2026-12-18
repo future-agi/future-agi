@@ -32,6 +32,7 @@ from accounts.serializers.contracts import (
     WorkspaceUpdateRequestSerializer,
     WorkspaceUpdateResponseSerializer,
 )
+from accounts.services.invite_identity import InviteAddressRefused
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _refuse_peer_workspace_admin_rows,
@@ -45,6 +46,7 @@ from accounts.services.workspace_membership import (
 )
 from accounts.utils import (
     lock_account_and_membership,
+    persist_pending_org_invite,
     resolve_org,
     resolve_org_role,
     workspace_invite_has_deactivated_account,
@@ -293,6 +295,12 @@ def _deliver_workspace_emails(
                 user_id=user_id,
                 error_type=type(exc).__name__,
             )
+
+
+def _name_from_email(email):
+    """The display name given to an account created from an invite address."""
+    name = re.sub(r"[0-9._-]+", " ", email.split("@")[0])
+    return " ".join(word.capitalize() for word in name.split())
 
 
 class WorkspaceManagementView(APIView):
@@ -1081,6 +1089,16 @@ class WorkspaceManagementView(APIView):
                 workspace=locked_workspace
             ).update(is_active=False)
 
+            from tracer.services.attachments.retention import (
+                fence_workspace,
+                run_deletion_hook,
+            )
+
+            # Deny attachment reads in every project of the workspace; the lifecycle
+            # sweep then tombstones their occurrences and the erase drain the bytes.
+            # The hook runs in a savepoint, so it never fails the delete.
+            run_deletion_hook(fence_workspace, workspace_id=locked_workspace.id)
+
         # Revoke any keys stored while the delete ran; keys already confirmed in
         # the first pass are skipped, and each late key is attempted on the
         # gateway and marked revoked locally.
@@ -1422,7 +1440,11 @@ class WorkspaceMembershipView(APIView):
                     if org_membership:
                         target_user = org_membership.user
                     else:
-                        # Check if user exists in another organization
+                        # An address whose account is in another
+                        # organization gets a real invite that waits for its
+                        # accept, as on /accounts/organization/invite/, and the
+                        # same answer as an unknown address. Its own
+                        # organization is not changed.
                         user_in_other_org = (
                             User.objects.filter(email__iexact=user_email)
                             .exclude(organization=organization)
@@ -1430,77 +1452,51 @@ class WorkspaceMembershipView(APIView):
                         )
 
                         if user_in_other_org:
-                            transaction.set_rollback(True)
-                            return self._gm.bad_request(
-                                get_error_message("CANNOT_INVITE_ADDRESS")
+                            from accounts.views.rbac_views import (
+                                invite_account_from_another_org,
                             )
-                            # User exists in another organization - invite them to this organization
+
                             try:
-                                # Check if already invited
-                                existing_invite = OrganizationMembership.objects.filter(
-                                    user=user_in_other_org,
-                                    organization=organization,
-                                    is_active=True,
-                                ).first()
-
-                                if not existing_invite:
-                                    # Determine organization role for invitation
-                                    if user_role in organization_level_roles:
-                                        org_role = user_role
-                                    else:
-                                        # Role is workspace-level, don't set organization role
-                                        # User will only have workspace-level access
-                                        org_role = None
-
-                                    # Create invitation to organization
-                                    OrganizationMembership.objects.create(
-                                        user=user_in_other_org,
-                                        organization=organization,
-                                        role=org_role,
-                                        invited_by=user,
-                                        is_active=True,
-                                    )
-
-                                target_user = user_in_other_org
-
-                                # Send invitation email to existing user
-                                ssl_context = ssl.create_default_context()
-                                email_helper(
-                                    f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                                    "existing_user_invite.html",
-                                    {
-                                        "org_name": organization.display_name
-                                        or organization.name,
-                                        "workspace_name": workspace.name,
-                                        "invited_by": user.name,
-                                        "app_url": settings.APP_URL,
-                                        "ssl": ssl_context,
-                                    },
-                                    [user_email],
+                                invite_account_from_another_org(
+                                    organization,
+                                    user,
+                                    user_email,
+                                    (
+                                        Level.from_string(user_role)
+                                        if user_role in organization_level_roles
+                                        else Level.VIEWER
+                                    ),
+                                    [
+                                        {
+                                            "workspace_id": str(workspace.id),
+                                            "level": stored_level,
+                                        }
+                                    ],
+                                    below_admin=not has_org_permission,
                                 )
-                            except Exception as e:
-                                logger.error(
-                                    "workspace_existing_member_invite_failed",
-                                    workspace_id=str(workspace.id),
-                                    error_type=type(e).__name__,
-                                )
+                            except InviteAddressRefused:
                                 errors.append(
                                     {
                                         "email": user_email,
-                                        "error": INVITE_FAILED_MESSAGE,
+                                        "error": get_error_message(
+                                            "CANNOT_INVITE_ADDRESS"
+                                        ),
                                     }
                                 )
                                 continue
+                            added_users.append(
+                                {
+                                    "email": user_email,
+                                    "name": _name_from_email(user_email),
+                                    "role": stored_role,
+                                    "action": "added",
+                                }
+                            )
+                            continue
                         else:
                             # Create new user for this organization
                             try:
-                                # Extract name from email (username part)
-                                username = user_email.split("@")[0]
-                                # Remove numbers and special characters, capitalize first letter of each word
-                                name = re.sub(r"[0-9._-]+", " ", username)
-                                name = " ".join(
-                                    word.capitalize() for word in name.split()
-                                )
+                                name = _name_from_email(user_email)
 
                                 # Determine organization role
                                 if user_role in organization_level_roles:
@@ -1528,6 +1524,16 @@ class WorkspaceMembershipView(APIView):
                                     # Account has no usable password until the invitee sets one via the link
                                     target_user.set_unusable_password()
                                     target_user.save()
+
+                                # The accept link needs a pending invite.
+                                persist_pending_org_invite(
+                                    organization=organization,
+                                    target_email=user_email,
+                                    org_role=org_role,
+                                    workspace_role=stored_role,
+                                    workspaces=[workspace],
+                                    invited_by=user,
+                                )
 
                                 uidb64 = urlsafe_base64_encode(
                                     force_bytes(target_user.pk)

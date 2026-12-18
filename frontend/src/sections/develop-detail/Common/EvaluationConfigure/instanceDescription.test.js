@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  configDescriptionField,
   displayEvalDescription,
   readInstanceDescription,
 } from "./instanceDescription";
@@ -20,6 +21,12 @@ describe("evaluation instance description", () => {
         config: { description: "Saved in config" },
       }),
     ).toBe("Saved in config");
+    expect(
+      readInstanceDescription({
+        description: "Template blurb",
+        storedBinding: { config: { description: "Saved on the binding" } },
+      }),
+    ).toBe("Saved on the binding");
     expect(readInstanceDescription({ description: "Template blurb" })).toBe("");
   });
 
@@ -33,5 +40,15 @@ describe("evaluation instance description", () => {
     expect(displayEvalDescription({ description: "Template blurb" })).toBe(
       "Template blurb",
     );
+  });
+
+  it("writes config.description only for an applicable string, including empty", () => {
+    expect(configDescriptionField("Saved note", true)).toEqual({
+      description: "Saved note",
+    });
+    expect(configDescriptionField("", true)).toEqual({ description: "" });
+    expect(configDescriptionField("", false)).toEqual({});
+    expect(configDescriptionField(undefined, true)).toEqual({});
+    expect(configDescriptionField("Saved note", false)).toEqual({});
   });
 });

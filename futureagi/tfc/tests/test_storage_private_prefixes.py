@@ -194,3 +194,25 @@ def test_startup_tighten_closes_its_transport_when_storage_fails(monkeypatch):
         is False
     )
     transport.clear.assert_called_once_with()
+
+
+def test_app_config_skips_storage_policy_tighten_for_inline_python(monkeypatch):
+    import sys
+
+    from tfc.apps import TfcConfig
+    from tfc.utils import storage_client
+
+    called = False
+
+    def fail_if_called(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("should not contact MinIO during python -c startup")
+
+    monkeypatch.setattr(sys, "argv", ["-c"])
+    monkeypatch.setattr(
+        storage_client, "tighten_bundled_bucket_policy_on_startup", fail_if_called
+    )
+
+    TfcConfig._tighten_bundled_storage_policy()
+    assert called is False
