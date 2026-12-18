@@ -966,6 +966,14 @@ class TestCreateNode:
 # ── update_node ────────────────────────────────────────────────────────
 
 
+@pytest.fixture
+def node_as_llm(node, llm_node_template):
+    """Re-point `node` to the llm_prompt template: only llm_prompt nodes take a prompt."""
+    node.node_template = llm_node_template
+    node.save(skip_validation=True)
+    return node
+
+
 @pytest.mark.unit
 class TestUpdateNode:
     def test_update_name_only(self, db, node, user, organization, workspace):
@@ -1092,6 +1100,7 @@ class TestUpdateNode:
             output_port.refresh_from_db()
             assert output_port.deleted
 
+    @pytest.mark.usefixtures("node_as_llm")
     @pytest.mark.parametrize("relink", [False, True], ids=["edit", "relink"])
     def test_patch_locks_templates_before_first_port_write(
         self,
@@ -1181,6 +1190,7 @@ class TestUpdateNode:
         [(False, False), (True, False), (True, True)],
         ids=["attach-draft", "edit-draft", "commit-draft"],
     )
+    @pytest.mark.usefixtures("node_as_llm")
     def test_draft_write_preserves_selection(
         self,
         node,
@@ -1226,6 +1236,7 @@ class TestUpdateNode:
             assert draft.commit_message == "Updated draft"
         assert draft.is_default
 
+    @pytest.mark.usefixtures("node_as_llm")
     @pytest.mark.parametrize("linked", [False, True], ids=["attach", "edit"])
     def test_patch_forks_draft_committed_before_parent_lock(
         self, node, user, organization, workspace, monkeypatch, linked
@@ -1262,6 +1273,7 @@ class TestUpdateNode:
         assert fork.original_template_id == template.pk
         assert fork.prompt_config_snapshot["messages"] == data["messages"]
 
+    @pytest.mark.usefixtures("node_as_llm")
     @pytest.mark.django_db(transaction=True)
     def test_patch_reads_draft_flag_under_version_lock(
         self, node, user, organization, workspace
@@ -1297,6 +1309,7 @@ class TestUpdateNode:
         assert fork.template_version == "v2"
         assert fork.prompt_config_snapshot["messages"] == data["messages"]
 
+    @pytest.mark.usefixtures("node_as_llm")
     def test_post_commit_version_sync_keeps_patch_ports(
         self,
         node,
