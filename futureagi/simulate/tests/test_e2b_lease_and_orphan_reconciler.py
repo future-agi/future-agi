@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import types
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from django.conf import settings as django_settings
+from django.test import override_settings
 
 if not django_settings.configured:
     django_settings.configure()
@@ -28,9 +30,9 @@ _E2B_TEST_SETTINGS: dict[str, Any] = {
 
 
 @pytest.fixture(autouse=True)
-def _e2b_test_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key, value in _E2B_TEST_SETTINGS.items():
-        monkeypatch.setattr(django_settings, key, value, raising=False)
+def _e2b_test_settings() -> Iterator[None]:
+    with override_settings(**_E2B_TEST_SETTINGS):
+        yield
 
 
 def _install_fake_e2b(sandbox_cls: Any) -> dict[str, Any]:
@@ -275,3 +277,37 @@ def test_reconcile_orphaned_sandboxes_dry_run_and_list_error_fail_open() -> None
     )
     assert err_counts["errors"] == 1
     assert err_counts["deleted"] == 0
+
+
+def test_renew_active_sandbox_lease_never_shortens_longer_lease() -> None:
+    from simulate.services.hosted_sandbox.orphan_reconciler import (
+        renew_active_sandbox_lease,
+    )
+
+    renewed: list[tuple[str, int]] = []
+    provider = SimpleNamespace(
+        supports_lease_renewal=True,
+        renew_ttl=lambda sbx, ttl: renewed.append((sbx.id, ttl)),
+    )
+    sbx = SimpleNamespace(id="sb-long")
+    now = datetime.now(UTC)
+
+    assert (
+        renew_active_sandbox_lease(
+            provider,
+            sbx,
+            current_expires_at=now + timedelta(seconds=7200),
+        )
+        is False
+    )
+    assert renewed == []
+
+    assert (
+        renew_active_sandbox_lease(
+            provider,
+            sbx,
+            current_expires_at=now + timedelta(seconds=300),
+        )
+        is True
+    )
+    assert renewed == [("sb-long", 1800)]

@@ -27,9 +27,17 @@ def is_futureagi_managed_sandbox(metadata: Mapping[str, Any] | None) -> bool:
 
 
 def renew_active_sandbox_lease(
-    provider: Any, sandbox: Any, ttl_seconds: int | None = None
+    provider: Any,
+    sandbox: Any,
+    ttl_seconds: int | None = None,
+    *,
+    current_expires_at: datetime | None = None,
 ) -> bool:
-    """Best-effort bounded lease renewal during active sandbox polling (fail-open)."""
+    """Best-effort bounded lease renewal during active sandbox polling (fail-open).
+
+    Skips renewal when ``current_expires_at`` already meets or exceeds the target
+    lease TTL so a longer sandbox lease is never shortened.
+    """
     if provider is None or sandbox is None:
         return False
     if not getattr(provider, "supports_lease_renewal", True):
@@ -41,6 +49,15 @@ def renew_active_sandbox_lease(
         int(ttl_seconds) if ttl_seconds is not None and ttl_seconds > 0 else 1800
     )
     lease_ttl = effective_e2b_lease_ttl(requested)
+    if current_expires_at is not None:
+        now = timezone.now()
+        exp = (
+            current_expires_at.replace(tzinfo=UTC)
+            if current_expires_at.tzinfo is None
+            else current_expires_at
+        )
+        if (exp - now).total_seconds() >= lease_ttl:
+            return False
     try:
         renew_fn(sandbox, lease_ttl)
     except Exception:  # noqa: BLE001 - transient lease renewal error must not abort a healthy run

@@ -10568,8 +10568,13 @@ class HostedHarnessGateway:
         # then replaces the unhealthy sandbox using the normal infrastructure retry budget.
         authoring_changed = self._sync_authoring_progress(attempt, sandbox)
         if command.exit_code is None:
-            renew_active_sandbox_lease(self.client, sandbox)
-            self._sync_build_questions(attempt, sandbox)
+            question_renewed = self._sync_build_questions(attempt, sandbox)
+            if not question_renewed:
+                renew_active_sandbox_lease(
+                    self.client,
+                    sandbox,
+                    current_expires_at=getattr(attempt, "expires_at", None),
+                )
         final = command.exit_code is not None
         diagnostics_throttled = bool(
             not final
@@ -10615,18 +10620,18 @@ class HostedHarnessGateway:
 
     def _sync_build_questions(
         self, attempt: HostedHarnessAttempt, sandbox: Any
-    ) -> None:
+    ) -> bool:
         """Poll ``/run/futureagi/input-request.json`` while the guest is running (PLAT-3 §6.3)."""
         from simulate.services import harness_build_questions
 
         job = HostedHarnessJob.no_workspace_objects.get(id=attempt.job_id)
         if not harness_build_questions.enabled(job):
-            return
+            return False
 
         status, raw = harness_build_questions.read_input_request_status(sandbox)
         if status == "error":
             # Never clear blocking_input or mutate state on a transient sandbox read failure.
-            return
+            return False
 
         metadata = (job.payload or {}).get("metadata") or {}
         build_questions = metadata.get("build_questions") or {}
@@ -10657,7 +10662,7 @@ class HostedHarnessGateway:
                     conv.blocking_input = None
                     conv.state = prev_state
                     conv.save(update_fields=["blocking_input", "state", "updated_at"])
-            return
+            return False
 
         existing_qid: str | None = None
         if len(raw) <= harness_build_questions.MAX_REQUEST_BYTES:
@@ -10673,18 +10678,18 @@ class HostedHarnessGateway:
         if existing_qid is not None and existing_qid in build_questions:
             if existing_qid in build_inputs:
                 harness_build_questions.deliver_answer(job, sandbox)
-            else:
-                harness_build_questions.renew_warm_question_ttl(
-                    attempt, sandbox, sandbox_provider=self.client
-                )
-            return
+                return False
+            harness_build_questions.renew_warm_question_ttl(
+                attempt, sandbox, sandbox_provider=self.client
+            )
+            return True
 
         # Deduplicate rejected payloads so a forged request never triggers repeated
         # source fetches or Sentry alerts on every 15-second poll.
         raw_digest = hashlib.sha256(raw).hexdigest()[:16]
         rejected_digests = list(metadata.get("rejected_input_requests") or [])
         if raw_digest in rejected_digests:
-            return
+            return False
 
         try:
             source_archive, _commit = HostedSourceAcquirer().acquire(job)
@@ -10696,13 +10701,14 @@ class HostedHarnessGateway:
                 job.id,
                 exc_info=True,
             )
-            return
+            return False
 
         admitted = harness_build_questions.admit_input_request(job, raw, source_archive)
         if admitted is not None:
             harness_build_questions.open_warm_question(
                 job, attempt, admitted, sandbox, sandbox_provider=self.client
             )
+            return True
         else:
             with transaction.atomic():
                 locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -10718,6 +10724,7 @@ class HostedHarnessGateway:
                         "metadata": locked_meta,
                     }
                     locked.save(update_fields=["payload", "updated_at"])
+        return False
 
     @staticmethod
     def _guest_failure_cause(attempt: HostedHarnessAttempt, sandbox) -> object:
