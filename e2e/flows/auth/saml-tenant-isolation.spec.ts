@@ -123,10 +123,17 @@ async function completeBrowserLogin(
   const idpUrl = await initiate(page, email, next);
   expect(new URL(idpUrl).hostname).toBe('127.0.0.1');
   const completion = waitForCompletion(page);
+  const redeemed = page.waitForResponse(
+    r => new URL(r.url()).pathname === '/accounts/handoff/redeem/' && r.request().method() === 'POST',
+    { timeout: UI_READY },
+  );
   await page.goto(idpUrl, { waitUntil: 'domcontentloaded' });
   await completion;
+  expect((await redeemed).status()).toBe(200);
   await expect.poll(() => page.url(), { timeout: UI_READY }).toMatch(/\/dashboard\//);
   await expect.poll(() => new URL(page.url()).search, { timeout: UI_READY }).toBe('');
+  await expect.poll(() => new URL(page.url()).hash, { timeout: UI_READY }).toBe('');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('accessToken') ?? ''), { timeout: UI_READY }).not.toBe('');
   return page.evaluate(() => localStorage.getItem('accessToken') ?? '');
 }
 
@@ -297,7 +304,8 @@ test.describe('SAML tenant isolation', () => {
         );
         await completeBrowserLogin(page, idp, actor.email, unsafe);
         const landing = new URL((await completion).headers().location);
-        expect(landing.searchParams.get('next')).toBe('/dashboard/develop');
+        expect(landing.searchParams.has('sso_code')).toBe(false);
+        expect(new URLSearchParams(landing.hash.slice(1)).get('next')).toBe('/dashboard/develop');
         await expect(page).toHaveURL(`${E2E.appUrl}/dashboard/develop`, { timeout: UI_READY });
       }
     } finally {
