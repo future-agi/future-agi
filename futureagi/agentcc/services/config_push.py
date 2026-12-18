@@ -35,21 +35,21 @@ from agentcc.contracts.gateway_admin import (
 from agentcc.contracts.gateway_admin import (
     GuardrailConfig as GatewayGuardrailConfig,
 )
+from agentcc.contracts.gateway_admin import (
+    KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
+)
 from agentcc.contracts.gateway_admin import IdentityConfig as GatewayIdentityConfig
 from agentcc.contracts.gateway_admin import (
     IdentityIdPConfig as GatewayIdentityIdPConfig,
 )
 from agentcc.contracts.gateway_admin import (
-    KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
-)
-from agentcc.contracts.gateway_admin import (
     ManagedModelsConfig as GatewayManagedModelsConfig,
 )
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
-from agentcc.contracts.gateway_admin import PrivacyConfig as GatewayPrivacyConfig
-from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderConfig
 from agentcc.contracts.gateway_admin import RolloutConfig as GatewayRolloutConfig
 from agentcc.contracts.gateway_admin import RoutingConfig as GatewayRoutingConfig
+from agentcc.contracts.gateway_admin import PrivacyConfig as GatewayPrivacyConfig
+from agentcc.contracts.gateway_admin import ProviderConfig as GatewayProviderConfig
 from agentcc.guardrail_collision_merge import merge_colliding_entries
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
