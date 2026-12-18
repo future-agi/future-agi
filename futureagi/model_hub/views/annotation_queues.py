@@ -6278,20 +6278,34 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             if source_type == QueueItemSourceType.DATASET_ROW.value:
                 exp_payload = _enrich_experiment_result_metadata(
                     organization=organization,
+                    workspace=workspace or queue.workspace,
                     row_obj=source_obj,
                     orig_source_id=orig_source_id,
                     item_meta=qi_metadata,
                 )
                 if exp_payload:
                     qi_metadata = {"kind": "experiment_result", **exp_payload}
-                    if isinstance(preview, dict):
-                        preview = {
-                            **preview,
-                            "experiment_result": exp_payload,
-                            "input": exp_payload.get("input"),
-                            "output": exp_payload.get("output"),
-                            "scores": exp_payload.get("scores", {}),
+                    base_preview = (
+                        preview
+                        if isinstance(preview, dict)
+                        else {
+                            "type": QueueItemSourceType.DATASET_ROW.value,
+                            "dataset_id": str(source_obj.dataset_id),
+                            "dataset_name": getattr(
+                                getattr(source_obj, "dataset", None), "name", ""
+                            ),
+                            "row_order": getattr(source_obj, "order", None),
                         }
+                    )
+                    preview = {
+                        **base_preview,
+                        "experiment_result": qi_metadata,
+                        "input": exp_payload.get("input"),
+                        "output": exp_payload.get("output"),
+                        "scores": exp_payload.get("scores", {}),
+                    }
+                elif qi_metadata:
+                    qi_metadata = _strip_unverified_experiment_metadata(qi_metadata)
             items_to_create.append(
                 QueueItem(
                     queue=queue,
@@ -9763,99 +9777,173 @@ def _parse_uuid_or_none(value):
         return None
 
 
+_EXPERIMENT_RESULT_RESERVED_KEYS = frozenset(
+    {"example_id", "run_id", "experiment_id", "input", "output", "scores"}
+)
+
+
+def _strip_unverified_experiment_metadata(item_meta):
+    """Drop unverified client-supplied experiment fields when enrichment does not resolve."""
+    cleaned = {
+        k: v for k, v in item_meta.items() if k not in _EXPERIMENT_RESULT_RESERVED_KEYS
+    }
+    if cleaned.get("kind") == "experiment_result":
+        cleaned.pop("kind", None)
+    return cleaned
+
+
 def _enrich_experiment_result_metadata(
-    *, organization, row_obj, orig_source_id, item_meta
+    *, organization, workspace=None, row_obj, orig_source_id, item_meta
 ):
-    """Capture experiment input, output, and scores when adding a scored experiment result row."""
+    """Capture authoritative experiment input, output, and scores for a tenant-scoped dataset row."""
     from model_hub.models.dataset_versions import DatasetVersionItem
     from model_hub.models.experiments import ExperimentRunItem
 
-    has_explicit = any(
-        k in item_meta
-        for k in ("experiment_id", "run_id", "example_id", "output", "scores", "input")
-    )
-    example_id = item_meta.get("example_id") or (
-        orig_source_id
-        if str(orig_source_id) != str(getattr(row_obj, "pk", ""))
-        else None
-    )
-    run_id = item_meta.get("run_id")
-    if not has_explicit and not example_id:
+    row_pk = getattr(row_obj, "pk", None)
+    row_dataset_id = getattr(row_obj, "dataset_id", None)
+    if row_pk is None or row_dataset_id is None:
         return None
 
-    exp_payload = dict(item_meta)
-    if example_id:
-        exp_payload.setdefault("example_id", str(example_id))
-
-    example_uuid = _parse_uuid_or_none(example_id)
-    run_uuid = _parse_uuid_or_none(run_id)
-
-    dvi = None
-    if example_uuid is not None:
-        dvi = (
-            DatasetVersionItem.no_workspace_objects.filter(
-                example_id=example_uuid,
-                dataset_version__organization=organization,
-                deleted=False,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-    elif getattr(row_obj, "pk", None):
-        dvi = (
-            DatasetVersionItem.no_workspace_objects.filter(
-                legacy_row_id=row_obj.pk,
-                dataset_version__organization=organization,
-                deleted=False,
-            )
-            .order_by("-created_at")
-            .first()
-        )
-        if dvi is not None:
-            example_uuid = dvi.example_id
-            exp_payload.setdefault("example_id", str(dvi.example_id))
-
-    if dvi is not None and exp_payload.get("input") is None:
-        exp_payload["input"] = dvi.input
-
-    run_item = None
-    if example_uuid is not None:
-        qs = ExperimentRunItem.no_workspace_objects.filter(
-            example_id=example_uuid,
-            run__dataset_version__organization=organization,
-            deleted=False,
-        ).select_related("run")
-        if run_uuid is not None:
-            qs = qs.filter(run_id=run_uuid)
-        run_item = qs.order_by("-updated_at", "-created_at").first()
-
-    if run_item is not None:
-        exp_payload.setdefault("run_id", str(run_item.run_id))
-        if getattr(run_item.run, "experiment_id", None):
-            exp_payload.setdefault("experiment_id", str(run_item.run.experiment_id))
-        if exp_payload.get("output") is None:
-            exp_payload["output"] = run_item.output
-        if not exp_payload.get("scores"):
-            scores = {}
-            for ref in run_item.score_refs or []:
-                if isinstance(ref, dict):
-                    key = str(
-                        ref.get("metric_id")
-                        or ref.get("name")
-                        or ref.get("evaluator_version_id")
-                        or "score"
-                    )
-                    scores[key] = {
-                        "value": ref.get("value"),
-                        "status": ref.get("status"),
-                        "reason": ref.get("reason"),
-                    }
-            if scores:
-                exp_payload["scores"] = scores
-
-    if not any(
-        exp_payload.get(k) is not None
-        for k in ("output", "scores", "run_id", "experiment_id")
-    ):
+    has_explicit = (
+        any(k in item_meta for k in _EXPERIMENT_RESULT_RESERVED_KEYS)
+        or item_meta.get("kind") == "experiment_result"
+    )
+    alias_example_id = orig_source_id if str(orig_source_id) != str(row_pk) else None
+    requested_example_id = item_meta.get("example_id") or alias_example_id
+    requested_run_id = item_meta.get("run_id")
+    if not has_explicit and not alias_example_id:
         return None
+
+    # Scope strictly to the caller workspace and the already-verified row dataset.
+    row_dataset = getattr(row_obj, "dataset", None)
+    effective_ws_id = getattr(workspace, "pk", workspace)
+    row_ws_id = (
+        getattr(row_dataset, "workspace_id", None) if row_dataset is not None else None
+    )
+    if effective_ws_id is not None:
+        if row_dataset is not None and row_ws_id != effective_ws_id:
+            return None
+        dvi_ws_filters = {
+            "dataset_version__workspace_id": effective_ws_id,
+            "dataset_version__dataset__workspace_id": effective_ws_id,
+        }
+        run_ws_filters = {
+            "run__dataset_version__workspace_id": effective_ws_id,
+            "run__dataset_version__dataset__workspace_id": effective_ws_id,
+        }
+    elif row_ws_id is not None:
+        dvi_ws_filters = {
+            "dataset_version__workspace_id": row_ws_id,
+            "dataset_version__dataset__workspace_id": row_ws_id,
+        }
+        run_ws_filters = {
+            "run__dataset_version__workspace_id": row_ws_id,
+            "run__dataset_version__dataset__workspace_id": row_ws_id,
+        }
+    else:
+        dvi_ws_filters = {
+            "dataset_version__workspace__isnull": True,
+            "dataset_version__dataset__workspace__isnull": True,
+        }
+        run_ws_filters = {
+            "run__dataset_version__workspace__isnull": True,
+            "run__dataset_version__dataset__workspace__isnull": True,
+        }
+
+    example_uuid = None
+    if requested_example_id not in (None, ""):
+        example_uuid = _parse_uuid_or_none(requested_example_id)
+        if example_uuid is None:
+            return None
+
+    run_uuid = None
+    if requested_run_id not in (None, ""):
+        run_uuid = _parse_uuid_or_none(requested_run_id)
+        if run_uuid is None:
+            return None
+
+    base_dvi_qs = DatasetVersionItem.no_workspace_objects.filter(
+        dataset_version__dataset_id=row_dataset_id,
+        dataset_version__organization=organization,
+        dataset_version__dataset__organization=organization,
+        dataset_version__deleted=False,
+        deleted=False,
+        **dvi_ws_filters,
+    )
+    if example_uuid is not None:
+        base_dvi_qs = base_dvi_qs.filter(example_id=example_uuid)
+
+    matched_dvis = list(
+        base_dvi_qs.filter(legacy_row_id=row_pk).order_by("-created_at")
+    )
+    if not matched_dvis:
+        matched_dvis = list(
+            base_dvi_qs.filter(
+                legacy_row__isnull=True,
+                metadata__legacy_row_id=str(row_pk),
+            ).order_by("-created_at")
+        )
+    if not matched_dvis:
+        return None
+
+    pair_q = Q()
+    dvi_by_pair = {}
+    for candidate_dvi in matched_dvis:
+        pair = (candidate_dvi.dataset_version_id, candidate_dvi.example_id)
+        if pair not in dvi_by_pair:
+            dvi_by_pair[pair] = candidate_dvi
+            pair_q |= Q(
+                run__dataset_version_id=candidate_dvi.dataset_version_id,
+                example_id=candidate_dvi.example_id,
+            )
+
+    run_item_qs = ExperimentRunItem.no_workspace_objects.filter(
+        pair_q,
+        run__dataset_version__dataset_id=row_dataset_id,
+        run__dataset_version__organization=organization,
+        run__dataset_version__dataset__organization=organization,
+        run__dataset_version__deleted=False,
+        run__deleted=False,
+        deleted=False,
+        **run_ws_filters,
+    ).select_related("run")
+    if run_uuid is not None:
+        run_item_qs = run_item_qs.filter(run_id=run_uuid)
+
+    run_item = run_item_qs.order_by("-updated_at", "-created_at").first()
+    if run_item is None:
+        return None
+
+    dvi = dvi_by_pair.get(
+        (run_item.run.dataset_version_id, run_item.example_id),
+        matched_dvis[0],
+    )
+
+    server_scores = {}
+    for ref in run_item.score_refs or []:
+        if isinstance(ref, dict):
+            key = str(
+                ref.get("metric_id")
+                or ref.get("name")
+                or ref.get("evaluator_version_id")
+                or "score"
+            )
+            server_scores[key] = {
+                "value": ref.get("value"),
+                "status": ref.get("status"),
+                "reason": ref.get("reason"),
+            }
+
+    exp_payload = {
+        k: v
+        for k, v in item_meta.items()
+        if k not in _EXPERIMENT_RESULT_RESERVED_KEYS and k != "kind"
+    }
+    exp_payload["example_id"] = str(dvi.example_id)
+    exp_payload["run_id"] = str(run_item.run_id)
+    if getattr(run_item.run, "experiment_id", None):
+        exp_payload["experiment_id"] = str(run_item.run.experiment_id)
+    exp_payload["input"] = run_item.input if run_item.input is not None else dvi.input
+    exp_payload["output"] = run_item.output
+    exp_payload["scores"] = server_scores
     return exp_payload

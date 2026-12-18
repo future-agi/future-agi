@@ -435,6 +435,7 @@ def build_rows(selection):
         rows.append(
             {
                 "example_id": eid,
+                # row_id carries the legacy dataset Row ID (matching legacy_row_id).
                 "row_id": legacy_row_id,
                 "legacy_row_id": legacy_row_id,
                 "row_order": position,

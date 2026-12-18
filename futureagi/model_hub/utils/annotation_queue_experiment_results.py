@@ -9,6 +9,8 @@ from typing import Any
 from model_hub.models.choices import QueueItemSourceType
 from model_hub.utils.annotation_queue_helpers import (
     resolve_source_content as _base_resolve_source_content,
+)
+from model_hub.utils.annotation_queue_helpers import (
     resolve_source_preview as _base_resolve_source_preview,
 )
 

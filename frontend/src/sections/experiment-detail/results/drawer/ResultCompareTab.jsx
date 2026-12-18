@@ -708,7 +708,6 @@ const ResultCompareTab = ({
               exclusive
               value={mode}
               onChange={(_, v) => v && setMode(v)}
-              sx={{}}
             >
               <ToggleButton value="formatted">Formatted</ToggleButton>
               <ToggleButton value="raw">Raw</ToggleButton>

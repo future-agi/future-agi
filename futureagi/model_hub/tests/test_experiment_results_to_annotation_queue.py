@@ -64,8 +64,17 @@ def _auth_client(user, workspace):
     return client
 
 
-def _make_scored_experiment_fixture(prefix: str, *, score_refs=None):
-    org, workspace, user = _make_tenant(prefix)
+def _make_scored_experiment_fixture(
+    prefix: str,
+    *,
+    score_refs=None,
+    org=None,
+    workspace=None,
+    user=None,
+    output=None,
+):
+    if org is None or workspace is None or user is None:
+        org, workspace, user = _make_tenant(prefix)
     client = _auth_client(user, workspace)
 
     dataset = Dataset.objects.create(
@@ -122,7 +131,7 @@ def _make_scored_experiment_fixture(prefix: str, *, score_refs=None):
         status=ExperimentRunItem.Status.COMPLETED,
         input={"question": "What is 2+2?"},
         expected={"answer": "4"},
-        output={"answer": "4"},
+        output={"answer": "4"} if output is None else output,
         score_refs=list(score_refs) if score_refs is not None else [],
     )
     return {
@@ -162,6 +171,18 @@ def test_experiment_results_to_annotation_queue_e2e():
     assert rows_data[0]["row_id"] == str(row.id)
     assert rows_data[0]["legacy_row_id"] == str(row.id)
 
+    # Attach server-side score_refs to the run item before adding to the annotation queue
+    fx["run_item"].score_refs = [
+        {
+            "metric_id": "accuracy",
+            "name": "accuracy",
+            "value": 1.0,
+            "status": "passed",
+            "reason": "Exact match",
+        }
+    ]
+    fx["run_item"].save(update_fields=["score_refs"])
+
     # AC2: Add experiment result row to annotation queue with experiment metadata
     queue = AnnotationQueue.objects.create(
         name="Experiment Review Queue",
@@ -196,12 +217,17 @@ def test_experiment_results_to_annotation_queue_e2e():
     assert result_block.get("added") == 1
     assert result_block.get("errors") == []
 
+    expected_scores = {
+        "accuracy": {
+            "value": 1.0,
+            "status": "passed",
+            "reason": "Exact match",
+        }
+    }
     qitem = QueueItem.objects.get(queue=queue, dataset_row_id=row.id, deleted=False)
     assert qitem.metadata.get("kind") == "experiment_result"
-    assert qitem.metadata.get("output") == "4"
-    assert qitem.metadata.get("scores") == {
-        "accuracy": {"value": 1.0, "status": "passed"}
-    }
+    assert qitem.metadata.get("output") == {"answer": "4"}
+    assert qitem.metadata.get("scores") == expected_scores
     # Queue item list resolves source_preview with experiment input, output, and scores
     list_resp = client.get(f"/model-hub/annotation-queues/{queue.id}/items/")
     assert list_resp.status_code == status.HTTP_200_OK
@@ -212,8 +238,8 @@ def test_experiment_results_to_annotation_queue_e2e():
     listed_preview = items_list[0]["source_preview"]
     assert listed_preview["experiment_result"]["kind"] == "experiment_result"
     assert listed_preview["input"] == {"question": "What is 2+2?"}
-    assert listed_preview["output"] == "4"
-    assert listed_preview["scores"] == {"accuracy": {"value": 1.0, "status": "passed"}}
+    assert listed_preview["output"] == {"answer": "4"}
+    assert listed_preview["scores"] == expected_scores
     list_text = json.dumps(list_body)
     assert "What is 2+2?" in list_text
     assert "accuracy" in list_text
@@ -229,12 +255,10 @@ def test_experiment_results_to_annotation_queue_e2e():
     source_content = detail_item["source_content"]
     assert source_content["experiment_result"]["kind"] == "experiment_result"
     assert source_content["input"] == {"question": "What is 2+2?"}
-    assert source_content["output"] == "4"
-    assert source_content["scores"] == {"accuracy": {"value": 1.0, "status": "passed"}}
-    assert source_content["fields"]["output"] == "4"
-    assert source_content["fields"]["scores"] == {
-        "accuracy": {"value": 1.0, "status": "passed"}
-    }
+    assert source_content["output"] == {"answer": "4"}
+    assert source_content["scores"] == expected_scores
+    assert source_content["fields"]["output"] == {"answer": "4"}
+    assert source_content["fields"]["scores"] == expected_scores
 
     # AC3: Duplicate detection
     dup_resp = client.post(
@@ -431,3 +455,239 @@ def test_results_grid_exposes_row_id_from_metadata_fallback():
     assert len(rows_data) == 1
     assert rows_data[0]["row_id"] == str(row.id)
     assert rows_data[0]["legacy_row_id"] == str(row.id)
+
+
+def _make_second_workspace_in_org(org, prefix: str):
+    user_b = User.objects.create_user(
+        email=f"{prefix.lower()}-{uuid.uuid4().hex[:8]}@example.com",
+        password="testpassword123",
+        name=f"{prefix} Admin",
+        organization=org,
+    )
+    ws_b = Workspace.objects.create(
+        name=f"{prefix} Workspace",
+        organization=org,
+        is_default=False,
+        created_by=user_b,
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user_b,
+        organization=org,
+        defaults={"level": Level.MEMBER, "is_active": True},
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user_b,
+        workspace=ws_b,
+        defaults={"level": Level.WORKSPACE_ADMIN, "is_active": True},
+    )
+    return ws_b, user_b
+
+
+@pytest.mark.django_db
+def test_cross_workspace_example_id_does_not_leak_output():
+    """Workspace A cannot exfiltrate Workspace B experiment output/scores via metadata.example_id."""
+    a = _make_scored_experiment_fixture("WsA")
+    ws_b, user_b = _make_second_workspace_in_org(a["org"], "WsB")
+    secret_output = {"secret": "workspace-B-output"}
+    b = _make_scored_experiment_fixture(
+        "WsB",
+        org=a["org"],
+        workspace=ws_b,
+        user=user_b,
+        output=secret_output,
+        score_refs=[
+            {
+                "metric_id": "secret_metric",
+                "name": "secret_metric",
+                "value": 0.99,
+                "status": "passed",
+                "reason": "Workspace B secret reason",
+            }
+        ],
+    )
+
+    # Switch workspace context back to Workspace A before issuing A request
+    client_a = _auth_client(a["user"], a["workspace"])
+    queue_a = AnnotationQueue.objects.create(
+        name="WsA Queue",
+        organization=a["org"],
+        workspace=a["workspace"],
+        created_by=a["user"],
+    )
+
+    resp = client_a.post(
+        f"/model-hub/annotation-queues/{queue_a.id}/items/add-items/",
+        {
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": str(a["row"].id),
+                    "metadata": {"example_id": str(b["example_id"])},
+                }
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qi = QueueItem.objects.get(queue=queue_a, dataset_row_id=a["row"].id, deleted=False)
+    assert qi.metadata.get("output") != secret_output
+    assert (qi.source_preview or {}).get("output") != secret_output
+    assert qi.metadata.get("example_id") != str(b["example_id"])
+    assert qi.metadata.get("kind") != "experiment_result"
+    assert "secret_metric" not in json.dumps(qi.metadata)
+    assert "workspace-B-output" not in json.dumps(qi.source_preview or {})
+
+
+@pytest.mark.django_db
+def test_cross_org_example_id_does_not_leak():
+    """Org A cannot exfiltrate Org B experiment output or run_id via metadata.example_id."""
+    a = _make_scored_experiment_fixture("OrgA")
+    secret_output = {"secret": "org-B-output"}
+    b = _make_scored_experiment_fixture(
+        "OrgB",
+        output=secret_output,
+        score_refs=[
+            {
+                "metric_id": "org_b_metric",
+                "name": "org_b_metric",
+                "value": 0.88,
+                "status": "passed",
+            }
+        ],
+    )
+
+    client_a = _auth_client(a["user"], a["workspace"])
+    queue_a = AnnotationQueue.objects.create(
+        name="OrgA Queue",
+        organization=a["org"],
+        workspace=a["workspace"],
+        created_by=a["user"],
+    )
+
+    resp = client_a.post(
+        f"/model-hub/annotation-queues/{queue_a.id}/items/add-items/",
+        {
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": str(a["row"].id),
+                    "metadata": {"example_id": str(b["example_id"])},
+                }
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qi = QueueItem.objects.get(queue=queue_a, dataset_row_id=a["row"].id, deleted=False)
+    assert qi.metadata.get("output") != secret_output
+    assert (qi.source_preview or {}).get("output") != secret_output
+    assert qi.metadata.get("run_id") != str(b["run"].id)
+    assert qi.metadata.get("example_id") != str(b["example_id"])
+    assert qi.metadata.get("kind") != "experiment_result"
+
+
+@pytest.mark.django_db
+def test_server_output_and_scores_override_client_forged_values():
+    """Authoritative server output, input, and scores override client-forged metadata values."""
+    a = _make_scored_experiment_fixture(
+        "ForgeGuard",
+        output={"answer": "authoritative-4"},
+        score_refs=[
+            {
+                "metric_id": "accuracy",
+                "name": "accuracy",
+                "value": 1.0,
+                "status": "passed",
+                "reason": "Verified server score",
+            }
+        ],
+    )
+    client_a = a["client"]
+    queue_a = AnnotationQueue.objects.create(
+        name="Forge Guard Queue",
+        organization=a["org"],
+        workspace=a["workspace"],
+        created_by=a["user"],
+    )
+
+    resp = client_a.post(
+        f"/model-hub/annotation-queues/{queue_a.id}/items/add-items/",
+        {
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": str(a["row"].id),
+                    "metadata": {
+                        "example_id": str(a["example_id"]),
+                        "run_id": str(a["run"].id),
+                        "input": {"question": "FORGED"},
+                        "output": "FORGED",
+                        "scores": {"accuracy": {"value": 0.0, "status": "failed"}},
+                    },
+                }
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qi = QueueItem.objects.get(queue=queue_a, dataset_row_id=a["row"].id, deleted=False)
+    assert qi.metadata.get("kind") == "experiment_result"
+    assert qi.metadata["output"] == a["run_item"].output
+    assert qi.metadata["output"] != "FORGED"
+    assert qi.metadata["input"] == a["run_item"].input
+    assert qi.metadata["scores"] == {
+        "accuracy": {
+            "value": 1.0,
+            "status": "passed",
+            "reason": "Verified server score",
+        }
+    }
+    assert qi.source_preview["output"] == a["run_item"].output
+    assert qi.source_preview["input"] == a["run_item"].input
+    assert qi.source_preview["scores"]["accuracy"]["value"] == 1.0
+
+
+@pytest.mark.django_db
+def test_cross_workspace_run_id_does_not_leak_output():
+    """Supplying a valid Workspace A example_id with a foreign Workspace B run_id does not leak Workspace B run data."""
+    a = _make_scored_experiment_fixture("RunWsA", output={"answer": "ws-a-answer"})
+    ws_b, user_b = _make_second_workspace_in_org(a["org"], "RunWsB")
+    secret_output = {"secret": "workspace-B-run-output"}
+    b = _make_scored_experiment_fixture(
+        "RunWsB",
+        org=a["org"],
+        workspace=ws_b,
+        user=user_b,
+        output=secret_output,
+    )
+
+    client_a = _auth_client(a["user"], a["workspace"])
+    queue_a = AnnotationQueue.objects.create(
+        name="RunWsA Queue",
+        organization=a["org"],
+        workspace=a["workspace"],
+        created_by=a["user"],
+    )
+
+    resp = client_a.post(
+        f"/model-hub/annotation-queues/{queue_a.id}/items/add-items/",
+        {
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": str(a["row"].id),
+                    "metadata": {
+                        "example_id": str(a["example_id"]),
+                        "run_id": str(b["run"].id),
+                    },
+                }
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qi = QueueItem.objects.get(queue=queue_a, dataset_row_id=a["row"].id, deleted=False)
+    assert qi.metadata.get("run_id") != str(b["run"].id)
+    assert qi.metadata.get("output") != secret_output
+    assert (qi.source_preview or {}).get("output") != secret_output
+    assert qi.metadata.get("kind") != "experiment_result"
