@@ -93,7 +93,9 @@ def _base(project):
     )
 
 
-def _sorted(project, topic_row, vector, count, prefix, sub=None, by="centroid"):
+def _sorted(
+    project, topic_row, vector, count, prefix, sub=None, by="centroid", distance=0.25
+):
     """``count`` sessions of ``topic_row`` (None is Other) and ``sub``."""
     facts = TopicSessionFact.no_workspace_objects.bulk_create(
         [
@@ -117,7 +119,7 @@ def _sorted(project, topic_row, vector, count, prefix, sub=None, by="centroid"):
                 started_at=fact.started_at,
                 topic=topic_row,
                 sub_topic=sub,
-                distance=0.25,
+                distance=distance,
                 assigned_by=by,
                 taxonomy_version=1,
             )
@@ -281,11 +283,12 @@ def test_an_add_on_a_lens_with_centroids_gives_back_to_the_source_not_the_neares
     billing = topic(observe_project, "Billing")
     _centroid(observe_project, cancel, X)
     _centroid(observe_project, billing, Y)
-    _sorted(observe_project, cancel, X, 3, "cancel-")
-    _sorted(observe_project, cancel, MID, 3, "mid-")
+    # Each session's distance is the one sorting reads against its topic.
+    _sorted(observe_project, cancel, X, 3, "cancel-", distance=0.0)
+    _sorted(observe_project, cancel, MID, 3, "mid-", distance=0.4)
     # A person put this one in Cancel subscription before the add.
     _sorted(observe_project, cancel, MID, 1, "placed-", by="human")
-    _sorted(observe_project, billing, Y, 2, "bill-")
+    _sorted(observe_project, billing, Y, 2, "bill-", distance=0.0)
     before = _where(observe_project)
 
     added = _add(

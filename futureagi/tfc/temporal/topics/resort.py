@@ -29,6 +29,10 @@ picked up by another pass:
      topic it was split from, and a removed topic's other sessions go to
      the nearest kept topic, else Other;
    - a person's own placements are never replaced.
+   A topic a person added notes where each session it takes was, in the
+   batch that moves it, with the topics being sorted locked for the batch;
+   undoing the add (or removing the topic) puts each one back there, and a
+   batch that finds its topic removed gives back what it just moved.
    The last 30 days are read 500 at a time; each sorting topic's progress
    counts up as it goes. A pass that finds the lens changed under it stops
    and the next pass starts over, and a pass that fails marks its topics
@@ -72,6 +76,7 @@ IMPORT_FAILED = "Topics couldn't load in this build."
 OPEN_STATUSES = ("active", "candidate")
 RESORTING_STATUSES = ("live", "backfilling")
 DISCOVERED = "discovered"
+USER = "user"
 HUMAN = "human"
 # Why a topic finished without its sessions: nothing could seed it, its
 # pass failed, or (a split topic) a part could not sort.
@@ -432,6 +437,7 @@ def _one_pass(
     window = (now - timedelta(days=WINDOW_DAYS), now)
     returned = _return_stranded(project, lens, version, now)
     topics = list(Topic.no_workspace_objects.filter(project=project, lens=lens))
+    _drop_expired_notes(store, topics, now)
     with_centroid = {
         str(topic_id)
         for topic_id in TopicCentroid.no_workspace_objects.filter(
@@ -701,6 +707,8 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
     topic takes it, so undoing the split gives back exactly what it took.
     Unless it is the final pass, it stops when the lens's version moves
     under it, leaving its topics sorting for the next pass."""
+    from django.db import transaction
+
     from tracer.models.topics import Topic, TopicCentroid
 
     unit = getattr(config, "unit", None) or "sessions"
@@ -741,6 +749,8 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
         else []
     )
     rules = _Rules(p.topics, rows, p.sorting, p.by_sub)
+    noting = {str(topic.id) for topic in p.sorting if _adds(topic)}
+    sorting_ids = sorted(str(topic.id) for topic in p.sorting)
     moved = 0
     members: Counter = Counter()
     done = 0
@@ -751,62 +761,77 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
         matrix = np.asarray([_fact_vector(fact, lens) for fact in batch], dtype=float)
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         matrix = matrix / np.where(norms == 0, 1, norms)
-        existing = {
-            str(row.unit_id): row
-            for row in store.assignments(
-                project, lens, unit_ids={str(fact.unit_id) for fact in batch}
-            )
-        }
-        held_by = []
-        for fact in batch:
-            held = getattr(existing.get(str(fact.unit_id)), "topic_id", None)
-            held_by.append(str(held) if held else None)
-        found: dict[int, tuple] = {}
-        for held in set(held_by):
-            claimers = rules.claimers(held)
-            if not claimers:
-                continue
-            index = [i for i, h in enumerate(held_by) if h == held]
-            for i, hit in zip(
-                index, assign.nearest(matrix[index], claimers, sim), strict=True
-            ):
-                found[i] = hit
-        for i, fact in enumerate(batch):
-            current = existing.get(str(fact.unit_id))
-            held = held_by[i]
-            # A person's own placement stays; the store refuses it anyway.
-            if getattr(current, "assigned_by", "") == HUMAN:
-                members[held] += 1
-                continue
-            hit, distance = found.get(i, (None, None))
-            topic_id = str(hit) if hit else held
-            if topic_id == held and not hit:
-                distance = getattr(current, "distance", None)
-            members[topic_id] += 1
-            unchanged = current is not None and held == topic_id
-            written = getattr(current, "taxonomy_version", 0) or 0
-            stale = current is None or written < version
-            if unchanged and not stale:
-                continue
-            keeps_sub = unchanged or rules.part_of.get(topic_id or "") == held
-            store.assign(
-                project,
-                lens,
-                fact,
-                topic_id,
-                sub_topic_id=(
-                    str(current.sub_topic_id)
-                    if keeps_sub
-                    and current is not None
-                    and getattr(current, "sub_topic_id", None)
-                    else None
-                ),
-                distance=distance,
-                assigned_by="centroid",
-                taxonomy_version=version,
-            )
-            if not unchanged:
-                moved += 1
+        with transaction.atomic():
+            # The topics being sorted stay locked for the batch: an undo or a
+            # removal waits for it, and one that landed before it takes
+            # nothing more. What an added topic takes is noted in the same
+            # transaction, so undoing the add gives every session back.
+            gone = _lock_gone(sorting_ids)
+            existing = {
+                str(row.unit_id): row
+                for row in store.assignments(
+                    project, lens, unit_ids={str(fact.unit_id) for fact in batch}
+                )
+            }
+            held_by = []
+            for fact in batch:
+                held = getattr(existing.get(str(fact.unit_id)), "topic_id", None)
+                held_by.append(str(held) if held else None)
+            found: dict[int, tuple] = {}
+            for held in set(held_by):
+                claimers = [
+                    row
+                    for row in rules.claimers(held)
+                    if str(row.topic_id) not in gone
+                ]
+                if not claimers:
+                    continue
+                index = [i for i, h in enumerate(held_by) if h == held]
+                for i, hit in zip(
+                    index, assign.nearest(matrix[index], claimers, sim), strict=True
+                ):
+                    found[i] = hit
+            took: dict[str, dict] = {}
+            for i, fact in enumerate(batch):
+                current = existing.get(str(fact.unit_id))
+                held = held_by[i]
+                # A person's own placement stays; the store refuses it anyway.
+                if getattr(current, "assigned_by", "") == HUMAN:
+                    members[held] += 1
+                    continue
+                hit, distance = found.get(i, (None, None))
+                topic_id = str(hit) if hit else held
+                if topic_id == held and not hit:
+                    distance = getattr(current, "distance", None)
+                members[topic_id] += 1
+                unchanged = current is not None and held == topic_id
+                written = getattr(current, "taxonomy_version", 0) or 0
+                stale = current is None or written < version
+                if unchanged and not stale:
+                    continue
+                keeps_sub = unchanged or rules.part_of.get(topic_id or "") == held
+                store.assign(
+                    project,
+                    lens,
+                    fact,
+                    topic_id,
+                    sub_topic_id=(
+                        str(current.sub_topic_id)
+                        if keeps_sub
+                        and current is not None
+                        and getattr(current, "sub_topic_id", None)
+                        else None
+                    ),
+                    distance=distance,
+                    assigned_by="centroid",
+                    taxonomy_version=version,
+                )
+                if not unchanged:
+                    moved += 1
+                    if topic_id in noting:
+                        moves = took.setdefault(topic_id, {})
+                        moves[str(fact.unit_id)] = _placed_before(store, current)
+            _keep_notes(store, project, lens, took, p.now)
         done += len(batch)
         for topic in [*p.sorting, *p.waiting]:
             _set_progress(topic, {**_progress(topic), "done": min(done, total)})
@@ -832,6 +857,80 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
             embed_model=p.model
         )
     return moved
+
+
+def _adds(topic) -> bool:
+    """A topic a person added (not a part of a split topic): it notes where
+    each session it takes was, so undoing the add gives it back."""
+    return (topic.origin or DISCOVERED) == USER and not _ref(topic).get("split_from")
+
+
+def _lock_gone(topic_ids: list[str]) -> set[str]:
+    """Locks the topics being sorted (in id order, as the edits do) for the
+    caller's transaction; returns those removed, split or deleted since the
+    pass began, which take nothing more."""
+    from tracer.models.topics import Topic
+
+    if not topic_ids:
+        return set()
+    rows = (
+        Topic.no_workspace_objects.select_for_update(no_key=True)
+        .filter(id__in=topic_ids)
+        .order_by("id")
+    )
+    kept = {str(topic.id) for topic in rows if not _excluded(topic)}
+    return set(topic_ids) - kept
+
+
+def _placed_before(store, current) -> tuple:
+    """Where a session was before a topic took it: (topic id, sub-topic id,
+    placed by, distance); no place when it had no assignment."""
+    if current is None:
+        return (None, None, store.UNPLACED, None)
+    return store.placed_now([current])[str(current.unit_id)]
+
+
+def _keep_notes(store, project, lens: str, took: dict, now) -> None:
+    """Adds what each added topic took in this batch to its note, under the
+    batch's lock. A topic removed meanwhile (an undo that landed during the
+    batch) gives those sessions straight back."""
+    from tracer.models.topics import Topic
+
+    if not took:
+        return
+    for topic in Topic.no_workspace_objects.filter(id__in=list(took)).order_by("id"):
+        moves = took[str(topic.id)]
+        if _excluded(topic):
+            note = store.note_took({}, moves, now)[store.TOOK]
+            store.give_back(
+                project, lens, topic.id, note, _current_version(project, lens), now
+            )
+            continue
+        Topic.no_workspace_objects.filter(id=topic.id).update(
+            origin_ref=store.note_took(topic.origin_ref, moves, now)
+        )
+
+
+def _drop_expired_notes(store, topics, now) -> None:
+    """Drops the notes of what added topics took once the add can no longer
+    be undone."""
+    from django.db import transaction
+
+    from tracer.models.topics import Topic
+
+    expired = [str(t.id) for t in topics if store.note_expired(t.origin_ref, now)]
+    for topic_id in expired:
+        with transaction.atomic():
+            row = (
+                Topic.no_workspace_objects.select_for_update(no_key=True)
+                .filter(id=topic_id)
+                .first()
+            )
+            if row is None or not store.note_expired(row.origin_ref, now):
+                continue
+            ref = dict(_ref(row))
+            ref.pop(store.TOOK, None)
+            Topic.no_workspace_objects.filter(id=topic_id).update(origin_ref=ref)
 
 
 def _finish_splits(project, lens: str, finished: str) -> None:
