@@ -40,9 +40,13 @@ def custom_code_columns_enabled():
     value = None
     try:
         from django.conf import settings
+        from django.core.exceptions import ImproperlyConfigured
 
-        value = getattr(settings, CUSTOM_CODE_COLUMNS_SWITCH, None)
-    except Exception:  # settings not configured (a script outside the app)
+        try:
+            value = getattr(settings, CUSTOM_CODE_COLUMNS_SWITCH, None)
+        except (ImproperlyConfigured, ImportError):
+            value = None
+    except ImportError:  # settings not configured (a script outside the app)
         value = None
     if value is None:
         value = os.environ.get(CUSTOM_CODE_COLUMNS_SWITCH, "false")

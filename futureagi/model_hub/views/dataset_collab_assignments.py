@@ -1,5 +1,6 @@
 """Workspace-scoped assignment reads and atomic row/run assignment mutations."""
 
+from typing import Any
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -209,9 +210,9 @@ class DatasetAssignmentsView(AssignmentScopeView):
         all_open = [a for a in all_assignments if a.status == "open"]
         taken = {identity_of(a) for a in all_open}
         unassigned = [str(pk) for pk in population if pk not in taken]
-        people: dict[object, object] = {}
+        people_by_id: dict[str, dict[str, Any]] = {}
         for assignment in all_open:
-            entry = people.setdefault(
+            entry = people_by_id.setdefault(
                 assignment.assignee["id"],
                 {
                     **assignment.assignee,
@@ -221,7 +222,7 @@ class DatasetAssignmentsView(AssignmentScopeView):
             )
             entry["open"] += 1
             entry["rows"].add(identity_of(assignment))
-        people = [{**p, "rows": len(p["rows"])} for p in people.values()]  # type: ignore[assignment]
+        people = [{**p, "rows": len(p["rows"])} for p in people_by_id.values()]
         selected_status = query["status"]
         if selected_status not in ("open", "done", "all"):
             selected_status = "open"

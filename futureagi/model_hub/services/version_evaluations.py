@@ -437,6 +437,7 @@ def _finish_unfinished(evaluation, code):
         if case_id in {str(value) for value in done}:
             continue
         receipt = f"version-evaluation:{evaluation.id}:{case_id}"
+        item: ExperimentRunItem | None
         try:
             item = writes.claim_run_item(
                 run_id=run.id, example_id=case_id, receipt_key=receipt, **scope
@@ -530,7 +531,7 @@ def sweep_stale(now=None):
                 finish(evaluation, VersionEvaluation.Status.FAILED, "execution_failed")
             ended += 1
         except Exception:
-            logger.warning("version_evaluation_sweep_failed")
+            logger.exception("version_evaluation_sweep_failed")
     # Belt and braces: a terminal row never keeps its ciphertext.
     VersionEvaluation.objects.filter(
         status__in=list(VersionEvaluation.TERMINAL), encrypted_credential__isnull=False
@@ -565,6 +566,7 @@ def run_evaluator_version(template, version, inputs, organization_id, workspace_
             )
         )
     except Exception:
+        logger.exception("version_evaluation_evaluator_failed")
         return "error", None
     if result.failure:
         return "error", None
@@ -672,7 +674,10 @@ def _execute(evaluation_id, now=None):
     writes.pin_run_plan(run_id=run.id, expected_items=[(c, 1) for c in plan], **scope)
     writes.transition_run(run_id=run.id, status="queued", **scope)
     writes.transition_run(run_id=run.id, status="running", **scope)
-    token = CredentialManager.decrypt(bytes(evaluation.encrypted_credential))["token"]
+    encrypted_credential = evaluation.encrypted_credential
+    if encrypted_credential is None:
+        return finish(evaluation, VersionEvaluation.Status.FAILED, "execution_failed")
+    token = CredentialManager.decrypt(bytes(encrypted_credential))["token"]
     items = {
         str(item.example_id): item
         for item in DatasetVersionItem.no_workspace_objects.filter(
@@ -712,6 +717,7 @@ def _run_case(evaluation, run, item, token, scope):
     except OriginRefused:
         result = {"output": None, "error": {"code": ENDPOINT_ORIGIN}}
     except Exception:
+        logger.exception("version_evaluation_agent_call_failed")
         result = {"output": None, "error": {"code": "agent_call"}}
     try:
         if result.get("error") is not None or result.get("output") is None:

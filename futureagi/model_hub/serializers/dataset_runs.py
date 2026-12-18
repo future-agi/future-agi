@@ -37,7 +37,6 @@ class DatasetRunsQuerySerializer(serializers.Serializer):
         return statuses
 
 
-
 class DatasetBaselineSerializer(serializers.Serializer):
     baseline_run_id = serializers.UUIDField(allow_null=True)
     label = serializers.CharField(allow_null=True)
@@ -65,7 +64,9 @@ class DatasetRunSerializer(serializers.Serializer):
         allow_null=True,
         help_text="1, 2, 3 ... per dataset in creation order; never reused.",
     )
-    label = serializers.CharField(allow_null=True, help_text='"#" + ordinal.')
+    label = serializers.CharField(  # type: ignore[assignment]
+        allow_null=True, help_text='"#" + ordinal.'
+    )
     name = serializers.CharField(
         allow_null=True,
         allow_blank=True,

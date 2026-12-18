@@ -241,7 +241,7 @@ def call_executor(code, inputs, timeout_s):
             inputs,
             "python",
             timeout,
-#             request_options=_request_options(),
+            #             request_options=_request_options(),
         )
     if answer is None:
         raise ColumnCodeSetupError(

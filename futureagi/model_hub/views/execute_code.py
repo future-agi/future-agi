@@ -128,15 +128,15 @@ class SandboxedExecutePythonCodeView(PlatformFeatureLimited, APIView):
                 if "new_column" in locals():
                     new_column.delete()
             except Exception:
-                pass
+                logger.exception("Failed to clean up column after permission error")
             return self._gm.bad_request("Access denied.")
         except Exception as e:
             try:
                 if "new_column" in locals():
                     new_column.delete()
             except Exception:
-                pass
-            logger.exception(f"Error in execution of code: {str(e)}")
+                logger.exception("Failed to clean up column after execution error")
+            logger.exception("Error in execution of code: %s", e)
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_EXECUTE_CODE")
             )

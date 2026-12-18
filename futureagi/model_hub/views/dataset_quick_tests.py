@@ -35,6 +35,7 @@ from tfc.utils.tenant_scope import caller_workspace
 
 logger = structlog.get_logger(__name__)
 
+
 def _resolve_target(request, dataset, config):
     """Resolve the config's target in the caller's scope before any write.
 
@@ -137,6 +138,7 @@ class DatasetQuickTestsView(PlatformFeatureLimited, APIView):
         except ExecutionKeyConflict as error:
             return Response({"status": False, "detail": str(error)}, status=409)
         except Exception:
+            logger.exception("quick_test_admission_unconfirmed", run_id=run_id)
             return Response(
                 {
                     "status": False,

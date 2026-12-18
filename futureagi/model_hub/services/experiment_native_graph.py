@@ -28,6 +28,8 @@ except ImportError:
     def validate_config(config: Any) -> None:
         if not _DETERMINISTIC_TEXT_VALIDATOR.is_valid(config):
             raise ValueError("Invalid deterministic_text config")
+
+
 from tfc.utils.tenant_scope import scope_to_caller
 
 

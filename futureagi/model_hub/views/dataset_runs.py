@@ -1,5 +1,6 @@
 """A dataset's baseline pin (SRV-4)."""
 
+from typing import cast
 from uuid import UUID
 
 from rest_framework.permissions import IsAuthenticated
@@ -72,7 +73,7 @@ class DatasetExperimentRunsView(APIView):
     def get(self, request: Request, dataset_id: UUID) -> Response:
         dataset = _dataset(request, dataset_id)
         if dataset is None:
-            return _gm.not_found("Dataset not found")
+            return cast(Response, _gm.not_found("Dataset not found"))
         query = request.validated_query_data
         pin = get_baseline(dataset)
         page = list_dataset_runs(
@@ -83,20 +84,22 @@ class DatasetExperimentRunsView(APIView):
             offset=query["offset"],
             baseline_run_id=pin.run_id if pin else None,
         )
-        return _gm.success_response(
-            DatasetRunsResultSerializer(
-                {
-                    "dataset_id": dataset.id,
-                    "baseline": baseline_payload(pin),
-                    "runs": page.runs,
-                    "total": page.total,
-                    "limit": page.limit,
-                    "offset": page.offset,
-                    "has_more": page.has_more,
-                }
-            ).data
+        return cast(
+            Response,
+            _gm.success_response(
+                DatasetRunsResultSerializer(
+                    {
+                        "dataset_id": dataset.id,
+                        "baseline": baseline_payload(pin),
+                        "runs": page.runs,
+                        "total": page.total,
+                        "limit": page.limit,
+                        "offset": page.offset,
+                        "has_more": page.has_more,
+                    }
+                ).data
+            ),
         )
-
 
 
 class DatasetBaselineJSONParser(BoundedJSONParser):

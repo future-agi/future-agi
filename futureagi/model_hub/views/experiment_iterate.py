@@ -1,5 +1,6 @@
 """Tenant-scoped iteration admission and run-local draft persistence."""
 
+import structlog
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.shortcuts import get_object_or_404
@@ -27,6 +28,8 @@ from model_hub.views.experiment_summary import _experiment, _run, _write_access
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.tenant_scope import caller_workspace
+
+logger = structlog.get_logger(__name__)
 
 
 def session_response(experiment, run):
@@ -137,6 +140,10 @@ class IterateRunsView(APIView):
         except ExecutionKeyConflict as error:
             return Response({"status": False, "detail": str(error)}, status=409)
         except Exception:
+            logger.exception(
+                "experiment_iteration_admission_unconfirmed",
+                run_id=str(child.pk),
+            )
             return Response(
                 {
                     "status": False,
