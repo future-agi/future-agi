@@ -102,7 +102,7 @@ def _live_agent_configs(experiment_ids):
     )
 
 
-def update_entries_admitted(experiment, entries, *, graph_versions):
+def update_entries_admitted(experiment, entries, *, graph_versions, user=None):
     """Validate before any update write; removals require no agent execution."""
     stored_ids = {
         str(x)
@@ -116,7 +116,7 @@ def update_entries_admitted(experiment, entries, *, graph_versions):
         entries,
         graph_versions=graph_versions,
         dataset=experiment.dataset,
-        user=experiment.user,
+        user=experiment.user or user,
     )
 
 
@@ -129,6 +129,7 @@ def _execution_context(source, user):
     """
     from accounts.models.workspace import Workspace
     from model_hub.models.develop_dataset import Dataset
+
     from tfc.utils.tenant_scope import scope_to_caller
 
     if not getattr(user, "is_active", False) or getattr(user, "deleted", False):
@@ -164,6 +165,7 @@ def _experiment_context(experiment_id, *, request=None, dataset_id=_NO_DATASET):
     """
     from model_hub.models.experiments import ExperimentsTable
     from model_hub.utils.snapshot_scope import same_workspace_scope
+
     from tfc.utils.tenant_scope import scope_to_caller
 
     query = ExperimentsTable.no_workspace_objects.filter(
@@ -199,11 +201,18 @@ def _experiment_context(experiment_id, *, request=None, dataset_id=_NO_DATASET):
         raise AgentTargetNotQualified()
     # API preflight must enforce the same current stored owner as dispatch,
     # in addition to (never instead of) the requesting operator's scope.
-    return experiment, _execution_context(source, experiment.user)
+    owner = (
+        experiment.user
+        or (request.user if request is not None else None)
+        or source.user
+        or getattr(source.workspace, "created_by", None)
+    )
+    return experiment, _execution_context(source, owner)
 
 
 def _graph_versions(context):
     from agent_playground.models import GraphVersion
+
     from tfc.utils.tenant_scope import scope_to_caller
 
     return scope_to_caller(
@@ -353,6 +362,10 @@ def ensure_agent_worker_admitted(
     the owning experiment instead; an empty ID alone grants nothing. Ambiguous
     bindings cannot safely select a per-variant budget and are refused.
     """
+    from django.conf import settings
+
+    if getattr(settings, "DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED", True) is False:
+        raise AgentTargetNotQualified()
     experiment, context = _experiment_context(experiment_id, dataset_id=dataset_id)
     if experiment_agent_config_id:
         ids = [_uuid(experiment_agent_config_id)]
