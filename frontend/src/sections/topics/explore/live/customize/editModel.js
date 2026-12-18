@@ -151,10 +151,35 @@ const nameOf = (payload, id) => payload?.names?.[id] ?? null;
 const namesOf = (payload) =>
   (payload?.topic_ids ?? []).map((id) => nameOf(payload, id)).filter(Boolean);
 
-/** One line saying what a change did, in the list's words. */
-export function changeLine(edit) {
+// What an undone change was, when the change itself isn't in the history.
+const UNDONE = {
+  rename: "a rename",
+  hide: "a hide",
+  unhide: "a show",
+  merge: "a merge",
+  unmerge: "an unmerge",
+  split: "a split",
+  add: "an added topic",
+  reorder: "a new order",
+  move_session: "a move of sessions",
+  mark_handoff: "a hand-off mark",
+};
+const lowerFirst = (text) =>
+  text ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+
+/**
+ * One line saying what a change did, in the list's words. An undo names
+ * the change it undid ("Undid: hid “Fix CI”"), found by id in `byId`.
+ */
+export function changeLine(edit, byId = null) {
   const p = edit?.payload ?? {};
   const names = namesOf(p);
+  if (edit?.op === "undo") {
+    const undone = byId?.get(String(p.edit_id ?? ""));
+    if (undone && undone.op !== "undo")
+      return `Undid: ${lowerFirst(changeLine(undone))}`;
+    return UNDONE[p.op] ? `Undid ${UNDONE[p.op]}` : "Undid a change";
+  }
   switch (edit?.op) {
     case "rename":
       return p.from
@@ -192,8 +217,6 @@ export function changeLine(edit) {
       return "Moved sessions to another topic";
     case "mark_handoff":
       return `Marked ${quoted(names)} as an expected hand-off`;
-    case "undo":
-      return "Undid a change";
     default:
       return "Changed the topic list";
   }
@@ -207,6 +230,7 @@ export function changeLine(edit) {
  */
 export function historyVersions(history, userId = null) {
   const edits = history?.edits ?? [];
+  const byId = new Map(edits.map((edit) => [String(edit.id), edit]));
   const groups = new Map();
   edits.forEach((edit) => {
     const v = Number.isFinite(edit.taxonomy_version)
@@ -219,7 +243,7 @@ export function historyVersions(history, userId = null) {
         ? "You"
         : edit.actor?.name || "Someone";
     if (!group.who.includes(who)) group.who.push(who);
-    group.changes = [...(group.changes ?? []), changeLine(edit)];
+    group.changes = [...(group.changes ?? []), changeLine(edit, byId)];
   });
   const versions = [...groups.values()].sort((a, b) => b.version - a.version);
   const current = history?.version ?? 0;
