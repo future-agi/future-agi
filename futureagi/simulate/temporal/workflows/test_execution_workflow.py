@@ -168,26 +168,34 @@ class TestExecutionWorkflow:
                 self._workspace_id = setup_result.workspace_id
 
                 # Create call records (versioned activity name when bounded so older
-                # workers during a rolling deploy cannot misread empty row_ids)
-                create_activity_name = (
-                    "create_call_execution_records_bounded"
-                    if bounded_payload
-                    else "create_call_execution_records"
+                # workers during a rolling deploy cannot misread empty row_ids; use
+                # explicit string literals so static Temporal call-name checks pass)
+                create_input = CreateCallRecordsInput(
+                    test_execution_id=input.test_execution_id,
+                    scenarios=setup_result.scenarios,
+                    simulator_agent=setup_result.simulator_agent,
+                    return_call_ids=not bounded_payload,
                 )
-                create_result = await workflow.execute_activity(
-                    create_activity_name,
-                    CreateCallRecordsInput(
-                        test_execution_id=input.test_execution_id,
-                        scenarios=setup_result.scenarios,
-                        simulator_agent=setup_result.simulator_agent,
-                        return_call_ids=not bounded_payload,
-                    ),
-                    start_to_close_timeout=timedelta(minutes=5),
-                    heartbeat_timeout=timedelta(minutes=1),
-                    retry_policy=DB_RETRY_POLICY,
-                    task_queue=QUEUE_L,
-                    result_type=CreateCallRecordsOutput,
-                )
+                if bounded_payload:
+                    create_result = await workflow.execute_activity(
+                        "create_call_execution_records_bounded",
+                        create_input,
+                        start_to_close_timeout=timedelta(minutes=5),
+                        heartbeat_timeout=timedelta(minutes=1),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_L,
+                        result_type=CreateCallRecordsOutput,
+                    )
+                else:
+                    create_result = await workflow.execute_activity(
+                        "create_call_execution_records",
+                        create_input,
+                        start_to_close_timeout=timedelta(minutes=5),
+                        heartbeat_timeout=timedelta(minutes=1),
+                        retry_policy=DB_RETRY_POLICY,
+                        task_queue=QUEUE_L,
+                        result_type=CreateCallRecordsOutput,
+                    )
 
                 if create_result.error:
                     return await self._fail(
