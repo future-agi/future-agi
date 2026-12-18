@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -80,6 +81,16 @@ class SandboxPreview:
     url: str
     # Headers needed by a platform relay. These are never returned to the guest.
     headers: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SandboxSummary:
+    """Provider-level metadata summary for an active sandbox."""
+
+    id: str
+    metadata: Mapping[str, str] = field(default_factory=dict)
+    started_at: datetime | None = None
+    state: str | None = None
 
 
 @dataclass(frozen=True)
@@ -221,6 +232,17 @@ class SandboxRuntimeProvider(ABC):
         """Release any platform-wide admission slot held for ``sandbox_id``."""
         del sandbox_id
         return None
+
+    def list_sandboxes(
+        self,
+        *,
+        metadata: Mapping[str, str] | None = None,
+        limit: int | None = None,
+        timeout: int = 30,
+    ) -> list[SandboxSummary]:
+        """List provider sandboxes visible to this credential, when supported."""
+        del metadata, limit, timeout
+        return []
 
     @abstractmethod
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> Any:

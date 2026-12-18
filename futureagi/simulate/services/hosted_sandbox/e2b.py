@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterator, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -34,6 +34,7 @@ from .base import (
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
     SandboxSnapshotInfo,
+    SandboxSummary,
 )
 from .command_env import hosted_command_env
 from .guest_files import capped_file_head
@@ -58,6 +59,24 @@ _PENDING_SLOT_MIN_LEASE_SECONDS = 180
 _SLOT_TTL_BUFFER_SECONDS = 60
 _MIN_SLOT_LEASE_SECONDS = 120
 _MIN_PAUSED_RETENTION_SECONDS = 3600
+_DEFAULT_E2B_LEASE_TTL_SECONDS = 1800
+
+
+def effective_e2b_lease_ttl(requested_ttl_seconds: int) -> int:
+    """Bound E2B sandbox lease TTL to a renewable window (default 30 min)."""
+    requested = max(1, int(requested_ttl_seconds))
+    raw_cap = getattr(
+        settings, "ALK_E2B_LEASE_TTL_SECONDS", _DEFAULT_E2B_LEASE_TTL_SECONDS
+    )
+    try:
+        lease_cap = int(raw_cap)
+    except (TypeError, ValueError):
+        lease_cap = _DEFAULT_E2B_LEASE_TTL_SECONDS
+    if lease_cap <= 0:
+        lease_cap = _DEFAULT_E2B_LEASE_TTL_SECONDS
+    return min(requested, lease_cap)
+
+
 _MAX_PAUSED_RETENTION_SECONDS = 3_153_600_000
 
 # The key holds every live lease, so its expiry must outlive the longest one.
@@ -1101,8 +1120,9 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
 
     def renew_ttl(self, sandbox: E2BSandbox, ttl_seconds: int) -> None:
         self.validate_requested_resources(*self.configured_resources(), ttl_seconds)
-        _call_sandbox(sandbox.id, sandbox._sandbox.set_timeout, ttl_seconds)
-        _extend_platform_slot(sandbox.id, lease_ttl_seconds=ttl_seconds)
+        lease_ttl = effective_e2b_lease_ttl(ttl_seconds)
+        _call_sandbox(sandbox.id, sandbox._sandbox.set_timeout, lease_ttl)
+        _extend_platform_slot(sandbox.id, lease_ttl_seconds=lease_ttl)
 
     def release_slot(self, sandbox_id: str) -> None:
         _release_platform_slot(sandbox_id)
@@ -1241,9 +1261,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             _PENDING_SLOT_MIN_LEASE_SECONDS,
         )
         reserved = _reserve_platform_slot(pending_slot, lease_ttl_seconds=pending_lease)
+        lease_ttl = effective_e2b_lease_ttl(spec.ttl_seconds)
         create_kwargs: dict[str, Any] = {
             "template": template,
-            "timeout": spec.ttl_seconds,
+            "timeout": lease_ttl,
             "secure": True,
             "allow_internet_access": True,
             "network": network,
@@ -1261,7 +1282,7 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             raise
         sandbox_id = str(getattr(sandbox, "sandbox_id", "") or "")
         sandbox_lease = max(
-            int(spec.ttl_seconds or 0) + _SLOT_TTL_BUFFER_SECONDS,
+            lease_ttl + _SLOT_TTL_BUFFER_SECONDS,
             _MIN_SLOT_LEASE_SECONDS,
         )
         if reserved:
@@ -1638,6 +1659,83 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
         if limit is not None:
             items = items[:limit]
         return [self._snapshot_to_info(item) for item in items]
+
+    def list_sandboxes(
+        self,
+        *,
+        metadata: dict[str, str] | Any = None,
+        limit: int | None = None,
+        timeout: int = 30,
+    ) -> list[SandboxSummary]:
+        from e2b import Sandbox
+
+        list_fn = getattr(Sandbox, "list", None)
+        if not callable(list_fn):
+            return []
+        kwargs: dict[str, Any] = {}
+        if _supports_kwarg(list_fn, "api_key"):
+            kwargs["api_key"] = self.api_key
+        if _supports_kwarg(list_fn, "request_timeout"):
+            kwargs["request_timeout"] = timeout
+        if limit is not None and _has_explicit_param(list_fn, "limit"):
+            kwargs["limit"] = limit
+        paginator = _call(list_fn, **kwargs)
+        items: list[Any] = []
+        if hasattr(paginator, "next_items") and callable(paginator.next_items):
+            while True:
+                batch = list(paginator.next_items() or [])
+                if not batch:
+                    break
+                items.extend(batch)
+                if (limit is not None and len(items) >= limit) or not getattr(
+                    paginator, "has_next", False
+                ):
+                    break
+        elif paginator is not None:
+            items = list(paginator)
+        results: list[SandboxSummary] = []
+        for raw in items:
+            sid = _sandbox_id_of(raw)
+            if not sid:
+                continue
+            raw_meta = getattr(raw, "metadata", None)
+            meta = (
+                {str(k): str(v) for k, v in raw_meta.items()}
+                if isinstance(raw_meta, dict)
+                else {}
+            )
+            if metadata and any(
+                meta.get(str(k)) != str(v) for k, v in metadata.items()
+            ):
+                continue
+            raw_started = getattr(raw, "started_at", None)
+            started_at: datetime | None = None
+            if isinstance(raw_started, datetime):
+                started_at = (
+                    raw_started.replace(tzinfo=UTC)
+                    if raw_started.tzinfo is None
+                    else raw_started
+                )
+            elif isinstance(raw_started, str) and raw_started.strip():
+                try:
+                    parsed = datetime.fromisoformat(raw_started.replace("Z", "+00:00"))
+                    started_at = (
+                        parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
+                    )
+                except ValueError:
+                    started_at = None
+            raw_state = getattr(raw, "state", None)
+            results.append(
+                SandboxSummary(
+                    id=sid,
+                    metadata=meta,
+                    started_at=started_at,
+                    state=str(raw_state) if raw_state is not None else None,
+                )
+            )
+            if limit is not None and len(results) >= limit:
+                break
+        return results
 
     def delete_snapshot(
         self, snapshot_id: str, *, sandbox_id: str | None = None

@@ -192,6 +192,7 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
     read_event_window,
     read_file_head,
+    renew_active_sandbox_lease,
 )
 from simulate.services.hosted_sandbox.guest_files import (
     AUTHORING_ARCHIVE_MAX_BYTES,
@@ -10567,6 +10568,7 @@ class HostedHarnessGateway:
         # then replaces the unhealthy sandbox using the normal infrastructure retry budget.
         authoring_changed = self._sync_authoring_progress(attempt, sandbox)
         if command.exit_code is None:
+            renew_active_sandbox_lease(self.client, sandbox)
             self._sync_build_questions(attempt, sandbox)
         final = command.exit_code is not None
         diagnostics_throttled = bool(
