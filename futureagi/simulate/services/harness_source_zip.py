@@ -101,7 +101,7 @@ def unpack_source_zip(upload, max_bytes, max_files):
             if not entries:
                 raise invalid("The ZIP contains no uploadable source files.")
             name = PurePosixPath(upload.name).stem
-            root = name + "/"
+            root = paths[0].split("/")[0] + "/"
             if root + "__init__.py" not in paths and all(
                 path.startswith(root) for path in paths
             ):
