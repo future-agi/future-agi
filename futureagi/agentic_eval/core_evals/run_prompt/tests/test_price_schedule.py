@@ -440,6 +440,30 @@ class TestGetModelPricingAcrossMidnight:
         assert get_model_pricing(name, at=FIRST_2027) == catalogue
 
     @pytest.mark.parametrize(
+        ("name", "own_name"),
+        [
+            ("google/gemini-3.7-flash", "gemini/gemini-3.7-flash"),
+            ("google/gemini-3.8-flash", "gemini/gemini-3.8-flash"),
+            ("vertex/gemini-3.7-flash", "vertex_ai/gemini-3.7-flash"),
+        ],
+    )
+    def test_the_gateways_provider_names_follow_the_sellers_own_row(
+        self, name, own_name
+    ):
+        # The gateway files its "google" provider under gemini/ and "vertex"
+        # under vertex_ai/ (providerDBPrefixes), and prices them at those
+        # rows; a name under either prefix is the same seller's price here.
+        from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+
+        for at in (LAST_2026, FIRST_2027):
+            assert get_model_pricing(name, at=at) == get_model_pricing(
+                own_name, at=at
+            ), at
+        assert get_model_pricing(name, at=LAST_2026) != get_model_pricing(
+            name, at=FIRST_2027
+        )
+
+    @pytest.mark.parametrize(
         "name",
         [
             "vertex_ai/gemini-3.6-flash",

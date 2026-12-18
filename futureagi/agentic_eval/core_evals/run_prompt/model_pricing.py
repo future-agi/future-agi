@@ -689,6 +689,12 @@ def _has_numeric_pricing(pricing: dict) -> bool:
     )
 
 
+# Provider names the gateway files under another table prefix
+# (agentcc-gateway/internal/modeldb providerDBPrefixes): a name under one is
+# that seller's own, priced at the table prefix's rows, as the gateway does.
+_SCHEDULE_PREFIX_ALIASES = {"google": "gemini", "vertex": "vertex_ai"}
+
+
 def _schedule_key(model_name: str, resolved_name: str) -> str | None:
     """The schedule key whose rows price ``model_name``, else None.
 
@@ -697,12 +703,14 @@ def _schedule_key(model_name: str, resolved_name: str) -> str | None:
     takes the rows of that prefix's own spelling when the schedule lists one
     (``vertex_ai/gemini-3.8-flash`` resolving to the gemini/ entry), and
     otherwise keeps the catalogue price: a schedule row is the named seller's
-    own price, and "groq/" or "github_copilot/" have none.
+    own price, and "groq/" or "github_copilot/" have none. The gateway's
+    "google/" and "vertex/" count as "gemini/" and "vertex_ai/".
     """
     requested = _normalize_model_name(model_name)
     if "/" not in requested:
         return resolved_name
     prefix = requested.split("/", 1)[0]
+    prefix = _SCHEDULE_PREFIX_ALIASES.get(prefix, prefix)
     resolved = _normalize_model_name(resolved_name)
     if "/" not in resolved:
         return None
