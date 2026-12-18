@@ -507,6 +507,9 @@ class TestProgramsOnExecutorScript:
         monkeypatch.setattr(executor, "FALLBACK_NODE_AS_MB", 64 * 1024)
         # /execute refuses callers without the deployment's bearer token.
         monkeypatch.setattr(executor, "API_TOKEN", "test-token")
+        # The egress policy needs root and nftables; the script contract does not.
+        monkeypatch.setattr(executor, "_prepare_network", lambda: None)
+        monkeypatch.setattr(executor, "_network_command", lambda argv: argv)
 
         def call(
             code: str, input_data: dict[str, Any], language: str, timeout: int
