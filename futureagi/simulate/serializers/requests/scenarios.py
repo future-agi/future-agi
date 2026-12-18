@@ -3,6 +3,7 @@ import uuid
 
 from rest_framework import serializers
 
+from common.utils.page_limits import PageSizeIntegerField
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from simulate.models import Scenarios
 from simulate.utils.script_url import script_url_error
@@ -61,7 +62,7 @@ class ScenarioFilterSerializer(serializers.Serializer):
     agent_definition_id = serializers.UUIDField(required=False, allow_null=True)
     agent_type = serializers.CharField(required=False, allow_null=True)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
-    limit = serializers.IntegerField(required=False, min_value=1)
+    limit = PageSizeIntegerField(required=False, min_value=1)
 
 
 class ScenarioMultiDatasetFilterSerializer(serializers.Serializer):
@@ -142,7 +143,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
     voice_name = serializers.CharField(
         max_length=100, required=False, default="marissa"
     )
-    model = serializers.CharField(max_length=100, required=False, default="gpt-4")
+    model = serializers.CharField(max_length=100, required=False, default="gpt-4o")
     llm_temperature = serializers.FloatField(required=False, default=0.7)
     initial_message = serializers.CharField(required=False, allow_blank=True)
     max_call_duration_in_minutes = serializers.IntegerField(required=False, default=30)

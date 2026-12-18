@@ -87,6 +87,7 @@ from simulate.types import (
 )
 from simulate.utils.eval_summary import iter_live_eval_outputs
 from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+from simulate.utils.scenario_rows import org_cells
 
 OUTCOME_LABELS = {
     "queued": "Queued",
@@ -464,7 +465,10 @@ def _row_dimensions(
     calls: list[CallExecution],
     extra_row_ids: set[str] | None = None,
     names: tuple[str, ...] = ROW_DIMENSION_COLUMNS,
+    *,
+    execution: TestExecution | None = None,
 ) -> dict[str, dict[str, Any]]:
+    """Each row's dimension cells, scoped to live rows of ``execution``'s org when known."""
     row_ids: set[str] = set()
     for call in calls:
         metadata = call_row_metadata(call)
@@ -474,9 +478,25 @@ def _row_dimensions(
     if not row_ids:
         return {}
     dimensions: dict[str, dict[str, Any]] = defaultdict(dict)
+    organization_id = None
+    if execution is not None:
+        organization_id = execution.run_test.organization_id
+    elif calls:
+        first_te = calls[0]._state.fields_cache.get("test_execution")
+        first_rt = (
+            first_te._state.fields_cache.get("run_test")
+            if first_te is not None
+            else None
+        )
+        organization_id = getattr(first_rt, "organization_id", None)
+    base_cells = (
+        org_cells(organization_id)
+        if organization_id is not None
+        else Cell.all_objects.all()
+    )
     # Cell's default order, newest first: the oldest cell for a column wins.
     cells = (
-        Cell.all_objects.filter(row_id__in=row_ids, column__name__in=names)
+        base_cells.filter(row_id__in=row_ids, column__name__in=names)
         .order_by("-created_at")
         .values_list("row_id", "column__name", "value")
     )

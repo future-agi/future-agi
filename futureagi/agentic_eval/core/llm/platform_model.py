@@ -27,6 +27,7 @@ from types import MappingProxyType
 
 import structlog
 
+import model_hub.utils.model_endpoints as _model_endpoints
 from agentic_eval.core.llm.llm import (
     LITELLM_NUM_RETRIES,
     LITELLM_RETRY_STRATEGY,
@@ -34,10 +35,7 @@ from agentic_eval.core.llm.llm import (
     Messages,
 )
 from agentic_eval.core.utils.model_config import ModelConfigs
-from model_hub.utils.model_endpoints import (
-    ModelConfigurationRefused,
-    guarded_completion,
-)
+from model_hub.utils.model_endpoints import ModelConfigurationRefused
 
 logger = structlog.get_logger(__name__)
 
@@ -94,24 +92,29 @@ def call_platform_model(feature: PlatformFeature, messages: Messages) -> str:
         api_key=None,
     )
     logger.info("platform_model_call", feature=feature.value, model=config.model_name)
-    content = llm._call_llm_through_gateway(
-        messages,
-        managed_transport=llm._requires_managed_transport(config.model_name),
-    )
-    if content is not None:
-        return content
-    response = guarded_completion(
-        model=config.model_name,
-        messages=messages,
-        temperature=temperature,
-        max_tokens=llm.max_tokens,
-        custom_llm_provider=config.provider,
-        vertex_location=config.vertex_location,
-        num_retries=LITELLM_NUM_RETRIES,
-        retry_strategy=LITELLM_RETRY_STRATEGY,
-        drop_params=True,
-    )
-    llm._update_token_usage(response)
-    llm._update_cost(response)
-    content = response.choices[0].message.content
-    return content if content is not None else ""
+    gateway_call = getattr(llm, "_call_llm_through_gateway", None)
+    guarded_completion = getattr(_model_endpoints, "guarded_completion", None)
+    if callable(gateway_call) and callable(guarded_completion):
+        content = gateway_call(
+            messages,
+            managed_transport=llm._requires_managed_transport(config.model_name),
+        )
+        if content is not None:
+            return str(content)
+        response = guarded_completion(
+            model=config.model_name,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=llm.max_tokens,
+            custom_llm_provider=config.provider,
+            vertex_location=config.vertex_location,
+            num_retries=LITELLM_NUM_RETRIES,
+            retry_strategy=LITELLM_RETRY_STRATEGY,
+            drop_params=True,
+        )
+        llm._update_token_usage(response)
+        llm._update_cost(response)
+        msg_content = response.choices[0].message.content
+        return str(msg_content) if msg_content is not None else ""
+    result = llm.call_llm(messages, config.provider)
+    return str(result) if result is not None else ""

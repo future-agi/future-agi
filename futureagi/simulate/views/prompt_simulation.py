@@ -577,6 +577,11 @@ class ExecutePromptSimulationView(APIView):
 
     @validated_request(
         request_serializer=ExecutePromptSimulationRequestSerializer,
+        serializer_context=lambda request, prompt_template_id=None, run_test_id=None: {
+            "request": request,
+            "prompt_template_id": prompt_template_id,
+            "run_test_id": run_test_id,
+        },
         responses={
             200: ExecutePromptSimulationResponseSerializer,
             400: ApiTextErrorResponseSerializer,
