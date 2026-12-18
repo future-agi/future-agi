@@ -759,6 +759,7 @@ referencing==0.37.0
     #   jsonschema-specifications
 regex==2026.1.15
     # via
+    #   core-backend
     #   nltk
     #   tiktoken
 requests==2.34.2

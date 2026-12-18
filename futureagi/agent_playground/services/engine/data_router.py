@@ -19,9 +19,15 @@ from uuid import UUID
 
 from agent_playground.models import ExecutionData, NodeExecution
 from agent_playground.models.choices import NodeExecutionStatus
+from agent_playground.services.engine.branching import (
+    BRANCH_NOT_TAKEN_VALUE,
+    is_dead_input,
+)
 from agent_playground.services.engine.exceptions import GraphValidationError
+from agent_playground.templates.conditional import is_conditional_node
 
 if TYPE_CHECKING:
+    from agent_playground.models import Port
     from agent_playground.services.engine.analyzer import GraphTopology
 
 
@@ -147,6 +153,26 @@ def inject_graph_inputs(
     )
 
 
+def _is_dead_source(
+    source_port: "Port", graph_execution_id: UUID, topology: "GraphTopology"
+) -> bool:
+    upstream = NodeExecution.no_workspace_objects.filter(
+        graph_execution_id=graph_execution_id, node_id=source_port.node_id
+    ).first()
+    if upstream is None:
+        return False
+    source_node = topology.nodes.get(source_port.node_id)
+    # The data lookup only matters for a conditional source.
+    has_data = (
+        is_conditional_node(source_node)
+        and ExecutionData.no_workspace_objects.filter(
+            node_execution__graph_execution_id=graph_execution_id,
+            port_id=source_port.id,
+        ).exists()
+    )
+    return is_dead_input(upstream, source_node, has_data)
+
+
 def collect_node_inputs(
     node_id: UUID,
     graph_execution_id: UUID,
@@ -186,6 +212,12 @@ def collect_node_inputs(
             value = _get_valid_port_data(edge.source_port_id, graph_execution_id)
             if value is None and port.default_value is not None:
                 value = port.default_value
+            if value is None:
+                source_port = topology.ports.get(edge.source_port_id)
+                if source_port is not None and _is_dead_source(
+                    source_port, graph_execution_id, topology
+                ):
+                    value = BRANCH_NOT_TAKEN_VALUE
 
         if value is not None:
             inputs[port.routing_key] = value

@@ -211,6 +211,8 @@ dependencies = [
     "retell-sdk",
     "stripe",
     "tldextract>=5.1",
+    # conditional node: regex search with a timeout (stdlib re holds the GIL)
+    "regex>=2024.11.6",
 ]
 
 [project.optional-dependencies]

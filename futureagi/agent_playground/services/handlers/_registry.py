@@ -28,6 +28,7 @@ def register_handler(
 @functools.cache
 def _load_handlers() -> NodePortHandler:
     """Import the handler modules once so they register; return the default."""
+    import agent_playground.services.handlers.conditional  # noqa: F401
     import agent_playground.services.handlers.llm_prompt  # noqa: F401
     import agent_playground.services.handlers.subgraph  # noqa: F401
     from agent_playground.services.handlers.default import DefaultHandler

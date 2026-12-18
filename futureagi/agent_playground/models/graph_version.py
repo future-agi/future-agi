@@ -61,6 +61,7 @@ class GraphVersion(BaseModel):
         """Validate that unconnected output ports have unique display_names across the version."""
         from agent_playground.models.edge import Edge
         from agent_playground.models.port import Port
+        from agent_playground.templates.conditional import is_conditional_node
         from agent_playground.utils.reference_locks import port_reference_unusable
 
         output_ports = list(
@@ -71,6 +72,7 @@ class GraphVersion(BaseModel):
                 "node__graph_version__graph",
                 "node__ref_graph_version__graph",
                 "ref_port__node",
+                "node__node_template",
             )
         )
         if not output_ports:
@@ -85,7 +87,8 @@ class GraphVersion(BaseModel):
         seen: dict[str, Port] = {}  # display_name -> first port with it
         checks: dict = {}
         for port in output_ports:
-            if port.id in connected_output_port_ids:
+            # Unconnected branch ports of an If/Else are not graph outputs.
+            if port.id in connected_output_port_ids or is_conditional_node(port.node):
                 continue
             first = seen.get(port.display_name)
             if first is None:
