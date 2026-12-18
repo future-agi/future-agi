@@ -328,7 +328,7 @@ def _try_session_navigation_ch(
                 filters=filters,
                 sort_params=sort_params,
                 deadline=deadline,
-                project_id=str(project_id) if project_id else None,
+                project_id=str(project_id) if project_id is not None else "",
             )
         if not hydrated:
             logger.warning(

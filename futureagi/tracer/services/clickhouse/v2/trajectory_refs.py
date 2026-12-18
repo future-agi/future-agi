@@ -122,7 +122,11 @@ def _allowed_projects(
         cleaned = _uuid_text(project_id)
         allowed = frozenset({cleaned}) if cleaned else frozenset()
     if project_ids is not None:
-        listed = frozenset(_uuid_text(pid) for pid in project_ids if pid)
+        listed = frozenset(
+            cleaned
+            for pid in project_ids
+            if pid is not None and (cleaned := _uuid_text(pid))
+        )
         allowed = listed if allowed is None else allowed & listed
     return allowed
 
@@ -130,9 +134,12 @@ def _allowed_projects(
 def _project_allowed(ref_project_id: object, allowed: frozenset[str] | None) -> bool:
     if allowed is None:
         return True
-    if not ref_project_id:
+    if ref_project_id is None:
         return False
-    return _uuid_text(ref_project_id) in allowed
+    cleaned = _uuid_text(ref_project_id)
+    if not cleaned:
+        return False
+    return cleaned in allowed
 
 
 def _log_scope_violation(

@@ -3809,7 +3809,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 if bounded_page.error_code == PAGE_DEPTH_EXCEEDED_CODE:
                     logger.info(
                         "session_list_page_depth_exceeded",
-                        project_id=str(project_id) if project_id else None,
+                        project_id=str(project_id) if project_id is not None else "",
                         page_number=page_number,
                         page_size=page_size,
                     )

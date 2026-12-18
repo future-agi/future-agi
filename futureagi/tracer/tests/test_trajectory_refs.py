@@ -1033,3 +1033,37 @@ def test_hydrate_excerpt_sources_enforces_project_scope(monkeypatch):
     assert items.queries == 0
     assert rows[0]["raw"] == ""
     assert rows[0]["excerpt_unavailable"] is True
+
+
+def test_hydrate_refs_whitespace_project_ids_fail_closed():
+    blank_ref, blank_items = _make_project_ref("   ", "blank-project-secret")
+    items = _Items(blank_items)
+
+    out = trajectory_refs.hydrate_refs(
+        [blank_ref],
+        column="input",
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="session_list",
+        project_ids=["   "],
+    )
+    assert items.queries == 0
+    assert out[0].state == th.CONTENT_MISSING
+
+
+def test_hydrate_ref_prefixes_whitespace_ref_project_id_blocked():
+    blank_ref, blank_items = _make_project_ref("   ", "blank-prefix-secret")
+    items = _Items(blank_items)
+
+    out = trajectory_refs.hydrate_ref_prefixes(
+        [blank_ref],
+        column="input",
+        limit=64,
+        unit=trajectory_refs.UNIT_CHARS,
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="span_activity",
+        project_ids=[PROJECT, "   "],
+    )
+    assert items.queries == 0
+    assert out[0].state == th.CONTENT_MISSING
