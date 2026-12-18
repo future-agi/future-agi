@@ -59,6 +59,8 @@ RESERVED_KEY_METADATA_MESSAGE = (
 
 PLATFORM_SPEECH_RELAY = "auth_platform_speech"
 PLATFORM_BYOK_RELAY = "auth_platform_byok"
+KEY_BILLING_METADATA = "billing"
+PLATFORM_FUNDED_BILLING = "platform_funded"
 # The ``purpose`` of an RL session's own key in the platform's organization: its log rows are
 # the platform's simulator calls, charged on the episode, never billed as gateway requests.
 RL_SESSION_METERING_PURPOSE = "rl_session_metering"
