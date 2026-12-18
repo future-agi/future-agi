@@ -1,8 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { Box, Button, Chip, Link, Tooltip, Typography } from "@mui/material";
-import { alpha } from "@mui/material/styles";
-
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
@@ -146,19 +144,16 @@ function HeroCard({ row, onTryInPlayground }) {
   return (
     <Box
       data-testid="model-overview-hero"
-      sx={(theme) => ({
+      sx={{
         p: 2.5,
         borderRadius: 2,
         border: "1px solid",
         borderColor: "divider",
-        background:
-          theme.palette.mode === "dark"
-            ? `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.12)} 0%, ${theme.palette.background.paper} 55%)`
-            : `linear-gradient(135deg, ${alpha(theme.palette.primary.main, 0.06)} 0%, ${theme.palette.background.paper} 55%)`,
+        bgcolor: "background.paper",
         display: "flex",
         flexDirection: "column",
         gap: 2,
-      })}
+      }}
     >
       {(m.description || badges.length > 0 || onTryInPlayground) && (
         <Box
@@ -210,7 +205,7 @@ function HeroCard({ row, onTryInPlayground }) {
               data-testid="overview-try-playground-cta"
               sx={{ flexShrink: 0, px: 2.5 }}
             >
-              Try in Playground →
+              Try in playground
             </Button>
           )}
         </Box>

@@ -45,7 +45,7 @@ func cacheHitCustomPricing() map[string]config.CustomPricing {
 // budget that prices from custom (nil: the built-in table only).
 func newBudgetCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, custom map[string]config.CustomPricing, semantic bool) *budgetSpendGateway {
 	t.Helper()
-	orgCfg.Cache = &tenant.CacheConfig{Enabled: true}
+	orgCfg.Cache = &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: semantic}}
 	tracker := budgetpkg.NewTracker(config.BudgetsConfig{
 		Enabled:       true,
 		DefaultPeriod: "monthly",
@@ -266,7 +266,7 @@ const legacyKeyBalanceMicros = 1_000_000
 // prepaid key configured beside the org's own-key and managed keys.
 func newLegacyKeyCacheHitGateway(t *testing.T, orgCfg *tenant.OrgConfig, semantic bool) *budgetSpendGateway {
 	t.Helper()
-	orgCfg.Cache = &tenant.CacheConfig{Enabled: true}
+	orgCfg.Cache = &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: semantic}}
 	tracker := budgetpkg.NewTracker(config.BudgetsConfig{
 		Enabled:       true,
 		DefaultPeriod: "monthly",
