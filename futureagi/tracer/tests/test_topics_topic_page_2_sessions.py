@@ -286,9 +286,7 @@ def test_the_reply_where_it_broke_is_only_the_quote_at_that_turn(
     assert replies == {sid(1): "", sid(2): "", sid(3): "Your refund is done."}
 
 
-def test_a_one_exchange_unit_shows_its_reply_not_its_ask(
-    auth_client, observe_project
-):
+def test_a_one_exchange_unit_shows_its_reply_not_its_ask(auth_client, observe_project):
     """A call or a run is one exchange: the caller's question and the reply
     that broke are both quoted at turn 1. The card shows the reply, never the
     question again; a turn holding only the question has no reply."""
