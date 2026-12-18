@@ -1707,16 +1707,58 @@ def _relation_stamp(relation: Any) -> tuple[int, str]:
     return (int(agg.get("n") or 0), max_u.isoformat() if max_u else "")
 
 
+_CALL_ETAG_FIELDS = (
+    "status",
+    "surface_measurement_status",
+    "started_at",
+    "completed_at",
+    "ended_at",
+    "duration_seconds",
+    "overall_score",
+    "ended_reason",
+    "error_message",
+    "call_summary",
+    "recording_url",
+    "stereo_recording_url",
+    "recording_available",
+    "transcript_available",
+    "message_count",
+    "cost_cents",
+    "customer_cost_cents",
+    "customer_cost_breakdown",
+    "stt_cost_cents",
+    "llm_cost_cents",
+    "tts_cost_cents",
+    "storage_cost_cents",
+    "vapi_cost_cents",
+    "avg_agent_latency_ms",
+    "user_interruption_count",
+    "ai_interruption_count",
+    "avg_stop_time_after_interruption_ms",
+    "logs_ingested_at",
+    "logs_summary",
+    "customer_logs_summary",
+    "customer_log_url",
+    "customer_latency_metrics",
+    "tool_outputs",
+    "eval_outputs",
+    "call_metadata",
+    "analysis_data",
+    "evaluation_data",
+    "provider_call_data",
+    "monitor_call_data",
+    "conversation_metrics_data",
+)
+
+
 def _call_detail_etag(call: CallExecution) -> str:
-    """Compute a weak ETag from lightweight call, eval, metadata, and related-row stamps."""
+    """Compute a weak ETag from response-affecting call fields and related-row stamps."""
     test_exec = getattr(call, "test_execution", None)
     run_test = getattr(test_exec, "run_test", None) if test_exec is not None else None
-    fingerprint = {
+    fingerprint: dict[str, Any] = {
         "id": str(call.id),
         "updated_at": call.updated_at.isoformat() if call.updated_at else "",
-        "status": call.status,
-        "eval_outputs": call.eval_outputs,
-        "call_metadata": call.call_metadata,
+        **{field: getattr(call, field, None) for field in _CALL_ETAG_FIELDS},
         "test_execution_updated_at": (
             test_exec.updated_at.isoformat()
             if test_exec is not None and getattr(test_exec, "updated_at", None)

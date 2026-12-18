@@ -21,6 +21,7 @@ def _make_call(
     updated_at: datetime,
     status_val: str = "completed",
     eval_outputs: dict | None = None,
+    tool_outputs: dict | None = None,
     call_metadata: dict | None = None,
     transcript_count: int = 3,
     transcript_updated: datetime | None = None,
@@ -34,6 +35,7 @@ def _make_call(
         updated_at=updated_at,
         status=status_val,
         eval_outputs=eval_outputs or {"eval-1": {"score": 1.0}},
+        tool_outputs={} if tool_outputs is None else tool_outputs,
         call_metadata=call_metadata or {"outcome": "passed"},
         test_execution=SimpleNamespace(
             updated_at=updated_at,
@@ -138,4 +140,31 @@ class CallDetailETagTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response["ETag"].startswith('W/"'))
         self.assertEqual(response["Cache-Control"], "private, no-cache")
+        mock_build.assert_called_once()
+
+    def test_get_after_tool_outputs_update_without_updated_at_bump_returns_200_with_new_etag(
+        self,
+    ) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        call_v1 = _make_call(updated_at=ts, tool_outputs={})
+        updated_tools = {"tool-eval-1": {"status": "passed", "value": "ok"}}
+        # Same updated_at timestamp simulates update_fields=["tool_outputs"] without auto_now bump.
+        call_v2 = _make_call(updated_at=ts, tool_outputs=updated_tools)
+
+        first_resp, _ = _call_get(call_v1)
+        etag_v1 = first_resp["ETag"]
+
+        second_resp, mock_build = _call_get(
+            call_v2,
+            if_none_match=etag_v1,
+            detail_payload={
+                "id": call_v2.id,
+                "status": call_v2.status,
+                "tool_outputs": updated_tools,
+            },
+        )
+
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertNotEqual(second_resp["ETag"], etag_v1)
+        self.assertEqual(second_resp.data["tool_outputs"], updated_tools)
         mock_build.assert_called_once()

@@ -2237,7 +2237,7 @@ def _run_tool_evaluation_standalone(call_execution, test_execution, usage_run=No
                     }
 
         # Save all results
-        call_execution.save(update_fields=["tool_outputs"])
+        call_execution.save(update_fields=["tool_outputs", "updated_at"])
         logger.info(
             f"Successfully completed tool evaluation for call {call_execution.id} "
             f"- evaluated {len(tool_calls_data)} tool call(s)"
