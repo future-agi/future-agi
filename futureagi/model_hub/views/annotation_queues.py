@@ -131,6 +131,9 @@ from model_hub.services.bulk_selection import (
     resolve_filtered_span_ids,
     resolve_filtered_trace_ids,
 )
+from model_hub.utils.annotation_queue_experiment_results import (
+    resolve_source_content,
+)
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     CollectorSourceCache,
@@ -153,7 +156,6 @@ from model_hub.utils.annotation_queue_helpers import (
     is_source_available_for_annotation,
     pinned_source_project_ids,
     preview_payload_for_source,
-    resolve_source_content,
     resolve_source_object,
     resolve_source_objects_bulk,
     source_belongs_to_item_organization,
@@ -6226,9 +6228,17 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 duplicates += 1
                 continue
             seen_in_payload.add((fk_field, source_pk))
-            item_metadata = item_data.get("metadata") or {}
+            raw_meta = item_data.get("metadata")
+            item_metadata = dict(raw_meta) if isinstance(raw_meta, dict) else {}
             candidates.append(
-                (source_type, fk_field, source_pk, source_obj, item_metadata)
+                (
+                    source_type,
+                    fk_field,
+                    source_pk,
+                    source_obj,
+                    source_id,
+                    item_metadata,
+                )
             )
             pks_by_fk[fk_field].append(source_pk)
 
@@ -6251,11 +6261,37 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             or 0
         )
         items_to_create = []
-        for source_type, fk_field, source_pk, source_obj, item_metadata in candidates:
+        for (
+            source_type,
+            fk_field,
+            source_pk,
+            source_obj,
+            orig_source_id,
+            item_metadata,
+        ) in candidates:
             if source_pk in existing_by_fk.get(fk_field, ()):
                 duplicates += 1
                 continue
             max_order += 1
+            preview = preview_payload_for_source(source_type, source_obj)
+            qi_metadata = dict(item_metadata) if item_metadata else {}
+            if source_type == QueueItemSourceType.DATASET_ROW.value:
+                exp_payload = _enrich_experiment_result_metadata(
+                    organization=organization,
+                    row_obj=source_obj,
+                    orig_source_id=orig_source_id,
+                    item_meta=qi_metadata,
+                )
+                if exp_payload:
+                    qi_metadata = {"kind": "experiment_result", **exp_payload}
+                    if isinstance(preview, dict):
+                        preview = {
+                            **preview,
+                            "experiment_result": exp_payload,
+                            "input": exp_payload.get("input"),
+                            "output": exp_payload.get("output"),
+                            "scores": exp_payload.get("scores", {}),
+                        }
             items_to_create.append(
                 QueueItem(
                     queue=queue,
@@ -6263,10 +6299,10 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     organization=organization,
                     workspace=workspace or queue.workspace,
                     project_id=getattr(source_obj, "project_id", None),
-                    metadata=item_metadata,
+                    metadata=qi_metadata,
                     # Captured from the source we already resolved above, so the
                     # items grid never re-reads CH to render this row (TH-7211).
-                    source_preview=preview_payload_for_source(source_type, source_obj),
+                    source_preview=preview,
                     order=max_order,
                     **{f"{fk_field}_id": source_pk},
                 )
@@ -9716,3 +9752,110 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
 
         result = evaluate_rule(rule, dry_run=True, user=request.user)
         return self._gm.success_response(result)
+
+
+def _parse_uuid_or_none(value):
+    if value in (None, ""):
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _enrich_experiment_result_metadata(
+    *, organization, row_obj, orig_source_id, item_meta
+):
+    """Capture experiment input, output, and scores when adding a scored experiment result row."""
+    from model_hub.models.dataset_versions import DatasetVersionItem
+    from model_hub.models.experiments import ExperimentRunItem
+
+    has_explicit = any(
+        k in item_meta
+        for k in ("experiment_id", "run_id", "example_id", "output", "scores", "input")
+    )
+    example_id = item_meta.get("example_id") or (
+        orig_source_id
+        if str(orig_source_id) != str(getattr(row_obj, "pk", ""))
+        else None
+    )
+    run_id = item_meta.get("run_id")
+    if not has_explicit and not example_id:
+        return None
+
+    exp_payload = dict(item_meta)
+    if example_id:
+        exp_payload.setdefault("example_id", str(example_id))
+
+    example_uuid = _parse_uuid_or_none(example_id)
+    run_uuid = _parse_uuid_or_none(run_id)
+
+    dvi = None
+    if example_uuid is not None:
+        dvi = (
+            DatasetVersionItem.no_workspace_objects.filter(
+                example_id=example_uuid,
+                dataset_version__organization=organization,
+                deleted=False,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+    elif getattr(row_obj, "pk", None):
+        dvi = (
+            DatasetVersionItem.no_workspace_objects.filter(
+                legacy_row_id=row_obj.pk,
+                dataset_version__organization=organization,
+                deleted=False,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        if dvi is not None:
+            example_uuid = dvi.example_id
+            exp_payload.setdefault("example_id", str(dvi.example_id))
+
+    if dvi is not None and exp_payload.get("input") is None:
+        exp_payload["input"] = dvi.input
+
+    run_item = None
+    if example_uuid is not None:
+        qs = ExperimentRunItem.no_workspace_objects.filter(
+            example_id=example_uuid,
+            run__dataset_version__organization=organization,
+            deleted=False,
+        ).select_related("run")
+        if run_uuid is not None:
+            qs = qs.filter(run_id=run_uuid)
+        run_item = qs.order_by("-updated_at", "-created_at").first()
+
+    if run_item is not None:
+        exp_payload.setdefault("run_id", str(run_item.run_id))
+        if getattr(run_item.run, "experiment_id", None):
+            exp_payload.setdefault("experiment_id", str(run_item.run.experiment_id))
+        if exp_payload.get("output") is None:
+            exp_payload["output"] = run_item.output
+        if not exp_payload.get("scores"):
+            scores = {}
+            for ref in run_item.score_refs or []:
+                if isinstance(ref, dict):
+                    key = str(
+                        ref.get("metric_id")
+                        or ref.get("name")
+                        or ref.get("evaluator_version_id")
+                        or "score"
+                    )
+                    scores[key] = {
+                        "value": ref.get("value"),
+                        "status": ref.get("status"),
+                        "reason": ref.get("reason"),
+                    }
+            if scores:
+                exp_payload["scores"] = scores
+
+    if not any(
+        exp_payload.get(k) is not None
+        for k in ("output", "scores", "run_id", "experiment_id")
+    ):
+        return None
+    return exp_payload

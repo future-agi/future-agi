@@ -422,9 +422,21 @@ def build_rows(selection):
         inputs, expected = (
             view(example) if view else (example.input, {"value": example.expected})
         )
+        meta_dict = example.metadata if isinstance(example.metadata, dict) else {}
+        legacy_row_id = (
+            str(example.legacy_row_id)
+            if getattr(example, "legacy_row_id", None)
+            else (
+                str(meta_dict.get("legacy_row_id") or meta_dict.get("row_id"))
+                if (meta_dict.get("legacy_row_id") or meta_dict.get("row_id"))
+                else None
+            )
+        )
         rows.append(
             {
                 "example_id": eid,
+                "row_id": legacy_row_id,
+                "legacy_row_id": legacy_row_id,
                 "row_order": position,
                 "row_label": example.external_id or str(position + 1),
                 "inputs": inputs,
