@@ -1,0 +1,634 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.patronus.ai",
+    "sha256": "f097d8330b9094f6e3ca1aa076ccb91984bc6e9b66ada1b4b64528f88f264e2c"
+  },
+  "tools": [
+    {
+      "name": "list_patronus_criteria",
+      "title": "List Patronus AI patronus criteria",
+      "description": "Retrieve a paginated list of patronus criteria from Patronus AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluator-criteria"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum patronus criteria per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_patronus_criterion",
+      "title": "Get Patronus AI patronus criterion",
+      "description": "Fetch full details for one Patronus AI patronus criterion by patronus_criterion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluator-criteria/{patronus_criterion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patronus_criterion_id": {
+            "type": "string",
+            "description": "Patronus AI patronus criterion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "patronus_criterion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_patronus_criterion",
+      "title": "Create Patronus AI patronus criterion",
+      "description": "Create a new patronus criterion record in Patronus AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/evaluator-criteria"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Criterion slug"
+          },
+          "evaluator_family": {
+            "type": "string",
+            "description": "judge, lynx, or pii"
+          },
+          "config": {
+            "type": "object",
+            "description": "Pass criteria rubric"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "name",
+          "evaluator_family",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_patronus_criterion",
+      "title": "Update Patronus AI patronus criterion",
+      "description": "Update fields on an existing Patronus AI patronus criterion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/evaluator-criteria/{patronus_criterion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patronus_criterion_id": {
+            "type": "string",
+            "description": "Patronus AI patronus criterion identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Criterion slug"
+          },
+          "evaluator_family": {
+            "type": "string",
+            "description": "judge, lynx, or pii"
+          },
+          "config": {
+            "type": "object",
+            "description": "Pass criteria rubric"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "patronus_criterion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_patronus_criterion",
+      "title": "Delete Patronus AI patronus criterion",
+      "description": "Permanently delete a patronus criterion from Patronus AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/evaluator-criteria/{patronus_criterion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patronus_criterion_id": {
+            "type": "string",
+            "description": "Patronus AI patronus criterion identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "patronus_criterion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_patronus_experiments",
+      "title": "List Patronus AI patronus experiments",
+      "description": "Retrieve a paginated list of patronus experiments from Patronus AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum patronus experiments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_patronus_experiment",
+      "title": "Get Patronus AI patronus experiment",
+      "description": "Fetch full details for one Patronus AI patronus experiment by patronus_experiment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/experiments/{patronus_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patronus_experiment_id": {
+            "type": "string",
+            "description": "Patronus AI patronus experiment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "patronus_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_patronus_experiment",
+      "title": "Create Patronus AI patronus experiment",
+      "description": "Create a new patronus experiment record in Patronus AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/experiments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Experiment name"
+          },
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "name",
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_patronus_experiment",
+      "title": "Update Patronus AI patronus experiment",
+      "description": "Update fields on an existing Patronus AI patronus experiment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/experiments/{patronus_experiment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patronus_experiment_id": {
+            "type": "string",
+            "description": "Patronus AI patronus experiment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Experiment name"
+          },
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "patronus_experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_evaluation_logs",
+      "title": "List Patronus AI evaluation logs",
+      "description": "Retrieve a paginated list of evaluation logs from Patronus AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum evaluation logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_evaluation_log",
+      "title": "Get Patronus AI evaluation log",
+      "description": "Fetch full details for one Patronus AI evaluation log by evaluation_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluations/{evaluation_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "evaluation_log_id": {
+            "type": "string",
+            "description": "Patronus AI evaluation log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "evaluation_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_evaluation_logs",
+      "title": "Search Patronus AI evaluation logs",
+      "description": "Search and filter Patronus AI evaluation logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/evaluations/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Project name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for evaluation logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_patronus_datasets",
+      "title": "List Patronus AI patronus datasets",
+      "description": "Retrieve a paginated list of patronus datasets from Patronus AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum patronus datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_patronus_dataset",
+      "title": "Get Patronus AI patronus dataset",
+      "description": "Fetch full details for one Patronus AI patronus dataset by patronus_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets/{patronus_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patronus_dataset_id": {
+            "type": "string",
+            "description": "Patronus AI patronus dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "patronus_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_patronus_dataset",
+      "title": "Create Patronus AI patronus dataset",
+      "description": "Create a new patronus dataset record in Patronus AI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Benchmark dataset name"
+          },
+          "rows": {
+            "type": "array",
+            "description": "Gold input-context rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "name",
+          "rows"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_patronus_response",
+      "title": "Evaluate output with Patronus",
+      "description": "Run Lynx hallucination, PII, or judge criteria against an LLM output.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/evaluate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "evaluators": {
+            "type": "array",
+            "description": "Evaluator criterion specs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evaluated_model_input": {
+            "type": "string",
+            "description": "Prompt input"
+          },
+          "evaluated_model_output": {
+            "type": "string",
+            "description": "Model response"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "evaluators",
+          "evaluated_model_input",
+          "evaluated_model_output"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_patronus_report",
+      "title": "Export Patronus audit report",
+      "description": "Generate a compliance summary report for a completed evaluation run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/experiments/{experiment_id}/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "experiment_id": {
+            "type": "string",
+            "description": "Experiment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.patronus.ai",
+        "required": [
+          "experiment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

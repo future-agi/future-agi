@@ -1,5 +1,6 @@
 eval_id: 126
 name: clip_score
+display_name: "Clip Score"
 description: 'Computes the CLIP Score between images and text prompts. CLIP Score measures how well images match their text
   descriptions - higher scores indicate better alignment (range: 0-100).'
 criteria: Check if the generated images align well with their text descriptions based on CLIP score. Higher CLIP scores indicate

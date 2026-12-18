@@ -55,7 +55,13 @@ class LLMPromptHandler(NodePortHandler):
             p for p in ports_data if p.get("direction") == PortDirection.OUTPUT
         ]
         if output_ports:
-            _create_ports_from_fe_array(node, output_ports, skip_validation)
+            _create_ports_from_fe_array(
+                node,
+                output_ports,
+                organization=organization,
+                workspace=workspace,
+                skip_validation=skip_validation,
+            )
         else:
             _create_default_output_port_from_prompt(
                 node, effective_prompt, skip_validation

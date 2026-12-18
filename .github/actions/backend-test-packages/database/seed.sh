@@ -6,8 +6,9 @@
 # With ANCESTOR (a directory under RUNNER_TEMP holding an ancestor's saved
 # record, fetched by fetch_migrated_db.py --ancestor-of), restore that dump and
 # migrate it forward instead: this checkout only adds migration files to its
-# inputs. Any failure there prints one `dump-fallback:` line and migrates from
-# zero, as without it.
+# inputs, or changes settings modules but not the schema settings they build.
+# Any failure there prints one `dump-fallback:` line and migrates from zero,
+# as without it.
 #
 # Artifacts of a public repository are public, this run's hand-off included:
 # migrate WITHOUT the private package, as producer.sh does for the dump it

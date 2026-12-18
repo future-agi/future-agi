@@ -66,12 +66,14 @@ class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
 
     def _test_execution_queryset(self):
         request = self.context.get("request")
+        organization = request_organization(request)
+        if request is not None and organization is None:
+            return TestExecution.objects.none()
         queryset = TestExecution.objects.select_related(
             "agent_optimiser",
             "run_test__organization",
             "run_test__workspace",
         )
-        organization = request_organization(request)
         if organization is not None:
             queryset = queryset.filter(run_test__organization=organization)
         return queryset.filter(
@@ -127,9 +129,13 @@ class AgentPromptOptimiserRunCreateSerializer(serializers.ModelSerializer):
                 "The provided TestExecution does not have an associated AgentOptimiser."
             )
 
+        from simulate.selectors.debug_failures import calls_replaced_since
+
         agent_optimiser_run = agent_optimiser.latest_run
 
-        if not agent_optimiser_run:
+        if not agent_optimiser_run or calls_replaced_since(
+            test_execution.pk, agent_optimiser_run.created_at
+        ):
             raise serializers.ValidationError(
                 "No AgentOptimiserRun found for the associated AgentOptimiser."
             )
@@ -169,6 +175,13 @@ class AgentPromptOptimiserRunSerializer(serializers.ModelSerializer):
             "result",
             "configuration",
         ]
+        read_only_fields = (
+            "agent_optimiser",
+            "agent_optimiser_run",
+            "test_execution",
+            "status",
+            "result",
+        )
 
 
 class AgentPromptOptimiserRunListSerializer(serializers.ModelSerializer):

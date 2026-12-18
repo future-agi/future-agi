@@ -1,15 +1,12 @@
 import React, { useState, useEffect, useCallback } from "react";
+import {
+  clearPendingAuthMethod,
+  markAuthMethodPending,
+} from "src/auth/last-auth-method";
 import * as Yup from "yup";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 
-import Link from "@mui/material/Link";
-import Alert from "@mui/material/Alert";
-import Stack from "@mui/material/Stack";
-import Typography from "@mui/material/Typography";
-import LoadingButton from "@mui/lab/LoadingButton";
-import Divider from "@mui/material/Divider";
-import { Box, Button, IconButton, InputAdornment } from "@mui/material";
 import { useNavigate, useLocation } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import { useAuthContext } from "src/auth/hooks";
@@ -22,22 +19,28 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 // import { trackSignupConversion } from "src/utils/googleAds";
 // import { trackRedditSignup } from "src/utils/redditAds";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
-import Iconify from "src/components/iconify";
-import FormProvider, { RHFTextField } from "src/components/hook-form";
-import "./register.css";
+import FormProvider from "src/components/hook-form";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
+import { GOOGLE_SITE_KEY } from "src/config-global";
 import PasswordSentView from "./password-sent-view";
-import { useBoolean } from "src/hooks/use-boolean";
 import logger from "src/utils/logger";
-import SvgColor from "src/components/svg-color";
-import { RouterLink } from "src/routes/components";
 import RegionSelect from "src/components/RegionSelect";
-import RightSectionAuth from "./RightSectionAuth";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import {
+  Alert,
+  Button,
+  Head,
+  Ic,
+  LinkBtn,
+  Or,
+  Provider,
+  RHFField,
+} from "src/sections/auth/signal/parts";
 import { redirectHostForLog } from "./sso-redirect";
 import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
-import { isWorkEmail } from "src/utils/workEmail";
 import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   useDeploymentMode,
@@ -45,17 +48,27 @@ import {
 } from "src/hooks/useDeploymentMode";
 import {
   CONTACT_US_URL,
-  WORK_ACCOUNT_SOCIAL_NOTICE,
-  forgetSocialProvider,
+  MARKETPLACE_OTHER_ACCOUNT_NOTICE,
+  MARKETPLACE_RESUME_NOTICE,
+  MARKETPLACE_SIGN_IN_NOTICE,
+  MARKETPLACE_UNVERIFIED_NOTICE,
+  OAUTH_DENIAL,
+  getOAuthDenial,
+  rememberMarketplaceSignup,
   rememberSocialProvider,
+  signInSearch,
 } from "./social-signup";
-import RecaptchaAlert, { RECAPTCHA_UNAVAILABLE_MESSAGE } from "./recaptcha-alert";
+import RecaptchaAlert from "./recaptcha-alert";
 
 // Why a sign-up submit did not go through. Sent with no email, name or
 // server text.
 const SIGNUP_FAILURE = {
   recaptchaFailed: "recaptcha_failed",
   workEmailRequired: "work_email_required",
+  validationError: "validation_error",
+  rateLimited: "rate_limited",
+  signupClosed: "signup_closed",
+  networkError: "network_error",
   serverError: "server_error",
 };
 
@@ -64,23 +77,102 @@ const SIGNUP_FAILURE = {
 const RECAPTCHA_REJECTED_MESSAGE = "reCAPTCHA verification failed";
 const WORK_EMAIL_SERVER_MESSAGE =
   "Please sign up with your work email address.";
+const SIGNUP_NETWORK_ERROR_MESSAGE =
+  "Unable to reach the server. Check your connection and try again.";
+const SIGNUP_GENERIC_ERROR_MESSAGE =
+  "Unable to create your account right now. Please try again.";
 
-const trackSignupFailed = (reason, statusCode) => {
+const SIGNUP_RATE_LIMIT_CODES = new Set([
+  "SIGNUP_IP_RATE_LIMITED",
+  "SIGNUP_DOMAIN_RATE_LIMITED",
+]);
+
+const trackSignupFailed = (reason, statusCode, field) => {
+  const includeStatus =
+    (reason === SIGNUP_FAILURE.serverError ||
+      reason === SIGNUP_FAILURE.rateLimited ||
+      reason === SIGNUP_FAILURE.signupClosed) &&
+    Number.isFinite(statusCode);
   trackEvent(Events.signupSubmitFailed, {
     reason,
-    ...(reason === SIGNUP_FAILURE.serverError && Number.isFinite(statusCode)
-      ? { [PropertyName.status]: statusCode }
-      : {}),
+    ...(includeStatus ? { [PropertyName.status]: statusCode } : {}),
+    ...(reason === SIGNUP_FAILURE.validationError && field ? { field } : {}),
   });
+};
+
+const isNetworkSignupError = (error) =>
+  Boolean(
+    error &&
+      typeof error === "object" &&
+      (error.transportCode === "ERR_NETWORK" ||
+        error.transportCode === "ECONNABORTED" ||
+        error.transportCode === "ETIMEDOUT" ||
+        (!Number.isFinite(error.statusCode) &&
+          !error.error &&
+          !error.detail &&
+          !error.result)),
+  );
+
+const resolveSignupErrorMessage = (error) => {
+  if (typeof error === "string") {
+    const trimmed = error.trim();
+    return trimmed && !/<[a-z][\s\S]*>/i.test(trimmed)
+      ? trimmed
+      : SIGNUP_GENERIC_ERROR_MESSAGE;
+  }
+  if (isNetworkSignupError(error)) {
+    return SIGNUP_NETWORK_ERROR_MESSAGE;
+  }
+  const candidates = [
+    error?.error,
+    error?.detail,
+    typeof error?.result === "string" ? error.result : error?.result?.error,
+    error?.message,
+  ];
+  const matched = candidates.find(
+    (value) =>
+      typeof value === "string" &&
+      value.trim().length > 0 &&
+      !/<[a-z][\s\S]*>/i.test(value),
+  );
+  return matched ? matched.trim() : SIGNUP_GENERIC_ERROR_MESSAGE;
 };
 
 const isRecaptchaRejection = (error) =>
   error?.statusCode === 400 &&
   [error?.error, error?.result].includes(RECAPTCHA_REJECTED_MESSAGE);
 
+// Refusals tied to the account that was used, so finishing the Marketplace
+// sign-up needs a different one.
+const OTHER_ACCOUNT_DENIALS = new Set([
+  OAUTH_DENIAL.accountExists,
+  OAUTH_DENIAL.accountInactive,
+  OAUTH_DENIAL.accountAmbiguous,
+]);
+
+// The next step for a refused Marketplace sign-up. An unverified address must
+// be verified before the same account can finish it; any other refusal can be
+// tried again as it was.
+const marketplaceNextStep = (kind) => {
+  if (OTHER_ACCOUNT_DENIALS.has(kind)) return MARKETPLACE_OTHER_ACCOUNT_NOTICE;
+  if (kind === OAUTH_DENIAL.emailUnverified) {
+    return MARKETPLACE_UNVERIFIED_NOTICE;
+  }
+  return MARKETPLACE_RESUME_NOTICE;
+};
+
+// A refused Google Marketplace sign-up comes back to this page with its
+// onboarding token while the sign-up can still finish here. No other refusal
+// is shown on this page.
+const readMarketplaceDenial = () => {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("onboarding_gcp_token") ? getOAuthDenial(params) : null;
+};
+
 export default function JwtRegisterView() {
   const { register, login, marketplaceRegister } = useAuthContext();
-  const [errorMsg, setErrorMsg] = useState("");
+  const [marketplaceDenial] = useState(readMarketplaceDenial);
+  const [errorMsg, setErrorMsg] = useState(marketplaceDenial?.message || "");
   const [registerSuccess, setRegisterSuccess] = useState(false);
   // reCAPTCHA failed to load or the server rejected its token.
   const [recaptchaFailed, setRecaptchaFailed] = useState(false);
@@ -88,14 +180,13 @@ export default function JwtRegisterView() {
   // errors, and a cloud user must never be shown the password fields.
   const {
     isOSS: ossMode,
-    isCloud: cloudMode,
+    accountExists,
+    publicSignupOpen,
+    oauthProviders = { google: true, github: true },
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
-  const requireWorkEmail = modeConfirmed && cloudMode;
   const postLoginPath = usePostLoginPath();
-  const password = useBoolean();
-  const confirmPassword = useBoolean();
   const navigate = useNavigate();
   const { search } = useLocation();
   const [loading, setLoading] = useState(false);
@@ -115,29 +206,34 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  const selfHostedSignupClosed =
+    isOSS &&
+    accountExists &&
+    !publicSignupOpen &&
+    !onboarding_token &&
+    !onboarding_gcp_token;
+  // The banner offers the Marketplace next step only while it shows the
+  // refusal itself.
+  const shownMarketplaceDenial =
+    marketplaceDenial && errorMsg === marketplaceDenial.message
+      ? marketplaceDenial.kind
+      : null;
 
   const RegisterSchema = Yup.object().shape({
-    fullName: Yup.string().required("Full name required"),
+    fullName: Yup.string()
+      .transform((value) => (typeof value === "string" ? value.trim() : value))
+      .required("Full name required"),
     email: Yup.string()
       .transform((value) => (typeof value === "string" ? value.trim() : value))
       .required("Email is required")
-      .email("Email must be a valid email address")
-      .test(
-        "work-email",
-        "Please sign up with your work email address",
-        (value) => !requireWorkEmail || isWorkEmail(value),
-      ),
+      .email("Email must be a valid email address"),
     // OSS sets the password here at sign-up (name → email → password →
     // confirm, one screen). Cloud still sets it via an emailed link.
     password: isOSS
       ? Yup.string()
           .required("Password is required")
           .min(8, "Password must be at least 8 characters")
-      : Yup.string().when("$registerSuccess", {
-          is: true,
-          then: (schema) => schema.required("Password is required"),
-          otherwise: (schema) => schema.notRequired(),
-        }),
+      : Yup.string().notRequired(),
     confirmPassword: isOSS
       ? Yup.string()
           .required("Please confirm your password")
@@ -181,8 +277,9 @@ export default function JwtRegisterView() {
   // Persist returnTo on an auth action so it survives flows that drop the
   // URL param (OAuth / SSO round-trip, register → setup-org).
   const persistReturnTo = () => {
-    const returnTo = safeInAppPath(
+    const returnTo = resolvePostLoginTarget(
       new URLSearchParams(search).get("returnTo"),
+      { isOSS: ossMode },
     );
     if (returnTo) {
       localStorage.setItem("redirectUrl", returnTo);
@@ -191,6 +288,7 @@ export default function JwtRegisterView() {
 
   const handleSsoLogin = () => {
     persistReturnTo();
+    markAuthMethodPending("sso");
     // Navigate to SSO login page
     navigate(paths.auth.jwt.sso);
   };
@@ -204,7 +302,6 @@ export default function JwtRegisterView() {
   const methods = useForm({
     resolver: yupResolver(RegisterSchema),
     defaultValues,
-    context: { registerSuccess },
   });
 
   const {
@@ -215,9 +312,7 @@ export default function JwtRegisterView() {
   } = methods;
   const email = watch("email");
   // Client rule or server refusal: either way the next step is the same.
-  const workEmailRejected =
-    errors.email?.type === "work-email" ||
-    errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
+  const workEmailRejected = errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
 
   const handleSignup = async (data) => {
     persistReturnTo();
@@ -225,9 +320,10 @@ export default function JwtRegisterView() {
     setRecaptchaFailed(false);
     // Progress shows at once: reCAPTCHA can take seconds to load.
     setLoading(true);
-    // No site key on self-hosted, and the backend skips verification there.
+    // Cloud sign-up always sends a proof. A self-hosted install sends one when
+    // it has a site key configured, and signs up without one otherwise.
     let token = "";
-    if (!isOSS) {
+    if (!isOSS || GOOGLE_SITE_KEY) {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
@@ -315,8 +411,9 @@ export default function JwtRegisterView() {
             if (response.result.new_org) {
               navigate(paths.auth.jwt.setup_org + search);
             } else {
-              const returnTo = safeInAppPath(
+              const returnTo = resolvePostLoginTarget(
                 new URLSearchParams(search).get("returnTo"),
+                { isOSS: ossMode },
               );
               if (returnTo) localStorage.setItem("initial-render", "done");
               navigate(returnTo || postLoginPath);
@@ -334,9 +431,13 @@ export default function JwtRegisterView() {
           setLoading(false);
           return;
         }
+      } else {
+        trackSignupFailed(SIGNUP_FAILURE.serverError);
+        setErrorMsg(SIGNUP_GENERIC_ERROR_MESSAGE);
       }
       setLoading(false);
     } catch (error) {
+      clearPendingAuthMethod();
       setLoading(false);
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
@@ -360,93 +461,36 @@ export default function JwtRegisterView() {
         trackSignupFailed(
           workEmail
             ? SIGNUP_FAILURE.workEmailRequired
-            : SIGNUP_FAILURE.serverError,
+            : SIGNUP_FAILURE.validationError,
           error?.statusCode,
+          workEmail ? undefined : signupErrors.fields[0]?.name,
         );
         signupErrors.fields.forEach(({ name, message }) =>
           setError(name, { type: "server", message }, { shouldFocus: true }),
         );
-        setErrorMsg(signupErrors.message);
+        setErrorMsg(
+          signupErrors.message ||
+            (signupErrors.fields.length === 0
+              ? SIGNUP_GENERIC_ERROR_MESSAGE
+              : ""),
+        );
         return;
       }
 
-      trackSignupFailed(SIGNUP_FAILURE.serverError, error?.statusCode);
-      setErrorMsg(
-        typeof error === "string"
-          ? error
-          : error.error ||
-              error.detail ||
-              // An object `result` would throw inside the Alert.
-              (typeof error.result === "string"
-                ? error.result
-                : error.result?.error),
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleLogin = async (data) => {
-    persistReturnTo();
-    // Progress shows at once: reCAPTCHA can take seconds to load.
-    setLoading(true);
-    let token;
-    try {
-      token = await getRecaptchaToken("login");
-    } catch (err) {
-      setLoading(false);
-      // This step's form has no place for an inline message.
-      enqueueSnackbar({
-        message: RECAPTCHA_UNAVAILABLE_MESSAGE,
-        variant: "error",
-      });
-      return;
-    }
-
-    trackEvent(Events.loginClicked, {
-      [PropertyName.status]: true,
-    });
-    try {
-      setLoading(true);
-      const response = await axios.post(endpoints.auth.login, {
-        email: data.email,
-        password: data.password,
-        recaptcha_response: token,
-      });
-      if (response.status === 200) {
-        await login(response);
-        localStorage.setItem("signupProvider", "email");
-        navigate(paths.auth.jwt.setup_org + search);
-        trackEvent(Events.loginClicked, {
-          [PropertyName.status]: true,
-        });
-      }
-      setLoading(false);
-    } catch (error) {
-      setLoading(false);
-      if (error?.detail === "User not found") {
-        // setError("email", {message: "No account found with this email. Please sign up to create one.", type: "focus"}, { shouldFocus: true })
-        setErrorMsg(
-          "No account found with this email. Please sign up to create one",
-        );
-      } else if (error?.result?.error === "Invalid credentials") {
-        // setError("password", {message: "Check your password and try again", type: "focus"}, { shouldFocus: true })
-        setErrorMsg("Enter a valid Email and password combination");
-      } else {
-        setErrorMsg(
-          typeof error === "string"
-            ? error
-            : error?.detail || error?.result?.error,
-        );
-      }
+      const errorCode = error?.result?.error_code || error?.code;
       if (
-        (error?.statusCode >= 400 && error?.statusCode < 500) ||
-        error?.name === "NotAllowedError"
+        error?.statusCode === 429 ||
+        SIGNUP_RATE_LIMIT_CODES.has(errorCode)
       ) {
-        logger.info("Login failed (expected)", error);
+        trackSignupFailed(SIGNUP_FAILURE.rateLimited, error?.statusCode);
+      } else if (errorCode === "SIGNUP_CLOSED") {
+        trackSignupFailed(SIGNUP_FAILURE.signupClosed, error?.statusCode);
+      } else if (isNetworkSignupError(error)) {
+        trackSignupFailed(SIGNUP_FAILURE.networkError);
       } else {
-        logger.error("Login failed", error);
+        trackSignupFailed(SIGNUP_FAILURE.serverError, error?.statusCode);
       }
+      setErrorMsg(resolveSignupErrorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -454,12 +498,19 @@ export default function JwtRegisterView() {
 
   const onSubmit = handleSubmit(
     async (data) => {
-      (await registerSuccess) ? handleLogin(data) : handleSignup(data);
+      if (registerSuccess) return;
+      markAuthMethodPending("email");
+      await handleSignup(data);
     },
     (formErrors) => {
-      // The work-email rule runs in the browser, before handleSignup.
-      if (!registerSuccess && formErrors?.email?.type === "work-email") {
-        trackSignupFailed(SIGNUP_FAILURE.workEmailRequired);
+      if (registerSuccess) return;
+      const firstField = Object.keys(formErrors || {})[0];
+      if (firstField) {
+        trackSignupFailed(
+          SIGNUP_FAILURE.validationError,
+          undefined,
+          firstField,
+        );
       }
     },
   );
@@ -468,6 +519,10 @@ export default function JwtRegisterView() {
     if (socialLoading) return;
     setSocialLoading(provider);
     persistReturnTo();
+    markAuthMethodPending(provider);
+    trackEvent(Events.ssoSignupClicked, {
+      [PropertyName.mode]: provider,
+    });
     try {
       // withCredentials keeps the cookie that ties the provider's callback to
       // this browser.
@@ -484,14 +539,16 @@ export default function JwtRegisterView() {
 
       if (response.data?.result?.url) {
         // A retry from the login page cannot send the Marketplace token, so a
-        // Marketplace sign-up leaves no provider to retry.
+        // Marketplace sign-up leaves no provider to retry; it leaves only the
+        // fact that a Marketplace sign-up started, never the token.
         if (onboarding_gcp_token) {
-          forgetSocialProvider();
+          rememberMarketplaceSignup();
         } else {
           rememberSocialProvider(provider);
         }
         window.location.href = response.data.result.url;
       } else {
+        clearPendingAuthMethod();
         setSocialLoading("");
         logger.error("Missing URL in response:", response.data);
         enqueueSnackbar("Invalid response from authentication service", {
@@ -499,6 +556,7 @@ export default function JwtRegisterView() {
         });
       }
     } catch (error) {
+      clearPendingAuthMethod();
       setSocialLoading("");
       if (
         (error?.statusCode >= 400 && error?.statusCode < 500) ||
@@ -518,369 +576,202 @@ export default function JwtRegisterView() {
     }
   };
 
-  const renderHead = (
-    <Stack>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.primary",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Create an account
-      </Typography>
-      <Typography
-        fontWeight={"fontWeightSemiBold"}
-        sx={{
-          fontSize: "24px",
-          color: "text.secondary",
-          maxWidth: "440px",
-          fontFamily: "Inter",
-          lineHeight: "36px",
-        }}
-      >
-        Start your journey with us
-      </Typography>
-    </Stack>
-  );
-
   const renderForm = (
-    <Stack spacing={2} maxWidth={"440px"}>
+    <>
+      <div>
+        <h1 className="sg-title">Create your account</h1>
+        <div className="sg-sub">
+          {isOSS
+            ? "Create an account on this server."
+            : "Use your email to get started."}
+        </div>
+      </div>
       <RegionSelect />
-      <RHFTextField
-        placeholder="Enter fullname"
-        size="medium"
+      {/* Self-hosted has no OAuth apps and no IdP, so social and SSO sign-up
+          are hidden entirely — only local email/password auth works. */}
+      {!isOSS &&
+        (oauthProviders.google ||
+          oauthProviders.github ||
+          !onboarding_gcp_token) && (
+          <>
+            <div
+              className={(() => {
+                const count =
+                  (oauthProviders.google ? 1 : 0) +
+                  (oauthProviders.github ? 1 : 0) +
+                  (onboarding_gcp_token ? 0 : 1);
+                if (count === 3) return "sg-grid3";
+                return count > 1 ? "sg-grid2" : undefined;
+              })()}
+            >
+              {oauthProviders.google && (
+                <Provider
+                  icon={Ic.google(16)}
+                  label="Google"
+                  ariaLabel="Continue with Google"
+                  busy={socialLoading === "google"}
+                  disabled={!!socialLoading}
+                  onClick={() => handleServiceProvider("google")}
+                />
+              )}
+              {oauthProviders.github && (
+                <Provider
+                  icon={Ic.github(16)}
+                  label="GitHub"
+                  ariaLabel="Continue with GitHub"
+                  busy={socialLoading === "github"}
+                  disabled={!!socialLoading}
+                  onClick={() => handleServiceProvider("github")}
+                />
+              )}
+              {!onboarding_gcp_token && (
+                <Provider
+                  icon={Ic.sso(16)}
+                  label="SSO"
+                  ariaLabel="Continue with SSO/SAML"
+                  disabled={!!socialLoading}
+                  onClick={handleSsoLogin}
+                />
+              )}
+            </div>
+            <Or />
+          </>
+        )}
+      <RHFField
         name="fullName"
-        label="Full Name"
+        label="Full name"
+        placeholder="Jane Cooper"
+        autoComplete="name"
       />
-      <RHFTextField
-        placeholder="Enter Email address"
-        size="medium"
+      <RHFField
         name="email"
-        label={requireWorkEmail ? "Business Email ID" : "Email ID"}
+        label="Email address"
+        placeholder="you@company.com"
+        autoComplete="email"
+        help={
+          isOSS ? undefined : "We’ll email you a password to finish signing up."
+        }
+        error={
+          workEmailRejected ? (
+            <>
+              <span className="sg-help-line">{errors.email?.message}</span>
+              <span className="sg-help-line">
+                Personal addresses such as Gmail or Outlook can&apos;t be used
+                to create an account. No work email?{" "}
+                <a
+                  className="sg-link"
+                  href={CONTACT_US_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Contact us
+                </a>
+                .
+              </span>
+            </>
+          ) : undefined
+        }
       />
-      {workEmailRejected && (
-        <Typography
-          variant="body2"
-          sx={{ color: "text.secondary", marginTop: -1 }}
-        >
-          Personal addresses such as Gmail or Outlook can&apos;t be used to
-          create an account. No work email?{" "}
-          <Link href={CONTACT_US_URL} target="_blank" rel="noopener noreferrer">
-            Contact us
-          </Link>
-          .
-        </Typography>
-      )}
       {isOSS && (
         <>
-          <RHFTextField
-            placeholder="Enter password"
-            size="medium"
+          <RHFField
             name="password"
-            label="Set Password"
-            type={password.value ? "text" : "password"}
+            label="Set password"
+            placeholder="Enter password"
             autoComplete="new-password"
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton onClick={password.onToggle} edge="end">
-                    <Iconify
-                      icon={
-                        password.value
-                          ? "solar:eye-bold"
-                          : "solar:eye-closed-bold"
-                      }
-                    />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
+            eye
+            help="At least 8 characters."
           />
-          <RHFTextField
-            placeholder="Re-enter password"
-            size="medium"
+          <RHFField
             name="confirmPassword"
-            label="Confirm Password"
-            type={confirmPassword.value ? "text" : "password"}
+            label="Confirm password"
+            placeholder="Re-enter password"
             autoComplete="new-password"
-            sx={{ "& .MuiOutlinedInput-root": { borderRadius: "4px" } }}
-            InputProps={{
-              endAdornment: (
-                <InputAdornment position="end">
-                  <IconButton onClick={confirmPassword.onToggle} edge="end">
-                    <Iconify
-                      icon={
-                        confirmPassword.value
-                          ? "solar:eye-bold"
-                          : "solar:eye-closed-bold"
-                      }
-                    />
-                  </IconButton>
-                </InputAdornment>
-              ),
-            }}
+            eye
           />
         </>
       )}
       {!!errorMsg && (
-        <Alert
-          icon={
-            <Iconify
-              icon="solar:danger-triangle-linear"
-              color="status.danger.fg"
-            />
-          }
-          severity="error"
-        >
-          {errorMsg}
+        <Alert>
+          {/* Own element, so the refusal text stays a whole match apart from
+              the next-step line below it. */}
+          <span className="sg-alert-line">{errorMsg}</span>
+          {shownMarketplaceDenial && (
+            <span className="sg-alert-line">
+              {marketplaceNextStep(shownMarketplaceDenial)}
+            </span>
+          )}
+          {/already exists/i.test(errorMsg) && (
+            <>
+              {" "}
+              <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
+                Log in instead
+              </LinkBtn>
+            </>
+          )}
         </Alert>
       )}
       {recaptchaFailed && (
         <RecaptchaAlert onRetry={onSubmit} disabled={loading} />
       )}
-
-      <LoadingButton
-        size="large"
-        disabled={registerSuccess}
-        fullWidth
-        color="primary"
-        type="submit"
-        variant="contained"
-        loading={loading}
-      >
-        Continue
-      </LoadingButton>
-      <Typography
-        fontWeight={"fontWeightRegular"}
-        sx={{
-          fontSize: "12px",
-          paddingX: "10px",
-          lineHeight: "24px",
-          textAlign: "center",
-          marginTop: -2,
-          color: "text.secondary",
-        }}
-      >
-        By clicking continue, you agree to our
-        <Link
-          href="https://futureagi.com/terms"
-          target="_blank"
-          sx={{ cursor: "pointer" }}
-        >
-          {" "}
-          Terms of Service
-        </Link>{" "}
-        and
-        <Link
-          href="https://futureagi.com/privacy"
-          target="_blank"
-          sx={{ cursor: "pointer" }}
-        >
-          {" "}
-          Privacy Policy
-        </Link>
-        .
-      </Typography>
-      {/* {registerSuccess && (
-        <Alert severity="success" sx={{ textAlign: "center", display: "flex", justifyContent: "center" }} icon={false}>
-          Thanks for registering! <br />
-          Your login credentials have been sent to your email.
-        </Alert>
-      )} */}
-      {/* Self-hosted has no OAuth apps and no IdP, so social and SSO sign-up
-          are hidden entirely — only local email/password auth works. */}
-      {!isOSS && (
-        <Divider>
-          <Typography variant="body2" sx={{ color: "text.disabled" }}>
-            or
-          </Typography>
-        </Divider>
-      )}
-      <Stack spacing={1.5}>
-        {!isOSS && (
-          <>
-            {/* A Google Marketplace sign-up joins the purchasing organization
-                and has no work-email rule, so the notice would be wrong. */}
-            {requireWorkEmail && !onboarding_gcp_token && (
-              <Typography
-                variant="body2"
-                sx={{ color: "text.secondary", textAlign: "center" }}
-              >
-                {WORK_ACCOUNT_SOCIAL_NOTICE}
-              </Typography>
-            )}
-            <LoadingButton
-              size="large"
-              variant="outlined"
-              color="inherit"
-              loading={socialLoading === "google"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("google")}
-              startIcon={<Iconify icon="logos:google-icon" width={20} />}
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px" }}
-              >
-                Continue with Google
-              </Typography>
-            </LoadingButton>
-            {/*
       <Button
-        sx={{
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius:"4px",
-          display: "flex",
-          height: 44,
-
-          color: "text.primary",
-          "& .MuiButton-startIcon": {
-            marginRight: 0,
-            width: 24,
-            paddingLeft: 1,
-          },
-        }}
-        startIcon={<Iconify icon="logos:microsoft-icon" width={20} />}
-        // onClick={() => handleServiceProvider("github")}
+        type="submit"
+        disabled={registerSuccess}
+        busy={loading}
+        busyLabel="Creating account"
       >
-        <Typography
-          sx={{
-            fontWeight: 500,
-            paddingLeft: "10px",
-            fontSize: "12px",
-            marginRight: -1.5,
-          }}
-        >
-          Continue with Microsoft
-        </Typography>
-      </Button> */}
-            <LoadingButton
-              size="large"
-              variant="outlined"
-              color="inherit"
-              loading={socialLoading === "github"}
-              disabled={!!socialLoading}
-              onClick={() => handleServiceProvider("github")}
-              startIcon={
-                <Iconify
-                  icon="bi:github"
-                  width={24}
-                  sx={{ color: "text.primary" }}
-                />
-              }
-            >
-              <Typography
-                fontWeight={"fontWeightMedium"}
-                sx={{ fontSize: "12px", color: "text.primary" }}
-              >
-                Continue with Github
-              </Typography>
-            </LoadingButton>
-            {!onboarding_gcp_token && (
-              <Button
-                size="large"
-                variant="outlined"
-                color="inherit"
-                disabled={!!socialLoading}
-                onClick={handleSsoLogin}
-                startIcon={
-                  <SvgColor
-                    sx={{ marginLeft: 2 }}
-                    src="/assets/icons/ic_sso_saml.svg"
-                  />
-                }
-              >
-                <Typography
-                  fontWeight={"fontWeightMedium"}
-                  sx={{ fontSize: "12px", marginRight: -1.5 }}
-                >
-                  Continue with SSO/SAML
-                </Typography>
-              </Button>
-            )}
-          </>
-        )}
-
-        <Typography
-          fontSize={"12px"}
-          fontWeight={"fontWeightMedium"}
-          color="text.secondary"
-          sx={{ textAlign: "center" }}
-        >
-          Have an account?
-          <Link
-            variant="subtitle2"
-            component={RouterLink}
-            to={paths.auth.jwt.login + search}
-            sx={{ color: "primary.main" }}
-          >
-            {" "}
-            Sign In
-          </Link>
-        </Typography>
-      </Stack>
-    </Stack>
+        Create account
+      </Button>
+      {/* The sign-in link leaves a Google Marketplace onboarding token
+          behind, so leaving this page for it is never silent. */}
+      {onboarding_gcp_token && (
+        <p className="sg-foot">{MARKETPLACE_SIGN_IN_NOTICE}</p>
+      )}
+      <p className="sg-foot">
+        Already have an account?{" "}
+        <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
+          Log in
+        </LinkBtn>
+      </p>
+    </>
   );
 
   return (
     // Session replay masks text and input values inside this root.
-    <Box
-      className={AUTH_REPLAY_MASK_CLASS}
-      sx={{ display: "flex", width: "100%", height: "100vh" }}
-    >
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          display: "flex",
-          justifyContent: "center",
-
-          bgcolor: "background.paper",
-          overflowY: "auto",
-        }}
+    <div className={AUTH_REPLAY_MASK_CLASS} style={{ display: "contents" }}>
+      <AuthSignalLayout
+        mode="signup"
+        // Self-hosted sign-up follows the wide setup cards; same width, no jump.
+        wide={isOSS}
+        legal={!registerSuccess}
+        stepKey={registerSuccess ? "sent" : "form"}
       >
-        <Box
-          sx={{
-            maxWidth: "640px",
-            width: "100%",
-            px: 10,
-            paddingY: "100px",
-            height: "fit-content",
-          }}
-        >
-          <FormProvider methods={methods} onSubmit={onSubmit}>
+        <FormProvider methods={methods} onSubmit={onSubmit}>
+          <div className="sg-body" style={{ animation: "none" }}>
             {registerSuccess ? (
               <PasswordSentView
                 email={email}
-                isSubmitting={loading}
-                errorMsg={errorMsg}
-                password={password}
                 setRegisterSuccess={setRegisterSuccess}
               />
+            ) : selfHostedSignupClosed ? (
+              <>
+                <Head
+                  title="Sign-up is closed"
+                  sub="This self-hosted workspace already has an administrator. Ask your workspace admin for an invite or sign in with an existing account."
+                />
+                <p className="sg-foot">
+                  Already have an account?{" "}
+                  <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
+                    Log in
+                  </LinkBtn>
+                </p>
+              </>
             ) : (
-              <Stack spacing={4}>
-                {renderHead}
-                {renderForm}
-              </Stack>
+              renderForm
             )}
-          </FormProvider>
-        </Box>
-      </Box>
-
-      <Box
-        sx={{
-          width: "50%",
-          height: "100%",
-          backgroundColor: "background.neutral",
-        }}
-      >
-        <RightSectionAuth />
-      </Box>
-    </Box>
+          </div>
+        </FormProvider>
+      </AuthSignalLayout>
+    </div>
   );
 }

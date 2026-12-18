@@ -10,6 +10,8 @@ export const Events = {
   signupSubmitFailed: "Signup_submit_failed",
   // No reCAPTCHA token for an auth request, with a constant reason and action.
   recaptchaTokenFailed: "Recaptcha_token_failed",
+  // A refused social sign-in shown on the login page, with reason_code and provider only.
+  authDeniedShown: "auth_denied_shown",
   signInPageVisited: "Sign In Page Visited", //
   forgotPassPageVisited: "Forgot Password Initial Page Visited", //
   changePassPageVisitied: "Forgot Password (Change Password Page)", //
@@ -509,6 +511,19 @@ export const Events = {
   // "pick a project" page), tab; a tab change sends from_tab and to_tab.
   insightsHubViewed: "insights_hub_viewed",
   insightsHubTabChanged: "insights_hub_tab_changed",
+  // Topics (sections/topics/explore). Properties: project_id, lens. A
+  // topic page sends topics_topic_opened however it opens; a hand-off also
+  // sends `to` (ask or reports).
+  topicsTopicOpened: "topics_topic_opened",
+  topicsBridgeClicked: "topics_bridge_clicked",
+  // The change explainer (sections/topics/why). Ids and fixed words
+  // only, never the explanation's text: viewed sends project_id,
+  // explanation_id, verdict_kind, family and confidence; a chip opened sends
+  // project_id, explanation_id, source (the lane) and state; the verdict's
+  // action clicked sends project_id, explanation_id, action and verdict_kind.
+  whyExplainerViewed: "why_explainer_viewed",
+  whyChipOpened: "why_chip_opened",
+  whyActionClicked: "why_action_clicked",
 
   // Sessions
   observeSessionidClicked: "Observe_sessionid_clicked",

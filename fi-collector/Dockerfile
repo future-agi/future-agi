@@ -13,7 +13,7 @@
 # downloaded, see Dockerfile.base) built from this pin; a base with an older
 # Go stops at go.mod's `go` line. The toolchain is never shipped; the runtime
 # takes only GO_IMAGE's CA bundle.
-ARG GO_IMAGE=golang:1.26.10-alpine@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba
+ARG GO_IMAGE=golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
 ARG BUILD_IMAGE=${GO_IMAGE}
 # distroless static (no libc, no shell), user nonroot (65532). Pinned by
 # digest (multi-arch index); base-digest-check.yml reports when it moves.
@@ -46,6 +46,9 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     -trimpath -ldflags="-s -w" \
     -o /out/fi-observed-catalog-backfill ./cmd/fi-observed-catalog-backfill && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
+    -trimpath -ldflags="-s -w" \
+    -o /out/fi-dead-letter-replay ./cmd/fi-dead-letter-replay && \
     mkdir -p /out/data
 
 # HEALTHCHECK probe: the runtime has no shell, curl or wget. Standard library
@@ -147,6 +150,7 @@ WORKDIR /
 COPY --from=build /out/fi-collector /usr/local/bin/fi-collector
 COPY --from=build /out/fi-property-catalog-consumer /usr/local/bin/fi-property-catalog-consumer
 COPY --from=build /out/fi-observed-catalog-backfill /usr/local/bin/fi-observed-catalog-backfill
+COPY --from=build /out/fi-dead-letter-replay /usr/local/bin/fi-dead-letter-replay
 COPY config/collector.yaml /etc/fi-collector/config.yaml
 COPY --from=build --chown=65532:65532 /out/data /var/lib/fi-collector
 COPY --from=healthcheck /out/healthcheck /usr/local/bin/healthcheck

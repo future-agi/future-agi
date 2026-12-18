@@ -118,6 +118,7 @@ class TestEvalMetricDenominator:
             {"key": "groundedness", "count": 1},
         ]
         agent._cluster_session_uuids = lambda _c: []  # no session fan-out here
+        agent._cluster_span_ids = lambda _c: []  # no ClickHouse span-id read here
 
         # The eval scope is stubbed: this test is about the denominator, and
         # the real scope builds project-bound subqueries that need a UUID
@@ -268,6 +269,7 @@ class TestDeadAirBackstop:
         # run must STILL end on a deterministic LOW-confidence synthesis.
         agent = _bare_agent()
         agent.findings = []
+        agent._stop_event = None
         agent.model = "m"
         agent.temperature = 0.0
         agent.max_tokens = 256

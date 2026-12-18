@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from ee.falcon_ai import outbound
-from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
 from ee.falcon_ai.models import MCPConnector
 from tfc.utils import ssrf_guard
 
@@ -220,9 +220,9 @@ class TestCallingAConnector:
             auth_header_name="Metadata-Flavor",
             auth_header_value="ciphertext",
         )
-        headers = MCPConnectorProxy()._build_headers(saved)
-        assert "Metadata-Flavor" not in headers
-        assert "credential" not in headers.values()
+        with pytest.raises(AttemptRefused) as exc:
+            MCPConnectorProxy()._build_headers(saved)
+        assert "re-save" in str(exc.value).lower()
 
         saved.auth_header_name = "X-API-Key"
         assert MCPConnectorProxy()._build_headers(saved)["X-API-Key"] == "credential"
@@ -247,4 +247,8 @@ class TestFailureMessages:
         assert (
             outbound.failure_message(ssrf_guard.SsrfBlocked("x"))
             == outbound.URL_NOT_ALLOWED
+        )
+        assert (
+            outbound.failure_message(outbound.ResponseTooLarge())
+            == outbound.RESPONSE_TOO_LARGE
         )

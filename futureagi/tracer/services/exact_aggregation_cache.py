@@ -23,6 +23,8 @@ from uuid import UUID, uuid4
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 
 logger = structlog.get_logger(__name__)
 
@@ -31,6 +33,9 @@ logger = structlog.get_logger(__name__)
 # namespace could otherwise serve results computed by pre-deploy code.
 # 5: session-graph and eval primary-traffic buckets are keyed by one UTC form.
 _CACHE_VERSION = 5
+SOURCE_SCOPED_DASHBOARD_NAMESPACE = "dashboard-query-source-scoped-v1"
+ORDERED_DASHBOARD_NAMESPACE = "dashboard-query-selection-order-v1"
+GROUPED_FILTER_DASHBOARD_NAMESPACE = "dashboard-query-filter-groups-v1"
 # Admission is a shared resource guard, not a result contract. Preserve its
 # deployed key across semantic cache bumps so rolling workers do not each get
 # an independent allowance for the same project's expensive queries.
@@ -237,6 +242,28 @@ if redis.call('ZCARD', KEYS[1]) == 0 then
 end
 return removed
 """
+
+# What a cache round trip can raise: django-redis wraps redis failures in
+# ConnectionInterrupted (not a RedisError), a raw ``eval`` raises RedisError,
+# and socket-level failures are OSError.
+_SLOT_CACHE_ERRORS = (ConnectionInterrupted, RedisError, OSError)
+
+_REDIS_FENCED_RELEASE_SLOT_SCRIPT = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call('DEL', KEYS[1])
+return 1
+"""
+
+
+class ExactRefreshBusy(RuntimeError):
+    """An exact read found its single-flight slot held by another read.
+
+    Busy is temporary capacity, not a query failure: the worker finishes the
+    refresh claim without recording a failed state or publishing anything, so
+    the next poll schedules it again (as for a deferred admission).
+    """
 
 
 @dataclass(frozen=True)
@@ -878,6 +905,16 @@ def _refresh_status_timeout_seconds() -> float:
     return min(2.0, max(0.05, configured))
 
 
+def exact_refresh_workers_ready(namespace: str) -> bool:
+    if namespace in {
+        ORDERED_DASHBOARD_NAMESPACE,
+        SOURCE_SCOPED_DASHBOARD_NAMESPACE,
+        GROUPED_FILTER_DASHBOARD_NAMESPACE,
+    }:
+        return settings.DASHBOARD_V1_REFRESH_WORKERS_READY
+    return True
+
+
 def _configured_exact_aggregation_task_queue() -> str | None:
     from tfc.temporal.queues import configured_exact_aggregation_task_queue
 
@@ -997,6 +1034,56 @@ def _redis_cache_client() -> Any | None:
         return cache.client
     except AttributeError:
         return None
+
+
+def claim_single_flight_slot(key: str, *, timeout_seconds: int) -> str | None:
+    """Take a token-owned slot with ``cache.add``, or ``None`` while it is held.
+
+    The slot expires after ``timeout_seconds``, so a holder that crashed
+    cannot block longer than that. Release it with ``release_single_flight_slot``
+    and the returned token.
+    """
+
+    if type(timeout_seconds) is not int or timeout_seconds <= 0:
+        raise ValueError("single-flight slot timeout must be a positive int")
+    token = uuid4().hex
+    if cache.add(key, token, timeout=timeout_seconds):
+        return token
+    return None
+
+
+def release_single_flight_slot(key: str, token: str) -> bool:
+    """Release the slot only while ``token`` still owns it.
+
+    A holder whose slot expired and was taken by another read cannot delete
+    the new owner's slot. A cache transport error (``_SLOT_CACHE_ERRORS``) is
+    logged, not raised: the slot's own timeout frees it. Anything else is a
+    programming error and propagates.
+    """
+
+    if not token:
+        return False
+    try:
+        redis_client = _redis_cache_client()
+        if redis_client is None:
+            # LocMemCache in unit tests: one fenced critical section.
+            with _CACHE_FENCE_FALLBACK_LOCK:
+                if cache.get(key) != token:
+                    return False
+                cache.delete(key)
+                return True
+        raw_client = redis_client.get_client(write=True)
+        return bool(
+            raw_client.eval(
+                _REDIS_FENCED_RELEASE_SLOT_SCRIPT,
+                1,
+                redis_client.make_key(key),
+                redis_client.encode(token),
+            )
+        )
+    except _SLOT_CACHE_ERRORS:
+        logger.warning("exact_aggregation_single_flight_release_failed", exc_info=True)
+        return False
 
 
 def _publish_fenced_snapshot(
@@ -2017,10 +2104,8 @@ def read_or_schedule_exact_snapshot(
         )
 
     task_queue = _configured_exact_aggregation_task_queue()
-    if task_queue is None:
-        # A typo must never create a long-lived claim for a queue with no
-        # worker. Preserve an existing exact snapshot, otherwise expose only
-        # the existing sanitized failed-refresh envelope.
+    if task_queue is None or not exact_refresh_workers_ready(namespace):
+        # Claim work only when the configured queue can serve this namespace.
         if previous is not None:
             return _decorate_refresh_state(previous, "failed")
         return _decorate_refresh_state(pending_payload, "failed")
@@ -2102,9 +2187,12 @@ __all__ = [
     "EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS",
     "EXACT_AGGREGATION_WORKFLOW_EXECUTION_TIMEOUT_SECONDS",
     "EXACT_AGGREGATION_WORKFLOW_RUN_TIMEOUT_SECONDS",
+    "ExactRefreshBusy",
     "activate_exact_refresh",
     "begin_exact_refresh",
+    "claim_single_flight_slot",
     "exact_refresh_state",
+    "exact_refresh_workers_ready",
     "exact_payload_is_complete",
     "finish_exact_refresh",
     "mark_refresh_failed",
@@ -2118,6 +2206,7 @@ __all__ = [
     "raw_observe_identity_key",
     "read_exact_snapshot",
     "refresh_failure_seconds",
+    "release_single_flight_slot",
     "snapshot_cache_key",
     "start_exact_refresh",
 ]

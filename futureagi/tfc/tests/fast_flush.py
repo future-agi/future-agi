@@ -8,6 +8,10 @@ teardowns delete what the test wrote and keep the baseline rows: no TRUNCATE,
 no signal. A teardown that cannot reach the baseline that way runs the full
 flush, which is always correct.
 
+One difference from a flush: DELETE leaves dead rows in a table where TRUNCATE
+left an empty file, so a query with no ORDER BY is not promised insertion
+order. To run without this plugin: ``pytest -p no:tfc.tests.fast_flush``.
+
 pytest imports this module before Django settings exist, so Django is
 imported inside the functions.
 """
@@ -15,13 +19,12 @@ imported inside the functions.
 from __future__ import annotations
 
 import json
-import os
 import statistics
 import time
-from collections import Counter
+from collections import defaultdict
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 from unittest import mock
 
 import pytest
@@ -150,8 +153,8 @@ def fast_flush(connection: BaseDatabaseWrapper, baseline: Baseline) -> str | Non
 
 
 _baselines: dict[str, Baseline | None] = {}
-_outcomes: Counter[str] = Counter()
-_seconds: list[float] = []
+# Seconds per teardown, under "fast" or under the reason for the full flush.
+_seconds: defaultdict[str, list[float]] = defaultdict(list)
 
 
 def _teardown(
@@ -183,148 +186,13 @@ def _teardown(
     else:
         why = next(filter(None, map(fast, aliases)), None)
     if why is not None:
-        full_flush(case)
-        for alias in aliases:
-            _baselines[alias] = take_baseline(connections[alias]) if plain else None
-    _outcomes[why or "fast"] += 1
-    _seconds.append(time.perf_counter() - started)
-
-
-# --- Shadow mode: the measuring run only. -----------------------------------
-# Each teardown tries the fast path, checks its result against per-table row
-# counts, then runs the full flush in two timed halves.
-
-_shadow: list[dict[str, Any]] = []
-
-
-def _row_counts(connection: BaseDatabaseWrapper, baseline: Baseline) -> dict[str, int]:
-    sql = " UNION ALL ".join(
-        f"SELECT {index}, count(*) FROM {table}"
-        for index, table in enumerate(baseline.tables)
-    )
-    with connection.cursor() as cursor:
-        cursor.execute(sql)
-        return {
-            baseline.tables[index]: rows for index, rows in cursor.fetchall() if rows
-        }
-
-
-def _differs_from(connection: BaseDatabaseWrapper, baseline: Baseline) -> list[str]:
-    """The tables that are not at the baseline, by a path fast_flush does not use."""
-    wrong = [t for t in _row_counts(connection, baseline) if t not in baseline.seed]
-    with connection.cursor() as cursor:
-        for table, hashes in baseline.seed.items():
-            cursor.execute(f"SELECT md5(each_row::text) FROM {table} AS each_row")
-            if sorted(row[0] for row in cursor.fetchall()) != sorted(hashes):
-                wrong.append(table)
-    return wrong
-
-
-class _StatementCount:
-    statements = 0
-
-    def __call__(self, execute, sql, params, many, context):
-        self.statements += 1
-        return execute(sql, params, many, context)
-
-
-def _shadow_teardown(
-    case: TransactionTestCase, full_flush: Callable[[TransactionTestCase], None]
-) -> None:
-    from django.core.management import call_command
-    from django.core.management.sql import emit_post_migrate_signal
-    from django.db import connections
-
-    aliases = list(case._databases_names(include_mirrors=False))
-    if (
-        case.available_apps is not None
-        or case.serialized_rollback
-        or case.reset_sequences
-    ):
-        full_flush(case)
         for alias in aliases:
             _baselines[alias] = None
-        return
-    for alias in aliases:
-        connection = connections[alias]
-        row: dict[str, Any] = {"test": os.environ.get("PYTEST_CURRENT_TEST", "")}
-        baseline = _baselines.get(alias)
-        if baseline is not None:
-            try:
-                counts = _row_counts(connection, baseline)
-                row["tables"] = len(counts.keys() - baseline.seed.keys())
-                row["rows"] = sum(counts.values()) - sum(
-                    map(len, baseline.seed.values())
-                )
-                started = time.perf_counter()
-                row["fast"] = fast_flush(connection, baseline) or "fast"
-                row["fast_s"] = time.perf_counter() - started
-                if row["fast"] == "fast":
-                    row["wrong"] = _differs_from(connection, baseline)
-            except Exception as exc:  # the full flush below still cleans up
-                row["error"] = repr(exc)[:300]
-        started = time.perf_counter()
-        call_command(
-            "flush",
-            verbosity=0,
-            interactive=False,
-            database=alias,
-            reset_sequences=False,
-            allow_cascade=True,
-            inhibit_post_migrate=True,
-        )
-        row["truncate_s"] = time.perf_counter() - started
-        count = _StatementCount()
-        started = time.perf_counter()
-        with connection.execute_wrapper(count):
-            emit_post_migrate_signal(0, False, alias)
-        row["post_migrate_s"] = time.perf_counter() - started
-        row["statements"] = count.statements
-        try:
-            _baselines[alias] = take_baseline(connection)
-        except Exception as exc:
-            _baselines[alias] = None
-            row["baseline_error"] = repr(exc)[:300]
-        if _baselines[alias] is None:
-            row.setdefault("fast", "no baseline")
-        _shadow.append(row)
-
-
-def _spread(values: list[float]) -> dict[str, float]:
-    ordered = sorted(values)
-    return {
-        "n": len(ordered),
-        "p10": round(ordered[len(ordered) // 10], 4),
-        "p50": round(statistics.median(ordered), 4),
-        "p90": round(ordered[len(ordered) * 9 // 10], 4),
-        "sum": round(sum(ordered), 2),
-    }
-
-
-def _shadow_summary() -> dict[str, Any]:
-    def spread(key: str) -> dict[str, float] | None:
-        values = [row[key] for row in _shadow if key in row]
-        return _spread(values) if values else None
-
-    return {
-        "teardowns": len(_shadow),
-        "truncate_s": spread("truncate_s"),
-        "post_migrate_s": spread("post_migrate_s"),
-        "statements": spread("statements"),
-        "fast_s": spread("fast_s"),
-        "tables": spread("tables"),
-        "rows": spread("rows"),
-        "fast": Counter(row.get("fast", "not tried") for row in _shadow),
-        "wrong": [(r["test"], r["wrong"][:5]) for r in _shadow if r.get("wrong")][:5],
-        "errors": [
-            (r["test"], r.get("error") or r["baseline_error"])
-            for r in _shadow
-            if "error" in r or "baseline_error" in r
-        ][:5],
-    }
-
-
-# -----------------------------------------------------------------------------
+        full_flush(case)
+        if plain:
+            for alias in aliases:
+                _baselines[alias] = take_baseline(connections[alias])
+    _seconds[why or "fast"].append(time.perf_counter() - started)
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -334,21 +202,18 @@ def _fast_transactional_teardown() -> Iterator[None]:
     full_flush = TransactionTestCase._fixture_teardown
 
     def teardown(case: TransactionTestCase) -> None:
-        _shadow_teardown(case, full_flush)
+        _teardown(case, full_flush)
 
     with mock.patch.object(TransactionTestCase, "_fixture_teardown", teardown):
         yield
 
 
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    if _shadow:
-        terminalreporter.write_line(
-            "fast_flush_shadow " + json.dumps(_shadow_summary())
-        )
-    if _seconds:
-        summary = {
-            "teardowns": dict(_outcomes),
-            "median_s": round(statistics.median(_seconds), 4),
-            "total_s": round(sum(_seconds), 2),
-        }
+    """One line per process: the teardowns on the fast path, and the others by reason."""
+    summary = {
+        outcome: {"n": len(seconds), "median_s": round(statistics.median(seconds), 4)}
+        for outcome, seconds in _seconds.items()
+        if seconds
+    }
+    if summary:
         terminalreporter.write_line("fast_flush " + json.dumps(summary))

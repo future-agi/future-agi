@@ -15,7 +15,6 @@ from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from accounts.authentication import is_browser_session
 from simulate.authentication import AgentFixEngineAuthentication
@@ -60,6 +59,8 @@ from simulate.serializers.agent_fix import (
     AgentFixAttemptVerdictSerializer,
     AgentFixCandidateCreatedSerializer,
     AgentFixCandidateUploadSerializer,
+    AgentFixCheckRunCancelRequestSerializer,
+    AgentFixCheckRunCancelResponseSerializer,
     AgentFixCheckRunCreatedSerializer,
     AgentFixCheckRunRequestSerializer,
     AgentFixCodingAgentAttemptSerializer,
@@ -129,12 +130,17 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.async_views import AsyncAPIView
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
 def _error_response(exc):
     if isinstance(exc, HostedHarnessError):
-        return Response(exc.as_dict(), status=exc.status_code)
+        headers = None
+        retry_after = (exc.details or {}).get("retry_after_seconds")
+        if exc.status_code == 429 and retry_after is not None:
+            headers = {"Retry-After": str(retry_after)}
+        return Response(exc.as_dict(), status=exc.status_code, headers=headers)
     if isinstance(exc, PydanticValidationError):
         # The fields stay in the details for a machine; the message is for a person.
         return _error_response(
@@ -179,6 +185,40 @@ def _tree_too_large(limit: int) -> HostedHarnessError:
 
 class _FixRunPages(ExtendedPageNumberPagination):
     page_size = 25
+
+
+def _expand_non_browser_suggested_targets(
+    source_run: HostedHarnessJob,
+    target_scenario_keys: list[str],
+    protected_scenario_keys: list[str],
+) -> list[str]:
+    """Re-attach held-back suggested targets hidden from non-browser launch options.
+
+    Non-browser callers (CLI, API key, MCP) receive launch-options with
+    ``run_held_back`` stripped from ``suggested.target_scenario_keys``. When such a
+    caller launches with that exact visible suggested set, expand it back to the
+    full suggested targets so the Epoch reserves the same held-back split and avoids
+    spurious variation generation, without exposing hidden keys in any response.
+    """
+    if not target_scenario_keys or source_run.environment is None:
+        return target_scenario_keys
+    options = launch_options(source_run)
+    full_suggested = options.suggested.target_scenario_keys
+    if not full_suggested:
+        return target_scenario_keys
+    hidden = run_held_back(source_run, options.scenarios)
+    if not hidden:
+        return target_scenario_keys
+    visible_suggested = [key for key in full_suggested if key not in hidden]
+    if not visible_suggested or set(target_scenario_keys) != set(visible_suggested):
+        return target_scenario_keys
+    protected = set(protected_scenario_keys)
+    hidden_suggested = [
+        key for key in full_suggested if key in hidden and key not in protected
+    ]
+    if not hidden_suggested:
+        return target_scenario_keys
+    return [key for key in full_suggested if key not in protected]
 
 
 class AgentFixRunViewSet(viewsets.ViewSet):
@@ -250,8 +290,12 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         that cannot read every case, only an attempt sent by its own kind of caller.
         Another caller's attempt holds back other cases, or none, so its verdict can
         name a case this one may not read."""
+        try:
+            run_id = UUID(str(pk))
+        except (TypeError, ValueError):
+            return None
         fix_runs = AgentFixRun.no_workspace_objects.filter(
-            id=pk, environment__in=self._jobs(request)
+            id=run_id, environment__in=self._jobs(request)
         )
         if same_reader and (reader := coding_agent_reader(request)) is not None:
             fix_runs = fix_runs.filter(request__outside_candidate__reader=reader)
@@ -467,6 +511,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             agent_version_id=data["agent_version_id"],
             summary=data["summary"],
             user=request.user,
+            notify_me=data["notify_me"],
         )
         return Response(
             self._epoch(request, self._fix_run(request, fix_run.id)),
@@ -585,20 +630,31 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         source_run = self._source_run(request, data["source_run_id"])
         if source_run is None:
             return _not_found()
+        # A coding-agent reader can launch only against scenarios it may read.
+        readable = cases_readable(request, source_run.environment)
+        target_scenario_keys = data["target_scenario_keys"]
+        if not is_browser_session(request) and readable is None:
+            target_scenario_keys = _expand_non_browser_suggested_targets(
+                source_run,
+                target_scenario_keys,
+                data["protected_scenario_keys"],
+            )
         fix_run = launch_fix_run(
             source_run,
-            target_scenario_keys=data["target_scenario_keys"],
+            target_scenario_keys=target_scenario_keys,
             protected_scenario_keys=data["protected_scenario_keys"],
             surfaces=data["surfaces"],
             locked_paths=data["locked_paths"],
-            budget_usd=data["budget_credits"] / 100,
+            budget_usd=float(data["budget_credits"]),
             max_minutes=data.get("max_minutes"),
             user=request.user,
             allowed_models=data.get("allowed_models"),
+            proposer_model=data.get("proposer_model"),
             reply_latency_margin_pct=data.get("reply_latency_margin_pct"),
             cost_margin_pct=data.get("cost_margin_pct"),
             cost_limit_usd=data.get("cost_limit_usd"),
             notify_user_ids=[str(request.user.id)] if data.get("notify_me") else (),
+            readable=readable,
         )
         return Response(
             self._epoch(request, self._fix_run(request, fix_run.id)),
@@ -666,14 +722,15 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="continue")
     def continue_run(self, request, pk=None):
-        """Continue an out-of-budget Epoch with a higher total lineage budget."""
+        """Resume a paused Epoch in place with added credits or time."""
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return _not_found()
         data = request.validated_data
         continued = continue_fix_run(
             fix_run,
-            budget_credits=data["budget_credits"],
+            budget_credits=data.get("budget_credits"),
+            extra_minutes=data.get("extra_minutes"),
             user=request.user,
             notify_me=bool(data.get("notify_me")),
         )
@@ -725,6 +782,10 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return None
+        try:
+            candidate_uuid = UUID(str(candidate_id))
+        except (TypeError, ValueError):
+            return None
         chain_ids = (
             [run.id for run in verify_chain(fix_run)]
             if is_verify_mode(fix_run)
@@ -732,7 +793,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         )
         return (
             AgentFixCandidate.no_workspace_objects.filter(
-                fix_run_id__in=chain_ids, id=candidate_id
+                fix_run_id__in=chain_ids, id=candidate_uuid
             )
             .select_related(
                 "fix_run__environment", "fix_run__base_agent_version", "agent_version"
@@ -818,6 +879,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         response["Content-Disposition"] = (
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'
         )
+        response["X-Content-Type-Options"] = "nosniff"
         return response
 
     @validated_request(
@@ -922,10 +984,14 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
         url_path=r"check-runs/(?P<run_id>[0-9a-f-]{36})",
     )
     def check_run(self, request, pk=None, run_id=None):
+        try:
+            check_run_id = UUID(str(run_id))
+        except (TypeError, ValueError):
+            return _not_found()
         # A retry reads the check runs the fixes it retries finished, as its own.
         run = (
             HostedHarnessJob.no_workspace_objects.filter(
-                id=run_id, fix_run_id__in=fix_lineage(self._fix_run)
+                id=check_run_id, fix_run_id__in=fix_lineage(self._fix_run)
             )
             .select_related("fix_run")
             .first()
@@ -933,6 +999,27 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
         if run is None:
             return _not_found()
         return Response(check_run_status(run, self._fix_run).model_dump(mode="json"))
+
+    @validated_request(
+        request_serializer=AgentFixCheckRunCancelRequestSerializer,
+        responses={200: AgentFixCheckRunCancelResponseSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"check-runs/(?P<run_id>[0-9a-f-]{36})/cancel",
+    )
+    def cancel_check_run(self, request, pk=None, run_id=None):
+        run = agent_fix_engine.cancel_check_run(
+            self._fix_run,
+            run_id,
+            reason=request.validated_data.get("reason") or "",
+        )
+        return Response(
+            AgentFixCheckRunCancelResponseSerializer(
+                {"run_id": run.id, "state": run.state}
+            ).data
+        )
 
     @validated_request(
         request_serializer=AgentFixEngineReportSerializer,
@@ -957,7 +1044,7 @@ class _GatewayReply(BaseContentNegotiation):
         return renderers[0], renderers[0].media_type
 
 
-class AgentFixModelView(APIView):
+class AgentFixModelView(AsyncAPIView):
     """The engine's model calls, at the path an OpenAI-compatible client builds from its
     base URL: no trailing slash, so it is routed on its own, not by the router."""
 
@@ -976,8 +1063,8 @@ class AgentFixModelView(APIView):
         runtime_request_validation=True,
         responses={200: "the gateway's reply, as it sent it"},
     )
-    def post(self, request, pk=None):
-        reply = agent_fix_models.complete(request.auth, request.body)
+    async def post(self, request, pk=None):
+        reply = await agent_fix_models.async_complete(request.auth, request.body)
         return HttpResponse(
             reply.body, status=reply.status_code, content_type=reply.content_type
         )

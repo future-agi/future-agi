@@ -43,6 +43,11 @@ from model_hub.models.evals_metric import (
     EvalTemplate,
     UserEvalMetric,
 )
+from model_hub.models.experiments import ExperimentsTable
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    FIX_CHECK_RUN_EVAL_SOURCE,
+)
 from tfc.middleware.workspace_context import set_workspace_context
 
 
@@ -73,9 +78,14 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
+    client.set_workspace(workspace)
+    set_workspace_context(
+        workspace=workspace, organization=user.organization, user=user
+    )
     return client
 
 
@@ -256,6 +266,92 @@ class TestAddUserEvalView:
         )
 
         assert response.status_code == status.HTTP_200_OK
+
+    def test_add_user_eval_persists_instance_description(
+        self, auth_client, dataset, eval_template
+    ):
+        """Instance notes travel inside config and come back apart from the template."""
+        eval_template.description = "Template blurb"
+        eval_template.config = {"config": {}, "required_keys": []}
+        eval_template.save(update_fields=["description", "config"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "noted-eval",
+                "template_id": str(eval_template.id),
+                "config": {
+                    "mapping": {},
+                    "config": {},
+                    "description": "Checks this dataset's replies",
+                    "reason_column": False,
+                },
+                "run": False,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+
+        metric = UserEvalMetric.objects.get(name="noted-eval", dataset=dataset)
+        assert metric.config["description"] == "Checks this dataset's replies"
+
+        structure = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_eval_structure/{metric.id}/",
+            {"eval_type": "user"},
+        )
+        assert structure.status_code == status.HTTP_200_OK, structure.data
+        eval_payload = structure.data["result"]["eval"]
+        assert eval_payload["description"] == "Template blurb"
+        assert eval_payload["instance_description"] == "Checks this dataset's replies"
+
+        edited = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {
+                "name": "noted-eval",
+                "config": {
+                    "mapping": {},
+                    "config": {},
+                    "description": "",
+                    "reason_column": False,
+                },
+                "run": False,
+            },
+            format="json",
+        )
+        assert edited.status_code == status.HTTP_200_OK, edited.data
+        metric.refresh_from_db()
+        assert metric.config["description"] == ""
+
+        listed = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/",
+            {"eval_type": "user"},
+        )
+        assert listed.status_code == status.HTTP_200_OK, listed.data
+        match = next(
+            item
+            for item in listed.data["result"]["evals"]
+            if item["name"] == "noted-eval"
+        )
+        assert match["description"] == "Template blurb"
+        assert match["instance_description"] == ""
+
+    def test_add_user_eval_without_description_leaves_config_key_absent(
+        self, auth_client, dataset, eval_template
+    ):
+        """A save that omits the note must not invent a blank description key."""
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/add_user_eval/",
+            {
+                "name": "plain-eval",
+                "template_id": str(eval_template.id),
+                "config": {"mapping": {}, "config": {}, "reason_column": False},
+                "run": False,
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(name="plain-eval", dataset=dataset)
+        assert "description" not in (metric.config or {})
 
     def test_add_user_eval_with_template(
         self, auth_client, dataset, output_column, eval_template
@@ -516,22 +612,64 @@ class TestAddUserEvalView:
 class TestStartEvalsProcess:
     """Tests for StartEvalsProcess - POST /develops/<dataset_id>/start_evals_process/"""
 
-    def test_start_evals_process_success(self, auth_client, dataset, user_eval_metric):
-        """Test successfully starting evaluation process."""
-        payload = {
-            "user_eval_ids": [str(user_eval_metric.id)],
-        }
+    def test_failed_only_requires_experiment_before_reset(
+        self, auth_client, dataset, user_eval_metric
+    ):
+        user_eval_metric.status = StatusType.FAILED.value
+        user_eval_metric.save(update_fields=["status"])
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Eval Output",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+        )
+        for order, state in enumerate((CellStatus.PASS, CellStatus.ERROR)):
+            Cell.objects.create(
+                dataset=dataset,
+                column=column,
+                row=Row.objects.create(dataset=dataset, order=order),
+                status=state.value,
+                value=f"original-{order}",
+            )
+        cells = Cell.objects.filter(dataset=dataset).values_list(
+            "id", "status", "value"
+        )
+        before = set(cells)
 
         with patch(
             "model_hub.views.develop_dataset.run_evaluation_task.apply_async"
         ) as mock_task:
             response = auth_client.post(
                 f"/model-hub/develops/{dataset.id}/start_evals_process/",
-                payload,
+                {"user_eval_ids": [str(user_eval_metric.id)], "failed_only": True},
                 format="json",
             )
 
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["attr"] == "failed_only"
+        assert "experiment_id" in response.json()["details"]["failed_only"][0]
+        mock_task.assert_not_called()
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.FAILED.value
+        assert set(cells.all()) == before
+
+    @pytest.mark.parametrize("options", [{}, {"failed_only": False}])
+    def test_start_evals_process_success(
+        self, auth_client, dataset, user_eval_metric, options
+    ):
+        user_eval_metric.status = StatusType.COMPLETED.value
+        user_eval_metric.save(update_fields=["status"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/start_evals_process/",
+            {"user_eval_ids": [str(user_eval_metric.id)], **options},
+            format="json",
+        )
+
         assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.NOT_STARTED.value
 
     def test_start_evals_process_multiple_evals(
         self,
@@ -1761,7 +1899,7 @@ class TestEditAndRunUserEvalView:
     ):
         """Test successfully editing and running a user evaluation."""
         payload = {
-            "name": "Updated Eval",
+            "name": "updated-eval",
             "output_column_id": str(output_column.id),
             "config": {
                 "model": "gpt-4",
@@ -1779,6 +1917,8 @@ class TestEditAndRunUserEvalView:
             )
 
         assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "updated-eval"
 
     def test_edit_and_run_user_eval_without_name(
         self, auth_client, dataset, user_eval_metric, output_column
@@ -1802,6 +1942,266 @@ class TestEditAndRunUserEvalView:
 
         # Name is optional in edit API, so it should succeed
         assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "Test Evaluation"
+
+    def test_edit_and_run_user_eval_with_blank_name_keeps_existing_name(
+        self, auth_client, dataset, user_eval_metric, output_column
+    ):
+        """A blank optional name must not overwrite the saved eval name."""
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "",
+                "config": {
+                    "model": "gpt-4",
+                    "mapping": {"output": "Output Column"},
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "Test Evaluation"
+
+    def test_edit_and_run_user_eval_rejects_invalid_name(
+        self, auth_client, dataset, user_eval_metric, output_column
+    ):
+        """Invalid names are rejected before the eval binding is modified."""
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "My Eval!",
+                "config": {
+                    "model": "gpt-4",
+                    "mapping": {"output": "Output Column"},
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Name can only contain lowercase letters" in str(response.data)
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "Test Evaluation"
+
+    def test_edit_and_run_user_eval_rejects_duplicate_dataset_name(
+        self,
+        auth_client,
+        dataset,
+        user_eval_metric,
+        output_column,
+        organization,
+        workspace,
+        eval_template,
+    ):
+        """A rename cannot duplicate an active eval name in the same dataset."""
+        UserEvalMetric.objects.create(
+            name="existing-eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            config={"model": "gpt-4"},
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "existing-eval",
+                "config": {
+                    "model": "gpt-4",
+                    "mapping": {"output": "Output Column"},
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.name == "Test Evaluation"
+
+    def test_edit_and_run_user_eval_renames_dataset_columns_without_rerun(
+        self, auth_client, dataset, user_eval_metric, output_column, row
+    ):
+        """Renaming a dataset eval keeps its existing values and cell states."""
+        eval_column = Column.objects.create(
+            name=user_eval_metric.name,
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+        )
+        reason_column = Column.objects.create(
+            name=f"{user_eval_metric.name}-reason",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION_REASON.value,
+            source_id=f"{eval_column.id}-sourceid-{user_eval_metric.id}",
+        )
+        eval_cell = Cell.objects.create(
+            dataset=dataset,
+            column=eval_column,
+            row=row,
+            value="0.9",
+            status=CellStatus.PASS.value,
+        )
+        reason_cell = Cell.objects.create(
+            dataset=dataset,
+            column=reason_column,
+            row=row,
+            value="Existing reason",
+            status=CellStatus.PASS.value,
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {
+                "name": "renamed-eval",
+                "config": {
+                    "model": "gpt-4",
+                    "mapping": {"output": "Output Column"},
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        eval_column.refresh_from_db()
+        reason_column.refresh_from_db()
+        eval_cell.refresh_from_db()
+        reason_cell.refresh_from_db()
+        assert user_eval_metric.name == "renamed-eval"
+        assert eval_column.name == "renamed-eval"
+        assert reason_column.name == "renamed-eval-reason"
+        assert eval_cell.status == CellStatus.PASS.value
+        assert reason_cell.status == CellStatus.PASS.value
+
+    def test_edit_and_run_user_eval_renames_experiment_columns(
+        self, auth_client, dataset, organization, workspace, eval_template
+    ):
+        """Renaming an experiment eval renames its per-EDT eval and reason
+        columns, which carry the metric name as a prefix."""
+        from model_hub.models.experiments import (
+            ExperimentDatasetTable,
+            ExperimentsTable,
+        )
+
+        metric = UserEvalMetric.objects.create(
+            name="exp-eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+        other_metric = UserEvalMetric.objects.create(
+            name="exp-eval-two",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+        experiment = ExperimentsTable.objects.create(
+            name="Rename Experiment",
+            dataset=dataset,
+            prompt_config=[],
+        )
+        experiment.user_eval_template_ids.add(metric, other_metric)
+        edt = ExperimentDatasetTable.objects.create(
+            name="Rename EDT", experiment=experiment
+        )
+        metric.source_id = str(experiment.id)
+        metric.save(update_fields=["source_id"])
+
+        eval_column = Column.objects.create(
+            name="exp-eval-output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            source_id=f"{edt.id}-outcol-sourceid-{metric.id}",
+        )
+        reason_column = Column.objects.create(
+            name="exp-eval-output-reason",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION_REASON.value,
+            source_id=f"{eval_column.id}-sourceid-{metric.id}",
+        )
+        # Base eval column on the experiment's eval dataset.
+        base_column = Column.objects.create(
+            name="exp-eval",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+        )
+        # Another metric whose name shares the prefix must be left alone.
+        other_column = Column.objects.create(
+            name="exp-eval-two-output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EXPERIMENT_EVALUATION.value,
+            source_id=f"{edt.id}-outcol-sourceid-{other_metric.id}",
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {
+                "name": "renamed-exp-eval",
+                "experiment_id": str(experiment.id),
+                "config": {"model": "gpt-4"},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        metric.refresh_from_db()
+        eval_column.refresh_from_db()
+        reason_column.refresh_from_db()
+        other_column.refresh_from_db()
+        base_column.refresh_from_db()
+        assert metric.name == "renamed-exp-eval"
+        assert base_column.name == "renamed-exp-eval"
+        assert eval_column.name == "renamed-exp-eval-output"
+        assert reason_column.name == "renamed-exp-eval-output-reason"
+        assert other_column.name == "exp-eval-two-output"
+
+        def reason_names():
+            return sorted(
+                Column.objects.filter(
+                    source=SourceChoices.EVALUATION_REASON.value,
+                    source_id=f"{eval_column.id}-sourceid-{metric.id}",
+                    deleted=False,
+                ).values_list("name", flat=True)
+            )
+
+        # No reason column keeps a copy of the old name anywhere, including
+        # the "{metric}-{eval column}-reason" one this view creates.
+        after_rename = reason_names()
+        assert all(
+            name.count("exp-eval") == name.count("renamed-exp-eval")
+            for name in after_rename
+        ), after_rename
+
+        # A later edit that keeps the name finds the renamed reason columns
+        # instead of creating new ones next to them.
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {
+                "name": "renamed-exp-eval",
+                "experiment_id": str(experiment.id),
+                "config": {"model": "gpt-4"},
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert reason_names() == after_rename
 
     def test_edit_and_run_user_eval_nonexistent(
         self, auth_client, dataset, output_column
@@ -1874,7 +2274,8 @@ class TestEditAndRunUserEvalView:
 
     def test_edit_user_eval_refused_kb_id_changes_nothing(
         self,
-        auth_client,
+        user,
+        workspace,
         dataset,
         user_eval_metric,
         eval_template,
@@ -1883,19 +2284,26 @@ class TestEditAndRunUserEvalView:
     ):
         """A refused knowledge base is answered before the template copy and
         swap that save_as_template asks for, so nothing is written."""
-        config_before = dict(user_eval_metric.config)
+        from conftest import WorkspaceAwareAPIClient
 
-        response = auth_client.post(
-            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
-            f"{user_eval_metric.id}/",
-            {
-                "name": "kb-refused-copy",
-                "config": {"mapping": {"output": "Output Column"}},
-                "kb_id": str(other_org_knowledge_base.id),
-                "save_as_template": True,
-            },
-            format="json",
-        )
+        config_before = dict(user_eval_metric.config)
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        try:
+            response = client.post(
+                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                f"{user_eval_metric.id}/",
+                {
+                    "name": "kb-refused-copy",
+                    "config": {"mapping": {"output": "Output Column"}},
+                    "kb_id": str(other_org_knowledge_base.id),
+                    "save_as_template": True,
+                },
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "Knowledge base not found" in str(response.data)
@@ -1908,22 +2316,33 @@ class TestEditAndRunUserEvalView:
 
     def test_edit_user_eval_accepts_own_kb_id(
         self,
-        auth_client,
+        user,
+        workspace,
         dataset,
         user_eval_metric,
         output_column,
         own_knowledge_base,
     ):
-        with patch("model_hub.views.develop_dataset.run_evaluation_task.apply_async"):
-            response = auth_client.post(
-                f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
-                f"{user_eval_metric.id}/",
-                {
-                    "config": {"mapping": {"output": "Output Column"}},
-                    "kb_id": str(own_knowledge_base.id),
-                },
-                format="json",
-            )
+        from conftest import WorkspaceAwareAPIClient
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        try:
+            with patch(
+                "model_hub.views.develop_dataset.run_evaluation_task.apply_async"
+            ):
+                response = client.post(
+                    f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/"
+                    f"{user_eval_metric.id}/",
+                    {
+                        "config": {"mapping": {"output": "Output Column"}},
+                        "kb_id": str(own_knowledge_base.id),
+                    },
+                    format="json",
+                )
+        finally:
+            client.stop_workspace_injection()
 
         assert response.status_code == status.HTTP_200_OK, response.content
         user_eval_metric.refresh_from_db()
@@ -2002,9 +2421,13 @@ class TestPreviewRunEvalView:
         organization,
         workspace,
         settings,
+        monkeypatch,
     ):
         """Preview should pass function params to code eval kwargs."""
+        from agentic_eval.core_evals.fi_utils import sandbox
+
         # No code-executor runs under pytest; let the eval use the local runner.
+        monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _language: True)
         settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
         settings.CLOUD_DEPLOYMENT = ""
         template = EvalTemplate.objects.create(
@@ -2066,6 +2489,66 @@ def evaluate(input, output, expected, context, **kwargs):
         preview = response.data["result"]["responses"][0]
         assert preview["output"] == "Passed"
         assert preview["reason"] == "count=3, min=2"
+
+    @pytest.mark.parametrize(
+        "request_source",
+        [FIX_CHECK_RUN_EVAL_SOURCE, "dataset_optimization", "", None],
+        ids=["fix-check-run", "other-source", "blank", "absent"],
+    )
+    def test_preview_records_the_server_usage_source(
+        self,
+        auth_client,
+        dataset,
+        row,
+        input_column,
+        input_cell,
+        organization,
+        workspace,
+        request_source,
+    ):
+        """The preview records its own usage source whatever source the request
+        names, so the call counts towards the organization's eval rate limits."""
+        template = EvalTemplate.objects.create(
+            name="preview_usage_source_test",
+            organization=organization,
+            workspace=workspace,
+            eval_type="code",
+            config={
+                "code": "def evaluate(text, **kwargs):\n    return 1.0\n",
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomCodeEval",
+                "required_keys": ["text"],
+            },
+        )
+        payload = {
+            "template_id": str(template.id),
+            "config": {"mapping": {"text": str(input_column.id)}},
+        }
+        if request_source is not None:
+            payload["source"] = request_source
+        evaluated_rows = []
+
+        def evaluate(runner, user, evaluated_row, *args, organization=None):
+            evaluated_rows.append(evaluated_row.id)
+            return {"row_id": str(evaluated_row.id)}
+
+        with (
+            patch("model_hub.views.develop_dataset.EvaluationRunner") as runner_class,
+            patch(
+                "model_hub.views.develop_dataset.process_eval_for_single_row",
+                evaluate,
+            ),
+        ):
+            response = auth_client.post(
+                f"/model-hub/develops/{dataset.id}/preview_run_eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert evaluated_rows == [row.id]
+        assert runner_class.call_count == 1
+        assert runner_class.call_args.kwargs["source"] == DATASET_EVALUATION_SOURCE
 
     def test_preview_run_eval_unauthenticated(self, dataset):
         """Test that unauthenticated users cannot preview evaluations."""
@@ -2744,3 +3227,662 @@ class TestEvaluationOrganizationIsolation:
             status.HTTP_403_FORBIDDEN,
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ]
+
+
+@pytest.mark.django_db(transaction=True)
+class TestMissingMappingAndColumnCompletionStatus:
+    """Missing-key validation, all-error/partial column status, and Answer Similarity hydration."""
+
+    def test_missing_required_mapping_refused_across_run_endpoints(
+        self, auth_client, organization, workspace, dataset, row
+    ):
+        tpl = EvalTemplate.objects.create(
+            name="groundedness-missing-check",
+            organization=organization,
+            workspace=workspace,
+            eval_type="agent",
+            config={
+                "required_keys": ["output", "input", "context"],
+                "optional_keys": ["input"],
+                "eval_type_id": "CustomPromptEvaluator",
+                "output": "Pass/Fail",
+            },
+        )
+        in_col = Column.objects.create(
+            name="question",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        out_col = Column.objects.create(
+            name="generated answer",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        Cell.objects.create(dataset=dataset, row=row, column=in_col, value="Q?")
+        Cell.objects.create(dataset=dataset, row=row, column=out_col, value="A.")
+
+        metric = UserEvalMetric.objects.create(
+            name="Groundedness Bad Mapping",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {"input": str(in_col.id), "output": str(out_col.id)}},
+            status=StatusType.COMPLETED.value,
+        )
+
+        # StartEvalsProcess refuses 400 naming missing key 'context'.
+        r_start = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/start_evals_process/",
+            {"user_eval_ids": [str(metric.id)]},
+            format="json",
+        )
+        assert r_start.status_code == status.HTTP_400_BAD_REQUEST
+        assert "context" in str(r_start.data).lower()
+
+        # EditAndRunUserEvalView with run=True & missing-key config refuses 400 naming 'context'.
+
+        r_edit_bad_cfg = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {
+                "run": True,
+                "config": {
+                    "mapping": {"input": str(in_col.id), "output": str(out_col.id)}
+                },
+            },
+            format="json",
+        )
+        assert r_edit_bad_cfg.status_code == status.HTTP_400_BAD_REQUEST
+        assert "context" in str(r_edit_bad_cfg.data).lower()
+
+        # SingleRowEvaluationView refuses 400 naming 'context'.
+        r_single = auth_client.post(
+            "/model-hub/evaluate-rows/",
+            {"user_eval_metric_ids": [str(metric.id)], "row_ids": [str(row.id)]},
+            format="json",
+        )
+        assert r_single.status_code == status.HTTP_400_BAD_REQUEST
+        assert "context" in str(r_single.data).lower()
+
+    def test_all_error_and_partial_column_status_and_get_evals_list(
+        self, auth_client, organization, workspace, dataset, row
+    ):
+        from model_hub.views.develop_dataset import run_evaluation_task
+        from model_hub.views.eval_runner import EvaluationRunner
+
+        tpl = EvalTemplate.objects.create(
+            name="status-test-tpl",
+            organization=organization,
+            workspace=workspace,
+            eval_type="agent",
+            config={
+                "required_keys": ["output"],
+                "eval_type_id": "CustomPromptEvaluator",
+            },
+        )
+        in_col = Column.objects.create(
+            name="output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        Cell.objects.create(dataset=dataset, row=row, column=in_col, value="hello")
+
+        metric = UserEvalMetric.objects.create(
+            name="All Error Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {"output": str(in_col.id)}, "reason_column": True},
+            status=StatusType.RUNNING.value,
+        )
+        eval_col = Column.objects.create(
+            name="All Error Eval",
+            dataset=dataset,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.RUNNING.value,
+        )
+        eval_cell = Cell.objects.create(
+            dataset=dataset,
+            row=row,
+            column=eval_col,
+            status=CellStatus.PASS.value,
+            value="old score",
+        )
+
+        import json
+
+        class _FailingEval:
+            def run(self, **kwargs):
+                raise ValueError("Missing required key in kwargs: context")
+
+        # All rows fail -> Column and UserEvalMetric become Failed (not Completed)
+        # and cell stores actionable "Mapping is missing 'context'" reason.
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage",
+                return_value=SimpleNamespace(allowed=True),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("model_hub.views.develop_dataset.track_mixpanel_event"),
+            patch("evaluations.engine.registry.get_eval_class", return_value=object),
+            patch(
+                "evaluations.engine.instance.create_eval_instance",
+                return_value=(_FailingEval(), None),
+            ),
+        ):
+            run_evaluation_task._original_func(
+                {"metric_ids": [str(metric.id)], "row_ids": [str(row.id)]}
+            )
+
+        eval_col.refresh_from_db()
+        eval_cell.refresh_from_db()
+        reason_col = Column.objects.get(
+            dataset=dataset, source=SourceChoices.EVALUATION_REASON.value, deleted=False
+        )
+        reason_cell = Cell.objects.get(dataset=dataset, row=row, column=reason_col)
+        assert eval_col.status == StatusType.FAILED.value
+        assert eval_cell.status == CellStatus.ERROR.value
+        assert (
+            json.loads(eval_cell.value_infos)["reason"]
+            == "Mapping is missing 'context'"
+        )
+        assert reason_cell.value == "Mapping is missing 'context'"
+
+        r_list = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/?eval_type=user"
+        )
+        assert r_list.status_code == status.HTTP_200_OK
+        item = next(
+            e for e in r_list.data["result"]["evals"] if str(e["id"]) == str(metric.id)
+        )
+        assert item["status"] == StatusType.FAILED.value
+
+        # The run itself finished, so the metric is COMPLETED; the grid header
+        # must still say Failed and how many cells errored (OME-2650 item 4).
+        metric.refresh_from_db()
+        assert metric.status == StatusType.COMPLETED.value
+
+        def grid_eval_column(**params):
+            r_grid = auth_client.get(
+                f"/model-hub/develops/{dataset.id}/get-dataset-table/", params
+            )
+            assert r_grid.status_code == status.HTTP_200_OK
+            return next(
+                c
+                for c in r_grid.data["result"]["column_config"]
+                if c["id"] == str(eval_col.id)
+            )
+
+        for params in ({}, {"column_config_only": "true"}):
+            grid_col = grid_eval_column(**params)
+            assert grid_col["status"] == StatusType.FAILED.value
+            assert grid_col["metadata"]["error_count"] == 1
+            assert grid_col["metadata"]["cell_count"] == 1
+
+        # Now add a second passing row while leaving first cell ERROR -> PartialCompleted
+        row2 = Row.objects.create(dataset=dataset, order=1)
+        Cell.objects.create(dataset=dataset, row=row2, column=in_col, value="world")
+        Cell.objects.create(
+            dataset=dataset,
+            row=row2,
+            column=eval_col,
+            status=CellStatus.RUNNING.value,
+        )
+        with (
+            patch(
+                "ee.usage.services.metering.check_usage",
+                return_value=SimpleNamespace(allowed=True),
+            ),
+            patch(
+                "model_hub.views.develop_dataset.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("model_hub.views.develop_dataset.track_mixpanel_event"),
+            patch.object(
+                EvaluationRunner,
+                "_process_eval_result",
+                return_value=({"reason": "ok"}, CellStatus.PASS.value, "Passed"),
+            ),
+        ):
+            run_evaluation_task._original_func(
+                {"metric_ids": [str(metric.id)], "row_ids": [str(row2.id)]}
+            )
+
+        eval_col.refresh_from_db()
+        assert eval_col.status == StatusType.PARTIAL_COMPLETED.value
+        r_list2 = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/?eval_type=user"
+        )
+        item2 = next(
+            e for e in r_list2.data["result"]["evals"] if str(e["id"]) == str(metric.id)
+        )
+        assert item2["status"] == StatusType.PARTIAL_COMPLETED.value
+
+        for params in ({}, {"column_config_only": "true"}):
+            grid_col = grid_eval_column(**params)
+            assert grid_col["status"] == StatusType.PARTIAL_COMPLETED.value
+            assert grid_col["metadata"]["error_count"] == 1
+            assert grid_col["metadata"]["cell_count"] == 2
+
+    @pytest.mark.parametrize(
+        ("metric_status", "column_status", "expected"),
+        [
+            (
+                StatusType.COMPLETED.value,
+                StatusType.FAILED.value,
+                StatusType.FAILED.value,
+            ),
+            (
+                StatusType.COMPLETED.value,
+                StatusType.PARTIAL_COMPLETED.value,
+                StatusType.PARTIAL_COMPLETED.value,
+            ),
+            (
+                StatusType.COMPLETED.value,
+                StatusType.COMPLETED.value,
+                StatusType.COMPLETED.value,
+            ),
+            # A re-run in progress keeps showing as running, even though the
+            # column still holds the previous run's FAILED.
+            (
+                StatusType.RUNNING.value,
+                StatusType.FAILED.value,
+                StatusType.RUNNING.value,
+            ),
+            (
+                StatusType.FAILED.value,
+                StatusType.PARTIAL_COMPLETED.value,
+                StatusType.FAILED.value,
+            ),
+        ],
+    )
+    def test_grid_eval_column_status_prefers_errored_column_once_completed(
+        self, metric_status, column_status, expected
+    ):
+        from model_hub.views.develop_dataset import grid_eval_column_status
+
+        assert grid_eval_column_status(metric_status, column_status) == expected
+
+    def test_grid_header_running_rerun_of_failed_column_sends_no_error_count(
+        self, auth_client, organization, workspace, dataset, row
+    ):
+        tpl = EvalTemplate.objects.create(
+            name="grid-rerun-status-tpl",
+            organization=organization,
+            workspace=workspace,
+            eval_type="agent",
+            config={"required_keys": ["output"]},
+        )
+        metric = UserEvalMetric.objects.create(
+            name="Rerun Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {}},
+            status=StatusType.RUNNING.value,
+        )
+        eval_col = Column.objects.create(
+            name="Rerun Eval",
+            dataset=dataset,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.FAILED.value,
+        )
+        Cell.objects.create(
+            dataset=dataset, row=row, column=eval_col, status=CellStatus.ERROR.value
+        )
+
+        def grid_col():
+            r_grid = auth_client.get(
+                f"/model-hub/develops/{dataset.id}/get-dataset-table/"
+            )
+            assert r_grid.status_code == status.HTTP_200_OK
+            return next(
+                c
+                for c in r_grid.data["result"]["column_config"]
+                if c["id"] == str(eval_col.id)
+            )
+
+        running = grid_col()
+        assert running["status"] == StatusType.RUNNING.value
+        assert "error_count" not in running["metadata"]
+
+        UserEvalMetric.objects.filter(id=metric.id).update(
+            status=StatusType.COMPLETED.value
+        )
+        done = grid_col()
+        assert done["status"] == StatusType.FAILED.value
+        assert done["metadata"]["error_count"] == 1
+        assert done["metadata"]["cell_count"] == 1
+
+    def test_answer_similarity_visibility_and_comparator_preservation(
+        self, auth_client, organization, workspace, dataset, row
+    ):
+        from model_hub.utils.function_eval_params import merge_code_eval_kwargs
+
+        tpl = EvalTemplate.objects.create(
+            name="answer_similarity",
+            organization=organization,
+            workspace=workspace,
+            eval_type="code",
+            visible_ui=False,
+            owner=OwnerChoices.SYSTEM.value,
+            config={
+                "required_keys": ["expected_response", "response"],
+                "eval_type_id": "CustomCodeEval",
+                "output": "score",
+                "config": {
+                    "comparator": {"type": "option", "default": "CosineSimilarity"},
+                    "failure_threshold": {"type": "float", "default": 0.5},
+                },
+            },
+        )
+        ans_col = Column.objects.create(
+            name="answer",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        gen_col = Column.objects.create(
+            name="generated answer",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        metric = UserEvalMetric.objects.create(
+            name="Answer Similarity",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={
+                "mapping": {
+                    "expected_response": str(ans_col.id),
+                    "response": str(gen_col.id),
+                },
+                "config": {
+                    "comparator": "JaccardSimilarity",
+                    "failure_threshold": 0.7,
+                },
+                "reason_column": True,
+            },
+            status=StatusType.COMPLETED.value,
+        )
+
+        # Remains visible in get_evals_list despite answer_similarity being in NOT_UI_EVALS
+        r_list = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/?eval_type=user"
+        )
+        assert r_list.status_code == status.HTTP_200_OK
+        assert any(
+            str(e["id"]) == str(metric.id) for e in r_list.data["result"]["evals"]
+        )
+
+        # GetEvalStructureView returns saved comparator without mutating template.config
+        r_struct = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_eval_structure/{metric.id}/?eval_type=user"
+        )
+        assert r_struct.status_code == status.HTTP_200_OK, r_struct.data
+        tpl.refresh_from_db()
+        assert tpl.config["config"]["comparator"]["default"] == "CosineSimilarity"
+        assert (
+            r_struct.data["result"]["eval"]["config"]["comparator"]["default"]
+            == "JaccardSimilarity"
+        )
+        assert r_struct.data["result"]["eval"]["mapping"] == {
+            "expected_response": str(ans_col.id),
+            "response": str(gen_col.id),
+        }
+
+        # merge_code_eval_kwargs preserves configured comparator & (expected_response, response)
+        merged = merge_code_eval_kwargs(
+            {"expected_response": "ref text", "response": "hyp text"},
+            tpl,
+            metric.config,
+        )
+        assert merged["comparator"] == "JaccardSimilarity"
+        assert merged["failure_threshold"] == 0.7
+        assert merged["expected_response"] == "ref text"
+        assert merged["response"] == "hyp text"
+
+
+@pytest.fixture
+def experiment_eval_scope(
+    db, dataset, organization, workspace, eval_template, output_column
+):
+    """An experiment whose evals live on its snapshot dataset, as the create flow writes them."""
+    snapshot = Dataset.objects.create(
+        name="[Snapshot] Test Dataset",
+        organization=organization,
+        workspace=workspace,
+        source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+    )
+    experiment = ExperimentsTable.objects.create(
+        name="Test Experiment",
+        dataset=dataset,
+        column=output_column,
+        status=StatusType.COMPLETED.value,
+        snapshot_dataset=snapshot,
+    )
+
+    def add_eval(name, on_dataset=None):
+        metric = UserEvalMetric.objects.create(
+            name=name,
+            dataset=on_dataset or snapshot,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            status=StatusType.EXPERIMENT_EVALUATION.value,
+            source_id=str(experiment.id),
+            config={},
+        )
+        experiment.user_eval_template_ids.add(metric)
+        return metric
+
+    return SimpleNamespace(
+        dataset=dataset,
+        snapshot=snapshot,
+        experiment=experiment,
+        add_eval=add_eval,
+    )
+
+
+@pytest.mark.django_db
+class TestExperimentScopedEvalLookup:
+    """Experiment evals are reachable from the dataset id the experiment page carries."""
+
+    def test_configure_eval_opens_for_an_experiment_eval(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={scope.experiment.id}"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["eval"]["id"] == str(metric.id)
+
+    def test_configure_eval_still_opens_for_a_dataset_eval(
+        self, auth_client, dataset, user_eval_metric
+    ):
+        response = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_eval_structure/{user_eval_metric.id}/"
+            f"?eval_type=user"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["eval"]["id"] == str(user_eval_metric.id)
+
+    def test_configure_eval_refuses_an_experiment_on_another_dataset(
+        self, auth_client, experiment_eval_scope, organization, workspace, output_column
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+        unrelated_dataset = Dataset.objects.create(
+            name="Unrelated Dataset",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        unrelated_experiment = ExperimentsTable.objects.create(
+            name="Unrelated Experiment",
+            dataset=unrelated_dataset,
+            status=StatusType.COMPLETED.value,
+        )
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={unrelated_experiment.id}"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_configure_eval_refuses_an_eval_from_a_different_experiment(
+        self, auth_client, experiment_eval_scope, output_column
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+        sibling_experiment = ExperimentsTable.objects.create(
+            name="Sibling Experiment",
+            dataset=scope.dataset,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={sibling_experiment.id}"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_a_malformed_experiment_id_is_a_bad_request_not_an_error(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.delete(
+            f"/model-hub/develops/{scope.dataset.id}/delete_user_eval/{metric.id}/",
+            {"delete_column": False, "experiment_id": "not-a-uuid"},
+            format="json",
+        )
+
+        # The request contract types experiment_id as a UUID: a malformed id
+        # is a 400 validation error, never a 500, and the eval is kept.
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert UserEvalMetric.objects.filter(id=metric.id, deleted=False).exists()
+
+    def test_stopping_an_experiment_eval_finds_it(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/stop_user_eval/{metric.id}/",
+            {"experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_editing_an_experiment_eval_finds_it(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {"config": {}, "experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_deleting_an_experiment_eval_finds_it(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+        scope.add_eval("Second Experiment Eval")
+
+        response = auth_client.delete(
+            f"/model-hub/develops/{scope.dataset.id}/delete_user_eval/{metric.id}/",
+            {"delete_column": True, "experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        metric.refresh_from_db()
+        assert metric.deleted is True
+
+    def test_an_eval_written_on_the_experiment_dataset_is_still_found(
+        self, auth_client, experiment_eval_scope
+    ):
+        # Eval groups, the MCP add_experiment_eval tool and the additional
+        # evaluations view write experiment evals against experiment.dataset
+        # even when the experiment has a snapshot.
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Group Eval", on_dataset=scope.dataset)
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={scope.experiment.id}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["eval"]["id"] == str(metric.id)
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/stop_user_eval/{metric.id}/",
+            {"experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_edit_and_run_queues_an_experiment_eval_for_the_experiment_runner(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {"config": {}, "experiment_id": str(scope.experiment.id), "run": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        metric.refresh_from_db()
+        assert metric.status == StatusType.EXPERIMENT_EVALUATION.value
+
+    def test_edit_and_run_queues_a_dataset_eval_as_not_started(
+        self, auth_client, dataset, user_eval_metric
+    ):
+        user_eval_metric.status = StatusType.COMPLETED.value
+        user_eval_metric.save(update_fields=["status"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {"config": {}, "run": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.NOT_STARTED.value

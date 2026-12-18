@@ -1338,6 +1338,48 @@ class TestGraphBulkDelete:
         assert graph1.deleted is True
         assert graph2.deleted is True
 
+    def test_bulk_delete_select_all_without_workspace_deletes_admin_org_graphs(
+        self, api_client, organization, workspace, user
+    ):
+        """An org admin with workspace=None bulk-deletes workspace-bound graphs in the org."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        ws_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Workspace Graph",
+            created_by=user,
+        )
+        org_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="Org Wide Graph",
+            created_by=user,
+        )
+
+        api_client.force_authenticate(user=user)
+        api_client.set_organization(organization)
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+
+        url = reverse("graph-bulk-delete")
+        response = api_client.post(url, data={"select_all": True}, format="json")
+
+        assert response.status_code == status.HTTP_200_OK
+        ws_graph.refresh_from_db()
+        org_graph.refresh_from_db()
+        assert ws_graph.deleted is True
+        assert org_graph.deleted is True
+
     def test_bulk_delete_select_all_with_exclude_ids(
         self, authenticated_client, organization, workspace, user
     ):
@@ -1376,6 +1418,45 @@ class TestGraphBulkDelete:
         assert graph1.deleted is True
         assert graph2.deleted is False
         assert graph3.deleted is True
+
+    def test_bulk_delete_select_all_respects_search(
+        self, authenticated_client, organization, workspace, user
+    ):
+        """Test that select_all only deletes graphs matching the list search."""
+        matching = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Alpha support agent",
+            created_by=user,
+        )
+        excluded = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Alpha sales agent",
+            created_by=user,
+        )
+        other = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Beta router",
+            created_by=user,
+        )
+
+        url = reverse("graph-bulk-delete")
+        response = authenticated_client.post(
+            f"{url}?search=alpha",
+            data={"select_all": True, "exclude_ids": [str(excluded.id)]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        matching.refresh_from_db()
+        excluded.refresh_from_db()
+        other.refresh_from_db()
+        assert matching.deleted is True
+        assert excluded.deleted is False
+        assert other.deleted is False
 
     def test_bulk_delete_select_all_and_ids_returns_400(self, authenticated_client):
         """Test that providing both select_all and ids returns 400."""
@@ -2434,6 +2515,288 @@ class TestGraphReferenceableGraphs:
         assert len(exposed_ports) == 2
         names = {p["display_name"] for p in exposed_ports}
         assert names == {"input1", "output1"}
+
+    def test_includes_referenceable_template_graphs(
+        self,
+        authenticated_client,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+        template_graph,
+        active_template_graph_version,
+    ):
+        """System templates with non-draft versions appear with is_template=True."""
+        inactive_template_version = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        draft_only_template = Graph.no_workspace_objects.create(
+            organization=None,
+            workspace=None,
+            name="Draft Only Template",
+            description="Template with only a draft version",
+            is_template=True,
+            created_by=None,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=draft_only_template,
+            version_number=1,
+            status=GraphVersionStatus.DRAFT,
+        )
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        by_id = {g["id"]: g for g in response.data["result"]["graphs"]}
+        assert str(referenced_graph.id) in by_id
+        assert by_id[str(referenced_graph.id)]["is_template"] is False
+        assert str(template_graph.id) in by_id
+        assert by_id[str(template_graph.id)]["is_template"] is True
+        template_version_ids = {
+            v["id"] for v in by_id[str(template_graph.id)]["versions"]
+        }
+        assert template_version_ids == {
+            str(active_template_graph_version.id),
+            str(inactive_template_version.id),
+        }
+        assert str(draft_only_template.id) not in by_id
+
+    def test_picker_previews_listed_system_template_versions_without_query_flag(
+        self,
+        authenticated_client,
+        graph,
+        template_graph,
+        active_template_graph_version,
+    ):
+        inactive = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        listing = authenticated_client.get(url)
+        assert listing.status_code == status.HTTP_200_OK
+        options = {g["id"]: g for g in listing.data["result"]["graphs"]}
+        option = options[str(template_graph.id)]
+        assert {v["id"] for v in option["versions"]} == {
+            str(active_template_graph_version.id),
+            str(inactive.id),
+        }
+        for version in option["versions"]:
+            preview_url = reverse(
+                "graph-version-detail",
+                kwargs={"pk": option["id"], "version_id": version["id"]},
+            )
+            preview = authenticated_client.get(preview_url)
+            assert preview.status_code == status.HTTP_200_OK
+            assert preview.data["result"]["id"] == version["id"]
+
+    def test_picker_excludes_deleted_graphs_and_versions(
+        self,
+        authenticated_client,
+        graph,
+        template_graph,
+        active_template_graph_version,
+        referenced_graph,
+        active_referenced_graph_version,
+    ):
+        Graph.no_workspace_objects.filter(pk=referenced_graph.pk).update(deleted=True)
+        GraphVersion.no_workspace_objects.filter(
+            pk=active_template_graph_version.pk
+        ).update(deleted=True)
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+        assert response.status_code == status.HTTP_200_OK
+        ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert str(referenced_graph.id) not in ids
+        assert str(template_graph.id) not in ids
+
+    def test_template_preview_stays_on_the_selected_graph_and_non_draft_versions(
+        self,
+        authenticated_client,
+        template_graph,
+        active_template_graph_version,
+        active_referenced_graph_version,
+    ):
+        draft = GraphVersion.no_workspace_objects.create(
+            graph=template_graph, version_number=2, status=GraphVersionStatus.DRAFT
+        )
+        for version in (draft, active_referenced_graph_version):
+            url = reverse(
+                "graph-version-detail",
+                kwargs={"pk": str(template_graph.id), "version_id": str(version.id)},
+            )
+            preview = authenticated_client.get(url)
+            assert preview.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_excludes_other_org_and_sibling_workspace_graphs(
+        self,
+        authenticated_client,
+        organization,
+        user,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+        template_graph,
+        active_template_graph_version,
+    ):
+        """Referenceable listing keeps caller workspace and templates only."""
+        sibling_workspace = Workspace.objects.create(
+            name="Sibling Referenceable Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        sibling_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=sibling_workspace,
+            name="Sibling Graph",
+            created_by=user,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=sibling_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        other_org = Organization.objects.create(name="Other Ref Organization")
+        other_user = User.objects.create_user(
+            email="other-ref-list@example.com",
+            password="testpassword123",
+            name="Other Ref Owner",
+            organization=other_org,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user, organization=other_org, defaults={"is_active": True}
+        )
+        other_workspace = Workspace.objects.create(
+            name="Other Ref Workspace",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=other_user,
+        )
+        other_graph = Graph.no_workspace_objects.create(
+            organization=other_org,
+            workspace=other_workspace,
+            name="Other Org Graph",
+            created_by=other_user,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=other_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        graph_ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert graph_ids == {str(referenced_graph.id), str(template_graph.id)}
+
+    def test_no_workspace_request_keeps_workspace_graphs_out_of_listing(
+        self,
+        api_client,
+        organization,
+        user,
+        referenced_graph,
+        active_referenced_graph_version,
+        template_graph,
+        active_template_graph_version,
+    ):
+        """A workspace-less request lists templates and workspace-less graphs."""
+        legacy_owner = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="Legacy Owner Graph",
+            created_by=user,
+        )
+        legacy_target = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="Legacy Target Graph",
+            created_by=user,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=legacy_target,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        api_client.force_authenticate(user=user)
+        api_client.set_organization(organization)
+        from accounts.models.organization_membership import OrganizationMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        OrganizationMembership.no_workspace_objects.update_or_create(
+            user=user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+        url = reverse(
+            "graph-referenceable-graphs",
+            kwargs={"pk": str(legacy_owner.id)},
+        )
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        graph_ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert graph_ids == {str(legacy_target.id), str(template_graph.id)}
+        assert str(referenced_graph.id) not in graph_ids
+
+        # A non-admin workspace-less request cannot read or save a reference on
+        # a graph in a workspace. Its picker should give the same answer as save.
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
+        other_url = reverse(
+            "graph-referenceable-graphs", kwargs={"pk": str(referenced_graph.id)}
+        )
+        assert api_client.get(other_url).status_code == status.HTTP_404_NOT_FOUND
+
+    def test_template_referenceable_graphs_lists_other_templates_only(
+        self,
+        authenticated_client,
+        referenced_graph,
+        active_referenced_graph_version,
+        template_graph,
+        active_template_graph_version,
+    ):
+        """Querying referenceable graphs for a template excludes tenant graphs."""
+        other_template = Graph.no_workspace_objects.create(
+            organization=None,
+            workspace=None,
+            name="Other Template Graph",
+            is_template=True,
+            created_by=None,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=other_template,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        base_url = reverse(
+            "graph-referenceable-graphs",
+            kwargs={"pk": str(template_graph.id)},
+        )
+        response = authenticated_client.get(f"{base_url}?is_template=true")
+
+        assert response.status_code == status.HTTP_200_OK
+        by_id = {g["id"]: g for g in response.data["result"]["graphs"]}
+        assert set(by_id) == {str(other_template.id)}
+        assert by_id[str(other_template.id)]["is_template"] is True
+        assert str(referenced_graph.id) not in by_id
 
 
 # ==================== Version Delete Tests ====================

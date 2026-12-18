@@ -25,6 +25,7 @@ const useMyEnvironments = vi.fn();
 vi.mock("src/api/simulate-environments/environments", () => ({
   useMyEnvironments: (...args) => useMyEnvironments(...args),
   useDeleteEnvironment: () => ({ mutate: vi.fn() }),
+  myEnvironmentsQueryKey: (...args) => ["simulate-environments", "list", args],
 }));
 
 vi.mock("src/api/agents/connectedAgents", () => ({
@@ -53,6 +54,8 @@ function LocationProbe() {
   return null;
 }
 
+// The tab reads the query client to refresh the page it steps back to; the
+// list itself is mocked, so the client stays empty.
 const renderTab = (route = "/dashboard/simulate/environments", props = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -99,12 +102,38 @@ const pick = (name) =>
 describe("MyEnvironmentsTab", () => {
   beforeEach(() => useMyEnvironments.mockReset());
 
-  it("shows an error state, not the empty state, when the list request fails", () => {
+  it("shows an automatic adaptation in My environments and opens its Runs tab", () => {
+    useMyEnvironments.mockReturnValue(
+      listResult({
+        data: {
+          rows: [
+            {
+              ...ROWS[0],
+              name: "Banking · Agent",
+              status: "building",
+              adapting: true,
+            },
+          ],
+          total: 1,
+        },
+      }),
+    );
+    renderTab();
+    expect(screen.getByText("Adapting")).toBeVisible();
+    fireEvent.click(screen.getByText("Banking · Agent"));
+    expect(location.pathname + location.search).toBe(
+      "/dashboard/simulate/environments/env-0?tab=runs",
+    );
+  });
+
+  it("shows an error state with a Try again that refetches, when the list request fails", () => {
+    const refetch = vi.fn();
     useMyEnvironments.mockReturnValue({
       data: undefined,
       isLoading: false,
       isPending: false,
       isError: true,
+      refetch,
     });
     renderTab();
     expect(
@@ -113,6 +142,8 @@ describe("MyEnvironmentsTab", () => {
     expect(
       screen.queryByRole("listitem", { name: "Build from code" }),
     ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
   });
 
   it("shows the inline Build environment catalog when the list is genuinely empty", () => {
@@ -227,7 +258,9 @@ describe("MyEnvironmentsTab", () => {
       screen.queryByRole("listitem", { name: "Build from code" }),
     ).toBeNull();
     expect(
-      screen.queryByPlaceholderText("Search by name, agent or status"),
+      screen.queryByPlaceholderText(
+        "Search by environment name, repository or exact ID",
+      ),
     ).toBeNull();
   });
 

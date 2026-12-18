@@ -17,7 +17,9 @@ from agentcc.services.config_push import (
     ROUTING_POLICY_NO_CONFIG_WARNING,
     OrgConfigRejected,
     _build_payload,
+    clear_last_bulk_sync,
     push_org_config,
+    remember_last_bulk_sync,
     rendered_org_payload,
     validate_org_config,
 )
@@ -120,6 +122,7 @@ def _policy_rows(organization):
 
 
 class TestValidateOrgConfig:
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -136,6 +139,7 @@ class TestValidateOrgConfig:
         assert "routing.default_strategy" in str(rejected.value)
         assert "mcp.guardrails.custom_patterns" in str(rejected.value)
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -149,6 +153,7 @@ class TestValidateOrgConfig:
         validate_org_config(config)
 
     @pytest.mark.parametrize(("section", "fields"), NOT_FINITE_SECTIONS)
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -169,6 +174,7 @@ class TestValidateOrgConfig:
         assert "1e999" not in message
         assert rejected.value.__cause__ is None
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -190,6 +196,7 @@ class TestValidateOrgConfig:
 
         assert rendered_org_payload(body, max_bytes=None) == JSONRenderer().render(body)
 
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -219,6 +226,7 @@ class TestAPushThatCannotBeSent:
             ({"routing": REJECTED_ROUTING}, "contract_error"),
         ],
     )
+    @pytest.mark.usefixtures("empty_metadata_properties")
     @patch("agentcc.services.config_push._load_routing_policies", return_value=[])
     @patch("agentcc.services.config_push._load_guardrail_policies", return_value=[])
     @patch("agentcc.services.config_push._assemble_providers", return_value={})
@@ -562,12 +570,16 @@ class TestRejectedConfigDoesNotBecomeActive:
             organization, "legacy", {"default_strategy": "round-robin"}, version=3
         )
 
-        with patch(CLIENT) as client:
-            response = auth_client.post(
-                "/agentcc/routing-policies/",
-                {"name": "fastest", "config": {"strategy": "fastest"}},
-                format="json",
-            )
+        remember_last_bulk_sync([organization.id])
+        try:
+            with patch(CLIENT) as client:
+                response = auth_client.post(
+                    "/agentcc/routing-policies/",
+                    {"name": "fastest", "config": {"strategy": "fastest"}},
+                    format="json",
+                )
+        finally:
+            clear_last_bulk_sync()
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         assert response.json()["result"]["gateway_synced"] is True
@@ -603,15 +615,19 @@ class TestRejectedConfigDoesNotBecomeActive:
             organization, "odd", {"adaptive": {"smoothing_factor": "NaN"}}
         )
 
-        with (
-            patch(CLIENT) as client,
-            patch.object(routing_policy_merge, "logger") as merge_logger,
-        ):
-            response = auth_client.post(
-                f"/agentcc/gateways/{gateway_id}/update-config/",
-                {"routing": {"fallback_enabled": True}},
-                format="json",
-            )
+        remember_last_bulk_sync([organization.id])
+        try:
+            with (
+                patch(CLIENT) as client,
+                patch.object(routing_policy_merge, "logger") as merge_logger,
+            ):
+                response = auth_client.post(
+                    f"/agentcc/gateways/{gateway_id}/update-config/",
+                    {"routing": {"fallback_enabled": True}},
+                    format="json",
+                )
+        finally:
+            clear_last_bulk_sync()
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         assert response.json()["result"]["gateway_synced"] is True
@@ -773,18 +789,22 @@ class TestRejectedConfigDoesNotBecomeActive:
         self, auth_client, organization
     ):
         _make_config(organization, routing=UI_SAVED_ROUTING)
-        with patch(CLIENT) as client:
-            created = auth_client.post(
-                "/agentcc/routing-policies/",
-                {"name": "no-failover", "config": {"failover": {"enabled": False}}},
-                format="json",
-            )
-            assert created.status_code == status.HTTP_200_OK, created.json()
-            assert created.json()["result"]["gateway_synced"] is True
+        remember_last_bulk_sync([organization.id])
+        try:
+            with patch(CLIENT) as client:
+                created = auth_client.post(
+                    "/agentcc/routing-policies/",
+                    {"name": "no-failover", "config": {"failover": {"enabled": False}}},
+                    format="json",
+                )
+                assert created.status_code == status.HTTP_200_OK, created.json()
+                assert created.json()["result"]["gateway_synced"] is True
 
-            response = auth_client.delete(
-                f"/agentcc/routing-policies/{created.json()['result']['id']}/"
-            )
+                response = auth_client.delete(
+                    f"/agentcc/routing-policies/{created.json()['result']['id']}/"
+                )
+        finally:
+            clear_last_bulk_sync()
 
         assert response.status_code == status.HTTP_200_OK, response.json()
         assert response.json()["result"]["gateway_synced"] is True

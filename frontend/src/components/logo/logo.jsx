@@ -257,7 +257,7 @@ const Logo = forwardRef(
           alignItems: "center",
         }}
       >
-        <Link component={RouterLink} href="/">
+        <Link component={RouterLink} href="/" aria-label="Future AGI home">
           <Stack
             sx={{
               ml: collapsed ? "0" : "8px",
@@ -393,6 +393,8 @@ const Logo = forwardRef(
         {!collapsed && (
           <Box>
             <IconButton
+              aria-label="Collapse sidebar"
+              aria-expanded={settings.themeLayout !== "mini"}
               onClick={() =>
                 settings.onUpdate(
                   "themeLayout",
@@ -402,7 +404,7 @@ const Logo = forwardRef(
               sx={{ color: "text.primary" }}
             >
               <SvgColor
-                sx={{ height: "25px", width: "25px" }}
+                sx={{ height: "18px", width: "18px" }}
                 src="/assets/icons/navbar/ic_nav_toggle.svg"
               />
             </IconButton>

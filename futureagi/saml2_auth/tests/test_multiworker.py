@@ -203,7 +203,8 @@ def test_attempt_store_shared_across_workers(saml_tenants, idp_a, idp_keypairs):
     response = _complete(urls[0], attempt)
 
     assert response.status_code == 302
-    assert "sso_token=" in response.headers["Location"]
+    assert "sso_code=" in response.headers["Location"]
+    assert "sso_token=" not in response.headers["Location"]
     assert SamlLoginAttempt.objects.get(relay_key=attempt.relay_key).state == "consumed"
     assert (
         AuthToken.no_workspace_objects.filter(
@@ -265,7 +266,12 @@ def test_concurrent_duplicate_post_single_issuance(saml_tenants, idp_a, idp_keyp
         )
 
     assert (
-        sum("sso_token=" in item.headers.get("Location", "") for item in outcomes) == 1
+        sum(
+            "sso_code=" in item.headers.get("Location", "")
+            and "sso_token=" not in item.headers.get("Location", "")
+            for item in outcomes
+        )
+        == 1
     )
     attempt = SamlLoginAttempt.objects.get(relay_key=relay_key)
     assert attempt.state == "consumed"
@@ -339,9 +345,21 @@ def test_tx_b_interleavings_leave_no_usable_credential(
 
     assert len(complete_result) == 1
     token_response = complete_result[0]
-    token = parse_qs(urlparse(token_response.headers["Location"]).query).get(
-        "sso_token", [None]
-    )[0]
+    parsed_redirect = urlparse(token_response.headers["Location"])
+    assert "sso_code" not in parse_qs(parsed_redirect.query)
+    redirect_query = parse_qs(parsed_redirect.fragment)
+    assert "sso_token" not in redirect_query
+    code = redirect_query.get("sso_code", [None])[0]
+    token = None
+    if code:
+        redeem_response = attempt.session.post(
+            f"{urls[0]}/accounts/handoff/redeem/",
+            json={"code": code, "kind": "saml"},
+            headers={"Origin": urls[0]},
+            timeout=15,
+        )
+        assert redeem_response.status_code == 200, redeem_response.text
+        token = redeem_response.json()["access"]
     if token:
         checked = requests.get(
             f"{urls[1]}/accounts/user-info/",

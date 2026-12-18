@@ -32,6 +32,7 @@ def _eval_code(name):
 def test_local_fallback_inputs(eval_name, reference, monkeypatch, settings):
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
+    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
     settings.CLOUD_DEPLOYMENT = ""
     code = _eval_code(eval_name)
     if reference == "doc1":
