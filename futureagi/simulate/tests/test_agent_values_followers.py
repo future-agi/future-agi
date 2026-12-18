@@ -30,7 +30,7 @@ from simulate.tests.harness_validation import (
     running_validations,
     settle_validations,
 )
-from simulate.tests.test_agent_values import _set, _store_reading
+from simulate.tests.test_agent_values import _retargeted, _set, _store_reading
 from simulate.tests.test_agent_versions_api import NUDGE, _change
 from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_harness_connected_versions import (
@@ -2531,6 +2531,45 @@ def test_with_preparing_off_a_change_from_another_version_counts_no_follower(wor
     assert from_other["created"] is True
     assert from_other["followers_to_rebuild"] == 0
     assert world.version(world.base).status == "active"
+
+
+LIVEKIT_SERVER = {
+    "LIVEKIT_URL": "wss://another.livekit.example",
+    "LIVEKIT_API_KEY": "k",
+    "LIVEKIT_API_SECRET": "s",
+}
+
+
+@pytest.mark.parametrize(
+    "case, becomes_production",
+    [("livekit_server", False), ("production_without_side_row", True)],
+)
+def test_with_preparing_off_followers_are_counted_only_for_a_new_production(
+    world, case, becomes_production
+):
+    world.settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    secret_values = {"MORE": "more"}
+    if case == "livekit_server":
+        _retargeted(world.version(world.base), "livekit")
+        secret_values.update(LIVEKIT_SERVER)
+    else:
+        legacy = world.agent.create_version(
+            description="You help.", commit_message="before versions"
+        )
+        assert versions.make_production(legacy) == "promoted"
+
+    with world.committed(execute=True):
+        saved = _set(world.client, world.agent, secret_values=secret_values)
+    version_id = saved["version"]["id"]
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=version_id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+    with world.committed(execute=True):
+        versions.activate_agent_version(world.version(version_id))
+
+    became = world.version(version_id).status == "active"
+    assert became is becomes_production
+    assert saved["followers_to_rebuild"] == (1 if became else 0)
 
 
 # --- a rebuild and the environment's own panel ------------------------------------------
