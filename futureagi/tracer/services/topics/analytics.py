@@ -184,7 +184,9 @@ def shared_read(
     if isinstance(found, dict) and "value" in found:
         return found["value"]
     lock = f"{key}:running"
-    owner = bool(_cache_call("add", lock, 1, SHARED_LOCK_S))
+    # False: another read holds it. None (the cache is down): nobody can be
+    # waited for, so read at once.
+    owner = _cache_call("add", lock, 1, SHARED_LOCK_S) is not False
     if not owner:
         deadline = time.monotonic() + SHARED_WAIT_S
         while time.monotonic() < deadline:
