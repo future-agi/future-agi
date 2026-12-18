@@ -205,12 +205,30 @@ def test_pending_eval_hold_usd_uses_db_distinct_count_without_loading_body_call(
 ):
     distinct_called = False
     values_fields: list[tuple[str, ...]] = []
+    filter_q_nodes: list[Any] = []
+    exclude_kwargs: list[dict[str, Any]] = []
+
+    class _ExprQ:
+        def __init__(self, **kw: Any) -> None:
+            self.items: set[tuple[str, bool]] = {(k, False) for k in kw}
+
+        def __invert__(self) -> _ExprQ:
+            out = _ExprQ()
+            out.items = {(k, not neg) for k, neg in self.items}
+            return out
+
+        def __or__(self, other: _ExprQ) -> _ExprQ:
+            out = _ExprQ()
+            out.items = self.items | other.items
+            return out
 
     class _FakeQS:
-        def filter(self, *_args: Any, **_kw: Any) -> _FakeQS:
+        def filter(self, *args: Any, **_kw: Any) -> _FakeQS:
+            filter_q_nodes.extend(args)
             return self
 
-        def exclude(self, *_args: Any, **_kw: Any) -> _FakeQS:
+        def exclude(self, *_args: Any, **kw: Any) -> _FakeQS:
+            exclude_kwargs.append(kw)
             return self
 
         def values_list(self, *_args: Any, **_kw: Any) -> Any:
@@ -245,6 +263,7 @@ def test_pending_eval_hold_usd_uses_db_distinct_count_without_loading_body_call(
             {
                 "HostedHarnessJob": Any,
                 "Decimal": Decimal,
+                "Q": _ExprQ,
                 "HostedHarnessReceipt": SimpleNamespace(no_workspace_objects=_FakeQS()),
                 "PLATFORM_FAILURE_DOMAINS": ("platform",),
                 "CallExecution": SimpleNamespace(
@@ -266,6 +285,23 @@ def test_pending_eval_hold_usd_uses_db_distinct_count_without_loading_body_call(
     assert hold == Decimal("0.1600")
     assert distinct_called is True
     assert values_fields == [("execution__call_execution_id",)]
+    # Must never use bare .exclude() on optional JSONB keys (3-valued NULL trap).
+    assert not any("body__failure__domain__in" in kw for kw in exclude_kwargs)
+    assert not any(
+        "execution__call_execution__call_metadata__eval_completed" in kw
+        for kw in exclude_kwargs
+    )
+    q_sets = [node.items for node in filter_q_nodes if isinstance(node, _ExprQ)]
+    assert {
+        ("body__failure__isnull", False),
+        ("body__failure__domain__isnull", False),
+        ("body__failure__domain__in", True),
+    } in q_sets
+    assert {
+        ("execution__call_execution__call_metadata__isnull", False),
+        ("execution__call_execution__call_metadata__eval_completed__isnull", False),
+        ("execution__call_execution__call_metadata__eval_completed", True),
+    } in q_sets
 
 
 def test_emit_harness_usage_only_marks_emitted_records_after_successful_emit() -> None:

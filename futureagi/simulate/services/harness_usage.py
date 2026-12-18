@@ -665,14 +665,22 @@ def pending_eval_hold_usd(job: HostedHarnessJob) -> Decimal:
         .exclude(body__call="")
         .exclude(body__call=False)
         .exclude(body__call=0)
-        .exclude(body__failure__domain__in=PLATFORM_FAILURE_DOMAINS)
+        .filter(
+            Q(body__failure__isnull=True)
+            | Q(body__failure__domain__isnull=True)
+            | ~Q(body__failure__domain__in=PLATFORM_FAILURE_DOMAINS)
+        )
         .exclude(
             execution__call_execution__status__in=(
                 CallExecution.CallStatus.FAILED,
                 CallExecution.CallStatus.CANCELLED,
             )
         )
-        .exclude(execution__call_execution__call_metadata__eval_completed=True)
+        .filter(
+            Q(execution__call_execution__call_metadata__isnull=True)
+            | Q(execution__call_execution__call_metadata__eval_completed__isnull=True)
+            | ~Q(execution__call_execution__call_metadata__eval_completed=True)
+        )
         .values("execution__call_execution_id")
         .distinct()
         .count()
