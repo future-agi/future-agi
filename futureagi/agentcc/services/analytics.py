@@ -6,10 +6,10 @@ organization/workspace by the ViewSet mixin) plus time range parameters,
 and returns a plain Python dictionary ready for JSON serialization.
 """
 
-import math
 from collections import defaultdict
-from datetime import timedelta
+from datetime import UTC, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db.models import (
     Avg,
@@ -123,9 +123,7 @@ def _parse_dt(raw, default):
     if dt is None:
         return default
     if dt.tzinfo is None:
-        from datetime import timezone as dt_tz
-
-        dt = dt.replace(tzinfo=dt_tz.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt
 
 
@@ -141,7 +139,7 @@ def get_trunc_class(granularity):
 def _compute_percentiles(values_list, percentiles=(0.50, 0.90, 0.95, 0.99)):
     """Compute percentiles from a sorted list of numeric values."""
     if not values_list:
-        return {p: 0.0 for p in percentiles}
+        return dict.fromkeys(percentiles, 0.0)
     n = len(values_list)
     result = {}
     for p in percentiles:
@@ -1363,4 +1361,147 @@ def get_guardrail_trends(queryset, start, end, granularity="hour"):
     return {
         "granularity": granularity,
         "series": series,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Request-log volume strip (follows AgentccRequestLogViewSet filters)
+# ---------------------------------------------------------------------------
+
+MAX_CHART_BUCKETS = 2000
+MAX_ZONE_NAME_LENGTH = 64
+UTC_ZONE_NAME = "UTC"
+CALENDAR_GRANULARITIES = frozenset({"day", "week", "month"})
+REFUSED_CATEGORIES = ("denied", "budget", "rate_limit")
+
+
+class InvalidGranularity(ValueError):
+    """An unsupported bucket granularity value."""
+
+
+class ChartWindowTooLarge(ValueError):
+    """A chart window with more than MAX_CHART_BUCKETS buckets."""
+
+
+def parse_time_zone(query_params):
+    """The zone calendar buckets are cut in: ``tz`` when it names a known IANA
+    zone, else UTC."""
+    name = (query_params.get("tz") or "").strip()
+    if not name or len(name) > MAX_ZONE_NAME_LENGTH or name == UTC_ZONE_NAME:
+        return UTC
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return UTC
+
+
+def zone_name(zone):
+    """The name a series echoes as ``time_zone``: the IANA key, or UTC."""
+    return getattr(zone, "key", None) or UTC_ZONE_NAME
+
+
+def parse_volume_time_range(query_params):
+    """Strict time-range parser for the volume strip: rejects unknown granularities."""
+    raw_granularity = query_params.get("granularity")
+    if raw_granularity and raw_granularity not in ALLOWED_GRANULARITIES:
+        raise InvalidGranularity(f"Unsupported granularity: {raw_granularity}")
+    return parse_time_range(query_params)
+
+
+def _volume_bucket_start(dt, granularity, zone=UTC):
+    if granularity in CALENDAR_GRANULARITIES:
+        local = dt.astimezone(zone)
+        if granularity == "day":
+            return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(
+                UTC
+            )
+        if granularity == "week":
+            monday = local - timedelta(days=local.weekday())
+            return monday.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(
+                UTC
+            )
+        return local.replace(
+            day=1, hour=0, minute=0, second=0, microsecond=0
+        ).astimezone(UTC)
+    utc_dt = dt.astimezone(UTC)
+    if granularity == "minute":
+        return utc_dt.replace(second=0, microsecond=0)
+    return utc_dt.replace(minute=0, second=0, microsecond=0)
+
+
+def get_request_volume(queryset, period_start, period_end, granularity, zone=UTC):
+    """Requests, errors and refusals per time bucket over ``queryset``."""
+    if granularity not in ALLOWED_GRANULARITIES:
+        raise InvalidGranularity(f"Unsupported granularity: {granularity}")
+    delta = GRANULARITY_DELTA[granularity]
+    buckets = int((period_end - period_start) / delta) + 1
+    if buckets > MAX_CHART_BUCKETS:
+        raise ChartWindowTooLarge(
+            f"This window has {buckets:,} {granularity} buckets; a chart takes "
+            f"at most {MAX_CHART_BUCKETS:,}. Choose a shorter window or a "
+            "larger bucket size."
+        )
+
+    trunc_cls = TRUNC_MAP[granularity]
+    trunc_expr = (
+        trunc_cls("started_at", tzinfo=zone)
+        if granularity in CALENDAR_GRANULARITIES
+        else trunc_cls("started_at", tzinfo=UTC)
+    )
+    has_error_category = any(
+        f.name == "error_category" for f in queryset.model._meta.get_fields()
+    )
+    if has_error_category:
+        refused = Q(error_category__in=REFUSED_CATEGORIES)
+        not_refused = ~refused | Q(error_category__isnull=True)
+    else:
+        refused = Q(metadata__error_category__in=REFUSED_CATEGORIES)
+        not_refused = ~refused | Q(metadata__error_category__isnull=True)
+
+    rows = list(
+        queryset.filter(started_at__gte=period_start, started_at__lte=period_end)
+        .annotate(bucket=trunc_expr)
+        .values("bucket")
+        .annotate(
+            request_count=Count("id"),
+            error_count=Count("id", filter=_ANALYTICS_ERROR_Q & not_refused),
+            refused_count=Count("id", filter=refused),
+        )
+        .order_by("bucket")
+    )
+
+    series_by_bucket = defaultdict(list)
+    for row in rows:
+        b = row["bucket"]
+        if b is not None:
+            b = b.astimezone(UTC)
+            series_by_bucket[b].append(
+                {
+                    "bucket": b,
+                    "request_count": row["request_count"],
+                    "error_count": row["error_count"],
+                    "refused_count": row["refused_count"],
+                }
+            )
+
+    filled = []
+    current = _volume_bucket_start(period_start, granularity, zone)
+    while current <= period_end:
+        if current in series_by_bucket:
+            filled.extend(series_by_bucket[current])
+        else:
+            filled.append(
+                {
+                    "bucket": current,
+                    "request_count": 0,
+                    "error_count": 0,
+                    "refused_count": 0,
+                }
+            )
+        current += delta
+
+    return {
+        "granularity": granularity,
+        "time_zone": zone_name(zone),
+        "series": filled,
     }

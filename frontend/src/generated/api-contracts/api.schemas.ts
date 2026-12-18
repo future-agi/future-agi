@@ -83535,79 +83535,6 @@ export interface UsagePlansAndAddonsResponseApi {
   result: UsagePlansAndAddonsResultApi;
 }
 
-export type RetentionPreviewV2RequestApiDataType =
-  (typeof RetentionPreviewV2RequestApiDataType)[keyof typeof RetentionPreviewV2RequestApiDataType];
-
-export const RetentionPreviewV2RequestApiDataType = {
-  traces: "traces",
-  gateway_logs: "gateway_logs",
-  eval_results: "eval_results",
-  simulation_recordings: "simulation_recordings",
-} as const;
-
-export type RetentionPreviewV2RequestApiGatewayLogStorageMode =
-  (typeof RetentionPreviewV2RequestApiGatewayLogStorageMode)[keyof typeof RetentionPreviewV2RequestApiGatewayLogStorageMode];
-
-export const RetentionPreviewV2RequestApiGatewayLogStorageMode = {
-  off: "off",
-  raw_050: "raw_050",
-  observe_100: "observe_100",
-} as const;
-
-export interface RetentionPreviewV2RequestApi {
-  data_type?: RetentionPreviewV2RequestApiDataType;
-  /**
-   * @minimum 1
-   * @maximum 3650
-   */
-  days?: number;
-  /**
-   * @minLength 1
-   * @maxLength 7
-   */
-  period?: string;
-  gateway_log_storage_mode?: RetentionPreviewV2RequestApiGatewayLogStorageMode;
-}
-
-export type RetentionUpdateV2RequestApiDataType =
-  (typeof RetentionUpdateV2RequestApiDataType)[keyof typeof RetentionUpdateV2RequestApiDataType];
-
-export const RetentionUpdateV2RequestApiDataType = {
-  traces: "traces",
-  gateway_logs: "gateway_logs",
-  eval_results: "eval_results",
-  simulation_recordings: "simulation_recordings",
-} as const;
-
-export type RetentionUpdateV2RequestApiGatewayLogStorageMode =
-  (typeof RetentionUpdateV2RequestApiGatewayLogStorageMode)[keyof typeof RetentionUpdateV2RequestApiGatewayLogStorageMode];
-
-export const RetentionUpdateV2RequestApiGatewayLogStorageMode = {
-  off: "off",
-  raw_050: "raw_050",
-  observe_100: "observe_100",
-} as const;
-
-export interface RetentionUpdateV2RequestApi {
-  data_type?: RetentionUpdateV2RequestApiDataType;
-  /**
-   * @minimum 1
-   * @maximum 3650
-   */
-  days?: number;
-  /**
-   * @minLength 1
-   * @maxLength 7
-   */
-  period?: string;
-  gateway_log_storage_mode?: RetentionUpdateV2RequestApiGatewayLogStorageMode;
-  /**
-   * @minimum 1
-   * @maximum 3650
-   */
-  confirm_days?: number;
-}
-
 export interface SpendLimitV2RequestApi {
   hard_cap_usd?: string;
   alert_thresholds?: number[];
@@ -84946,6 +84873,67 @@ export interface WorkspaceConfigStateResponseApi {
   workspace: WorkspaceRefApi;
   items: ManagedSettingItemApi[];
   document: WorkspaceSettingsDocumentApi;
+}
+
+/**
+ * Absent when the gateway has no price for the model.
+ */
+export interface AgentccDecisionModelPricingApi {
+  /** USD per million input tokens. */
+  input_per_mtok: number;
+  /** USD per million output tokens. */
+  output_per_mtok: number;
+}
+
+export interface AgentccDecisionModelApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  object: string;
+  /**
+   * Provider key/name used by the gateway, not a database UUID.
+   * @minLength 1
+   */
+  provider: string;
+  /** @minLength 1 */
+  format: string;
+  pricing?: AgentccDecisionModelPricingApi;
+}
+
+export interface AgentccDecisionModelListApi {
+  /** @minLength 1 */
+  object: string;
+  data: AgentccDecisionModelApi[];
+}
+
+export interface AgentccDecisionModelListResponseApi {
+  status: boolean;
+  result: AgentccDecisionModelListApi;
+}
+
+export interface AgentccRequestVolumePointApi {
+  bucket: string;
+  request_count: number;
+  /** Errors in the bucket. A request the gateway refused is in refused_count, not here. */
+  error_count: number;
+  /** Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error. */
+  refused_count: number;
+}
+
+export interface AgentccRequestVolumeApi {
+  /** @minLength 1 */
+  granularity: string;
+  /**
+   * The zone day buckets start in: the tz asked for, or UTC.
+   * @minLength 1
+   */
+  time_zone: string;
+  series: AgentccRequestVolumePointApi[];
+}
+
+export interface AgentccRequestVolumeResponseApi {
+  status: boolean;
+  result: AgentccRequestVolumeApi;
 }
 
 export type AttachmentCompletedRecordingImportApiMimeType =
@@ -99316,4 +99304,36 @@ export const WorkspaceConfigPlansListStatus = {
   applied: "applied",
   partially_applied: "partially_applied",
   failed: "failed",
+} as const;
+
+export type AgentccRequestLogsVolumeParams = {
+  /**
+   * Window start; 24 hours before end by default.
+   */
+  start?: string;
+  /**
+   * Window end; now by default.
+   */
+  end?: string;
+  /**
+   * Bucket size; hour by default.
+   */
+  granularity?: AgentccRequestLogsVolumeGranularity;
+  /**
+   * IANA zone day buckets start in (the viewer's); UTC by default.
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
+};
+
+export type AgentccRequestLogsVolumeGranularity =
+  (typeof AgentccRequestLogsVolumeGranularity)[keyof typeof AgentccRequestLogsVolumeGranularity];
+
+export const AgentccRequestLogsVolumeGranularity = {
+  minute: "minute",
+  hour: "hour",
+  day: "day",
+  week: "week",
+  month: "month",
 } as const;

@@ -224,6 +224,7 @@ import type {
   AgentccCustomPropertiesList200,
   AgentccCustomPropertiesListParams,
   AgentccCustomPropertySchemaApi,
+  AgentccDecisionModelListResponseApi,
   AgentccEmailAlertApi,
   AgentccEmailAlertsList200,
   AgentccEmailAlertsListParams,
@@ -279,6 +280,8 @@ import type {
   AgentccRequestLogsSessionDetailParams,
   AgentccRequestLogsSessions200,
   AgentccRequestLogsSessionsParams,
+  AgentccRequestLogsVolumeParams,
+  AgentccRequestVolumeResponseApi,
   AgentccRoutingPoliciesList200,
   AgentccRoutingPoliciesListParams,
   AgentccRoutingPolicyApi,
@@ -1874,8 +1877,6 @@ import type {
   ResultsToDatasetResponseApi,
   ResumeRequestApi,
   RetentionPolicyUpdateRequestApi,
-  RetentionPreviewV2RequestApi,
-  RetentionUpdateV2RequestApi,
   ReviewItemRequestApi,
   ReviewResponseApi,
   ReviewWriteApi,
@@ -172826,9 +172827,11 @@ export const getUsageV2RetentionListUrl = () => {
 };
 
 /**
- * GET /usage/v2/retention/: retention per data type, the windows the
-plan allows, measured stored GB and extension cost, pending shortening
-grace windows, and the gateway log storage mode.
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
  */
 export const usageV2RetentionList = async (
   options?: RequestInit,
@@ -172842,8 +172845,57 @@ export const usageV2RetentionList = async (
   );
 };
 
+export type usageV2RetentionPartialUpdateResponse200 = {
+  data: RetentionPolicyUpdateRequestApi;
+  status: 200;
+};
+
+export type usageV2RetentionPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2RetentionPartialUpdateResponseSuccess =
+  usageV2RetentionPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2RetentionPartialUpdateResponseError =
+  usageV2RetentionPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2RetentionPartialUpdateResponse =
+  | usageV2RetentionPartialUpdateResponseSuccess
+  | usageV2RetentionPartialUpdateResponseError;
+
+export const getUsageV2RetentionPartialUpdateUrl = () => {
+  return `/usage/v2/retention/`;
+};
+
+/**
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
+ */
+export const usageV2RetentionPartialUpdate = async (
+  retentionPolicyUpdateRequestApi: RetentionPolicyUpdateRequestApi,
+  options?: RequestInit,
+): Promise<usageV2RetentionPartialUpdateResponse> => {
+  return apiMutator<usageV2RetentionPartialUpdateResponse>(
+    getUsageV2RetentionPartialUpdateUrl(),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(retentionPolicyUpdateRequestApi),
+    },
+  );
+};
+
 export type usageV2RetentionPreviewCreateResponse201 = {
-  data: RetentionPreviewV2RequestApi;
+  data: RetentionPolicyUpdateRequestApi;
   status: 201;
 };
 
@@ -172870,12 +172922,10 @@ export const getUsageV2RetentionPreviewCreateUrl = () => {
 };
 
 /**
- * POST /usage/v2/retention/preview/: the monthly cost change of a
-window or a gateway log storage mode; warns when shortening deletes data
-after the grace window. Writes nothing.
+ * POST ``/usage/v2/retention/preview/`` — live incremental cost & shortening preview.
  */
 export const usageV2RetentionPreviewCreate = async (
-  retentionPreviewV2RequestApi: RetentionPreviewV2RequestApi,
+  retentionPolicyUpdateRequestApi: RetentionPolicyUpdateRequestApi,
   options?: RequestInit,
 ): Promise<usageV2RetentionPreviewCreateResponse> => {
   return apiMutator<usageV2RetentionPreviewCreateResponse>(
@@ -172884,13 +172934,13 @@ export const usageV2RetentionPreviewCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(retentionPreviewV2RequestApi),
+      body: JSON.stringify(retentionPolicyUpdateRequestApi),
     },
   );
 };
 
 export type usageV2RetentionUpdateCreateResponse201 = {
-  data: RetentionUpdateV2RequestApi;
+  data: RetentionPolicyUpdateRequestApi;
   status: 201;
 };
 
@@ -172917,12 +172967,10 @@ export const getUsageV2RetentionUpdateCreateUrl = () => {
 };
 
 /**
- * POST /usage/v2/retention/update/: set a window (longer now; shorter
-after the grace, with ``confirm_days``) and/or the gateway log storage
-mode. Owner/Admin only; one billing change per org at a time.
+ * POST ``/usage/v2/retention/update/`` — persist variable retention & log storage update.
  */
 export const usageV2RetentionUpdateCreate = async (
-  retentionUpdateV2RequestApi: RetentionUpdateV2RequestApi,
+  retentionPolicyUpdateRequestApi: RetentionPolicyUpdateRequestApi,
   options?: RequestInit,
 ): Promise<usageV2RetentionUpdateCreateResponse> => {
   return apiMutator<usageV2RetentionUpdateCreateResponse>(
@@ -172931,7 +172979,7 @@ export const usageV2RetentionUpdateCreate = async (
       ...options,
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(retentionUpdateV2RequestApi),
+      body: JSON.stringify(retentionPolicyUpdateRequestApi),
     },
   );
 };
@@ -175894,6 +175942,113 @@ export const workspaceConfigStateList = async (
 ): Promise<workspaceConfigStateListResponse> => {
   return apiMutator<workspaceConfigStateListResponse>(
     getWorkspaceConfigStateListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccDecisionsModelsListResponse200 = {
+  data: AgentccDecisionModelListResponseApi;
+  status: 200;
+};
+
+export type agentccDecisionsModelsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccDecisionsModelsListResponseSuccess =
+  agentccDecisionsModelsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccDecisionsModelsListResponseError =
+  agentccDecisionsModelsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccDecisionsModelsListResponse =
+  | agentccDecisionsModelsListResponseSuccess
+  | agentccDecisionsModelsListResponseError;
+
+export const getAgentccDecisionsModelsListUrl = () => {
+  return `/agentcc/decisions/models/`;
+};
+
+export const agentccDecisionsModelsList = async (
+  options?: RequestInit,
+): Promise<agentccDecisionsModelsListResponse> => {
+  return apiMutator<agentccDecisionsModelsListResponse>(
+    getAgentccDecisionsModelsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccRequestLogsVolumeResponse200 = {
+  data: AgentccRequestVolumeResponseApi;
+  status: 200;
+};
+
+export type agentccRequestLogsVolumeResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccRequestLogsVolumeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccRequestLogsVolumeResponseSuccess =
+  agentccRequestLogsVolumeResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccRequestLogsVolumeResponseError = (
+  | agentccRequestLogsVolumeResponse400
+  | agentccRequestLogsVolumeResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccRequestLogsVolumeResponse =
+  | agentccRequestLogsVolumeResponseSuccess
+  | agentccRequestLogsVolumeResponseError;
+
+export const getAgentccRequestLogsVolumeUrl = (
+  params?: AgentccRequestLogsVolumeParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/request-logs/volume/?${stringifiedParams}`
+    : `/agentcc/request-logs/volume/`;
+};
+
+/**
+ * Requests, errors and refusals per time bucket, under the list's own filters.
+ */
+export const agentccRequestLogsVolume = async (
+  params?: AgentccRequestLogsVolumeParams,
+  options?: RequestInit,
+): Promise<agentccRequestLogsVolumeResponse> => {
+  return apiMutator<agentccRequestLogsVolumeResponse>(
+    getAgentccRequestLogsVolumeUrl(params),
     {
       ...options,
       method: "GET",

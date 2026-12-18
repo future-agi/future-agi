@@ -647,8 +647,21 @@ def _keys(organization, key_ids):
 
 def _clients(client_ids):
     """Return display names for OAuth clients when client metadata is stored."""
-    _ = client_ids
-    return {}
+    try:
+        from agentcc.models.mcp_oauth import AgentccMCPOAuthClient
+    except ImportError:
+        return {}
+
+    client_ids = {value for value in client_ids if value}
+    if not client_ids:
+        return {}
+    names = {}
+    for client in AgentccMCPOAuthClient.objects.filter(client_id__in=client_ids):
+        metadata = client.metadata if isinstance(client.metadata, dict) else {}
+        name = metadata.get("client_name")
+        if isinstance(name, str) and name.strip():
+            names[client.client_id] = clip(name, NAME_LIMIT)
+    return names
 
 
 def _requester(rec, keys, members, clients, call):

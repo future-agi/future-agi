@@ -115,3 +115,54 @@ class AgentccRequestLogMetadataValuesSerializer(serializers.Serializer):
 class AgentccRequestLogMetadataValuesResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = AgentccRequestLogMetadataValuesSerializer()
+
+
+class AgentccRequestVolumeQuerySerializer(serializers.Serializer):
+    """Query parameters for the request-log volume strip."""
+
+    start = serializers.DateTimeField(
+        required=False, help_text="Window start; 24 hours before end by default."
+    )
+    end = serializers.DateTimeField(
+        required=False, help_text="Window end; now by default."
+    )
+    granularity = serializers.ChoiceField(
+        required=False,
+        choices=["minute", "hour", "day", "week", "month"],
+        help_text="Bucket size; hour by default.",
+    )
+    tz = serializers.CharField(
+        required=False,
+        max_length=64,
+        help_text="IANA zone day buckets start in (the viewer's); UTC by default.",
+    )
+
+
+class AgentccRequestVolumePointSerializer(serializers.Serializer):
+    bucket = serializers.DateTimeField()
+    request_count = serializers.IntegerField()
+    error_count = serializers.IntegerField(
+        help_text=(
+            "Errors in the bucket. A request the gateway refused is in "
+            "refused_count, not here."
+        )
+    )
+    refused_count = serializers.IntegerField(
+        help_text=(
+            "Requests the gateway refused (error_category denied, budget or "
+            "rate_limit): their own bucket, never an error."
+        )
+    )
+
+
+class AgentccRequestVolumeSerializer(serializers.Serializer):
+    granularity = serializers.CharField()
+    time_zone = serializers.CharField(
+        help_text="The zone day buckets start in: the tz asked for, or UTC."
+    )
+    series = AgentccRequestVolumePointSerializer(many=True)
+
+
+class AgentccRequestVolumeResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccRequestVolumeSerializer()

@@ -71,14 +71,39 @@ def _note_missing_admin_token(token):
 _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
+_GATEWAY_PUBLIC_MESSAGES = {
+    "decisions_not_supported": (
+        "This gateway version doesn't list decision models. "
+        "Update the gateway to use them."
+    ),
+}
+
+
 class GatewayClientError(Exception):
     def __init__(
-        self, message, status_code=None, error_code=None, plain_error_code=None
+        self, message, status_code=None, error_code=None, *, payload=None, headers=None
     ):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
-        self.plain_error_code = plain_error_code
+        error = payload.get("error") if isinstance(payload, dict) else None
+        self.plain_error_code = (
+            error
+            if isinstance(error, str)
+            and 1 <= len(error) <= 64
+            and error.isascii()
+            and error.replace("_", "").isalnum()
+            else None
+        )
+        self.headers = {}
+        retry_after = (headers or {}).get("Retry-After")
+        if (
+            isinstance(retry_after, str)
+            and 1 <= len(retry_after) <= 10
+            and retry_after.isascii()
+            and retry_after.isdecimal()
+        ):
+            self.headers["Retry-After"] = retry_after
 
     @property
     def code(self):
@@ -86,7 +111,9 @@ class GatewayClientError(Exception):
 
     @property
     def public_message(self):
-        return "The gateway service is temporarily unavailable."
+        return _GATEWAY_PUBLIC_MESSAGES.get(
+            self.error_code, "The gateway service is temporarily unavailable."
+        )
 
 
 class GatewayClient:
@@ -111,6 +138,7 @@ class GatewayClient:
         json_body=None,
         extra_headers=None,
         timeout=DEFAULT_TIMEOUT,
+        headers=None,
     ):
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
@@ -119,13 +147,17 @@ class GatewayClient:
                 resp = client.request(
                     method,
                     url,
-                    headers={**self._headers(), **(extra_headers or {})},
+                    headers={
+                        **self._headers(),
+                        **(extra_headers or {}),
+                        **(headers or {}),
+                    },
                     params=params,
                     json=json_body,
                 )
             if resp.status_code >= 400:
                 error_code = None
-                plain_error_code = None
+                payload = None
                 try:
                     payload = resp.json()
                     if isinstance(payload, dict):
@@ -134,17 +166,16 @@ class GatewayClient:
                             err_obj.get("code"), str
                         ):
                             error_code = err_obj["code"]
-                        elif isinstance(err_obj, str):
-                            plain_error_code = err_obj
-                        if error_code is None and isinstance(payload.get("code"), str):
+                        elif isinstance(payload.get("code"), str):
                             error_code = payload["code"]
                 except (ValueError, TypeError):
-                    pass
+                    payload = None
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
                     error_code=error_code,
-                    plain_error_code=plain_error_code,
+                    payload=payload,
+                    headers=resp.headers,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -511,6 +542,38 @@ class GatewayClient:
         """GET /-/orgs/{org_id}/models -- enriched models visible to the org."""
         encoded_org = quote(str(org_id), safe="")
         return self._request("GET", f"/-/orgs/{encoded_org}/models")
+
+    def get_decision_models(self, org_id):
+        """The org's BYOK decision catalog, using the gateway's public projection.
+
+        An internal key cannot list /v1/decisions/models: that route needs a
+        customer key. The admin sibling reads the same catalog for this org
+        without creating a key or falling back to node-wide providers.
+        """
+        try:
+            listing = self._request("GET", f"/-/orgs/{org_id}/decisions/models")
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise GatewayClientError("Invalid gateway response.", 502) from error
+        except GatewayClientError as error:
+            # A gateway older than this route (v1.58.0, or a roll that updates
+            # the backend first) has no such route: its router answers 404
+            # not_found. The route's handler never answers 404 itself (an org
+            # with no config lists nothing), so the code names the old gateway.
+            # Retrying cannot help, unlike a 5xx or an unreachable gateway.
+            if error.status_code == 404 and error.error_code == "not_found":
+                raise GatewayClientError(
+                    "Gateway has no decision-model listing.",
+                    501,
+                    "decisions_not_supported",
+                ) from error
+            raise
+        if (
+            not isinstance(listing, dict)
+            or listing.get("object") != "list"
+            or not isinstance(listing.get("data"), list)
+        ):
+            raise GatewayClientError("Invalid gateway response.", 502)
+        return listing
 
     def get_catalog(self):
         return self._request("GET", "/-/catalog")

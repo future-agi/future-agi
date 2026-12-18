@@ -159871,11 +159871,44 @@
         "/usage/v2/retention/": {
             "get": {
                 "operationId": "usage_v2_retention_list",
-                "description": "GET /usage/v2/retention/: retention per data type, the windows the\nplan allows, measured stored GB and extension cost, pending shortening\ngrace windows, and the gateway log storage mode.",
+                "summary": "GET / PATCH organization data retention policy & gateway log storage mode.",
+                "description": "Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).\nOn Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``\n``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every\nretention write goes through the billed ``/usage/v2/retention/update/`` path.",
                 "parameters": [],
                 "responses": {
                     "200": {
                         "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "patch": {
+                "operationId": "usage_v2_retention_partial_update",
+                "summary": "GET / PATCH organization data retention policy & gateway log storage mode.",
+                "description": "Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).\nOn Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``\n``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every\nretention write goes through the billed ``/usage/v2/retention/update/`` path.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RetentionPolicyUpdateRequest"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -159893,14 +159926,14 @@
         "/usage/v2/retention/preview/": {
             "post": {
                 "operationId": "usage_v2_retention_preview_create",
-                "description": "POST /usage/v2/retention/preview/: the monthly cost change of a\nwindow or a gateway log storage mode; warns when shortening deletes data\nafter the grace window. Writes nothing.",
+                "description": "POST ``/usage/v2/retention/preview/`` — live incremental cost & shortening preview.",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/RetentionPreviewV2Request"
+                            "$ref": "#/definitions/RetentionPolicyUpdateRequest"
                         }
                     }
                 ],
@@ -159908,7 +159941,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/RetentionPreviewV2Request"
+                            "$ref": "#/definitions/RetentionPolicyUpdateRequest"
                         }
                     },
                     "default": {
@@ -159920,22 +159953,21 @@
                 },
                 "tags": [
                     "usage"
-                ],
-                "x-runtime-request-validation": true
+                ]
             },
             "parameters": []
         },
         "/usage/v2/retention/update/": {
             "post": {
                 "operationId": "usage_v2_retention_update_create",
-                "description": "POST /usage/v2/retention/update/: set a window (longer now; shorter\nafter the grace, with ``confirm_days``) and/or the gateway log storage\nmode. Owner/Admin only; one billing change per org at a time.",
+                "description": "POST ``/usage/v2/retention/update/`` — persist variable retention & log storage update.",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/RetentionUpdateV2Request"
+                            "$ref": "#/definitions/RetentionPolicyUpdateRequest"
                         }
                     }
                 ],
@@ -159943,7 +159975,7 @@
                     "201": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/RetentionUpdateV2Request"
+                            "$ref": "#/definitions/RetentionPolicyUpdateRequest"
                         }
                     },
                     "default": {
@@ -159955,8 +159987,7 @@
                 },
                 "tags": [
                     "usage"
-                ],
-                "x-runtime-request-validation": true
+                ]
             },
             "parameters": []
         },
@@ -162667,6 +162698,104 @@
                 "tags": [
                     "workspace-config"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/decisions/models/": {
+            "get": {
+                "operationId": "agentcc_decisions_models_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccDecisionModelListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
+        "/agentcc/request-logs/volume/": {
+            "get": {
+                "operationId": "agentcc_request-logs_volume",
+                "description": "Requests, errors and refusals per time bucket, under the list's own filters.",
+                "parameters": [
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "description": "Window start; 24 hours before end by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "description": "Window end; now by default.",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "granularity",
+                        "in": "query",
+                        "description": "Bucket size; hour by default.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "minute",
+                            "hour",
+                            "day",
+                            "week",
+                            "month"
+                        ]
+                    },
+                    {
+                        "name": "tz",
+                        "in": "query",
+                        "description": "IANA zone day buckets start in (the viewer's); UTC by default.",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccRequestVolumeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -376455,6 +376584,170 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
+                }
+            }
+        },
+        "AgentccDecisionModelPricing": {
+            "description": "Absent when the gateway has no price for the model.",
+            "required": [
+                "input_per_mtok",
+                "output_per_mtok"
+            ],
+            "type": "object",
+            "properties": {
+                "input_per_mtok": {
+                    "title": "Input per mtok",
+                    "description": "USD per million input tokens.",
+                    "type": "number"
+                },
+                "output_per_mtok": {
+                    "title": "Output per mtok",
+                    "description": "USD per million output tokens.",
+                    "type": "number"
+                }
+            }
+        },
+        "AgentccDecisionModel": {
+            "required": [
+                "id",
+                "object",
+                "provider",
+                "format"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "object": {
+                    "title": "Object",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "description": "Provider key/name used by the gateway, not a database UUID.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "format": {
+                    "title": "Format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "pricing": {
+                    "$ref": "#/definitions/AgentccDecisionModelPricing"
+                }
+            }
+        },
+        "AgentccDecisionModelList": {
+            "required": [
+                "object",
+                "data"
+            ],
+            "type": "object",
+            "properties": {
+                "object": {
+                    "title": "Object",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccDecisionModel"
+                    }
+                }
+            }
+        },
+        "AgentccDecisionModelListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccDecisionModelList"
+                }
+            }
+        },
+        "AgentccRequestVolumePoint": {
+            "required": [
+                "bucket",
+                "request_count",
+                "error_count",
+                "refused_count"
+            ],
+            "type": "object",
+            "properties": {
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "request_count": {
+                    "title": "Request count",
+                    "type": "integer"
+                },
+                "error_count": {
+                    "title": "Error count",
+                    "description": "Errors in the bucket. A request the gateway refused is in refused_count, not here.",
+                    "type": "integer"
+                },
+                "refused_count": {
+                    "title": "Refused count",
+                    "description": "Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error.",
+                    "type": "integer"
+                }
+            }
+        },
+        "AgentccRequestVolume": {
+            "required": [
+                "granularity",
+                "time_zone",
+                "series"
+            ],
+            "type": "object",
+            "properties": {
+                "granularity": {
+                    "title": "Granularity",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "time_zone": {
+                    "title": "Time zone",
+                    "description": "The zone day buckets start in: the tz asked for, or UTC.",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "series": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AgentccRequestVolumePoint"
+                    }
+                }
+            }
+        },
+        "AgentccRequestVolumeResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccRequestVolume"
                 }
             }
         },
