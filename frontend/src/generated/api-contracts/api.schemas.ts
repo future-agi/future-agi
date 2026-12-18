@@ -599,15 +599,6 @@ export const CreateSecretKeyApiType = {
   rl_trainer: "rl_trainer",
 } as const;
 
-export type CreateSecretKeyApiScope =
-  (typeof CreateSecretKeyApiScope)[keyof typeof CreateSecretKeyApiScope];
-
-export const CreateSecretKeyApiScope = {
-  full: "full",
-  "observe:read": "observe:read",
-  "evaluations:run": "evaluations:run",
-} as const;
-
 export interface CreateSecretKeyApi {
   /**
    * @minLength 1
@@ -617,7 +608,6 @@ export interface CreateSecretKeyApi {
   /** Optional expiry. Omit or send null for a key that never expires. */
   expires_at?: string | null;
   type?: CreateSecretKeyApiType;
-  scope?: CreateSecretKeyApiScope;
   simulation_environment_id?: string;
 }
 
@@ -634,8 +624,6 @@ export interface SecretKeyCreateResultApi {
   /** @minLength 1 */
   masked_secret_key: string;
   expires_at: string | null;
-  /** @minLength 1 */
-  scope?: string;
 }
 
 export interface SecretKeyCreateResponseApi {
@@ -666,9 +654,6 @@ export interface SecretKeyListItemApi {
   can_switch: boolean;
   expires_at: string | null;
   is_expired: boolean;
-  /** @minLength 1 */
-  scope?: string;
-  retired_at?: string;
 }
 
 export interface SecretKeyListResultApi {

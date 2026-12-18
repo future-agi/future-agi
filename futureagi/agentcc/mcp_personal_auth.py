@@ -8,7 +8,6 @@ individual member.
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from accounts.api_key_policy import reject_if_retired
 from accounts.authentication import (
     APIKeyAuthentication,
     _has_nul,
@@ -75,7 +74,6 @@ class PersonalConnectionAuthentication(APIKeyAuthentication):
         except OrgApiKey.DoesNotExist as exc:
             raise AuthenticationFailed("Invalid API key") from exc
         self._reject_if_expired(key)
-        reject_if_retired(key)
         if not key.enabled:
             raise AuthenticationFailed("Invalid API key")
         if key.type not in PERSON_KEY_TYPES:
