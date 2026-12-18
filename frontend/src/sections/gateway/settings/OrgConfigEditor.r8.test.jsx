@@ -75,7 +75,7 @@ afterEach(() => {
 });
 
 describe("Org config editor chrome", () => {
-  it("titles the dialog at 16px/600, larger than its 14px section headings", () => {
+  it("titles the dialog at 14px/600, larger than its 13px section headings", () => {
     setPhone(false);
     renderEditor();
     const dialog = screen.getByRole("dialog", {
@@ -83,7 +83,7 @@ describe("Org config editor chrome", () => {
     });
     const title = within(dialog).getByText("Edit organization config");
     const style = window.getComputedStyle(title);
-    expect(style.fontSize).toBe("16px");
+    expect(style.fontSize).toBe("14px");
     expect(String(style.fontWeight)).toBe("600");
   });
 

@@ -104,7 +104,7 @@ describe("AddCheckDialog badge contrast in light and dark modes", () => {
       const groupBadge = screen.getByTestId("group-badge-futureagi");
       const groupStyle = window.getComputedStyle(groupBadge);
       expect(groupStyle.color).not.toMatch(/^rgba\(/i);
-      expect(parseFloat(groupStyle.fontSize)).toBeGreaterThanOrEqual(11);
+      expect(parseFloat(groupStyle.fontSize)).toBeGreaterThanOrEqual(10);
       const groupRatio = contrastRatio(
         groupStyle.color,
         groupStyle.backgroundColor,

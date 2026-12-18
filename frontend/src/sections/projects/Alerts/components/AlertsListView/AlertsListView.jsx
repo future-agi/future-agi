@@ -52,9 +52,9 @@ const PHONE_WIDE = { name: 102, type: 110, status: 88 };
 const PHONE_COMPACT = { name: 78, type: 104, status: 88 };
 const PHONE_MIN_NAME = 64;
 const PHONE_CELL_PX = 6; // each side of the phone Issues/Alert Type/Status cells
-const NAME_LINE = 18;
-const TYPE_LINE = 18;
-const RULE_LINE = 16;
+const NAME_LINE = 16;
+const TYPE_LINE = 16;
+const RULE_LINE = 14;
 const ROW_PAD = 12;
 
 function phoneColumnWidths({ width, selection }) {
@@ -299,10 +299,10 @@ export default function AlertsListView() {
     const text = (width) => width - 2 * PHONE_CELL_PX;
     const typeLines = Math.max(
       1,
-      ...items.map((row) => wrappedLines(row.metricType, text(typeWidth), 12)),
+      ...items.map((row) => wrappedLines(row.metricType, text(typeWidth), 11)),
     );
     const ruleLines = hasEarlierRule
-      ? wrappedLines(EARLIER_RULE_ROW_TEXT, text(nameWidth), 11)
+      ? wrappedLines(EARLIER_RULE_ROW_TEXT, text(nameWidth), 10)
       : 0;
     return Math.max(
       ROW_HEIGHT.twoLine,
