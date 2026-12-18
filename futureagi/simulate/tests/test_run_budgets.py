@@ -2851,3 +2851,94 @@ class TestLegacyCentJobCaps:
         new_job = HostedHarnessJob.no_workspace_objects.get(id=queued["job"]["job_id"])
         assert new_job.max_credits == 40
         assert new_job.credit_unit_migrated is True
+
+
+class TestPostRunEvalCreditLimit:
+    def test_queue_eval_for_finished_calls_refuses_hosted_run_at_credit_limit(
+        self, finished_run, cloud_billing
+    ):
+        from simulate.models import SimulateEvalConfig
+        from simulate.services.harness_run_evals import queue_eval_for_finished_calls
+
+        job, execution = finished_run
+        job.max_credits = 5
+        job.credit_unit_migrated = True
+        job.limit_reached_at = timezone.now()
+        job.save(
+            update_fields=[
+                "max_credits",
+                "credit_unit_migrated",
+                "limit_reached_at",
+                "updated_at",
+            ]
+        )
+
+        eval_config = SimulateEvalConfig.objects.create(
+            run_test=execution.run_test,
+            name="post-run-budget-check",
+            config={"eval_name": "post-run-budget-check"},
+            mapping={"output": "response"},
+        )
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            queue_eval_for_finished_calls(execution, eval_config)
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.code == "run_limit_reached"
+
+        # Also refused when limit_reached_at is unset but current spend >= max_credits
+        job.limit_reached_at = None
+        job.save(update_fields=["limit_reached_at", "updated_at"])
+        with (
+            patch(
+                "simulate.services.hosted_harness._current_run_spent_credits",
+                return_value=5.0,
+            ),
+            pytest.raises(HostedHarnessError) as exc_spend,
+        ):
+            queue_eval_for_finished_calls(execution, eval_config)
+        assert exc_spend.value.status_code == 409
+        assert exc_spend.value.code == "run_limit_reached"
+
+    def test_queue_eval_for_finished_calls_refuses_native_run_at_credit_limit(
+        self, user, workspace, cloud_billing
+    ):
+        from simulate.models import SimulateEvalConfig
+        from simulate.services.harness_run_evals import queue_eval_for_finished_calls
+        from simulate.services.harness_usage import NATIVE_RUN_BUDGET_KEY
+
+        agent = AgentDefinition.objects.create(
+            name="native-budget-agent",
+            organization=workspace.organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        run_test = RunTest.objects.create(
+            name="native-budget-run-test",
+            organization=workspace.organization,
+            workspace=workspace,
+            agent_definition=agent,
+            created_by=user,
+        )
+        execution = TestExecution.objects.create(
+            run_test=run_test,
+            agent_definition=agent,
+            workspace=workspace,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+            execution_metadata={
+                NATIVE_RUN_BUDGET_KEY: {
+                    "max_credits": 3,
+                    "limit_reached_at": timezone.now().isoformat(),
+                }
+            },
+        )
+        eval_config = SimulateEvalConfig.objects.create(
+            run_test=run_test,
+            name="native-post-run-check",
+            config={"eval_name": "native-post-run-check"},
+            mapping={"output": "response"},
+        )
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            queue_eval_for_finished_calls(execution, eval_config)
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.code == "run_limit_reached"
