@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile, mcp_state_keys, media_secret, pepper
+from . import envfile, executor_token, mcp_state_keys, media_secret, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -1643,6 +1643,73 @@ class Updater:
         self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the rollout")
         return True
 
+    def _executor_token_refusal(self, *, stage: bool = False) -> None:
+        """Refuse a blank or conflicting shell export of CODE_EXECUTOR_API_TOKEN before the plan."""
+
+        if self.installation.production or stage or self.automation_guard is not None:
+            return
+        try:
+            executor_token.decide(self.installation.env, self.installation.environ)
+        except executor_token.ExecutorTokenRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _executor_token_note(self) -> None:
+        """One line naming the variable when a production or unattended run leaves it missing."""
+
+        environ = self.installation.environ
+        value = (
+            environ.get(executor_token.NAME)
+            if executor_token.NAME in environ
+            else self.installation.env.get(executor_token.NAME)
+        )
+        if not executor_token.missing(value):
+            return
+        env_name = self._env_name()
+        if self.installation.production:
+            if env_name == PRODUCTION_ENV:
+                how = f"run `{cd_prefix(self.installation)}./deploy/setup.sh --skip-up` to add one"
+            else:
+                how = (
+                    f"set one in {env_name} (`openssl rand -hex 32`); deploy/setup.sh "
+                    "adds one only when it is missing"
+                )
+            self.say(executor_token.unwritten_text("production", how))
+            return
+        self.say(
+            executor_token.unwritten_text(
+                "unattended",
+                f"run `{self._command('apply')}` by hand once; it generates one in {env_name}",
+            )
+        )
+
+    def _set_executor_token(self) -> bool:
+        """Generate CODE_EXECUTOR_API_TOKEN when absent/empty, after refusal and backup, next to pepper rotation."""
+
+        if self.installation.production or self.automation_guard is not None:
+            self._executor_token_note()
+            return False
+        try:
+            decision = executor_token.decide(self.installation.env, self.installation.environ)
+            if decision == executor_token.SHELL:
+                self.say(executor_token.shell_text(self._env_name()))
+            if decision != executor_token.GENERATE:
+                return False
+            value = executor_token.new_token()
+        except executor_token.ExecutorTokenRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {executor_token.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {executor_token.NAME} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Generated {executor_token.NAME} in its own env commit before the rollout")
+        return True
+
     def _pepper_refusal(self, *, stage: bool = False) -> None:
         """Refuse what the API secret pepper step must not do here (Blocked; GuardRefused when unattended).
 
@@ -1766,6 +1833,7 @@ class Updater:
             if not dry_run:
                 self._mcp_state_keys_refusal()
                 self._media_secret_refusal()
+            self._executor_token_refusal(stage=stage)
         except Blocked as exc:
             return exc
         return None
@@ -2485,6 +2553,7 @@ class Updater:
             wrote_secrets = self._set_media_secret() or wrote_secrets
             if not stage and self.automation_guard is None:
                 self._set_pepper()
+                self._set_executor_token()
             env_changes = dict(plan["env_changes"])
             found_values = {var: self.installation.env.get(var) for var in env_changes}
             # A key the stopped update did not change was, before it, what this run found.
