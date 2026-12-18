@@ -17,13 +17,15 @@ from ai_tools.tools.evaluations import evaluate_with_agent  # noqa: E402
 MODEL = "gemini/gemini-3.7-flash"
 TOKENS = {"prompt_tokens": 1_000_000, "completion_tokens": 200_000}
 AFTER_THE_CHANGE = datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC)
+BEFORE_THE_CHANGE = datetime(2026, 12, 31, 23, 0, 0, tzinfo=UTC)
 
 
 def test_the_price_instant_is_the_events_timestamp(monkeypatch):
     # The pricing clock reads after the price change while the wall clock is
-    # still before it, so a second read of the time would land on the other
+    # held before it, so a second read of the time would land on the other
     # side of the change from the first.
     monkeypatch.setattr(model_pricing, "_utcnow", lambda: AFTER_THE_CHANGE)
+    monkeypatch.setattr(evaluate_with_agent.timezone, "now", lambda: BEFORE_THE_CHANGE)
     events = []
     with (
         patch("ee.usage.services.emitter.emit", side_effect=events.append),
@@ -39,9 +41,8 @@ def test_the_price_instant_is_the_events_timestamp(monkeypatch):
         )
 
     (event,) = events
-    timestamp = event.timestamp
-    if timestamp.tzinfo is None:
-        timestamp = timestamp.replace(tzinfo=UTC)
-    expected = calculate_total_cost(MODEL, dict(TOKENS), at=timestamp)["total_cost"]
-    assert float(event.properties["raw_cost_usd"]) == pytest.approx(expected)
-    assert timestamp.tzinfo is not None and event.timestamp.utcoffset() is not None
+    assert event.timestamp == BEFORE_THE_CHANGE
+    expected = calculate_total_cost(MODEL, dict(TOKENS), at=BEFORE_THE_CHANGE)
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(
+        expected["total_cost"]
+    )

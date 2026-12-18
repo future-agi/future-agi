@@ -1,8 +1,8 @@
-from datetime import UTC, datetime
 from typing import Any, Optional
 
 import structlog
 from django.conf import settings
+from django.utils import timezone
 from pydantic import BaseModel as PydanticBaseModel
 
 logger = structlog.get_logger(__name__)
@@ -275,7 +275,7 @@ def _charge_ai_credits(
         # One read of the clock: the tokens are priced at the instant the
         # event is dated with, so the two cannot fall either side of a price
         # change.
-        charged_at = datetime.now(UTC)
+        charged_at = timezone.now()
         cost_usd = 0.0
         prompt_tokens = 0
         completion_tokens = 0

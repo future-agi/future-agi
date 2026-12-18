@@ -120,9 +120,10 @@ def test_builder_turn_is_priced_at_the_turns_start(monkeypatch):
 
 # Recorders with no attempt to date them price at the instant their events are
 # dated, read once. The pricing clock reads after the price change while the
-# wall clock is still before it, so a price and a date from two clock reads
+# wall clock is held before it, so a price and a date from two clock reads
 # fall either side of it.
 AFTER_THE_CHANGE = datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC)
+BEFORE_THE_CHANGE = datetime(2026, 12, 31, 23, 0, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -134,6 +135,7 @@ def events(monkeypatch):
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
     monkeypatch.setattr(emitter, "emit", emitted.append)
     monkeypatch.setattr(model_pricing, "_utcnow", lambda: AFTER_THE_CHANGE)
+    monkeypatch.setattr(harness_usage.timezone, "now", lambda: BEFORE_THE_CHANGE)
     return emitted
 
 
@@ -162,11 +164,10 @@ def test_a_reading_is_priced_at_the_instant_its_events_are_dated(events, setting
         spend={"stages": stages},
     )
 
-    assert len(events) == 2
-    assert events[0].timestamp == events[1].timestamp
+    assert [event.timestamp for event in events] == [BEFORE_THE_CHANGE] * 2
     for event, stage in zip(events, stages, strict=True):
         assert event.amount == pytest.approx(_credits_at(stage, event.timestamp))
-    assert _credits_at(stages[0], events[0].timestamp) != _credits_at(
+    assert _credits_at(stages[0], BEFORE_THE_CHANGE) != _credits_at(
         stages[0], AFTER_THE_CHANGE
     )
 
@@ -188,5 +189,6 @@ def test_a_source_generation_is_priced_at_the_instant_its_events_are_dated(
     )
 
     (event,) = events
+    assert event.timestamp == BEFORE_THE_CHANGE
     assert event.amount == pytest.approx(_credits_at(stage, event.timestamp))
-    assert _credits_at(stage, event.timestamp) != _credits_at(stage, AFTER_THE_CHANGE)
+    assert _credits_at(stage, BEFORE_THE_CHANGE) != _credits_at(stage, AFTER_THE_CHANGE)
