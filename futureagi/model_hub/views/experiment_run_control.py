@@ -1,7 +1,6 @@
 import structlog
 from django.http import Http404
 from drf_yasg.app_settings import swagger_settings
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -55,7 +54,7 @@ class ExperimentRunControlView(APIView):
     permission_classes = [IsAuthenticated]
     swagger_schema = _RunControlSchema()
 
-    @swagger_auto_schema(
+    @validated_request(
         operation_description=_RUN_CONTROL_DESCRIPTION,
         responses={200: ExperimentRunControlResponseSerializer},
     )
