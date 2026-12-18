@@ -87,36 +87,49 @@ const SelectWorkspaceChild = React.forwardRef(
       }
     };
 
-    useEffect(() => () => switchRequest.current?.abort(), []);
+    // No abort on unmount: once a workspace is chosen the server records the
+    // switch, and the flyout can close under it (the pointer or focus leaving
+    // it). The reply still lands below; only a retry replaces a request.
 
     const chooseWorkspace = (workspace) => {
       if (workspace.id === currentWorkspaceId) return;
       const landing = workspaceSwitchLanding(pathname);
+      let controller = null;
+      const finish = (choice) => {
+        switchRequest.current = null;
+        markWorkspaceSwitchFocus();
+        trackEvent(Events.workspaceNewWorkspaceSelected, {
+          workspaces: {
+            oldWorkSpaceId: currentWorkspaceId,
+            newWorkspaceId: workspace.id,
+          },
+        });
+        applyWorkspaceChoice(choice, currentOrganizationId, wsLevel);
+      };
       const token = workspaceSwitch.run(
         workspace,
         () => {
           // A retry replaces the old request, even if the server has not replied.
           switchRequest.current?.abort();
-          switchRequest.current = new AbortController();
+          controller = new AbortController();
+          switchRequest.current = controller;
           return requestWorkspaceChoice(
             workspace.id,
             currentWorkspaceId,
             landing,
-            switchRequest.current.signal,
+            controller.signal,
           );
         },
         {
           onSuccess: (choice) => {
-            switchRequest.current = null;
-            markWorkspaceSwitchFocus();
             setOpen(false);
-            trackEvent(Events.workspaceNewWorkspaceSelected, {
-              workspaces: {
-                oldWorkSpaceId: currentWorkspaceId,
-                newWorkspaceId: workspace.id,
-              },
-            });
-            applyWorkspaceChoice(choice, currentOrganizationId, wsLevel);
+            finish(choice);
+          },
+          // The flyout closed while the server switched: the reply is no
+          // longer the form's, but it is still this choice unless a retry
+          // replaced it.
+          onStale: ({ ok, result }) => {
+            if (ok && switchRequest.current === controller) finish(result);
           },
         },
       );
@@ -124,7 +137,7 @@ const SelectWorkspaceChild = React.forwardRef(
       // still dismisses it and a successful switch can restore its anchor.
       // Only when focus is already in it (keyboard): after a mouse press the
       // parent popover's focus trap holds focus, and pulling it into this
-      // portaled flyout would close it and abort the switch on unmount.
+      // portaled flyout would close it.
       if (token && panelRef.current?.contains(document.activeElement))
         panelRef.current.focus();
     };
