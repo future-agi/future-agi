@@ -223,8 +223,12 @@ class ExecuteRunTestSerializer(StrictInputSerializer):
         from simulate.views.scoping import run_test_workspace_filter
 
         request = self.context.get("request")
-        resolver_kwargs = getattr(getattr(request, "resolver_match", None), "kwargs", None) or {}
-        run_test_id = self.context.get("run_test_id") or resolver_kwargs.get("run_test_id")
+        resolver_kwargs = (
+            getattr(getattr(request, "resolver_match", None), "kwargs", None) or {}
+        )
+        run_test_id = self.context.get("run_test_id") or resolver_kwargs.get(
+            "run_test_id"
+        )
         organization = (
             get_request_organization(request) if request is not None else None
         )

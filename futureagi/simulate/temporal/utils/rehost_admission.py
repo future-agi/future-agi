@@ -69,7 +69,7 @@ def require_recording_rehost_admission(
             raise RecordingRehostRefused(check.error_code, check.reason)
     except RecordingRehostRefused:
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001 - fail closed when admission check fails
         raise RecordingRehostRefused(
             "BUDGET_CHECK_UNAVAILABLE",
             "Recording storage admission is unavailable.",

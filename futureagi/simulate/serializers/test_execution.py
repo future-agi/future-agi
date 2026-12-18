@@ -1327,10 +1327,14 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                         cell = row_cells.get(str(dataset_column.id))
                     else:
                         # Fallback: individual query scoped to owning organization
-                        cell = org_cells(_execution_organization_id(obj)).filter(
-                            column=dataset_column,
-                            row_id=row.id,
-                        ).first()
+                        cell = (
+                            org_cells(_execution_organization_id(obj))
+                            .filter(
+                                column=dataset_column,
+                                row_id=row.id,
+                            )
+                            .first()
+                        )
                     cell_value = cell.value or "" if cell else ""
                 except Exception:
                     cell_value = ""

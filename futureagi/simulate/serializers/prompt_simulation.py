@@ -65,9 +65,15 @@ class ExecutePromptSimulationRequestSerializer(serializers.Serializer):
         )
 
         request = self.context.get("request")
-        resolver_kwargs = getattr(getattr(request, "resolver_match", None), "kwargs", None) or {}
-        run_test_id = self.context.get("run_test_id") or resolver_kwargs.get("run_test_id")
-        prompt_template_id = self.context.get("prompt_template_id") or resolver_kwargs.get("prompt_template_id")
+        resolver_kwargs = (
+            getattr(getattr(request, "resolver_match", None), "kwargs", None) or {}
+        )
+        run_test_id = self.context.get("run_test_id") or resolver_kwargs.get(
+            "run_test_id"
+        )
+        prompt_template_id = self.context.get(
+            "prompt_template_id"
+        ) or resolver_kwargs.get("prompt_template_id")
         # The organization the view resolves for this request.
         organization = (
             get_request_organization(request) if request is not None else None

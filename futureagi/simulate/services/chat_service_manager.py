@@ -10,7 +10,7 @@ from __future__ import annotations
 import threading
 import warnings
 from collections.abc import Callable
-from typing import TYPE_CHECKING, List, Optional, cast
+from typing import TYPE_CHECKING, Optional, cast
 
 import structlog
 
@@ -235,7 +235,7 @@ class ChatServiceManager:
     def send_message(
         self,
         session_id: str,
-        messages: List[ChatMessage],
+        messages: list[ChatMessage],
         *,
         persist_outcome: Callable[[SendMessageResult], None] | None = None,
     ) -> SendMessageResult:
@@ -264,7 +264,7 @@ class ChatServiceManager:
     async def send_message_async(
         self,
         session_id: str,
-        messages: List[ChatMessage],
+        messages: list[ChatMessage],
     ) -> SendMessageResult:
         """Async version of send_message.
 

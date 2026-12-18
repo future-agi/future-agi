@@ -166,6 +166,7 @@ class PromptBasedAgentAdapter:
             pattern = r"\{\{\s*" + re.escape(var_name) + r"\s*\}\}"
             # Ensure var_value is a string
             str_value = str(var_value) if not isinstance(var_value, str) else var_value
+
             # A callable keeps backslashes in variable values literal.
             def _literal_replacement(
                 _match: re.Match[str], value: str = str_value
