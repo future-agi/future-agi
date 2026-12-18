@@ -28,7 +28,7 @@ UPDATE_SAFETY = {
         "functions without removing retained audit rows."
     ),
     "reviewer": "nik13",
-    "review": "https://github.com/future-agi/future-agi/pull/9711#discussion_r1",
+    "review": "https://github.com/future-agi/future-agi/pull/12971#discussion_r4976312478",
     "large_volume_rehearsal": True,
 }
 

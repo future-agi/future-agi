@@ -159,15 +159,22 @@ export function useRunActivity(runId, { poll, offset = 0, ...opts } = {}) {
 /** GET a run's aggregate paths (T); `compare` adds the second run. */
 export function useRunPaths(runId, { compare, ...opts } = {}) {
   const { enabled = true, ...rest } = opts;
-  // `held`: this build's backend has no paths route (launch hold list /
-  // absent-path guard), so no request is sent and the Paths tab says
-  // "Not available in this release" (as useRunConfigs does for the runs list).
-  const url = runId ? E().runPaths(runId) : null;
-  const absent = url && isLaunchBuild() ? absentTemplateOf(url) : null;
+  // `held`: this build's backend has no paths route (missing endpoint helper or
+  // launch hold list / absent-path guard), so no request is sent and the Paths
+  // tab says "Not available in this release" (as useRunConfigs does for the
+  // runs list).
+  const runPathsEndpoint = E()?.runPaths;
+  const hasEndpoint = typeof runPathsEndpoint === "function";
+  const url = runId && hasEndpoint ? runPathsEndpoint(runId) : null;
+  const absent = !hasEndpoint
+    ? true
+    : url && isLaunchBuild()
+      ? absentTemplateOf(url)
+      : null;
   const q = useQuery({
     queryKey: r4Keys.paths(runId, compare),
     queryFn: () =>
-      axios.get(E().runPaths(runId), {
+      axios.get(runPathsEndpoint(runId), {
         params: compare ? { compare } : undefined,
       }),
     select: result,
