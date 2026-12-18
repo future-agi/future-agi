@@ -49,11 +49,14 @@ export function seedScope(seed, unit, now = new Date()) {
 }
 
 /**
- * The scope a finished run starts again with. A preset's window moves to
- * now, so "Past 7D" means the past seven days from this moment; a custom
- * range, and a run from before presets were kept, read the same window.
- * Rows named by id are read again as they are (users in the same window). A
- * topic is read again whole, as it stands then, in its window.
+ * The scope a finished run starts again with. A random sample is asked
+ * again on the same rows: its window stays as it was (the sample's order is
+ * fixed, so the same window and filters pick the same rows), named a custom
+ * range. Otherwise a preset's window moves to now, so "Past 7D" means the
+ * past seven days from this moment; a custom range, and a run from before
+ * presets were kept, read the same window. Rows named by id are read again
+ * as they are (users in the same window). A topic is read again whole, as
+ * it stands then, in its window.
  */
 export function rerunScope(scope = {}, fallback = {}, now = new Date()) {
   const label = scope.label || fallback.label;
@@ -66,8 +69,17 @@ export function rerunScope(scope = {}, fallback = {}, now = new Date()) {
     };
   const asked = topic ? { topic } : {};
   const preset = scope.date_preset;
-  const fresh = preset && preset !== CUSTOM ? presetWindow(preset, now) : null;
   const { window, filters } = splitWindow(scope.filters);
+  const sampled = scope.sample_size != null && !topic;
+  const kept = window || fallback.window || null;
+  if (sampled && kept)
+    return {
+      filters: [...filters, windowItem(kept)],
+      window: kept,
+      datePreset: CUSTOM,
+      label,
+    };
+  const fresh = preset && preset !== CUSTOM ? presetWindow(preset, now) : null;
   if (!fresh)
     return {
       filters: scope.filters || [],

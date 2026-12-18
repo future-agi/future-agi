@@ -37,9 +37,20 @@ const fakes = vi.hoisted(() => ({
   saved: [],
   // Why History couldn't be read, when it couldn't.
   historyError: null,
+  // The project's source (GET /tracer/project/<id>/): "simulator" for voice.
+  projectSource: undefined,
 }));
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/api/project/project-detail", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useGetProjectDetails: (_id, enabled = true) => ({
+    data:
+      enabled && fakes.projectSource
+        ? { source: fakes.projectSource }
+        : undefined,
+  }),
+}));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useFeatureDenied: (feature) => fakes.denied.has(feature),
@@ -508,8 +519,40 @@ beforeEach(() => {
   fakes.rowsTotal = null;
   fakes.saved = QUESTIONS;
   fakes.historyError = null;
+  fakes.projectSource = undefined;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
+});
+
+// A voice project has no Sessions or Users, as its Observe tab bar shows:
+// the hub asks about its calls (traces) from the start.
+describe("a new question in a voice project's hub", () => {
+  it("offers Traces and Spans only, and starts on Traces", async () => {
+    fakes.projectSource = "simulator";
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });
+    const units = await screen.findByRole("group", {
+      name: "What to ask about",
+    });
+    expect(
+      within(units)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Ask about recent traces", "Ask about recent spans"]);
+    expect(
+      within(units).getByRole("button", { name: "Ask about recent traces" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps every unit for a project that isn't voice", async () => {
+    renderAt(`/dashboard/observe/${PROJECT}/ask?new=1`, { hub: true });
+    const units = await screen.findByRole("group", {
+      name: "What to ask about",
+    });
+    expect(within(units).getAllByRole("button")).toHaveLength(4);
+    expect(
+      within(units).getByRole("button", { name: "Ask about recent sessions" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
 });
 
 describe("a new question the server holds for its confirm", () => {
@@ -2699,7 +2742,27 @@ describe("running a question again", () => {
     });
   });
 
-  it("moves a preset's window to now", async () => {
+  it("moves a preset's window to now for a run that read every row", async () => {
+    fakes.askRuns["task-sessions"] = runAsked({
+      date_preset: "7D",
+      label: "Past 7D · 1 filter",
+      sample_size: null,
+    });
+    await runAgain();
+    expect(fakes.startAskRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        filters: [STATUS, windowItem(presetWindow("7D", NOW))],
+        datePreset: "7D",
+        label: "Past 7D · 1 filter",
+        sampleSize: null,
+        confirm: false,
+      }),
+    );
+  });
+
+  // The design re-asks the same rows: the same window, filters and sample
+  // size pick the same sample.
+  it("asks a random sample again on the same rows", async () => {
     fakes.askRuns["task-sessions"] = runAsked({
       date_preset: "7D",
       label: "Past 7D · 1 filter",
@@ -2707,8 +2770,8 @@ describe("running a question again", () => {
     await runAgain();
     expect(fakes.startAskRun).toHaveBeenCalledWith(
       expect.objectContaining({
-        filters: [STATUS, windowItem(presetWindow("7D", NOW))],
-        datePreset: "7D",
+        filters: [STATUS, windowItem(OLD)],
+        datePreset: "Custom",
         label: "Past 7D · 1 filter",
         sampleSize: 1000,
         confirm: false,

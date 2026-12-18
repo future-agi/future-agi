@@ -719,6 +719,32 @@ describe("a run's scope asked again", () => {
     });
   });
 
+  // The design re-asks the same rows: a sample's order is fixed, so the
+  // same window and filters pick the same sample.
+  it("asks a random sample again on its own window, not one moved to now", () => {
+    expect(
+      rerunScope(
+        {
+          filters: [windowItem(OLD), STATUS],
+          date_preset: "7D",
+          sample_size: 1000,
+          label: "Past 7D · 1 filter",
+        },
+        {},
+        NOW,
+      ),
+    ).toEqual({
+      filters: [STATUS, windowItem(OLD)],
+      window: OLD,
+      datePreset: "Custom",
+      label: "Past 7D · 1 filter",
+    });
+    // A run with no window of its own keeps the one it read.
+    expect(
+      rerunScope({ filters: [STATUS], sample_size: 500 }, { window: OLD }, NOW),
+    ).toMatchObject({ filters: [STATUS, windowItem(OLD)], window: OLD });
+  });
+
   it("keeps a custom range, an older run's window and rows by id", () => {
     const filters = [STATUS, windowItem(OLD)];
     expect(
