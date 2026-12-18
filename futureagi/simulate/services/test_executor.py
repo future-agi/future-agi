@@ -6564,6 +6564,10 @@ class TestExecutor:
             if not stored_err and expected_reset is not None:
                 return
 
+            if eval_config.status != StatusType.FAILED.value:
+                eval_config.status = StatusType.FAILED.value
+                eval_config.save(update_fields=["status", "updated_at"])
+
             raise
 
     def _aggregate_tool_columns_to_test_execution(self, test_execution):

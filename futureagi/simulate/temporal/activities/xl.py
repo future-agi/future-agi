@@ -1132,6 +1132,10 @@ def _run_single_evaluation(
                 ):
                     call_execution.save(update_fields=["eval_outputs"])
 
+                if eval_config.status != StatusType.FAILED.value:
+                    eval_config.status = StatusType.FAILED.value
+                    eval_config.save(update_fields=["status", "updated_at"])
+
                 raise EvalConfigError(error_message)
 
         # A recording variable that resolved empty (e.g. stereo on a
@@ -1316,6 +1320,10 @@ def _run_single_evaluation(
             call_execution.eval_outputs, str(eval_config.id), error_result
         ):
             call_execution.save(update_fields=["eval_outputs"])
+
+        if eval_config.status != StatusType.FAILED.value:
+            eval_config.status = StatusType.FAILED.value
+            eval_config.save(update_fields=["status", "updated_at"])
 
         raise
 

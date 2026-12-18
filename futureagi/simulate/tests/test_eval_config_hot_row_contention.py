@@ -18,28 +18,92 @@ _XL_ACTIVITY_PATH = _SIMULATE_DIR / "temporal" / "activities" / "xl.py"
 _TEST_EXECUTION_UTILS_PATH = _SIMULATE_DIR / "utils" / "test_execution_utils.py"
 
 
-def _find_eval_config_status_writes(path: Path) -> list[tuple[int, str]]:
+def _is_eval_config_attr(node: ast.AST, attr: str) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == attr
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "eval_config"
+    )
+
+
+def _is_status_type_value(node: ast.AST, member: str) -> bool:
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "value"
+        and isinstance(node.value, ast.Attribute)
+        and node.value.attr == member
+        and isinstance(node.value.value, ast.Name)
+        and node.value.value.id == "StatusType"
+    )
+
+
+def _is_failed_status_guard(node: ast.If) -> bool:
+    test = node.test
+    if not (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.NotEq)
+        and len(test.comparators) == 1
+    ):
+        return False
+    return _is_eval_config_attr(test.left, "status") and _is_status_type_value(
+        test.comparators[0], "FAILED"
+    )
+
+
+def _extract_update_fields(call: ast.Call) -> list[str] | None:
+    for kw in call.keywords:
+        if kw.arg == "update_fields" and isinstance(kw.value, (ast.List, ast.Tuple)):
+            fields: list[str] = []
+            for elt in kw.value.elts:
+                if not (isinstance(elt, ast.Constant) and isinstance(elt.value, str)):
+                    return None
+                fields.append(elt.value)
+            return fields
+    return None
+
+
+def _inspect_eval_config_writes(path: Path) -> tuple[list[int], list[int], list[int]]:
+    """Return (happy_path_or_unguarded_lines, bad_update_fields_lines, guarded_failed_save_lines)."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    hits: list[tuple[int, str]] = []
+    parent_map: dict[ast.AST, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parent_map[child] = parent
+
+    def _inside_failed_guard(node: ast.AST) -> bool:
+        cur: ast.AST | None = node
+        while cur is not None:
+            parent = parent_map.get(cur)
+            if isinstance(parent, ast.If) and _is_failed_status_guard(parent):
+                if cur in parent.body:
+                    return True
+            cur = parent
+        return False
+
+    unguarded: list[int] = []
+    bad_update_fields: list[int] = []
+    guarded_failed_saves: list[int] = []
+
     for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "save"
-            and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "eval_config"
-        ):
-            hits.append((node.lineno, "eval_config.save"))
+        if isinstance(node, ast.Call) and _is_eval_config_attr(node.func, "save"):
+            if not _inside_failed_guard(node):
+                unguarded.append(node.lineno)
+            elif _extract_update_fields(node) != ["status", "updated_at"]:
+                bad_update_fields.append(node.lineno)
+            else:
+                guarded_failed_saves.append(node.lineno)
         elif isinstance(node, ast.Assign):
             for target in node.targets:
-                if (
-                    isinstance(target, ast.Attribute)
-                    and target.attr == "status"
-                    and isinstance(target.value, ast.Name)
-                    and target.value.id == "eval_config"
-                ):
-                    hits.append((node.lineno, "eval_config.status"))
-    return hits
+                if _is_eval_config_attr(target, "status"):
+                    if not (
+                        _inside_failed_guard(node)
+                        and _is_status_type_value(node.value, "FAILED")
+                    ):
+                        unguarded.append(node.lineno)
+
+    return unguarded, bad_update_fields, guarded_failed_saves
 
 
 def _load_accrue_run_eval_cost(extra_ns: dict[str, Any]):
@@ -63,12 +127,22 @@ def _load_accrue_run_eval_cost(extra_ns: dict[str, Any]):
     return ns["accrue_run_eval_cost"]
 
 
-def test_test_executor_per_call_eval_never_saves_shared_eval_config_status() -> None:
-    assert _find_eval_config_status_writes(_TEST_EXECUTOR_PATH) == []
+def test_test_executor_per_call_eval_avoids_happy_path_eval_config_writes() -> None:
+    unguarded, bad_fields, guarded_failed = _inspect_eval_config_writes(
+        _TEST_EXECUTOR_PATH
+    )
+    assert unguarded == []
+    assert bad_fields == []
+    assert len(guarded_failed) == 1
 
 
-def test_xl_activity_per_call_eval_never_saves_shared_eval_config_status() -> None:
-    assert _find_eval_config_status_writes(_XL_ACTIVITY_PATH) == []
+def test_xl_activity_per_call_eval_avoids_happy_path_eval_config_writes() -> None:
+    unguarded, bad_fields, guarded_failed = _inspect_eval_config_writes(
+        _XL_ACTIVITY_PATH
+    )
+    assert unguarded == []
+    assert bad_fields == []
+    assert len(guarded_failed) == 2
 
 
 def test_accrue_run_eval_cost_skips_db_lock_when_credits_non_positive() -> None:
