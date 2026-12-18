@@ -461,10 +461,19 @@ def _canon(value) -> str:
     if value is None:
         return ""
     text = str(value).strip()
+    # Already in that form, as the store writes every id: nothing to parse
+    # (a split reads it once per unit, 184,000 times on a large week).
+    if _CANONICAL_UUID.fullmatch(text):
+        return text
     try:
         return str(uuid.UUID(text))
     except ValueError:
         return text
+
+
+_CANONICAL_UUID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+)
 
 
 def _norm(value):
