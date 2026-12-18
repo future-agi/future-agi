@@ -48,7 +48,7 @@ test("shared glyph chunks cannot absorb a lazy renderer or the registry", () =>
     assert.deepEqual(result.manualChunks, {
       vendor: ["react"],
       "offline-icon-runtime": [runtime],
-      "offline-icon-mdi_check": [shared],
+      "offline-icon-glyphs": [shared],
     });
     assert.deepEqual(options, { manualChunks: { vendor: ["react"] } });
     const context = {};
@@ -60,7 +60,7 @@ test("shared glyph chunks cannot absorb a lazy renderer or the registry", () =>
     });
     assert.equal(
       functional.manualChunks(shared, context),
-      "offline-icon-mdi_check",
+      "offline-icon-glyphs",
     );
     assert.equal(
       functional.manualChunks(runtime, context),

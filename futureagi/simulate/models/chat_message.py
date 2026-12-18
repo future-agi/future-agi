@@ -1,5 +1,6 @@
 import uuid
 
+from django.core.validators import MinValueValidator
 from django.db import models  # type: ignore[import-not-found]
 
 from accounts.models.organization import Organization
@@ -13,6 +14,8 @@ class ChatMessageModel(BaseModel):
     Model to store chat messages for call executions.
     Stores both input and output messages from chat sessions.
     """
+
+    TRANSCRIPT_ORDER: tuple[str, ...] = ("created_at", "receipt_ordinal", "pk")
 
     class RoleChoices(models.TextChoices):
         USER = "user", "User"
@@ -81,6 +84,12 @@ class ChatMessageModel(BaseModel):
         null=True,
         blank=True,
         help_text="Latency in milliseconds for this message (from SDK)",
+    )
+    receipt_ordinal = models.IntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+        help_text="Zero-based turn order within a call to break created_at ties",
     )
 
     class Meta:

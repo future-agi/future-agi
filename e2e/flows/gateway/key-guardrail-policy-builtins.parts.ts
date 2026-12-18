@@ -233,6 +233,12 @@ export async function runBuiltinFamily(
       await expect.poll(async () => JSON.parse(await json.inputValue()), { timeout: UI_READY }).toEqual(valid);
       await expect(json).not.toHaveAttribute('aria-invalid', 'true', { timeout: UI_READY });
       await capturePolicyScreenshot(page, testInfo, `${item.name}-saved-reopened`);
+      // Close both dialogs, unchanged, as a user would: the next family reaches
+      // the policies page by clicks, and an open modal would cover them.
+      await editor.getByRole('button', { name: 'Close', exact: true }).click();
+      await expect(editor).toBeHidden({ timeout: UI_READY });
+      await parent.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(parent).toBeHidden({ timeout: UI_READY });
       expect(familyWrites).toEqual(['POST']);
     }, { timeout: UI_READY });
 

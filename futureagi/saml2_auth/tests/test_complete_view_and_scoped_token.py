@@ -40,7 +40,9 @@ def _extract_and_redeem_sso_token(
 ) -> tuple[str, dict[str, list[str]]]:
     assert response.status_code == 302
     parsed = urlparse(response["Location"])
-    query = parse_qs(parsed.query)
+    assert "sso_code" not in parse_qs(parsed.query), response["Location"]
+    assert "sso_token" not in parse_qs(parsed.query), response["Location"]
+    query = parse_qs(parsed.fragment)
     assert "sso_token" not in query, response["Location"]
     assert "sso_code" in query and query["sso_code"][0], response["Location"]
     app_parsed = urlparse(getattr(settings, "APP_BASE_URL", "") or "")
@@ -243,3 +245,25 @@ def test_complete_view_rejects_unbound_browser_without_binder_cookie(
     assert not AuthToken.no_workspace_objects.filter(
         user=user, auth_origin=AuthTokenOrigin.SAML
     ).exists()
+
+
+@pytest.mark.django_db
+def test_issue_sso_handoff_redirect_uses_url_fragment_not_query(saml_tenants):
+    from saml2_auth.views import _issue_sso_handoff_redirect
+
+    response = _issue_sso_handoff_redirect(
+        kind="saml",
+        target_url="https://app.example.test/auth/callback?next=/dashboard#existing=1",
+        access_token="test-access-token",
+        params={"email": saml_tenants.a1.email, "source": "saml"},
+    )
+    assert response.status_code == 302
+    parsed = urlparse(response["Location"])
+    query = parse_qs(parsed.query)
+    fragment = parse_qs(parsed.fragment)
+    assert "sso_code" not in query, response["Location"]
+    assert "sso_token" not in query, response["Location"]
+    assert query.get("next") == ["/dashboard"], response["Location"]
+    assert fragment.get("existing") == ["1"], response["Location"]
+    assert fragment.get("sso_code") and len(fragment["sso_code"][0]) > 10
+    assert fragment.get("source") == ["saml"]

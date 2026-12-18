@@ -1059,7 +1059,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             org_config = AgentccOrgConfig.no_workspace_objects.filter(
                 organization=org, is_active=True, deleted=False
             ).first()
-            org_data = {"cost_tracking": default_cost_tracking_config()}
+            org_data: dict[str, Any] = {"cost_tracking": default_cost_tracking_config()}
             if org_config:
                 from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 

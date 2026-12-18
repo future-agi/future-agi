@@ -498,6 +498,10 @@ export const getDataSource = (
           isSynthetic &&
           (syntheticFailed || getResultSyntheticPercentage(result) !== 100)
         ) {
+          params.success({
+            rowData: [],
+            rowCount: 0,
+          });
           if (overlayTimeoutRef.current) {
             clearTimeout(overlayTimeoutRef.current);
             overlayTimeoutRef.current = null;
@@ -1594,9 +1598,10 @@ const DevelopDataV2 = ({
             const percentage = getResultSyntheticPercentage(result);
             isProcessingSyntheticData.current = percentage !== 100;
             api.syntheticDatasetPercentage = percentage;
-            // Need to one complete refresh coz there are no total rows set need to be set
+            // Need one complete purged refresh with fresh data so top rows do not stay in loading state
             if (initialState !== isProcessingSyntheticData.current) {
-              api.refreshServerSide();
+              queryClient.setQueryData(queryOptions.queryKey, data);
+              api.refreshServerSide({ purge: true });
               return;
             }
           }
