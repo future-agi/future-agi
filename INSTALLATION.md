@@ -830,7 +830,8 @@ UI's origin. Nothing serves that path by default: it answers 404 JSON. To
 serve the Console with a self-hosted install, follow
 [deploy/README.md: Omega gateway](deploy/README.md#omega-gateway---profile-omega-optional)
 and its [Omega Console](deploy/README.md#omega-console) steps (the Compose
-overlay, the Console build from Omega EE, and the check that
+overlay with `OMEGA_CONSOLE_STATIC_IMAGE` / `--profile omega-console-bundle` or
+optional local `OMEGA_CONSOLE_STATIC_DIR`, and the check that
 `/omega/console/?embed=1` answers 200).
 
 ---

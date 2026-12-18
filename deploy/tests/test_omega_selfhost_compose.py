@@ -21,12 +21,12 @@ REQUIRED_OVERLAY_ENV = {
     "OMEGA_ASSERTION_JWKS_FILE": "/srv/omega/jwks.json",
     "OMEGA_HOST_EVENTS_SECRETS_FILE": "/srv/omega/host-events-secrets.json",
     "OMEGA_GATEWAY_ROUTE_POLICY_FILE": "/srv/omega/route-policy.json",
-    "OMEGA_CONSOLE_STATIC_DIR": "/srv/omega/console",
 }
 # No image is published, so OMEGA_GATEWAY_IMAGE is optional: unset, Compose
 # builds the gateway from services/omega-gateway.
 OVERLAY_ENV = {
     "OMEGA_GATEWAY_IMAGE": "registry.example/omega-gateway:test",
+    "OMEGA_CONSOLE_STATIC_DIR": "/srv/omega/console",
     **REQUIRED_OVERLAY_ENV,
 }
 LOCAL_GATEWAY_IMAGE = "futureagi/omega-gateway:local"
@@ -173,7 +173,9 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             "http://omega-gateway:8089",
         )
 
-    def _assert_gateway_files_mounted(self, gw: dict) -> None:
+    def _assert_gateway_files_mounted(
+        self, gw: dict, *, console_source: str = OVERLAY_ENV["OMEGA_CONSOLE_STATIC_DIR"]
+    ) -> None:
         self.assertTrue(gw["read_only"])
         mounts = {v["target"]: v for v in gw["volumes"]}
         for target, env_name in (
@@ -183,12 +185,17 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
                 "OMEGA_HOST_EVENTS_SECRETS_FILE",
             ),
             ("/etc/omega-gateway/route-policy.json", "OMEGA_GATEWAY_ROUTE_POLICY_FILE"),
-            ("/srv/omega-console", "OMEGA_CONSOLE_STATIC_DIR"),
         ):
             self.assertIn(target, mounts)
             self.assertEqual(mounts[target]["source"], OVERLAY_ENV[env_name])
             self.assertTrue(mounts[target]["read_only"])
             self.assertEqual(gw["environment"][env_name], target)
+        self.assertIn("/srv/omega-console", mounts)
+        self.assertEqual(mounts["/srv/omega-console"]["source"], console_source)
+        self.assertTrue(mounts["/srv/omega-console"]["read_only"])
+        self.assertEqual(
+            gw["environment"]["OMEGA_CONSOLE_STATIC_DIR"], "/srv/omega-console"
+        )
 
     def test_overlays_refuse_to_start_without_key_files(self) -> None:
         for files in OVERLAY_FILES:
@@ -215,7 +222,9 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             hc_cmd = " ".join(str(x) for x in gw["healthcheck"].get("test", []))
             self.assertIn("http://127.0.0.1:8088/healthz", hc_cmd, files)
             self.assertNotIn("futureagi/omega-gateway:latest", json.dumps(cfg))
-            self._assert_gateway_files_mounted(gw)
+            self._assert_gateway_files_mounted(
+                gw, console_source="omega_console_static"
+            )
 
             # A set OMEGA_GATEWAY_IMAGE still wins over the local tag.
             cfg = _compose_config(files, "--profile", "omega", env=OVERLAY_ENV)
@@ -223,6 +232,40 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
                 cfg["services"]["omega-gateway"]["image"],
                 OVERLAY_ENV["OMEGA_GATEWAY_IMAGE"],
             )
+
+    def test_overlays_default_console_to_bundle_volume_without_host_dir(self) -> None:
+        bundle_image = "registry.example/omega-console-static:1.2.3"
+        for files in OVERLAY_FILES:
+            cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                "--profile",
+                "omega-console-bundle",
+                env={
+                    **REQUIRED_OVERLAY_ENV,
+                    "OMEGA_CONSOLE_STATIC_IMAGE": bundle_image,
+                },
+            )
+            self.assertIn("omega-console-bundle", cfg["services"], files)
+            bundle = cfg["services"]["omega-console-bundle"]
+            self.assertEqual(bundle["image"], bundle_image)
+            self.assertEqual(bundle["profiles"], ["omega-console-bundle"])
+            self.assertTrue(bundle["read_only"])
+            self.assertEqual(bundle["cap_drop"], ["ALL"])
+            self.assertEqual(bundle["restart"], "no")
+            bundle_mounts = {v["target"]: v for v in bundle["volumes"]}
+            self.assertEqual(bundle_mounts["/out"]["source"], "omega_console_static")
+
+            gw = cfg["services"]["omega-gateway"]
+            self._assert_gateway_files_mounted(
+                gw, console_source="omega_console_static"
+            )
+            self.assertEqual(
+                gw["depends_on"]["omega-console-bundle"]["condition"],
+                "service_completed_successfully",
+            )
+            self.assertFalse(gw["depends_on"]["omega-console-bundle"]["required"])
 
     def test_frontend_entrypoint_injects_vite_omega_console_and_valid_nginx_omega_conf(
         self,
@@ -577,9 +620,9 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
             "mkdir -p /usr/share/nginx/html && echo ok > /usr/share/nginx/html/index.html\n"
             "nginx\n"
             "sleep 1\n"
-            "wget -qO- http://127.0.0.1/ | grep -qx ok\n"
+            "wget -qO- http://127.0.0.1:8080/ | grep -qx ok\n"
             "echo ROOT_OK\n"
-            "wget -S -O /tmp/body 'http://127.0.0.1/omega/console/?embed=1' 2>&1 || true\n"
+            "wget -S -O /tmp/body 'http://127.0.0.1:8080/omega/console/?embed=1' 2>&1 || true\n"
             "cat /tmp/body 2>/dev/null || true\n"
         )
         proc = self._docker(
@@ -659,15 +702,15 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                     "sh /src/docker-entrypoint.sh true\n"
                     "nginx\n"
                     "for i in $(seq 1 30); do "
-                    "wget -q -O /dev/null 'http://127.0.0.1/omega/console/assets/entry-Ab12Cd34.js'"
+                    "wget -q -O /dev/null 'http://127.0.0.1:8080/omega/console/assets/entry-Ab12Cd34.js'"
                     " && break; sleep 1; done\n"
                     "echo '== document'\n"
                     "wget -S -O /tmp/doc --header 'Accept: text/html'"
-                    " 'http://127.0.0.1/omega/console/?embed=1' 2>&1 || true\n"
+                    " 'http://127.0.0.1:8080/omega/console/?embed=1' 2>&1 || true\n"
                     "cat /tmp/doc 2>/dev/null || true; echo\n"
                     "echo '== asset'\n"
                     "wget -S -O /tmp/asset"
-                    " 'http://127.0.0.1/omega/console/assets/entry-Ab12Cd34.js' 2>&1 || true\n"
+                    " 'http://127.0.0.1:8080/omega/console/assets/entry-Ab12Cd34.js' 2>&1 || true\n"
                     "cat /tmp/asset 2>/dev/null || true; echo\n"
                 )
                 cmd = ["run", "--rm", "--network", network, "--entrypoint", "sh"]

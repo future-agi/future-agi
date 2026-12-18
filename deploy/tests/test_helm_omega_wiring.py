@@ -188,6 +188,104 @@ class TestHelmOmegaWiring(unittest.TestCase):
         self.assertNotEqual(bad_label.returncode, 0)
         self.assertIn("omega.futureagi.ai/host-events-sender", bad_label.stderr)
 
+    def test_console_bundle_image_adds_init_container_and_default_static_dir(
+        self,
+    ) -> None:
+        proc = _helm_template(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "ingress.yaml"),
+            "-f",
+            str(CHART / "ci" / "omega.yaml"),
+            "--set",
+            "omega.gateway.console.bundleImage.registry=registry.example",
+            "--set",
+            "omega.gateway.console.bundleImage.repository=futureagi/omega-console-static",
+            "--set",
+            "omega.gateway.console.bundleImage.tag=v1.0.0",
+        )
+        docs = _load_docs(proc.stdout)
+        errors = roc.check_omega(docs) + roc.check_sender_label("omega", docs)
+        self.assertEqual(errors, [], "\n".join(errors))
+
+        gw_dep = next(
+            d
+            for d in docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        pod_spec = gw_dep["spec"]["template"]["spec"]
+        init_containers = {c["name"]: c for c in pod_spec.get("initContainers", [])}
+        self.assertIn("copy-omega-console-bundle", init_containers)
+        init_c = init_containers["copy-omega-console-bundle"]
+        self.assertEqual(
+            init_c["image"], "registry.example/futureagi/omega-console-static:v1.0.0"
+        )
+        self.assertTrue(init_c["securityContext"]["readOnlyRootFilesystem"])
+        init_env = _env_map(init_c)
+        self.assertEqual(init_env["OMEGA_CONSOLE_TARGET_DIR"]["value"], "/out")
+        self.assertEqual(
+            init_env["OMEGA_CONSOLE_SOURCE_DIR"]["value"], "/srv/omega-console"
+        )
+        init_mounts = {m["name"]: m for m in init_c["volumeMounts"]}
+        self.assertEqual(init_mounts["omega-console-static"]["mountPath"], "/out")
+
+        gw_c = next(c for c in pod_spec["containers"] if c["name"] == "omega-gateway")
+        gw_env = _env_map(gw_c)
+        self.assertEqual(
+            gw_env["OMEGA_CONSOLE_STATIC_DIR"]["value"], "/srv/omega-console"
+        )
+        gw_mounts = {m["name"]: m for m in gw_c["volumeMounts"]}
+        self.assertEqual(
+            gw_mounts["omega-console-static"]["mountPath"], "/srv/omega-console"
+        )
+        self.assertTrue(gw_mounts["omega-console-static"]["readOnly"])
+
+        volumes = {v["name"]: v for v in pod_spec["volumes"]}
+        self.assertIn("omega-console-static", volumes)
+        self.assertIn("emptyDir", volumes["omega-console-static"])
+
+    def test_console_bundle_image_validation_refusals(self) -> None:
+        base_args = [
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "ingress.yaml"),
+            "-f",
+            str(CHART / "ci" / "omega.yaml"),
+        ]
+        missing_tag = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.bundleImage.repository=futureagi/omega-console-static",
+            check=False,
+        )
+        self.assertNotEqual(missing_tag.returncode, 0)
+        self.assertIn("needs tag or digest", missing_tag.stderr)
+
+        bad_source = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.bundleImage.repository=futureagi/omega-console-static",
+            "--set",
+            "omega.gateway.console.bundleImage.tag=v1.0.0",
+            "--set",
+            "omega.gateway.console.bundleImage.sourceDir=relative/dir",
+            check=False,
+        )
+        self.assertNotEqual(bad_source.returncode, 0)
+        self.assertIn("sourceDir must be an absolute path", bad_source.stderr)
+
+        bad_static = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.staticDir=relative/static",
+            check=False,
+        )
+        self.assertNotEqual(bad_static.returncode, 0)
+        self.assertIn("staticDir must be an absolute path", bad_static.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

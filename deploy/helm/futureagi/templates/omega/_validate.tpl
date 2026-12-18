@@ -109,6 +109,19 @@ under a prefix; a bare EE base URL such as omega.gateway.ee.url would deliver no
 {{- if not (include "futureagi.omega.allowedOrigins" .) -}}
 {{- $errors = append $errors "omega.gateway.console.enabled needs the UI origin (urls.app, ingress.app.host, gatewayApi.app.host or omega.gateway.allowedOrigins): the Console may be framed only by it" -}}
 {{- end -}}
+{{- if and $g.console.staticDir (not (hasPrefix "/" ($g.console.staticDir | toString))) -}}
+{{- $errors = append $errors "omega.gateway.console.staticDir must be an absolute path" -}}
+{{- end -}}
+{{- $cb := $g.console.bundleImage | default dict -}}
+{{- if $cb.repository -}}
+{{- if and (not $cb.tag) (not $cb.digest) -}}
+{{- $errors = append $errors "omega.gateway.console.bundleImage needs tag or digest when repository is set" -}}
+{{- end -}}
+{{- $src := $cb.sourceDir | default "/srv/omega-console" | toString -}}
+{{- if not (hasPrefix "/" $src) -}}
+{{- $errors = append $errors "omega.gateway.console.bundleImage.sourceDir must be an absolute path" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- /* The chart is the only source of the delegation issuer and the revocation

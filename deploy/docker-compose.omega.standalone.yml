@@ -56,9 +56,13 @@ services:
       - ${OMEGA_ASSERTION_JWKS_FILE:?set OMEGA_ASSERTION_JWKS_FILE to the Omega issuer JWKS file}:/etc/omega-gateway/jwks.json:ro
       - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/omega-gateway/host-events-secrets.json:ro
       - ${OMEGA_GATEWAY_ROUTE_POLICY_FILE:?set OMEGA_GATEWAY_ROUTE_POLICY_FILE to the gateway route policy file}:/etc/omega-gateway/route-policy.json:ro
-      - ${OMEGA_CONSOLE_STATIC_DIR:?set OMEGA_CONSOLE_STATIC_DIR to the built Omega Console directory}:/srv/omega-console:ro
+      - ${OMEGA_CONSOLE_STATIC_DIR:-omega_console_static}:/srv/omega-console:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    depends_on:
+      omega-console-bundle:
+        condition: service_completed_successfully
+        required: false
     read_only: true
     cap_drop: [ALL]
     security_opt:
@@ -82,3 +86,27 @@ services:
           memory: 512M
           cpus: "1"
     restart: unless-stopped
+
+  omega-console-bundle:
+    # Optional one-shot init container that unpacks a prebuilt Omega Console
+    # static bundle image (`omega-console-static`) into the `omega_console_static`
+    # volume so operators never need to check out or build Omega EE by hand.
+    # Enable with `--profile omega-console-bundle` and set OMEGA_CONSOLE_STATIC_IMAGE
+    # to your registry reference (or set OMEGA_CONSOLE_STATIC_DIR to bind-mount a
+    # local build instead).
+    image: ${OMEGA_CONSOLE_STATIC_IMAGE:-futureagi/omega-console-static:latest}
+    profiles: ["omega-console-bundle"]
+    environment:
+      OMEGA_CONSOLE_TARGET_DIR: /out
+    volumes:
+      - omega_console_static:/out
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    restart: "no"
+
+volumes:
+  omega_console_static: {}

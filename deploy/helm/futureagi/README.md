@@ -2122,10 +2122,16 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `omega.gateway.upstreamCa.existingSecret` | `""` | Existing Secret with the PEM CA that signed EE's and the internal TLS listener's certificates, added to Node's trust store [NODE_EXTRA_CA_CERTS]. Empty: `global.caBundle` when set, else public roots only. Use this or `existingConfigMap`. The API and worker pods check EE's certificate for `omega.hostEvents` against it too, unless `omega.hostEvents.ca` names another. |
 | `omega.gateway.upstreamCa.existingConfigMap` | `""` | Existing ConfigMap with it instead. |
 | `omega.gateway.upstreamCa.key` | `"ca.crt"` | Key of the PEM CA. |
-| `omega.gateway.console.enabled` | `false` | Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and a gateway image that holds the Console build (`staticDir`). |
+| `omega.gateway.console.enabled` | `false` | Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and either `bundleImage` (initContainer unpacking a prebuilt `omega-console-static` bundle into a read-only emptyDir) or a gateway image that holds the Console build (`staticDir`). |
 | `omega.gateway.console.host` | `""` | Host of the Console origin, routed by the Omega Ingress or Gateway API route. It must differ from the UI and API hosts, and `ingress.tls` (or the Gateway listener) must cover it. |
-| `omega.gateway.console.staticDir` | `""` | [OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the image. Empty: the Console origin serves its API only. |
+| `omega.gateway.console.staticDir` | `""` | [OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the gateway container. Defaults to `/srv/omega-console` when `bundleImage.repository` is set; empty with no `bundleImage` serves the Console origin API only. |
 | `omega.gateway.console.trustedTypes` | `"report"` | [OMEGA_CONSOLE_TRUSTED_TYPES] `report` or `enforce`. |
+| `omega.gateway.console.bundleImage.registry` | `""` | Registry of the prebuilt Omega Console static bundle image. Empty: `image.registry`. |
+| `omega.gateway.console.bundleImage.repository` | `""` | Repository of the prebuilt Omega Console static bundle image (for example `futureagi/omega-console-static`). When set with `omega.gateway.console.enabled`, an initContainer copies `sourceDir` into an emptyDir mounted read-only at `staticDir` (default `/srv/omega-console`). |
+| `omega.gateway.console.bundleImage.tag` | `""` | Tag of the Console bundle image (required with `repository`, or set `digest`). |
+| `omega.gateway.console.bundleImage.digest` | `""` | Digest of the Console bundle image (`sha256:...`). |
+| `omega.gateway.console.bundleImage.pullPolicy` | `""` | Pull policy of the Console bundle image. Empty: `image.pullPolicy`. |
+| `omega.gateway.console.bundleImage.sourceDir` | `"/srv/omega-console"` | Absolute path of the built Console files inside `bundleImage`. |
 | `omega.gateway.otlp.tracesUrl` | `""` | [OMEGA_GATEWAY_OTLP_TRACES_URL] HTTPS OTLP/HTTP traces endpoint of a Future AGI Observe project for the gateway's request spans. Empty: no spans (the JSON access log on stdout stays). |
 | `omega.gateway.otlp.project` | `"omega-console-ops"` | [OMEGA_GATEWAY_OTLP_PROJECT] Observe project of the spans. |
 | `omega.gateway.otlp.credentials.existingSecret` | `""` | Existing Secret with `{"apiKey": ..., "secretKey": ...}` for that project, mounted read-only [OMEGA_GATEWAY_OTLP_CREDENTIALS_FILE]. |

@@ -246,7 +246,7 @@ export default function ConsoleFrame({
           </Typography>
           <Typography variant="s1" color="text.secondary">
             {admin
-              ? `No Omega Console service answered at ${address}. Set VITE_OMEGA_CONSOLE_URL (or route ${address} to your Omega Enterprise Console service) and try again.`
+              ? `No Omega Console service answered at ${address}. Follow "Omega gateway and Console (optional)" in INSTALLATION.md (and deploy/README.md#omega-console) to configure the Omega Console bundle or set VITE_OMEGA_CONSOLE_URL, then try again.`
               : "Ask your workspace admin to configure Omega Console for this deployment."}
           </Typography>
           <Button
