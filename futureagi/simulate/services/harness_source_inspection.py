@@ -64,9 +64,7 @@ _SECRET_FAST_MARKERS: tuple[bytes, ...] = (
 )
 
 # Pinned to ALK src/fi/alk/harness/bundle_author_v2.py:1841,5918-5925 (D8).
-ALK_SUPPORTED_LANGUAGES: frozenset[str] = frozenset(
-    {"python", "py", "node", "nodejs", "bun"}
-)
+ALK_SUPPORTED_LANGUAGES: frozenset[str] = frozenset({"python", "py", "node", "nodejs"})
 
 # Pinned to ALK src/fi/alk/harness/generated_runtime.py:59-68,1894-1903 (D7/D8).
 # ALK omits these sensitive files from packaging rather than refusing the repo,
@@ -174,10 +172,11 @@ _LOCKFILE_NAMES: frozenset[str] = frozenset(
 _PYTHON_MANIFESTS: frozenset[str] = frozenset(
     {"pyproject.toml", "setup.py", "setup.cfg", "pipfile", "poetry.lock", "uv.lock"}
 )
-_NODE_MANIFESTS: frozenset[str] = frozenset(
-    {"package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
+_NODE_LOCKFILES: frozenset[str] = frozenset(
+    {"package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
 )
-_BUN_MANIFESTS: frozenset[str] = frozenset({"bun.lock", "bun.lockb"})
+_NODE_MANIFESTS: frozenset[str] = frozenset({"package.json", *_NODE_LOCKFILES})
+_BUN_MANIFESTS: frozenset[str] = frozenset({"bun.lock", "bun.lockb", "bunfig.toml"})
 _COMPOSE_MANIFESTS: frozenset[str] = frozenset(
     {
         "docker-compose.yml",
@@ -202,6 +201,9 @@ _UNSUPPORTED_MANIFESTS: dict[str, tuple[str, str]] = {
     "mix.exs": ("elixir", "Elixir"),
     "pubspec.yaml": ("dart", "Dart"),
     "cmakelists.txt": ("cpp", "C/C++"),
+    "bun.lock": ("bun", "Bun"),
+    "bun.lockb": ("bun", "Bun"),
+    "bunfig.toml": ("bun", "Bun"),
 }
 _UNSUPPORTED_SUFFIXES: dict[str, tuple[str, str]] = {
     ".go": ("go", "Go"),
@@ -357,7 +359,6 @@ def _is_supported_manifest(basename_lower: str) -> bool:
             and basename_lower.endswith(".txt")
         )
         or basename_lower in _NODE_MANIFESTS
-        or basename_lower in _BUN_MANIFESTS
     )
 
 
@@ -707,6 +708,8 @@ def inspect_source(
     unsupported_evidence: list[tuple[str, int]] = []
     has_container_manifest = False
     has_compose_manifest = False
+    has_bun_manifest = False
+    has_node_lockfile = False
     has_scope_manifest = False
     subdir_manifest_dirs: set[str] = set()
     truncated_flags: list[bool] = []
@@ -725,21 +728,38 @@ def inspect_source(
     entry_path = _relative_source_path(entry if isinstance(entry, str) else "")
 
     def observe_member(rel_path: str, _size: int) -> None:
-        nonlocal total_files, folder_files, has_container_manifest, has_compose_manifest
+        nonlocal \
+            total_files, \
+            folder_files, \
+            has_container_manifest, \
+            has_compose_manifest, \
+            has_bun_manifest, \
+            has_node_lockfile
         nonlocal has_scope_manifest
         total_files += 1
         basename_lower = rel_path.rsplit("/", 1)[-1].lower()
         if not _in_folder(rel_path, folder):
-            # Track root/ancestor supported manifests for monorepo subfolders that
-            # hold config/code relying on a parent pyproject.toml or package.json.
+            rel_parent = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+            is_ancestor = (
+                not rel_parent
+                or folder == rel_parent
+                or (folder is not None and folder.startswith(f"{rel_parent}/"))
+            )
+            # Track root/ancestor manifests for monorepo subfolders that rely on
+            # parent manifests/lockfiles.
             if basename_lower in _PYTHON_MANIFESTS or (
                 basename_lower.startswith("requirements")
                 and basename_lower.endswith(".txt")
             ):
                 ancestor_supported_languages.add("python")
-            elif basename_lower in _BUN_MANIFESTS:
-                ancestor_supported_languages.add("bun")
+            elif is_ancestor and basename_lower in _BUN_MANIFESTS:
+                has_bun_manifest = True
+                unsupported_labels.setdefault("bun", "Bun")
+                if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
+                    unsupported_evidence.append((rel_path, 0))
             elif basename_lower in _NODE_MANIFESTS:
+                if is_ancestor and basename_lower in _NODE_LOCKFILES:
+                    has_node_lockfile = True
                 ancestor_supported_languages.add("node")
             return
         scoped_path = rel_path[len(folder) + 1 :] if folder else rel_path
@@ -770,10 +790,16 @@ def inspect_source(
         ):
             detected_languages.add("python")
         elif basename_lower in _BUN_MANIFESTS:
+            has_bun_manifest = True
             detected_languages.add("bun")
+            unsupported_labels["bun"] = "Bun"
+            if len(unsupported_evidence) < MAX_EVIDENCE_ITEMS:
+                unsupported_evidence.append((rel_path, 0))
         elif basename_lower in _NODE_MANIFESTS or basename_lower.endswith(
             _SCRIPT_SUFFIXES
         ):
+            if basename_lower in _NODE_LOCKFILES:
+                has_node_lockfile = True
             detected_languages.add("node")
         else:
             unsupported = _UNSUPPORTED_MANIFESTS.get(basename_lower)
@@ -908,7 +934,13 @@ def inspect_source(
     # Check 2: source.language (pinned to ALK_SUPPORTED_LANGUAGES).
     # Never emit an absence blocker on a truncated scan, on compose repos (which
     # ALK's compose lane may build), or on a subfolder backed by an ancestor manifest.
-    supported_found = detected_languages & ALK_SUPPORTED_LANGUAGES
+    supported_found = set(detected_languages & ALK_SUPPORTED_LANGUAGES)
+    if (
+        has_bun_manifest
+        and not has_node_lockfile
+        and "python" not in detected_languages
+    ):
+        supported_found.discard("node")
     if supported_found:
         findings.append(
             SourceFinding(
