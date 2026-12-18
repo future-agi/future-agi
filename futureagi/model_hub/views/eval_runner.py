@@ -73,10 +73,6 @@ from model_hub.serializers.eval_runner import (
 )
 from model_hub.services import eval_template_audit
 from model_hub.services.eval_template_audit import audit_eval_template_change
-from model_hub.services.http_evaluation_fence import (  # noqa: E402
-    fence_http_evaluation_write,
-    http_evaluation_write,
-)
 from model_hub.services.row_failures import EVALUATION_FAILED_MESSAGE  # noqa: E402
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,

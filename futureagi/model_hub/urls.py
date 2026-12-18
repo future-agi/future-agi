@@ -9,10 +9,6 @@ from model_hub.views.annotation_queues import (
     QueueItemViewSet,
 )
 from model_hub.views.best_of import DatasetBestOfView
-from model_hub.views.composite_jury import (
-    CompositeJuryConfigView,
-    CompositeJuryReportView,
-)
 from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
@@ -122,7 +118,6 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
-from model_hub.views.eval_version_impact import EvalVersionImpactView
 from model_hub.views.experiment_ci_summary import (
     ExperimentCICommentView,
     ExperimentCISummaryView,

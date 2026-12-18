@@ -105,8 +105,6 @@ from model_hub.serializers.contracts import (
     EvalTemplateVersionListResponseSerializer,
     EvalTemplateVersionResponseSerializer,
     EvalTemplateVersionRestoreResponseSerializer,
-    EvaluatorDocumentSerializer,
-    EvaluatorExportResponseSerializer,
     EvalUsageQuerySerializer,
     EvalUsageStatsResponseResultSerializer,
     EvalUsageStatsResponseSerializer,
