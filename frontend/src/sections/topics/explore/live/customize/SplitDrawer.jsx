@@ -24,6 +24,8 @@ import { InfoTip } from "./customizeParts";
 // The suggestion is read once per opening (the server keeps it an hour).
 
 const MAX_PARTS = 6;
+// The suggestion counts, and the split re-sorts, the topic's last 30 days.
+const SPLIT_DAYS = 30;
 const tabular = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
 export default function SplitDrawer({
@@ -110,8 +112,12 @@ export default function SplitDrawer({
             Suggested: {parts.length} topics
           </Typography>
           <InfoTip
-            title={`Topics read the ${formatCount(topic.sessions ?? 0)} ${units.many} in “${topic.name}” and found these groups. Accepting replaces “${topic.name}” with them in ${lensName}. Past and new ${units.many} are re-sorted, which takes about 10 minutes.`}
+            title={`Topics read the last ${SPLIT_DAYS} days of “${topic.name}” and found these groups; each count and share is over those days. Accepting replaces “${topic.name}” with them in ${lensName}: its ${units.many} of the last ${SPLIT_DAYS} days are re-sorted into them, which takes about 10 minutes.`}
           />
+          <Box sx={{ flex: 1 }} />
+          <Typography variant="s3" color="text.secondary">
+            {`Last ${SPLIT_DAYS} days`}
+          </Typography>
         </Stack>
         <Stack gap={1}>
           {parts.map((part) => (

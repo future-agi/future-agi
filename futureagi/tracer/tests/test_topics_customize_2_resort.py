@@ -1,10 +1,12 @@
 """Sorting a lens again after a person's change (tfc.temporal.topics.resort).
 
 ``run_resort`` keeps every topic's centroid but those of removed and split
-topics, seeds the topics still waiting for one (from the sessions they were
-made from, a review item's centroid…), and reassigns the last 30 days by the
-nearest centroid under the lens's current version, never over a person's own
-placement. A change that lands mid-pass makes another pass, up to three.
+topics, seeds the topics a change asked to sort (from the sessions they were
+made from, a review item's centroid…), and moves only the sessions the change
+asks to move under the lens's current version, never a person's own
+placement: a sorted topic takes the ones nearer it than their own topic, a
+split topic gives its own to its parts. A change that lands mid-pass makes
+another pass, up to three.
 
 The store, the nearest-centroid search and the embedding thresholds are
 stubbed; topics, centroids and review items are real rows.
@@ -279,8 +281,11 @@ def test_removed_and_split_topics_lose_their_centroids(observe_project, world):
     }
     # A hidden topic keeps its centroid; removed and split ones don't.
     assert kept == {str(orders.id), str(hidden.id)}
+    # A removed topic's session goes to the nearest kept topic.
     assert world.current["u5"]["topic_id"] == str(hidden.id)
-    assert world.current["u6"]["topic_id"] == str(hidden.id)
+    # A split topic's sessions go only to its parts: near none (it has none
+    # here), one stays with it and reads as Other.
+    assert world.current["u6"]["topic_id"] == str(split.id)
 
 
 def test_an_accepted_review_topic_is_seeded_from_its_item(observe_project, world):
@@ -309,9 +314,12 @@ def test_an_accepted_review_topic_is_seeded_from_its_item(observe_project, world
     assert coupons.status == TopicStatus.ACTIVE
 
 
-def test_a_topic_with_no_comparable_seed_keeps_sorting(
+def test_a_topic_with_no_comparable_seed_finishes_with_the_reason(
     observe_project, world, monkeypatch
 ):
+    """Words alone can't be compared with this lens's sessions: the topic
+    finishes at once, with the reason, rather than reading "Sorting" for
+    good, and takes nothing."""
     from tracer.services.topics import add_preview
 
     orders = topic(observe_project, "Orders")
@@ -328,7 +336,95 @@ def test_a_topic_with_no_comparable_seed_keeps_sorting(
 
     named.refresh_from_db()
     assert named.sort_progress["error"] == "no_seed"
-    assert named.sort_progress["finished_at"] is None
+    assert named.sort_progress["finished_at"]
+    assert world.current["u1"]["topic_id"] is None
+
+
+def test_a_topic_the_pipeline_found_is_never_sorted_unasked(
+    observe_project, world, monkeypatch
+):
+    """A lens with no centroids (the demo's): adding a topic sorts that one
+    topic. The topics the pipeline found are never marked sorting, even when
+    their words could seed them, and keep every session the new topic is not
+    closer to."""
+    orders = topic(observe_project, "Orders")
+    refunds = topic(observe_project, "Refunds")
+    monkeypatch.setattr(resort._Seeds, "_text", lambda self, row: np.asarray(X))
+    price = topic(
+        observe_project,
+        "Price match",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        origin_ref={"seed": {"unit_ids": ["p1"]}},
+        sort_progress=SORTING,
+    )
+    world.fact("o1", X, topic_id=orders.id)
+    world.fact("r1", Z, topic_id=refunds.id)
+    world.fact("p1", Y, topic_id=refunds.id)
+
+    assert run(observe_project, [price.id]) == {"moved": 1}
+
+    assert world.current["o1"]["topic_id"] == str(orders.id)
+    assert world.current["r1"]["topic_id"] == str(refunds.id)
+    assert world.current["p1"]["topic_id"] == str(price.id)
+    for row in (orders, refunds):
+        row.refresh_from_db()
+        assert row.sort_progress == {}
+    assert set(
+        TopicCentroid.objects.filter(
+            project=observe_project, taxonomy_version=2
+        ).values_list("topic_id", flat=True)
+    ) == {price.id}
+
+
+def test_a_split_of_a_topic_with_a_centroid_gives_only_its_own_sessions(
+    observe_project, world
+):
+    """A lens with centroids: the split topic's sessions go only to its
+    parts, and no other topic's session moves, however near a part it is."""
+    orders = topic(observe_project, "Orders")
+    centroid(observe_project, orders, [1.0, 0.2, 0.0])
+    source = topic(observe_project, "Refunds", sort_progress=SORTING)
+    centroid(observe_project, source, [0.0, 0.7, 0.7])
+    late = topic(
+        observe_project,
+        "Late",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        origin_ref={"split_from": str(source.id), "seed": {"unit_ids": ["r1"]}},
+        sort_progress=SORTING,
+    )
+    lost = topic(
+        observe_project,
+        "Lost",
+        status=TopicStatus.CANDIDATE,
+        origin="user",
+        origin_ref={"split_from": str(source.id), "seed": {"unit_ids": ["r2"]}},
+        sort_progress=SORTING,
+    )
+    source.origin_ref = {"split_into": [str(late.id), str(lost.id)]}
+    source.save(update_fields=["origin_ref"])
+    world.fact("o1", X, topic_id=orders.id)
+    # Nearer Late than Orders, but Orders' own.
+    world.fact("o2", [0.3, 1.0, 0.0], topic_id=orders.id)
+    world.fact("r1", Y, topic_id=source.id)
+    world.fact("r2", Z, topic_id=source.id)
+    world.fact("r3", [-1.0, 0.0, 0.0], topic_id=source.id)
+    world.fact("n1", Y)
+
+    assert run(observe_project, [late.id, lost.id, source.id]) == {"moved": 2}
+
+    assert world.current["o1"]["topic_id"] == str(orders.id)
+    assert world.current["o2"]["topic_id"] == str(orders.id)
+    assert world.current["r1"]["topic_id"] == str(late.id)
+    assert world.current["r2"]["topic_id"] == str(lost.id)
+    assert world.current["r3"]["topic_id"] == str(source.id)
+    # Nor does a part take a session from Other.
+    assert world.current["n1"]["topic_id"] is None
+    orders.refresh_from_db()
+    assert orders.sort_progress == {}
+    source.refresh_from_db()
+    assert source.status == TopicStatus.HIDDEN
 
 
 def test_a_split_moves_only_its_own_sessions_and_hides_the_source_when_done(
@@ -394,7 +490,9 @@ def test_a_split_moves_only_its_own_sessions_and_hides_the_source_when_done(
     assert source.sort_progress["finished_at"]
 
 
-def test_a_source_stays_while_a_part_still_sorts(observe_project, world, monkeypatch):
+def test_a_source_stays_shown_when_a_part_could_not_sort(
+    observe_project, world, monkeypatch
+):
     from tracer.services.topics import add_preview
 
     monkeypatch.setattr(
@@ -403,7 +501,8 @@ def test_a_source_stays_while_a_part_still_sorts(observe_project, world, monkeyp
         lambda *args, **kwargs: add_preview.Sample(embed_model="hash-v1"),
     )
     source = topic(observe_project, "Refunds", sort_progress=SORTING)
-    # A part nothing can seed yet keeps sorting, so the source stays.
+    # A part nothing can seed finishes with the reason; the source stays on
+    # the list, no longer sorting, with its sessions.
     words = topic(observe_project, "Only words", sort_progress=SORTING)
     source.origin_ref = {"split_into": [str(words.id)]}
     source.save(update_fields=["origin_ref"])
@@ -412,6 +511,49 @@ def test_a_source_stays_while_a_part_still_sorts(observe_project, world, monkeyp
     run(observe_project, [words.id, source.id])
 
     source.refresh_from_db()
+    assert source.status == TopicStatus.ACTIVE
+    assert source.sort_progress["finished_at"]
+    assert source.sort_progress["error"] == "split_incomplete"
+    assert world.current["r1"]["topic_id"] == str(source.id)
+
+
+def test_a_source_stays_sorting_while_a_part_still_sorts(
+    observe_project, config, world
+):
+    """A pass that finds the lens changed under it stops (unless it is the
+    last); its topics stay sorting, so the source waits on its parts."""
+    source = topic(observe_project, "Refunds", sort_progress=SORTING)
+    late = topic(
+        observe_project,
+        "Late",
+        origin="user",
+        origin_ref={"split_from": str(source.id), "seed": {"unit_ids": ["r1"]}},
+        sort_progress=SORTING,
+    )
+    source.origin_ref = {"split_into": [str(late.id)]}
+    source.save(update_fields=["origin_ref"])
+    world.fact("r1", Y, topic_id=source.id)
+    TopicTaxonomyVersion.objects.create(
+        project=observe_project, lens="want", version=3, source="human"
+    )
+
+    moved = resort._one_pass(
+        store,
+        *resort._ee_modules(),
+        observe_project,
+        config,
+        "want",
+        {str(late.id)},
+        2,
+        NOW,
+        final=False,
+    )
+
+    assert moved == 0
+    assert world.current["r1"]["topic_id"] == str(source.id)
+    late.refresh_from_db()
+    source.refresh_from_db()
+    assert late.sort_progress["finished_at"] is None
     assert source.status == TopicStatus.ACTIVE
     assert source.sort_progress["finished_at"] is None
 
@@ -479,27 +621,34 @@ def test_a_failed_pass_leaves_no_topic_sorting(observe_project, world, monkeypat
 
 def test_an_edit_mid_pass_makes_another_pass(observe_project, config, monkeypatch):
     passes = []
+    finals = []
     monkeypatch.setattr(resort, "_ee_modules", lambda: (None, None))
-    monkeypatch.setattr(
-        resort,
-        "_one_pass",
-        lambda store_, assign, embed, project, config_, lens, requested, version, now: (
-            passes.append(version) or 1
-        ),
-    )
-    versions = iter([2, 3, 3, 3])
+
+    def one_pass(
+        store_, assign, embed, project, config_, lens, requested, version, now, final
+    ):
+        passes.append(version)
+        finals.append(final)
+        return 1
+
+    monkeypatch.setattr(resort, "_one_pass", one_pass)
+    versions = iter([2, 3, 3, 3, 3])
     monkeypatch.setattr(
         resort, "_current_version", lambda project, lens: next(versions)
     )
 
     assert run(observe_project) == {"moved": 2}
     assert passes == [2, 3]
+    assert finals == [False, False]
 
     passes.clear()
+    finals.clear()
     rising = iter(range(10, 20))
     monkeypatch.setattr(resort, "_current_version", lambda project, lens: next(rising))
     assert run(observe_project) == {"moved": resort.MAX_PASSES}
     assert len(passes) == resort.MAX_PASSES == 3
+    # Only the last pass runs to the end whatever lands.
+    assert finals == [False, False, True]
 
 
 # ─── The activity's gates ────────────────────────────────────────────────────

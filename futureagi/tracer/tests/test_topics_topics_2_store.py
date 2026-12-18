@@ -353,6 +353,37 @@ def test_coverage_sums_topics_being_sorted_when_live(observe_project, monkeypatc
     assert store.coverage(observe_project)["sorting"] is None
 
 
+def test_sorting_reads_the_topic_furthest_behind_not_a_sum(observe_project):
+    """A re-sort sorts every one of its topics over the same sessions: 37
+    topics of 3,572 sessions read as 3,572, not 132,164."""
+    config = TopicConfig.objects.create(
+        project=observe_project, status=TopicConfigStatus.LIVE
+    )
+    for name, done in (("A", 30), ("B", 10), ("C", 20)):
+        topic(
+            observe_project,
+            name,
+            sort_progress={"done": done, "total": 40, "started_at": "x"},
+        )
+    topic(
+        observe_project,
+        "Elsewhere",
+        lens="short",
+        sort_progress={"done": 0, "total": 40, "started_at": "x"},
+    )
+
+    assert store.sorting_progress(observe_project, config) == {
+        "done": 0,
+        "total": 40,
+        "pct": 0.0,
+    }
+    assert store.sorting_progress(observe_project, config, "want") == {
+        "done": 10,
+        "total": 40,
+        "pct": 0.25,
+    }
+
+
 def test_active_centroids_use_the_newest_version_with_rows(observe_project):
     keep = topic(observe_project, "Refunds")
     hidden = topic(observe_project, "Gone", status=TopicStatus.HIDDEN)

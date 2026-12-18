@@ -1147,7 +1147,7 @@ def _overview_body(
         },
         "filters_note": filters_note,
         "sorting": _lens_sorting(config, lens)
-        or store.sorting_progress(project, config),
+        or store.sorting_progress(project, config, lens),
         "updated_at": _iso(last_sorted_at),
     }
     return result, [row["id"] for row in rows]

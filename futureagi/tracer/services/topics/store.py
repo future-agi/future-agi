@@ -519,25 +519,31 @@ def _progress(done, total) -> dict | None:
     return {"done": done, "total": total, "pct": round(pct, 4)}
 
 
-def sorting_progress(project, config) -> dict | None:
+def sorting_progress(project, config, lens: str | None = None) -> dict | None:
+    """The project's first sort while it backfills; else the re-sort under
+    way (of ``lens`` when given). Every topic a re-sort sorts reads the same
+    sessions of the lens's last 30 days, so the progress is the one furthest
+    behind, never their sum."""
     status = getattr(config, "status", None)
     if status == TopicConfigStatus.BACKFILLING:
         backfill = getattr(config, "backfill_progress", None) or {}
         if isinstance(backfill, dict) and backfill.get("total"):
             return _progress(backfill.get("done"), backfill.get("total"))
         return {"done": 0, "total": 0, "pct": 0.0}
-    done = total = 0
-    sorting = False
-    for progress in Topic.no_workspace_objects.filter(
+    topics = Topic.no_workspace_objects.filter(
         project_id=_pid(project), status__in=OPEN_STATUSES
-    ).values_list("sort_progress", flat=True):
+    )
+    if lens:
+        topics = topics.filter(lens=lens)
+    behind = None
+    for progress in topics.values_list("sort_progress", flat=True):
         if not isinstance(progress, dict):
             continue
         if progress.get("started_at") and not progress.get("finished_at"):
-            sorting = True
-            done += int(progress.get("done") or 0)
-            total += int(progress.get("total") or 0)
-    return _progress(done, total) if sorting else None
+            found = _progress(progress.get("done"), progress.get("total"))
+            if found and (behind is None or found["pct"] < behind["pct"]):
+                behind = found
+    return behind
 
 
 def coverage(project) -> dict:

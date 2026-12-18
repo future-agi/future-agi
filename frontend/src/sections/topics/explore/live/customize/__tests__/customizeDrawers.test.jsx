@@ -80,6 +80,8 @@ describe("Split with AI", () => {
     expect(await screen.findByText("Suggested: 2 topics")).toBeVisible();
     expect(h.suggest).toHaveBeenCalledWith({ projectId: "p1", topicId: "t1" });
     expect(screen.getByText("80 · 67%")).toBeVisible();
+    // The counts are of the last 30 days, not the page's window.
+    expect(screen.getByText("Last 30 days")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Accept split" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onSplit).toHaveBeenCalledWith([
