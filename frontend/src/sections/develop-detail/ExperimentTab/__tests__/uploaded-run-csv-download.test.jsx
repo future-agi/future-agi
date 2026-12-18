@@ -58,7 +58,7 @@ describe("OME-2806: Uploaded-run CSV download uses dataset results export=csv", 
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   });
 
-  it("downloads CSV via datasets/{id}/results/?runs=<run_id>&export=csv when experiment_id is null", async () => {
+  it("downloads CSV via datasets/{id}/results/?runs=<run_id>&baseline=none&export=csv when experiment_id is null", async () => {
     const getSpy = vi
       .spyOn(axios, "get")
       .mockResolvedValue({ data: "example_id,run_status\n1,completed\n" });
@@ -86,7 +86,7 @@ describe("OME-2806: Uploaded-run CSV download uses dataset results export=csv", 
     expect(url).toBe("/model-hub/datasets/ds-123/results/");
     expect(url).not.toContain("/experiments/v2/null/");
     expect(config).toEqual({
-      params: { runs: "run-uploaded-42", export: "csv" },
+      params: { runs: "run-uploaded-42", baseline: "none", export: "csv" },
       responseType: "blob",
     });
     expect(snackbarMock).toHaveBeenCalledWith("CSV downloaded", {

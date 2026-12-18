@@ -156,7 +156,7 @@ export function useBulkRerun(datasetId, options = {}) {
 /**
  * Download experiment or uploaded-run results as CSV.
  * Uses GET experiments/v2/{id}/download/ when a classic experiment id exists,
- * and falls back to GET datasets/{datasetId}/results/?runs=<runIds>&export=csv
+ * and falls back to GET datasets/{datasetId}/results/?runs=<runIds>&baseline=none&export=csv
  * when experiment_id is null (e.g. uploaded/external runs).
  */
 export function useDownloadExperimentCsv() {
@@ -174,7 +174,7 @@ export function useDownloadExperimentCsv() {
         .join(",");
       if (datasetId && runsParam) {
         return axios.get(endpoints.develop.datasetRuns.results(datasetId), {
-          params: { runs: runsParam, export: "csv" },
+          params: { runs: runsParam, baseline: "none", export: "csv" },
           responseType: "blob",
         });
       }

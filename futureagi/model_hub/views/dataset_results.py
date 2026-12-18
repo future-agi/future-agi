@@ -34,6 +34,8 @@ class DatasetResultsView(APIView):
     def get(self, request, dataset_id):
         try:
             query = request.validated_query_data
+            if query.get("export") == "csv" and not query.get("baseline"):
+                query = {**query, "baseline": "none"}
             selection = select_results(request, dataset_id, query)
             if query.get("export") == "csv":
                 return build_results_csv_response(selection)
