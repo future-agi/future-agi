@@ -1,4 +1,5 @@
 import structlog
+from django.db.models import Avg, Count, Q
 
 from simulate.models import (
     CallExecution,
@@ -52,79 +53,67 @@ def calculate_aggregate_metrics(call_executions, *, live_evals):
     as run results do.
     """
     try:
-        total_calls = call_executions.count()
+        stats = call_executions.aggregate(
+            total_calls=Count("id"),
+            completed_calls=Count(
+                "id", filter=Q(status=CallExecution.CallStatus.COMPLETED)
+            ),
+            pending_calls=Count(
+                "id", filter=Q(status=CallExecution.CallStatus.PENDING)
+            ),
+            queued_calls=Count(
+                "id", filter=Q(status=CallExecution.CallStatus.REGISTERED)
+            ),
+            failed_calls=Count("id", filter=Q(status=CallExecution.CallStatus.FAILED)),
+            connected_calls=Count("id", filter=Q(duration_seconds__gt=0)),
+            avg_score=Avg("overall_score"),
+            avg_response=Avg("response_time_ms"),
+            avg_agent_latency=Avg("avg_agent_latency_ms"),
+            avg_user_interruption_count=Avg("user_interruption_count"),
+            avg_talk_ratio=Avg("talk_ratio"),
+        )
+        total_calls = stats["total_calls"] or 0
         if total_calls == 0:
             return {}
 
-        completed_calls = call_executions.filter(
-            status=CallExecution.CallStatus.COMPLETED
-        ).count()
+        completed_calls = stats["completed_calls"] or 0
         success_rate = round((completed_calls / total_calls * 100), 1)
 
-        pending_calls = call_executions.filter(
-            status=CallExecution.CallStatus.PENDING
-        ).count()
-        queued_calls = call_executions.filter(
-            status=CallExecution.CallStatus.REGISTERED
-        ).count()
-        failed_calls = call_executions.filter(
-            status=CallExecution.CallStatus.FAILED
-        ).count()
+        pending_calls = stats["pending_calls"] or 0
+        queued_calls = stats["queued_calls"] or 0
+        failed_calls = stats["failed_calls"] or 0
         calls_attempted = total_calls - pending_calls - queued_calls
-        connected_calls = call_executions.filter(duration_seconds__gt=0).count()
+        connected_calls = stats["connected_calls"] or 0
         calls_connected_percentage = (
             round((connected_calls / calls_attempted * 100), 2)
             if calls_attempted > 0
             else 0.0
         )
 
-        valid_scores, valid_response_times = [], []
-        valid_agent_latencies, valid_user_interruption_counts = [], []
-        valid_talk_ratios = []
-
-        for call_execution in call_executions:
-            if call_execution.overall_score is not None:
-                valid_scores.append(call_execution.overall_score)
-            if call_execution.response_time_ms is not None:
-                valid_response_times.append(call_execution.response_time_ms)
-
-            if call_execution.avg_agent_latency_ms is not None:
-                valid_agent_latencies.append(call_execution.avg_agent_latency_ms)
-            if call_execution.user_interruption_count is not None:
-                valid_user_interruption_counts.append(
-                    call_execution.user_interruption_count
-                )
-            if call_execution.talk_ratio is not None:
-                valid_talk_ratios.append(call_execution.talk_ratio)
-
         # Each graded binding's mean, as run results grade its cells.
         eval_scores = aggregate_eval_scores(call_executions, live_evals)
 
         avg_score = (
-            round(sum(valid_scores) / len(valid_scores), 1) if valid_scores else 0
+            round(float(stats["avg_score"]), 1) if stats["avg_score"] is not None else 0
         )
         avg_response = (
-            round(sum(valid_response_times) / len(valid_response_times))
-            if valid_response_times
+            round(float(stats["avg_response"]))
+            if stats["avg_response"] is not None
             else 0
         )
         avg_agent_latency = (
-            round(sum(valid_agent_latencies) / len(valid_agent_latencies))
-            if valid_agent_latencies
+            round(float(stats["avg_agent_latency"]))
+            if stats["avg_agent_latency"] is not None
             else 0
         )
         avg_user_interruption_count = (
-            round(
-                sum(valid_user_interruption_counts)
-                / len(valid_user_interruption_counts),
-                1,
-            )
-            if valid_user_interruption_counts
+            round(float(stats["avg_user_interruption_count"]), 1)
+            if stats["avg_user_interruption_count"] is not None
             else 0
         )
         avg_talk_ratio = (
-            round(sum(valid_talk_ratios) / len(valid_talk_ratios), 2)
-            if valid_talk_ratios
+            round(float(stats["avg_talk_ratio"]), 2)
+            if stats["avg_talk_ratio"] is not None
             else 0
         )
         agent_talk_percentage = (

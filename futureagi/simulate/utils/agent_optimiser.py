@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 from datetime import timedelta
 
 import structlog
@@ -35,6 +36,29 @@ from simulate.utils.recording_visibility import (
 from simulate.utils.test_execution import calculate_aggregate_metrics
 
 logger = structlog.get_logger(__name__)
+
+_ANALYSIS_CALL_CHUNK_SIZE = 200
+_ANALYSIS_CALL_ONLY_FIELDS: tuple[str, ...] = (
+    "id",
+    "status",
+    "call_metadata",
+    "simulation_call_type",
+    "customer_latency_metrics",
+    "customer_cost_breakdown",
+    "customer_cost_cents",
+    "avg_agent_latency_ms",
+    "response_time_ms",
+    "ai_interruption_count",
+    "user_interruption_count",
+    "talk_ratio",
+    "overall_score",
+    "tool_outputs",
+    "conversation_metrics_data",
+    "eval_outputs",
+)
+_RAISE_ON_PREPARE_ERROR: ContextVar[bool] = ContextVar(
+    "_raise_on_prepare_error", default=False
+)
 
 
 def _resolve_simulation_type(
@@ -104,7 +128,13 @@ def _build_chat_aggregate_metrics(
     counts: dict[str, int] = {}
     considered_calls = 0
 
-    for call in call_executions:
+    chat_iter = call_executions
+    if hasattr(call_executions, "only") and hasattr(call_executions, "iterator"):
+        chat_iter = call_executions.only(
+            "simulation_call_type", "conversation_metrics_data"
+        ).iterator(chunk_size=_ANALYSIS_CALL_CHUNK_SIZE)
+
+    for call in chat_iter:
         if str(getattr(call, "simulation_call_type", "") or "").strip().lower() not in {
             "text",
             "chat",
@@ -310,9 +340,14 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
             eval_config_count=len(allowed_eval_config_ids),
         )
 
+        projected_calls = (
+            call_executions.only(*_ANALYSIS_CALL_ONLY_FIELDS)
+            if hasattr(call_executions, "only")
+            else call_executions
+        )
         # Construct scenarios
         scenarios = construct_scenarios_from_calls(
-            call_executions,
+            projected_calls,
             allowed_eval_config_ids=allowed_eval_config_ids,
             eval_config_id_to_template_id=eval_config_id_to_template_id,
             allowed_eval_template_ids=allowed_eval_template_ids,
@@ -379,6 +414,8 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
             test_execution_id=test_execution_id,
             error_type=type(e).__name__,
         )
+        if _RAISE_ON_PREPARE_ERROR.get():
+            raise
         return None
 
 
@@ -400,11 +437,12 @@ def construct_scenarios_from_calls(
     scenarios = []
 
     try:
-        logger.info(
-            "sim_analysis_scenarios_start",
-            call_count=call_executions.count(),
+        call_iter = (
+            call_executions.iterator(chunk_size=_ANALYSIS_CALL_CHUNK_SIZE)
+            if hasattr(call_executions, "iterator")
+            else call_executions
         )
-        for call in call_executions:
+        for call in call_iter:
             branch = call.call_metadata.get(
                 "conversation_branch"
             ) or call.call_metadata.get("row_data", {}).get(
@@ -741,14 +779,21 @@ def get_latest_optimiser_result(optimiser: AgentOptimiser | None) -> dict:
 def create_optimiser_run_for_test_execution(
     test_execution: TestExecution,
     optimiser: AgentOptimiser,
+    *,
+    prepare_input: bool = True,
 ) -> AgentOptimiserRun | None:
     """
     Create a new optimiser run for a test execution. The caller hands its job
     over, with ``dispatch_optimiser_run``, once the run is committed.
 
+    Pass ``prepare_input=False`` when holding a ``TestExecution`` row lock so
+    the pending run is committed promptly and ``populate_optimiser_run_input``
+    can prepare the analysis payload after the lock is released.
+
     Args:
         test_execution: TestExecution instance
         optimiser: AgentOptimiser instance
+        prepare_input: Whether to build ``input_data`` inline before creating
 
     Returns:
         AgentOptimiserRun instance or None if input data couldn't be prepared
@@ -764,13 +809,19 @@ def create_optimiser_run_for_test_execution(
     if refusal is not None:
         raise refusal
 
-    input_data = prepare_simulation_analysis_input(str(test_execution.id))
+    if prepare_input:
+        input_data = prepare_simulation_analysis_input(str(test_execution.id))
 
-    if not input_data:
-        logger.warning(
-            f"Unable to prepare input data for test execution {test_execution.id}"
-        )
-        return None
+        if not input_data:
+            logger.warning(
+                f"Unable to prepare input data for test execution {test_execution.id}"
+            )
+            return None
+    else:
+        input_data = {
+            "test_execution_id": str(test_execution.id),
+            "cluster_dict_by_eval": None,
+        }
 
     run = AgentOptimiserRun.objects.create(
         agent_optimiser=optimiser,
@@ -782,6 +833,53 @@ def create_optimiser_run_for_test_execution(
     )
 
     return run
+
+
+def populate_optimiser_run_input(
+    run: AgentOptimiserRun,
+    test_execution_id,
+) -> bool:
+    """Prepare and persist ``input_data`` for a newly claimed pending run.
+
+    Runs outside the ``TestExecution`` row lock so large runs do not hold the
+    execution locked during call aggregation/serialization. Deletes the
+    un-dispatched pending placeholder if no valid input can be prepared or if
+    preparation raises a server error.
+    """
+    token = _RAISE_ON_PREPARE_ERROR.set(True)
+    try:
+        input_data = prepare_simulation_analysis_input(str(test_execution_id))
+    except Exception:
+        AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).delete()
+        raise
+    finally:
+        _RAISE_ON_PREPARE_ERROR.reset(token)
+
+    if not input_data:
+        logger.warning(
+            f"Unable to prepare input data for test execution {test_execution_id}"
+        )
+        AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).delete()
+        return False
+
+    try:
+        AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).update(
+            input_data=input_data,
+            updated_at=timezone.now(),
+        )
+        run.input_data = input_data
+    except Exception:
+        AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).delete()
+        raise
+    return True
 
 
 def dispatch_optimiser_run(run: AgentOptimiserRun, test_execution_id) -> None:
