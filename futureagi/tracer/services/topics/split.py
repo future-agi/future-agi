@@ -1126,18 +1126,19 @@ def _joined_rows(
 
     from tracer.services.topics import store
 
-    assignments = store.with_fact_scope(
-        store.assignments(
-            project,
-            lens,
-            window=window,
-            topic_ids=topic_ids,
-            unit_ids=unit_ids,
-            include_other=False,
-        ),
+    scope = store.assignments(
         project,
-        window,
-    ).filter(fact__unit=unit)
+        lens,
+        window=window,
+        topic_ids=topic_ids,
+        unit_ids=unit_ids,
+        include_other=False,
+    )
+    # Counted on the assignments alone (and no further than the limit), so
+    # a scope over it reads none of its facts here.
+    if scope.order_by().values("pk")[: limit + 1].count() > limit:
+        return None
+    assignments = store.with_fact_scope(scope, project, window).filter(fact__unit=unit)
     named = {f"f_{name}": F(f"fact__{name}") for name in fields}
     rows = list(
         assignments.order_by().values(

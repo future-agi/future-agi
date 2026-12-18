@@ -52,7 +52,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, NullIf
 from django.utils.dateparse import parse_datetime
 
 from tracer.models.monitor import UserAlertMonitor
@@ -2104,18 +2104,19 @@ def _suggested_props(ctx) -> list[dict]:
 
 
 def _fallback_props(ctx) -> list[dict]:
-    """The system attributes that hold at least two values in the topic."""
+    """The system attributes that hold at least two values in the topic,
+    counted in one read of its units (empty is no value)."""
+    counts = ctx.facts_now.order_by().aggregate(
+        **{
+            f"d{index}": Count(
+                NullIf(KeyTextTransform(key, "attrs"), Value("")), distinct=True
+            )
+            for index, key in enumerate(FALLBACK_KEYS)
+        }
+    )
     props = []
-    for key in FALLBACK_KEYS:
-        distinct = list(
-            ctx.facts_now.annotate(cv=KeyTextTransform(key, "attrs"))
-            .exclude(cv=None)
-            .exclude(cv="")
-            .order_by()
-            .values_list("cv", flat=True)
-            .distinct()[:2]
-        )
-        if len(distinct) >= 2:
+    for index, key in enumerate(FALLBACK_KEYS):
+        if int(counts.get(f"d{index}") or 0) >= 2:
             props.append(
                 {
                     "key": key,
