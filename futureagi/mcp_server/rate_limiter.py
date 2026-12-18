@@ -206,6 +206,20 @@ def get_rate_limit_tier(organization) -> str:
         return "free"
 
 
+def _day_bucket(now_dt: datetime.datetime) -> str:
+    """UTC calendar day the request belongs to, as ``YYYY-MM-DD``."""
+    return now_dt.strftime("%Y-%m-%d")
+
+
+def _day_key(organization_id: str, now_dt: datetime.datetime) -> str:
+    """Cache key for an org's daily counter, stamped with the UTC calendar day.
+
+    Stamping the calendar day into the key ensures the daily quota resets at
+    UTC midnight even if a previous day's key lingers briefly past expiry.
+    """
+    return f"mcp_rl:day:{organization_id}:{_day_bucket(now_dt)}"
+
+
 def _seconds_until_utc_midnight(now_dt: datetime.datetime) -> int:
     midnight = (now_dt + datetime.timedelta(days=1)).replace(
         hour=0, minute=0, second=0, microsecond=0
@@ -408,9 +422,12 @@ def check_rate_limit(organization_id: str, tier: str) -> None:
     limits = RATE_LIMITS.get(tier, RATE_LIMITS["free"])
     now = time.time()
     now_dt = datetime.datetime.now(datetime.UTC)
-    day_ttl = _seconds_until_utc_midnight(now_dt)
+    seconds_to_midnight = _seconds_until_utc_midnight(now_dt)
+    # Add 60s of slack so the key outlives the midnight boundary it tracks;
+    # once UTC midnight passes, _day_key() points to the next day's key.
+    day_ttl = seconds_to_midnight + 60
     minute_key = f"mcp_rl:min:{organization_id}"
-    day_key = f"mcp_rl:day:{organization_id}"
+    day_key = _day_key(organization_id, now_dt)
 
     outcome = _check_atomic(minute_key, day_key, limits, now, day_ttl)
     if outcome is None:
@@ -425,6 +442,6 @@ def check_rate_limit(organization_id: str, tier: str) -> None:
     if verdict == _DAY_EXCEEDED:
         raise RateLimitExceededError(
             f"Rate limit exceeded: {limits['per_day']} calls/day",
-            # The counter expires at midnight, so this is when it really resets.
-            retry_after=day_ttl,
+            # The counter resets at UTC midnight.
+            retry_after=seconds_to_midnight,
         )

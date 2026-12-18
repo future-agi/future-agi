@@ -44,6 +44,19 @@ def delegated_enabled(*, batch=False):
     return value is True or value == "true"
 
 
+def console_batch_submission_available() -> bool:
+    """Whether the console can submit a batch job through the gateway.
+
+    The gateway accepts a batch submission only with a delegated envelope and
+    batch grant, and this console sends neither, so submission is never
+    offered here, whatever the switch or the gateway's report says. The
+    gateway read reports it as ``delegated_batch_available`` and submit-batch
+    refuses with unavailable_response(batch=True). Reading and cancelling a
+    batch by its ID stay available.
+    """
+    return False
+
+
 CONSOLE_RUN_SWITCH = "AGENTCC_DELEGATED_CONSOLE_RUN_ENABLED"
 
 

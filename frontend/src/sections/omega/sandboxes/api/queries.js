@@ -1,3 +1,4 @@
+import { isRouteRefusedByGateway } from "../lib/routeCapabilities";
 import {
   CancelledError,
   isCancelledError,
@@ -62,7 +63,6 @@ export const sandboxKeys = {
     ...rest,
   ],
   environments: (scope) => ["omega-sandboxes", scope, "environments"],
-  volumes: (scope) => ["omega-sandboxes", scope, "volumes"],
   settings: (scope) => ["omega-sandboxes", scope, "settings"],
 };
 
@@ -85,6 +85,7 @@ export function isTransient(error) {
  * did not answer properly: it may answer next time, and a read changes nothing.
  */
 const retry = (count, error) =>
+  !isRouteRefusedByGateway(error) &&
   (isTransient(error) || isSandboxMachineDown(error)) &&
   count < (error.status === 401 ? 1 : 2);
 
@@ -104,6 +105,14 @@ export function newIdempotencyKey() {
   return `fa-sbx-${random}`;
 }
 
+export function pollIntervalUnlessGatewayRefused(intervalMs, enabled = true) {
+  return (query) => {
+    if (!enabled) return false;
+    if (isRouteRefusedByGateway(query?.state?.error)) return false;
+    return intervalMs;
+  };
+}
+
 export function useSandboxList({ recovery = false } = {}) {
   const api = useSandboxesApi();
   const scope = useScope();
@@ -119,7 +128,7 @@ export function useSandboxList({ recovery = false } = {}) {
     // A recovery owner can only use an answer issued for this visit. Query
     // cache freshness must not defer that first read until the list poll.
     ...(recovery ? { refetchOnMount: "always" } : {}),
-    refetchInterval: LIST_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(LIST_POLL_MS),
   });
 }
 
@@ -136,7 +145,7 @@ export function useSandbox(id, { recovery = false } = {}) {
       recovery,
     ),
     enabled: Boolean(id),
-    refetchInterval: DETAIL_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(DETAIL_POLL_MS),
   });
 }
 
@@ -242,7 +251,7 @@ export function useActivity(id) {
     // EE's account ids and system actor names stay out of the page.
     select: withActorWords,
     enabled: Boolean(id),
-    refetchInterval: DETAIL_POLL_MS,
+    refetchInterval: pollIntervalUnlessGatewayRefused(DETAIL_POLL_MS),
     retry,
   });
 }
@@ -254,7 +263,7 @@ export function useSandboxMetrics(id, enabled = true) {
     queryKey: sandboxKeys.sub(scope, id, "metrics"),
     queryFn: ({ signal }) => api.metrics(id, { signal }),
     enabled: Boolean(id) && Boolean(enabled) && typeof api.metrics === "function",
-    refetchInterval: enabled ? 5_000 : false,
+    refetchInterval: pollIntervalUnlessGatewayRefused(5_000, enabled),
     retry: false,
   });
 }
@@ -269,17 +278,6 @@ export function useSandboxServices(id, enabled = true) {
       Boolean(id) && Boolean(enabled) && typeof api.services === "function",
     refetchInterval: (query) =>
       enabled && !query.state.error ? DETAIL_POLL_MS : false,
-    retry: false,
-  });
-}
-
-export function useSandboxVolumes(enabled = true) {
-  const api = useSandboxesApi();
-  const scope = useScope();
-  return useQuery({
-    queryKey: sandboxKeys.volumes(scope),
-    queryFn: ({ signal }) => api.volumes({ signal }),
-    enabled: Boolean(enabled) && typeof api.volumes === "function",
     retry: false,
   });
 }

@@ -1,6 +1,10 @@
-"""The prompt and model ramp statements run on a real ClickHouse: each keeps
-only the project's LLM spans in the window, and the unlinked span keeps the
-template version it sent."""
+"""The prompt, model and tool statements run on a real ClickHouse: each keeps
+only the project's spans of its type in the window, the unlinked span keeps
+the template version it sent, and the tool read counts each tool's latest live
+spans per hour and refuses more groups than its cap. The eval hash statements
+run on both eval logger tables: the column lookup counts the hash columns as
+they are added, and the hash read keeps only live, scored rows of the asked
+configs in the window."""
 
 from __future__ import annotations
 
@@ -8,8 +12,12 @@ import uuid
 from datetime import datetime, timedelta
 
 import pytest
+from clickhouse_driver.errors import ServerException
 
 from conftest import _ch_test_native_client, _ch_test_owned_database
+from tracer.services.clickhouse.read_budget import (
+    is_clickhouse_api_read_unavailable_error,
+)
 from tracer.services.clickhouse.v2.query_builders import why_events
 
 pytestmark = pytest.mark.integration
@@ -26,6 +34,7 @@ CREATE TABLE spans (
     observation_type String,
     start_time DateTime64(6, 'UTC'),
     id String,
+    name String DEFAULT '',
     prompt_version_id Nullable(UUID),
     attrs_string Map(LowCardinality(String), String) DEFAULT map(),
     status String DEFAULT 'OK',
@@ -62,6 +71,24 @@ ROWS = [
     (OTHER, "llm", H0, "d", VERSION, {}, "gpt-4o", "openai"),
     (PROJECT, "llm", H0 - timedelta(days=3), "e", VERSION, {}, "gpt-4o", "openai"),
 ]
+MINUTE = timedelta(minutes=1)
+TOOL_COLUMNS = (
+    "INSERT INTO spans (project_id, observation_type, start_time, id, name,"
+    " status, latency_ms, is_deleted, _version) VALUES"
+)
+# Two tools of the project in one hour, one of them again the next hour; one
+# latency per tool and hour, so the slowest 1 in 20 is exact. The other
+# project's span and the span before the window are not read.
+TOOLS = [
+    (PROJECT, "tool", H0, "s1", "search", "OK", 300, 0, 1),
+    (PROJECT, "tool", H0 + 10 * MINUTE, "s2", "search", "ERROR", 300, 0, 1),
+    (PROJECT, "tool", H0 + 30 * MINUTE, "f1", "fetch", "OK", 50, 0, 1),
+    (PROJECT, "tool", H0 + timedelta(hours=1), "s3", "search", "OK", 200, 0, 1),
+    (OTHER, "tool", H0, "x1", "search", "ERROR", 900, 0, 1),
+    (PROJECT, "tool", H0 - timedelta(days=3), "s0", "search", "OK", 700, 0, 1),
+]
+# A live span, deleted later in a part of its own that is never merged.
+GONE = (PROJECT, "tool", H0 + 20 * MINUTE, "gone", "search", "ERROR", 5000)
 
 
 @pytest.fixture(scope="module")
@@ -69,19 +96,28 @@ def ch():
     with _ch_test_owned_database("test_why_events_") as database:
         with _ch_test_native_client(database=database) as client:
             client.execute(SPANS_DDL)
+            # Every version stays in its own part, so the read itself must
+            # keep only the latest one.
+            client.execute("SYSTEM STOP MERGES spans")
             client.execute(
                 "INSERT INTO spans (project_id, observation_type, start_time, id,"
                 " prompt_version_id, attrs_string, model, provider) VALUES",
                 ROWS,
             )
+            client.execute(TOOL_COLUMNS, [*TOOLS, (*GONE, 0, 1)])
+            client.execute(TOOL_COLUMNS, [(*GONE, 1, 2)])
             yield client
+
+
+def fetch(client, sql, params):
+    rows, columns = client.execute(sql, params, with_column_types=True)
+    names = [name for name, _ in columns]
+    return [dict(zip(names, row, strict=True)) for row in rows]
 
 
 def run(client, build):
     sql, params = build(PROJECT, H0 - timedelta(hours=1), H0 + timedelta(hours=2))
-    rows, columns = client.execute(sql, params, with_column_types=True)
-    names = [name for name, _ in columns]
-    return [dict(zip(names, row, strict=True)) for row in rows]
+    return fetch(client, sql, params)
 
 
 def test_prompt_reads_split_linked_and_unlinked_llm_spans(ch):
@@ -102,3 +138,210 @@ def test_model_ramp_reads_the_project_hourly_llm_counts(ch):
         ("gpt-4o", "openai", 1),
         ("claude", "", 1),
     ]
+
+
+CONFIG = uuid.UUID("00000000-0000-4000-8000-0000000000c1")
+OTHER_CONFIG = uuid.UUID("00000000-0000-4000-8000-0000000000c2")
+
+# The eval logger columns the hash statements read, without the hash columns.
+EVAL_V2_DDL = """
+CREATE TABLE tracer_eval_logger_v2 (
+    id UUID,
+    custom_eval_config_id UUID,
+    created_at DateTime64(3, 'UTC'),
+    updated_at DateTime64(3, 'UTC') DEFAULT created_at,
+    error UInt8 DEFAULT 0,
+    output_str Nullable(String),
+    is_deleted UInt8 DEFAULT 0,
+    _version UInt64
+) ENGINE = ReplacingMergeTree(_version, is_deleted)
+ORDER BY (custom_eval_config_id, created_at, id)
+"""
+EVAL_LEGACY_DDL = """
+CREATE TABLE tracer_eval_logger (
+    id UUID,
+    custom_eval_config_id UUID,
+    created_at DateTime64(6, 'UTC'),
+    updated_at DateTime64(6, 'UTC') DEFAULT created_at,
+    config_hash Nullable(String),
+    status Nullable(String),
+    error UInt8 DEFAULT 0,
+    output_str Nullable(String),
+    deleted UInt8 DEFAULT 0,
+    _peerdb_is_deleted UInt8 DEFAULT 0,
+    _peerdb_version Int64
+) ENGINE = ReplacingMergeTree(_peerdb_version)
+ORDER BY (custom_eval_config_id, created_at, id)
+"""
+
+
+def eval_id(n):
+    return uuid.UUID(f"00000000-0000-4000-8000-0000000001{n:02d}")
+
+
+def has_hash_column(client, table):
+    return fetch(client, *why_events.eval_hash_column_query(table))[0]["n"]
+
+
+def hash_rows(client, table):
+    sql, params = why_events.eval_hash_query(
+        [CONFIG], H0 - timedelta(hours=1), H0 + timedelta(hours=2), table
+    )
+    return fetch(client, sql, params)
+
+
+def hash_counts(client, table):
+    return sorted(
+        (r["hour"].replace(tzinfo=None), r["config_id"], r["definition_hash"], r["n"])
+        for r in hash_rows(client, table)
+    )
+
+
+def first_scored(client, table, definition):
+    [row] = [r for r in hash_rows(client, table) if r["definition_hash"] == definition]
+    return row["first_at"].replace(tzinfo=None)
+
+
+EXPECTED_COUNTS = [
+    (H0, str(CONFIG), "aaa", 2),
+    (H0 + timedelta(hours=1), str(CONFIG), "", 1),
+    (H0 + timedelta(hours=1), str(CONFIG), "bbb", 1),
+]
+
+
+def test_eval_hash_reads_on_the_v2_table(ch):
+    table = "tracer_eval_logger_v2"
+    ch.execute(EVAL_V2_DDL)
+    assert has_hash_column(ch, table) == 0
+    ch.execute(f"ALTER TABLE {table} ADD COLUMN config_hash Nullable(String)")
+    assert has_hash_column(ch, table) == 1
+    ch.execute(
+        f"ALTER TABLE {table} ADD COLUMN status LowCardinality(String)"
+        " DEFAULT 'completed'"
+    )
+    assert has_hash_column(ch, table) == len(why_events.EVAL_HASH_COLUMNS)
+    later = H0 + timedelta(hours=1, minutes=5)
+    insert = (
+        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, config_hash,"
+        " is_deleted, _version) VALUES"
+    )
+    ch.execute(
+        insert,
+        [
+            (eval_id(1), CONFIG, H0, "aaa", 0, 1),
+            (eval_id(2), CONFIG, H0, "old", 0, 1),
+            (eval_id(3), CONFIG, later, "bbb", 0, 1),
+            (eval_id(4), CONFIG, later, None, 0, 1),
+            (eval_id(5), CONFIG, H0, "aaa", 0, 1),
+            # Another config, and a row outside the window.
+            (eval_id(6), OTHER_CONFIG, H0, "aaa", 0, 1),
+            (eval_id(7), CONFIG, H0 - timedelta(days=1), "aaa", 0, 1),
+        ],
+    )
+    # Newer versions in their own part, so the read collapses them itself:
+    # row 2 changes its hash and row 5 is deleted, so it does not count.
+    ch.execute(
+        insert,
+        [
+            (eval_id(2), CONFIG, H0, "aaa", 0, 2),
+            (eval_id(5), CONFIG, H0, "aaa", 1, 2),
+        ],
+    )
+    # Rows not scored, earlier in the hour: a hash only a pending row carries,
+    # and a failed row of a hash that was scored later in the hour.
+    hour = H0 + timedelta(hours=1)
+    ch.execute(
+        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, config_hash,"
+        " status, error, is_deleted, _version) VALUES",
+        [
+            (eval_id(8), CONFIG, hour, "ccc", "pending", 0, 0, 1),
+            (eval_id(9), CONFIG, hour, "bbb", "completed", 1, 0, 1),
+        ],
+    )
+    # Row 3 was queued at ``later`` and scored after: when bbb was first scored.
+    scored = later + timedelta(minutes=10)
+    ch.execute(
+        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, updated_at,"
+        " config_hash, is_deleted, _version) VALUES",
+        [(eval_id(3), CONFIG, later, scored, "bbb", 0, 2)],
+    )
+    assert hash_counts(ch, table) == EXPECTED_COUNTS
+    assert first_scored(ch, table, "bbb") == scored
+
+
+def test_eval_hash_reads_on_the_legacy_table(ch):
+    table = "tracer_eval_logger"
+    ch.execute(EVAL_LEGACY_DDL)
+    assert has_hash_column(ch, table) == len(why_events.EVAL_HASH_COLUMNS)
+    later = H0 + timedelta(hours=1, minutes=5)
+    insert = (
+        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, config_hash,"
+        " deleted, _peerdb_is_deleted, _peerdb_version) VALUES"
+    )
+    ch.execute(
+        insert,
+        [
+            (eval_id(1), CONFIG, H0, "aaa", 0, 0, 1),
+            (eval_id(2), CONFIG, H0, "aaa", 0, 0, 1),
+            (eval_id(3), CONFIG, later, "bbb", 0, 0, 1),
+            (eval_id(4), CONFIG, later, None, 0, 0, 1),
+            (eval_id(5), CONFIG, H0, "aaa", 0, 0, 1),
+            (eval_id(6), CONFIG, H0, "aaa", 0, 0, 1),
+            (eval_id(7), OTHER_CONFIG, H0, "aaa", 0, 0, 1),
+        ],
+    )
+    # Newer versions in their own part: row 5 deleted in the app, row 6
+    # removed by the sync. Neither counts.
+    ch.execute(
+        insert,
+        [
+            (eval_id(5), CONFIG, H0, "aaa", 1, 0, 2),
+            (eval_id(6), CONFIG, H0, "aaa", 0, 1, 2),
+        ],
+    )
+    # Rows not scored, earlier in the hour: a hash only a skipped row carries,
+    # and a failed row of a hash that was scored later in the hour.
+    hour = H0 + timedelta(hours=1)
+    ch.execute(
+        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, config_hash,"
+        " status, error, deleted, _peerdb_is_deleted, _peerdb_version) VALUES",
+        [
+            (eval_id(8), CONFIG, hour, "ccc", "skipped", 0, 0, 0, 1),
+            (eval_id(9), CONFIG, hour, "bbb", "", 1, 0, 0, 1),
+        ],
+    )
+    # Row 3 was queued at ``later`` and scored after: when bbb was first scored.
+    scored = later + timedelta(minutes=10)
+    ch.execute(
+        f"INSERT INTO {table} (id, custom_eval_config_id, created_at, updated_at,"
+        " config_hash, deleted, _peerdb_is_deleted, _peerdb_version) VALUES",
+        [(eval_id(3), CONFIG, later, scored, "bbb", 0, 0, 2)],
+    )
+    assert hash_counts(ch, table) == EXPECTED_COUNTS
+    assert first_scored(ch, table, "bbb") == scored
+
+
+def test_tool_read_counts_each_tools_latest_live_spans_per_hour(ch):
+    rows = run(ch, why_events.tool_shift_query)
+    # The unnamed tool span, the other project's span, the span before the
+    # window and the deleted span are not counted.
+    found = sorted(
+        (r["hour"].replace(tzinfo=None), r["tool"], r["n"], r["errors"], r["p95_ms"])
+        for r in rows
+    )
+    assert found == [
+        (H0, "fetch", 1, 0, 50.0),
+        (H0, "search", 2, 1, 300.0),
+        (H0 + timedelta(hours=1), "search", 1, 0, 200.0),
+    ]
+
+
+def test_tool_read_refuses_more_groups_than_its_cap(ch):
+    sql, params = why_events.tool_shift_query(
+        PROJECT, H0 - timedelta(hours=1), H0 + timedelta(hours=2)
+    )
+    assert params["group_rows"] == why_events.MAX_RESULT_ROWS
+    with pytest.raises(ServerException) as refused:
+        ch.execute(sql, {**params, "group_rows": 1})
+    # The lane reads unavailable, as for any read over its budget.
+    assert is_clickhouse_api_read_unavailable_error(refused.value)

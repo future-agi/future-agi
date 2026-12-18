@@ -25,8 +25,8 @@ function sdkSnippetFor(image) {
     ? image.exposedPorts.join(", ")
     : "8000";
   return [
-    "# Python SDK (omega_client)",
-    "from omega_client import Sandbox",
+    "# Python SDK (futureagi)",
+    "from fi.sandbox import Sandbox",
     "",
     `with Sandbox.create(image="${imageRef}", cpu=2, memory_mb=4096${image.gpuRequired ? ', gpu="L4"' : ""}) as sbx:`,
     '    print(sbx.exec("uname -a").stdout)',
