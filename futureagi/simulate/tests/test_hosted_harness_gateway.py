@@ -17873,6 +17873,7 @@ def test_start_chat_sandbox_discards_sandbox_safely_when_lease_expired_mid_start
                 issue_ephemeral_sandbox_key(
                     run_id=f"chat-{conversation.id}",
                     models=["openai/gpt-4o-mini"],
+                    organization_id=organization.id,
                     ttl_seconds=600,
                 )
 
