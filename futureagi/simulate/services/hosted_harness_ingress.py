@@ -30,6 +30,7 @@ from simulate.services.sandbox_relay import (
     RESPONSE_HEADERS_TO_SKIP,
     RelayDeadlineExceededError,
     RelayResponseTooLargeError,
+    invalidate_sandbox_preview,
     read_bounded_response,
     relay_deadline_guard,
     sandbox_preview,
@@ -376,73 +377,114 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
 
     upstream = None
     try:
-        preview = sandbox_preview(
-            str(attempt.provider_ref),
-            grant.port,
-            expires_in_seconds=max(60, int(grant.expires_at - time())),
-        )
         deadline = monotonic() + _RELAY_DEADLINE_SECONDS
-        dest_url = target_url(
-            preview.url,
-            target_path,
-            request.META.get("QUERY_STRING", ""),
-        )
-        headers = _request_headers(request, preview.headers)
-        if requests.request is _DEFAULT_REQUESTS_REQUEST:
-            with (
-                requests.Session() as http,
-                relay_deadline_guard(http, deadline, clock=monotonic) as aborted,
-            ):
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    raise RelayDeadlineExceededError("upstream response timed out")
-                connect_to = min(_RELAY_TIMEOUT[0], remaining)
-                read_to = min(_RELAY_TIMEOUT[1], remaining)
+        preview_ttl = max(60, int(grant.expires_at - time()))
+        for relay_attempt in range(2):
+            if relay_attempt == 0:
+                preview = sandbox_preview(
+                    str(attempt.provider_ref),
+                    grant.port,
+                    expires_in_seconds=preview_ttl,
+                )
+            else:
+                invalidate_sandbox_preview(str(attempt.provider_ref), grant.port)
                 try:
-                    upstream = http.request(
+                    preview = sandbox_preview(
+                        str(attempt.provider_ref),
+                        grant.port,
+                        expires_in_seconds=preview_ttl,
+                        bypass_cache=True,
+                    )
+                except TypeError:
+                    preview = sandbox_preview(
+                        str(attempt.provider_ref),
+                        grant.port,
+                        expires_in_seconds=preview_ttl,
+                    )
+            dest_url = target_url(
+                preview.url,
+                target_path,
+                request.META.get("QUERY_STRING", ""),
+            )
+            headers = _request_headers(request, preview.headers)
+            try:
+                if requests.request is _DEFAULT_REQUESTS_REQUEST:
+                    with (
+                        requests.Session() as http,
+                        relay_deadline_guard(
+                            http, deadline, clock=monotonic
+                        ) as aborted,
+                    ):
+                        remaining = deadline - monotonic()
+                        if remaining <= 0:
+                            raise RelayDeadlineExceededError(
+                                "upstream response timed out"
+                            )
+                        connect_to = min(_RELAY_TIMEOUT[0], remaining)
+                        read_to = min(_RELAY_TIMEOUT[1], remaining)
+                        try:
+                            upstream = http.request(
+                                request.method,
+                                dest_url,
+                                headers=headers,
+                                data=body,
+                                timeout=(connect_to, read_to),
+                                allow_redirects=False,
+                                stream=True,
+                            )
+                        except (requests.RequestException, OSError) as exc:
+                            if aborted.is_set() or monotonic() >= deadline:
+                                raise RelayDeadlineExceededError(
+                                    "upstream response timed out"
+                                ) from exc
+                            raise
+                        if relay_attempt == 0 and upstream.status_code in (401, 403):
+                            if callable(getattr(upstream, "close", None)):
+                                upstream.close()
+                            upstream = None
+                            continue
+                        content = read_bounded_response(
+                            upstream,
+                            method=request.method,
+                            max_bytes=MAX_RESPONSE_BYTES,
+                            deadline=deadline,
+                            aborted=aborted,
+                            clock=monotonic,
+                        )
+                        status_code = upstream.status_code
+                        upstream_headers = upstream.headers
+                else:
+                    upstream = requests.request(
                         request.method,
                         dest_url,
                         headers=headers,
                         data=body,
-                        timeout=(connect_to, read_to),
+                        timeout=_RELAY_TIMEOUT,
                         allow_redirects=False,
                         stream=True,
                     )
-                except (requests.RequestException, OSError) as exc:
-                    if aborted.is_set() or monotonic() >= deadline:
-                        raise RelayDeadlineExceededError(
-                            "upstream response timed out"
-                        ) from exc
-                    raise
-                content = read_bounded_response(
-                    upstream,
-                    method=request.method,
-                    max_bytes=MAX_RESPONSE_BYTES,
-                    deadline=deadline,
-                    aborted=aborted,
-                    clock=monotonic,
-                )
-                status_code = upstream.status_code
-                upstream_headers = upstream.headers
-        else:
-            upstream = requests.request(
-                request.method,
-                dest_url,
-                headers=headers,
-                data=body,
-                timeout=_RELAY_TIMEOUT,
-                allow_redirects=False,
-                stream=True,
-            )
-            content = read_bounded_response(
-                upstream,
-                method=request.method,
-                max_bytes=MAX_RESPONSE_BYTES,
-                deadline=deadline,
-                clock=monotonic,
-            )
-            status_code = upstream.status_code
-            upstream_headers = upstream.headers
+                    if relay_attempt == 0 and upstream.status_code in (401, 403):
+                        if callable(getattr(upstream, "close", None)):
+                            upstream.close()
+                        upstream = None
+                        continue
+                    content = read_bounded_response(
+                        upstream,
+                        method=request.method,
+                        max_bytes=MAX_RESPONSE_BYTES,
+                        deadline=deadline,
+                        clock=monotonic,
+                    )
+                    status_code = upstream.status_code
+                    upstream_headers = upstream.headers
+                break
+            except requests.RequestException:
+                if upstream is not None and callable(getattr(upstream, "close", None)):
+                    upstream.close()
+                    upstream = None
+                if relay_attempt == 0 and monotonic() < deadline:
+                    continue
+                raise
     except RelayResponseTooLargeError:
         return HttpResponse("upstream response is too large", status=502)
     except RelayDeadlineExceededError:
