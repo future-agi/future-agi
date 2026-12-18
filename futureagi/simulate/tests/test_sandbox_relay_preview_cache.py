@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import ast
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from simulate.services import hosted_harness_ingress, sandbox_relay
-from simulate.services.hosted_sandbox.base import SandboxPreview
+from simulate.services.hosted_sandbox.base import (
+    SandboxNotFoundError,
+    SandboxPreview,
+)
 
 
 class _DictCache:
@@ -250,3 +255,75 @@ def test_read_bounded_response_stops_streaming_at_max_response_bytes():
         deadline=time.monotonic() + 10.0,
     )
     assert data == b"hello world"
+
+
+def test_sandbox_preview_evicts_cache_on_sandbox_not_found(monkeypatch):
+    fake_cache = _DictCache()
+    provider, calls = _fake_provider()
+    alive = {"sbx-1": True}
+    orig_get = provider.get
+
+    def maybe_get(ref: str, *, request_timeout: int = 30):
+        if not alive.get(ref, False):
+            raise SandboxNotFoundError(f"sandbox {ref} gone")
+        return orig_get(ref, request_timeout=request_timeout)
+
+    monkeypatch.setattr(provider, "get", maybe_get)
+    monkeypatch.setattr(sandbox_relay, "cache", fake_cache)
+    monkeypatch.setattr(
+        sandbox_relay.hosted_sandbox, "get_sandbox_provider", lambda: provider
+    )
+
+    first = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=300)
+    assert first.url.startswith("https://")
+    assert len(fake_cache.store) == 1
+
+    # Sandbox disappears: a bypass probe must raise SandboxNotFoundError AND evict the stale entry.
+    alive["sbx-1"] = False
+    with pytest.raises(SandboxNotFoundError):
+        sandbox_relay.sandbox_preview(
+            "sbx-1", 8080, expires_in_seconds=60, bypass_cache=True
+        )
+    assert fake_cache.store == {}
+
+    # Subsequent non-bypass lookup must also observe SandboxNotFoundError rather than stale cache.
+    with pytest.raises(SandboxNotFoundError):
+        sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=60)
+    assert calls["get"] == 1
+
+
+def test_rl_sessions_sandbox_gone_bypasses_preview_cache_and_drop_preview_evicts():
+    src = (
+        Path(__file__).resolve().parents[1] / "services" / "rl_sessions.py"
+    ).read_text()
+    tree = ast.parse(src)
+    funcs = {
+        node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+    }
+
+    assert "_sandbox_gone" in funcs
+    sandbox_gone_calls = [
+        node
+        for node in ast.walk(funcs["_sandbox_gone"])
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "sandbox_preview"
+    ]
+    assert len(sandbox_gone_calls) == 1
+    bypass_kw = next(
+        (kw for kw in sandbox_gone_calls[0].keywords if kw.arg == "bypass_cache"),
+        None,
+    )
+    assert (
+        bypass_kw is not None
+        and isinstance(bypass_kw.value, ast.Constant)
+        and bypass_kw.value.value is True
+    ), "_sandbox_gone must pass bypass_cache=True to sandbox_preview"
+
+    assert "_drop_preview" in funcs
+    drop_calls = {
+        node.func.id
+        for node in ast.walk(funcs["_drop_preview"])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert "invalidate_sandbox_preview" in drop_calls

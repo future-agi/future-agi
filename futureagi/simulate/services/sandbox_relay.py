@@ -177,7 +177,11 @@ def sandbox_preview(
                 headers=dict(cached["headers"]),
             )
 
-    sandbox = provider.get(provider_ref, request_timeout=30)
+    try:
+        sandbox = provider.get(provider_ref, request_timeout=30)
+    except hosted_sandbox.SandboxNotFoundError:
+        invalidate_sandbox_preview(provider_ref, port, provider_name=provider_name)
+        raise
     preview = provider.create_preview_url(
         sandbox, port, expires_in_seconds=expires_in_seconds
     )
