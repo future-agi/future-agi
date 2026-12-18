@@ -109,6 +109,8 @@ export default function DesignReviewStage({
     onSourcesBusy,
     editingRule,
     setEditingRule,
+    addingRule,
+    setAddingRule,
     editingOpen,
     continuedAt,
     onContinue,
@@ -271,6 +273,13 @@ export default function DesignReviewStage({
     addEdit.mutate(
       { op: "edit", kind: "rule", id: rule.id, text },
       { onSuccess: () => setEditingRule(null), onError: showError },
+    );
+  };
+
+  const addNewRule = (text) => {
+    addEdit.mutate(
+      { op: "add", kind: "rule", text },
+      { onSuccess: () => setAddingRule(false), onError: showError },
     );
   };
 
@@ -742,7 +751,7 @@ export default function DesignReviewStage({
           ? recordsAndTools()
           : separateRecordsAndTools}
 
-        {allRules.length > 0 && (
+        {(allRules.length > 0 || editable) && (
           <ReviewSection
             label={REVIEW_COPY.rules}
             count={rules.length}
@@ -768,7 +777,10 @@ export default function DesignReviewStage({
                 .filter(Boolean)
                 .join(" · ") || null
             }
-            onCollapse={() => setEditingRule(null)}
+            onCollapse={() => {
+              setEditingRule(null);
+              setAddingRule(false);
+            }}
           >
             {allRules.map((rule, at) =>
               rule.removed ? (
@@ -789,7 +801,14 @@ export default function DesignReviewStage({
                   key={rule.id}
                   wrap
                   source={rule.edited ? sourceLabel("your_change") : null}
-                  onEdit={editable ? () => setEditingRule(rule.id) : undefined}
+                  onEdit={
+                    editable
+                      ? () => {
+                          setAddingRule(false);
+                          setEditingRule(rule.id);
+                        }
+                      : undefined
+                  }
                   editLabel={REVIEW_COPY.editNamed(REVIEW_COPY.ruleN(at + 1))}
                   onRemove={editable ? () => remove("rule", rule) : undefined}
                   removeLabel={REVIEW_COPY.removeNamed(
@@ -800,6 +819,36 @@ export default function DesignReviewStage({
                   {rule.text}
                 </ReviewLine>
               ),
+            )}
+            {editable && addingRule && (
+              <RuleEditor
+                key="rule-add"
+                rule={{ text: "" }}
+                isNew
+                busy={busy}
+                saveLabel={REVIEW_COPY.addRuleSave}
+                ariaLabel={REVIEW_COPY.addRuleLabel}
+                placeholder={REVIEW_COPY.addRulePlaceholder}
+                onCancel={() => setAddingRule(false)}
+                onSave={addNewRule}
+              />
+            )}
+            {editable && !addingRule && (
+              <Box sx={{ px: 1.5, pt: 0.75 }}>
+                <Button
+                  size="small"
+                  variant="text"
+                  disabled={busy}
+                  startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+                  onClick={() => {
+                    setEditingRule(null);
+                    setAddingRule(true);
+                  }}
+                  sx={{ color: "text.secondary" }}
+                >
+                  {REVIEW_COPY.addRule}
+                </Button>
+              </Box>
             )}
           </ReviewSection>
         )}

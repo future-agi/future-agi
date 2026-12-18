@@ -88,6 +88,25 @@ beforeEach(() => {
           { edit_id: `e${review.edits.length}`, ...edit },
         ],
       };
+    } else if (edit.op === "add") {
+      const addedId = edit.id || `rule-added-${review.rules.length + 1}`;
+      review = {
+        ...review,
+        rules: [
+          ...review.rules,
+          {
+            id: addedId,
+            text: edit.text,
+            source: "your_change",
+            edited: true,
+            removed: false,
+          },
+        ],
+        edits: [
+          ...review.edits,
+          { edit_id: `e${review.edits.length}`, ...edit, id: addedId },
+        ],
+      };
     } else {
       review = {
         ...review,
@@ -419,4 +438,62 @@ describe("DesignReviewStage removed items", () => {
       }),
     ).toBeNull();
   });
+  it("adds a new rule from the Rules section and displays From your change", async () => {
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.addRule }));
+    expect(approveButton()).toBeDisabled();
+
+    const input = screen.getByLabelText(REVIEW_COPY.addRuleLabel);
+    await user.type(input, "Never issue refunds over $500 without manager approval.");
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.addRuleSave }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/design-review/edits/"),
+        {
+          op: "add",
+          kind: "rule",
+          text: "Never issue refunds over $500 without manager approval.",
+        },
+      ),
+    );
+    expect(
+      await screen.findByText(
+        "Never issue refunds over $500 without manager approval.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("From your change")).toBeInTheDocument();
+  });
+
+  it("enforces non-empty text and MAX_RULE_LENGTH when adding a rule", async () => {
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.addRule }));
+    const addBtn = screen.getByRole("button", { name: REVIEW_COPY.addRuleSave });
+    expect(addBtn).toBeDisabled();
+
+    const input = screen.getByLabelText(REVIEW_COPY.addRuleLabel);
+    fireEvent.change(input, {
+      target: { value: "a".repeat(MAX_RULE_LENGTH + 1) },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(REVIEW_COPY.ruleTooLong);
+    expect(addBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.cancel }));
+    expect(screen.queryByLabelText(REVIEW_COPY.addRuleLabel)).not.toBeInTheDocument();
+  });
+
+  it("shows Add rule even when the proposal starts with no rules", async () => {
+    review = { ...base, rules: [] };
+    renderStage();
+    expect(
+      await screen.findByRole("button", { name: REVIEW_COPY.addRule }),
+    ).toBeInTheDocument();
+  });
+
 });
