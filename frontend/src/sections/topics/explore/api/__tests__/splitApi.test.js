@@ -98,10 +98,7 @@ describe("splitEligibility on picker properties", () => {
       { id: "output", name: "Output", category: "system", type: "string" },
       no(TEXT),
     ],
-    [
-      { id: "input", name: "input", category: "attribute", type: "string" },
-      ok,
-    ],
+    [{ id: "input", name: "input", category: "attribute", type: "string" }, ok],
     [
       {
         id: "cfg-1",

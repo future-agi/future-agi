@@ -1381,7 +1381,8 @@ PairsPanel.propTypes = {
 
 // The group a row is about: the server's own words ("Prompt v2.4"), else
 // the attribute and its value.
-const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_KEY =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNSLICED_TYPES = new Set(["eval", "bool", "boolean", "number"]);
 
 // A group as a slice of its topic's sessions ("Prompt version is v2.4"):

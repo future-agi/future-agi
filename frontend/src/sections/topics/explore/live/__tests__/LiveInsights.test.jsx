@@ -61,10 +61,7 @@ function Where() {
   return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
-const setup = (
-  view,
-  { config, filters = scope.filters, sessionsOf } = {},
-) => {
+const setup = (view, { config, filters = scope.filters, sessionsOf } = {}) => {
   const client = new QueryClient();
   if (config) client.setQueryData(topicsKeys.config("p1"), config);
   const onOpen = vi.fn();
