@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
 import ConfirmDeleteDatasets from "../ConfirmDeleteDatasets";
 import { datasetDeleteDependencies, deleteConfirmCopy } from "../datasetList";
-import { deleteConfirmCopy as headerDeleteConfirmCopy } from "src/sections/develop-detail/DevelopBar/deleteConfirmCopy";
+import { deleteConfirmCopy as baseHeaderDeleteConfirmCopy, deleteConfirmCopyWithDependencies as headerDeleteConfirmCopy } from "src/sections/develop-detail/DevelopBar/deleteConfirmCopy";
 import { fetchDatasetDeleteDependencies } from "../hooks/useDatasetDeleteDependencies";
 
 vi.mock("src/utils/axios", async (original) => {
@@ -106,6 +106,7 @@ describe("dataset deletion confirmation dependencies (real dev contract)", () =>
     expect(headerCopy.blocked).toBe(false);
     expect(headerCopy.hasUnknownDownstream).toBe(false);
     expect(headerCopy.body).toBe("This action cannot be undone.");
+    expect(baseHeaderDeleteConfirmCopy([item]).body).toBe("This action cannot be undone.");
   });
 
   it("warns about discovered leaderboards, stored results, and blocking experiments on both list and header copy", () => {

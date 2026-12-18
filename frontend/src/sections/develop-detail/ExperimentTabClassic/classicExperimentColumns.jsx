@@ -71,6 +71,7 @@ StatusChip.propTypes = { status: PropTypes.string };
 const COMPLETED_STATUSES = ["completed", "failed", "cancelled"];
 const RUNNING_STATUSES = ["running", "queued", "notstarted"];
 const NON_RERUNNABLE_TYPES = new Set(["external", "uploaded", "sdk_upload"]);
+const ClassicExperimentRowContext = React.createContext(null);
 
 export const CLASSIC_RERUN_MESSAGES = Object.freeze({
   enabled: "Rerun Experiment",
@@ -175,12 +176,54 @@ export function getClassicRerunEligibility(
   };
 }
 
-const ExperimentActions = ({
-  experimentId,
-  status,
-  experiment,
-  onRefresh,
-}) => {
+const IneligibleExperimentRerunAction = ({ reason }) => (
+  <Box
+    sx={{
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      height: "100%",
+      width: "100%",
+      gap: 1,
+    }}
+    onClick={(e) => e.stopPropagation()}
+  >
+    <CustomTooltip
+      size="small"
+      type="black"
+      arrow={true}
+      show={true}
+      title={reason || CLASSIC_RERUN_MESSAGES.ineligible}
+    >
+      <span>
+        <IconButton
+          size="small"
+          sx={{
+            border: "1px solid",
+            borderColor: "text.disabled",
+            backgroundColor: "transparent",
+            p: 0,
+          }}
+          aria-label="Rerun Experiment"
+          data-testid="classic-experiment-rerun"
+          onClick={() => {}}
+          disabled
+        >
+          <SvgColor
+            sx={{ width: 20, height: 20 }}
+            src="/assets/icons/navbar/ic_refresh.svg"
+          />
+        </IconButton>
+      </span>
+    </CustomTooltip>
+  </Box>
+);
+
+IneligibleExperimentRerunAction.propTypes = {
+  reason: PropTypes.string,
+};
+
+const ExperimentActions = ({ experimentId, status, onRefresh }) => {
   const normalizedStatus = status?.toLowerCase();
   const { stopExperiment, isStoppingExperiment } = useStopExperiment(
     experimentId,
@@ -195,11 +238,19 @@ const ExperimentActions = ({
   const canRunExp = role
     ? Boolean(RolePermission.PROTOTYPING[PERMISSIONS.RUN_EXP][role])
     : true;
+  const experiment = useContext(ClassicExperimentRowContext);
   const rerunCheck = getClassicRerunEligibility(
     experiment || { id: experimentId, status },
     { canRunExp },
   );
-  const rerunDisabled = isReRunningExperiment || !rerunCheck.eligible;
+  if (
+    !isReRunningExperiment &&
+    rerunCheck.isTerminal &&
+    canRunExp &&
+    !rerunCheck.eligible
+  ) {
+    return <IneligibleExperimentRerunAction reason={rerunCheck.reason} />;
+  }
 
   return (
     <Box
@@ -214,31 +265,38 @@ const ExperimentActions = ({
       onClick={(e) => e.stopPropagation()}
     >
       <ShowComponent
-        condition={!isReRunningExperiment && rerunCheck.isTerminal}
+        condition={
+          !isReRunningExperiment &&
+          COMPLETED_STATUSES.includes(normalizedStatus)
+        }
       >
         <CustomTooltip
           size="small"
           type="black"
           arrow={true}
           show={true}
-          title={rerunCheck.reason || CLASSIC_RERUN_MESSAGES.enabled}
+          title={
+            canRunExp
+              ? "Rerun Experiment"
+              : "Viewers can't rerun experiments. Ask a workspace admin for Member access."
+          }
         >
           <span>
             <IconButton
               size="small"
               sx={{
                 border: "1px solid",
-                borderColor: rerunDisabled ? "text.disabled" : "divider",
+                borderColor:
+                  isReRunningExperiment || !canRunExp
+                    ? "text.disabled"
+                    : "divider",
                 backgroundColor: "transparent",
                 p: 0,
               }}
               aria-label="Rerun Experiment"
               data-testid="classic-experiment-rerun"
-              onClick={() => {
-                if (rerunDisabled) return;
-                reRunExperiment();
-              }}
-              disabled={rerunDisabled}
+              onClick={() => reRunExperiment()}
+              disabled={isReRunningExperiment || !canRunExp}
             >
               <SvgColor
                 sx={{ width: 20, height: 20 }}
@@ -298,7 +356,6 @@ const ExperimentActions = ({
 ExperimentActions.propTypes = {
   experimentId: PropTypes.string,
   status: PropTypes.string,
-  experiment: PropTypes.object,
   onRefresh: PropTypes.func,
 };
 
@@ -359,12 +416,13 @@ export function useClassicExperimentColumns(refetch) {
         size: 100,
         enableSorting: false,
         cell: ({ row }) => (
+          <ClassicExperimentRowContext.Provider value={row.original}>
           <ExperimentActions
             experimentId={row.original.id}
             status={row.original.status}
-            experiment={row.original}
             onRefresh={refetch}
           />
+          </ClassicExperimentRowContext.Provider>
         ),
       },
       {

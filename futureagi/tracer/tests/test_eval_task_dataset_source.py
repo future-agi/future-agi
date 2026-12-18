@@ -281,3 +281,76 @@ def test_score_dataset_for_task_resolves_nested_mappings_for_promoted_runs():
             "missing_field": None,
         }
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("row", "path"),
+    [
+        ({"items": ["x"]}, f"items[{'9' * 5000}]"),
+        ({"items": [{"name": "x"}]}, f"items[{'9' * 5000}].name"),
+        ({"items": ["x"]}, f"items.{'9' * 5000}"),
+        ({"items": [{"name": "x"}]}, f"items.{'9' * 5000}.name"),
+        ({"items": json.dumps(["x"])}, f"items[{'9' * 5000}]"),
+        ({"items": ["x"]}, f"items[{'9' * 19}]"),
+    ],
+)
+def test_huge_nested_index_paths_return_none_without_raising(row, path):
+    assert _resolve_dataset_column_value(row, path) is None
+
+
+@pytest.mark.unit
+def test_score_dataset_for_task_handles_5000_digit_nested_index_safely():
+    dataset_id = str(uuid.uuid4())
+    org_id = str(uuid.uuid4())
+    ws_id = str(uuid.uuid4())
+    huge_bracket_path = f"items[{'9' * 5000}].name"
+    huge_dot_path = f"items.{'9' * 5000}.name"
+
+    dataset = SimpleNamespace(
+        id=dataset_id,
+        name="Huge Index Dataset",
+        organization_id=org_id,
+        workspace_id=ws_id,
+        deleted=False,
+    )
+    task = SimpleNamespace(
+        filters={
+            "source_type": SOURCE_TYPE_DATASET,
+            "dataset_id": dataset_id,
+            "column_mapping": {
+                "from_bracket": huge_bracket_path,
+                "from_dot": huge_dot_path,
+                "valid_first": "items[0].name",
+            },
+        },
+        status="pending",
+        last_run=None,
+    )
+    rows = [{"id": "row-1", "values": {"items": [{"name": "ok"}]}}]
+    captured_inputs: list[dict[str, object]] = []
+
+    def fake_scorer(*, task, dataset, row_id, inputs, raw_row):
+        captured_inputs.append(inputs)
+        return {"score": 1.0, "row_id": row_id}
+
+    result = score_dataset_for_task(
+        task,
+        organization_id=org_id,
+        workspace_id=ws_id,
+        scorer=fake_scorer,
+        dataset_lookup=lambda _ds_id: dataset,
+        row_loader=lambda _ds, **_kw: rows,
+        persist_task=lambda _t: None,
+    )
+
+    assert result["status"] == "completed"
+    assert result["newly_scored_rows"] == 1
+    assert result["failed_rows"] == 0
+    assert captured_inputs == [
+        {
+            "from_bracket": None,
+            "from_dot": None,
+            "valid_first": "ok",
+        }
+    ]

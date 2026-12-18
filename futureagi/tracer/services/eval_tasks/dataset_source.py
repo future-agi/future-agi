@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import sys
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -275,6 +276,22 @@ def resolve_tenant_scoped_dataset(
 
 
 _MISSING = object()
+_MAX_INDEX_DIGITS = 18
+
+
+def _parse_non_negative_index(raw: str) -> int | None:
+    """Parse an ASCII non-negative sequence index without raising on huge integers."""
+    if not raw or not (raw.isascii() and raw.isdigit()):
+        return None
+    if len(raw) > _MAX_INDEX_DIGITS:
+        return None
+    try:
+        idx = int(raw)
+    except (ValueError, OverflowError):
+        return None
+    if idx < 0 or idx > sys.maxsize:
+        return None
+    return idx
 
 
 def _parse_nested_path_tokens(remainder: str) -> list[tuple[str, str | int]] | None:
@@ -299,9 +316,10 @@ def _parse_nested_path_tokens(remainder: str) -> list[tuple[str, str | int]] | N
             if close_idx == -1:
                 return None
             index_str = remainder[pos + 1 : close_idx]
-            if not index_str or not (index_str.isascii() and index_str.isdigit()):
+            idx = _parse_non_negative_index(index_str)
+            if idx is None:
                 return None
-            tokens.append(("index", int(index_str)))
+            tokens.append(("index", idx))
             pos = close_idx + 1
             if pos < length and remainder[pos] not in (".", "["):
                 return None
@@ -343,11 +361,9 @@ def _traverse_nested_tokens(
                 if token not in current:
                     return _MISSING
                 current = current[token]
-            elif isinstance(current, (list, tuple)) and (
-                token.isascii() and token.isdigit()
-            ):
-                idx = int(token)
-                if idx < 0 or idx >= len(current):
+            elif isinstance(current, (list, tuple)):
+                idx = _parse_non_negative_index(token)
+                if idx is None or idx >= len(current):
                     return _MISSING
                 current = current[idx]
             else:
