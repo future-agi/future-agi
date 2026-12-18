@@ -858,6 +858,8 @@ import type {
   ExperimentRerunStartResponseApi,
   ExperimentRowDiffResponseApi,
   ExperimentRunStartResponseApi,
+  ExperimentRunTracesListParams,
+  ExperimentRunTracesResponseApi,
   ExperimentScheduleResponseApi,
   ExperimentScheduleWriteApi,
   ExperimentStatsResponseApi,
@@ -59262,6 +59264,100 @@ export const experimentRunsCompare = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(runComparisonRequestApi),
+    },
+  );
+};
+
+export type experimentRunTracesListResponse200 = {
+  data: ExperimentRunTracesResponseApi;
+  status: 200;
+};
+
+export type experimentRunTracesListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type experimentRunTracesListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type experimentRunTracesListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type experimentRunTracesListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type experimentRunTracesListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type experimentRunTracesListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type experimentRunTracesListResponseSuccess =
+  experimentRunTracesListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type experimentRunTracesListResponseError = (
+  | experimentRunTracesListResponse400
+  | experimentRunTracesListResponse403
+  | experimentRunTracesListResponse404
+  | experimentRunTracesListResponse409
+  | experimentRunTracesListResponse500
+  | experimentRunTracesListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type experimentRunTracesListResponse =
+  | experimentRunTracesListResponseSuccess
+  | experimentRunTracesListResponseError;
+
+export const getExperimentRunTracesListUrl = (
+  runId: string,
+  params?: ExperimentRunTracesListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/experiment-runs/${runId}/traces/?${stringifiedParams}`
+    : `/model-hub/experiment-runs/${runId}/traces/`;
+};
+
+/**
+ * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces. A run in another organization or workspace is 404. Performs no writes.
+ */
+export const experimentRunTracesList = async (
+  runId: string,
+  params?: ExperimentRunTracesListParams,
+  options?: RequestInit,
+): Promise<experimentRunTracesListResponse> => {
+  return apiMutator<experimentRunTracesListResponse>(
+    getExperimentRunTracesListUrl(runId, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
