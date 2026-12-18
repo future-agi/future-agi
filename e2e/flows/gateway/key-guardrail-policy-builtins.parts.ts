@@ -1,5 +1,5 @@
 import { request, type Page, type TestInfo } from '@playwright/test';
-import { test, expect } from '../../lib/fresh-actor';
+import { test, expect } from '../../lib/page-sign-in';
 import { E2E } from '../../lib/env';
 import type { TestActor } from '../../lib/provisioning';
 import type { StateProbe } from '../../lib/state-probe';
@@ -7,13 +7,13 @@ import {
   ADMIN_TOKEN,
   CACHE_HEADER,
   POLICIES,
-  POLICIES_ROUTE,
   PROVIDER,
   PUSH_POLL,
   REQUEST_ID_HEADER,
   TRIGGERED_HEADER,
   UI_READY,
   capturePolicyScreenshot,
+  openPoliciesPage,
   savePolicy,
   type BuiltinCase,
   type Check,
@@ -153,7 +153,7 @@ export async function runBuiltinFamily(
   page.on('request', observeFamilyWrite);
   try {
     await test.step(`${item.label}: retain syntax and schema drafts without writing`, async () => {
-      await page.goto(POLICIES_ROUTE);
+      await openPoliciesPage(page);
       await page.getByRole('button', { name: 'New policy', exact: true }).first().click({ timeout: UI_READY });
       await expect(parent).toBeVisible({ timeout: UI_READY });
       await parent.getByRole('textbox', { name: 'Name', exact: true }).fill(name);

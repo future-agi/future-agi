@@ -183,6 +183,7 @@ describe("Replay after the committed frame", () => {
   it("keeps Replay masking and the existing URL projection on ordinary navigation", () => {
     const filter = recordingHook();
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
+      useCompression: false,
       maskAllText: true,
       blockAllMedia: true,
       maskAttributes: [
@@ -198,7 +199,7 @@ describe("Replay after the committed frame", () => {
         "poster",
         "ping",
       ],
-      block: ["[data-sentry-block]"],
+      block: [".rr-block", ".ph-no-capture", "[data-sentry-block]"],
       beforeAddRecordingEvent: expect.any(Function),
     });
     const clean = historyFrame("/dashboard?keep=1");

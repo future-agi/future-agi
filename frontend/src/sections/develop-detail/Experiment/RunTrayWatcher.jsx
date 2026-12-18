@@ -31,6 +31,9 @@ export default function RunTrayWatcher({
   const missing =
     readFailed &&
     (error ? isMissingExperimentError(error) : lastErrorWasMissing.current);
+  const latestRef = useRef({ onMissing, onRuns, data, runIds });
+  latestRef.current = { onMissing, onRuns, data, runIds };
+
   useEffect(() => {
     if (error) lastErrorWasMissing.current = isMissingExperimentError(error);
   }, [error]);
@@ -44,8 +47,7 @@ export default function RunTrayWatcher({
   }, [experimentId, readFailed, missing, isFetching, refetch, setCheck]);
   useEffect(() => () => setCheck(experimentId, null), [experimentId, setCheck]);
   useEffect(() => {
-    if (missing) onMissing(experimentId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (missing) latestRef.current.onMissing(experimentId);
   }, [missing, experimentId]);
 
   const key = (data?.runs ?? [])
@@ -54,9 +56,16 @@ export default function RunTrayWatcher({
     .join("|");
   useEffect(() => {
     // A failed refresh can retain cached data, including a terminal status.
-    if (!readFailed && data?.runs)
-      onRuns(data.runs.filter((r) => runIds.includes(r.run_id)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const {
+      data: latestData,
+      runIds: latestRunIds,
+      onRuns: latestOnRuns,
+    } = latestRef.current;
+    if (!readFailed && latestData?.runs) {
+      latestOnRuns(
+        latestData.runs.filter((r) => latestRunIds.includes(r.run_id)),
+      );
+    }
   }, [key, readFailed]);
   return null;
 }

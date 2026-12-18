@@ -31,7 +31,7 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
         # setup, so we mock Dataset.objects.get and verify via the mock.
         self.dataset_id = "00000000-0000-0000-0000-000000000001"
 
-    @patch("model_hub.tasks.develop_dataset.Dataset.objects")
+    @patch("model_hub.tasks.develop_dataset.Dataset.no_workspace_objects")
     @patch("model_hub.tasks.develop_dataset.SyntheticTaskManager")
     def test_exception_handler_sets_status_and_failure_reason(
         self, mock_task_manager_cls, mock_dataset_objects
@@ -42,7 +42,8 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
 
         # Arrange
         mock_dataset = MagicMock(spec=Dataset)
-        mock_dataset_objects.get.return_value = mock_dataset
+        # The handler locks the row: select_for_update().filter().first().
+        mock_dataset_objects.select_for_update.return_value.filter.return_value.first.return_value = mock_dataset
         mock_task_manager = MagicMock()
         mock_task_manager_cls.return_value = mock_task_manager
 
@@ -74,7 +75,7 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
         # task_manager being None.
         mock_task_manager.clear_task_data.assert_not_called()
 
-    @patch("model_hub.tasks.develop_dataset.Dataset.objects")
+    @patch("model_hub.tasks.develop_dataset.Dataset.no_workspace_objects")
     @patch("model_hub.tasks.develop_dataset.SyntheticTaskManager")
     def test_exception_handler_hides_internal_error_details(
         self, mock_task_manager_cls, mock_dataset_objects
@@ -84,7 +85,8 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
         from model_hub.tasks.develop_dataset import create_synthetic_dataset
 
         mock_dataset = MagicMock(spec=Dataset)
-        mock_dataset_objects.get.return_value = mock_dataset
+        # The handler locks the row: select_for_update().filter().first().
+        mock_dataset_objects.select_for_update.return_value.filter.return_value.first.return_value = mock_dataset
         mock_task_manager_cls.return_value = MagicMock()
 
         side_effect = RuntimeError(
@@ -109,7 +111,7 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
         assert "sk-secret" not in mock_dataset.failure_reason  # noqa: PT017
         assert "db-internal" not in mock_dataset.failure_reason  # noqa: PT017
 
-    @patch("model_hub.tasks.develop_dataset.Dataset.objects")
+    @patch("model_hub.tasks.develop_dataset.Dataset.no_workspace_objects")
     @patch("model_hub.tasks.develop_dataset.SyntheticTaskManager")
     def test_exception_handler_maps_usage_limit_to_fixed_message(
         self, mock_task_manager_cls, mock_dataset_objects
@@ -119,7 +121,8 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
         from model_hub.tasks.develop_dataset import create_synthetic_dataset
 
         mock_dataset = MagicMock(spec=Dataset)
-        mock_dataset_objects.get.return_value = mock_dataset
+        # The handler locks the row: select_for_update().filter().first().
+        mock_dataset_objects.select_for_update.return_value.filter.return_value.first.return_value = mock_dataset
         mock_task_manager_cls.return_value = MagicMock()
 
         side_effect = SyntheticDataUsageLimitExceeded("plan quota 0/100 left")
@@ -141,7 +144,7 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
             mock_dataset.failure_reason == SYNTHETIC_USAGE_LIMIT_MESSAGE
         )
 
-    @patch("model_hub.tasks.develop_dataset.Dataset.objects")
+    @patch("model_hub.tasks.develop_dataset.Dataset.no_workspace_objects")
     @patch("model_hub.tasks.develop_dataset.SyntheticTaskManager")
     def test_exception_handler_still_raises_after_persisting(
         self, mock_task_manager_cls, mock_dataset_objects
@@ -151,7 +154,8 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
         from model_hub.tasks.develop_dataset import create_synthetic_dataset
 
         mock_dataset = MagicMock(spec=Dataset)
-        mock_dataset_objects.get.return_value = mock_dataset
+        # The handler locks the row: select_for_update().filter().first().
+        mock_dataset_objects.select_for_update.return_value.filter.return_value.first.return_value = mock_dataset
         mock_task_manager_cls.return_value = MagicMock()
 
         original_error = RuntimeError("agent execution failed")
@@ -170,7 +174,7 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
 
         assert exc_info.value is original_error
 
-    @patch("model_hub.tasks.develop_dataset.Dataset.objects")
+    @patch("model_hub.tasks.develop_dataset.Dataset.no_workspace_objects")
     @patch("model_hub.tasks.develop_dataset.SyntheticTaskManager")
     def test_exception_handler_survives_dataset_lookup_failure(
         self, mock_task_manager_cls, mock_dataset_objects
@@ -179,9 +183,9 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
         error and re-raises the original – it must not double-fault."""
         from model_hub.tasks.develop_dataset import create_synthetic_dataset
 
-        # Dataset.objects.get raises, so the except block's inner try/except
-        # kicks in.
-        mock_dataset_objects.get.side_effect = Dataset.DoesNotExist(
+        # The locked dataset lookup raises, so the except block's inner
+        # try/except kicks in.
+        mock_dataset_objects.select_for_update.return_value.filter.return_value.first.side_effect = Dataset.DoesNotExist(
             "Dataset matching query does not exist."
         )
         mock_task_manager_cls.return_value = MagicMock()
