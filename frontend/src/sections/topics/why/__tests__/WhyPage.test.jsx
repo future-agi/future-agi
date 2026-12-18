@@ -2101,7 +2101,12 @@ describe("A topic's toolbar", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Resolution rate", "Escalation rate"]);
+    ).toEqual([
+      "Resolution rate",
+      "Escalation rate",
+      // The lens has no eval measure: the Evals group says why.
+      "No evals score this topic yet",
+    ]);
     expect(
       state.liveReads.find((read) => read.kind === "measures"),
     ).toMatchObject({
