@@ -136,7 +136,7 @@ def test_drift_moves_resolved_units_to_unresolved():
         (0.61, 0.13, 0.07, 0.19)
     )
     assert scenarios.drifted((0.5, 0.2, 0.2, 0.1), 0.0) == (0.5, 0.2, 0.2, 0.1)
-    assert seed.CODING.release.drift == 0.10
+    assert seed.CODING.release.drift == 0.08
     assert seed.SUPPORT.release.drift == 0.0
 
 
