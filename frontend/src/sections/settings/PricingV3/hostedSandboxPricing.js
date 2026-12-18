@@ -221,18 +221,18 @@ export const SECURITY_PACK_ADDON = Object.freeze({
   bullets: Object.freeze([
     "SAML SSO & Custom RBAC roles",
     "HIPAA BAA & cryptographic ZDR attestation",
-    "Inline PII/PHI vault masking & IP allow-list",
+    "Inline PII/PHI vault masking",
     "Audit-log export & scheduled SIEM / data-lake export",
   ]),
 });
 
-// Dedicated Warm Pool add-on (50 warm-pool microVMs per pack), optional on Team & Business.
+// Dedicated Warm Pool add-on (50 warm-pool isolated containers per pack), optional on Team & Business.
 // Keeps BURST_PACK_ADDON and WARM_POOL_ADDON exports and API key aliases working while
-// accurately reflecting what the pack reserves (50 warm-pool microVMs, not concurrency slots).
+// accurately reflecting what the pack reserves (50 warm-pool isolated containers, not concurrency slots).
 export const BURST_PACK_ADDON = Object.freeze({
   key: "concurrency_burst_pack",
   warmPoolKey: "warm_pools",
-  name: "Dedicated Warm Pool (50 warm-pool microVMs)",
+  name: "Dedicated Warm Pool (50 warm-pool isolated containers)",
   shortName: "Dedicated Warm Pool",
   eligiblePlans: Object.freeze(["team", "business"]),
   monthlyFeeUsd: 200,
@@ -387,15 +387,30 @@ export function resolveCatalogAddons(pricingV2) {
       ? Number(liveBurst.max_quantity)
       : BURST_PACK_ADDON.maxPacks;
 
+  const liveSecurityFeatures = Array.isArray(liveSecurity?.features)
+    ? liveSecurity.features
+    : [];
+  const includesIpAllowlist = liveSecurityFeatures.includes("ip_allowlist");
+  const securityBullets = includesIpAllowlist
+    ? Object.freeze([
+        "SAML SSO & Custom RBAC roles",
+        "HIPAA BAA & cryptographic ZDR attestation",
+        "Inline PII/PHI vault masking & IP allow-list",
+        "Audit-log export & scheduled SIEM / data-lake export",
+      ])
+    : SECURITY_PACK_ADDON.bullets;
+
   return {
     securityPack: Object.freeze({
       ...SECURITY_PACK_ADDON,
       monthlyFeeUsd: securityMonthlyUsd,
       priceLabel: `+$${securityMonthlyUsd.toLocaleString("en-US")}/mo`,
+      includesIpAllowlist,
+      bullets: securityBullets,
     }),
     burstPack: Object.freeze({
       ...BURST_PACK_ADDON,
-      name: `Dedicated Warm Pool (${sandboxesPerPack} warm-pool microVMs)`,
+      name: `Dedicated Warm Pool (${sandboxesPerPack} warm-pool isolated containers)`,
       monthlyFeeUsd: burstMonthlyUsd,
       sandboxesPerPack,
       maxPacks,

@@ -1,7 +1,8 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -70,6 +71,11 @@ vi.mock("src/utils/axios", async (importOriginal) => {
 const testTheme = createTheme({ palette: palette("light"), typography });
 let client;
 
+function LocationProbe() {
+  const { search } = useLocation();
+  return <output data-testid="location-search">{search}</output>;
+}
+
 function renderHub(initialEntry) {
   return render(
     <HelmetProvider>
@@ -77,6 +83,7 @@ function renderHub(initialEntry) {
         <ThemeProvider theme={testTheme}>
           <MemoryRouter initialEntries={[initialEntry]}>
             <IntegrationsSection />
+            <LocationProbe />
           </MemoryRouter>
         </ThemeProvider>
       </QueryClientProvider>
@@ -208,5 +215,55 @@ describe("Unified hub Calls / Call Log deep-link routing", () => {
       await screen.findByTestId("mcp-analytics-dashboard"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Audit trail of MCP tool executions/i)).toBeNull();
+  });
+
+  it("carries the default Analytics range into Call Log", async () => {
+    renderHub("/dashboard/gateway/connectors?hub=calls&sub=analytics");
+
+    await userEvent.click(
+      await screen.findByTestId("mcp-analytics-open-call-log-btn"),
+    );
+
+    const params = new URLSearchParams(
+      screen.getByTestId("location-search").textContent,
+    );
+    expect(params.get("sub")).toBe("log");
+    expect(params.get("range")).toBe("7d");
+    expect(params.has("scope")).toBe(false);
+  });
+
+  it("carries the chosen Analytics range and scope into Call Log", async () => {
+    renderHub(
+      "/dashboard/gateway/connectors?hub=calls&sub=analytics&range=24h&scope=workspace",
+    );
+
+    await userEvent.click(
+      await screen.findByTestId("mcp-analytics-open-call-log-btn"),
+    );
+
+    const params = new URLSearchParams(
+      screen.getByTestId("location-search").textContent,
+    );
+    expect(params.get("sub")).toBe("log");
+    expect(params.get("range")).toBe("24h");
+    expect(params.get("scope")).toBe("workspace");
+  });
+
+  it("clears stale scope when Analytics scope is reset to All before opening Call Log", async () => {
+    renderHub(
+      "/dashboard/gateway/connectors?hub=calls&sub=analytics&range=24h&scope=workspace",
+    );
+
+    await userEvent.click(await screen.findByTestId("mcp-analytics-scope-all"));
+    await userEvent.click(
+      await screen.findByTestId("mcp-analytics-open-call-log-btn"),
+    );
+
+    const params = new URLSearchParams(
+      screen.getByTestId("location-search").textContent,
+    );
+    expect(params.get("sub")).toBe("log");
+    expect(params.get("range")).toBe("24h");
+    expect(params.has("scope")).toBe(false);
   });
 });
