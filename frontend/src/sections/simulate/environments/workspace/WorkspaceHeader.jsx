@@ -62,6 +62,7 @@ export default function WorkspaceHeader({
   scenarioCount: serverScenarioCount,
   trialsInPlan = false,
   rlTraining = false,
+  rlBlockedReason = null,
 }) {
   const { setTab } = useWorkspaceTab();
   const navigate = useNavigate();
@@ -240,7 +241,9 @@ export default function WorkspaceHeader({
                 />
               )
             ))}
-          {rlTraining && <RlTrainingButton envId={env.id} />}
+          {rlTraining && (
+            <RlTrainingButton envId={env.id} disabledReason={rlBlockedReason} />
+          )}
           <RunSimulationMenu
             env={env}
             canRun={effectiveCanRun}
@@ -360,4 +363,5 @@ WorkspaceHeader.propTypes = {
   scenarioCount: PropTypes.number,
   // Shows wherever rl-access exists (backed, not a template, versioning on); rl-access says what can run.
   rlTraining: PropTypes.bool,
+  rlBlockedReason: PropTypes.string,
 };

@@ -193,7 +193,7 @@ export default function LivePlaygroundPanel({ deployment }) {
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               disabled={!isHealthy}
-              InputProps={{ sx: { px: 1.5, py: 1 } }}
+              sx={{ "& .MuiInputBase-input": { px: 1.5, py: 1 } }}
               inputProps={{
                 "aria-label": "Playground prompt",
                 "data-testid": "playground-prompt-input",

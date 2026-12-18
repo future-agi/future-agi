@@ -2258,6 +2258,49 @@ class TestExtend:
         assert environment.scenario_count == 2
         assert response.json()["job"]["job_id"] == str(environment.id)
 
+    @pytest.mark.requires_ee
+    def test_a_rerun_extend_at_the_plan_limit_saves_nothing(
+        self, user, workspace, storage, auth_client, monkeypatch
+    ):
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+        from simulate.services import harness_usage
+        from simulate.services.harness_provider import HostedHarnessProvider
+
+        environment = _built(user, workspace, "d-extend-limit")
+        assert environment.payload["metadata"].get("authoring_object_key")
+        scenario_count = environment.scenario_count
+        monkeypatch.setattr(drafts, "drafts_apply", lambda job: False)
+        monkeypatch.setattr(
+            harness_usage, "require_harness_authoring", lambda org: None
+        )
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        monkeypatch.setattr(
+            metering,
+            "check_usage",
+            lambda *args, **kwargs: CheckResult(
+                allowed=False,
+                error_code="FREE_TIER_LIMIT",
+                dimension="voice_sim_minutes",
+                reason="Free plan limit reached",
+            ),
+        )
+        reruns = []
+        monkeypatch.setattr(
+            HostedHarnessProvider,
+            "rerun_saved",
+            lambda *args, **kwargs: reruns.append(args) or {},
+        )
+
+        response = self._extend(auth_client, environment)
+
+        assert response.status_code == 402, response.content
+        assert response.json()["error_code"] == "FREE_TIER_LIMIT"
+        assert reruns == []
+        environment.refresh_from_db()
+        assert environment.scenario_count == scenario_count
+        assert "scenario_extend" not in environment.payload["metadata"]
+
     def test_the_cap_counts_what_the_builder_will_save(
         self, user, workspace, storage, auth_client, settings
     ):

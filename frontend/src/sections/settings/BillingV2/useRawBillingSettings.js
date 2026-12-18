@@ -5,11 +5,9 @@ import { BILLING_SETTINGS_QUERY_KEY } from "src/hooks/use-billing-settings";
 /**
  * The org billing settings exactly as the server sent them.
  *
- * `useBillingSettings` normalises the reply and fills absent fields with
- * defaults (a $87 hard cap, 50/80/100% alerts, a placeholder billing email).
- * Billing must never show a default as if it were the org's own setting, so
- * it reads the same cache entry (same key, same request) without filling
- * anything in. `data` is undefined until the reply arrives; an absent field
+ * Billing must never show a client-side placeholder as if it were the org's
+ * own setting, so it reads the billing-settings cache entry without filling
+ * absent fields. `data` is undefined until the reply arrives; an absent field
  * stays absent.
  */
 export function useRawBillingSettings({ enabled = true } = {}) {

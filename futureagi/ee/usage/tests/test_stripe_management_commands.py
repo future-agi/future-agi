@@ -66,6 +66,12 @@ def test_stripe_commands_raise_command_error_when_errors_occur(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
+    # Load the real Stripe client helper before the stripe package is stubbed.
+    # Imported for the first time under the stub, it fails on its
+    # stripe.StripeClient annotation, so the test passed only when an earlier
+    # test in the same worker had already imported it.
+    import tfc.stripe_client  # noqa: F401
+
     mock_sub = SimpleNamespace(
         organization_id="org-err",
         stripe_customer_id_live="cus_1",

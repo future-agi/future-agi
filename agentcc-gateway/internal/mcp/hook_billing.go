@@ -57,6 +57,9 @@ func reserveCredits(s *Server, cc *CallContext) *Denial {
 		cc.Upstream.Managed = true
 	}
 	if !isManagedBillingCall(cc) {
+		if cc.Billing.Mode == "" {
+			cc.Billing.Mode = BillingBYOK
+		}
 		return nil
 	}
 	if cc.Credential.Source == "" {

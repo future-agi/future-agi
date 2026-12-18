@@ -6,6 +6,7 @@ import {
 
 import { toBase64 } from "../lib/bundle";
 import { autoInjectedOtlpVars } from "../lib/scalingTracing";
+import { newIdempotencyKey } from "./idempotency";
 
 /**
  * Client for EE's customer project deployments
@@ -52,6 +53,7 @@ export const deploymentRoutes = {
   playgroundInvoke: (id) => `${ROOT}/${segment(id)}/playground/invoke`,
   scaling: (id) => `${ROOT}/${segment(id)}/scaling`,
   tracing: (id) => `${ROOT}/${segment(id)}/tracing`,
+  observe: (id) => `${ROOT}/${segment(id)}/observe`,
 };
 
 /**
@@ -221,11 +223,17 @@ export function createDeploymentsApi({
         headers: keyed(idempotencyKey),
       }).then((body) => body?.deployment || body);
     },
-    updateTracing: (id, tracing) =>
-      omegaJson(deploymentRoutes.tracing(id), {
-        method: "PATCH",
+    updateTracing: (id, tracing, { idempotencyKey } = {}) => {
+      const key =
+        typeof idempotencyKey === "string" && idempotencyKey.trim()
+          ? idempotencyKey.trim()
+          : newIdempotencyKey("observe");
+      return omegaJson(deploymentRoutes.observe(id), {
+        method: "PUT",
         json: tracing,
-      }).then((body) => body?.deployment || body),
+        headers: keyed(key),
+      }).then((body) => body?.deployment || body);
+    },
     rollback: (
       id,
       revision,

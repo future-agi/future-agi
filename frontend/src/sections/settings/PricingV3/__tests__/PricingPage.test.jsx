@@ -21,6 +21,7 @@ vi.mock("src/utils/axios", () => ({
         upgradeToPayg: "/usage/v2/upgrade-to-payg/",
         addAddon: "/usage/v2/add-addon/",
         removeAddon: "/usage/v2/remove-addon/",
+        downgradeToFree: "/usage/v2/downgrade-to-free/",
       },
     },
   },
@@ -476,7 +477,7 @@ describe("PricingPage", () => {
     renderWithQuery(<PricingPage />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /Switch to Free/i }),
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
     );
     const details = await screen.findByTestId("downgrade-preview-details");
     expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
@@ -489,6 +490,59 @@ describe("PricingPage", () => {
     );
     expect(screen.getByTestId("downgrade-lost-features")).toHaveTextContent(
       "Workspaces: 10 -> 1",
+    );
+  });
+
+  it("uses Developer wording, never 'Free', from the switch button to the success toast (OME-1622)", async () => {
+    const { enqueueSnackbar } = await import("notistack");
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              target_plan: "developer",
+              billing_interval: "monthly",
+              direction: "downgrade",
+              estimated_charge_today_usd: 0.0,
+              recurring_usd: 0.0,
+              effective_date: "2027-01-01",
+              next_renewal_date: "2027-01-01",
+              removed_addons: [],
+              lost_features: [],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    expect(await screen.findByText("Choose your tier")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Switch to Free/i }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
+    );
+    await screen.findByTestId("downgrade-preview-details");
+    expect(screen.getByText("Switch to Developer plan?")).toBeInTheDocument();
+    expect(screen.queryByText(/downgrade to free/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Downgrade Plan/i }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/downgrade-to-free/", {}),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Downgraded to Developer plan",
+        { variant: "success" },
+      ),
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Downgraded to Free plan",
+      expect.anything(),
     );
   });
 

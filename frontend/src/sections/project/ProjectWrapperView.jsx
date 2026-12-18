@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import SelectionBar from "src/components/selection-bar";
 import ErrorState from "src/components/error-state";
 import { Badge, Box, Button, Typography } from "@mui/material";
@@ -40,6 +41,31 @@ export const SearchFieldBox = styled(Box)(({ theme }) => ({
   width: "360px",
   // margin: '0 auto 17px'
 }));
+
+export function resolveSelectedProjects(selectedRowsData, loadedProjects) {
+  const byId = new Map();
+  for (const proj of loadedProjects || []) {
+    if (proj && proj.id != null) {
+      byId.set(String(proj.id), proj);
+    }
+  }
+  return (selectedRowsData || []).map((entry) => {
+    if (entry && typeof entry === "object") {
+      const id = entry.id != null ? String(entry.id) : "";
+      const matched = id ? byId.get(id) : null;
+      return {
+        id,
+        name: entry.name || matched?.name || id || "Unnamed project",
+      };
+    }
+    const id = entry != null ? String(entry) : "";
+    const matched = id ? byId.get(id) : null;
+    return {
+      id,
+      name: matched?.name || id || "Unnamed project",
+    };
+  });
+}
 
 const ProjectWrapperView = () => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -128,11 +154,31 @@ const ProjectWrapperView = () => {
     setDeleteModalOpen(true);
   };
 
+  const loadedProjects = (() => {
+    const rows = [];
+    if (Array.isArray(data?.rows)) rows.push(...data.rows);
+    if (Array.isArray(data?.result?.projects)) rows.push(...data.result.projects);
+    const cachedObserve = queryClient.getQueriesData({
+      queryKey: ["observe-projects"],
+    });
+    for (const [, cached] of cachedObserve) {
+      if (Array.isArray(cached?.rows)) rows.push(...cached.rows);
+    }
+    return rows;
+  })();
+
+  const selectedProjects = resolveSelectedProjects(
+    selectedRowsData,
+    loadedProjects,
+  );
+
   const { mutate: confirmDelete, isPending: isDeleting } = useMutation({
     mutationFn: () =>
       axiosInstance.delete(endpoints.project.deleteObservePrototype, {
         data: {
-          project_ids: selectedRowsData,
+          project_ids: selectedRowsData.map((row) =>
+            typeof row === "object" && row !== null ? row.id : row,
+          ),
           project_type: currentTab === "observe" ? "observe" : "experiment",
         },
       }),
@@ -351,12 +397,40 @@ const ProjectWrapperView = () => {
             onClose={() => setDeleteModalOpen(false)}
             title="Delete Project"
             content={
-              <Typography color="text.secondary">
-                Are you sure you want to delete{" "}
-                {selectedRowsData.length === 1
-                  ? "this project?"
-                  : `these ${selectedRowsData.length} projects?`}
-              </Typography>
+              <Box>
+                <Typography color="text.secondary">
+                  Are you sure you want to delete{" "}
+                  {selectedProjects.length === 1
+                    ? `project "${selectedProjects[0].name}"?`
+                    : `these ${selectedProjects.length} projects?`}
+                </Typography>
+                {selectedProjects.length > 1 && (
+                  <Box
+                    component="ul"
+                    data-testid="bulk-delete-project-names"
+                    sx={{ mt: 1, mb: 1, pl: 2.5, color: "text.primary" }}
+                  >
+                    {selectedProjects.slice(0, 10).map((project, idx) => (
+                      <li key={project.id || idx}>
+                        <Typography variant="body2" component="span">
+                          {project.name}
+                        </Typography>
+                      </li>
+                    ))}
+                    {selectedProjects.length > 10 && (
+                      <li>
+                        <Typography variant="body2" color="text.secondary" component="span">
+                          +{selectedProjects.length - 10} more
+                        </Typography>
+                      </li>
+                    )}
+                  </Box>
+                )}
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
+                  All traces, spans, evaluations, and scores in the selected{" "}
+                  {selectedProjects.length === 1 ? "project" : "projects"} will be permanently removed.
+                </Typography>
+              </Box>
             }
             action={
               <LoadingButton

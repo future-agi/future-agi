@@ -55,6 +55,8 @@ from deploy.update import receipt as receipt_module  # noqa: E402
 PROJECT = "fagi-test"
 SECRET = "Zx9-super-secret-key-value-0042"
 PG_SECRET = "pg-hunter2-password"
+OPERATOR_PEPPER = "operator-pepper-from-the-secret-store-0123456789"
+PEPPER_LINE = f"FI_API_SECRET_PEPPER={OPERATOR_PEPPER}\n"
 BACKUP = "/opt/backup/run --all"
 TARGET = "v1.1.0"
 VERSIONS = ("v1.0.0", "v1.1.0", "v1.2.0")
@@ -409,7 +411,7 @@ class UpdaterCase(unittest.TestCase):
 
     def render_env(self, values):
         lines = ["# Future AGI configuration written by bin/install", f"SECRET_KEY={SECRET}",
-                 f"PG_PASSWORD='{PG_SECRET}'"]
+                 f"PG_PASSWORD='{PG_SECRET}'", PEPPER_LINE.rstrip("\n")]
         if self.mode == "distributed":
             lines.append("COMPOSE_FILE=docker-compose.distributed.yml")
         lines.append("")
@@ -665,7 +667,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
     def test_old_unicode_tables_do_not_rewrite_inside_unrelated_multiline_values(self):
         for char in ("ࡰ", "\U0001e030", "\U00031350"):
             with self.subTest(char=char):
-                text = f'FUTURE_AGI_VERSION=v1.0.0\n{char}="first\nFUTURE_AGI_VERSION=v0.0.1\nlast"\n'
+                text = PEPPER_LINE + f'FUTURE_AGI_VERSION=v1.0.0\n{char}="first\nFUTURE_AGI_VERSION=v0.0.1\nlast"\n'
                 self.build(env_text=text)
                 with mock.patch.object(envfile_module, "unicodedata", unicodedata.ucd_3_2_0):
                     self.interrupt_apply()
@@ -675,7 +677,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
                 self.assertEqual(self.env_bytes(), text.encode())
 
     def test_killed_apply_restores_duplicate_definitions_and_intervening_interpolation(self):
-        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\n'
+        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\n'
                              'export FUTURE_AGI_VERSION : "v0.9.0"  # first\r\n'
                              'MIDDLE=${FUTURE_AGI_VERSION}\r\n'
                              '  FUTURE_AGI_VERSION= v1.0.0 # last'))
@@ -714,7 +716,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
 
         for char in ("ࡰ", "\U0001e030", "\U00031350"):
             with self.subTest(key=char), mock.patch.object(envfile_module, "unicodedata", unicodedata.ucd_3_2_0):
-                text = f'FUTURE_AGI_VERSION=v1.0.0\n{char}="\nFUTURE_AGI_VERSION=v0.0.1\n"\n'
+                text = PEPPER_LINE + f'FUTURE_AGI_VERSION=v1.0.0\n{char}="\nFUTURE_AGI_VERSION=v0.0.1\n"\n'
                 self.build(env_text=text)
                 self.apply()
                 expected = text.replace("FUTURE_AGI_VERSION=v1.0.0", "FUTURE_AGI_VERSION=v1.1.0")
@@ -798,7 +800,7 @@ class RecoveryTransactionInvariantTests(UpdaterCase):
                 self.assertEqual(self.receipts(), [])
 
     def test_killed_recovery_after_env_rename_is_idempotent_and_durable_on_retry(self):
-        self.build(env_text='FUTURE_AGI_VERSION=v0.9.0\nMIDDLE=${FUTURE_AGI_VERSION}\n'
+        self.build(env_text=PEPPER_LINE + 'FUTURE_AGI_VERSION=v0.9.0\nMIDDLE=${FUTURE_AGI_VERSION}\n'
                             'FUTURE_AGI_VERSION=v1.0.0')
         self.interrupt_apply()
         journal = self.state.journal_path.read_bytes()
@@ -861,7 +863,7 @@ class RecoveryTransactionInvariantTests(UpdaterCase):
 
     def test_receipts_never_publish_private_recovery_bytes(self):
         private = 'version-comment-private-value'
-        self.build(env_text='SECRET_KEY=' + SECRET + '\nFUTURE_AGI_VERSION=v1.0.0 # ' + private + '\n')
+        self.build(env_text='SECRET_KEY=' + SECRET + '\n' + PEPPER_LINE + 'FUTURE_AGI_VERSION=v1.0.0 # ' + private + '\n')
         self.interrupt_apply()
         journal = self.journal()
         # Simulate a removed line's comment in private recovery metadata; StateDir must strip it regardless.
@@ -1186,20 +1188,20 @@ class ApplyModeTests(UpdaterCase):
 
 class EnvFileFidelityTests(UpdaterCase):
     def test_crlf_line_endings_are_kept(self):
-        text = "SECRET_KEY=%s\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n" % SECRET
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.apply()
         self.assertEqual(self.env_bytes(), text.replace("v1.0.0", "v1.1.0").encode())
 
     def test_crlf_restored_byte_for_byte_after_failure(self):
-        text = "SECRET_KEY=%s\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n" % SECRET
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.inst.failures["pull"] = InstallError("pull failed")
         self.assertRaisesExactly(FailedBeforeRollout, self.apply)
         self.assertEqual(self.env_bytes(), text.encode())
 
     def test_export_prefix_is_kept(self):
-        text = "export FUTURE_AGI_VERSION=v1.0.0\nexport SECRET_KEY=%s\n" % SECRET
+        text = f"export FUTURE_AGI_VERSION=v1.0.0\nexport SECRET_KEY={SECRET}\n{PEPPER_LINE}"
         self.build(env_text=text)
         self.apply()
         self.assertEqual(self.env_bytes(), text.replace("v1.0.0", "v1.1.0").encode())
@@ -1228,7 +1230,7 @@ class EnvFileFidelityTests(UpdaterCase):
 
     def test_commented_version_line_restored_byte_for_byte_after_failure(self):
         # "Nothing was changed": a failed update must not eat the operator's note.
-        text = ("SECRET_KEY=%s\nFUTURE_AGI_VERSION=v1.0.0  # pinned until QA signs off v1.1\nOTHER=x\n" % SECRET)
+        text = (f"SECRET_KEY={SECRET}\n{PEPPER_LINE}FUTURE_AGI_VERSION=v1.0.0  # pinned until QA signs off v1.1\nOTHER=x\n")
         self.build(env_text=text)
         self.inst.failures["pull"] = InstallError("pull failed")
         self.assertRaisesExactly(FailedBeforeRollout, self.apply)
@@ -4079,9 +4081,11 @@ class StagedUpdateTests(UpdaterCase):
         # Round 5: the plan's jobs text (T22/T25 reworded its shell rule); apply prints the same.
         self.assertIn("Next, run the release's initialization jobs, which now use these images, with "
                       f"{jobs_text(self.inst)}.", text)
-        self.assertIn("`docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml -f "
-                      "deploy/docker-compose.production.yml run --rm ...` (deploy/README.md › Upgrading a production "
-                      "install", text)
+        self.assertIn(
+            f"`{PRODUCTION_COMPOSE} run --rm ...` "
+            "(deploy/README.md › Upgrading a production install",
+            text,
+        )
         self.assertIn("Then run `./bin/update --production apply` to restart the stack on v1.1.0", text)
         self.assertLess(text.index("initialization jobs"), text.index("Then run"))
 
@@ -4216,9 +4220,12 @@ class ProductionTwoStepTests(UpdaterCase):
         # Round 5: the plan's jobs text (T22/T25 reworded its shell rule); apply prints the same.
         self.assertIn(f"run the release's initialization jobs with {jobs_text(self.inst)}, then ./bin/update --production "
                       "--env-file deploy/prod-eu.env apply. Nothing was changed", str(exc))
-        self.assertIn("`docker compose --env-file deploy/prod-eu.env -f docker-compose.distributed.yml -f "
-                      "deploy/docker-compose.production.yml run --rm ...` (deploy/README.md › Upgrading a production "
-                      "install", str(exc))
+        self.assertIn(
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/prod-eu.env "
+            "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml "
+            "run --rm ...` (deploy/README.md › Upgrading a production install",
+            str(exc),
+        )
 
     def test_stage_then_apply(self):
         staged = self.run_apply(stage=True)
@@ -4273,8 +4280,9 @@ class OneOffContainerTests(UpdaterCase):
 class InterpolatedVersionValueTests(UpdaterCase):
     """A version key that refers to another variable is put back exactly as it was found."""
 
-    TEXT = ("# Future AGI configuration\nSECRET_KEY=%s\nRELEASE=v1.0.0\nFUTURE_AGI_VERSION=${RELEASE}\n"
-            "INSTALL_READY_TIMEOUT_SECONDS=600\n" % SECRET)
+    TEXT = (f"# Future AGI configuration\nSECRET_KEY={SECRET}\n{PEPPER_LINE}"
+            "RELEASE=v1.0.0\nFUTURE_AGI_VERSION=${RELEASE}\n"
+            "INSTALL_READY_TIMEOUT_SECONDS=600\n")
 
     def setUp(self):
         super().setUp()
@@ -4344,7 +4352,7 @@ class UnwritableFoundValueTests(UpdaterCase):
     def test_failure_before_the_restart_puts_back_the_original_bytes(self):
         # Compose reads "\n" in a double-quoted value as a line break: no write can put that value back,
         # but the original bytes can.
-        text = 'SECRET_KEY=%s\nFUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n' % SECRET
+        text = f'SECRET_KEY={SECRET}\n{PEPPER_LINE}FUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n'
         self.build(env_text=text)
         self.assertEqual(self.inst.env["FUTURE_AGI_VERSION"], "v1.0.0\nnote")
         self.inst.failures["pull"] = InstallError("`docker compose pull` failed: network unreachable")
@@ -4355,7 +4363,7 @@ class UnwritableFoundValueTests(UpdaterCase):
         self.assertNotIn("unrestored_values", self.last_receipt())
 
     def test_when_the_file_was_edited_meanwhile_it_says_what_to_fix_and_keeps_the_journal(self):
-        text = 'SECRET_KEY=%s\nFUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n' % SECRET
+        text = f'SECRET_KEY={SECRET}\n{PEPPER_LINE}FUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n'
         self.build(env_text=text)
 
         def edit_then_fail(*args):
@@ -4379,7 +4387,7 @@ class ScrubOnlyFreeTextTests(UpdaterCase):
 
     def setUp(self):
         super().setUp()
-        text = ("SECRET_KEY=%s\nS3_ACCESS_KEY=futureagi\nFUTURE_AGI_VERSION=v1.0.0\n" % SECRET)
+        text = (f"SECRET_KEY={SECRET}\n{PEPPER_LINE}S3_ACCESS_KEY=futureagi\nFUTURE_AGI_VERSION=v1.0.0\n")
         self.build(env_text=text, project="futureagi")
 
     def test_receipt_keeps_the_project_images_and_paths(self):
@@ -4711,8 +4719,7 @@ class ComposeHintTests(UpdaterCase):
         self.build("production")
         self.inst.failures["up"] = InstallError("`docker compose up` failed with exit code 1")
         exc = self.assertRaisesExactly(FailedDuringRollout, self.apply)
-        hint = ("docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                "-f deploy/docker-compose.production.yml")
+        hint = PRODUCTION_COMPOSE
         self.assertIn(f"Inspect `{hint} ps -a` and `{hint} logs`", str(exc))
 
     def test_rollback_hint_too(self):
@@ -4720,7 +4727,7 @@ class ComposeHintTests(UpdaterCase):
         self.applied()
         self.inst.failures["up"] = InstallError("`docker compose up` failed with exit code 1")
         exc = self.assertRaisesExactly(FailedDuringRollout, self.rollback)
-        self.assertIn("Inspect `docker compose --env-file deploy/.env.production -f", str(exc))
+        self.assertIn(f"Inspect `{PRODUCTION_COMPOSE} ps -a`", str(exc))
 
     def test_standalone_binary_is_named(self):
         self.inst.compose = ["docker-compose"]
@@ -5590,8 +5597,11 @@ class StaleCheckScopeTests(UpdaterCase):
 
 # ------------------------------------------------------------------ round 3 --
 
-PRODUCTION_COMPOSE = ("docker compose --env-file deploy/.env.production -f docker-compose.distributed.yml "
-                      "-f deploy/docker-compose.production.yml")
+PRODUCTION_ENV_GUARD = "python3 -I deploy/update/production_compose.py"
+PRODUCTION_COMPOSE = (
+    f"{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/.env.production "
+    "-f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
+)
 
 
 def staged_by(case, plan=None, **kwargs):
@@ -5865,8 +5875,11 @@ class ProductionStoppedRolloutInitJobsTests(UpdaterCase):
         self.inst.env = read_env(path)
         text = self.failed_finish()
         jobs = text[text.index("If a bootstrap"):]
-        self.assertEqual(backticked(jobs, "docker compose")[:4], ["docker", "compose", "--env-file",
-                                                                   "deploy/prod-eu.env"])
+        prefix = [*PRODUCTION_ENV_GUARD.split(), "docker", "compose", "--env-file"]
+        self.assertEqual(
+            backticked(jobs, PRODUCTION_ENV_GUARD)[: len(prefix) + 1],
+            [*prefix, "deploy/prod-eu.env"],
+        )
         self.assertEqual(backticked(jobs, "./bin/update"),
                          ["./bin/update", "--production", "--env-file", "deploy/prod-eu.env", "apply"])
 
@@ -5895,10 +5908,14 @@ class StagedInitJobsCommandTests(UpdaterCase):
         staged_by(self)
         text = self.out.getvalue()
         jobs = text[text.index("Next, run the release's initialization jobs"):]
-        self.assertEqual(backticked(jobs, "docker compose"),
-                         ["docker", "compose", "--env-file", "deploy/prod-eu.env", "-f",
-                          "docker-compose.distributed.yml", "-f", "deploy/docker-compose.production.yml", "run",
-                          "--rm", "..."])
+        self.assertEqual(
+            backticked(jobs, PRODUCTION_ENV_GUARD),
+            [
+                *PRODUCTION_ENV_GUARD.split(), "docker", "compose", "--env-file",
+                "deploy/prod-eu.env", "-f", "docker-compose.distributed.yml", "-f",
+                "deploy/docker-compose.production.yml", "run", "--rm", "...",
+            ],
+        )
         self.assertNotIn("deploy/.env.production", text[text.index("Staged v1.1.0"):])
 
     def test_a_path_with_a_space_is_quoted(self):
@@ -5906,21 +5923,33 @@ class StagedInitJobsCommandTests(UpdaterCase):
         self.use_env_file("deploy/prod eu.env")
         staged_by(self)
         text = self.out.getvalue()
-        self.assertIn("`docker compose --env-file 'deploy/prod eu.env' -f docker-compose.distributed.yml", text)
+        self.assertIn(
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file 'deploy/prod eu.env' "
+            "-f docker-compose.distributed.yml",
+            text,
+        )
 
     def test_the_standalone_compose_binary_is_named(self):
         self.build("production")
         self.inst.compose = ["docker-compose"]
         staged_by(self)
-        self.assertIn("with `docker-compose --env-file deploy/.env.production -f", self.out.getvalue())
+        self.assertIn(
+            f"with `{PRODUCTION_ENV_GUARD} docker-compose --env-file "
+            "deploy/.env.production -f",
+            self.out.getvalue(),
+        )
 
     def test_refusing_to_stage_a_stopped_rollout_names_it_too(self):
         self.build("production")
         self.use_env_file("deploy/prod-eu.env")
         self.craft_apply(status="failed_during_rollout")
         exc = self.assertRaisesExactly(Blocked, staged_by, self, finishing_plan(self))
-        self.assertIn("run the release's initialization jobs first if they have not run, with `docker compose "
-                      "--env-file deploy/prod-eu.env -f docker-compose.distributed.yml", str(exc))
+        self.assertIn(
+            "run the release's initialization jobs first if they have not run, with "
+            f"`{PRODUCTION_ENV_GUARD} docker compose --env-file deploy/prod-eu.env "
+            "-f docker-compose.distributed.yml",
+            str(exc),
+        )
 
 
 class StrayContainerRolloutTests(UpdaterCase):
@@ -8184,7 +8213,7 @@ class Round6StagedRollbackNoteTests(GitCheckoutCase):
         self.rollback(updater=updater_with(self, caller_cwd=elsewhere))
         text = self.out.getvalue()
         hint = self.inst.compose_hint()
-        self.assertTrue(hint.startswith(f"cd {self.root} && docker compose --env-file deploy/.env.production"), hint)
+        self.assertEqual(hint, f"cd {self.root} && {PRODUCTION_COMPOSE}")
         self.assertIn(f"then restart it with `{hint} up -d --no-build --wait`. "
                       f"{SHELL_RULE.format(env='deploy/.env.production')} Before updating again, run `cd {self.root} "
                       "&& git checkout v1.1.0 -- docker-compose.yml deploy/clickhouse`.", text)

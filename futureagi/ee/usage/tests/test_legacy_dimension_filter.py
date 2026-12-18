@@ -240,3 +240,11 @@ def test_ledger_managed_dimension_keeps_workspace_and_org_scope(
     )
     assert {entry["id"] for entry in entries} == {str(rows[0].pk), str(rows[1].pk)}
     assert _stored(*rows) == before
+
+
+@pytest.fixture(autouse=True)
+def _mount_ledger_catalog():
+    from ee.usage.tests.ledger_support import with_catalog
+
+    with with_catalog():
+        yield

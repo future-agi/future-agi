@@ -115,12 +115,16 @@ observed_catalog:
 # Content-addressed Trajectory Store (Phase 0 intra-span compaction + Phase 1
 # cross-span message/tool deduplication + dedup-aware storage billing).
 # Safe defaults keep all features OFF until schema 040_trajectory_items.sql and
-# hydrating Django readers are deployed. Even with dedup_mode on, a project is
+# hydrating Django readers are deployed. This release refuses any dedup_mode
+# other than off at startup (the store ships dormant); the rest of this note
+# describes the gate for the release that can turn dedup on. With dedup_mode on, a project is
 # deduplicated only while the dedup gate is open: the 040 columns and table are
 # present (the ingest user needs SELECT on system.columns and system.tables),
 # the tables are local (not Distributed) and the Redis key
-# fi:trajectory:dedup_allowed exists (manage.py trajectory_store_gate --open;
-# deleting the key is the stop button, effective within 60 s).
+# fi:trajectory:dedup_allowed exists (manage.py trajectory_store_gate --open,
+# run as an operator one-shot with SERVICE_TYPE=bootstrap and
+# STARTUP_DB_MUTATION_MODE=operator; deleting the key is the stop button,
+# effective within 60 s).
 trajectory:
   # "off" (default), "canary" (projects listed in canary_projects), or "on"
   # (all projects) (FI_TRAJECTORY_DEDUP_MODE). FI_TRAJECTORY_DEDUP_PROJECTS
@@ -148,10 +152,29 @@ trajectory:
   max_reuse_age: 24h
   # Share the seen store across collector pods through Redis ("on"), or keep
   # it in the pod-local LRU ("off", single-collector installs)
-  # (FI_TRAJECTORY_SEEN_REDIS), with a Redis memory budget
-  # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB).
+  # (FI_TRAJECTORY_SEEN_REDIS).
   seen_redis: "on"
-  seen_redis_max_mb: 64
+  # Optional absolute cap on shared seen-store reservations (MiB).
+  # Zero uses only 70% of Redis maxmemory; without maxmemory, dedup stays off.
+  # (FI_TRAJECTORY_SEEN_REDIS_MAX_MB)
+  seen_redis_max_mb: 0
+  # The gate compares the six spans pointer columns' types and defaults with
+  # 040. With gate_cluster set (FI_TRAJECTORY_GATE_CLUSTER), it compares them
+  # on every replica of that ClickHouse cluster too (clusterAllReplicas) and
+  # stays closed while any replica lags. Set it to the backend's
+  # FI_TRAJECTORY_READ_PROBE_CLUSTER. The ingest user then also needs the
+  # REMOTE and CREATE TEMPORARY TABLE grants. Unset checks the writer's
+  # endpoint only.
+  # gate_cluster: ""
+  # Instance stop: while Redis used_memory (the whole instance) is above this
+  # percent of maxmemory, the seen store refuses its own writes, so new items
+  # are not shared across pods (entries shared earlier are still reused, but
+  # one due for a refresh is re-written, credited not billed, on every
+  # request until it ages out).
+  # Usage and metering writes are never blocked.
+  # 0 uses 90; 1..99. No effect while Redis has no maxmemory.
+  # (FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT)
+  seen_redis_stop_percent: 90
 
 admin:
   # The Docker image checks http://127.0.0.1:9464/healthz. If you move the

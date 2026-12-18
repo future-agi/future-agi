@@ -1,0 +1,211 @@
+"""Which units the live drain reads next (CONTRACT §2.2.13).
+
+Every 90 seconds the sweep asks, per live project: which units finished
+(quiet for ``readiness_s``) since the last sweep and have no reading yet, and
+which came back with new activity after their reading (read again at most
+``max_rereads`` times). Units are taken in the list's own hash order, so a
+project sorting a share of its traffic (``coverage_rate``) always reads the
+same share, and at most ``TOPICS_MAX_UNITS_PER_DAY`` a day (CONTRACT C1).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta
+
+import structlog
+from django.conf import settings
+
+logger = structlog.get_logger(__name__)
+
+PAGE = 2000
+MAX_PAGES = 5
+# While a window holds only units already read, paging goes on this far.
+MAX_SCAN_PAGES = 50
+DEFAULT_LOOKBACK = timedelta(hours=1)
+DEFAULT_MAX_UNITS_PER_DAY = 20000
+HASH_SPACE = 2**64
+# The span attribute an environment is read from (OpenTelemetry's name).
+ENVIRONMENT_ATTRIBUTE = "deployment.environment"
+_DATE_TYPES = ("date", "datetime", "timestamp")
+
+
+def max_units_per_day() -> int:
+    value = getattr(settings, "TOPICS_MAX_UNITS_PER_DAY", DEFAULT_MAX_UNITS_PER_DAY)
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_UNITS_PER_DAY
+
+
+def environment_scope(environment) -> list[dict]:
+    """The list filter for one environment (``deployment.environment`` on
+    the spans), in the Observe wire format; none for every environment."""
+    value = str(environment or "").strip()
+    if not value:
+        return []
+    return [
+        {
+            "column_id": ENVIRONMENT_ATTRIBUTE,
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": value,
+                "col_type": "SPAN_ATTRIBUTE",
+            },
+        }
+    ]
+
+
+def _is_date_item(item) -> bool:
+    """Whether a filter bounds the dates, read as the list queries read it."""
+    from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+
+    if not isinstance(item, dict) or not BaseQueryBuilder.is_datetime_filter(item):
+        return False
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    kind = config.get("filter_type") or config.get("filterType")
+    return not kind or str(kind).lower() in _DATE_TYPES
+
+
+def window_filter(lo: datetime, hi: datetime) -> dict:
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [lo.isoformat(), hi.isoformat()],
+        },
+    }
+
+
+def sweep_filters(config, lo: datetime, hi: datetime) -> list[dict]:
+    """The config's scope without its own dates, its environment, and the
+    sweep window."""
+    scope = [
+        dict(item)
+        for item in (config.scope_filters or [])
+        if item and not _is_date_item(item)
+    ]
+    return [
+        *scope,
+        *environment_scope(getattr(config, "environment", "")),
+        window_filter(lo, hi),
+    ]
+
+
+def _kept_below(coverage_rate) -> int | None:
+    """The hash under which a unit is in the sorted share; None for all."""
+    try:
+        rate = float(coverage_rate)
+    except (TypeError, ValueError):
+        return None
+    if rate >= 1:
+        return None
+    return int(max(0.0, rate) * HASH_SPACE)
+
+
+def _day_start(now: datetime) -> datetime:
+    return datetime.combine(now.date(), time.min, tzinfo=now.tzinfo)
+
+
+def read_today(config, now: datetime) -> int:
+    from tracer.models.topics import TopicSessionFact
+
+    return TopicSessionFact._base_manager.filter(
+        project_id=config.project_id, deleted=False, read_at__gte=_day_start(now)
+    ).count()
+
+
+def scan(config, now: datetime, limit: int = 2000) -> tuple[list[str], bool]:
+    """``(unit ids, complete)``: the units the drain reads next (see
+    ``candidates``), and whether the whole sweep window was scanned. A scan
+    cut short (the limit, the day's allowance, the page cap, or a scope the
+    list can't read) is not complete: the watermark must then stay, so the
+    rest of the window is read on a later pass. While nothing new has been
+    found, paging goes on up to MAX_SCAN_PAGES, so a window full of units
+    already read never stalls."""
+    from tracer.services import instant_eval_rows as rows
+    from tracer.services.topics import session_source, store
+
+    lo = config.last_swept_at or config.enabled_at or (now - DEFAULT_LOOKBACK)
+    hi = now - timedelta(seconds=int(config.readiness_s or 0))
+    if hi <= lo:
+        return [], True
+    allowance = min(int(limit), max_units_per_day() - read_today(config, now))
+    if allowance <= 0:
+        return [], False
+    unit = getattr(config, "unit", None) or store.SESSIONS
+    filters = sweep_filters(config, lo, hi)
+    below = _kept_below(config.coverage_rate)
+    max_rereads = int(getattr(config, "max_rereads", 2) or 0)
+    picked: list[str] = []
+    after = None
+    pages = 0
+    while pages < (MAX_PAGES if picked else MAX_SCAN_PAGES):
+        pages += 1
+        try:
+            page = session_source.pick_rows(
+                str(config.project_id), unit, filters, n=PAGE, after=after
+            )
+        except rows.PopulationUnavailable:
+            logger.warning(
+                "topics_sweep_scope_unreadable", project_id=str(config.project_id)
+            )
+            return picked, False
+        if not page:
+            return picked, True
+        passed = False
+        batch = []
+        for unit_id, hashed in page:
+            if below is not None and int(hashed) >= below:
+                passed = True
+                break
+            batch.append(store.canonical_unit_id(unit_id))
+        read = {}
+        if batch:
+            read = {
+                fact_unit: (last_seen, reads)
+                for fact_unit, last_seen, reads in store.facts(
+                    config.project_id, unit=unit, unit_ids=set(batch)
+                ).values_list("unit_id", "last_seen_at", "reads")
+            }
+        for index, unit_id in enumerate(batch):
+            if unit_id in read:
+                last_seen, reads = read[unit_id]
+                if (last_seen and last_seen > lo) or int(reads or 0) >= max_rereads:
+                    continue
+            picked.append(unit_id)
+            if len(picked) >= allowance:
+                rest_of_page = index + 1 < len(batch) or not (
+                    passed or len(page) < PAGE
+                )
+                return picked, not rest_of_page
+        if passed or len(page) < PAGE:
+            return picked, True
+        after = int(page[-1][1])
+    return picked, False
+
+
+def candidates(config, now: datetime, limit: int = 2000) -> list[str]:
+    """Unit ids for the drain: units with activity in the sweep window (from
+    the last sweep to ``now - readiness_s``) in the project's scope and
+    environment, within the coverage share, minus units already read after
+    the window opened or read ``max_rereads`` times, cut to the day's
+    allowance. Hash order."""
+    return scan(config, now, limit)[0]
+
+
+def advance_watermark(config, to: datetime) -> bool:
+    """Records that units up to ``to`` were swept."""
+    from django.db.models import Q
+
+    from tracer.models.topics import TopicConfig
+
+    updated = TopicConfig._base_manager.filter(
+        Q(last_swept_at__isnull=True) | Q(last_swept_at__lt=to),
+        pk=config.pk,
+        deleted=False,
+    ).update(last_swept_at=to)
+    if updated:
+        config.last_swept_at = to
+    return bool(updated)

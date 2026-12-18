@@ -8,7 +8,6 @@ import Divider from "@mui/material/Divider";
 import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 
-import axios, { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
 import { fDateTime } from "src/utils/format-time";
 import { RouterLink } from "src/routes/components";
@@ -24,6 +23,11 @@ import { apiFormatLabel } from "./utils";
 import { maskedKey } from "./maskedKey";
 import { droppedModelCount } from "./modelIdSafety";
 import {
+  formatProviderTestError,
+  formatProviderTestResult,
+  useTestProviderCredential,
+} from "./hooks/useTestProviderCredential";
+import {
   formatCount,
   formatErrorRate,
   formatLatency,
@@ -38,24 +42,6 @@ function heldBackSentence(count) {
   return count === 1
     ? "1 saved model is held back and isn't offered to requests. Replace this provider's credential to offer it again."
     : `${count} saved models are held back and aren't offered to requests. Replace this provider's credential to offer them again.`;
-}
-
-const TEST_FAILED = "Could not test the connection.";
-const TEST_TIMEOUT_MS = 30000;
-
-// What the test reports, in words: the server's safe message, never the key.
-function testResultText(result) {
-  const message = result?.message || "";
-  if (result?.outcome === "connected") return "Connected";
-  if (result?.outcome === "refused") return `Refused: ${message}`;
-  if (result?.outcome === "timeout") return `Timed out: ${message}`;
-  return message || TEST_FAILED;
-}
-
-function testErrorText(err) {
-  const data = err?.response?.data;
-  const candidate = data?.result ?? data?.message ?? data?.detail;
-  return typeof candidate === "string" && candidate ? candidate : TEST_FAILED;
 }
 
 // "Added by Admin at 29 Nov 2026 10:15 AM": a role, never a person's name. A
@@ -90,19 +76,14 @@ export default function ProviderDetailDrawer({
   // Owner or Admin only (the read leaves the field out for anyone else).
   const keyHint = canWrite ? row?.config?.key_hint : null;
   const credentialId = canWrite ? row?.config?.id : null;
+  const { mutateAsync: testCredential } = useTestProviderCredential();
   // { pending, result, error } for the last test run on this credential.
   const [test, setTest] = useState({});
   const runTest = async (id) => {
     setTest({ pending: true, id });
     try {
-      // The test takes no input, but its contract is an empty JSON body; the
-      // server's probe waits up to 15 s, so the call waits longer than that.
-      const { data } = await axios.post(
-        endpoints.gateway.providerCredentialTest(id),
-        {},
-        { timeout: TEST_TIMEOUT_MS },
-      );
-      setTest({ id, result: data?.result });
+      const result = await testCredential(id);
+      setTest({ id, result });
     } catch (err) {
       setTest({ id, error: err });
     }
@@ -180,11 +161,13 @@ export default function ProviderDetailDrawer({
                 shown.result?.outcome === "connected" ? "success" : "warning"
               }
             >
-              {testResultText(shown.result)}
+              {formatProviderTestResult(shown.result)}
             </Alert>
           )}
           {shown.error && (
-            <Alert severity="error">{testErrorText(shown.error)}</Alert>
+            <Alert severity="error">
+              {formatProviderTestError(shown.error)}
+            </Alert>
           )}
           <DetailSection
             title="Last 24 hours"
