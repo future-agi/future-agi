@@ -92,7 +92,7 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
-from simulate.services.hosted_runner import _TARGET_API_KEY_ENV
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from simulate.services.production_project import (
     ProductionProjectConflict,
     ProductionProjectError,
@@ -372,7 +372,7 @@ def _connect_secrets(connector: str, validated) -> dict[str, str]:
     elif connector in CONNECTOR_PROVIDERS:
         values = {CONNECTOR_ALIASES[connector][0]: validated.get("api_key")}
     elif connector == "http":
-        values = {_TARGET_API_KEY_ENV: validated.get("api_key")}
+        values = {TARGET_API_KEY_ENV: validated.get("api_key")}
     else:
         values = {}
     return {name: _text(value) for name, value in values.items() if _text(value)}

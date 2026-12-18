@@ -585,7 +585,7 @@ def _parse_persona(value: str | None) -> dict[str, Any]:
     return {"description": value}
 
 
-_TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
+TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
 
 
 def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
@@ -602,7 +602,7 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
         secret_refs: dict[str, dict[str, Any]] = {}
         if getattr(credentials, "api_key", ""):
             secret_refs["api_key"] = {
-                **_provider_credential_ref(_TARGET_API_KEY_ENV, credentials, "api_key"),
+                **_provider_credential_ref(TARGET_API_KEY_ENV, credentials, "api_key"),
                 "purpose": "api_key",
             }
         return {

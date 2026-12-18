@@ -60,7 +60,7 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
 from simulate.services.hosted_harness import HostedHarnessError
-from simulate.services.hosted_runner import _TARGET_API_KEY_ENV
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from simulate.services.voice_binding import MARKER, logical
 from tracer.models.observability_provider import ObservabilityProvider
 
@@ -982,8 +982,8 @@ def endpoint_version(
                 name: value for name, value in config.items() if value not in (None, "")
             },
         },
-        secret_values={_TARGET_API_KEY_ENV: key} if key else None,
-        remove_names=() if key else (_TARGET_API_KEY_ENV,),
+        secret_values={TARGET_API_KEY_ENV: key} if key else None,
+        remove_names=() if key else (TARGET_API_KEY_ENV,),
         trigger=Trigger.AGENT_PAYLOAD,
         user=user,
     )
@@ -1070,7 +1070,7 @@ def manual_version(
         kind: str = _FIRST_VERSION_KINDS[connector]
         current = _configured_payload(definition, parent, connector)
         if connector in HTTP_CHAT_CONNECTORS and str(definition.api_key or "").strip():
-            secret_values = {_TARGET_API_KEY_ENV: str(definition.api_key).strip()}
+            secret_values = {TARGET_API_KEY_ENV: str(definition.api_key).strip()}
     else:
         kind = runtime.source_kind
         current = dict(runtime.agent_payload or {})

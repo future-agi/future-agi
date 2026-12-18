@@ -69,7 +69,7 @@ from simulate.services.hosted_harness import (
     next_run_cycle,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
-from simulate.services.hosted_runner import _TARGET_API_KEY_ENV
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import get_storage_client
@@ -1963,7 +1963,7 @@ def connected_agent_connection(
         secret_values: dict[str, str] = {}
         stored = _version_values(organization.id, agent_version.id) or {}
         api_key = str(
-            stored.get(_TARGET_API_KEY_ENV)
+            stored.get(TARGET_API_KEY_ENV)
             or stored.get("API_KEY")
             or stored.get("api_key")
             or ""
@@ -1984,7 +1984,7 @@ def connected_agent_connection(
             ):
                 row_values = _row_values(row)
                 api_key = str(
-                    row_values.get(_TARGET_API_KEY_ENV)
+                    row_values.get(TARGET_API_KEY_ENV)
                     or row_values.get("API_KEY")
                     or row_values.get("api_key")
                     or row_values.get("VAPI_API_KEY")
@@ -1993,7 +1993,7 @@ def connected_agent_connection(
         if not api_key:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key:
-            secret_values[_TARGET_API_KEY_ENV] = api_key
+            secret_values[TARGET_API_KEY_ENV] = api_key
         return (
             {"connector": "http", "mode": "connect_only", "config": config},
             secret_values,
