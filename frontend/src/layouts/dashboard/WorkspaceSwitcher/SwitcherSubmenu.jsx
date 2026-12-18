@@ -23,6 +23,8 @@ export default function SwitcherSubmenu({
   autoFocus,
   openedByTouch,
   flipOnNarrow = false,
+  preventClose = false,
+  preventCloseRef = null,
   label,
   children,
 }) {
@@ -99,7 +101,8 @@ export default function SwitcherSubmenu({
           );
         }}
         onBlur={(event) => {
-          if (pressing.current) return;
+          if (pressing.current || preventClose || preventCloseRef?.current)
+            return;
           const next = event.relatedTarget;
           // A second tap on the anchor can move focus before it clicks. Let
           // the click toggle the panel instead of closing here and reopening.
@@ -170,6 +173,8 @@ SwitcherSubmenu.propTypes = {
   autoFocus: PropTypes.bool,
   openedByTouch: PropTypes.bool,
   flipOnNarrow: PropTypes.bool,
+  preventClose: PropTypes.bool,
+  preventCloseRef: PropTypes.shape({ current: PropTypes.bool }),
   label: PropTypes.string.isRequired,
   children: PropTypes.func.isRequired,
 };
