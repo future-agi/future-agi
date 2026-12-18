@@ -209,6 +209,12 @@ describe("lensModel", () => {
       },
     ]);
   });
+  it("never lists a suggestion named like a fixed pick twice", () => {
+    const picks = attributePicks({
+      suggested: [{ key: "language", label: "Language", type: "attribute" }],
+    });
+    expect(picks).toEqual([]);
+  });
   it("orders preview groups biggest first, with Other last", () => {
     const groups = previewGroups({
       topics: [

@@ -34,8 +34,15 @@ export const GROUPING_PICKS = [
  * stored value.
  */
 export function attributePicks(result) {
+  // A suggestion named like a fixed pick ("Language") would list twice.
+  const fixed = new Set(GROUPING_PICKS.map((pick) => pick.name.toLowerCase()));
   return (result?.suggested ?? [])
-    .filter((s) => s.type === "attribute" && s.label)
+    .filter(
+      (s) =>
+        s.type === "attribute" &&
+        s.label &&
+        !fixed.has(String(s.label).toLowerCase()),
+    )
     .slice(0, 2)
     .map((s) => ({
       id: `attr:${s.key}`,
