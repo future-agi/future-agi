@@ -563,6 +563,24 @@ class _Context:
         return _store()
 
     @cached_property
+    def stamp(self) -> str | None:
+        """The lens's ``analytics.data_stamp`` (the newest read, the taxonomy
+        version and the topics), or None without the analytics."""
+        analytics = _optional("analytics")
+        if analytics is None or not hasattr(analytics, "data_stamp"):
+            return None
+        try:
+            stamp: str = analytics.data_stamp(
+                analytics._latest_read(self.project),
+                analytics._taxonomy_version(self.project, self.lens),
+                analytics.topics_stamp(self.project, self.lens),
+            )
+        except Exception:  # noqa: BLE001 - read without the shared copies
+            logger.warning("topic_detail_stamp_unread", exc_info=True)
+            return None
+        return stamp
+
+    @cached_property
     def measure(self) -> dict:
         return measure_meta(self.project, self.lens, self.measure_id)
 
@@ -853,6 +871,10 @@ def _analytics_row(ctx):
     context: dict[str, Any] = {"config": ctx.config, "daily_measure": True}
     if getattr(analytics, "_unit", None) and analytics._unit(ctx.config) == ctx.unit:
         context["matched"] = ctx.n_scope
+    # Read on the lens's data stamp, the row's grouped reads run at once and
+    # share the Topics list's copies of the same window.
+    if ctx.stamp is not None:
+        context["stamp"] = ctx.stamp
     rows = analytics.topic_rows(
         ctx.project,
         ctx.lens,
@@ -1460,10 +1482,17 @@ def _subtopics(ctx) -> list[dict]:
     if not subs:
         return []
     ids = [sub.id for sub in subs]
-    now = _sub_groups(ctx.asg_now, ctx.facts_now, ids, ctx.measure_id)
-    before = None
-    if now is not None and ctx.facts_prev is not None:
-        before = _sub_groups(ctx.asg_prev, ctx.facts_prev, ids, ctx.measure_id)
+    # The window and the one before it, at once.
+    reads: dict = {
+        "now": lambda: _sub_groups(ctx.asg_now, ctx.facts_now, ids, ctx.measure_id)
+    }
+    if ctx.facts_prev is not None:
+        reads["before"] = lambda: _sub_groups(
+            ctx.asg_prev, ctx.facts_prev, ids, ctx.measure_id
+        )
+    found = _at_once(reads)
+    now = found["now"]
+    before = found.get("before") if now is not None else None
     if now is None or (ctx.facts_prev is not None and before is None):
         return _subtopics_one_by_one(ctx, subs)
     unit = ctx.measure["unit"]
@@ -1541,24 +1570,29 @@ def _cross_lens(ctx) -> list[dict]:
     others = ctx.store.assignments(
         ctx.project, other, window=ctx.window, unit_ids=None, include_other=False
     )
-    in_topic = {
-        str(row["topic_id"]): row["n"]
-        for row in others.filter(fact_id__in=ctx.facts_now.values("id"))
-        .order_by()
-        .values("topic_id")
-        .annotate(n=Count("id"))
-        if row["topic_id"] is not None
-    }
+
+    def counted(facts) -> dict:
+        return {
+            str(row["topic_id"]): row["n"]
+            for row in others.filter(fact_id__in=facts.values("id"))
+            .order_by()
+            .values("topic_id")
+            .annotate(n=Count("id"))
+            if row["topic_id"] is not None
+        }
+
+    # The topic's units and every unit in scope, at once (the second is
+    # read only to set against the first).
+    found = _at_once(
+        {
+            "topic": lambda: counted(ctx.facts_now),
+            "base": lambda: counted(ctx.scope_now),
+        }
+    )
+    in_topic = found["topic"]
     if not in_topic:
         return []
-    base = {
-        str(row["topic_id"]): row["n"]
-        for row in others.filter(fact_id__in=ctx.scope_now.values("id"))
-        .order_by()
-        .values("topic_id")
-        .annotate(n=Count("id"))
-        if row["topic_id"] is not None
-    }
+    base = found["base"]
     total = ctx.n_scope
     ranked = sorted(in_topic.items(), key=lambda kv: (-kv[1], kv[0]))
     names = {
@@ -2141,11 +2175,22 @@ def _auto_concentration(ctx) -> list[dict]:
         return []
     short = ctx.lens == SHORT
     incidence_only = short and ctx.measure_id == ENDED_BADLY
-    suggested = _safe("concentration_suggest", [], _suggested_props, ctx)
+    # The suggested keys and the system keys a topic falls back on, at once:
+    # the fallback is needed whenever the suggestions give no card.
+    first = _at_once(
+        {
+            "suggested": lambda: _safe(
+                "concentration_suggest", [], _suggested_props, ctx
+            ),
+            "fallback": lambda: _safe(
+                "concentration_fallback", [], _fallback_props, ctx
+            ),
+        }
+    )
+    suggested = first["suggested"]
+    fallback_props = first["fallback"]
     if incidence_only:
-        candidates = suggested or _safe(
-            "concentration_fallback", [], _fallback_props, ctx
-        )
+        candidates = suggested or fallback_props
         cards = [
             card
             for card in (
@@ -2159,9 +2204,7 @@ def _auto_concentration(ctx) -> list[dict]:
 
     cards = []
     if short:
-        inc_candidates = suggested or _safe(
-            "concentration_fallback", [], _fallback_props, ctx
-        )
+        inc_candidates = suggested or fallback_props
         incidence = [
             card
             for card in (
@@ -2191,9 +2234,8 @@ def _auto_concentration(ctx) -> list[dict]:
         # No group stands out: the top-ranked attribute still shows, saying
         # "No clear gap", so a topic can always be broken down by group (the
         # design's concentrated() keeps its first candidate).
-        fallback = _safe("concentration_fallback", [], _fallback_props, ctx)
-        batch = _safe("concentration_batch", None, _card_batch, ctx, fallback)
-        for prop in fallback:
+        batch = _safe("concentration_batch", None, _card_batch, ctx, fallback_props)
+        for prop in fallback_props:
             card = _safe(
                 "concentration_measure", None, _measure_card, ctx, prop, batch=batch
             )

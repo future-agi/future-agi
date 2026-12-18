@@ -625,19 +625,25 @@ def topic_aggregates(
         rows = grouped()
         found_users = users() if with_users else {}
     else:
-        rows = shared_read(
-            "rows",
-            project,
-            lens,
-            {**request, "measure": read_measure},
-            grouped,
-            stamp=_stamp,
-        )
-        found_users = (
-            shared_read("users", project, lens, request, users, stamp=_stamp)
-            if with_users
-            else {}
-        )
+
+        def read_rows() -> list[dict]:
+            return shared_read(
+                "rows",
+                project,
+                lens,
+                {**request, "measure": read_measure},
+                grouped,
+                stamp=_stamp,
+            )
+
+        def read_users() -> dict:
+            return shared_read("users", project, lens, request, users, stamp=_stamp)
+
+        if with_users:
+            # Neither needs the other: both at once, then from their copies.
+            prefetch([read_rows, read_users])
+        rows = read_rows()
+        found_users = read_users() if with_users else {}
     if with_users:
         for row in rows:
             row["users"] = found_users.get(row["topic_id"], 0)
@@ -953,17 +959,9 @@ def topic_rows(
     # the grouped reads are shared with the other reads of the same lens.
     stamp = (_context or {}).get("stamp")
 
-    now = topic_aggregates(
-        project,
-        lens,
-        window=window,
-        unit_ids=unit_ids,
-        measure_id=agg_measure,
-        topic_ids=ids if topic_ids else None,
-        _stamp=stamp,
-    )
     compared = compare_window(project, window, compare)
-    prev: dict = {}
+    prior = None
+    prior_ids = None
     if compared["start"] is not None:
         prior = (compared["start"], compared["end"])
         prior_ids = prev_unit_ids
@@ -971,8 +969,34 @@ def topic_rows(
             prior_ids = _prev_unit_ids(project, config, filters, prior)
             if prior_ids is None:
                 prior_ids = set()
+    # The sparkline spans 14 days: the filters are read over that span, not
+    # the window's units alone, so its first days don't read as zero. It
+    # counts units a day, which the assignments alone hold; a caller that
+    # draws the measure a day too (the topic page, the list's Over time view)
+    # asks for it through ``_context["daily_measure"]`` and finds the series
+    # in its context and each row's ``measure_daily``.
+    series_ids = unit_ids
+    if unit_ids is not None and filters:
+        span = (end - timedelta(days=DAILY_DAYS), end)
+        series_ids = _prev_unit_ids(project, config, filters, span)
+    with_measure = bool((_context or {}).get("daily_measure"))
+
+    def read_now() -> dict:
+        return topic_aggregates(
+            project,
+            lens,
+            window=window,
+            unit_ids=unit_ids,
+            measure_id=agg_measure,
+            topic_ids=ids if topic_ids else None,
+            _stamp=stamp,
+        )
+
+    def read_prev() -> dict:
+        if prior is None:
+            return {}
         # No row shows the compare window's users.
-        prev = topic_aggregates(
+        return topic_aggregates(
             project,
             lens,
             window=prior,
@@ -982,6 +1006,27 @@ def topic_rows(
             with_users=False,
             _stamp=stamp,
         )
+
+    def read_series() -> dict:
+        if not ids:
+            return {}
+        return daily(
+            project,
+            lens,
+            ids,
+            window=window,
+            measure_id=measure_id,
+            unit_ids=series_ids,
+            with_measure=with_measure,
+            _stamp=stamp,
+        )
+
+    if stamp is not None:
+        # Kept under the stamp, the three grouped reads run at once; each is
+        # then read from its copy.
+        prefetch([read_now, read_prev, read_series])
+    now = read_now()
+    prev = read_prev()
 
     matched = (_context or {}).get("matched")
     if matched is None:
@@ -1001,31 +1046,7 @@ def topic_rows(
     known = [p for p in p_values if p is not None]
     q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
 
-    # The sparkline spans 14 days: the filters are read over that span, not
-    # the window's units alone, so its first days don't read as zero. It
-    # counts units a day, which the assignments alone hold; a caller that
-    # draws the measure a day too (the topic page, the list's Over time view)
-    # asks for it through ``_context["daily_measure"]`` and finds the series
-    # in its context and each row's ``measure_daily``.
-    series_ids = unit_ids
-    if unit_ids is not None and filters:
-        span = (end - timedelta(days=DAILY_DAYS), end)
-        series_ids = _prev_unit_ids(project, config, filters, span)
-    with_measure = bool((_context or {}).get("daily_measure"))
-    series = (
-        daily(
-            project,
-            lens,
-            ids,
-            window=window,
-            measure_id=measure_id,
-            unit_ids=series_ids,
-            with_measure=with_measure,
-            _stamp=stamp,
-        )
-        if ids
-        else {}
-    )
+    series = read_series()
     parents = {
         str(p)
         for p in Topic.objects.filter(
