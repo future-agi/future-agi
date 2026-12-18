@@ -223,6 +223,8 @@ TopicRowMenu.propTypes = {
     // A live row's chips ("no_tool") and its change card's action.
     chips: PropTypes.arrayOf(PropTypes.string),
     action: PropTypes.shape({ id: PropTypes.string }),
+    // Still sorting its last 30 days: {done, total, pct}.
+    sorting: PropTypes.oneOfType([PropTypes.object, PropTypes.bool]),
   }).isRequired,
   busy: PropTypes.bool,
   // Instant eval is Enterprise: Check every session is marked without it.

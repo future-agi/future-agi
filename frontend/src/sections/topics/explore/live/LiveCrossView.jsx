@@ -46,7 +46,10 @@ const OUTCOME_WORDS = {
 };
 
 const isOther = (item) =>
-  !item?.topic_id || String(item?.name ?? "").trim().toLowerCase() === "other";
+  !item?.topic_id ||
+  String(item?.name ?? "")
+    .trim()
+    .toLowerCase() === "other";
 
 /** The items in their order, the catch-all Other moved last. */
 const lastOther = (items) => [
