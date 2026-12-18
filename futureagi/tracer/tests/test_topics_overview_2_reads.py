@@ -533,9 +533,7 @@ def test_a_derived_rate_reads_as_the_measures_own_aggregates_do(world):
     # The same numbers as a read of the measure's own aggregates, for a
     # topic and for the window's units.
     project, refunds = world["project"], world["refunds"]
-    asg = store.assignments(project, "want", window=WINDOW).filter(
-        topic_id=refunds.id
-    )
+    asg = store.assignments(project, "want", window=WINDOW).filter(topic_id=refunds.id)
     facts = store.facts(project, unit="sessions", window=WINDOW)
     for measure in ("resolution_rate", "ended_badly", "signal_reasked"):
         groups = analytics.topic_aggregates(
@@ -660,12 +658,9 @@ def test_a_read_whose_runner_never_lands_is_read_here(world, monkeypatch):
 
     assert found == {"n": 3}
     # And it is kept for the next read.
-    assert (
-        analytics.shared_read(
-            "rows", project, "want", {"b": 1}, lambda: {"n": 4}, stamp="s"
-        )
-        == {"n": 3}
-    )
+    assert analytics.shared_read(
+        "rows", project, "want", {"b": 1}, lambda: {"n": 4}, stamp="s"
+    ) == {"n": 3}
 
 
 def test_a_new_name_is_read_again_at_once(world):

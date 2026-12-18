@@ -328,9 +328,7 @@ def test_compute_live(monkeypatch):
     assert extra["hidden_count"] == 2
     assert extra["sessions"] == 60000
     assert extra["rule_k"] == 3
-    assert extra["rule_share"] == round(
-        (5232 + 3920 + 3200) / extra["total_lost"], 4
-    )
+    assert extra["rule_share"] == round((5232 + 3920 + 3200) / extra["total_lost"], 4)
     lost = f"{extra['total_lost']:,}"
     assert out["scope_tag"] == f"What users want · {lost} sessions lost"
     assert out["answer"]["text"].startswith("Top 3 · ")

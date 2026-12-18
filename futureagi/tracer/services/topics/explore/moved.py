@@ -76,13 +76,14 @@ DAY_BEFORE = {"prev7": "Same day last week"}
 
 
 def no_before_note(compare: str, cw: dict | None) -> str:
-    """"Nothing <the compare> to compare with": last week, in the previous 30
-    days, or before the release."""
+    """The note when there is nothing to compare with, naming the compare:
+    last week, in the previous 30 days, or before the release."""
     marker = (cw or {}).get("marker") or {}
     if str(compare).startswith("release:") and marker.get("name"):
         return f"Nothing before {marker['name']} to compare with"
     words = NO_BEFORE_WORDS.get(compare)
     return f"Nothing {words} to compare with" if words else NO_BEFORE_NOTE
+
 
 # The unit a step is printed in, per measure unit, and its decimals.
 STEP_UNIT = {"pct": "points", "usd": "usd", "ms": "ms", "score": "score"}

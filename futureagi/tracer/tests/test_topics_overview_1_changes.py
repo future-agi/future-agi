@@ -710,7 +710,8 @@ def test_filtered_to_a_prompt_release_by_the_version_it_names(
     )
     assert first["marker"] is None
     assert first["value"]["before"] is None
-    assert first["title"] == "Refund status dropped"
+    # With no before there is no drop to name: the card names the topic.
+    assert first["title"] == "Refund status"
 
 
 def test_no_cards_without_topics(observe_project):

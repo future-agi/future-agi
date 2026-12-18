@@ -143,9 +143,7 @@ def test_compare_on_a_day_is_the_same_day_last_week(observe_project):
 # Previous 30 days is the 30 days before the window (the design's Compare);
 # its counts are set against the window's through ``scale``.
 @pytest.mark.parametrize("window_days", [1, 7])
-def test_compare_previous_30_days_is_the_30_days_before(
-    observe_project, window_days
-):
+def test_compare_previous_30_days_is_the_30_days_before(observe_project, window_days):
     window = (NOW - timedelta(days=window_days), NOW)
     result = analytics.compare_window(observe_project, window, "prev30")
     assert result["label"] == "Previous 30 days"

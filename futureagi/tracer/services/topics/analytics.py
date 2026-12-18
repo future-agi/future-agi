@@ -438,9 +438,7 @@ def derived_parts(measure_id: str | None) -> tuple[str, ...] | None:
 def _rate_counts(prefix: str) -> dict:
     """The outcome buckets and signals every derivable rate reads."""
     counts = {
-        f"o_{bucket}": measures.count_if(
-            Q(**{f"{prefix}outcome__in": list(outcomes)})
-        )
+        f"o_{bucket}": measures.count_if(Q(**{f"{prefix}outcome__in": list(outcomes)}))
         for bucket, outcomes in measures.OUTCOME_BUCKETS.items()
     }
     for signal in SIGNAL_KEYS:
@@ -1420,9 +1418,7 @@ def _overview_body(
 
     def prior_counts(prior, prior_ids):
         """The prior window's counts, kept once for every derivable rate."""
-        prior_facts = store.facts(
-            project, unit=unit, window=prior, unit_ids=prior_ids
-        )
+        prior_facts = store.facts(project, unit=unit, window=prior, unit_ids=prior_ids)
         return shared(
             "prior-counts",
             {
@@ -1535,9 +1531,7 @@ def _overview_body(
             prior_ids = _prev_unit_ids(project, config, filters, prior)
             if prior_ids is None:
                 prior_ids = set()
-        prior_facts = store.facts(
-            project, unit=unit, window=prior, unit_ids=prior_ids
-        )
+        prior_facts = store.facts(project, unit=unit, window=prior, unit_ids=prior_ids)
         if derived_parts(agg_measure):
             # The prior window's counts, kept once for every derivable rate.
             row = dict(prior_counts(prior, prior_ids))
