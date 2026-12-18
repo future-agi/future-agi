@@ -21,7 +21,10 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
+from rest_framework.exceptions import PermissionDenied
 
+from accounts.api_key_policy import is_retired_key
+from accounts.key_scopes import refuse_scoped_key_request
 from accounts.models import OrgApiKey, User
 from accounts.models.workspace import Workspace
 from tracer.models.attachment import (
@@ -110,9 +113,14 @@ def _check_identity(writer, workspace, scope=None):
         if (
             key is None
             or key.is_expired
+            or is_retired_key(key)
             or (key.workspace_id and key.workspace_id != writer.workspace_id)
         ):
             raise AttachmentError("credential_scope_unsupported", 403)
+        try:
+            refuse_scoped_key_request(None, key)
+        except PermissionDenied:
+            raise AttachmentError("credential_scope_unsupported", 403) from None
         if key.type in {"ingest", "coding_agent"}:
             grant = (
                 None
