@@ -378,9 +378,7 @@ def test_playground_stream_relays_split_chunk_tool_calls_through_routed_view(
                         "tool_calls": [
                             {
                                 "index": 0,
-                                "function": {
-                                    "arguments": 'Japan","unit":"celsius"}'
-                                },
+                                "function": {"arguments": 'Japan","unit":"celsius"}'},
                             },
                             {
                                 "index": 1,
@@ -494,11 +492,7 @@ def test_playground_stream_relays_text_incrementally_and_revokes_key_on_early_cl
                 yield (
                     "data: "
                     + json.dumps(
-                        {
-                            "choices": [
-                                {"index": 0, "delta": {"content": piece}}
-                            ]
-                        }
+                        {"choices": [{"index": 0, "delta": {"content": piece}}]}
                     )
                 )
             yield "data: [DONE]"
@@ -591,7 +585,9 @@ def test_playground_stream_emits_safe_error_frame_and_revokes_key_on_timeout(
         ),
     ):
         stream_call = http_client.return_value.__enter__.return_value.stream
-        stream_call.side_effect = httpx.ReadTimeout("secret-internal-host:9999 timed out")
+        stream_call.side_effect = httpx.ReadTimeout(
+            "secret-internal-host:9999 timed out"
+        )
 
         response = auth_client.post(
             _RoutedStreamBase.URL,

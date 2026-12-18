@@ -2259,9 +2259,7 @@ def _provider_delete_sandbox(
     return True
 
 
-def _finalize_deleted_sandbox(
-    session: RlSession, *, emit_usage: bool = True
-) -> None:
+def _finalize_deleted_sandbox(session: RlSession, *, emit_usage: bool = True) -> None:
     """Record sandbox deletion and release capacity on the main thread."""
     # RL test trials explicitly decide billing on stop/retry paths (waiving
     # _PlatformFault, _Ungraded, and release_removed in rl_test_trials.py).

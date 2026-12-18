@@ -48,7 +48,7 @@ class DecisionModelsView(APIView):
             response = self._gm.custom_error_response(
                 status, error.public_message, code=error.code
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - request boundary, logged by exception_response
             response = exception_response(
                 self._gm,
                 error,

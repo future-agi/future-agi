@@ -118,6 +118,7 @@ def not_found() -> JsonResponse:
     response["Cache-Control"] = "no-store"
     return response
 
+
 # Compatibility helpers for connector OAuth readiness and platform capability reporting.
 _FALSY = frozenset({"0", "false", "no", "off"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})

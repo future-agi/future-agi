@@ -860,7 +860,8 @@ def populate_optimiser_run_input(
 
     if not input_data:
         logger.warning(
-            f"Unable to prepare input data for test execution {test_execution_id}"
+            "agent_optimiser_input_unavailable",
+            test_execution_id=str(test_execution_id),
         )
         AgentOptimiserRun.objects.filter(
             id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
