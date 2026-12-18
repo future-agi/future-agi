@@ -103,8 +103,7 @@ type Handlers struct {
 	// reserveDefaultOutputTokens is managed.reserve_default_output_tokens:
 	// the output a hold assumes for a request with no max output, below the
 	// model's own maximum (heldResponsesUsage, as the credits plugin's hold).
-	reserveDefaultOutputTokens            int
-	requireInternalListenerForProviderKey bool
+	reserveDefaultOutputTokens int
 	// mixedBillingChains is managed.mixed_billing_chains: whether one
 	// request's attempts may change billing mode (managed to byok or back).
 	// Off, mixedBillingRefusal skips every such hop (mixed_billing.go).
@@ -656,9 +655,6 @@ func (h *Handlers) applyPeekedKey(rc *models.RequestContext, found *authpkg.APIK
 	// for static config keys before the auth plugin copies full metadata.
 	if ag, ok := apiKey.Metadata["access_groups"]; ok && ag != "" {
 		rc.Metadata["key_access_groups"] = ag
-	}
-	if byok, ok := apiKey.Metadata["auth_platform_byok"]; ok && byok != "" {
-		rc.Metadata[platformByokMetadata] = byok
 	}
 	// The key's content mode, for step 5. Copied whenever the key is
 	// found, empty included, so resolveContentMode never looks the key up
@@ -1575,9 +1571,6 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// Platform execution metadata headers are trusted only after chatPreRoute
-	// has peeked the caller key and stamped key_auth_platform_byok == "true".
-	applyPlatformMetadataHeaders(rc, r)
 
 	// The effective config's timeout (header > its model timeout > the
 	// node's) bounds everything from routing on; steps 1 to 10 ran on
@@ -1604,17 +1597,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// A refusal from here to the pipeline is a route-stage refusal
 	// (routeRefusal): logged once the key authenticates.
 	callerModel := rc.Model
-	rawProviderKey, providerHint, keyHdrErr := h.extractPlatformProviderKey(r, rc)
-	if keyHdrErr != nil {
-		h.failChat(w, rc, h.routeRefusal(ctx, rc, keyHdrErr))
-		return
-	}
-	var provider providers.Provider
-	if rawProviderKey != "" {
-		provider, _, err = h.resolveProviderWithPlatformKey(ctx, rc, rc.Metadata["org_id"], orgCfg, rc.Model, rawProviderKey, providerHint)
-	} else {
-		provider, _, err = h.resolveRoute(ctx, r, rc, orgCfg, "chat")
-	}
+	provider, _, err := h.resolveRoute(ctx, r, rc, orgCfg, "chat")
 	if err != nil {
 		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
 		return

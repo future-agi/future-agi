@@ -617,7 +617,6 @@ class LiteLLMModelManager:
 
     def get_api_key(self, organization_id, workspace_id=None, provider=None):
         self.api_key_entry = None
-        self.uses_gateway_provider_key = False
         effective_ws = workspace_id if workspace_id is not None else self.workspace_id
         custom_models = resolve_scoped_custom_model(
             organization_id,
@@ -721,10 +720,8 @@ class LiteLLMModelManager:
                 organization_id, provider, workspace_id=workspace_id
             )
             if gw_plain_key:
-                self.uses_gateway_provider_key = True
                 return gw_plain_key
             if gw_config_json:
-                self.uses_gateway_provider_key = True
                 return gw_config_json
             raise MissingProviderKeyError(provider)
         self.api_key_entry = api_key_entry

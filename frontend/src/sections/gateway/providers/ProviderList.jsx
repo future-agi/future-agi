@@ -11,6 +11,7 @@ import { enqueueSnackbar } from "notistack";
 
 import { useResponsive } from "src/hooks/use-responsive";
 import { typography } from "src/theme/typography";
+import { DIRECT_PROVIDER_CALL_NOTICE } from "src/components/custom-model-dropdown/KeysHelper";
 
 import {
   GatewayEmptyState,
@@ -592,6 +593,13 @@ export default function ProviderList({
           />
           <Typography typography="s2" color="text.secondary">
             {providerStatusRule({ managedOffered })}
+          </Typography>
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="providers-direct-call-notice"
+          >
+            {DIRECT_PROVIDER_CALL_NOTICE}
           </Typography>
           {stacked && loading ? (
             <StackedCardsSkeleton />
