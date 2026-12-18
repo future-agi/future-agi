@@ -37,12 +37,45 @@ describe("each project's headline measure on its pick card", () => {
     const byProject = headlinesFrom({
       projects: [row("p1", 0.712), row("p2", 0.5)],
     });
-    // Its window named, beside the card's 30-day count.
+    // Its window named. With Topics not live there is no week's count.
     expect(byProject.get("p1")).toEqual({
       label: "Resolution rate · 7 days",
       text: "71%",
+      total: null,
     });
     expect(byProject.get("p2").text).toBe("50%");
+  });
+
+  // The card counts what the project's Topics tab and All projects count,
+  // in its own unit, rather than its 30-day traces.
+  it("counts the week Topics read, in the project's own unit", () => {
+    const byProject = headlinesFrom({
+      projects: [
+        {
+          ...row("p1", 0.71),
+          topics_live: true,
+          sessions: 184230,
+          unit_label: { one: "session", many: "sessions" },
+        },
+        {
+          ...row("p2", 0.6, "Task completed"),
+          topics_live: true,
+          sessions: 6190,
+          unit_label: { one: "run", many: "runs" },
+        },
+        { ...row("p3", 0.5), topics_live: false, sessions: 12 },
+      ],
+    });
+    expect(byProject.get("p1").total).toEqual({
+      count: 184230,
+      label: "Sessions · 7 days",
+    });
+    expect(byProject.get("p2")).toEqual({
+      label: "Task completed · 7 days",
+      text: "60%",
+      total: { count: 6190, label: "Runs · 7 days" },
+    });
+    expect(byProject.get("p3").total).toBeNull();
   });
 
   it("leaves out a project Topics measured nothing for", () => {

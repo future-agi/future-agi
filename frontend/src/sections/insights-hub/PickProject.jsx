@@ -5,7 +5,7 @@ import {
   Link as RouterLink,
   useSearchParams,
 } from "react-router-dom";
-import { Box, Button, ButtonBase, Typography } from "@mui/material";
+import { Box, Button, ButtonBase, Skeleton, Typography } from "@mui/material";
 import { formatDistanceToNow } from "date-fns";
 import { LoadingScreen } from "src/components/loading-screen";
 import ContentSkeleton from "src/components/content-skeleton";
@@ -62,9 +62,24 @@ function lastActiveText(project) {
   return project.last_30_days_vol === null ? NO_COUNT : "No recent traces";
 }
 
-function ProjectCard({ project, tab, workspaceId, headline }) {
+// A number's place while the headline read is still out, so the card does
+// not swap one count for another once it lands.
+function NumberSkeleton() {
+  return (
+    <Box sx={{ flexShrink: 0 }} data-testid="pick-number-loading">
+      <Skeleton variant="text" width={64} sx={{ typography: "l3" }} />
+      <Skeleton variant="text" width={96} sx={{ typography: "s1" }} />
+    </Box>
+  );
+}
+
+function ProjectCard({ project, tab, workspaceId, headline, measuring }) {
   const statsId = useId();
-  const count = project.last_30_days_vol;
+  // What Topics counted this week in the project's own unit, as its Topics
+  // tab says it; else, without live Topics, the traces of the past 30 days.
+  const total = headline?.total ?? null;
+  const count = total ? total.count : project.last_30_days_vol;
+  const countLabel = total ? total.label : "Traces · 30 days";
   // The project's kind where the list says it (Chat, Agent or Voice), as the
   // picker shows it.
   const kind = projectKindLabel(project.kind, project.source);
@@ -124,24 +139,31 @@ function ProjectCard({ project, tab, workspaceId, headline }) {
         sx={{ display: "flex", flexDirection: "column", gap: 1 }}
       >
         <Box sx={{ display: "flex", alignItems: "flex-end", gap: 2 }}>
-          <Box sx={{ flexShrink: 0 }}>
-            <Typography
-              variant="l3"
-              component="span"
-              sx={{ display: "block", fontWeight: 600, ...NUMBER }}
-            >
-              {Number.isFinite(count) ? formatCount(count) : NO_COUNT}
-            </Typography>
-            <Typography
-              variant="s1"
-              component="span"
-              sx={{ display: "block", color: "text.secondary" }}
-            >
-              Traces · 30 days
-            </Typography>
-          </Box>
+          {measuring ? (
+            <>
+              <NumberSkeleton />
+              <NumberSkeleton />
+            </>
+          ) : (
+            <Box sx={{ flexShrink: 0 }}>
+              <Typography
+                variant="l3"
+                component="span"
+                sx={{ display: "block", fontWeight: 600, ...NUMBER }}
+              >
+                {Number.isFinite(count) ? formatCount(count) : NO_COUNT}
+              </Typography>
+              <Typography
+                variant="s1"
+                component="span"
+                sx={{ display: "block", color: "text.secondary" }}
+              >
+                {countLabel}
+              </Typography>
+            </Box>
+          )}
           {/* The project's headline measure, as Topics measured it. */}
-          {headline && (
+          {!measuring && headline && (
             <Box sx={{ flexShrink: 0 }}>
               <Typography
                 variant="l3"
@@ -189,11 +211,18 @@ ProjectCard.propTypes = {
   }).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   workspaceId: PropTypes.string,
-  // {label, text}: "Resolution rate", "71%".
+  // {label, text, total}: "Resolution rate", "71%", and what Topics counted
+  // this week ({count, label}) or null.
   headline: PropTypes.shape({
     label: PropTypes.string.isRequired,
     text: PropTypes.string.isRequired,
+    total: PropTypes.shape({
+      count: PropTypes.number.isRequired,
+      label: PropTypes.string.isRequired,
+    }),
   }),
+  // The headline read is still out: the numbers wait for it.
+  measuring: PropTypes.bool,
 };
 
 // What the ⓘ beside the heading says. All projects in the hub's project menu
@@ -209,7 +238,7 @@ const PICK_TIP = {
 // starts where the hub's title and tabs do.
 const PICK_MAX_WIDTH = 912;
 
-function ProjectCards({ projects, tab, headlines }) {
+function ProjectCards({ projects, tab, headlines, measuring = false }) {
   const { currentWorkspaceId } = useWorkspace();
   return (
     <Box sx={{ px: { xs: 1.5, sm: 3 }, py: 3 }}>
@@ -269,6 +298,7 @@ function ProjectCards({ projects, tab, headlines }) {
                 tab={tab}
                 workspaceId={currentWorkspaceId}
                 headline={headlines?.get(String(project.id))}
+                measuring={measuring}
               />
             </Box>
           ))}
@@ -283,6 +313,7 @@ ProjectCards.propTypes = {
   projects: PropTypes.arrayOf(PropTypes.object).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   headlines: PropTypes.instanceOf(Map),
+  measuring: PropTypes.bool,
 };
 
 // Which page this is: loading, error, empty, or "pick" once projects load.
@@ -304,7 +335,7 @@ function usePickState() {
   return { state, projects };
 }
 
-function Content({ state, projects, tab, headlines }) {
+function Content({ state, projects, tab, headlines, measuring }) {
   if (state === "loading") {
     return (
       <LoadingScreen
@@ -342,7 +373,12 @@ function Content({ state, projects, tab, headlines }) {
     );
   }
   return (
-    <ProjectCards projects={projects.data} tab={tab} headlines={headlines} />
+    <ProjectCards
+      projects={projects.data}
+      tab={tab}
+      headlines={headlines}
+      measuring={measuring}
+    />
   );
 }
 
@@ -354,6 +390,7 @@ Content.propTypes = {
   }).isRequired,
   tab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   headlines: PropTypes.instanceOf(Map),
+  measuring: PropTypes.bool,
 };
 
 function PickFrame({ tab, topics }) {
@@ -393,6 +430,10 @@ function PickFrame({ tab, topics }) {
           projects={projects}
           tab={tab}
           headlines={headlines.data}
+          // While the week's read is out the cards hold their numbers' place
+          // (a 30-day trace count shown first would be swapped for Topics'
+          // count once it lands).
+          measuring={Boolean(headlines.isLoading)}
         />
       )}
     </HubFrame>

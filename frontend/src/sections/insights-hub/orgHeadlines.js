@@ -27,19 +27,31 @@ export function headlineText(value) {
   return Number.isFinite(value) ? `${Math.round(value * 100)}%` : null;
 }
 
+const capitalised = (word) =>
+  word ? `${word[0].toUpperCase()}${word.slice(1)}` : word;
+
 /**
- * Project id -> {label, text} from the E21 result, for each project whose
- * Topics measured a rate.
+ * Project id -> {label, text, total} from the E21 result, for each project
+ * whose Topics measured a rate. `total` is what Topics counted over the same
+ * week in the project's own unit ({count, label}: "Sessions · 7 days", runs
+ * on an agent, calls on a voice project), as its Topics tab and All projects
+ * say it; null while its Topics is not live.
  */
 export function headlinesFrom(result) {
   const byProject = new Map();
   (result?.projects || []).forEach((row) => {
     const text = headlineText(row?.measure?.value);
     if (!row?.project_id || !text) return;
-    // The read's window is the past week, beside the card's 30-day count.
+    const many = row.unit_label?.many || "sessions";
+    const total =
+      row.topics_live && Number.isFinite(row.sessions)
+        ? { count: row.sessions, label: `${capitalised(many)} · 7 days` }
+        : null;
+    // The read's window is the past week.
     byProject.set(String(row.project_id), {
       label: `${row.measure.label || "Resolution rate"} · 7 days`,
       text,
+      total,
     });
   });
   return byProject;

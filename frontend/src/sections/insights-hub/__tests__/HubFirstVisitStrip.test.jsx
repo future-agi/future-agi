@@ -349,7 +349,9 @@ describe("the hub's first-visit strip", () => {
       expect(link).not.toHaveAttribute("aria-disabled");
     });
     expect(within(note).queryByRole("list", { name: "Hand-offs" })).toBeNull();
-    expect(within(note).queryByText("Checked on every row")).toBeNull();
+    expect(
+      within(note).queryByText("Your yes/no question, every session"),
+    ).toBeNull();
   });
 
   it("stays within its word budget", () => {

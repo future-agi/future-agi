@@ -51,6 +51,18 @@ export const projectKindLabel = (kind, source) => {
   return source === SIMULATOR_SOURCE ? PROJECT_KIND_LABELS.voice : null;
 };
 
+/**
+ * What one of the project's units is called in the hub's words: a call on
+ * a voice project, a run on an agent, else a session (also with no project
+ * picked, where All projects counts sessions).
+ */
+export const projectUnitWord = (kind, source) => {
+  const label = projectKindLabel(kind, source);
+  if (label === PROJECT_KIND_LABELS.voice) return "call";
+  if (label === PROJECT_KIND_LABELS.agent) return "run";
+  return "session";
+};
+
 /** The tab a project opens on when the link names none. */
 // Topics where it is on, else Reports.
 export const defaultHubTab = (source, topics = false) =>

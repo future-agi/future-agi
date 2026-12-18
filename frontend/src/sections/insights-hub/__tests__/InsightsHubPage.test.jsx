@@ -957,18 +957,20 @@ describe("the hub's How they fit together popover", () => {
       "page",
     );
     expect(
-      within(dialog).getByText("Checked on every row"),
+      within(dialog).getByText("Your yes/no question, every session"),
     ).toBeInTheDocument();
     const handOffs = within(
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");
     expect(handOffs).toHaveLength(3);
     expect(handOffs[0]).toHaveTextContent("Topics to Ask");
-    expect(handOffs[0]).toHaveTextContent("Check one thing");
+    expect(handOffs[0]).toHaveTextContent(
+      "check one thing in every session of this topic",
+    );
     expect(handOffs[1]).toHaveTextContent("Topics to Reports");
-    expect(handOffs[1]).toHaveTextContent("Explain a topic");
+    expect(handOffs[1]).toHaveTextContent("explain this topic");
     expect(handOffs[2]).toHaveTextContent("Ask / Reports to Topics");
-    expect(handOffs[2]).toHaveTextContent("Track as a topic");
+    expect(handOffs[2]).toHaveTextContent("track as a topic");
     // No cost line while the project's prices are unread.
     expect(within(dialog).queryByText(/Credits/)).toBeNull();
     // How Topics counts is for the Topics tab only.
