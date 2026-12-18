@@ -35,6 +35,14 @@ const scoreText = (summary) => {
   const parts = [
     `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
   ];
+  if (
+    summary.completion_rate != null &&
+    summary.completed != null &&
+    summary.completed !== summary.passed
+  )
+    parts.push(
+      `Completed ${(summary.completion_rate * 100).toFixed(1)}% (${summary.completed}/${summary.total})`,
+    );
   if (summary.median_latency_ms != null)
     parts.push(
       `Median time ${(summary.median_latency_ms / 1000).toFixed(1)} s`,

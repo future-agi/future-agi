@@ -22,6 +22,7 @@ import { passHatK } from "src/sections/common/Analysis/runStats";
 import { reduceRun } from "src/sections/common/Analysis/trialReducers";
 import { EMPTY, fmtPts } from "src/sections/common/format/fmt";
 import { VOCAB, plural } from "src/sections/common/vocab";
+import { successOf } from "./leaderboardHeadline";
 import { isUnrankedRun } from "./leaderboardModel";
 import { RECORDED_REASON, recordedTaskNumbers } from "./recordedTaskNumbers";
 
@@ -56,13 +57,12 @@ export function successFrom(numbers, run) {
       text: r.text,
       note: r.note,
     };
-  const s = run?.success_rate;
+  const s = successOf(run);
   if (!s || !(Number(s.total) > 0)) return null;
-  const passed = s.passed ?? 0;
   return {
-    passed,
+    passed: s.passed,
     total: s.total,
-    rate: passed / s.total,
+    rate: s.rate,
     text: null,
     note: null,
   };

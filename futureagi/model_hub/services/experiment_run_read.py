@@ -20,7 +20,16 @@ from uuid import UUID
 from django.db.models import Count, QuerySet
 
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
-from model_hub.services.experiment_run_writes import _RUN_KEY, RunWriteError, _canonical
+from model_hub.services.experiment_run_writes import (
+    _RUN_KEY,
+    RunWriteError,
+    _bindings,
+    _canonical,
+)
+from model_hub.services.results_root_causes import (
+    pass_rule_keys,
+    pinned_score_passes,
+)
 from tracer.utils.trace_ids import stored_trace_id
 
 ITEM_STATUSES = ("pending", "running", "completed", "failed", "skipped")
@@ -77,31 +86,104 @@ def item_counts(run: ExperimentRun) -> dict[str, int]:
     return counts
 
 
-def result_summaries(run_ids: Collection[UUID]) -> dict[UUID, dict[str, Any]]:
-    """Pass rate and median time of each run's own uploaded results.
+def _item_pass_outcome(
+    item_status: str,
+    error: Any,
+    score_refs: Any,
+    bindings: Mapping[str, Mapping[str, Any]],
+) -> tuple[bool, bool, bool]:
+    """Return ``(completed, passed, scored)`` for one counted run item.
 
-    A try passes when it completed without an error; pending, running and
-    skipped tries are not counted. The median time is over the counted tries
-    that reported a latency. A run with nothing counted has no rate or time.
+    Execution completion requires ``status == "completed"`` with no error. When
+    the item carries uploaded quality scores with pass/fail rules (or explicit
+    pass/fail verdicts), ``passed`` reflects those quality verdicts so a run
+    whose items finished executing with failed scores never reports 100% pass.
+    Pure execution-only uploads without quality verdicts retain completion
+    semantics.
     """
+    completed = item_status == "completed" and error is None
+    if not completed:
+        return False, False, False
+    if isinstance(score_refs, list) and score_refs:
+        rule_keys = pass_rule_keys(bindings)
+        verdicts: list[bool] = []
+        for ref in score_refs:
+            if not isinstance(ref, Mapping):
+                continue
+            raw_value = ref.get("value", ref.get("score"))
+            finite_value = (
+                raw_value
+                if type(raw_value) in (bool, int, float) and math.isfinite(raw_value)
+                else None
+            )
+            raw_status = ref.get(
+                "status", "assessed" if finite_value is not None else "not_assessed"
+            )
+            metric_id = str(ref.get("metric_id") or "")
+            pin = bindings.get(metric_id) if metric_id else None
+            verdict: bool | None = None
+            if pin is not None and metric_id in rule_keys:
+                if raw_status == "assessed" and finite_value is not None:
+                    verdict = pinned_score_passes(finite_value, pin)
+            elif isinstance(ref.get("passed"), bool):
+                verdict = ref["passed"]
+            elif raw_status == "failed":
+                verdict = False
+            if verdict is not None:
+                verdicts.append(verdict)
+        if verdicts:
+            return True, all(verdicts), True
+    return True, True, False
+
+
+def result_summaries(run_ids: Collection[UUID]) -> dict[UUID, dict[str, Any]]:
+    """Pass rate, completion rate and median time of each run's uploaded results.
+
+    Pending, running and skipped tries are not counted. A try is completed when
+    it finished without an execution error; it passes when it completed and all
+    assessed pass/fail score references on the item passed (or, when no quality
+    verdicts were recorded, when it completed). The median time is over counted
+    tries that reported a latency.
+    """
+    run_id_list = list(run_ids)
+    if not run_id_list:
+        return {}
+    bindings_by_run: dict[UUID, dict[str, dict[str, Any]]] = {}
+    for run in ExperimentRun.no_workspace_objects.filter(id__in=run_id_list).only(
+        "id", "evaluator_versions"
+    ):
+        try:
+            bindings_by_run[run.id] = _bindings(run)
+        except RunWriteError:
+            bindings_by_run[run.id] = {}
     rows = (
         ExperimentRunItem.no_workspace_objects.filter(
-            run_id__in=list(run_ids),
+            run_id__in=run_id_list,
             deleted=False,
             status__in=("completed", "failed"),
         )
         .order_by()
-        .values_list("run_id", "status", "error", "latency_ms")
+        .values_list("run_id", "status", "error", "latency_ms", "score_refs")
     )
-    tries: dict[UUID, list[tuple[bool, float | None]]] = {rid: [] for rid in run_ids}
-    for run_id, item_status, error, latency_ms in rows:
-        tries[run_id].append((item_status == "completed" and error is None, latency_ms))
+    tries: dict[UUID, list[tuple[bool, bool, bool, float | None]]] = {
+        rid: [] for rid in run_id_list
+    }
+    for run_id, item_status, error, latency_ms, score_refs in rows:
+        done, ok, scored = _item_pass_outcome(
+            item_status,
+            error,
+            score_refs,
+            bindings_by_run.get(run_id, {}),
+        )
+        tries[run_id].append((done, ok, scored, latency_ms))
     summaries = {}
     for run_id, counted in tries.items():
-        passed = sum(1 for ok, _ in counted if ok)
+        completed = sum(1 for done, _, _, _ in counted if done)
+        passed = sum(1 for _, ok, _, _ in counted if ok)
+        scored_any = any(has_q for _, _, has_q, _ in counted)
         latencies = sorted(
             float(ms)
-            for _, ms in counted
+            for _, _, _, ms in counted
             if ms is not None and not isinstance(ms, bool) and math.isfinite(float(ms))
         )
         middle = len(latencies) // 2
@@ -114,8 +196,11 @@ def result_summaries(run_ids: Collection[UUID]) -> dict[UUID, dict[str, Any]]:
         )
         summaries[run_id] = {
             "passed": passed,
+            "completed": completed,
             "total": len(counted),
             "pass_rate": passed / len(counted) if counted else None,
+            "completion_rate": completed / len(counted) if counted else None,
+            "scored": scored_any,
             "median_latency_ms": median,
         }
     return summaries
