@@ -2980,6 +2980,7 @@ def flush_pending_sandbox_runtime_events(attempt_id: Any) -> int:
         return 0
     attempt = (
         HostedHarnessAttempt.no_workspace_objects.select_related("job")
+        .defer("job__payload")
         .filter(id=attempt_id)
         .first()
     )
@@ -3048,7 +3049,11 @@ def _cancel_sandbox_workflow_after_credit_cap(job_id: str) -> None:
     except Exception:
         logger.exception("sandbox_credit_cap_workflow_cancel_failed job_id=%s", job_id)
         try:
-            job = HostedHarnessJob.no_workspace_objects.filter(id=job_id).first()
+            job = (
+                HostedHarnessJob.no_workspace_objects.defer("payload")
+                .filter(id=job_id)
+                .first()
+            )
             if job is None:
                 return
             from simulate.services.hosted_harness_gateway import HostedHarnessGateway
