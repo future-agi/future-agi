@@ -68,7 +68,9 @@ const EMPTY_DRAFT = {
   level: "",
   limit: "",
   alertThreshold: "80",
-  onExceed: "warn",
+  // A new org budget blocks, as Org Config's Hard limit switch does by
+  // default. A stored budget loads its own action.
+  onExceed: "block",
   throttleRpm: DEFAULT_THROTTLE_RPM,
 };
 
@@ -259,9 +261,7 @@ const SetBudgetDialog = ({
       PaperProps={{ sx: { maxWidth: 720 } }}
       fullWidth
     >
-      <DialogTitle>
-        {isEditMode ? "Edit budget" : "Set budget"}
-      </DialogTitle>
+      <DialogTitle>{isEditMode ? "Edit budget" : "Set budget"}</DialogTitle>
       <DialogContent>
         <Stack spacing={2.5} mt={1}>
           <TextField

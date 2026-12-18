@@ -304,20 +304,28 @@ class GatewayClient:
             extra_headers=self._batch_owner_headers(owner),
         )
 
-    def get_batch(self, batch_id, owner=None):
+    @staticmethod
+    def _batch_lookup_params(batch_id, org_id):
+        # The admin token reads and cancels a batch as the organization named
+        # by org_id; the gateway finds only a batch of exactly that
+        # organization. Without one it finds only batches of no organization.
+        params = {"batch_id": batch_id}
+        if org_id:
+            params["org_id"] = str(org_id)
+        return params
+
+    def get_batch(self, batch_id, org_id=None):
         return self._request(
             "GET",
-            f"/-/batches/{batch_id}",
-            params={"batch_id": batch_id},
-            extra_headers=self._batch_owner_headers(owner),
+            f"/-/batches/{quote(batch_id, safe='')}",
+            params=self._batch_lookup_params(batch_id, org_id),
         )
 
-    def cancel_batch(self, batch_id, owner=None):
+    def cancel_batch(self, batch_id, org_id=None):
         return self._request(
             "POST",
-            f"/-/batches/{batch_id}/cancel",
-            params={"batch_id": batch_id},
-            extra_headers=self._batch_owner_headers(owner),
+            f"/-/batches/{quote(batch_id, safe='')}/cancel",
+            params=self._batch_lookup_params(batch_id, org_id),
         )
 
     # --- MCP ---
@@ -326,6 +334,10 @@ class GatewayClient:
         """Get MCP gateway status: enabled, sessions, tools, servers."""
         params = {"org_id": str(org_id)} if org_id else None
         return self._request("GET", "/-/mcp/status", params=params)
+
+    def mcp_probe(self, payload):
+        """Probe an upstream MCP server through the gateway egress guard."""
+        return self._request("POST", "/-/mcp/probe", json_body=payload)
 
     def mcp_tools(self, org_id=None, vs=None):
         """Get registered MCP tools for an organization and optional virtual server."""
@@ -351,6 +363,26 @@ class GatewayClient:
     def mcp_prompts(self):
         """Get all registered MCP prompts."""
         return self._request("GET", "/-/mcp/prompts")
+
+    def mcp_read_resource(self, org_id, uri):
+        """Read an MCP resource via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/resources/read",
+            json_body={"org_id": str(org_id), "uri": uri},
+        )
+
+    def mcp_get_prompt(self, org_id, name, arguments=None):
+        """Render an MCP prompt via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/prompts/get",
+            json_body={
+                "org_id": str(org_id),
+                "name": name,
+                "arguments": arguments or {},
+            },
+        )
 
     # --- Account Pools (Connected Accounts) ---
 

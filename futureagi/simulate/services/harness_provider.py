@@ -918,6 +918,38 @@ def _usage_limit_response(exc: Exception) -> Response | None:
     return GeneralMethods().usage_limit_response(exc.check_result)
 
 
+def call_usage_response(
+    run_test: RunTest | None = None,
+    test_execution: TestExecution | None = None,
+    *,
+    job: HostedHarnessJob | None = None,
+    job_id: Any = None,
+    action: str | None = None,
+) -> Response | None:
+    """The standard 402 when the org's call allowance is used up for a native run
+    (``run_test``) or a harness job (``job``), else None. A ``job_id`` resolves
+    within the run's organization."""
+    from simulate.services import harness_usage
+
+    if job is None and job_id and run_test is not None:
+        job = HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id, organization_id=run_test.organization_id
+        ).first()
+    try:
+        if run_test is not None:
+            harness_usage.require_native_call_usage(
+                run_test, test_execution, job=job, action=action
+            )
+        elif job is not None:
+            harness_usage.require_harness_call_usage(job)
+    except Exception as exc:
+        response = _usage_limit_response(exc)
+        if response is None:
+            raise
+        return response
+    return None
+
+
 def request_organization(request):
     user = getattr(request, "user", None)
     return getattr(request, "organization", None) or getattr(user, "organization", None)
