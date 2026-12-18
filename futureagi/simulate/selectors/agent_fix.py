@@ -18,6 +18,7 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db.models import (
+    BooleanField,
     Case,
     Count,
     DateTimeField,
@@ -180,6 +181,7 @@ from simulate.temporal.constants import (
     AGENT_FIX_VARIATIONS_WRITE_MINUTES,
 )
 from simulate.types import is_worker_subject
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 from simulate.utils.verdicts import is_pending_placeholder, is_sealed_verdict
 from tracer.services.clickhouse.client import CHError
 
@@ -2871,6 +2873,7 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
         scenario_key,
         raw_receipt,
         unverified,
+        withheld,
         raw_excused,
         raw_failing,
         raw_variation_parents,
@@ -2883,6 +2886,16 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
             _unverified=KeyTransform(
                 UNVERIFIED_KEY, F("call_execution__call_metadata")
             ),
+            _withheld=Case(
+                When(
+                    **{
+                        f"call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+                    },
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
             _excused=KeyTransform("excused_sub_goals", F("job__fix_run__request")),
             _failing=KeyTransform("failing_sub_goals", F("job__fix_run__request")),
             _variation_parents=KeyTransform(
@@ -2894,6 +2907,7 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
             "source_scenario__scenario_key",
             "_receipt",
             "_unverified",
+            "_withheld",
             "_excused",
             "_failing",
             "_variation_parents",
@@ -2918,7 +2932,11 @@ def reusable_check_run_ids(run_ids: Collection[Any]) -> set[Any]:
             else None
         )
         receipt = _effective_receipt(
-            {"hosted_harness_receipt": raw_receipt, UNVERIFIED_KEY: unverified},
+            {
+                "hosted_harness_receipt": raw_receipt,
+                UNVERIFIED_KEY: unverified,
+                HARNESS_VERDICT_WITHHELD_KEY: bool(withheld),
+            },
             allowed or (),
         )
         if not isinstance(receipt, Mapping) or _record_error(

@@ -2722,3 +2722,92 @@ def test_composite_runner_load_query_plan_and_batch_prefetch():
     ):
         CompositeEvaluationRunner(user_eval_metric_id=fx_unpinned.metric.id)
     assert [q["sql"] for q in q_off_unpinned if version_table in q["sql"]] == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("pinned", [False, True])
+def test_composite_child_draft_model_and_threshold_do_not_leak_through_empty_version_when_switch_on(
+    monkeypatch, pinned
+):
+    org, workspace, user = _make_org_ws_user("comp-empty-ver")
+    parent = _make_composite_parent(
+        org,
+        workspace,
+        aggregation_enabled=True,
+        aggregation_function="pass_rate",
+        pass_threshold=0.5,
+    )
+    child_config = {
+        "eval_type_id": "CustomPromptEvaluator",
+        "output": "score",
+        "required_keys": ["input"],
+        "rule_prompt": "Judge {{input}}",
+    }
+    child = EvalTemplate.no_workspace_objects.create(
+        name=f"child-empty-ver-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        eval_type="llm",
+        config=dict(child_config),
+        criteria="Judge {{input}}",
+        model="turing_flash",
+        pass_threshold=0.95,
+        output_type_normalized="pass_fail",
+        visible_ui=True,
+    )
+    v1 = EvalTemplateVersion.objects.create_version(
+        eval_template=child,
+        config_snapshot=dict(child_config),
+        criteria="Judge {{input}}",
+        model="",
+        pass_threshold=None,
+        output_type_normalized=None,
+        user=user,
+        organization=org,
+        workspace=workspace,
+        make_default=not pinned,
+    )
+    if pinned:
+        EvalTemplateVersion.objects.create_version(
+            eval_template=child,
+            config_snapshot=dict(child_config),
+            criteria="V2 {{input}}",
+            model="turing_small",
+            pass_threshold=0.95,
+            output_type_normalized="pass_fail",
+            user=user,
+            organization=org,
+            workspace=workspace,
+            make_default=True,
+        )
+
+    link = CompositeEvalChild.objects.create(
+        parent=parent,
+        child=child,
+        pinned_version=v1 if pinned else None,
+        order=0,
+        weight=1.0,
+    )
+
+    captured_logs = []
+    created = _patch_eval_side_effects(monkeypatch, captured_logs, return_data=0.6)
+
+    with override_settings(**{SETTING_NAME: 1}):
+        outcome = execute_composite_children_sync(
+            parent=parent,
+            child_links=[link],
+            mapping={"input": "hello"},
+            config={},
+            org=org,
+            workspace=workspace,
+            model="turing_large",
+        )
+
+    assert outcome.child_results[0].status == "completed"
+    assert len(created) == 1
+    assert created[0].kwargs["model"] == "turing_large"
+    assert created[0].kwargs["pass_threshold"] == 0.5
+    assert outcome.child_results[0].score == 0.6
+    assert outcome.aggregate_score == 1.0
+    assert outcome.aggregate_pass is True

@@ -1,6 +1,30 @@
 from __future__ import annotations
 
-from typing import Optional
+from collections.abc import Mapping
+from typing import Any, Optional
+
+SILENT_AGENT_SKIP_REASON = "The agent never answered."
+
+# Dedicated key for withheld harness verdicts; platform eval jobs overwrite
+# ``processing_skip_reason`` but never this key.
+HARNESS_VERDICT_WITHHELD_KEY = "harness_verdict_withheld"
+
+
+def is_silent_agent_skip(call_metadata: Any) -> bool:
+    """Whether the call was withheld because the agent never answered it."""
+    return (
+        isinstance(call_metadata, Mapping)
+        and call_metadata.get("processing_skipped") is True
+        and call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
+    )
+
+
+def is_harness_verdict_withheld(call_metadata: Any) -> bool:
+    """Whether the harness verdict of this call is withheld, whatever the receipt sealed."""
+    return (
+        isinstance(call_metadata, Mapping)
+        and call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY) is True
+    )
 
 
 def set_processing_skip_metadata(

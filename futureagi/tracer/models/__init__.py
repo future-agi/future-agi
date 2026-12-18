@@ -3,6 +3,10 @@ from .background_trace_analysis_state import BackgroundTraceAnalysisState  # noq
 from .bulk_export import BulkExportJob  # noqa: F401
 from .dataset_import import DatasetImportChunkReceipt, DatasetImportReceipt  # noqa: F401
 from .dataset_import_request import DatasetImportRequest  # noqa: F401
+from .eval_block_notification import (  # noqa: F401
+    EvalBlockCause,
+    WorkspaceEvalBlockNotification,
+)
 from .export_schedule import ExportSchedule  # noqa: F401
 from .observe_comment import ObserveComment, ObserveCommentTargetType  # noqa: F401
 from .observe_media import ObserveMedia  # noqa: F401
