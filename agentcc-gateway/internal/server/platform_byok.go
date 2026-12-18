@@ -136,7 +136,7 @@ func (h *Handlers) inferProviderForPlatformKey(model, providerHint string) (stri
 	switch {
 	case strings.HasPrefix(lower, "gpt-"),
 		strings.HasPrefix(lower, "o1"),
-		strings.HasPrefix(lower, "o3"),
+		strings.HasPrefix(lower, "o3"), // calendar:allow prefix match for OpenAI o3-series reasoning models
 		strings.HasPrefix(lower, "o4"),
 		strings.HasPrefix(lower, "chatgpt-"):
 		return "openai", model
@@ -212,6 +212,7 @@ func (h *Handlers) resolveProviderWithPlatformKey(
 	if rc.Request != nil {
 		rc.Request.Model = upstreamModel
 	}
-	fixFallbackRoute(rc)
+	// Dispatch entries (runNonStream, openRoutedStream) fix the fallback route
+	// as their first statement before any attempt (fallback_plan.go).
 	return p, upstreamModel, nil
 }
