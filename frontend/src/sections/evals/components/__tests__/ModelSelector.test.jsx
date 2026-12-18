@@ -277,7 +277,7 @@ describe("ModelSelector — Connectors where Falcon AI is allowed", () => {
       mockGet.mock.calls.some(([url]) => url === "/falcon-ai/connectors/"),
     ).toBe(true);
     await userEvent.click(screen.getByText("Manage connectors"));
-    expect(window.location.pathname).toBe("/dashboard/settings/connectors");
+    expect(window.location.pathname).toBe("/dashboard/gateway/connectors");
   });
 });
 
@@ -750,7 +750,7 @@ describe("ModelSelector Jev transitions and accessible controls", () => {
     }
   });
 
-  it("navigates to Settings Connectors when clicking Manage connectors in configuration", async () => {
+  it("navigates to Gateway Connectors when clicking Manage connectors in configuration", async () => {
     window.history.pushState({}, "", "/dashboard/evaluations");
     renderStatefulSelector();
     await userEvent.click(
@@ -762,7 +762,7 @@ describe("ModelSelector Jev transitions and accessible controls", () => {
     await userEvent.click(
       await screen.findByRole("menuitem", { name: /Manage connectors/ }),
     );
-    expect(window.location.pathname).toBe("/dashboard/settings/connectors");
+    expect(window.location.pathname).toBe("/dashboard/gateway/connectors");
   });
 });
 
