@@ -93,6 +93,7 @@ export default function PagedScenarioViews({
   readout,
   onOpen,
 }) {
+  const benchmarkLocked = Boolean(env?.benchmarkRelease?.isLocked);
   const [inspect, setInspect] = useState(false);
   const columnWidths = useScenarioColumnWidths();
   const [collapsedBatchIds, setCollapsedBatchIds] = useState(() => new Set());
@@ -296,9 +297,10 @@ export default function PagedScenarioViews({
                 page === 0 &&
                 index === 0 &&
                 batchGroup.batch.id !== UNBATCHED_GROUP_ID;
-              const yieldSummary = hasFullBatchSlice
-                ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
-                : null;
+              const yieldSummary =
+                hasFullBatchSlice && !benchmarkLocked
+                  ? buildYieldSummary(batchGroup.rows, onFilterNotProved)
+                  : null;
               const batchOpen = !collapsedBatchIds.has(batchGroup.batch.id);
               return (
                 <ScenarioBatchContainer
@@ -315,6 +317,7 @@ export default function PagedScenarioViews({
                 >
                   <ScenarioTable
                     rows={batchGroup.rows}
+                    hideValidationMarks={benchmarkLocked}
                     groups={innerGroups}
                     onEdit={onEdit}
                     onRemove={onRemove}
@@ -369,7 +372,7 @@ export default function PagedScenarioViews({
                 scenarioCount={total}
                 latest={Boolean(batch?.latest)}
                 yieldSummary={
-                  pageCount === 1
+                  pageCount === 1 && !benchmarkLocked
                     ? buildYieldSummary(rows, onFilterNotProved)
                     : null
                 }
@@ -377,6 +380,7 @@ export default function PagedScenarioViews({
                 <ScenarioTable
                   rows={rows}
                   groups={shownGroups}
+                  hideValidationMarks={benchmarkLocked}
                   onEdit={onEdit}
                   onRemove={onRemove}
                   onOpen={onOpen}
@@ -408,6 +412,7 @@ export default function PagedScenarioViews({
             <ScenarioTable
               rows={rows}
               groups={shownGroups}
+              hideValidationMarks={benchmarkLocked}
               onEdit={onEdit}
               onRemove={onRemove}
               onOpen={onOpen}
@@ -433,6 +438,7 @@ export default function PagedScenarioViews({
         ) : (
           <GroupedScenarioList
             groups={shownGroups}
+            hideValidationMarks={benchmarkLocked}
             env={env}
             onEdit={onEdit}
             onRemove={onRemove}

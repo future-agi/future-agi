@@ -217,6 +217,7 @@ export default function ScenarioDrawer({
   locked = false,
   versioned = false,
   testConditions = false,
+  benchmarkLocked = false,
   onLifecycleChange,
 }) {
   const qualityBadge =
@@ -224,7 +225,10 @@ export default function ScenarioDrawer({
       ? QUALITY_REVIEW_BADGE_MAP[row.qualityReview.status]
       : null;
   const showHeaderRow2 = Boolean(
-    row && (row.lifecycle || (!locked && onToggleMustPass) || qualityBadge),
+    row &&
+      ((!benchmarkLocked && row.lifecycle) ||
+        (!locked && onToggleMustPass) ||
+        qualityBadge),
   );
 
   return (
@@ -298,7 +302,7 @@ export default function ScenarioDrawer({
                 rowGap={0.5}
                 sx={{ mt: 1 }}
               >
-                <LifecycleHeaderLine row={row} />
+                {!benchmarkLocked && <LifecycleHeaderLine row={row} />}
                 {!locked && onToggleMustPass && (
                   <MustPassButton
                     variant="pill"
@@ -332,6 +336,7 @@ export default function ScenarioDrawer({
               worldSurface={worldSurface}
               row={row}
               testConditions={testConditions}
+              benchmarkLocked={benchmarkLocked}
               locked={locked}
               versioned={versioned}
             />
@@ -353,6 +358,7 @@ ScenarioDrawer.propTypes = {
   versioned: PropTypes.bool,
   // Whether the server takes test conditions; without them a scenario that has none shows no row for them.
   testConditions: PropTypes.bool,
+  benchmarkLocked: PropTypes.bool,
   onToggleMustPass: PropTypes.func,
   mustPassDisabled: PropTypes.bool,
   // Gets the scenario's new lifecycle after an archive or restore, so the open drawer shows it.
@@ -452,6 +458,7 @@ function ScenarioSheet({
   worldSurface = null,
   row,
   testConditions = false,
+  benchmarkLocked = false,
   locked = false,
   versioned = false,
 }) {
@@ -664,7 +671,9 @@ function ScenarioSheet({
 
   return (
     <Stack spacing={2.5} sx={{ px: 2.5, py: 2.25, "& .sd-val": VAL_SX }}>
-      {showSummary && <ScenarioDrawerSummary row={row} />}
+      {showSummary && (
+        <ScenarioDrawerSummary row={row} benchmarkGraded={benchmarkLocked} />
+      )}
       {envId && row.scenarioKey && (
         <ConnectedTrialsByRun envId={envId} scenarioKey={row.scenarioKey} />
       )}
@@ -785,6 +794,7 @@ function ScenarioSheet({
         </Box>
       )}
 
+      {!benchmarkLocked && (
       <LifecycleSection
         envId={envId}
         lifecycle={row.lifecycle}
@@ -792,6 +802,7 @@ function ScenarioSheet({
         sectionSx={SECTION_HEAD}
         locked={locked}
       />
+      )}
     </Stack>
   );
 }
@@ -801,6 +812,7 @@ ScenarioSheet.propTypes = {
   worldSurface: PropTypes.object,
   row: SCENARIO_SHAPE,
   testConditions: PropTypes.bool,
+  benchmarkLocked: PropTypes.bool,
   locked: PropTypes.bool,
   versioned: PropTypes.bool,
 };

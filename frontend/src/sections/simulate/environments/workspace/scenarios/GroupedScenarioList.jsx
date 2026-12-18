@@ -34,11 +34,11 @@ const onKeyActivate = (fn) => (e) => {
 // The grouped body: each use-case section as a collapsible block with a sticky
 // header. The per-row edit pencil opens the editor through onEdit; remove works
 // through onRemove.
-export default function GroupedScenarioList({ groups, env, onEdit, onRemove, onHideGroup, selection, locked = false, editLocked = locked, lockTooltip = LOCK_TOOLTIP, isValidating }) {
+export default function GroupedScenarioList({ groups, env, onEdit, onRemove, onHideGroup, selection, locked = false, editLocked = locked, lockTooltip = LOCK_TOOLTIP, isValidating, hideValidationMarks = false }) {
   return (
     <Box>
       {groups.map((g) => (
-        <CollapsibleGroup key={g.id} group={g} env={env} onEdit={onEdit} onRemove={onRemove} onHideGroup={onHideGroup} selection={selection} locked={locked} editLocked={editLocked} lockTooltip={lockTooltip} isValidating={isValidating} />
+        <CollapsibleGroup key={g.id} group={g} env={env} onEdit={onEdit} onRemove={onRemove} onHideGroup={onHideGroup} selection={selection} locked={locked} editLocked={editLocked} lockTooltip={lockTooltip} isValidating={isValidating} hideValidationMarks={hideValidationMarks} />
       ))}
     </Box>
   );
@@ -57,9 +57,10 @@ GroupedScenarioList.propTypes = {
   lockTooltip: PropTypes.string,
   // (row) => whether a running validation is proving it.
   isValidating: PropTypes.func,
+  hideValidationMarks: PropTypes.bool,
 };
 
-function CollapsibleGroup({ group, env, onEdit, onRemove, onHideGroup, selection, locked = false, editLocked = locked, lockTooltip = LOCK_TOOLTIP, isValidating }) {
+function CollapsibleGroup({ group, env, onEdit, onRemove, onHideGroup, selection, locked = false, editLocked = locked, lockTooltip = LOCK_TOOLTIP, isValidating, hideValidationMarks = false }) {
   const [open, setOpen] = useState(true);
 
   // Selection is opt-in and drops out entirely on a locked template, mirroring
@@ -170,7 +171,7 @@ function CollapsibleGroup({ group, env, onEdit, onRemove, onHideGroup, selection
                   <ScenarioDetail
                     row={s}
                     env={env}
-                    mark={<LifecycleMark lifecycle={s.lifecycle} validating={Boolean(isValidating?.(s))} />}
+                    mark={hideValidationMarks ? null : <LifecycleMark lifecycle={s.lifecycle} validating={Boolean(isValidating?.(s))} />}
                   />
                 </Box>
                 <Tooltip arrow title={editLocked ? lockTooltip : SCENARIOS_COPY.editLabel}>
@@ -217,4 +218,5 @@ CollapsibleGroup.propTypes = {
   lockTooltip: PropTypes.string,
   // (row) => whether a running validation is proving it.
   isValidating: PropTypes.func,
+  hideValidationMarks: PropTypes.bool,
 };

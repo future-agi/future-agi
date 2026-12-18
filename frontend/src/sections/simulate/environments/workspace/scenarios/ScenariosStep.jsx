@@ -561,7 +561,7 @@ export default function ScenariosStep({
   // The filter catalogue comes straight from the server (`fields`), counted
   // over the searched suite so an OR stays buildable; it drops into the shared
   // FilterPanel unchanged.
-  const hasStates = Boolean(pageData.proofCounts);
+  const hasStates = !benchmarkLocked && Boolean(pageData.proofCounts);
   const filterFields = useMemo(
     () => [
       ...(hasStates
@@ -672,11 +672,13 @@ export default function ScenariosStep({
   };
 
   // Only versioned environments carry lifecycle counts; unversioned ones show no line and no State filter.
-  const countsText = countsLine(pageData.proofCounts);
+  const countsText = benchmarkLocked ? null : countsLine(pageData.proofCounts);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   // The rows a running validation is proving read Validating.
   const { data: runningValidation } = useRunningScenarioValidation(
-    versioningEnabled && pageData.proofCounts ? env?.id : null,
+    !benchmarkLocked && versioningEnabled && pageData.proofCounts
+      ? env?.id
+      : null,
   );
   // Every scenario not archived, which is what Re-prove all proves again.
   const reproveCount = pageData.proofCounts
@@ -1693,6 +1695,7 @@ export default function ScenariosStep({
                         </Tooltip>
                       )}
                       {env?.id &&
+                        !benchmarkLocked &&
                         (versioningEnabled || draftImports.length > 0) && (
                           <NeedsReviewMenu
                             notProvedCount={
@@ -1997,6 +2000,7 @@ export default function ScenariosStep({
       />
       <ScenarioDrawer
         envId={env?.id}
+        benchmarkLocked={benchmarkLocked}
         worldSurface={env?.worldSurface || null}
         onLifecycleChange={(lifecycle) =>
           setOpenRow((prev) =>

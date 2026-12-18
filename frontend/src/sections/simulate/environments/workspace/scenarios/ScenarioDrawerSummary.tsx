@@ -88,11 +88,21 @@ function formatSubGoalsCaption(
   return "All graded";
 }
 
-function formatChecks(lifecycle?: ScenarioSummaryRow["lifecycle"]): {
+function formatChecks(
+  lifecycle?: ScenarioSummaryRow["lifecycle"],
+  benchmarkGraded = false,
+): {
   value: string;
   caption: string;
   captionTone: string;
 } {
+  if (benchmarkGraded) {
+    return {
+      value: "Benchmark",
+      caption: "Graded by the benchmark",
+      captionTone: "text.subtitle",
+    };
+  }
   const proof = lifecycle?.proof ?? null;
   const proofControls =
     proof && Array.isArray(proof.controls) ? proof.controls : [];
@@ -129,12 +139,14 @@ function formatChecks(lifecycle?: ScenarioSummaryRow["lifecycle"]): {
 
 export default function ScenarioDrawerSummary({
   row,
+  benchmarkGraded = false,
 }: {
   row: ScenarioSummaryRow;
+  benchmarkGraded?: boolean;
 }) {
   const subGoalCount = Array.isArray(row.subTasks) ? row.subTasks.length : 0;
   const recentRuns = formatRecentRuns(row.recentRuns);
-  const checks = formatChecks(row.lifecycle);
+  const checks = formatChecks(row.lifecycle, benchmarkGraded);
   const changesLabel =
     (row.draftChange && DRAFT_CHANGE_LABELS[row.draftChange]) || "None";
   const changesCaption =
