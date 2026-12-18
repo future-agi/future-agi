@@ -373,8 +373,13 @@ class AudioPreviewHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
-            self.logger.exception(f"Audio-preview TTS execution failed: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
+            self.logger.error(
+                "Audio-preview TTS execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None)
+                or getattr(getattr(e, "response", None), "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,
@@ -477,8 +482,13 @@ class AudioPreviewHandler(BaseModelHandler):
                 metadata=value_info.get("metadata", {}),
             )
 
-        except Exception as e:
-            self.logger.exception(f"Audio-preview TTS async execution failed: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - the failure becomes this run's response
+            self.logger.error(
+                "Audio-preview TTS async execution failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None)
+                or getattr(getattr(e, "response", None), "status_code", None),
+            )
             return self._build_handler_response(
                 response=None,
                 start_time=start_time,

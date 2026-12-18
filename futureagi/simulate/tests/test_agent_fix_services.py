@@ -1484,7 +1484,7 @@ class TestLaunchTreeLimits:
         ("state", "launch", "options"),
         [
             (State.FAILED, retry_fix_run, {}),
-            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 1500}),
+            (State.OUT_OF_BUDGET, continue_fix_run, {"budget_credits": 15}),
         ],
         ids=["retry", "continue"],
     )
@@ -3676,6 +3676,31 @@ class TestCheckRunStatus:
             check_failure({**failure, "code": "provider_credentials_invalid"}).owner
             == FailureOwner.USER
         )
+
+    def test_egress_blocked_is_owned_by_the_user_and_names_validated_hosts(self):
+        failure = {
+            "domain": "agent",
+            "stage": "running",
+            "code": "egress_blocked",
+            "message": "raw guest secret (not in allowed egress hosts)",
+            "details": {"blocked_hosts": ["api.stripe.com", "not a host"]},
+        }
+        receipt = {"status": "errored", "failure": failure}
+        record = _record("refund-key", 2, receipt, "")
+        attributed = record.failure
+
+        assert record.status == "error"
+        assert attributed == check_failure(failure)
+        assert attributed is not None
+        assert attributed.owner == FailureOwner.USER
+        assert attributed.code == "egress_blocked"
+        assert "api.stripe.com" in attributed.message
+        assert (
+            "Additional egress domains (security.allowed_egress_domains)"
+            in attributed.message
+        )
+        assert "raw guest secret" not in attributed.message
+        assert "not a host" not in attributed.message
 
     def test_a_failed_run_and_its_errored_trials_say_who_can_fix_them(self, source_run):
         fix_run = _fix_run(source_run)

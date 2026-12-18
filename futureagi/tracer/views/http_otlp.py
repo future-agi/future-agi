@@ -76,7 +76,21 @@ class OTLPTraceHTTPView(APIView):
             workspace = getattr(request, "workspace", None)
             workspace_id = str(workspace.id) if workspace else None
 
-            request_json = json.dumps(request.data)
+            from tracer.utils.gateway_zdr import strip_gateway_spans_from_otlp_payload
+
+            payload_data, remaining_spans, dropped_zdr = (
+                strip_gateway_spans_from_otlp_payload(request.data, organization_id)
+            )
+            if dropped_zdr:
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=dropped_zdr,
+                )
+                if remaining_spans == 0:
+                    return Response({}, status=200)
+
+            request_json = json.dumps(payload_data)
             payload_key = payload_storage.store(request_json, ttl=PAYLOAD_DEFAULT_TTL)
 
             logger.info(

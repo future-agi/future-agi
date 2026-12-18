@@ -1,5 +1,37 @@
 import { HOST_API } from "src/config-global";
-import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
+import { SS_KEY_USER_ID, SS_KEY_WS_UID_SUPPORTED } from "src/utils/sessionKeys";
+
+export const WS_AUTH_UID_CAPABILITY_HEADER = "x-fi-ws-auth-uid";
+
+// Record whether the backend advertised support for the 3rd subprotocol entry
+// (`uid.<id>`) on GET /accounts/user-info/. Older backends omit this header, so
+// clients send only 2 entries to them. Socket closes never clear this flag.
+export function recordWsUidCapability(headers) {
+  const raw =
+    typeof headers?.get === "function"
+      ? headers.get(WS_AUTH_UID_CAPABILITY_HEADER)
+      : (headers?.[WS_AUTH_UID_CAPABILITY_HEADER] ??
+        headers?.["X-FI-WS-Auth-Uid"]);
+  const supported = raw === "1" || raw === "true" || raw === true;
+  try {
+    if (supported) {
+      sessionStorage.setItem(SS_KEY_WS_UID_SUPPORTED, "1");
+    } else {
+      sessionStorage.removeItem(SS_KEY_WS_UID_SUPPORTED);
+    }
+  } catch {
+    // Ignore storage access errors in restricted browsing contexts.
+  }
+  return supported;
+}
+
+export function isWsUidSupported() {
+  try {
+    return sessionStorage.getItem(SS_KEY_WS_UID_SUPPORTED) === "1";
+  } catch {
+    return false;
+  }
+}
 
 // Subprotocol offers must be HTTP tokens, including for padded credentials.
 const encodeOffer = (value) =>
@@ -22,9 +54,15 @@ const tabAccountId = () => {
 // this order. The server closes with 4001 when the token belongs to another
 // account than the tab shows. Build it only here. Neither the token nor the
 // account id goes into the URL.
-export function authProtocols(token, accountId = tabAccountId()) {
+export function authProtocols(
+  token,
+  accountId = tabAccountId(),
+  includeAccountId = isWsUidSupported(),
+) {
   const protocols = ["fi.auth.v1", `bearer.${encodeOffer(token)}`];
-  if (accountId) protocols.push(`uid.${encodeOffer(String(accountId))}`);
+  if (includeAccountId && accountId) {
+    protocols.push(`uid.${encodeOffer(String(accountId))}`);
+  }
   return protocols;
 }
 

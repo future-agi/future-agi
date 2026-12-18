@@ -45,9 +45,14 @@ import MediaCellRenderer, {
 } from "./CellRenderers/MediaCellRenderer";
 
 const BaseCellRender = (props) => {
-  const hoverButtonVisible = props?.column?.colDef?.col?.isHoverButtonVisible;
-  const dataType = props?.column?.colDef?.dataType;
-  const originType = props?.column?.colDef?.originType;
+  const hoverButtonVisible = (
+    props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col
+  )?.isHoverButtonVisible;
+  const dataType =
+    props?.column?.colDef?.context?.dataType ?? props?.column?.colDef?.dataType;
+  const originType =
+    props?.column?.colDef?.context?.originType ??
+    props?.column?.colDef?.originType;
   const value = props?.value;
   const valueInfos =
     props?.data?.[props?.column?.colId]?.value_infos ||
@@ -56,8 +61,11 @@ const BaseCellRender = (props) => {
   const status = cellData?.status?.toLowerCase();
   const valueReason = cellData?.value_infos?.reason?.toString();
   const output =
-    cellData?.value_infos?.output || props?.column?.colDef?.col?.output_type;
-  const column = props?.column?.colDef?.col;
+    cellData?.value_infos?.output ||
+    (props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col)
+      ?.output_type;
+  const column =
+    props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col;
   const evalTag = column?.eval_tag || [];
   const isFutureAgiEval = evalTag.includes("futureagi");
 
@@ -101,7 +109,9 @@ const BaseCellRender = (props) => {
         : true;
   const { setImageUrl } = useSingleImageViewContext();
   const rowId = props?.data?.row_id;
-  const choicesMap = props?.column?.colDef?.col?.choices_map;
+  const choicesMap = (
+    props?.column?.colDef?.context?.col ?? props?.column?.colDef?.col
+  )?.choices_map;
   const isValueTypeArray = Array.isArray(value);
   const [expanded, setExpanded] = useState(false);
   const [hasScrolled, setHasScrolled] = useState(false);
@@ -327,18 +337,22 @@ const BaseCellRender = (props) => {
     }
     return (
       <RunningSkeletonRenderer
-        originType={props.colDef.col.originType}
+        originType={(props.colDef?.context?.col ?? props.colDef.col).originType}
         originOfColumn={props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT}
       />
     );
   }
   // Media, call and persona values render through MediaValue
-  // (image strips, click-to-play waveforms, PDF / video / call / persona
-  // chips); everything else (and empty media cells) renders as before.
+  // (image strips, click-to-play waveforms, video / call / persona chips);
+  // everything else (and empty media cells) renders as before. Document
+  // columns keep FileCellRenderer: its preview opens PdfPreviewDrawer, which
+  // renders PDFs with the same-origin PDF.js worker and keeps the cell's
+  // edit and delete actions.
   if (
     originType !== OriginTypes.EVALUATION &&
     originType !== OriginTypes.OPTIMISATION_EVALUATION &&
     originType !== OriginTypes.ANNOTATION_LABEL &&
+    dataType !== DataTypes.FILE &&
     mediaCellKind(value, dataType)
   )
     return (

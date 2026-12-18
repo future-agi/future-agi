@@ -30,10 +30,10 @@ import logging
 from enum import Enum
 from typing import Any, Callable, Optional, Union
 
-from django.conf import settings
 from rest_framework import status as drf_status
 from rest_framework.exceptions import APIException
 from temporalio.exceptions import ApplicationError
+
 from tfc.capabilities.registry import PAID_FEATURES
 from tfc.ee_loader import has_ee
 
@@ -71,6 +71,7 @@ class EEFeature(str, Enum):
     ERROR_FEED = "error_feed"
     INSTANT_EVAL = "instant_eval"
     INSIGHTS = "insights"
+    TOPICS = "topics"
     FIX_MY_AGENT = "fix_my_agent"
 
 
@@ -164,6 +165,27 @@ def is_oss() -> bool:
         return True
 
 
+# Features another entitlement grants. Topics bills and is entitled as part
+# of Insights (Q2): an Insights grant opens Topics. A grant that names Topics
+# on its own still opens it, so licences issued for Topics keep working.
+_GRANTED_BY: dict[str, str] = {EEFeature.TOPICS.value: EEFeature.INSIGHTS.value}
+
+
+def _service_unavailable(exc) -> bool:
+    """Whether a denial only means the entitlement service couldn't answer.
+    Such a denial is raised as it is, never masked by another grant."""
+    if entitlements_unavailable(exc):
+        return True
+    if isinstance(exc, ApplicationError):
+        details = getattr(exc, "details", None) or ()
+        first = details[0] if details else None
+        reason = first.get("reason_code") if isinstance(first, dict) else None
+        if reason == "RESOLVER_UNAVAILABLE":
+            return True
+        return "unavailable" in str(exc).lower()
+    return False
+
+
 def check_ee_feature(
     feature: FeatureName,
     *,
@@ -174,6 +196,12 @@ def check_ee_feature(
 
     Delegates to tfc.capabilities.service when configured (after
     AppConfig.ready). Falls back to legacy logic during early startup.
+
+    A feature another entitlement grants (``_GRANTED_BY``: Topics by
+    Insights) is checked against that entitlement first, then against its
+    own; a refusal names the granting entitlement, so the upgrade prompt
+    offers it. A denial that only means the service couldn't answer is
+    raised as it is.
 
     Args:
         feature: EEFeature member, or a string present in EE_FEATURES_OSS.
@@ -191,7 +219,30 @@ def check_ee_feature(
         FeatureUnavailable or temporalio.exceptions.ApplicationError.
     """
     feature_str = _feature_name(feature)
+    granted_by = _GRANTED_BY.get(feature_str)
+    if granted_by is None:
+        _check_one(feature_str, org_id=org_id, activity=activity)
+        return
+    try:
+        _check_one(granted_by, org_id=org_id, activity=activity)
+        return
+    except (FeatureUnavailable, ApplicationError) as denied:
+        if _service_unavailable(denied):
+            raise
+        try:
+            _check_one(feature_str, org_id=org_id, activity=activity)
+            return
+        except (FeatureUnavailable, ApplicationError):
+            raise denied from None
 
+
+def _check_one(
+    feature_str: str,
+    *,
+    org_id: str | None = None,
+    activity: bool = False,
+) -> None:
+    """One entitlement's check, as ``check_ee_feature`` describes it."""
     # Only gate known EE features. A typo or a non-EE string should not
     # trigger a 402 — treat it as "not our concern".
     if feature_str not in EE_FEATURES_OSS:
@@ -277,7 +328,7 @@ def _try_capability_service(
     try:
         from tfc.capabilities import service
         from tfc.capabilities.registry import is_registered
-    except Exception:
+    except ImportError:
         return False
 
     if not service.is_configured():

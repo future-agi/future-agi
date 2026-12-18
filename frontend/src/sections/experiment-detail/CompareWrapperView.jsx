@@ -705,7 +705,7 @@ const NativeCompareView = ({ tab }) => {
           size="medium"
           aria-label="Share (Copy link)"
           startIcon={
-            wideHeader ? <Iconify icon="mdi:link-variant" width={18} /> : null
+            wideHeader ? <Iconify icon="solar:link-minimalistic-2-linear" width={18} /> : null
           }
           sx={wideHeader ? undefined : { minWidth: 0, px: 1 }}
           onClick={async () => {
@@ -766,7 +766,7 @@ const NativeCompareView = ({ tab }) => {
           {wideHeader ? (
             "Share"
           ) : (
-            <Iconify icon="mdi:link-variant" width={18} />
+            <Iconify icon="solar:link-minimalistic-2-linear" width={18} />
           )}
         </Button>
       </Stack>

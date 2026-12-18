@@ -45,10 +45,15 @@ BACKEND_READS = (
     "frontend/src/api/contracts/**",
     "frontend/src/api/skills/**",
     "frontend/src/generated/**",
+    # model_hub/tests/test_derived_metrics.py loads it.
+    "frontend/src/sections/common/DerivedMetrics/__tests__/derived-metric-conformance.json",
     "frontend/src/sections/dashboards/__tests__/fixtures/**",
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
+    "frontend/src/sections/omega/embed/reauth-stepup.js",
+    # tracer/tests/test_why_tool_lane.py checks its tool proof against it.
+    "frontend/src/sections/topics/why/__tests__/toolControl.json",
 )
 # What every backend test loads or runs on: a change here reaches every test.
 # ci_impact.py reads this tuple too.
@@ -177,10 +182,13 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/docker-compose*.yml",
     "futureagi/entrypoint.sh",
     "futureagi/manage.py",
+    # The scheduled safety job compares the tree with the newest release.
+    "futureagi/.ci/released_migrations.py",
     # test_update_usage_pending_scope.py reads every migration.
     "futureagi/**/migrations/*.py",
     # Product files the update tests read from the checkout.
     "futureagi/ee/usage/models/usage.py",
+    "futureagi/model_hub/models/develop_dataset.py",
     "futureagi/tfc/host_updates/status.py",
     "futureagi/tracer/models/observation_span.py",
     "futureagi/tracer/models/project.py",

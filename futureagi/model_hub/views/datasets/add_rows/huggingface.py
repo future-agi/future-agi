@@ -4,13 +4,12 @@ import uuid
 import structlog
 from django.db import transaction
 from django.db.models import Q
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from model_hub.views.utils.dataset_limit import dataset_row_limit_reached_response
 from tfc.utils.base_viewset import no_workspace_q
-from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 
 logger = structlog.get_logger(__name__)
 from model_hub.models.choices import SourceChoices, StatusType
@@ -27,7 +26,6 @@ from model_hub.utils.utils import (
     load_hf_dataset_with_retries,
 )
 from model_hub.views.datasets.create.huggingface import CreateDatasetFromHuggingFaceView
-from model_hub.views.utils.hugginface import process_huggingface_dataset
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.utils.api_contracts import validated_request

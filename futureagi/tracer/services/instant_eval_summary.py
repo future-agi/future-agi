@@ -35,6 +35,11 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_KEY,
+    CSV_UNAVAILABLE_PREFIX,
+)
+
 logger = structlog.get_logger(__name__)
 
 ERROR = "__error__"
@@ -1180,6 +1185,163 @@ def summary(view: RunView) -> dict:
     }
 
 
+# ─── Split ───────────────────────────────────────────────────────────────────
+# A run's answers in two: its rows of one model, of one prompt version, or
+# from one time on, against the rest. A run seeded from a change explanation
+# asks for it; every other run never does.
+SPLIT_BY = ("model", "prompt_version", "window")
+
+
+@dataclass(frozen=True)
+class Split:
+    by: str
+    value: str | None = None
+    at: datetime | None = None
+
+
+def parse_split(raw) -> Split | None:
+    """The summary's ``split`` parameter, JSON ``{"by", "value"?, "at"?}``:
+    ``value`` names the model or prompt version, ``at`` the time a window
+    split starts. None without one; BadFilter when it can't be read."""
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raise BadFilter("Unreadable split") from None
+    if not isinstance(raw, dict):
+        raise BadFilter("Unreadable split")
+    by = raw.get("by")
+    if by not in SPLIT_BY:
+        raise BadFilter("A split is by model, prompt_version or window")
+    if by == "window":
+        try:
+            at = parse_time(raw.get("at"))
+        except BadFilter:
+            raise
+        except (ValueError, OverflowError, OSError):
+            # A time past what a date holds.
+            raise BadFilter("Unreadable split time") from None
+        if at is None:
+            raise BadFilter("A split by window needs the time it starts at")
+        return Split(by=by, at=at)
+    value = raw.get("value")
+    if not isinstance(value, str) or not value.strip() or len(value) > 255:
+        raise BadFilter(f"A split by {by} needs the {by.replace('_', ' ')} to split by")
+    return Split(by=by, value=value.strip())
+
+
+def _split_condition(split: Split, params: dict) -> str:
+    """Whether a row (or a user question's user) is on the split's ``with``
+    side; every other row is on its ``without`` side."""
+    if split.by == "window":
+        params["split_at"] = split.at
+        return "COALESCE(r.time >= %(split_at)s, false)"
+    params["split_value"] = split.value
+    if split.by == "model":
+        # A row keeps the model as its spans name it.
+        return "COALESCE(r.model = %(split_value)s, false)"
+    # A row ran the version its first versioned LLM span ran.
+    return "COALESCE(r.prompt_version = %(split_value)s, false)"
+
+
+def _bare_model_rows(view: RunView, split: Split) -> bool:
+    """Whether a model split names a "provider/model" while the run holds
+    rows kept under the bare model, whose provider no row records."""
+    value = split.value or ""
+    bare = value.split("/", 1)[1] if "/" in value else ""
+    if split.by != "model" or not bare:
+        return False
+    return bool(
+        _rows(
+            "SELECT EXISTS (SELECT 1 FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s AND model = %(bare)s)",
+            {"task": view.task_id, "bare": bare},
+        )[0][0]
+    )
+
+
+def _has_versions(view: RunView) -> bool:
+    """Whether the run holds rows and every one was stored with its prompt
+    version (a run read partly before the split by version was on has no
+    prompt version split)."""
+    return bool(
+        _rows(
+            "SELECT EXISTS (SELECT 1 FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s) AND NOT EXISTS (SELECT 1 "
+            "FROM tracer_instant_eval_row "
+            "WHERE task_id = %(task)s AND prompt_version IS NULL)",
+            {"task": view.task_id},
+        )[0][0]
+    )
+
+
+def split_summary(view: RunView, split: Split, *, versions: bool) -> dict:
+    """The run's rows on each side of ``split``: ``with`` and ``without``,
+    each ``{n, answers}`` with ``answers`` counted per question and label as
+    the summary's ``counts`` are. The two sides add up to the run.
+
+    A split is unavailable (``available`` false, no sides) for a run that
+    holds no rows yet. A prompt version split is also unavailable while the
+    split by version is off (``versions``), for a run with any row stored
+    without its version, and for a user question, whose users keep no
+    version; a model split naming "provider/model" is unavailable for a run
+    that holds rows under the bare model. Only versions linked to a span
+    (``prompt_version_id``) count, so a version named only in span
+    attributes gives an empty ``with`` side: a ``with.n`` of 0 means nothing
+    to compare, not a measured change."""
+    out = {
+        "by": split.by,
+        "value": split.value,
+        "at": split.at.isoformat() if split.at else None,
+    }
+    unavailable = {**out, "available": False, "with": None, "without": None}
+    if split.by == "prompt_version" and (
+        not versions or view.by_user or not _has_versions(view)
+    ):
+        return unavailable
+    if _bare_model_rows(view, split):
+        return unavailable
+    k = len(view.config_ids)
+    params = _user_params(view, {"task": view.task_id})
+    side = _split_condition(split, params)
+    group = ", ".join(str(i) for i in range(1, k + 2))
+    if view.by_user:
+        labels = "".join(f", r.l{i}" for i in range(k))
+        sql = f"""WITH {_user_rollup(view)} SELECT {side}{labels}, count(*)
+            FROM ur r GROUP BY {group}
+        """  # noqa: S608 - fragments built in code; values are bound
+    else:
+        joins = " ".join(
+            f"LEFT JOIN tracer_instant_eval_answer a{i} ON a{i}.task_id = %(task)s "
+            f"AND a{i}.config_id = %(cfg{i})s::uuid AND a{i}.row_id = r.id"
+            for i in range(k)
+        )
+        labels = "".join(f", COALESCE(a{i}.label, '{PENDING}')" for i in range(k))
+        sql = f"""SELECT {side}{labels}, count(*) FROM tracer_instant_eval_row r
+            {joins} WHERE r.task_id = %(task)s GROUP BY {group}
+        """  # noqa: S608 - fragments built in code; values are bound
+    counts = {True: 0, False: 0}
+    answers: dict[bool, dict] = {True: {}, False: {}}
+    for rec in _rows(sql, params):
+        on = bool(rec[0])
+        n = int(rec[1 + k])
+        counts[on] += n
+        for cfg, label in zip(view.config_ids, rec[1 : 1 + k], strict=True):
+            if label != PENDING:
+                _sparse_add(answers[on], cfg, label, n)
+    if not counts[True] + counts[False]:
+        # Nothing picked yet (or nothing to pick): no side to compare.
+        return unavailable
+    return {
+        **out,
+        "available": True,
+        "with": {"n": counts[True], "answers": answers[True]},
+        "without": {"n": counts[False], "answers": answers[False]},
+    }
+
+
 # ─── Rows ────────────────────────────────────────────────────────────────────
 @dataclass
 class RowFilter:
@@ -1285,7 +1447,9 @@ def _user_conditions(view: RunView, f: RowFilter, p: _Params) -> list[str]:
             f"OR r.end_user_id::text = {p(f.q)} OR EXISTS ("
             "SELECT 1 FROM tracer_instant_eval_row s WHERE s.task_id = %(task)s "
             "AND s.end_user_id = r.end_user_id "
-            f"AND (s.excerpt ILIKE {like} ESCAPE '\\' OR s.row_id = {p(f.q)})))"
+            # An excerpt whose source could not be read is never searched.
+            f"AND ((NOT s.excerpt_unavailable AND s.excerpt ILIKE {like} "
+            f"ESCAPE '\\') OR s.row_id = {p(f.q)})))"
         )
     return conds
 
@@ -1353,9 +1517,10 @@ def _conditions(view: RunView, f: RowFilter, params: dict) -> list[str]:
         conds.append("r.error" if f.error else "NOT r.error")
     if f.q:
         like = p(_contains(f.q))
+        # An excerpt whose source could not be read is never searched.
         conds.append(
-            f"(r.excerpt ILIKE {like} ESCAPE '\\' OR r.user_label ILIKE {like} "
-            f"ESCAPE '\\' OR r.row_id = {p(f.q)})"
+            f"((NOT r.excerpt_unavailable AND r.excerpt ILIKE {like} ESCAPE '\\') "
+            f"OR r.user_label ILIKE {like} ESCAPE '\\' OR r.row_id = {p(f.q)})"
         )
     if f.groups:
         conds.append(
@@ -1465,8 +1630,18 @@ def _cursor_decode(token: str | None) -> dict:
 
 _ROW_COLUMNS = (
     "r.id, r.row_id, r.time, r.end_user_id, r.user_label, r.model, r.turns, "
-    "r.duration_ms, r.error, r.excerpt, r.trace_id"
+    "r.duration_ms, r.error, r.excerpt, r.trace_id, r.excerpt_unavailable"
 )
+# How many values ``_ROW_COLUMNS`` reads: a sort key comes after them.
+_ROW_WIDTH = 12
+
+
+def _unavailable_marker(row: dict, unavailable) -> dict:
+    """``row`` with the content-unavailable marker the trace lists use when
+    its excerpt's source input could not be read in full."""
+    if unavailable:
+        row[CONTENT_UNAVAILABLE_KEY] = ["input"]
+    return row
 
 
 def _row_dict(rec) -> dict:
@@ -1482,23 +1657,27 @@ def _row_dict(rec) -> dict:
         error,
         excerpt,
         trace_id,
-    ) = rec[:11]
-    return {
-        "id": row_id,
-        "time": time.isoformat() if time else None,
-        "user_id": user_label or "",
-        "end_user_id": str(end_user_id) if end_user_id else None,
-        "excerpt": excerpt or "",
-        "label": excerpt or row_id,
-        "trace_id": trace_id,
-        "facets": {
-            "model": model or None,
-            "turns": turns,
-            "duration_ms": duration_ms,
-            "error": bool(error),
+        excerpt_unavailable,
+    ) = rec[:_ROW_WIDTH]
+    return _unavailable_marker(
+        {
+            "id": row_id,
+            "time": time.isoformat() if time else None,
+            "user_id": user_label or "",
+            "end_user_id": str(end_user_id) if end_user_id else None,
+            "excerpt": excerpt or "",
+            "label": excerpt or row_id,
+            "trace_id": trace_id,
+            "facets": {
+                "model": model or None,
+                "turns": turns,
+                "duration_ms": duration_ms,
+                "error": bool(error),
+            },
+            "answers": {},
         },
-        "answers": {},
-    }
+        excerpt_unavailable,
+    )
 
 
 def recorded_answers(view: RunView, row_pks: list[int]) -> dict[int, dict]:
@@ -1612,7 +1791,7 @@ def _row_state(sort: str, rec) -> dict:
     """Where a page in ``sort`` order ended: its last row (read with
     ``_ROW_COLUMNS`` and, for confidence, the sort key after them)."""
     if sort == "confidence":
-        return {"c": rec[11], "i": rec[0]}
+        return {"c": rec[_ROW_WIDTH], "i": rec[0]}
     if rec[2] is None:
         return {"n": 1, "i": rec[0]}
     return {"t": rec[2].isoformat(), "i": rec[0]}
@@ -1835,38 +2014,46 @@ def _user_rows_page(
     }
     recs = [by_user[user] for user in users if user in by_user]
     tally = _user_sessions_tally(view, users)
-    latest = dict(
-        _rows(
-            "SELECT DISTINCT ON (end_user_id) end_user_id::text, excerpt "
-            "FROM tracer_instant_eval_row "
-            "WHERE task_id = %(task)s AND end_user_id = ANY(%(users)s::uuid[]) "
-            "ORDER BY end_user_id, time DESC NULLS LAST, id DESC",
-            {"task": view.task_id, "users": users},
+    # Each user's latest excerpt, and whether its source could be read.
+    latest = {
+        uid: (excerpt, unavailable)
+        for uid, excerpt, unavailable in (
+            _rows(
+                "SELECT DISTINCT ON (end_user_id) end_user_id::text, excerpt, "
+                "excerpt_unavailable FROM tracer_instant_eval_row "
+                "WHERE task_id = %(task)s AND end_user_id = ANY(%(users)s::uuid[]) "
+                "ORDER BY end_user_id, time DESC NULLS LAST, id DESC",
+                {"task": view.task_id, "users": users},
+            )
+            if users
+            else []
         )
-        if users
-        else []
-    )
+    }
     rows = []
     for rec in recs:
         uid, label, time, sessions, model, turns, duration, error = rec[:8]
+        excerpt, unavailable = latest.get(uid, ("", False))
         rows.append(
-            {
-                "id": uid,
-                "time": time.isoformat() if time else None,
-                "user_id": label or "",
-                "end_user_id": uid,
-                "excerpt": latest.get(uid) or "",
-                "label": label or uid,
-                "trace_id": None,
-                "sessions": int(sessions),
-                "facets": {
-                    "model": model or None,
-                    "turns": int(turns) if turns is not None else None,
-                    "duration_ms": int(duration) if duration is not None else None,
-                    "error": bool(error),
+            _unavailable_marker(
+                {
+                    "id": uid,
+                    "time": time.isoformat() if time else None,
+                    "user_id": label or "",
+                    "end_user_id": uid,
+                    "excerpt": excerpt or "",
+                    "label": label or uid,
+                    "trace_id": None,
+                    "sessions": int(sessions),
+                    "facets": {
+                        "model": model or None,
+                        "turns": int(turns) if turns is not None else None,
+                        "duration_ms": int(duration) if duration is not None else None,
+                        "error": bool(error),
+                    },
+                    "answers": _user_answers(view, rec, tally.get(uid, {})),
                 },
-                "answers": _user_answers(view, rec, tally.get(uid, {})),
-            }
+                unavailable,
+            )
         )
     return {
         "rows": rows,
@@ -2002,7 +2189,12 @@ def iter_export(
                 row["time"] or "",
                 row["user_id"],
                 row["end_user_id"] or "",
-                row["excerpt"],
+                # Marked as the trace exports mark a side they could not read.
+                (
+                    CSV_UNAVAILABLE_PREFIX + row["excerpt"]
+                    if row.get(CONTENT_UNAVAILABLE_KEY)
+                    else row["excerpt"]
+                ),
                 facets["model"] or "",
                 "" if facets["turns"] is None else facets["turns"],
                 "" if facets["duration_ms"] is None else facets["duration_ms"],

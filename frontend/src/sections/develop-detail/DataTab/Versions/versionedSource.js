@@ -44,6 +44,18 @@ export function tableRequestFor({
       asOf: false,
     };
   }
+  if (!endpoints.develop?.versions?.table) {
+    const narrowing = {
+      ...(compare && compare !== "since" ? { compare } : {}),
+      ...(change ? { compare: compare ?? "since", change } : {}),
+    };
+    return {
+      url: endpoints.develop.getDatasetDetail(datasetId),
+      params: { ...params, ...narrowing },
+      asOf: true,
+      ...(compare !== "in" && change === "added" ? { latestView: true } : {}),
+    };
+  }
   const narrowing = {
     ...(compare && compare !== "since" ? { compare } : {}),
     ...(change ? { compare: compare ?? "since", change } : {}),

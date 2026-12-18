@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from typing import Any, TypedDict
@@ -49,12 +50,22 @@ class SimSpanDict(TypedDict, total=False):
 
 
 def _collector_endpoint() -> str:
-    """fi-collector OTLP gRPC endpoint; ``SIM_COLLECTOR_OTLP_ENDPOINT`` overrides."""
-    return (
+    """fi-collector OTLP gRPC endpoint; explicit OTLP overrides win, else FI_COLLECTOR_HOST/PORT."""
+    explicit = (
         os.environ.get("SIM_COLLECTOR_OTLP_ENDPOINT")
         or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
-        or "fi-collector:4317"
-    )
+        or ""
+    ).strip()
+    if explicit:
+        return explicit
+    host = (os.environ.get("FI_COLLECTOR_HOST") or "").strip() or "fi-collector"
+    try:
+        if isinstance(ipaddress.ip_address(host), ipaddress.IPv6Address):
+            host = f"[{host}]"
+    except ValueError:
+        pass
+    port = (os.environ.get("FI_COLLECTOR_OTLP_PORT") or "").strip() or "4317"
+    return f"{host}:{port}"
 
 
 def _otlp_attributes(attributes: dict[str, Any]) -> dict[str, Any]:

@@ -99,6 +99,7 @@ from agentic_eval.core_evals.run_prompt.error_handler import (
     auth_safe_cause,
     find_provider_auth_error,
     handle_api_error,
+    is_provider_auth_error,
     litellm_try_except,
 )
 
@@ -132,7 +133,14 @@ def _handler_failure_cause(handler_response):
     error = getattr(handler_response, "error", None)
     if not isinstance(error, BaseException):
         return None
-    return find_provider_auth_error(error)
+    if isinstance(error, CustomModelCredentialError):
+        return error
+    auth_error = find_provider_auth_error(error)
+    if auth_error is not None:
+        return auth_error
+    if is_provider_auth_error(error):
+        return error
+    return None
 
 
 class RunPrompt:
@@ -617,8 +625,9 @@ class RunPrompt:
         if "style" in config:
             image_params["style"] = config["style"]
 
-        # Handle n parameter (number of images)
-        if "n" in config:
+        # Handle n parameter (number of images). A null count means the
+        # provider default of one image, which is also what is priced.
+        if config.get("n") is not None:
             image_params["n"] = config["n"]
         else:
             image_params["n"] = 1
@@ -3348,6 +3357,8 @@ class RunPrompt:
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
                 cause = _handler_failure_cause(handler_response)
+                if isinstance(cause, CustomModelCredentialError):
+                    raise cause
                 if cause is not None:
                     raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
@@ -3362,6 +3373,7 @@ class RunPrompt:
             MissingProviderKeyError,
             UnavailableModelError,
             ProviderKeyRejectedError,
+            CustomModelCredentialError,
         ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
@@ -3379,10 +3391,12 @@ class RunPrompt:
             )
             concise_error = handle_api_error(e, logger, context)
             auth_error = find_provider_auth_error(e)
-            if key_entry is not None and auth_error is not None:
+            if key_entry is not None and (
+                auth_error is not None or is_provider_auth_error(e)
+            ):
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
-                record_auth_failure(key_entry, auth_error.__class__.__name__)
+                record_auth_failure(key_entry, (auth_error or e).__class__.__name__)
                 raise ProviderKeyRejectedError(provider) from None
             raise Exception(concise_error) from auth_safe_cause(e)
 
@@ -3464,6 +3478,8 @@ class RunPrompt:
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
                 cause = _handler_failure_cause(handler_response)
+                if isinstance(cause, CustomModelCredentialError):
+                    raise cause
                 if cause is not None:
                     raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
@@ -3478,6 +3494,7 @@ class RunPrompt:
             MissingProviderKeyError,
             UnavailableModelError,
             ProviderKeyRejectedError,
+            CustomModelCredentialError,
         ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
@@ -3495,11 +3512,13 @@ class RunPrompt:
             )
             concise_error = handle_api_error(e, logger, context)
             auth_error = find_provider_auth_error(e)
-            if key_entry is not None and auth_error is not None:
+            if key_entry is not None and (
+                auth_error is not None or is_provider_auth_error(e)
+            ):
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
                 await sync_to_async(record_auth_failure)(
-                    key_entry, auth_error.__class__.__name__
+                    key_entry, (auth_error or e).__class__.__name__
                 )
                 raise ProviderKeyRejectedError(provider) from None
             raise Exception(concise_error) from auth_safe_cause(e)

@@ -32,10 +32,13 @@ import (
 	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
+	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
+	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
-	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/routing/affinity"
+	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video"
@@ -968,18 +971,20 @@ func (h *Handlers) applyOrgCacheOverrides(orgCfg *tenant.OrgConfig, rc *models.R
 		rc.Metadata["org_cache_backend"] = cache.Backend
 	}
 
-	// An org semantic block turns the semantic tier on or off for that org.
-	// With no block the org keeps the gateway's semantic setting, so existing
-	// org overrides that predate the block are not switched off.
-	if cache.Semantic != nil {
-		if cache.Semantic.Enabled {
-			rc.Metadata["org_cache_semantic_enabled"] = "true"
-			if cache.Semantic.Threshold > 0 {
-				rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
-			}
-		} else {
-			rc.Metadata["org_cache_semantic_enabled"] = "false"
+	// Semantic caching is opt-in per org: default OFF unless the org explicitly
+	// enables cache.semantic.enabled so a different prompt is never answered
+	// with another prompt's cached reply by default.
+	const (
+		minOrgSemanticThreshold = 0.50
+		maxOrgSemanticThreshold = 1.00
+	)
+	if cache.Semantic != nil && cache.Semantic.Enabled {
+		rc.Metadata["org_cache_semantic_enabled"] = "true"
+		if cache.Semantic.Threshold >= minOrgSemanticThreshold && cache.Semantic.Threshold <= maxOrgSemanticThreshold {
+			rc.Metadata["org_cache_semantic_threshold"] = strconv.FormatFloat(cache.Semantic.Threshold, 'f', 4, 64)
 		}
+	} else {
+		rc.Metadata["org_cache_semantic_enabled"] = "false"
 	}
 }
 
@@ -1412,6 +1417,7 @@ func (h *Handlers) clampTimeout(d time.Duration) time.Duration {
 func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer h.releaseAccountPoolReservation(rc)
 	defer rc.RunFinalizers()
 	w, finishIdempotency := h.captureIdempotency(w, r, rc)
 	defer finishIdempotency()
@@ -1601,6 +1607,12 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
+	}
+	// After the managed allowlist, so a managed request keeps its
+	// unsupported_field_for_managed refusal naming n.
+	if req.N != nil && *req.N > 1 && h.providerRejectsMultipleChoices(rc, provider) {
+		h.failChat(w, rc, h.routeRefusal(ctx, rc, errMultipleChoicesUnsupported(rc.Provider)))
 		return
 	}
 	if apiErr := capbudget.QualifyCapChat(rc, h.Deps().Prices, int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
@@ -1830,11 +1842,15 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 		if primaryErr == nil {
 			primaryErr = h.unavailableModelError(rc, orgCfg, model)
 		}
-		// Only a 5xx org-provider setup failure (e.g. unresolvable base_url)
-		// falls back at resolution time; local availability/permission denials
-		// (unavailableModelError, SSRF/config blocks) must reject the request.
-		var orgAPIErr *models.APIError
-		if rc.Request != nil && orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError) {
+		// A 5xx org-provider setup failure (e.g. unresolvable base_url) or,
+		// for a request that sent models[]/fallbacks[], a 404 for a model no
+		// provider serves (model_not_found) falls back at resolution time;
+		// other local availability/permission denials (403, SSRF/config
+		// blocks) reject.
+		var orgAPIErr, primaryAPIErr *models.APIError
+		allowOrgFallback := (orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError)) ||
+			(errors.As(primaryErr, &primaryAPIErr) && primaryAPIErr.Status == http.StatusNotFound && requestFallbackErr(rc, orgCfg, primaryErr))
+		if rc.Request != nil && allowOrgFallback {
 			orgID := rc.Metadata["org_id"]
 			refusedProviders := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
@@ -2051,6 +2067,12 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					apiErr = h.hopPolicyRefusal(rc, fbResult.Provider.ID(), fbModel, routed)
 				})
 				if apiErr != nil {
+					slog.Warn("fallback candidate refused",
+						"fallback_model", fbModel,
+						"provider", fbResult.Provider.ID(),
+						"error", rc.RedactForLog(apiErr.Message),
+						"request_id", rc.RequestID,
+					)
 					if refused == nil {
 						refused = apiErr
 					}
@@ -2089,6 +2111,12 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 						apiErr = h.hopPolicyRefusal(rc, orgProvID, fbModel, "")
 					})
 					if apiErr != nil {
+						slog.Warn("fallback candidate refused",
+							"fallback_model", fbModel,
+							"provider", orgProvID,
+							"error", rc.RedactForLog(apiErr.Message),
+							"request_id", rc.RequestID,
+						)
 						if refused == nil {
 							refused = apiErr
 						}
@@ -2239,4 +2267,50 @@ func NotImplemented(w http.ResponseWriter, r *http.Request) {
 		Code:    "not_implemented",
 		Message: "This endpoint is not available in this release",
 	})
+}
+
+// multipleChoicesHosts are the base_url hosts of OpenAI-format upstreams
+// known to ignore or reject chat completions n > 1.
+var multipleChoicesHosts = []string{"openrouter.ai", "api.groq.com", "api.deepseek.com", "api.perplexity.ai"}
+
+// multipleChoicesTypes are the provider types (config `type`) of those
+// upstreams, for one whose base_url points elsewhere (a proxy or a test).
+var multipleChoicesTypes = map[string]bool{"openrouter": true, "groq": true, "deepseek": true, "perplexity": true}
+
+// providerRejectsMultipleChoices reports whether the routed provider is known
+// to ignore chat completions n > 1 and return a single choice. It decides by
+// the provider's adapter, type and upstream host, never by the name the
+// provider was configured under.
+func (h *Handlers) providerRejectsMultipleChoices(rc *models.RequestContext, provider providers.Provider) bool {
+	switch provider.(type) {
+	case *anthropic.Provider, *bedrock.Provider, *cohere.Provider:
+		return true
+	}
+	if o, ok := provider.(interface{ UsesOpenRouter() bool }); ok && o.UsesOpenRouter() {
+		return true
+	}
+	if h.registry != nil && h.openRouterTarget(rc, provider) {
+		return true
+	}
+	if t, ok := provider.(interface{ ConfiguredType() string }); ok &&
+		multipleChoicesTypes[strings.ToLower(strings.TrimSpace(t.ConfiguredType()))] {
+		return true
+	}
+	if hoster, ok := provider.(interface{ BaseURLHost() string }); ok {
+		host := strings.ToLower(hoster.BaseURLHost())
+		for _, known := range multipleChoicesHosts {
+			if host == known || strings.HasSuffix(host, "."+known) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// errMultipleChoicesUnsupported is the 400 for n > 1 on such a provider.
+func errMultipleChoicesUnsupported(providerID string) *models.APIError {
+	apiErr := models.ErrBadRequest("unsupported_parameter", fmt.Sprintf("provider %q does not support n > 1", providerID))
+	param := "n"
+	apiErr.Param = &param
+	return apiErr
 }

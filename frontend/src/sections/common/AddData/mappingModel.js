@@ -425,14 +425,14 @@ function realIdsOf({ sourceKind, sessionIds, traceIds, resolution, failing }) {
  * while it loads, null when it was capped.
  */
 export function realImportProblem(state) {
-  const { sourceKind, projectId, datasetId, resolution } = state;
+  const { sourceKind, projectId, datasetId, isNew = false, resolution } = state;
   const noun = sourceKind === "traces" ? "traces" : "sessions";
   if (sourceKind === "queue")
     return "Importing from an annotation queue isn't available here yet.";
   if (sourceKind !== "sessions" && sourceKind !== "traces")
     return "This source can't be imported here yet.";
   if (!projectId) return "Pick a project.";
-  if (!datasetId) return "Pick a dataset to add the rows to.";
+  if (!isNew && !datasetId) return "Pick a dataset to add the rows to.";
   const ids = realIdsOf(state);
   if (ids === undefined) return `Finding failing ${noun}…`;
   if (ids === null)
@@ -495,6 +495,145 @@ export function realSavedSourceBody({ name, previewed }) {
     import: { ...previewed },
     window: "7d",
     on_refresh: "append",
+  };
+}
+
+/**
+ * Body for `POST /tracer/dataset/preview_sources/` when creating a new dataset
+ * from Observe sessions or traces in real-backend mode.
+ */
+export function realNewPreviewBody(state) {
+  if (realImportProblem({ ...state, isNew: true })) return null;
+  const { sourceKind, projectId, resolution } = state;
+  const ids = realIdsOf(state);
+  const key = sourceKind === "traces" ? "trace_ids" : "session_ids";
+  return {
+    project: projectId,
+    source_kind: sourceKind,
+    failures_only: resolution === "Fail",
+    ...(ids.length ? { [key]: [...ids] } : {}),
+  };
+}
+
+/**
+ * Convert `/tracer/dataset/preview_sources/` items into the preview-pane item
+ * shape, grouping root spans by session when `sourceKind === "sessions"`.
+ */
+export function normalizeObserveSourcePreview(result, sourceKind) {
+  const rawItems = result?.items ?? [];
+  let items;
+  if (sourceKind === "sessions") {
+    const groups = new Map();
+    for (const row of rawItems) {
+      const sid = row?.session_id;
+      if (!sid) continue;
+      if (!groups.has(sid)) groups.set(sid, []);
+      groups.get(sid).push(row);
+    }
+    items = [...groups.entries()].map(([sessionId, rows]) => ({
+      temp_id: `session:${sessionId}`,
+      status: "new",
+      kind: "conversation",
+      label: sessionId,
+      source: {
+        kind: "session",
+        session_id: sessionId,
+        session_name: sessionId,
+        trace_id: rows[0]?.trace_id ?? null,
+        span_ids: rows.map((r) => r.span_id).filter(Boolean),
+      },
+      cells: {
+        session_id: sessionId,
+        name: rows
+          .map((r) => r.name)
+          .filter(Boolean)
+          .join(", "),
+      },
+      warnings: [],
+    }));
+  } else {
+    items = rawItems
+      .filter((row) => row?.span_id)
+      .map((row) => ({
+        temp_id: `trace:${row.span_id}`,
+        status: "new",
+        kind: "trace",
+        label: row.name || row.trace_id || row.span_id,
+        source: {
+          kind: "trace",
+          trace_id: row.trace_id ?? null,
+          span_id: row.span_id,
+          session_id: row.session_id ?? null,
+          session_name: row.session_id ?? null,
+        },
+        cells: {
+          ...(row.trace_id ? { trace_id: row.trace_id } : {}),
+          ...(row.session_id ? { session_id: row.session_id } : {}),
+          name: row.name || "",
+        },
+        warnings: [],
+      }));
+  }
+  return {
+    items,
+    total: items.length,
+    matching: Number.isInteger(result?.matching) ? result.matching : items.length,
+    limited: Boolean(result?.limited),
+    summary: {
+      add: items.length,
+      skip_duplicates: 0,
+      needs_review: 0,
+      rejected: 0,
+    },
+  };
+}
+
+/**
+ * Payload for `POST /tracer/dataset/add_to_new_dataset/` (`bulk_sync: true`)
+ * when creating a new dataset from Observe sessions or traces in `SheetBody`.
+ */
+export function realNewDatasetCommitBody({
+  projectId,
+  newName,
+  sourceKind,
+  items = [],
+  unchecked = new Set(),
+  addAgain = new Set(),
+  expected = "empty",
+}) {
+  const kept = items.filter((item) => isIncluded(item, unchecked, addAgain));
+  const isSessions = sourceKind === "sessions";
+  const mappingConfig = [
+    { col_name: "input", span_field: "input", data_type: "text" },
+    { col_name: "output", span_field: "output", data_type: "text" },
+  ];
+  if (expected === "production_output") {
+    mappingConfig.push({
+      col_name: "expected_output",
+      span_field: "output",
+      data_type: "text",
+    });
+  }
+  if (isSessions) {
+    mappingConfig.push({
+      col_name: "session_id",
+      span_field: "session_id",
+      data_type: "text",
+    });
+  }
+  const sessionIds = [
+    ...new Set(kept.map((item) => item.source?.session_id).filter(Boolean)),
+  ];
+  const spanIds = [
+    ...new Set(kept.map((item) => item.source?.span_id).filter(Boolean)),
+  ];
+  return {
+    project: projectId,
+    new_dataset_name: newName,
+    bulk_sync: true,
+    source_kind: isSessions ? "session" : "trace",
+    ...(isSessions ? { session_ids: sessionIds } : { span_ids: spanIds }),
+    mapping_config: mappingConfig,
   };
 }
 

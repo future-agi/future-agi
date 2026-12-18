@@ -17,6 +17,7 @@ import socket
 import types
 import typing
 import uuid
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -38,7 +39,6 @@ from agentcc.serializers.org_config import AgentccOrgConfigSerializer
 from agentcc.services import org_config_secrets, outbound_settings
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_secrets import (
-    MASKED_SECTIONS,
     OrgConfigSecretMissing,
     OrgConfigSecretTargetChanged,
     OrgConfigTextRefused,
@@ -849,10 +849,12 @@ _rebuild_contract_models()
 
 # The org config sections whose credentials reads mask: MCP, shared with
 # agentcc.mcp_settings, and those only the registry masks.
+_STORED_ORG_CONFIG_SECTIONS = {f.name for f in AgentccOrgConfig._meta.get_fields()}
+
 CONTRACT_SECTIONS = [
     section
     for section, field in gateway_admin.OrgConfig.model_fields.items()
-    if section in ("mcp", *MASKED_SECTIONS) and _is_model(_unwrap(field.annotation))
+    if section in _STORED_ORG_CONFIG_SECTIONS and _is_model(_unwrap(field.annotation))
 ]
 
 CONTRACT_FIELDS = [
@@ -866,7 +868,15 @@ CONTRACT_FIELDS = [
 
 def test_contract_names_credentials_in_these_sections():
     sections = {param.values[0] for param in CONTRACT_FIELDS}
-    assert sections == {"mcp", "a2a", "cache", "alerting", "audit"}
+    assert sections == {
+        "mcp",
+        "a2a",
+        "cache",
+        "alerting",
+        "audit",
+        "guardrails",
+        "routing",
+    }
 
 
 @pytest.mark.parametrize(("section", "path", "value"), CONTRACT_FIELDS)
@@ -1169,6 +1179,13 @@ def test_diff_error_is_not_repeated(organization, auth_client):
             GatewayClientError,
         ),
         (
+            "get",
+            f"{GATEWAY}get-batch/?batch_id=batch-0123456789abcdef0123456789abcdef",
+            None,
+            GATEWAY_FAILED,
+            GatewayClientError,
+        ),
+        (
             "post",
             f"{GATEWAY}test-playground/",
             {"prompt": "hello"},
@@ -1181,6 +1198,16 @@ def test_gateway_error_is_not_repeated(
     organization, auth_client, method, path, body, message, error
 ):
     _config(organization)
+    # Batch submission is off on this deployment unless turned on; the
+    # submit-batch row turns it on so the request reaches the gateway client.
+    submission_on = (
+        patch(
+            "agentcc.views.gateway.console_batch_submission_available",
+            return_value=True,
+        )
+        if path.endswith("submit-batch/")
+        else nullcontext()
+    )
 
     with (
         patch(
@@ -1188,6 +1215,7 @@ def test_gateway_error_is_not_repeated(
             side_effect=error(ERROR_TEXT),
         ),
         patch("agentcc.views.gateway.logger") as logger,
+        submission_on,
     ):
         if method == "get":
             response = auth_client.get(path)
@@ -1914,6 +1942,31 @@ class TestAuditSinksThatReadAlike:
 
         assert response.status_code == 400
         for number in (1, 2):
+            assert f"test-alike-key-{number}" not in _body(response)
+            assert f"test-alike-header-{number}" not in _body(response)
+        assert _versions(organization) == 1
+        gateway_push.assert_not_called()
+
+    def test_dropping_one_of_three_alike_sinks_is_refused(
+        self, organization, auth_client, gateway_push
+    ):
+        three_sinks = [
+            *_alike_sinks(),
+            {
+                "type": "webhook",
+                "url": "https://audit.example.com/in?api_key=test-alike-key-3",
+                "headers": {"X-Token": "test-alike-header-3"},
+            },
+        ]
+        _config(organization, audit={"enabled": True, "sinks": three_sinks})
+        read = auth_client.get(ACTIVE).data["result"]["audit"]
+        assert len(read["sinks"]) == 3
+        del read["sinks"][2]
+
+        response = auth_client.post(UPDATE_CONFIG, {"audit": read}, format="json")
+
+        assert response.status_code == 400
+        for number in (1, 2, 3):
             assert f"test-alike-key-{number}" not in _body(response)
             assert f"test-alike-header-{number}" not in _body(response)
         assert _versions(organization) == 1

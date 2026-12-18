@@ -32,12 +32,15 @@ func (m *MemorySemanticBackend) Dims() int {
 	return m.store.Dims()
 }
 
-// TextAwareSemanticBackend is an optional extension of SemanticBackend that
-// verifies exact agreement on distinctive identifier and numeric tokens.
+// TextAwareSemanticBackend extends SemanticBackend so every semantic backend
+// stores and verifies exact agreement on distinctive identifier/numeric tokens
+// and fails closed (cache miss) on entries lacking guard metadata.
 type TextAwareSemanticBackend interface {
 	SearchWithText(scope, promptText string, vector []float32, model string) *SearchResult
 	SetWithText(scope, key, promptText string, vector []float32, model string, resp *models.ChatCompletionResponse, ttl time.Duration)
 }
+
+var _ TextAwareSemanticBackend = (*MemorySemanticBackend)(nil)
 
 func (m *MemorySemanticBackend) SearchWithText(scope, promptText string, vector []float32, model string) *SearchResult {
 	return m.store.SearchWithText(scope, promptText, vector, model)
