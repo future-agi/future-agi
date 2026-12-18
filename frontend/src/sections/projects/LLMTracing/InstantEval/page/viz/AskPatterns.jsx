@@ -332,7 +332,7 @@ function ConsistencyRow({ line, color, showSwatch, onSelect, onShowRows }) {
     >
       <Iconify
         icon={DIMENSION_ICON.consistent}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -625,7 +625,7 @@ export default function AskPatterns({
                   aria-expanded={moreShown > 0}
                   onClick={() => setMoreShown((shown) => shown + MORE_PAGE)}
                   startIcon={
-                    <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+                    <Iconify icon="solar:alt-arrow-down-linear" width={14} />
                   }
                   sx={{ color: "text.secondary" }}
                 >
@@ -640,7 +640,7 @@ export default function AskPatterns({
                   color="inherit"
                   onClick={() => setMoreShown(0)}
                   startIcon={
-                    <Iconify icon="solar:alt-arrow-up-linear" width={16} />
+                    <Iconify icon="solar:alt-arrow-up-linear" width={14} />
                   }
                   sx={{ color: "text.secondary" }}
                 >

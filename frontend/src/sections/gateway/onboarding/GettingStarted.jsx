@@ -62,7 +62,7 @@ function StepMark({ done, index }) {
       {done ? (
         <SvgColor
           src="/assets/icons/ic_check.svg"
-          sx={{ width: 14, height: 14, color: "common.white" }}
+          sx={{ width: 13, height: 13, color: "common.white" }}
         />
       ) : (
         index + 1

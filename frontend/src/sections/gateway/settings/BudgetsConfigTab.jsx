@@ -113,7 +113,7 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
             label={model}
             size="small"
             variant="outlined"
-            icon={<Icon icon="solar:bot-linear" width={14} />}
+            icon={<Icon icon="solar:bot-linear" width={13} />}
           />
           <TextField
             size="small"
@@ -130,7 +130,7 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
             aria-label={`Remove model limit ${model}`}
             onClick={() => handleRemove(model)}
           >
-            <Icon icon="solar:close-linear" width={16} />
+            <Icon icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
       ))}
@@ -233,7 +233,7 @@ const BudgetLevelSection = ({
         sx={{ cursor: "pointer" }}
         onClick={() => setExpanded(!expanded)}
       >
-        <Icon icon={icon} width={20} />
+        <Icon icon={icon} width={18} />
         <Typography variant="subtitle1" fontWeight="600" sx={{ flex: 1 }}>
           {title}
         </Typography>
@@ -256,7 +256,7 @@ const BudgetLevelSection = ({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={20}
+            width={18}
           />
         </IconButton>
       </Stack>
@@ -369,7 +369,7 @@ const BudgetLevelSection = ({
                     aria-label={`Remove ${entryLabel} ${name}`}
                     onClick={() => handleRemove(name)}
                   >
-                    <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                    <Icon icon="solar:trash-bin-trash-linear" width={16} />
                   </IconButton>
                 </Stack>
                 <PerModelBudgets
@@ -566,7 +566,7 @@ const BudgetsConfigTab = ({
     <Box>
       {confirmation}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:wallet-linear" width={16} />
+        <Icon icon="solar:wallet-linear" width={14} />
         <Typography component="h3" variant="subtitle1" fontWeight="600">
           Budgets and cost tracking
         </Typography>
@@ -751,7 +751,7 @@ const BudgetsConfigTab = ({
 
       {/* ===== COST TRACKING ===== */}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:banknote-linear" width={20} />
+        <Icon icon="solar:banknote-linear" width={18} />
         <Typography variant="subtitle1" fontWeight="600">
           Custom pricing
         </Typography>
@@ -827,7 +827,7 @@ const BudgetsConfigTab = ({
                   aria-label={`Remove custom pricing ${model}`}
                   onClick={() => handleRemovePricing(model)}
                 >
-                  <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                  <Icon icon="solar:trash-bin-trash-linear" width={16} />
                 </IconButton>
               </Stack>
             </Paper>

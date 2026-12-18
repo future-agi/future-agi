@@ -393,7 +393,7 @@ export default function LockedVersionCard({
                       })
                     }
                     startIcon={
-                      <Iconify icon="solar:lock-keyhole-linear" width={14} />
+                      <Iconify icon="solar:lock-keyhole-linear" width={13} />
                     }
                     sx={{ flexShrink: 0 }}
                   >
@@ -466,7 +466,7 @@ function UnlockButton({ disabled, onClick }: UnlockButtonProps) {
       disabled={disabled}
       onClick={onClick}
       startIcon={
-        <Iconify icon="solar:lock-keyhole-unlocked-linear" width={14} />
+        <Iconify icon="solar:lock-keyhole-unlocked-linear" width={13} />
       }
       sx={{ color: "text.primary", borderColor: "divider", flexShrink: 0 }}
     >

@@ -159,8 +159,8 @@ export default function PromptImageInput({
           >
             <SvgColor
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 bgcolor: "text.secondary",
               }}
               src="/assets/icons/ic_maximize.svg"

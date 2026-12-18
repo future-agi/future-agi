@@ -16,7 +16,7 @@ import {
 import { computeRevisionDiff } from "../lib/revisionDiff";
 import { RevisionDiffPanel, RollbackDialog } from "./actions";
 
-const mono = { fontFamily: "monospace", fontSize: 12 };
+const mono = { fontFamily: "monospace", fontSize: 11 };
 
 /** A revision can be served again only if it served before and is not serving now. */
 // eslint-disable-next-line react-refresh/only-export-components

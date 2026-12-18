@@ -103,7 +103,7 @@ const OptimizationResultGraph = ({ optimizationId }) => {
         >
           <SvgColor
             src="/assets/icons/ic_info.svg"
-            sx={{ width: "12px", height: "12px", color: "text.primary" }}
+            sx={{ width: "11px", height: "11px", color: "text.primary" }}
           />
         </CustomTooltip>
       </Box>
@@ -241,8 +241,8 @@ const OptimizationResultGraph = ({ optimizationId }) => {
                   style: {
                     fontFamily: "IBM Plex Sans",
                     fontWeight: 400,
-                    fontSize: "12px",
-                    lineHeight: "18px",
+                    fontSize: "11px",
+                    lineHeight: "16px",
                     letterSpacing: "0%",
                     textAlign: "center",
                   },
@@ -263,8 +263,8 @@ const OptimizationResultGraph = ({ optimizationId }) => {
                   style: {
                     fontFamily: "IBM Plex Sans",
                     fontWeight: 400,
-                    fontSize: "12px",
-                    lineHeight: "18px",
+                    fontSize: "11px",
+                    lineHeight: "16px",
                     letterSpacing: "0%",
                   },
                 },

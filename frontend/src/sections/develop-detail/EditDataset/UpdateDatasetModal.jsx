@@ -124,7 +124,7 @@ const UpdateDatasetModal = ({ open, onClose }) => {
             justifyContent: "space-between",
           }}
         >
-          <Typography color={"text.primary"} fontWeight={600} fontSize="16px">
+          <Typography color={"text.primary"} fontWeight={600} fontSize="14px">
             Update Dataset Details
           </Typography>
         </Box>

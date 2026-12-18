@@ -827,7 +827,7 @@ const ResultDrawer = ({
               size="small"
               variant="outlined"
               onClick={openSideBySide}
-              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+              startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={14} />}
               sx={{ typography: "s2", whiteSpace: "nowrap", mr: 0.5 }}
               data-testid="drawer-side-by-side"
             >
@@ -846,7 +846,7 @@ const ResultDrawer = ({
             sx={{ p: 0.5, color: "text.secondary" }}
             data-testid="drawer-more"
           >
-            <Iconify icon="solar:menu-dots-linear" width={18} />
+            <Iconify icon="solar:menu-dots-linear" width={16} />
           </IconButton>
         </KeyHintTooltip>
         <ContextMenu {...moreMenu.menuProps} />
@@ -873,7 +873,7 @@ const ResultDrawer = ({
         >
           <Iconify
             icon="solar:eye-closed-linear"
-            width={18}
+            width={16}
             sx={{ color: "text.secondary" }}
           />
           <Typography typography="s1" fontWeight="fontWeightMedium">

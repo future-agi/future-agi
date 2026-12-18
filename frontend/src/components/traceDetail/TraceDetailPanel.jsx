@@ -137,7 +137,7 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
         >
           <Typography
             variant="body2"
-            sx={{ fontSize: 12, color: "text.secondary", whiteSpace: "nowrap" }}
+            sx={{ fontSize: 11, color: "text.secondary", whiteSpace: "nowrap" }}
           >
             Trace ID :
           </Typography>
@@ -152,7 +152,7 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
               variant="body2"
               noWrap
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 500,
                 fontFamily: "monospace",
                 minWidth: 0,
@@ -177,19 +177,19 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
 
         <Stack direction="row" spacing={0.5}>
           <IconButton size="small">
-            <Iconify icon="solar:printer-linear" width={20} />
+            <Iconify icon="solar:printer-linear" width={18} />
           </IconButton>
           <IconButton size="small">
-            <Iconify icon="solar:download-minimalistic-linear" width={20} />
+            <Iconify icon="solar:download-minimalistic-linear" width={18} />
           </IconButton>
           <IconButton size="small">
-            <Iconify icon="solar:share-linear" width={20} />
+            <Iconify icon="solar:share-linear" width={18} />
           </IconButton>
           <IconButton size="small">
-            <Iconify icon="solar:full-screen-linear" width={20} />
+            <Iconify icon="solar:full-screen-linear" width={18} />
           </IconButton>
           <IconButton size="small" onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
       </Stack>
@@ -208,10 +208,10 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
         }}
       >
         <Stack direction="row" alignItems="center" spacing={1}>
-          <Iconify icon="solar:link-linear" width={16} color="primary.main" />
+          <Iconify icon="solar:link-linear" width={14} color="primary.main" />
           <Typography
             variant="body2"
-            sx={{ fontSize: 12, fontWeight: 600, color: "primary.main" }}
+            sx={{ fontSize: 11, fontWeight: 600, color: "primary.main" }}
           >
             Trace
           </Typography>
@@ -263,12 +263,12 @@ const TraceDetailPanel = ({ traceId, open, onClose, projectId }) => {
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={16}
+            width={14}
             color="text.disabled"
           />
           <Typography
             variant="body2"
-            sx={{ fontSize: 12, color: "text.disabled" }}
+            sx={{ fontSize: 11, color: "text.disabled" }}
           >
             Search
           </Typography>

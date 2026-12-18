@@ -885,7 +885,7 @@ const CreateScenarioView = () => {
                   target="_blank"
                   rel="noopener noreferrer"
                   fontWeight="fontWeightMedium"
-                  fontSize="12px"
+                  fontSize="11px"
                   sx={{
                     textDecoration: "underline",
                     whiteSpace: "nowrap",

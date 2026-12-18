@@ -166,8 +166,8 @@ export default function UploadJsonDialog({
           <SvgColor
             src="/assets/icons/action_buttons/ic_download.svg"
             sx={{
-              width: 20,
-              height: 20,
+              width: 18,
+              height: 18,
               bgcolor: isDragReject ? "error.main" : "text.primary",
             }}
           />
@@ -227,7 +227,7 @@ export default function UploadJsonDialog({
           >
             <SvgColor
               src="/assets/icons/ic_close.svg"
-              sx={{ height: 24, width: 24 }}
+              sx={{ height: 22, width: 22 }}
             />
           </IconButton>
         </Stack>

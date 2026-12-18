@@ -111,7 +111,7 @@ export default function FromCodeForm() {
       >
         <Iconify
           icon="solar:cloud-check-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography sx={{ ...T12, color: "text.secondary", flex: 1 }}>

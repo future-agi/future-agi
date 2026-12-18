@@ -508,7 +508,7 @@ export default function PagedScenarioViews({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={14}
+                width={13}
               />
             }
           >

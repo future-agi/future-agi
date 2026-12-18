@@ -101,7 +101,7 @@ function CategoryEditor({
               onClick={() => remove(index)}
               aria-label={`Remove ${category}`}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -127,7 +127,7 @@ function CategoryEditor({
                       aria-label={labelsHint}
                       sx={{ display: "flex", color: "text.secondary" }}
                     >
-                      <Iconify icon="solar:info-circle-linear" width={16} />
+                      <Iconify icon="solar:info-circle-linear" width={14} />
                     </Box>
                   </Tooltip>
                 ),
@@ -226,7 +226,7 @@ export default function QuestionEditor({
               onClick={onRemove}
               aria-label={`Remove question ${index + 1}`}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Tooltip>
         )}

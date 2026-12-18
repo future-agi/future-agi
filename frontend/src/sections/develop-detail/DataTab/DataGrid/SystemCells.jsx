@@ -76,7 +76,7 @@ export const RowKindBadge = ({ kind }) => {
         {kind === "task" ? (
           label
         ) : (
-          <Iconify icon="solar:chat-round-line-linear" width={12} />
+          <Iconify icon="solar:chat-round-line-linear" width={11} />
         )}
       </Box>
     </CustomTooltip>
@@ -104,7 +104,7 @@ export const RowStatusGlyph = ({ status, reason, pending }) => {
         data-testid={`row-status-${status}`}
         sx={{ display: "inline-flex", alignItems: "center" }}
       >
-        <Iconify icon={s.icon} width={14} sx={{ color: s.color }} />
+        <Iconify icon={s.icon} width={13} sx={{ color: s.color }} />
       </Box>
     </CustomTooltip>
   );
@@ -177,7 +177,7 @@ export const RowNumberCell = (props) => {
           >
             <Iconify
               icon="solar:restart-linear"
-              width={14}
+              width={13}
               sx={{ color: "warning.main" }}
             />
           </IconButton>
@@ -315,7 +315,7 @@ export const SourceCell = (props) => {
           }}
         >
           {chip.icon && (
-            <Iconify icon={chip.icon} width={14} sx={{ flexShrink: 0 }} />
+            <Iconify icon={chip.icon} width={13} sx={{ flexShrink: 0 }} />
           )}
           <Typography typography="s2" noWrap sx={{ color: "inherit" }}>
             {chip.label}
@@ -334,7 +334,7 @@ export const SourceCell = (props) => {
           }}
           sx={{ p: 0.25, opacity: 0, flexShrink: 0, ml: "auto" }}
         >
-          <Iconify icon="solar:copy-linear" width={12} />
+          <Iconify icon="solar:copy-linear" width={11} />
         </IconButton>
       )}
     </Box>

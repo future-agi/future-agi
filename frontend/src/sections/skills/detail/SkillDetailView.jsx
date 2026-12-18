@@ -494,13 +494,13 @@ function DetailContent({ skill, preview }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:download-linear" width={16} />
+            <Iconify icon="solar:download-linear" width={14} />
           </ListItemIcon>
           Export with folder structure
         </MenuItem>
         <MenuItem disabled={!downloadNumber || downloading} onClick={download}>
           <ListItemIcon>
-            <Iconify icon="solar:download-linear" width={16} />
+            <Iconify icon="solar:download-linear" width={14} />
           </ListItemIcon>
           Download ZIP
         </MenuItem>
@@ -512,7 +512,7 @@ function DetailContent({ skill, preview }) {
           }
         >
           <ListItemIcon>
-            <Iconify icon="solar:copy-linear" width={16} />
+            <Iconify icon="solar:copy-linear" width={14} />
           </ListItemIcon>
           Copy install command
         </MenuItem>
@@ -543,7 +543,7 @@ function DetailContent({ skill, preview }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:archive-linear" width={16} />
+            <Iconify icon="solar:archive-linear" width={14} />
           </ListItemIcon>
           Archive
         </MenuItem>

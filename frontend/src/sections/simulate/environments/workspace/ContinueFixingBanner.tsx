@@ -55,7 +55,7 @@ export default function ContinueFixingBanner({
     >
       <Iconify
         icon="solar:magic-stick-3-linear"
-        width={16}
+        width={14}
         sx={{ color: "status.info.fg", flexShrink: 0 }}
       />
       <Typography
@@ -100,7 +100,7 @@ export default function ContinueFixingBanner({
         onClick={handleDismiss}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       >
-        <Iconify icon="solar:close-linear" width={16} />
+        <Iconify icon="solar:close-linear" width={14} />
       </IconButton>
     </Stack>
   );

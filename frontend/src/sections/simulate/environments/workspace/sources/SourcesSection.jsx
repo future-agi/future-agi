@@ -261,7 +261,7 @@ export default function SourcesSection({ env, locked }) {
                   variant="outlined"
                   disabled={Boolean(addHold)}
                   startIcon={
-                    <Iconify icon="solar:add-circle-linear" width={16} />
+                    <Iconify icon="solar:add-circle-linear" width={14} />
                   }
                   onClick={(event) => setAnchor(event.currentTarget)}
                 >

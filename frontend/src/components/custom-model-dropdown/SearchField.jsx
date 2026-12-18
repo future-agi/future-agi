@@ -180,8 +180,8 @@ const SearchField = forwardRef(
                   sx={{
                     cursor: "pointer",
                     color: "text.primary",
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                   }}
                   onClick={handleOnClear}
                 />
@@ -191,8 +191,8 @@ const SearchField = forwardRef(
                   sx={{
                     cursor: "pointer",
                     color: "text.primary",
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                   }}
                   onClick={(e) => onChange(e, true)}
                 />
@@ -202,8 +202,8 @@ const SearchField = forwardRef(
                   sx={{
                     cursor: rest?.disabled ? "not-allowed" : "pointer",
                     color: "text.primary",
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                     transform: `rotateX(${openDropdown ? 0 : -180}deg)`,
                     transition: "transform 0.2s",
                   }}

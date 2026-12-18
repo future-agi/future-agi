@@ -326,7 +326,7 @@ export default function ScenarioBatchContainer({
                 >
                   <Iconify
                     icon={descriptor.icon}
-                    width={12}
+                    width={11}
                     sx={{ flexShrink: 0 }}
                   />
                   <Typography
@@ -403,7 +403,7 @@ export default function ScenarioBatchContainer({
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
             />
           }
           sx={{

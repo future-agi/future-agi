@@ -74,7 +74,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
       sx={{ mb: 3 }}
       actions={
         <>
-          <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
             {completedCount}/{STEPS.length}
           </Typography>
           <Link
@@ -101,7 +101,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
             >
               <Iconify
                 icon={done ? "solar:check-circle-linear" : step.icon}
-                width={16}
+                width={14}
                 sx={{
                   color: done ? "status.success.fg" : "text.secondary",
                   flexShrink: 0,
@@ -110,7 +110,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
               <Typography
                 sx={{
                   flex: 1,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: done ? "text.disabled" : "text.primary",
                 }}
               >
@@ -128,7 +128,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
                     }
                   }}
                   endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={16} />
+                    <Iconify icon="solar:arrow-right-linear" width={14} />
                   }
                   sx={{ whiteSpace: "nowrap" }}
                 >

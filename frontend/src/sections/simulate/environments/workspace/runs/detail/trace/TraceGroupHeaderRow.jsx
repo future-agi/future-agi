@@ -80,7 +80,7 @@ export function GroupMetricValue({
         {bad && (
           <Iconify
             icon="solar:danger-triangle-bold"
-            width={13}
+            width={12}
             sx={{ color: "status.danger.solid", flexShrink: 0 }}
           />
         )}
@@ -529,7 +529,7 @@ export default function TraceGroupHeaderRow({
             ? "solar:alt-arrow-right-linear"
             : "solar:alt-arrow-down-linear"
         }
-        width={13}
+        width={12}
         sx={{ color: "text.subtitle", flexShrink: 0 }}
       />
       <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1 }}>

@@ -298,7 +298,7 @@ const GeneratePrompt = (props) => {
         >
           {/* sub title */}
           <Box sx={{ display: "flex", gap: 0.6, alignItems: "center" }}>
-            {/* <Iconify icon="solar:info-circle-bold" color="#637381" width="15px" /> */}
+            {/* <Iconify icon="solar:info-circle-bold" color="#637381" width="14px" /> */}
             <Typography color={"text.secondary"} variant="caption">
               You can generate a structured prompt by sharing basic details
               about your task
@@ -488,7 +488,7 @@ const GeneratePrompt = (props) => {
                       onClick={() => handleButtonClick(label)}
                     >
                       {React.cloneElement(icon, {
-                        fontSize: "12px",
+                        fontSize: "11px",
                         padding: "1px",
                       })}
                       <Typography
@@ -496,7 +496,7 @@ const GeneratePrompt = (props) => {
                         fontWeight="fontWeightRegular"
                         sx={{
                           color: "text.secondary",
-                          fontSize: "12px",
+                          fontSize: "11px",
                         }}
                       >
                         {label}

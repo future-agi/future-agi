@@ -148,7 +148,7 @@ function AnswerCell({ record, question, isUser }) {
           <Box component="span" sx={{ display: "inline-flex" }}>
             <Iconify
               icon="solar:question-circle-linear"
-              width={14}
+              width={13}
               sx={{ color: "status.warning.solid" }}
               aria-label="Jev was unsure"
             />
@@ -268,7 +268,7 @@ export default function AskRowsTable({
           <Button
             size="small"
             color="inherit"
-            startIcon={<Iconify icon="solar:download-linear" width={16} />}
+            startIcon={<Iconify icon="solar:download-linear" width={14} />}
             onClick={() => onExport()}
             disabled={!count}
             title={isUser ? "A line per user" : undefined}
@@ -280,7 +280,7 @@ export default function AskRowsTable({
           <Button
             size="small"
             color="inherit"
-            startIcon={<Iconify icon="solar:download-linear" width={16} />}
+            startIcon={<Iconify icon="solar:download-linear" width={14} />}
             onClick={() => onExport({ sessions: true })}
             disabled={!count}
             title="A line per session read, for these users"

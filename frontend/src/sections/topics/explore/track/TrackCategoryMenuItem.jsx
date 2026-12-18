@@ -252,7 +252,7 @@ export const TrackCategoryMenuItem = forwardRef(function TrackCategoryMenuItem(
     <Tooltip title={tip} placement="left" arrow describeChild>
       <MenuItem ref={ref} {...other} onClick={add}>
         <ListItemIcon>
-          <Iconify icon={ICON} width={16} />
+          <Iconify icon={ICON} width={14} />
         </ListItemIcon>
         <ListItemText primary="Track as a topic" />
       </MenuItem>

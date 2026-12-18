@@ -78,13 +78,13 @@ function Group({ subheader, items, slotProps }) {
             sx={{
               display: "flex",
               alignItems: "center",
-              height: 20,
+              height: 18,
               px: 1,
               mx: 0.5,
               bgcolor: "transparent",
               cursor: "pointer",
-              fontSize: 11,
-              lineHeight: "16px",
+              fontSize: 10,
+              lineHeight: "14px",
               fontWeight: 500,
               color: "text.secondary",
               transition: (theme) =>

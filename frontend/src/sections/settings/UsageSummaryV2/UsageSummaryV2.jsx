@@ -305,7 +305,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
             >
               <Iconify
                 icon={config.icon || "solar:pie-chart-2-linear"}
-                width={20}
+                width={18}
                 sx={{ color }}
               />
             </Box>
@@ -397,7 +397,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
             <Stack direction="row" spacing={0.5} alignItems="center">
               <Iconify
                 icon="solar:graph-up-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled" }}
               />
               <Typography variant="caption" color="text.disabled">
@@ -430,7 +430,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount }) {
               <Iconify
                 icon="solar:alt-arrow-down-linear"
                 sx={{
-                  fontSize: 16,
+                  fontSize: 13,
                   color: "primary.main",
                   transform: expanded ? "rotate(180deg)" : "none",
                   transition: "transform 0.2s",
@@ -960,7 +960,7 @@ export default function UsageSummaryV2() {
             >
               <Iconify
                 icon="solar:refresh-linear"
-                width={20}
+                width={18}
                 sx={
                   isRefreshing
                     ? {
@@ -977,7 +977,7 @@ export default function UsageSummaryV2() {
           </Tooltip>
           <Tooltip title="Export usage data as CSV" arrow>
             <IconButton size="small" onClick={handleExportCSV}>
-              <Iconify icon="solar:download-minimalistic-linear" width={20} />
+              <Iconify icon="solar:download-minimalistic-linear" width={18} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -1155,7 +1155,7 @@ function DimensionDetail({ dimensions, period, periodEnd }) {
               icon={
                 <Iconify
                   icon={dc.icon || "solar:pie-chart-2-linear"}
-                  width={16}
+                  width={14}
                   sx={{
                     color: isActive
                       ? "common.white"

@@ -378,7 +378,7 @@ function RouteCards({ row, routes }) {
       renderTitle={(route) => route.label}
       renderMeta={(route) => [
         <>
-          Send model <Mono sx={{ fontSize: 12 }}>{route.sendAs}</Mono>
+          Send model <Mono sx={{ fontSize: 11 }}>{route.sendAs}</Mono>
         </>,
         routeBilling(route),
         route.managed
@@ -390,7 +390,7 @@ function RouteCards({ row, routes }) {
           <Box
             component="span"
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               color: "warning.main",
               maxWidth: 140,

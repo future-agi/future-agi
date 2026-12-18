@@ -478,8 +478,8 @@ export default function LiveDashboard(props) {
         onSettings={onSettings}
       />
       <Stack alignItems="center" spacing={1} sx={{ py: 5 }} role="status">
-        <Iconify icon="solar:widget-4-linear" width={28} />
-        <Typography component="h2" sx={{ fontSize: 16, fontWeight: 600 }}>
+        <Iconify icon="solar:widget-4-linear" width={25} />
+        <Typography component="h2" sx={{ fontSize: 14, fontWeight: 600 }}>
           Finding your first topics
         </Typography>
         <Typography variant="s1" color="text.secondary">

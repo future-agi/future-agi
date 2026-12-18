@@ -165,7 +165,7 @@ function NoTrace({ reason, compact }) {
     >
       <Iconify
         icon="solar:forbidden-circle-linear"
-        width={22}
+        width={20}
         sx={{ color: "text.disabled" }}
       />
       <Typography typography="s1" fontWeight="fontWeightSemiBold">
@@ -769,7 +769,7 @@ export default function RunTrajectory({
             size="small"
             color="inherit"
             onClick={() => setObserveOpen(true)}
-            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
             sx={{ typography: "s2", color: "text.secondary", flexShrink: 0 }}
           >
             Open in Observe
@@ -823,7 +823,7 @@ export default function RunTrajectory({
             ? "solar:alt-arrow-down-linear"
             : "solar:alt-arrow-right-linear"
         }
-        width={16}
+        width={14}
       />
       <Typography typography="s2" fontWeight="fontWeightSemiBold" noWrap>
         {entryName}

@@ -34,7 +34,7 @@ export default function CheckoutPage() {
       {/* <Typography 
         sx={{ 
           mb: 3, 
-          fontSize: '16px', 
+          fontSize: '14px', 
           fontWeight: '600',
           color: '#2c3345'
         }}
@@ -45,7 +45,7 @@ export default function CheckoutPage() {
       <Typography
         sx={{
           mb: 2,
-          fontSize: "16px",
+          fontSize: "14px",
           fontWeight: "600",
           color: "text.primary",
         }}
@@ -56,7 +56,7 @@ export default function CheckoutPage() {
       {/* <Typography 
         sx={{ 
           mb: 2, 
-          fontSize: '16px', 
+          fontSize: '14px', 
           fontWeight: '600',
           color: '#2c3345'
         }}
@@ -67,7 +67,7 @@ export default function CheckoutPage() {
       <Stack direction="row" spacing={2} sx={{ mb: 4 }}>
         {paymentIcons.map((item) => (
           <IconButton key={item.name}>
-            <Iconify icon={item.icon} width={40} />
+            <Iconify icon={item.icon} width={36} />
           </IconButton>
         ))}
       </Stack>
@@ -118,7 +118,7 @@ export default function CheckoutPage() {
           <Typography
             sx={{
               mb: 2,
-              fontSize: "16px",
+              fontSize: "14px",
               fontWeight: "600",
               color: "text.primary",
             }}

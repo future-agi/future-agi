@@ -75,7 +75,7 @@ const AgentVideoPlayerModal = ({ open, onClose, content }) => {
             color: "text.primary",
           }}
         >
-          <Iconify icon="solar:close-linear" height={24} width={24} />
+          <Iconify icon="solar:close-linear" height={22} width={22} />
         </IconButton>
       </DialogTitle>
 

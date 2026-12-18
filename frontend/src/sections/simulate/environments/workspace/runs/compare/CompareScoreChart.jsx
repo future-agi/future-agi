@@ -84,7 +84,7 @@ export default function CompareScoreChart({
           </Typography>
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={16}
+            width={14}
             sx={{
               color: "text.subtitle",
               transform: open ? "rotate(180deg)" : "none",

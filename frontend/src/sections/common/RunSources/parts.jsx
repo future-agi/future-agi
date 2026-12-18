@@ -134,7 +134,7 @@ export function AmberLine({ children, icon = "mdi:alert-outline", sx }) {
     >
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: "warning.dark", flexShrink: 0, mt: "1px" }}
       />
       <Typography typography="s2" color="text.primary" sx={{ minWidth: 0 }}>

@@ -39,7 +39,7 @@ export default function PathSentence({
       <Stack direction="row" alignItems="flex-start" gap={1}>
         <Iconify
           icon={failing ? "solar:danger-circle-linear" : "solar:git-branch-linear"}
-          width={18}
+          width={16}
           sx={{
             mt: "2px",
             flexShrink: 0,

@@ -350,7 +350,7 @@ export default function QueueAgreementTab({
                   }}
                 >
                   <span>Item #{shortId(itemId)}</span>
-                  <Iconify icon="eva:arrow-ios-forward-fill" width={16} />
+                  <Iconify icon="eva:arrow-ios-forward-fill" width={14} />
                 </Link>
               ))}
             </Stack>

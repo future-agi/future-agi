@@ -57,7 +57,7 @@ export function JsonValueTree({ value, expanded, onToggle }) {
         component="pre"
         sx={{
           fontFamily: "monospace",
-          fontSize: "12px",
+          fontSize: "11px",
           color: "primary.main",
           whiteSpace: "pre-wrap",
           wordBreak: "break-all",
@@ -82,7 +82,7 @@ export function JsonValueTree({ value, expanded, onToggle }) {
       <Typography
         variant="caption"
         color="primary.main"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         {String(parsed)}
       </Typography>
@@ -109,13 +109,13 @@ export function JsonValueTree({ value, expanded, onToggle }) {
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={14}
+          width={13}
           sx={{ color: "text.disabled" }}
         />
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
         >
           {Array.isArray(parsed)
             ? `Array (${parsed.length} items)`
@@ -147,7 +147,7 @@ function JsonEntries({ data, depth = 0 }) {
       <Typography
         variant="caption"
         color="text.disabled"
-        sx={{ fontSize: "12px" }}
+        sx={{ fontSize: "11px" }}
       >
         ...
       </Typography>
@@ -208,7 +208,7 @@ function JsonEntryRow({ entryKey, entryValue, isObject, depth, isLast }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
             sx={{ color: "text.disabled", mt: 0.25, flexShrink: 0 }}
           />
         )}
@@ -229,7 +229,7 @@ function JsonEntryRow({ entryKey, entryValue, isObject, depth, isLast }) {
             variant="caption"
             fontWeight={600}
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               minWidth: 60,
               flexShrink: 0,
               color: "text.secondary",
@@ -245,7 +245,7 @@ function JsonEntryRow({ entryKey, entryValue, isObject, depth, isLast }) {
                 setValueExpanded((v) => !v);
               }}
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "primary.main",
                 wordBreak: "break-all",
                 overflow: "hidden",
@@ -270,7 +270,7 @@ function JsonEntryRow({ entryKey, entryValue, isObject, depth, isLast }) {
             <Typography
               variant="caption"
               color="text.disabled"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               {Array.isArray(entryValue)
                 ? `[${entryValue.length}]`
@@ -342,7 +342,7 @@ function TreeRow({ node, onSelect, selectedPath, forceOpen = false }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={16}
+            width={14}
             onClick={toggle}
             sx={{ color: "text.secondary", flexShrink: 0, cursor: "pointer" }}
           />
@@ -354,7 +354,7 @@ function TreeRow({ node, onSelect, selectedPath, forceOpen = false }) {
           sx={{
             flex: 1,
             minWidth: 0,
-            fontSize: "12px",
+            fontSize: "11px",
             fontFamily: "Inter, sans-serif",
             fontWeight: hasKids ? 600 : 400,
             color: "text.primary",
@@ -365,7 +365,7 @@ function TreeRow({ node, onSelect, selectedPath, forceOpen = false }) {
         {selected && (
           <Iconify
             icon="solar:check-linear"
-            width={16}
+            width={14}
             sx={{ color: "primary.main", flexShrink: 0 }}
           />
         )}
@@ -382,10 +382,10 @@ function TreeRow({ node, onSelect, selectedPath, forceOpen = false }) {
           >
             <Typography
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontFamily: "Inter, sans-serif",
                 color: "text.secondary",
-                lineHeight: "18px",
+                lineHeight: "16px",
               }}
             >
               {node.children.length}
@@ -462,7 +462,7 @@ function ColumnTreeSelect({
       InputProps={{
         readOnly: true,
         sx: {
-          fontSize: "12px",
+          fontSize: "11px",
           fontFamily: "Inter, sans-serif",
           height: 30,
           py: 0,
@@ -479,7 +479,7 @@ function ColumnTreeSelect({
                     ? "solar:alt-arrow-up-linear"
                     : "solar:alt-arrow-down-linear"
                 }
-                width={16}
+                width={14}
                 sx={{ color: "text.disabled", cursor: "pointer" }}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -555,7 +555,7 @@ function ColumnTreeSelect({
                       <InputAdornment position="start">
                         <Iconify
                           icon="solar:magnifier-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.disabled" }}
                         />
                       </InputAdornment>
@@ -564,14 +564,14 @@ function ColumnTreeSelect({
                       <InputAdornment position="end">
                         <Iconify
                           icon="solar:close-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.disabled", cursor: "pointer" }}
                           onClick={() => setSearch("")}
                         />
                       </InputAdornment>
                     ) : null,
                     sx: {
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontFamily: "Inter, sans-serif",
                       height: 32,
                       py: 0,
@@ -1492,7 +1492,7 @@ const DatasetTestMode = React.forwardRef(
                   component="li"
                   {...props}
                   key={option.id}
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   {option.name || option.id}
                 </Box>
@@ -1511,7 +1511,7 @@ const DatasetTestMode = React.forwardRef(
                       params.InputProps.endAdornment
                     ),
                   }}
-                  sx={{ "& .MuiInputBase-root": { fontSize: "12px" } }}
+                  sx={{ "& .MuiInputBase-root": { fontSize: "11px" } }}
                 />
               )}
             />
@@ -1534,7 +1534,7 @@ const DatasetTestMode = React.forwardRef(
                 onClearResult?.();
               }}
             >
-              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             </IconButton>
             <IconButton
               size="small"
@@ -1546,7 +1546,7 @@ const DatasetTestMode = React.forwardRef(
                 onClearResult?.();
               }}
             >
-              <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-right-linear" width={14} />
             </IconButton>
           </Box>
         )}
@@ -1577,7 +1577,7 @@ const DatasetTestMode = React.forwardRef(
             >
               <Iconify
                 icon="solar:table-linear"
-                width={28}
+                width={25}
                 sx={{ color: "text.disabled" }}
               />
               <Typography
@@ -1623,12 +1623,12 @@ const DatasetTestMode = React.forwardRef(
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
                   ),
-                  sx: { fontSize: "12px", height: 28 },
+                  sx: { fontSize: "11px", height: 28 },
                 }}
               />
             </Box>
@@ -1749,7 +1749,7 @@ const DatasetTestMode = React.forwardRef(
                           variant="caption"
                           color="primary.main"
                           sx={{
-                            fontSize: "12px",
+                            fontSize: "11px",
                             overflow: "hidden",
                             textOverflow: "ellipsis",
                             display: "-webkit-box",
@@ -1850,7 +1850,7 @@ const DatasetTestMode = React.forwardRef(
                   >
                     <Iconify
                       icon="solar:code-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.secondary" }}
                     />
                     <Typography variant="caption" fontWeight={500}>
@@ -1859,7 +1859,7 @@ const DatasetTestMode = React.forwardRef(
                   </Box>
                   <Iconify
                     icon="solar:arrow-right-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled" }}
                   />
                   <ColumnTreeSelect

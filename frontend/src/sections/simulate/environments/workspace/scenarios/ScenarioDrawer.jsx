@@ -263,7 +263,7 @@ export default function ScenarioDrawer({
                     onClick={() => onEdit(row)}
                     sx={{ color: "text.secondary" }}
                   >
-                    <Iconify icon="solar:pen-new-square-linear" width={18} />
+                    <Iconify icon="solar:pen-new-square-linear" width={16} />
                   </IconButton>
                 </Tooltip>
               )}
@@ -285,7 +285,7 @@ export default function ScenarioDrawer({
                 onClick={onClose}
                 sx={{ color: "text.secondary" }}
               >
-                <Iconify icon="solar:close-linear" width={18} />
+                <Iconify icon="solar:close-linear" width={16} />
               </IconButton>
             </Stack>
 

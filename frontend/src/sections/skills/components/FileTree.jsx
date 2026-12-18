@@ -168,7 +168,7 @@ export default function FileTree({ files, selectedPath, onSelect, onCreate, onRe
         aria-selected={row.path === selectedPath} aria-expanded={row.type === 'folder' ? !collapsed.has(row.path) : undefined}
         onFocus={() => setFocused(row.path)} onKeyDown={(event) => onKeyDown(event, row, index)} onClick={() => activate(row)}
         sx={{ display: 'flex', justifyContent: 'flex-start', gap: 1, width: '100%', minHeight: 32, pl: 1 + (row.level - 1) * 1.5, pr: 1, borderRadius: 1, bgcolor: row.path === selectedPath ? 'action.selected' : 'transparent', '&:hover': { bgcolor: 'action.hover' }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 } }}>
-        <Box sx={{ width: 16, flexShrink: 0, display: 'flex' }}>{row.type === 'folder' && <Iconify width={16} icon={collapsed.has(row.path) ? 'solar:alt-arrow-right-linear' : 'solar:alt-arrow-down-linear'} />}</Box>
+        <Box sx={{ width: 16, flexShrink: 0, display: 'flex' }}>{row.type === 'folder' && <Iconify width={14} icon={collapsed.has(row.path) ? 'solar:alt-arrow-right-linear' : 'solar:alt-arrow-down-linear'} />}</Box>
         {row.path === 'group:generated'
           ? <Box sx={{ flex: 1, minWidth: 0, textAlign: 'left', py: 0.5 }}>
             <Typography variant="s1" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{row.name}</Typography>

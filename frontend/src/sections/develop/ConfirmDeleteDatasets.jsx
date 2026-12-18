@@ -46,7 +46,7 @@ const ConfirmDeleteDatasets = ({ open, onClose, onConfirm, isLoading }) => {
       </DialogTitle>
 
       <DialogContent sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
-        <Typography fontSize={16} color="text.secondary">
+        <Typography fontSize={14} color="text.secondary">
           Are you sure you want to delete all selected datasets?
         </Typography>
       </DialogContent>

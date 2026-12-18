@@ -60,7 +60,7 @@
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .json-display-string {

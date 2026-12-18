@@ -218,7 +218,7 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
           {((row.problem && !fixed) || rejected) && (
             <Iconify
               icon="solar:danger-circle-linear"
-              width={16}
+              width={14}
               aria-label={rejected ? "Rejected" : row.problem}
               sx={{ color: "status.danger.fg", mr: 0.5 }}
             />
@@ -241,7 +241,7 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
             >
               <Iconify
                 icon="solar:trash-bin-trash-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -253,7 +253,7 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
             >
               <Iconify
                 icon="solar:trash-bin-trash-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -398,7 +398,7 @@ function CredentialFile({ editable, onFile }) {
             size="small"
             disabled={upload.isPending}
             onClick={() => inputRef.current?.click()}
-            startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+            startIcon={<Iconify icon="solar:upload-linear" width={11} />}
             sx={shortcutSx}
           >
             Upload credential file
@@ -630,7 +630,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               size="small"
               onClick={() => setPasting((open) => !open)}
               startIcon={
-                <Iconify icon="solar:clipboard-text-linear" width={12} />
+                <Iconify icon="solar:clipboard-text-linear" width={11} />
               }
               sx={shortcutSx}
             >
@@ -640,7 +640,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               variant="outlined"
               size="small"
               onClick={() => envFileRef.current?.click()}
-              startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+              startIcon={<Iconify icon="solar:upload-linear" width={11} />}
               sx={shortcutSx}
             >
               Upload .env

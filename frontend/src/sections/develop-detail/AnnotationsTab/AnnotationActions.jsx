@@ -61,7 +61,7 @@ const AnnotationActions = ({ ...columnDataRest }) => {
           <Iconify
             icon="solar:eye-linear"
             color="text.secondary"
-            sx={{ width: "20px", height: "16px" }}
+            sx={{ width: "18px", height: "14px" }}
           />
         </IconButton>
       </Box>
@@ -77,7 +77,7 @@ const AnnotationActions = ({ ...columnDataRest }) => {
           <Iconify
             icon="solar:settings-linear"
             color="text.secondary"
-            sx={{ width: "20px", height: "16px" }}
+            sx={{ width: "18px", height: "14px" }}
           />
         </IconButton>
       </Box>
@@ -91,7 +91,7 @@ const AnnotationActions = ({ ...columnDataRest }) => {
           <Iconify
             icon="solar:link-linear"
             color="text.secondary"
-            sx={{ width: "20px", height: "16px" }}
+            sx={{ width: "18px", height: "14px" }}
           />
         </IconButton>
       </Box>

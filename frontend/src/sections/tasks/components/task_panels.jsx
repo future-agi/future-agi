@@ -68,7 +68,7 @@ export default function TaskPanels({ leftPanel, rightPanel, narrowStatus }) {
             px: "20px",
             py: 1,
             flexShrink: 0,
-            fontSize: "12px",
+            fontSize: "11px",
             borderBottom: "1px solid",
             borderColor: "divider",
           }}

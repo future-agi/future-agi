@@ -63,7 +63,7 @@ const primarySx = {
   ...endIconGap,
 };
 
-const arrow = <Iconify icon="solar:arrow-right-up-linear" width={14} />;
+const arrow = <Iconify icon="solar:arrow-right-up-linear" width={13} />;
 const docsProps = {
   component: "a",
   href: SELF_HOST_DOCS,
@@ -124,7 +124,7 @@ const iconTile = (icon) => (
       color: "text.primary",
     }}
   >
-    <Iconify icon={icon} width={20} />
+    <Iconify icon={icon} width={18} />
   </Box>
 );
 

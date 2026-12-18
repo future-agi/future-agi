@@ -288,7 +288,7 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
           deleteIcon={
             <Iconify
               icon="solar:refresh-linear"
-              width={14}
+              width={13}
               aria-label={OBSERVE_SKILL_COPY.retry}
             />
           }
@@ -318,7 +318,7 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
           />
         }
         sx={{ maxWidth: "100%" }}
@@ -1603,14 +1603,14 @@ const TraceDetailDrawerV2 = ({
                     border: "1px solid",
                     borderColor: "divider",
                     borderRadius: "4px",
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.primary",
                     whiteSpace: "nowrap",
                   }}
                 >
                   <Iconify
                     icon="solar:filter-linear"
-                    width={12}
+                    width={11}
                     color="text.disabled"
                   />
                   <span style={{ fontWeight: 500 }}>{f.field}</span>
@@ -1622,7 +1622,7 @@ const TraceDetailDrawerV2 = ({
                   </span>
                   <Iconify
                     icon="solar:close-linear"
-                    width={12}
+                    width={11}
                     sx={{
                       cursor: "pointer",
                       color: "text.disabled",
@@ -1658,7 +1658,7 @@ const TraceDetailDrawerV2 = ({
                   },
                 }}
               >
-                <Iconify icon="solar:add-linear" width={14} />
+                <Iconify icon="solar:add-linear" width={13} />
               </Box>
             </Box>
 
@@ -1675,7 +1675,7 @@ const TraceDetailDrawerV2 = ({
               <Typography
                 onClick={() => setSpanFilters([])}
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   cursor: "pointer",
                   fontWeight: 500,
@@ -1689,7 +1689,7 @@ const TraceDetailDrawerV2 = ({
                   enqueueSnackbar("View saved", { variant: "success" })
                 }
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   cursor: "pointer",
                   fontWeight: 500,
@@ -2012,10 +2012,10 @@ const TraceDetailDrawerV2 = ({
                   >
                     <Iconify
                       icon="solar:cursor-linear"
-                      width={40}
+                      width={36}
                       sx={{ mb: 1, opacity: 0.5 }}
                     />
-                    <Typography variant="body2" fontSize={12}>
+                    <Typography variant="body2" fontSize={11}>
                       Select a span to view details
                     </Typography>
                     {summary && (
@@ -2067,7 +2067,7 @@ const TraceDetailDrawerV2 = ({
               sx: {
                 minWidth: 240,
                 borderRadius: "8px",
-                "& .MuiMenuItem-root": { fontSize: 12, gap: 1, py: 0.75 },
+                "& .MuiMenuItem-root": { fontSize: 11, gap: 1, py: 0.75 },
               },
             },
           }}
@@ -2106,7 +2106,7 @@ const TraceDetailDrawerV2 = ({
                 }
                 sx={workbenchMarkerSx}
               >
-                <Iconify icon={item.icon} width={16} />
+                <Iconify icon={item.icon} width={14} />
                 {item.id === "workbench" && isCreatingDraft
                   ? "Creating prompt..."
                   : item.id === "playground" && isCreatingGraph

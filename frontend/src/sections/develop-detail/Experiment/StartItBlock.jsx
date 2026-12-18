@@ -221,7 +221,7 @@ function RunStatusRow({ run, r4, r, onCopyScript, defaultOpen = false }) {
               borderRadius: 0.5,
               bgcolor: "background.neutral",
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 11,
               whiteSpace: "pre-wrap",
               wordBreak: "break-all",
             }}
@@ -508,7 +508,7 @@ export default function StartItBlock({ cards, runs, ordinal, ctx }) {
               size="small"
               variant="outlined"
               onClick={() => copyAndSay(plan.shell, plan.shellName)}
-              startIcon={<Iconify icon="solar:copy-linear" width={14} />}
+              startIcon={<Iconify icon="solar:copy-linear" width={13} />}
               data-testid="copy-all-start"
               sx={{ typography: "s2", whiteSpace: "nowrap", flexShrink: 0 }}
             >

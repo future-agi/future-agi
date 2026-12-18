@@ -92,8 +92,8 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
           <Iconify
             icon="solar:close-linear"
             color="text.primary"
-            width="12"
-            height="12"
+            width="11"
+            height="11"
           />
         </IconButton>
       </Box>
@@ -111,7 +111,7 @@ const ChooseProjectExperimentWinnerDrawerChild = ({
       <Typography
         sx={{
           fontWeight: 400,
-          fontSize: "12px",
+          fontSize: "11px",
           color: "text.disabled",
           padding: theme.spacing(0, 2, 0),
         }}

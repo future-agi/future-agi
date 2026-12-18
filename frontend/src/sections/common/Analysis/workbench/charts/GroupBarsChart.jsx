@@ -125,7 +125,7 @@ const GroupBarsChart = ({
           y={0}
           dy={12}
           textAnchor="middle"
-          fontSize={12}
+          fontSize={11}
           fill={t.ink}
         >
           {label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label}
@@ -135,7 +135,7 @@ const GroupBarsChart = ({
           y={0}
           dy={26}
           textAnchor="middle"
-          fontSize={11}
+          fontSize={10}
           fill={t.axis}
         >
           {row ? `${row.n} ${row.n === 1 ? "row" : "rows"}` : ""}
@@ -209,7 +209,7 @@ const GroupBarsChart = ({
               angle: -90,
               position: "insideLeft",
               fill: t.axis,
-              fontSize: 12,
+              fontSize: 11,
               dy: 40,
             }}
           />

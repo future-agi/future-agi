@@ -82,7 +82,7 @@ export default function UpstreamUpdateRow({ upstreamUpdate, onImport }) {
             size="small"
             variant="outlined"
             disabled={!canEdit}
-            startIcon={<Iconify icon="solar:import-linear" width={14} />}
+            startIcon={<Iconify icon="solar:import-linear" width={13} />}
             onClick={onImport}
             sx={{
               flexShrink: 0,

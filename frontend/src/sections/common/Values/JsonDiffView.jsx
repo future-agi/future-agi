@@ -264,7 +264,7 @@ const JsonDiff = ({
               color: globs.length ? "primary.main" : "text.secondary",
             }}
           >
-            <Iconify icon="solar:eye-closed-linear" width={14} />
+            <Iconify icon="solar:eye-closed-linear" width={13} />
             {globs.length ? `Ignore: ${globs.join(", ")}` : "Ignore paths"}
           </Box>
         </CustomTooltip>

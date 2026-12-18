@@ -20,8 +20,8 @@ export default function Actions({ onEditClick, onDeleteClick }) {
           // @ts-ignore
           src="/assets/icons/ic_edit.svg"
           sx={{
-            height: "20px",
-            width: "20px",
+            height: "18px",
+            width: "18px",
           }}
         />
       </IconButton>
@@ -39,8 +39,8 @@ export default function Actions({ onEditClick, onDeleteClick }) {
           // @ts-ignore
           src="/assets/icons/ic_delete.svg"
           sx={{
-            height: "20px",
-            width: "20px",
+            height: "18px",
+            width: "18px",
           }}
         />
       </IconButton>

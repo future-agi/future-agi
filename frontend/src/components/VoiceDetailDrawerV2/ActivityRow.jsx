@@ -83,15 +83,15 @@ export function ActivityRow({ item, onSelect }) {
     >
       <Iconify
         icon="solar:settings-minimalistic-linear"
-        width={12}
+        width={11}
         sx={{ color: "text.disabled", flexShrink: 0 }}
       />
-      <Typography sx={{ fontSize: 12, color: "text.secondary", flexShrink: 0 }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary", flexShrink: 0 }}>
         {kind}
       </Typography>
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontFamily: "monospace",
           color: "text.primary",
           minWidth: 0,
@@ -103,14 +103,14 @@ export function ActivityRow({ item, onSelect }) {
         {item.name}
       </Typography>
       {item.failed && (
-        <Typography sx={{ fontSize: 12, color: "error.main", flexShrink: 0 }}>
+        <Typography sx={{ fontSize: 11, color: "error.main", flexShrink: 0 }}>
           Failed
         </Typography>
       )}
       <Box sx={{ flex: 1 }} />
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontFamily: "monospace",
           color: "text.disabled",
           flexShrink: 0,
@@ -149,7 +149,7 @@ export function ActivityGroup({ items, onSelect }) {
       <Typography
         component="h3"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: "text.secondary",
           px: 1.25,

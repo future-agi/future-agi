@@ -330,7 +330,7 @@ const ExperimentBar = ({ basePath, focusRun }) => {
                 tab.iconify ? (
                   <Iconify
                     icon={tab.iconify}
-                    width={20}
+                    width={18}
                     sx={{ mr: 0.5, flexShrink: 0 }}
                   />
                 ) : (

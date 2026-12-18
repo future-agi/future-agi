@@ -234,7 +234,7 @@ const ItemCard = ({
                 color: dark ? "warning.light" : "warning.dark",
               }}
             >
-              <Iconify icon="solar:danger-triangle-linear" width={16} />
+              <Iconify icon="solar:danger-triangle-linear" width={14} />
             </Box>
           </CustomTooltip>
         ))}
@@ -270,7 +270,7 @@ const ItemCard = ({
               >
                 <Iconify
                   icon={editing ? "solar:check-linear" : "solar:pen-2-linear"}
-                  width={16}
+                  width={14}
                 />
               </IconButton>
             </span>
@@ -587,7 +587,7 @@ const PreviewPane = ({
           >
             <Iconify
               icon="solar:inbox-linear"
-              width={28}
+              width={25}
               sx={{ color: "text.disabled" }}
             />
             <Typography

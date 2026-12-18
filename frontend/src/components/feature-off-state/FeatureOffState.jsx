@@ -48,7 +48,7 @@ function CopyLinkButton() {
         startIcon={
           <Iconify
             icon={copied ? "solar:check-linear" : "solar:link-linear"}
-            width={14}
+            width={13}
           />
         }
         sx={{ minWidth: 200 }}
@@ -99,7 +99,7 @@ function AdminDetails({ children }) {
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={14}
+            width={13}
           />
         }
         sx={{ color: "text.secondary", px: 0.5 }}
@@ -208,7 +208,7 @@ export default function FeatureOffState({
               bgcolor: "action.hover",
             }}
           >
-            <Iconify icon="solar:plug-circle-linear" width={20} />
+            <Iconify icon="solar:plug-circle-linear" width={18} />
           </Box>
           <Box sx={{ minWidth: 0, flex: 1 }}>
             <Typography
@@ -246,7 +246,7 @@ export default function FeatureOffState({
                   target="_blank"
                   rel="noopener noreferrer"
                   endIcon={
-                    <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                    <Iconify icon="solar:arrow-right-up-linear" width={13} />
                   }
                   data-testid="feature-off-docs"
                 >

@@ -991,7 +991,7 @@ export default function PanelHostedPlatform({
             color="primary"
             disabled={buildDisabled || build.committing}
             onClick={build.commitBuild}
-            startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+            startIcon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
             sx={{ ...BTN_SX, flexShrink: 0 }}
           >
             {reviewingSources ? "Review sources" : "Build environment"}

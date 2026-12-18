@@ -179,7 +179,7 @@ function Row({ cmd, active, onHover, onRun, id, touch, shortLabel }) {
     >
       <Iconify
         icon={cmd.icon ?? "solar:alt-arrow-right-linear"}
-        width={18}
+        width={16}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Box sx={{ minWidth: 0, flex: 1 }}>
@@ -622,7 +622,7 @@ export default function CommandPalette({ host = "app" }) {
           }}
           startAdornment={
             <InputAdornment position="start" sx={{ ml: 2 }}>
-              <Iconify icon="solar:magnifer-linear" width={20} />
+              <Iconify icon="solar:magnifer-linear" width={18} />
             </InputAdornment>
           }
           endAdornment={
@@ -633,7 +633,7 @@ export default function CommandPalette({ host = "app" }) {
                 onClick={close}
                 sx={{ mr: 1 }}
               >
-                <Iconify icon="solar:close-linear" width={20} />
+                <Iconify icon="solar:close-linear" width={18} />
               </IconButton>
             ) : (
               <KeyCap sx={{ mr: 2, typography: "s3", height: 20 }}>Esc</KeyCap>

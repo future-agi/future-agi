@@ -20,7 +20,7 @@ const legendItemSx = {
   alignItems: "center",
   gap: "4px",
   typography: "s3",
-  fontSize: 11,
+  fontSize: 10,
   color: "text.secondary",
   whiteSpace: "nowrap",
 };
@@ -131,7 +131,7 @@ export function RibbonKey() {
           <Box component="span">
             <Iconify
               icon="solar:close-circle-linear"
-              width={12}
+              width={11}
               sx={{ color: "status.danger.fg" }}
             />
             failed check
@@ -309,10 +309,10 @@ export default function DivergenceRibbon({
               sx={{
                 width: LABEL_W,
                 flexShrink: 0,
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: 600,
                 color: lane.color?.solid,
-                lineHeight: "12px",
+                lineHeight: "11px",
                 whiteSpace: "nowrap",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
@@ -400,7 +400,7 @@ export default function DivergenceRibbon({
                             pointerEvents: "none",
                           }}
                         >
-                          <Iconify icon="solar:close-linear" width={10} />
+                          <Iconify icon="solar:close-linear" width={9} />
                         </Box>
                       ) : null}
                     </Box>

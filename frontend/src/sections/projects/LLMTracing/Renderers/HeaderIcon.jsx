@@ -30,8 +30,8 @@ const HeaderIcon = ({ displayName, isGroup, isEvaluationMetric }) => {
           <Iconify
             icon={iconConfig.icon}
             color={iconConfig.color}
-            width="16px"
-            height="16px"
+            width="14px"
+            height="14px"
           />
         ) : (
           <SvgColor src={iconConfig.src} sx={iconSize} />

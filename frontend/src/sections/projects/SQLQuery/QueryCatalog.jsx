@@ -83,7 +83,7 @@ export default function QueryCatalog({ datasets = [], search = "", onInsert }) {
             >
               <Iconify
                 icon="solar:alt-arrow-right-linear"
-                width={14}
+                width={13}
                 sx={{
                   color: "text.secondary",
                   flexShrink: 0,

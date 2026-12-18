@@ -92,7 +92,7 @@ const CloseButton = forwardRef(function CloseButton(
       size="small"
       sx={{ color: "text.secondary", flexShrink: 0 }}
     >
-      <Iconify icon={icon} width={18} />
+      <Iconify icon={icon} width={16} />
     </IconButton>
   );
 });
@@ -577,7 +577,7 @@ export default function BuildEnvironmentDrawer({
           variant="contained"
           color="primary"
           onClick={() => pick(SCRATCH_ITEM)}
-          startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
+          startIcon={<Iconify icon="solar:document-add-linear" width={13} />}
           sx={{ ...BTN_SX, flexShrink: 0 }}
         >
           Build from scratch

@@ -140,7 +140,7 @@ function KindMenu({ anchor, onClose, onPick, datasetKind, availability }) {
               ...(inert[card.id] ? { color: "text.disabled" } : {}),
             }}
           >
-            <Iconify icon={card.icon} width={18} />
+            <Iconify icon={card.icon} width={16} />
           </ListItemIcon>
           <ListItemText
             primary={
@@ -226,7 +226,7 @@ const ArrowPart = ({
         onClick={(e) => onOpen(e.currentTarget)}
         sx={{ px: 0.5, minWidth: 0 }}
       >
-        <Iconify icon="solar:alt-arrow-down-linear" width={18} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={16} />
       </Button>
     </Box>
   </CustomTooltip>
@@ -315,7 +315,7 @@ const NewExperimentButtonInner = ({
               sx={{ flexShrink: 0 }}
             >
               <Button
-                startIcon={<Iconify icon="solar:add-linear" width={18} />}
+                startIcon={<Iconify icon="solar:add-linear" width={16} />}
                 disabled={off}
                 onClick={open}
                 // The toolbar's 32 px row height. R4: outlined, so the answer's

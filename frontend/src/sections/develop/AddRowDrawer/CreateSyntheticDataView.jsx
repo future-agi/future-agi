@@ -420,7 +420,7 @@ const CreateSyntheticDataView = ({
             <Iconify
               // @ts-ignore
               icon="solar:alt-arrow-left-linear"
-              width="24px"
+              width="22px"
               sx={{ color: "text.secondary" }}
             />
           }
@@ -470,8 +470,8 @@ const CreateSyntheticDataView = ({
                 <SvgColor
                   src={"/assets/icons/ic_close.svg"}
                   sx={{
-                    height: 24,
-                    width: 24,
+                    height: 22,
+                    width: 22,
                     color: "text.primary",
                   }}
                 />

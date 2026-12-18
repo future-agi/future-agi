@@ -18,7 +18,7 @@ import {
 import { sandboxPath } from "../lib/links";
 import useNow from "../lib/useNow";
 
-const mono = { fontFamily: "monospace", fontSize: 13 };
+const mono = { fontFamily: "monospace", fontSize: 12 };
 
 /**
  * When it was deleted: the audited `sandbox.destroy` line when Activity has

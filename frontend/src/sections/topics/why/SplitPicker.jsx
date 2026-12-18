@@ -113,7 +113,7 @@ function SplitMenu({
       {failed && (
         <MenuItem disabled={catalog.isFetching} onClick={retry}>
           <ListItemIcon>
-            <Iconify icon="solar:refresh-linear" width={16} />
+            <Iconify icon="solar:refresh-linear" width={14} />
           </ListItemIcon>
           <ListItemText
             primary="Retry"
@@ -196,7 +196,7 @@ export default function SplitPicker({
           aria-haspopup="menu"
           aria-expanded={open ? "true" : undefined}
           aria-controls={open ? menuId : undefined}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           onClick={(event) => {
             setTipOpen(false);
             setAnchor(event.currentTarget);

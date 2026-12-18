@@ -32,7 +32,7 @@ const WrapperBox = styled(Box)(({ theme }) => ({
 }));
 
 const MemoizedBarsIcon = memo(() => (
-  <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
+  <Iconify icon="svg-spinners:bars-scale" width={18} height={18} />
 ));
 
 MemoizedBarsIcon.displayName = "MemoizedBarsIcon";
@@ -144,7 +144,7 @@ const EvalDrawerSection = () => {
           </Typography>
           <Box>
             {isError ? (
-              <Box sx={{ color: theme.palette.error.main, fontSize: "12px" }}>
+              <Box sx={{ color: theme.palette.error.main, fontSize: "11px" }}>
                 Error
               </Box>
             ) : (

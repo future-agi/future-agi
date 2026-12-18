@@ -30,7 +30,7 @@ const UserStatusItem = ({ user, status }) => {
       >
         <ShowComponent condition={status === STATUS_MAP.FAILED}>
           <SvgColor
-            sx={{ width: "14px", color: "status.danger.fg" }}
+            sx={{ width: "13px", color: "status.danger.fg" }}
             src="/assets/icons/ic_critical.svg"
           />
         </ShowComponent>
@@ -53,7 +53,7 @@ const UserStatusItem = ({ user, status }) => {
             label={"Added"}
             icon={
               <SvgColor
-                sx={{ width: 16, color: "status.success.fg" }}
+                sx={{ width: 14, color: "status.success.fg" }}
                 src="/assets/icons/ic_completed.svg"
               />
             }
@@ -75,7 +75,7 @@ const UserStatusItem = ({ user, status }) => {
           label={"Failed"}
           icon={
             <SvgColor
-              sx={{ width: 14, color: "status.danger.fg" }}
+              sx={{ width: 13, color: "status.danger.fg" }}
               src="/assets/icons/ic_critical.svg"
             />
           }
@@ -96,7 +96,7 @@ const UserStatusItem = ({ user, status }) => {
           size="medium"
           label={"Email sent"}
           icon={
-            <SvgColor sx={{ width: 16 }} src="/assets/icons/ic_email.svg" />
+            <SvgColor sx={{ width: 14 }} src="/assets/icons/ic_email.svg" />
           }
           sx={{
             bgcolor: "status.success.bg",

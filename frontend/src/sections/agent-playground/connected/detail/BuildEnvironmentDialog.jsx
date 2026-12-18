@@ -175,7 +175,7 @@ function PreflightCard({
       >
         <Iconify
           icon="solar:danger-triangle-bold"
-          width={16}
+          width={14}
           sx={{ color: "status.danger.fg", flexShrink: 0 }}
         />
         <Typography
@@ -297,7 +297,7 @@ function PreflightCard({
         ) : (
           <Iconify
             icon={headerIcon}
-            width={16}
+            width={14}
             sx={{ color: headerColor, flexShrink: 0 }}
           />
         )}
@@ -312,7 +312,7 @@ function PreflightCard({
           color="inherit"
           disabled={Boolean(isRefreshing ?? preflight.isFetching)}
           onClick={() => (onRerun ? onRerun() : preflight.refetch?.())}
-          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
           sx={{ flexShrink: 0 }}
         >
           Re-run

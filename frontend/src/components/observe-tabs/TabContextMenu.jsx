@@ -95,7 +95,7 @@ const TabContextMenu = ({
       >
         <MenuItem onClick={handleRename} dense>
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
+            <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ variant: "body2" }}>
             Rename
@@ -104,7 +104,7 @@ const TabContextMenu = ({
 
         <MenuItem onClick={handleDuplicate} dense>
           <ListItemIcon>
-            <Iconify icon="solar:copy-linear" width={16} />
+            <Iconify icon="solar:copy-linear" width={14} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ variant: "body2" }}>
             Duplicate
@@ -121,7 +121,7 @@ const TabContextMenu = ({
                   ? "solar:lock-linear"
                   : "solar:users-group-rounded-linear"
               }
-              width={16}
+              width={14}
             />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ variant: "body2" }}>
@@ -136,7 +136,7 @@ const TabContextMenu = ({
           dense
         >
           <ListItemIcon sx={{ color: "inherit" }}>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ variant: "body2" }}>
             Delete

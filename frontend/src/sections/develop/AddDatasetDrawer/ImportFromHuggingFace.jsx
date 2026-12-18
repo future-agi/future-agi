@@ -179,10 +179,10 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
             height={51}
             sx={{ width: "51px", height: "51px", marginBottom: 1.5 }}
           />
-          <Typography fontWeight={600} fontSize="20px">
+          <Typography fontWeight={600} fontSize="18px">
             Experiment with Hugging Face 🤗
           </Typography>
-          <Typography fontSize="12px">
+          <Typography fontSize="11px">
             Grab a HuggingFace dataset, and start experimenting in Future AGI
           </Typography>
         </Box>
@@ -239,7 +239,7 @@ const ImportFromHuggingFace = ({ open, onClose, refreshGrid }) => {
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
               <Typography
                 fontWeight={600}
-                fontSize="12px"
+                fontSize="11px"
                 color="text.secondary"
               >
                 Dataset Details

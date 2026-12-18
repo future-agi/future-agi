@@ -14,7 +14,7 @@ const CHIP_SX = (on) => ({
   border: "1px solid",
   borderColor: on ? "text.primary" : "divider",
   typography: "s3",
-  fontSize: 11,
+  fontSize: 10,
   lineHeight: 1,
   fontWeight: on ? 600 : 400,
 });

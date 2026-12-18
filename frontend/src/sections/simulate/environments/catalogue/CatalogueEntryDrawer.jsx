@@ -201,7 +201,7 @@ export default function CatalogueEntryDrawer({
               onClick={handleClose}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             >
-              <Iconify icon="solar:close-linear" width={18} />
+              <Iconify icon="solar:close-linear" width={16} />
             </IconButton>
           </Stack>
 
@@ -273,7 +273,7 @@ export default function CatalogueEntryDrawer({
                           endIcon={
                             <Iconify
                               icon="solar:arrow-right-up-linear"
-                              width={13}
+                              width={12}
                             />
                           }
                           sx={{ ...BTN_SX, px: 0.75 }}
@@ -345,7 +345,7 @@ export default function CatalogueEntryDrawer({
                       endIcon={
                         <Iconify
                           icon="solar:arrow-right-up-linear"
-                          width={13}
+                          width={12}
                         />
                       }
                       sx={{ ...BTN_SX, borderColor: "divider" }}

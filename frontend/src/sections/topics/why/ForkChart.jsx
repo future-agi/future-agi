@@ -1232,7 +1232,7 @@ function lineLabel(theme, text, textAnchor, offsetX) {
     style: {
       color: theme.palette.text.tertiary,
       background: "transparent",
-      fontSize: "11px",
+      fontSize: "10px",
     },
   };
 }
@@ -1423,7 +1423,7 @@ export default function ForkChart({
       labels: {
         datetimeUTC: true,
         datetimeFormatter: AXIS_DATES,
-        style: { fontSize: "11px", colors: theme.palette.text.tertiary },
+        style: { fontSize: "10px", colors: theme.palette.text.tertiary },
       },
       axisBorder: { show: false },
       axisTicks: { show: false },
@@ -1434,7 +1434,7 @@ export default function ForkChart({
       ...(unit === "%" ? percentScale(series) : {}),
       labels: {
         formatter: (value) => formatValue(value, unit),
-        style: { fontSize: "11px", colors: theme.palette.text.tertiary },
+        style: { fontSize: "10px", colors: theme.palette.text.tertiary },
       },
     },
     // The readout (DayReadout) takes the stock tooltip's place once the
@@ -1488,7 +1488,7 @@ export default function ForkChart({
                   style: {
                     color: theme.palette.text.tertiary,
                     background: "transparent",
-                    fontSize: "11px",
+                    fontSize: "10px",
                   },
                 },
               },
@@ -1565,7 +1565,7 @@ export default function ForkChart({
                 style: {
                   color: theme.palette.text.primary,
                   background: "transparent",
-                  fontSize: "11px",
+                  fontSize: "10px",
                 },
               },
             },

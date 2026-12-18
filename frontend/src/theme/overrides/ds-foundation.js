@@ -60,10 +60,10 @@ export function dsFoundation(theme) {
         }),
         input: {
           ...type.body_sm,
-          padding: "6px 12px",
+          padding: "4px 10px",
           "&::placeholder": placeholder,
         },
-        inputSizeSmall: { padding: "6px 10px" },
+        inputSizeSmall: { padding: "4px 8px" },
       },
     },
     MuiInputLabel: { styleOverrides: { outlined: { "&&&": type.label_md } } },
@@ -93,13 +93,13 @@ export function dsFoundation(theme) {
         root: {
           ...type.body_sm,
           height: dsSize.row.default,
-          paddingTop: 6,
-          paddingBottom: 7,
+          paddingTop: 4,
+          paddingBottom: 6,
         },
         sizeSmall: {
           height: dsSize.row.compact,
           paddingTop: 4,
-          paddingBottom: 5,
+          paddingBottom: 4,
         },
         head: {
           ...type.label_md,
@@ -121,7 +121,7 @@ export function dsFoundation(theme) {
       styleOverrides: {
         root: {
           minHeight: dsSize.control.lg,
-          padding: "4px 12px",
+          padding: "4px 10px",
           borderBottom: `1px solid ${p.border.default}`,
         },
         title: type.title_xs,
@@ -130,7 +130,7 @@ export function dsFoundation(theme) {
     },
     MuiCardContent: {
       styleOverrides: {
-        root: { padding: 12, "&:last-child": { paddingBottom: 12 } },
+        root: { padding: 10, "&:last-child": { paddingBottom: 10 } },
       },
     },
     MuiDialogTitle: { styleOverrides: { root: type.title_sm } },

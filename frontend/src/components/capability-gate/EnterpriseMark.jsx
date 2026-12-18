@@ -19,7 +19,7 @@ export default function EnterpriseMark({ compact = false, sx }) {
         aria-label={`${LABEL} feature`}
         sx={{ display: "inline-flex", color: "text.disabled", ...sx }}
       >
-        <Iconify icon="mdi:lock-outline" width={14} />
+        <Iconify icon="mdi:lock-outline" width={13} />
       </Box>
     );
   return (
@@ -33,14 +33,14 @@ export default function EnterpriseMark({ compact = false, sx }) {
         borderRadius: "4px",
         bgcolor: "action.hover",
         color: "text.secondary",
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: 500,
-        lineHeight: "18px",
+        lineHeight: "16px",
         whiteSpace: "nowrap",
         ...sx,
       }}
     >
-      <Iconify icon="mdi:lock-outline" width={12} />
+      <Iconify icon="mdi:lock-outline" width={11} />
       {LABEL}
     </Box>
   );

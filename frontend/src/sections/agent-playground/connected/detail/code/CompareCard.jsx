@@ -175,7 +175,7 @@ export default function CompareCard({
               href={githubUrl}
               target="_blank"
               rel="noopener noreferrer"
-              startIcon={<Iconify icon="simple-icons:github" width={14} />}
+              startIcon={<Iconify icon="simple-icons:github" width={13} />}
               data-testid="compare-on-github"
             >
               Open in GitHub

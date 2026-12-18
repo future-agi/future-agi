@@ -309,7 +309,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                   <Typography
                     variant="body2"
                     fontWeight={600}
-                    sx={{ fontFamily: GATEWAY_MONO, fontSize: 12, flex: 1 }}
+                    sx={{ fontFamily: GATEWAY_MONO, fontSize: 11, flex: 1 }}
                   >
                     {tool}
                   </Typography>
@@ -324,7 +324,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                     onClick={() => handleRemoveRateLimit(tool)}
                     disabled={!form.enabled}
                   >
-                    <Iconify icon="solar:close-linear" width={16} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 </Stack>
               ))}
@@ -371,7 +371,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
           <Button
             variant="contained"
             color="primary"
-            startIcon={<Iconify icon="solar:diskette-linear" width={20} />}
+            startIcon={<Iconify icon="solar:diskette-linear" width={18} />}
             onClick={handleSave}
             disabled={updateMutation.isPending}
           >

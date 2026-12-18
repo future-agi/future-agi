@@ -83,7 +83,7 @@ export function VerdictChip({ verdict, size = "small", compact = false }) {
         bgcolor: "action.hover",
       }}
     >
-      <Iconify icon={v.icon} width={14} sx={{ color: v.color }} />
+      <Iconify icon={v.icon} width={13} sx={{ color: v.color }} />
       <Typography
         typography="s2"
         fontWeight={600}
@@ -661,7 +661,7 @@ export default function LaneHeader({
       >
         <Iconify
           icon={wrapHeader ? "solar:menu-dots-bold" : "solar:menu-dots-linear"}
-          width={18}
+          width={16}
         />
       </IconButton>
     </CustomTooltip>
@@ -770,7 +770,7 @@ export default function LaneHeader({
           <CustomTooltip describeChild show size="small" title="Baseline">
             <Iconify
               icon="solar:tag-linear"
-              width={14}
+              width={13}
               aria-label="Baseline"
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
@@ -783,7 +783,7 @@ export default function LaneHeader({
               flexShrink: 0,
               px: 0.5,
               height: 18,
-              lineHeight: "16px",
+              lineHeight: "14px",
               borderRadius: "2px",
               typography: "s3",
               fontWeight: 600,
@@ -806,7 +806,7 @@ export default function LaneHeader({
               textOverflow: "ellipsis",
               px: 0.5,
               height: 18,
-              lineHeight: "18px",
+              lineHeight: "16px",
               borderRadius: "2px",
               typography: "s3",
               bgcolor: "action.hover",
@@ -829,7 +829,7 @@ export default function LaneHeader({
                 textOverflow: "ellipsis",
                 px: 0.5,
                 height: 18,
-                lineHeight: "18px",
+                lineHeight: "16px",
                 borderRadius: "2px",
                 typography: "s3",
                 border: "1px solid",
@@ -871,7 +871,7 @@ export default function LaneHeader({
               onClick={(e) => (e.stopPropagation(), onTestFix())}
               startIcon={
                 room >= 460 ? (
-                  <Iconify icon="solar:settings-linear" width={14} />
+                  <Iconify icon="solar:settings-linear" width={13} />
                 ) : null
               }
               aria-label={`Test a fix for ${name}`}
@@ -886,7 +886,7 @@ export default function LaneHeader({
               {room >= 460 ? (
                 "Test a fix"
               ) : (
-                <Iconify icon="solar:settings-linear" width={14} />
+                <Iconify icon="solar:settings-linear" width={13} />
               )}
             </Button>
           </CustomTooltip>
@@ -1361,7 +1361,7 @@ export default function LaneHeader({
                   }}
                 >
                   <ListItemIcon>
-                    <Iconify icon={a.icon} width={18} />
+                    <Iconify icon={a.icon} width={16} />
                   </ListItemIcon>
                   <ListItemText primaryTypographyProps={{ typography: "s2" }}>
                     {a.label}

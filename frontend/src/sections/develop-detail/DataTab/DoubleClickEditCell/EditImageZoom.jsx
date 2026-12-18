@@ -304,8 +304,8 @@ const EditImageZoom = ({
   const selectedType = imageTypeLabel(selectedFile?.type?.split("/")[1]);
   const fileNameStyles = {
     maxWidth: "100%",
-    fontSize: "12px",
-    lineHeight: "22px",
+    fontSize: "11px",
+    lineHeight: "20px",
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -314,9 +314,9 @@ const EditImageZoom = ({
 
   const buttonStyles = {
     color: "text.primary",
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: 400,
-    lineHeight: "22px",
+    lineHeight: "20px",
   };
 
   const iconStyles = {
@@ -417,7 +417,7 @@ const EditImageZoom = ({
                 >
                   <Iconify
                     icon="solar:gallery-linear"
-                    width={28}
+                    width={25}
                     sx={{ color: "text.disabled" }}
                   />
                   <Typography typography="s1" color="text.primary">
@@ -456,7 +456,7 @@ const EditImageZoom = ({
                   </Typography>
                   <Typography
                     data-testid="edit-image-meta"
-                    sx={{ color: "text.secondary", fontSize: "12px" }}
+                    sx={{ color: "text.secondary", fontSize: "11px" }}
                   >
                     {isLoading
                       ? "Reading image…"
@@ -480,7 +480,7 @@ const EditImageZoom = ({
                   </Typography>
                   <Typography
                     data-testid="edit-image-meta"
-                    sx={{ color: "text.secondary", fontSize: "12px" }}
+                    sx={{ color: "text.secondary", fontSize: "11px" }}
                   >
                     {describeImage({
                       type: currentMeta.type,

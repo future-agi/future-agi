@@ -74,8 +74,8 @@ const BaseStatusCellRenderer = ({ params, onRefresh, showSnackbar = true }) => {
             <Iconify
               icon="solar:stop-circle-linear"
               color="text.primary"
-              width="14px"
-              height="14px"
+              width="13px"
+              height="13px"
               sx={{
                 cursor: "pointer",
                 marginRight: "-4px",

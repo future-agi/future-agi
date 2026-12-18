@@ -38,7 +38,7 @@ const UnsupportedFileDialog = ({ open, onClose, onUpload }) => {
           pl: 2,
         }}
       >
-        <Typography fontWeight="600" fontSize="16px" color="text.primary">
+        <Typography fontWeight="600" fontSize="14px" color="text.primary">
           Whoops! Not the right file type
         </Typography>
         <IconButton aria-label="close-dialogue" onClick={onClose}>
@@ -53,7 +53,7 @@ const UnsupportedFileDialog = ({ open, onClose, onUpload }) => {
         }}
       >
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           color="text.secondary"
           sx={{
             pr: 4,

@@ -149,7 +149,7 @@ const CompareEvaluationListPage = ({
                 }}
               >
                 <Typography
-                  fontSize="12px"
+                  fontSize="11px"
                   variant="body2"
                   color="text.secondary"
                 >
@@ -159,7 +159,7 @@ const CompareEvaluationListPage = ({
                   sx={{
                     marginLeft: 0,
                     ".MuiFormControlLabel-label": {
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.primary",
                     },
                   }}

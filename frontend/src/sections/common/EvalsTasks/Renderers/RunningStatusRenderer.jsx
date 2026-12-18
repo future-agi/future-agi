@@ -85,7 +85,7 @@ const RunningStatusRenderer = ({ value, data, api }) => {
             <Iconify
               icon="solar:pause-linear"
               sx={{ color: "text.disabled" }}
-              width={24}
+              width={22}
             />
           }
         />
@@ -98,7 +98,7 @@ const RunningStatusRenderer = ({ value, data, api }) => {
             <Iconify
               icon="solar:play-linear"
               sx={{ color: "text.disabled" }}
-              width={30}
+              width={27}
             />
           }
         />

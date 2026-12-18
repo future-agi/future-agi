@@ -95,7 +95,7 @@ export default function SessionToolCalls({
         variant="text"
         size="small"
         color="inherit"
-        startIcon={<Iconify icon="solar:toolbox-linear" width={16} />}
+        startIcon={<Iconify icon="solar:toolbox-linear" width={14} />}
         endIcon={
           <Iconify
             icon={
@@ -103,7 +103,7 @@ export default function SessionToolCalls({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={16}
+            width={14}
           />
         }
         aria-expanded={expanded}

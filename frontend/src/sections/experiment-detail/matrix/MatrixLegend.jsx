@@ -53,7 +53,7 @@ export default function MatrixLegend({ carriedFrom, voice = false }) {
         startIcon={
           <Iconify
             icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-            width={14}
+            width={13}
           />
         }
         sx={{
@@ -101,7 +101,7 @@ export default function MatrixLegend({ carriedFrom, voice = false }) {
                   <Box component="span" sx={{ display: "inline-flex" }}>
                     <Iconify
                       icon="solar:bolt-linear"
-                      width={12}
+                      width={11}
                       sx={{ color: "status.warning.fg" }}
                     />
                   </Box>
@@ -114,7 +114,7 @@ export default function MatrixLegend({ carriedFrom, voice = false }) {
                   <Box component="span" sx={{ display: "inline-flex" }}>
                     <Iconify
                       icon="solar:settings-linear"
-                      width={12}
+                      width={11}
                       sx={{ color: "error.main" }}
                     />
                   </Box>
@@ -164,7 +164,7 @@ export function LegendHelp({ carriedFrom, voice = false }) {
           <Iconify
             key="b"
             icon="solar:bolt-linear"
-            width={12}
+            width={11}
             sx={{ color: "status.warning.fg" }}
           />,
           "interruption",
@@ -176,7 +176,7 @@ export function LegendHelp({ carriedFrom, voice = false }) {
           <Iconify
             key="w"
             icon="solar:settings-linear"
-            width={12}
+            width={11}
             sx={{ color: "error.main" }}
           />,
           "tool failure",
@@ -218,7 +218,7 @@ export function LegendHelp({ carriedFrom, voice = false }) {
           verticalAlign: "middle",
         }}
       >
-        <Iconify icon="solar:question-circle-linear" width={14} />
+        <Iconify icon="solar:question-circle-linear" width={13} />
       </IconButton>
     </CustomTooltip>
   );

@@ -15,7 +15,7 @@ export default function ConnectorDetailError({ message, onRetry }) {
     <Box sx={{ textAlign: "center", py: 3 }}>
       <Iconify
         icon="solar:danger-circle-linear"
-        width={28}
+        width={25}
         sx={{ color: "error.main", mb: 1 }}
       />
       <Typography typography="s2_1" sx={{ color: "text.secondary", mb: 1.5 }}>

@@ -634,7 +634,7 @@ export default function CustomContractAndCreditsCard({
                               ? "solar:check-circle-linear"
                               : "solar:copy-linear"
                           }
-                          width={14}
+                          width={13}
                         />
                       }
                       onClick={handleCopyWire}

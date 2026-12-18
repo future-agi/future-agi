@@ -24,7 +24,7 @@ export function useChartTheme() {
     muted: theme.palette.text.disabled,
     surface: theme.palette.background.paper,
     primary: theme.palette.primary.main,
-    tick: { fontSize: 12, fill: theme.palette.text.secondary },
+    tick: { fontSize: 11, fill: theme.palette.text.secondary },
   };
 }
 

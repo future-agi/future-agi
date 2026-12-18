@@ -412,8 +412,8 @@ export default function AlertsListView() {
                 <SvgColor
                   src="/assets/icons/ic_mute.svg"
                   sx={{
-                    height: 14,
-                    width: 14,
+                    height: 13,
+                    width: 13,
                     flexShrink: 0,
                     bgcolor: "status.danger.solid",
                   }}
@@ -478,7 +478,7 @@ export default function AlertsListView() {
               {getValue() || "-"}
             </Typography>
           ) : (
-            <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
               {getValue() || "-"}
             </Typography>
           ),
@@ -493,19 +493,19 @@ export default function AlertsListView() {
           const val = getValue();
           if (!val || val === "-")
             return (
-              <Typography variant="body2" sx={{ fontSize: 12 }}>
+              <Typography variant="body2" sx={{ fontSize: 11 }}>
                 -
               </Typography>
             );
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );
           } catch {
             return (
-              <Typography variant="body2" sx={{ fontSize: 12 }}>
+              <Typography variant="body2" sx={{ fontSize: 11 }}>
                 -
               </Typography>
             );
@@ -519,7 +519,7 @@ export default function AlertsListView() {
         size: 100,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {formatNumberWithCommas(getValue())}
           </Typography>
         ),
@@ -535,7 +535,7 @@ export default function AlertsListView() {
           if (!val) return null;
           try {
             return (
-              <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
                 {formatDistanceToNow(new Date(val), { addSuffix: true })}
               </Typography>
             );

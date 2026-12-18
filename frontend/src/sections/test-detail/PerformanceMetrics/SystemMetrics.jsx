@@ -41,8 +41,8 @@ const renderLabelWithIcon = (label = "", tooltipMessage) => {
           <CustomTooltip size="small" show title={tooltipMessage}>
             <SvgColor
               sx={{
-                height: "12px",
-                width: "12px",
+                height: "11px",
+                width: "11px",
                 cursor: "pointer",
                 ml: 0.25,
                 flexShrink: 0,
@@ -75,8 +75,8 @@ function SystemMetricCard({ keyName, value }) {
       >
         <SvgColor
           sx={{
-            height: "16px",
-            width: "16px",
+            height: "14px",
+            width: "14px",
             bgcolor: getIconColor(keyName),
           }}
           src={getIcon(keyName)}

@@ -77,8 +77,8 @@ export const CustomTreeNode = ({
         <SvgColor
           src={config.iconSrc}
           sx={{
-            width: 16,
-            height: 16,
+            width: 14,
+            height: 14,
             bgcolor: config.color,
           }}
         />
@@ -134,8 +134,8 @@ export const CustomTreeNode = ({
             >
               <SvgColor
                 sx={{
-                  height: 12,
-                  width: 12,
+                  height: 11,
+                  width: 11,
                   bgcolor: "text.disabled",
                 }}
                 src="/assets/icons/navbar/ic_new_clock.svg"
@@ -166,7 +166,7 @@ export const CustomTreeNode = ({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={20}
+            width={18}
             color="text.secondary"
           />
         </IconButton>

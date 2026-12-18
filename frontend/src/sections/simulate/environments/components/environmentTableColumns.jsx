@@ -127,7 +127,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
               }}
               sx={{ color: "text.subtitle" }}
             >
-              <Iconify icon="solar:menu-dots-bold" width={16} />
+              <Iconify icon="solar:menu-dots-bold" width={14} />
             </IconButton>
           </Stack>
         );

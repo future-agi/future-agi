@@ -228,7 +228,7 @@ const EnhancedDatasetSummaryTab = ({
                   variant="outlined"
                   color="inherit"
                   disabled
-                  startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+                  startIcon={<Iconify icon="solar:filter-linear" width={14} />}
                 >
                   Filter
                 </Button>
@@ -272,7 +272,7 @@ const EnhancedDatasetSummaryTab = ({
               key={item.id}
               label={item.name}
               deleteIcon={
-                <Iconify icon="solar:close-linear" width="16px" height="16px" />
+                <Iconify icon="solar:close-linear" width="14px" height="14px" />
               }
               onDelete={() => onFilterChange(item)}
             />

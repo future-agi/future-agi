@@ -53,7 +53,7 @@ function KpiCard({ label, value, detail, icon, accent, children }) {
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontWeight: 600, fontSize: 12, lineHeight: 1.2 }}
+          sx={{ fontWeight: 600, fontSize: 11, lineHeight: 1.2 }}
           noWrap
         >
           {label}
@@ -74,7 +74,7 @@ function KpiCard({ label, value, detail, icon, accent, children }) {
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: 11 }}
+              sx={{ fontSize: 10 }}
               noWrap
             >
               {detail}
@@ -213,7 +213,7 @@ export default function ByokOverviewStrip({
               <Typography
                 variant="subtitle2"
                 color="text.primary"
-                sx={{ fontWeight: 600, fontSize: 13 }}
+                sx={{ fontWeight: 600, fontSize: 12 }}
               >
                 Popular providers · 1-click connect
               </Typography>
@@ -223,7 +223,7 @@ export default function ByokOverviewStrip({
                   px: 0.85,
                   py: 0.15,
                   borderRadius: 99,
-                  fontSize: 11,
+                  fontSize: 10,
                   fontWeight: 600,
                   color: "text.secondary",
                   bgcolor: "background.neutral",
@@ -237,7 +237,7 @@ export default function ByokOverviewStrip({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: 12 }}
+              sx={{ fontSize: 11 }}
             >
               Select any provider to add or manage its API key
             </Typography>
@@ -326,7 +326,7 @@ export default function ByokOverviewStrip({
                       color="text.primary"
                       sx={{
                         fontWeight: 600,
-                        fontSize: 12,
+                        fontSize: 11,
                         overflow: "hidden",
                         textOverflow: "ellipsis",
                         whiteSpace: "nowrap",
@@ -347,7 +347,7 @@ export default function ByokOverviewStrip({
                           px: 0.85,
                           py: 0.2,
                           borderRadius: 99,
-                          fontSize: 11,
+                          fontSize: 10,
                           fontWeight: 600,
                           color: "success.main",
                           bgcolor: alpha(
@@ -377,7 +377,7 @@ export default function ByokOverviewStrip({
                           px: 0.85,
                           py: 0.2,
                           borderRadius: 99,
-                          fontSize: 11,
+                          fontSize: 10,
                           fontWeight: 600,
                           color: "text.primary",
                           bgcolor: "background.neutral",

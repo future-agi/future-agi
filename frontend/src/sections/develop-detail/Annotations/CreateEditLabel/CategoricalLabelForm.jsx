@@ -24,7 +24,7 @@ const CategoricalLabelForm = ({ control }) => {
         fieldPrefix=""
         label={
           <Typography
-            fontSize={12}
+            fontSize={11}
             fontWeight={500}
             sx={{ mb: theme.spacing(1) }}
           >
@@ -43,12 +43,12 @@ const CategoricalLabelForm = ({ control }) => {
         helperText={
           <HelperText
             text="Whether the output is a multiple choice question or not"
-            sx={{ fontSize: "12px" }}
+            sx={{ fontSize: "11px" }}
           />
         }
         labelPlacement="start"
         label={
-          <Typography fontWeight={600} fontSize={12}>
+          <Typography fontWeight={600} fontSize={11}>
             Multi Choice
             <Typography component="span" color={theme.palette.status.danger.fg}>
               *

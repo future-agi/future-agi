@@ -113,7 +113,7 @@ export default function SaveExplanationButton({
           disabled={!canSave || busy}
           aria-pressed={saved}
           data-testid="why-save"
-          startIcon={<Iconify icon={icon} width={16} />}
+          startIcon={<Iconify icon={icon} width={14} />}
           onClick={toggle}
         >
           {saved ? "Saved" : "Save"}

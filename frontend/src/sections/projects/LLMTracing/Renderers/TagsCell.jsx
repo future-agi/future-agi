@@ -93,7 +93,7 @@ const TagsCell = ({
         {overflowCount > 0 && (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.tertiary",
               fontVariantNumeric: "tabular-nums",
             }}
@@ -102,7 +102,7 @@ const TagsCell = ({
           </Typography>
         )}
         {tags.length === 0 && editable && (
-          <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
             + Tag
           </Typography>
         )}

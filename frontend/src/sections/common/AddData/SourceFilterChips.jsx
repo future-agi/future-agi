@@ -98,7 +98,7 @@ CustomRangeDialog.propTypes = {
 const chipSx = {
   typography: "s2",
   bgcolor: "background.paper",
-  "& .MuiChip-deleteIcon": { fontSize: 16 },
+  "& .MuiChip-deleteIcon": { fontSize: 14 },
 };
 
 /**
@@ -199,7 +199,7 @@ const SourceFilterChips = ({
         variant="outlined"
         label={windowChipLabel(windowId) ?? `Last ${rangeDays} days`}
         onClick={onWindow ? (e) => setWindowMenu(e.currentTarget) : undefined}
-        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onDelete={onWindow ? (e) => setWindowMenu(e.currentTarget) : undefined}
         sx={chipSx}
         data-testid="add-data-filter-window"

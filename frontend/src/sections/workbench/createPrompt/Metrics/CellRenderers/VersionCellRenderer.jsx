@@ -46,7 +46,7 @@ const VersionCellRenderer = (params) => {
         }}
       >
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           fontWeight={400}
           sx={{
             overflow: "hidden",

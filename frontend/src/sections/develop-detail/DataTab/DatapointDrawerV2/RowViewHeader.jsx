@@ -73,7 +73,7 @@ export const RowHeaderActions = ({
             variant="outlined"
             color="inherit"
             disabled
-            startIcon={<Iconify icon="solar:pen-linear" width={15} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={14} />}
             sx={{ ...HEADER_BTN_SX, borderColor: "divider" }}
             data-testid="row-edit-denied"
           >
@@ -90,7 +90,7 @@ export const RowHeaderActions = ({
             variant="outlined"
             color="inherit"
             onClick={onEdit}
-            startIcon={<Iconify icon="solar:pen-linear" width={15} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={14} />}
             sx={{ ...HEADER_BTN_SX, borderColor: "divider" }}
             data-testid="row-edit-button"
           >
@@ -118,7 +118,7 @@ export const RowHeaderActions = ({
             variant="outlined"
             color="inherit"
             onClick={onAnnotate}
-            startIcon={<Iconify icon="solar:user-check-linear" width={15} />}
+            startIcon={<Iconify icon="solar:user-check-linear" width={14} />}
             sx={{ ...HEADER_BTN_SX, borderColor: "divider", mr: 0.5 }}
             data-testid="row-annotate-button"
           >

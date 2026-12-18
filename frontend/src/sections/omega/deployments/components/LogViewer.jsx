@@ -82,7 +82,7 @@ export default function LogViewer({
           px: 1.5,
           py: 1,
           fontFamily: "monospace",
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.65,
           color: "text.primary",
           bgcolor: "background.subtle",

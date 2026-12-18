@@ -968,7 +968,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
             sx={{ p: 0.5 }}
             aria-label="Back to evaluations"
           >
-            <Iconify icon="solar:arrow-left-linear" width={20} />
+            <Iconify icon="solar:arrow-left-linear" width={18} />
           </IconButton>
           <Typography variant="subtitle1" fontWeight={600}>
             Create New Evaluation
@@ -978,7 +978,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
               variant="caption"
               sx={{
                 fontFamily: "monospace",
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "text.disabled",
                 bgcolor: "action.hover",
                 px: 0.75,
@@ -1023,7 +1023,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
               variant="outlined"
               size="small"
               onClick={() => setPhonePane("test")}
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
             >
               {isComposite ? "Composite test" : "Variable mapping & test"}
             </Button>
@@ -1033,7 +1033,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
               variant="outlined"
               size="small"
               onClick={() => setPhonePane("details")}
-              startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
             >
               Back to details
             </Button>
@@ -1209,7 +1209,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                                 }}
                               >
                                 {tab.label}
-                                <Iconify icon="solar:lock-linear" width={14} />
+                                <Iconify icon="solar:lock-linear" width={13} />
                               </Box>
                             </CustomTooltip>
                           ) : locked ? (
@@ -1227,7 +1227,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                                 }}
                               >
                                 {tab.label}
-                                <Iconify icon="solar:lock-linear" width={14} />
+                                <Iconify icon="solar:lock-linear" width={13} />
                               </Box>
                             </CustomTooltip>
                           ) : (
@@ -1462,7 +1462,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                 <Typography
                   variant="body2"
                   fontWeight={600}
-                  sx={{ fontSize: "12px" }}
+                  sx={{ fontSize: "11px" }}
                 >
                   {[
                     SOURCE_LABELS[source],
@@ -1489,7 +1489,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   <Typography
                     variant="caption"
                     color="text.secondary"
-                    sx={{ fontSize: "12px", display: "block", mb: 0.75 }}
+                    sx={{ fontSize: "11px", display: "block", mb: 0.75 }}
                   >
                     Narrow down which{" "}
                     {(ROW_TYPE_LABELS[sourceRowType] || "rows").toLowerCase()}{" "}
@@ -1646,7 +1646,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
             className={statusClass}
             variant="caption"
             color="error.main"
-            sx={{ mr: "auto", fontSize: "12px", maxWidth: 300 }}
+            sx={{ mr: "auto", fontSize: "11px", maxWidth: 300 }}
             noWrap
           >
             {testError}
@@ -1659,13 +1659,13 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
           >
             <Iconify
               icon="solar:check-circle-bold"
-              width={16}
+              width={14}
               sx={{ color: "success.main" }}
             />
             <Typography
               variant="caption"
               color="success.main"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Test completed
             </Typography>
@@ -1676,7 +1676,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
             className={statusClass}
             variant="caption"
             color="text.secondary"
-            sx={{ mr: "auto", fontSize: "12px" }}
+            sx={{ mr: "auto", fontSize: "11px" }}
           >
             Map all variables to enable{" "}
             {source === "workbench" ? "saving" : "testing & saving"}
@@ -1710,7 +1710,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   isTesting ? (
                     <CircularProgress size={14} />
                   ) : (
-                    <Iconify icon="solar:play-circle-linear" width={16} />
+                    <Iconify icon="solar:play-circle-linear" width={14} />
                   )
                 }
               >

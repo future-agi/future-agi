@@ -8,7 +8,7 @@ const chipSx = {
   ml: 1,
   flexShrink: 0,
   height: 22,
-  fontSize: 11,
+  fontSize: 10,
   borderRadius: "4px",
 };
 
@@ -85,7 +85,7 @@ const KeyExpiryStatus = ({ row }) => {
       variant="body2"
       noWrap
       sx={{
-        fontSize: 13,
+        fontSize: 12,
         color: !expiresAt || isKeyExpired(row) ? "text.disabled" : undefined,
       }}
     >

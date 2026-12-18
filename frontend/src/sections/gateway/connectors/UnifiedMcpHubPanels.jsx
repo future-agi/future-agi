@@ -134,9 +134,9 @@ function SubTabLabel({ label, badgeCount }) {
             borderRadius: 99,
             bgcolor: "warning.main",
             color: "warning.contrastText",
-            fontSize: 11,
+            fontSize: 10,
             fontWeight: 600,
-            lineHeight: "18px",
+            lineHeight: "16px",
             textAlign: "center",
           }}
         >

@@ -42,7 +42,7 @@ export const AgentTypeCell = ({ getValue, row }) => {
     >
       <Iconify
         icon={m?.icon}
-        width={16}
+        width={14}
         sx={{ color: "text.tertiary", flexShrink: 0 }}
       />
       <Typography noWrap sx={{ ...VALUE_SX, minWidth: 0 }}>

@@ -398,7 +398,7 @@ export default function RunsSummary({
                   size="small"
                   onClick={setAsBaseline}
                   startIcon={
-                    <Iconify icon="solar:transfer-vertical-linear" width={15} />
+                    <Iconify icon="solar:transfer-vertical-linear" width={14} />
                   }
                   sx={{ flexShrink: 0 }}
                 >
@@ -410,7 +410,7 @@ export default function RunsSummary({
                   variant="outlined"
                   size="small"
                   onClick={removeBaseline}
-                  startIcon={<Iconify icon="solar:close-linear" width={14} />}
+                  startIcon={<Iconify icon="solar:close-linear" width={13} />}
                   sx={{ flexShrink: 0 }}
                 >
                   Remove baseline
@@ -439,7 +439,7 @@ export default function RunsSummary({
                 color={filterCount > 0 ? "primary" : undefined}
                 size="small"
                 onClick={(e) => setFilterAnchor(e.currentTarget)}
-                startIcon={<Iconify icon="solar:filter-linear" width={15} />}
+                startIcon={<Iconify icon="solar:filter-linear" width={14} />}
                 sx={{ flexShrink: 0 }}
               >
                 Filter{filterCount ? ` (${filterCount})` : ""}
@@ -495,7 +495,7 @@ export default function RunsSummary({
                 size="small"
                 onClick={() => onGo?.("evals")}
                 startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={15} />
+                  <Iconify icon="solar:add-circle-linear" width={14} />
                 }
                 sx={{ flexShrink: 0 }}
               >
@@ -513,7 +513,7 @@ export default function RunsSummary({
                     size="small"
                     disabled
                     startIcon={
-                      <Iconify icon="solar:cup-star-linear" width={15} />
+                      <Iconify icon="solar:cup-star-linear" width={14} />
                     }
                   >
                     Choose winner

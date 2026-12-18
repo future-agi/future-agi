@@ -33,9 +33,9 @@ function setupNavBadge() {
         borderRadius: `${dsRadius.sm}px`,
         bgcolor: "action.hover",
         color: "text.secondary",
-        fontSize: 11,
+        fontSize: 10,
         fontWeight: 500,
-        lineHeight: "18px",
+        lineHeight: "16px",
         whiteSpace: "nowrap",
       }}
     >

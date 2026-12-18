@@ -53,7 +53,7 @@ export function VersionChip({ text, tone = "primary", title }) {
           borderRadius: "2px",
           typography: "s3",
           fontWeight: 500,
-          lineHeight: "16px",
+          lineHeight: "14px",
           whiteSpace: "nowrap",
           bgcolor: (t) =>
             tone === "error"
@@ -305,7 +305,7 @@ export default function RunIdentity({
               px: 0.75,
               borderRadius: "2px",
               typography: "s3",
-              lineHeight: "16px",
+              lineHeight: "14px",
               whiteSpace: "nowrap",
               bgcolor: "action.hover",
               color: "text.secondary",

@@ -52,7 +52,7 @@ const CustomHeaderAgGridSort = forwardRef((props, ref) => {
   return sortIcon ? (
     <SvgColor
       src={`/assets/icons/${sortIcon}.svg`}
-      sx={{ width: "16px", height: "16px", color: "text.secondary" }}
+      sx={{ width: "14px", height: "14px", color: "text.secondary" }}
     />
   ) : null;
 });

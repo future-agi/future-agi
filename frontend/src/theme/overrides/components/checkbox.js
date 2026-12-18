@@ -13,7 +13,7 @@ export function checkbox(theme) {
           // 1.5:1. Checked: control.checked (purple in light, white in dark,
           // like the main button).
           color: theme.palette.action.active,
-          "& .MuiSvgIcon-root": { fontSize: 18 },
+          "& .MuiSvgIcon-root": { fontSize: 16 },
 
           "&.Mui-checked, &.MuiCheckbox-indeterminate": {
             color: theme.palette.control.checked,

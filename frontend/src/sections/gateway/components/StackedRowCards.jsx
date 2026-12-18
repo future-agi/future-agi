@@ -83,9 +83,9 @@ export default function StackedRowCards({
             >
               <Box
                 sx={{
-                  fontSize: 14,
+                  fontSize: 13,
                   fontWeight: 500,
-                  lineHeight: "20px",
+                  lineHeight: "18px",
                   overflowWrap: "anywhere",
                 }}
               >
@@ -96,8 +96,8 @@ export default function StackedRowCards({
                     <Box
                       key={i}
                       sx={{
-                        fontSize: 12,
-                        lineHeight: "16px",
+                        fontSize: 11,
+                        lineHeight: "14px",
                         color: "text.secondary",
                         overflowWrap: "anywhere",
                       }}
@@ -108,8 +108,8 @@ export default function StackedRowCards({
                 : metaLines && (
                     <Box
                       sx={{
-                        fontSize: 12,
-                        lineHeight: "16px",
+                        fontSize: 11,
+                        lineHeight: "14px",
                         color: "text.secondary",
                       }}
                     >

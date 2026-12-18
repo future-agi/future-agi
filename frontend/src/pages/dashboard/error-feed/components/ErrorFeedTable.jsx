@@ -72,7 +72,7 @@ function ErrorTypeTag({ type }) {
     <Tooltip arrow title={`Error type: ${shortType}`}>
       <Typography
         noWrap
-        sx={{ fontSize: "12px", color: "text.tertiary", maxWidth: 140 }}
+        sx={{ fontSize: "11px", color: "text.tertiary", maxWidth: 140 }}
       >
         {shortType}
       </Typography>
@@ -94,7 +94,7 @@ function SourceTag({ source }) {
     <Tooltip arrow title={`Source: ${label}`}>
       <Typography
         noWrap
-        sx={{ fontSize: "12px", color: "text.tertiary", maxWidth: 140 }}
+        sx={{ fontSize: "11px", color: "text.tertiary", maxWidth: 140 }}
       >
         {label}
       </Typography>
@@ -171,14 +171,14 @@ function SortIcon({ active, dir }) {
     return (
       <Iconify
         icon="solar:chevrons-up-down-linear"
-        width={14}
+        width={13}
         sx={{ opacity: 0.3, ml: 0.25 }}
       />
     );
   return (
     <Iconify
       icon={dir === "asc" ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
-      width={14}
+      width={13}
       sx={{ ml: 0.25, color: "primary.main" }}
     />
   );
@@ -279,7 +279,7 @@ function EmptyState({
             >
               <Iconify
                 icon="solar:pause-circle-linear"
-                width={24}
+                width={22}
                 sx={{ color: "text.secondary" }}
               />
             </Box>
@@ -376,7 +376,7 @@ function EmptyState({
             >
               <Iconify
                 icon="solar:radar-2-linear"
-                width={24}
+                width={22}
                 sx={{ color: "status.info.fg" }}
               />
             </Box>
@@ -448,7 +448,7 @@ function EmptyState({
           >
             <Iconify
               icon="solar:check-circle-linear"
-              width={24}
+              width={22}
               sx={{ color: "text.disabled" }}
             />
           </Box>
@@ -512,7 +512,7 @@ function NoProjectsState({ colSpan = COLUMN_COUNT }) {
           >
             <Iconify
               icon="mdi:folder-plus-outline"
-              width={24}
+              width={22}
               sx={{ color: "text.disabled" }}
             />
           </Box>
@@ -981,7 +981,7 @@ export default function ErrorFeedTable({
                             handleRowClick(row.cluster_id, row.project_id)
                           }
                         >
-                          <Iconify icon="solar:arrow-right-linear" width={15} />
+                          <Iconify icon="solar:arrow-right-linear" width={14} />
                         </IconButton>
                       </Tooltip>
                     </TableCell>

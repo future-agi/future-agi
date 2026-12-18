@@ -18,7 +18,7 @@ export function alert(theme) {
     const role = ROLE[ownerState.severity] || "info";
     const s = theme.palette.status[role];
     return {
-      padding: "10px 12px",
+      padding: "8px 10px",
       borderRadius: 8,
       alignItems: "flex-start",
       color: theme.palette.text.primary,
@@ -26,17 +26,17 @@ export function alert(theme) {
       border: `1px solid ${s.border}`,
       [`& .${alertClasses.icon}`]: {
         padding: 0,
-        marginRight: 10,
+        marginRight: 8,
         // A 16px icon centred on the message's first 18px line.
         marginTop: 1,
-        fontSize: 16,
+        fontSize: 14,
         opacity: 1,
         color: s.fg,
       },
       [`& .${alertClasses.message}`]: {
         padding: 0,
-        fontSize: 12,
-        lineHeight: "18px",
+        fontSize: 11,
+        lineHeight: "16px",
         fontWeight: 400,
       },
       [`& .${alertClasses.action}`]: {
@@ -60,8 +60,8 @@ export function alert(theme) {
         root: {
           marginTop: 0,
           marginBottom: 2,
-          fontSize: 12,
-          lineHeight: "18px",
+          fontSize: 11,
+          lineHeight: "16px",
           fontWeight: 600,
         },
       },

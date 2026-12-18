@@ -107,9 +107,9 @@ const PersonaBasicInfo = ({ persona }) => {
               imgStyles={{ width: "20px", height: "20px" }}
             />
             <Typography
-              fontSize="15px"
+              fontSize="14px"
               fontWeight="fontWeightMedium"
-              lineHeight="22px"
+              lineHeight="20px"
             >
               {persona?.occupation?.join(", ")}
             </Typography>

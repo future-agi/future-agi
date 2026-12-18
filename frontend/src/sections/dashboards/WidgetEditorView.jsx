@@ -542,14 +542,14 @@ export function WidgetCatalogOption({ option, onSelect }) {
     >
       <Iconify
         icon={METRIC_TYPE_ICONS[option.type] || "solar:settings-linear"}
-        width={16}
+        width={14}
         sx={{ color: "text.disabled", flexShrink: 0 }}
       />
       <Typography
         variant="body2"
         title={option.name}
         sx={{
-          fontSize: "12px",
+          fontSize: "11px",
           flex: 1,
           overflow: "hidden",
           textOverflow: "ellipsis",
@@ -1647,7 +1647,7 @@ function ToggleButtons({ options, value, onChange, theme }) {
             px: 1.5,
             py: 0.5,
             cursor: "pointer",
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: value === opt.value ? 600 : 400,
             color:
               value === opt.value
@@ -1749,7 +1749,7 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
           onChange={(e) => onChange("label", e.target.value)}
           placeholder="e.g. Cost ($)"
           inputProps={{ maxLength: AXIS_LABEL_MAX_LENGTH }}
-          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
+          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "11px" } }}
         />
       </Stack>
 
@@ -1774,7 +1774,7 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
           onChange={(e) =>
             onChange("unit", e.target.value === "custom" ? "" : e.target.value)
           }
-          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
+          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "11px" } }}
         >
           {UNIT_PRESETS.map((opt) => (
             <MenuItem key={opt.value} value={opt.value}>
@@ -1890,14 +1890,14 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
             value={config.min}
             onChange={(e) => onChange("min", e.target.value)}
             placeholder="Min"
-            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
+            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "11px" } }}
           />
           <TextField
             size="small"
             value={config.max}
             onChange={(e) => onChange("max", e.target.value)}
             placeholder="Max"
-            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
+            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "11px" } }}
           />
         </Stack>
       </Stack>
@@ -2008,7 +2008,7 @@ function AggregationPicker({
         onClick={disabled ? undefined : handleOpen}
         deleteIcon={
           disabled ? undefined : (
-            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={13} />
           )
         }
         onDelete={disabled ? undefined : handleOpen}
@@ -2035,7 +2035,7 @@ function AggregationPicker({
                       primary={opt.label}
                       primaryTypographyProps={{
                         variant: "body2",
-                        fontSize: "12px",
+                        fontSize: "11px",
                       }}
                     />
                   </ListItemButton>
@@ -2054,7 +2054,7 @@ function AggregationPicker({
                           primary={opt.label}
                           primaryTypographyProps={{
                             variant: "body2",
-                            fontSize: "12px",
+                            fontSize: "11px",
                           }}
                         />
                       </ListItemButton>
@@ -2072,7 +2072,7 @@ function AggregationPicker({
                         primary="Percentile"
                         primaryTypographyProps={{
                           variant: "body2",
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: percentileAggs.some(
                             (p) => p.value === value,
                           )
@@ -2082,7 +2082,7 @@ function AggregationPicker({
                       />
                       <Iconify
                         icon="solar:alt-arrow-right-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.secondary" }}
                       />
                     </ListItemButton>
@@ -2097,14 +2097,14 @@ function AggregationPicker({
                 >
                   <Iconify
                     icon="solar:alt-arrow-left-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary", mr: 0.5 }}
                   />
                   <ListItemText
                     primary="Percentile"
                     primaryTypographyProps={{
                       variant: "body2",
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontWeight: 600,
                     }}
                   />
@@ -2121,7 +2121,7 @@ function AggregationPicker({
                       primary={opt.label}
                       primaryTypographyProps={{
                         variant: "body2",
-                        fontSize: "12px",
+                        fontSize: "11px",
                       }}
                     />
                   </ListItemButton>
@@ -2367,7 +2367,7 @@ export function FilterValuePickerPopup({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -2467,7 +2467,7 @@ export function FilterValuePickerPopup({
               variant="body2"
               noWrap
               title={`Specify: ${exactSearchValue}`}
-              sx={{ minWidth: 0, fontSize: "12px" }}
+              sx={{ minWidth: 0, fontSize: "11px" }}
             >
               Specify: <strong>{exactSearchValue}</strong>
             </Typography>
@@ -2528,7 +2528,7 @@ export function FilterValuePickerPopup({
                 variant="body2"
                 noWrap
                 title={String(opt.label ?? opt.value ?? "")}
-                sx={{ minWidth: 0, fontSize: "12px" }}
+                sx={{ minWidth: 0, fontSize: "11px" }}
               >
                 {opt.label || opt.value}
               </Typography>
@@ -4611,7 +4611,7 @@ function WidgetEditorBody() {
       dataLabels: isHorizontal
         ? {
             enabled: true,
-            style: { fontSize: "12px", fontWeight: 500 },
+            style: { fontSize: "11px", fontWeight: 500 },
             formatter: formatVal,
             offsetX: 6,
           }
@@ -4629,7 +4629,7 @@ function WidgetEditorBody() {
         ? {
             labels: {
               show: false,
-              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
             },
             axisBorder: { show: false },
             axisTicks: { show: false },
@@ -4641,7 +4641,7 @@ function WidgetEditorBody() {
             ...(chartTimeWindow || {}),
             labels: {
               show: axisConfig.xAxis.visible,
-              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
               datetimeUTC: false,
               datetimeFormatter: {
                 year: "MMMM",
@@ -4656,7 +4656,7 @@ function WidgetEditorBody() {
               title: {
                 text: axisConfig.xAxis.label,
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                 },
               },
@@ -4694,13 +4694,13 @@ function WidgetEditorBody() {
               title: {
                 text: axisConfig.leftY.label,
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                 },
               },
             }),
             labels: {
-              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
               formatter: formatVal,
             },
           };
@@ -4727,13 +4727,13 @@ function WidgetEditorBody() {
               title: {
                 text: cfg.label,
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                 },
               },
             }),
             labels: {
-              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
               formatter: makeFormatter(cfg),
             },
           };
@@ -4793,7 +4793,7 @@ function WidgetEditorBody() {
             shared: true,
             intersect: false,
             theme: theme.palette.mode,
-            style: { fontSize: "12px" },
+            style: { fontSize: "11px" },
             x: {
               format: "MMM dd, yyyy",
             },
@@ -4834,14 +4834,14 @@ function WidgetEditorBody() {
                   theme,
                   pct >= 0 ? "success" : "danger",
                 ).fg;
-                changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:12px">from previous</span></div>`;
+                changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:13px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:11px">from previous</span></div>`;
               }
               return `<div style="display:flex;background:${bg};border:1px solid ${border};border-radius:12px;box-shadow:0 8px 24px ${isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.08)"};overflow:hidden;min-width:200px">
                                 <div style="padding:14px 16px;flex:1">
-                  <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
-                  <div style="font-size:12px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
+                  <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
+                  <div style="font-size:11px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
                   <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px">
-                    <span style="font-weight:600;font-size:20px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
+                    <span style="font-weight:600;font-size:18px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
                   </div>
                   ${changeHtml}
                 </div>
@@ -5035,13 +5035,13 @@ function WidgetEditorBody() {
       >
         {/* Breadcrumb links */}
         <Breadcrumbs
-          separator={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+          separator={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
           sx={{ flexShrink: 0 }}
         >
           <Link
             underline="hover"
             color="text.secondary"
-            sx={{ cursor: "pointer", fontSize: "12px" }}
+            sx={{ cursor: "pointer", fontSize: "11px" }}
             onClick={() => navigate(paths.dashboard.dashboards.root)}
           >
             Dashboards
@@ -5051,7 +5051,7 @@ function WidgetEditorBody() {
             color="text.secondary"
             sx={{
               cursor: "pointer",
-              fontSize: "12px",
+              fontSize: "11px",
               maxWidth: 140,
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -5065,7 +5065,7 @@ function WidgetEditorBody() {
         </Breadcrumbs>
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
 
@@ -5087,7 +5087,7 @@ function WidgetEditorBody() {
               maxWidth: 350,
               "& .MuiOutlinedInput-input": {
                 py: 0.5,
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 500,
               },
             }}
@@ -5096,7 +5096,7 @@ function WidgetEditorBody() {
           <Typography
             onClick={() => !isReadOnly && setEditingName(true)}
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 500,
               cursor: isReadOnly ? "default" : "pointer",
               maxWidth: 300,
@@ -5156,13 +5156,13 @@ function WidgetEditorBody() {
                 >
                   <Iconify
                     icon="solar:notes-linear"
-                    width={14}
+                    width={13}
                     sx={{ flexShrink: 0 }}
                   />
                   <Typography
                     ref={measureRef}
                     noWrap
-                    sx={{ fontSize: "12px", minWidth: 0 }}
+                    sx={{ fontSize: "11px", minWidth: 0 }}
                   >
                     {trimmedDescription}
                   </Typography>
@@ -5173,7 +5173,7 @@ function WidgetEditorBody() {
             !isReadOnly && (
               <Button
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={() => setDescOpen(true)}
                 sx={{
                   flexShrink: 0,
@@ -5205,7 +5205,7 @@ function WidgetEditorBody() {
           onClick={(e) => setMoreMenuAnchor(e.currentTarget)}
           sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="solar:menu-dots-linear" width={20} />
+          <Iconify icon="solar:menu-dots-linear" width={18} />
         </IconButton>
 
         {/* More menu */}
@@ -5225,7 +5225,7 @@ function WidgetEditorBody() {
               }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                <Iconify icon="solar:trash-bin-trash-linear" width={14} />
               </ListItemIcon>
               <ListItemText>Delete</ListItemText>
             </MenuItem>
@@ -5239,7 +5239,7 @@ function WidgetEditorBody() {
               }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:pen-linear" width={16} />
+                <Iconify icon="solar:pen-linear" width={14} />
               </ListItemIcon>
               <ListItemText>Rename</ListItemText>
             </MenuItem>
@@ -5293,7 +5293,7 @@ function WidgetEditorBody() {
               }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:copy-linear" width={16} />
+                <Iconify icon="solar:copy-linear" width={14} />
               </ListItemIcon>
               <ListItemText>Duplicate</ListItemText>
             </MenuItem>
@@ -5336,7 +5336,7 @@ function WidgetEditorBody() {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             </ListItemIcon>
             <ListItemText>Export CSV</ListItemText>
           </MenuItem>
@@ -5373,7 +5373,7 @@ function WidgetEditorBody() {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:clipboard-linear" width={16} />
+              <Iconify icon="solar:clipboard-linear" width={14} />
             </ListItemIcon>
             <ListItemText>Copy CSV</ListItemText>
           </MenuItem>
@@ -5386,7 +5386,7 @@ function WidgetEditorBody() {
               {isPreviewRefreshing ? (
                 <CircularProgress size={16} />
               ) : (
-                <Iconify icon="solar:refresh-linear" width={16} />
+                <Iconify icon="solar:refresh-linear" width={14} />
               )}
             </ListItemIcon>
             <ListItemText>
@@ -5434,7 +5434,7 @@ function WidgetEditorBody() {
               color={saveStatus === "saved" ? "success" : "primary"}
               startIcon={
                 saveStatus === "saved" ? (
-                  <Iconify icon="solar:check-linear" width={20} />
+                  <Iconify icon="solar:check-linear" width={18} />
                 ) : undefined
               }
             >
@@ -5489,7 +5489,7 @@ function WidgetEditorBody() {
                     px: 1.5,
                     py: 0.6,
                     cursor: "pointer",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: timePreset === p.value ? 600 : 400,
                     color:
                       timePreset === p.value
@@ -5515,7 +5515,7 @@ function WidgetEditorBody() {
                   }}
                 >
                   {p.value === "custom" && (
-                    <Iconify icon="solar:calendar-linear" width={16} />
+                    <Iconify icon="solar:calendar-linear" width={14} />
                   )}
                   {p.value === "custom" && calendarDates
                     ? `${format(calendarDates[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(calendarDates), "MMM dd")}`
@@ -5563,7 +5563,7 @@ function WidgetEditorBody() {
                     value={granularity}
                     onChange={(e) => setGranularity(e.target.value)}
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       "& .MuiSelect-select": { py: 0.7 },
                     }}
                   >
@@ -5582,14 +5582,14 @@ function WidgetEditorBody() {
               <Select
                 value={chartType}
                 onChange={(e) => setChartType(e.target.value)}
-                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
+                sx={{ fontSize: "11px", "& .MuiSelect-select": { py: 0.7 } }}
                 renderValue={(val) => {
                   const ct = CHART_TYPES.find((t) => t.value === val);
                   return (
                     <Stack direction="row" alignItems="center" gap={0.5}>
                       <Iconify
                         icon={ct?.icon || "solar:graph-up-linear"}
-                        width={16}
+                        width={14}
                       />
                       {ct?.label || val}
                     </Stack>
@@ -5605,7 +5605,7 @@ function WidgetEditorBody() {
                   const pieDisabled = ct.value === "pie" && !hasBreakdown;
                   const label = (
                     <Stack direction="row" alignItems="center" gap={0.5}>
-                      <Iconify icon={ct.icon} width={16} />
+                      <Iconify icon={ct.icon} width={14} />
                       {ct.label}
                     </Stack>
                   );
@@ -5766,7 +5766,7 @@ function WidgetEditorBody() {
                                 sx={{
                                   color: "text.secondary",
                                   fontWeight: 500,
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                 }}
                               >
                                 {s.name}
@@ -5806,7 +5806,7 @@ function WidgetEditorBody() {
                                 flexShrink: 0,
                                 fontWeight: 600,
                                 color: "text.secondary",
-                                fontSize: "12px",
+                                fontSize: "11px",
                               }}
                             >
                               Metric
@@ -5817,7 +5817,7 @@ function WidgetEditorBody() {
                                 flex: 1,
                                 fontWeight: 600,
                                 color: "text.secondary",
-                                fontSize: "12px",
+                                fontSize: "11px",
                               }}
                             >
                               Value
@@ -5853,7 +5853,7 @@ function WidgetEditorBody() {
                                       minWidth: 160,
                                       flexShrink: 0,
                                       fontWeight: 500,
-                                      fontSize: "12px",
+                                      fontSize: "11px",
                                       color: "text.primary",
                                       overflow: "hidden",
                                       textOverflow: "ellipsis",
@@ -5929,7 +5929,7 @@ function WidgetEditorBody() {
                                         minWidth: 70,
                                         textAlign: "right",
                                         fontWeight: 600,
-                                        fontSize: "12px",
+                                        fontSize: "11px",
                                         color: "text.primary",
                                         fontVariantNumeric: "tabular-nums",
                                         flexShrink: 0,
@@ -5967,7 +5967,7 @@ function WidgetEditorBody() {
                                   <InputAdornment position="start">
                                     <Iconify
                                       icon="solar:magnifier-linear"
-                                      width={16}
+                                      width={14}
                                       sx={{ color: "text.disabled" }}
                                     />
                                   </InputAdornment>
@@ -5975,7 +5975,7 @@ function WidgetEditorBody() {
                               }}
                               sx={{
                                 "& .MuiOutlinedInput-root": {
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                 },
                               }}
                             />
@@ -5985,7 +5985,7 @@ function WidgetEditorBody() {
                             <Typography
                               variant="caption"
                               color="text.secondary"
-                              sx={{ fontSize: "12px" }}
+                              sx={{ fontSize: "11px" }}
                             >
                               Metric {chartSeries.length} of{" "}
                               {previewSeries.length}
@@ -6017,7 +6017,7 @@ function WidgetEditorBody() {
                             />
                             <Typography
                               variant="body2"
-                              sx={{ fontWeight: 600, fontSize: "12px" }}
+                              sx={{ fontWeight: 600, fontSize: "11px" }}
                             >
                               Select all
                             </Typography>
@@ -6071,7 +6071,7 @@ function WidgetEditorBody() {
                                   <Typography
                                     variant="body2"
                                     sx={{
-                                      fontSize: "12px",
+                                      fontSize: "11px",
                                       fontWeight: 500,
                                       overflow: "hidden",
                                       textOverflow: "ellipsis",
@@ -6184,7 +6184,7 @@ function WidgetEditorBody() {
                               style={{
                                 width: "100%",
                                 borderCollapse: "collapse",
-                                fontSize: "12px",
+                                fontSize: "11px",
                               }}
                             >
                               <thead>
@@ -6194,7 +6194,7 @@ function WidgetEditorBody() {
                                       textAlign: "left",
                                       padding: "8px 12px",
                                       fontWeight: 600,
-                                      fontSize: "12px",
+                                      fontSize: "11px",
                                       color: theme.palette.text.secondary,
                                       borderBottom: `2px solid ${theme.palette.divider}`,
                                       position: "sticky",
@@ -6213,7 +6213,7 @@ function WidgetEditorBody() {
                                         sx={{
                                           display: "block",
                                           fontWeight: 400,
-                                          fontSize: "11px",
+                                          fontSize: "10px",
                                           color: "text.disabled",
                                           whiteSpace: "nowrap",
                                         }}
@@ -6229,7 +6229,7 @@ function WidgetEditorBody() {
                                         textAlign: "right",
                                         padding: "8px 12px",
                                         fontWeight: 500,
-                                        fontSize: "12px",
+                                        fontSize: "11px",
                                         color: theme.palette.text.secondary,
                                         borderBottom: `2px solid ${theme.palette.divider}`,
                                         position: "sticky",
@@ -6517,7 +6517,7 @@ function WidgetEditorBody() {
                         >
                           <Iconify
                             icon={icon}
-                            width={20}
+                            width={18}
                             sx={{
                               color:
                                 viewMode === mode
@@ -6563,7 +6563,7 @@ function WidgetEditorBody() {
                       variant="body2"
                       sx={{
                         fontWeight: 600,
-                        fontSize: "12px",
+                        fontSize: "11px",
                         color: "text.primary",
                       }}
                     >
@@ -6573,7 +6573,7 @@ function WidgetEditorBody() {
                       variant="caption"
                       sx={{
                         color: "text.secondary",
-                        fontSize: "12px",
+                        fontSize: "11px",
                         display: "block",
                       }}
                     >
@@ -6679,7 +6679,7 @@ function WidgetEditorBody() {
                             <InputAdornment position="start">
                               <Iconify
                                 icon="solar:magnifier-linear"
-                                width={16}
+                                width={14}
                                 sx={{ color: "text.disabled" }}
                               />
                             </InputAdornment>
@@ -6688,7 +6688,7 @@ function WidgetEditorBody() {
                         sx={{
                           flex: 1,
                           maxWidth: 300,
-                          "& .MuiOutlinedInput-root": { fontSize: "12px" },
+                          "& .MuiOutlinedInput-root": { fontSize: "11px" },
                         }}
                       />
                     </Box>
@@ -6698,7 +6698,7 @@ function WidgetEditorBody() {
                         style={{
                           width: "100%",
                           borderCollapse: "collapse",
-                          fontSize: "12px",
+                          fontSize: "11px",
                           tableLayout: "auto",
                         }}
                       >
@@ -6710,7 +6710,7 @@ function WidgetEditorBody() {
                                 padding: "8px 12px",
                                 color: theme.palette.text.secondary,
                                 fontWeight: 500,
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 position: "sticky",
                                 top: 0,
                                 left: 0,
@@ -6758,7 +6758,7 @@ function WidgetEditorBody() {
                                 padding: "8px 12px",
                                 color: theme.palette.text.secondary,
                                 fontWeight: 500,
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 minWidth: 90,
                                 borderLeft: `1px solid ${theme.palette.divider}`,
                                 borderBottom: `1px solid ${theme.palette.divider}`,
@@ -6775,7 +6775,7 @@ function WidgetEditorBody() {
                                   sx={{
                                     display: "block",
                                     fontWeight: 400,
-                                    fontSize: "11px",
+                                    fontSize: "10px",
                                     color: "text.disabled",
                                     whiteSpace: "nowrap",
                                   }}
@@ -6792,7 +6792,7 @@ function WidgetEditorBody() {
                                   padding: "8px 12px",
                                   color: theme.palette.text.secondary,
                                   fontWeight: 400,
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   whiteSpace: "nowrap",
                                   minWidth: 80,
                                   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -6866,7 +6866,7 @@ function WidgetEditorBody() {
                                       style={{
                                         color: theme.palette.text.primary,
                                         fontWeight: 500,
-                                        fontSize: "12px",
+                                        fontSize: "11px",
                                       }}
                                     >
                                       {s.name}
@@ -7104,7 +7104,7 @@ function WidgetEditorBody() {
                       </Typography>
                       <Iconify
                         icon="solar:add-linear"
-                        width={20}
+                        width={18}
                         sx={{
                           color:
                             metrics.length >= 5
@@ -7148,7 +7148,7 @@ function WidgetEditorBody() {
                           icon={
                             METRIC_TYPE_ICONS[m.type] || "solar:settings-linear"
                           }
-                          width={16}
+                          width={14}
                           sx={{ color: "text.secondary" }}
                         />
                         <Typography
@@ -7195,7 +7195,7 @@ function WidgetEditorBody() {
                                   : "text.secondary",
                             }}
                           >
-                            <Iconify icon="solar:filter-linear" width={16} />
+                            <Iconify icon="solar:filter-linear" width={14} />
                           </IconButton>
                         </Tooltip>
                         <IconButton
@@ -7207,7 +7207,7 @@ function WidgetEditorBody() {
                             transition: "opacity 0.15s",
                           }}
                         >
-                          <Iconify icon="solar:close-linear" width={14} />
+                          <Iconify icon="solar:close-linear" width={13} />
                         </IconButton>
                       </Stack>
                       <AggregationPicker
@@ -7259,7 +7259,7 @@ function WidgetEditorBody() {
                                   METRIC_TYPE_ICONS[mf.type] ||
                                   "solar:filter-linear"
                                 }
-                                width={14}
+                                width={13}
                                 sx={{ color: "primary.main" }}
                               />
                               <Typography
@@ -7280,7 +7280,7 @@ function WidgetEditorBody() {
                                 size="small"
                                 onClick={() => handleRemoveMetricFilter(i, fi)}
                               >
-                                <Iconify icon="solar:close-linear" width={12} />
+                                <Iconify icon="solar:close-linear" width={11} />
                               </IconButton>
                             </Stack>
                             <Stack
@@ -7317,7 +7317,7 @@ function WidgetEditorBody() {
                                     });
                                   }}
                                   variant="standard"
-                                  sx={{ fontSize: "12px" }}
+                                  sx={{ fontSize: "11px" }}
                                 >
                                   {mfOps.map((op) => (
                                     <MenuItem key={op.value} value={op.value}>
@@ -7375,7 +7375,7 @@ function WidgetEditorBody() {
                                         value: cur,
                                       });
                                     }}
-                                    sx={{ flex: 1, fontSize: "12px" }}
+                                    sx={{ flex: 1, fontSize: "11px" }}
                                   />
                                   <Typography
                                     variant="caption"
@@ -7402,7 +7402,7 @@ function WidgetEditorBody() {
                                         value: cur,
                                       });
                                     }}
-                                    sx={{ flex: 1, fontSize: "12px" }}
+                                    sx={{ flex: 1, fontSize: "11px" }}
                                   />
                                 </Stack>
                               ) : mf.dataType === "boolean" ? (
@@ -7423,7 +7423,7 @@ function WidgetEditorBody() {
                                     }
                                     variant="standard"
                                     renderValue={(value) => value || "Value"}
-                                    sx={{ fontSize: "12px" }}
+                                    sx={{ fontSize: "11px" }}
                                   >
                                     <MenuItem disabled value="">
                                       Value
@@ -7446,7 +7446,7 @@ function WidgetEditorBody() {
                                       value: e.target.value,
                                     })
                                   }
-                                  sx={{ flex: 1, fontSize: "12px" }}
+                                  sx={{ flex: 1, fontSize: "11px" }}
                                 />
                               )}
                             </Stack>
@@ -7461,7 +7461,7 @@ function WidgetEditorBody() {
                                   py: 0.25,
                                   borderRadius: "4px",
                                   bgcolor: "action.hover",
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                 }}
                               >
                                 And
@@ -7489,7 +7489,7 @@ function WidgetEditorBody() {
                       <Stack direction="row" alignItems="center" gap={0.75}>
                         <Iconify
                           icon="solar:add-circle-linear"
-                          width={20}
+                          width={18}
                           sx={{ color: "primary.main" }}
                         />
                         <Typography variant="body2" color="primary.main">
@@ -7712,7 +7712,7 @@ function WidgetEditorBody() {
                       </Typography>
                       <Iconify
                         icon="solar:add-linear"
-                        width={20}
+                        width={18}
                         sx={{ color: "text.secondary" }}
                       />
                     </Stack>
@@ -7735,7 +7735,7 @@ function WidgetEditorBody() {
                           icon={
                             METRIC_TYPE_ICONS[f.type] || "solar:filter-linear"
                           }
-                          width={16}
+                          width={14}
                           sx={{ color: "text.secondary" }}
                         />
                         <Typography
@@ -7758,7 +7758,7 @@ function WidgetEditorBody() {
                             transition: "opacity 0.15s",
                           }}
                         >
-                          <Iconify icon="solar:close-linear" width={14} />
+                          <Iconify icon="solar:close-linear" width={13} />
                         </IconButton>
                       </Stack>
                       {f.name &&
@@ -7813,7 +7813,7 @@ function WidgetEditorBody() {
                                     setFilters(updated);
                                   }}
                                   variant="standard"
-                                  sx={{ fontSize: "12px" }}
+                                  sx={{ fontSize: "11px" }}
                                 >
                                   {ops.map((op) => (
                                     <MenuItem key={op.value} value={op.value}>
@@ -7872,7 +7872,7 @@ function WidgetEditorBody() {
                                       };
                                       setFilters(updated);
                                     }}
-                                    sx={{ flex: 1, fontSize: "12px" }}
+                                    sx={{ flex: 1, fontSize: "11px" }}
                                   />
                                   <Typography
                                     variant="caption"
@@ -7902,7 +7902,7 @@ function WidgetEditorBody() {
                                       };
                                       setFilters(updated);
                                     }}
-                                    sx={{ flex: 1, fontSize: "12px" }}
+                                    sx={{ flex: 1, fontSize: "11px" }}
                                   />
                                 </Stack>
                               ) : f.dataType === "boolean" ? (
@@ -7926,7 +7926,7 @@ function WidgetEditorBody() {
                                     }}
                                     variant="standard"
                                     renderValue={(value) => value || "Value"}
-                                    sx={{ fontSize: "12px" }}
+                                    sx={{ fontSize: "11px" }}
                                   >
                                     <MenuItem disabled value="">
                                       Value
@@ -7952,7 +7952,7 @@ function WidgetEditorBody() {
                                     };
                                     setFilters(updated);
                                   }}
-                                  sx={{ flex: 1, fontSize: "12px" }}
+                                  sx={{ flex: 1, fontSize: "11px" }}
                                 />
                               )}
                             </Stack>
@@ -8202,7 +8202,7 @@ function WidgetEditorBody() {
                       </Typography>
                       <Iconify
                         icon="solar:add-linear"
-                        width={20}
+                        width={18}
                         sx={{ color: "text.secondary" }}
                       />
                     </Stack>
@@ -8225,7 +8225,7 @@ function WidgetEditorBody() {
                           icon={
                             METRIC_TYPE_ICONS[b.type] || "solar:chart-2-linear"
                           }
-                          width={16}
+                          width={14}
                           sx={{ color: "text.secondary" }}
                         />
                         <Typography
@@ -8248,7 +8248,7 @@ function WidgetEditorBody() {
                             transition: "opacity 0.15s",
                           }}
                         >
-                          <Iconify icon="solar:close-linear" width={14} />
+                          <Iconify icon="solar:close-linear" width={13} />
                         </IconButton>
                       </Stack>
                       {skillTracesEnabled &&
@@ -8334,7 +8334,7 @@ function WidgetEditorBody() {
                                   justifyContent: "center",
                                   bgcolor: seriesColor + "22",
                                   color: seriesColor,
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   fontWeight: 600,
                                 }}
                               >
@@ -8342,7 +8342,7 @@ function WidgetEditorBody() {
                               </Box>
                               <Iconify
                                 icon="solar:graph-up-linear"
-                                width={16}
+                                width={14}
                                 sx={{
                                   color: seriesColor,
                                   flexShrink: 0,
@@ -8489,7 +8489,7 @@ function WidgetEditorBody() {
                           inputProps={{ maxLength: AXIS_LABEL_MAX_LENGTH }}
                           sx={{
                             width: 180,
-                            "& .MuiOutlinedInput-root": { fontSize: "12px" },
+                            "& .MuiOutlinedInput-root": { fontSize: "11px" },
                           }}
                         />
                       </Stack>
@@ -8533,7 +8533,7 @@ function WidgetEditorBody() {
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
@@ -8550,7 +8550,7 @@ function WidgetEditorBody() {
                     <InputAdornment position="end">
                       <Typography
                         variant="caption"
-                        sx={{ color: "text.disabled", fontSize: 12 }}
+                        sx={{ color: "text.disabled", fontSize: 11 }}
                       >
                         {paginatedTotal} results
                       </Typography>
@@ -8609,7 +8609,7 @@ function WidgetEditorBody() {
                     >
                       <Iconify
                         icon={cat.icon}
-                        width={16}
+                        width={14}
                         sx={{
                           color:
                             pickerCategory === cat.key
@@ -8620,7 +8620,7 @@ function WidgetEditorBody() {
                       <Typography
                         variant="body2"
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: pickerCategory === cat.key ? 600 : 400,
                           color:
                             pickerCategory === cat.key
@@ -8639,7 +8639,7 @@ function WidgetEditorBody() {
                             : "exact count unavailable"
                         }`}
                         title={categoryCountPresentation.title || undefined}
-                        sx={{ color: "text.disabled", fontSize: 12 }}
+                        sx={{ color: "text.disabled", fontSize: 11 }}
                       >
                         {categoryCountPresentation.text}
                       </Typography>

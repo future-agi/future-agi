@@ -371,7 +371,7 @@ const BackLabel = () => (
     gap={0.5}
     sx={{ pointerEvents: "none" }}
   >
-    <Iconify icon="solar:alt-arrow-left-linear" width={18} />
+    <Iconify icon="solar:alt-arrow-left-linear" width={16} />
     Back
   </Box>
 );
@@ -384,7 +384,7 @@ const NextLabel = () => (
     sx={{ pointerEvents: "none" }}
   >
     Next
-    <Iconify icon="solar:alt-arrow-right-linear" width={18} />
+    <Iconify icon="solar:alt-arrow-right-linear" width={16} />
   </Box>
 );
 

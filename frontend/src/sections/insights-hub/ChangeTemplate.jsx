@@ -55,7 +55,7 @@ export default function ChangeTemplate({ heading = "" }) {
     >
       <Iconify
         icon="solar:graph-up-linear"
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Typography variant="body2">Why did a number change?</Typography>

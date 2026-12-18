@@ -20,7 +20,7 @@ import { curlOf, prettyJson, visibleControls } from "./text";
 
 const mono = {
   fontFamily: "monospace",
-  fontSize: 12,
+  fontSize: 11,
   whiteSpace: "pre-wrap",
   wordBreak: "break-all",
   m: 0,

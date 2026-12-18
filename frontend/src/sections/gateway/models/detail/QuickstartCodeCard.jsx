@@ -101,7 +101,7 @@ export default function QuickstartCodeCard({
           bgcolor: "background.neutral",
           color: "text.primary",
           fontFamily: GATEWAY_MONO,
-          fontSize: 12,
+          fontSize: 11,
           lineHeight: 1.6,
           overflowX: "auto",
         }}

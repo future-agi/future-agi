@@ -98,7 +98,7 @@ export default function TopicTimeline({ topics, measure }) {
             height: 196,
             textAlign: "right",
             color: "text.secondary",
-            fontSize: 11,
+            fontSize: 10,
           }}
         >
           {[1, 0.75, 0.5, 0.25, 0].map((f) => (
@@ -223,7 +223,7 @@ export default function TopicTimeline({ topics, measure }) {
       <Stack
         direction="row"
         justifyContent="space-between"
-        sx={{ ml: 5, color: "text.secondary", fontSize: 11 }}
+        sx={{ ml: 5, color: "text.secondary", fontSize: 10 }}
       >
         <span>{shortDay(days[0])}</span>
         <span>{shortDay(days.at(-1))}</span>

@@ -31,8 +31,8 @@ const CompleteSetup = ({ data }) => {
         <Iconify
           sx={{ color: "status.success.fg" }}
           icon="nrk:media-completed"
-          height={40}
-          width={40}
+          height={36}
+          width={36}
         />
       )}
       <Typography variant="title_sm" color="text.primary">

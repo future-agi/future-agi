@@ -103,7 +103,7 @@ const DeletePrompt = ({ open, onClose, refreshGrid, selected }) => {
               <Typography
                 variant="s2"
                 fontWeight={"fontWeightSemiBold"}
-                fontSize={"12px"}
+                fontSize={"11px"}
               >
                 Cancel
               </Typography>
@@ -123,7 +123,7 @@ const DeletePrompt = ({ open, onClose, refreshGrid, selected }) => {
               <Typography
                 variant="s2"
                 fontWeight={"fontWeightSemiBold"}
-                fontSize={"12px"}
+                fontSize={"11px"}
               >
                 Delete
               </Typography>

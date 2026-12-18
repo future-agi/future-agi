@@ -195,7 +195,7 @@ export default function SummaryCard({
         spacing={1}
         sx={{ minWidth: 0 }}
       >
-        <Iconify icon={icon} width={16} sx={{ color, flexShrink: 0 }} />
+        <Iconify icon={icon} width={14} sx={{ color, flexShrink: 0 }} />
         <CustomTooltip describeChild show size="small" title={text}>
           <Typography
             typography="s1"
@@ -217,7 +217,7 @@ export default function SummaryCard({
               display: "-webkit-box",
               WebkitLineClamp: open ? 6 : lines,
               WebkitBoxOrient: "vertical",
-              lineHeight: "20px",
+              lineHeight: "18px",
               "&:focus-visible": { outline: "2px solid", outlineOffset: 1 },
             }}
           >
@@ -257,7 +257,7 @@ export default function SummaryCard({
               aria-label="Rewrite with Falcon"
               sx={{ flexShrink: 0, color: "text.secondary", p: 0.25 }}
             >
-              <Iconify icon="solar:stars-minimalistic-linear" width={16} />
+              <Iconify icon="solar:stars-minimalistic-linear" width={14} />
             </IconButton>
           </CustomTooltip>
         ) : null}
@@ -282,7 +282,7 @@ export default function SummaryCard({
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: open ? "normal" : "nowrap",
-                lineHeight: "18px",
+                lineHeight: "16px",
               }}
             >
               {differently}

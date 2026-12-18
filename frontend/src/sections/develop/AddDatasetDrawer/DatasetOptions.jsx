@@ -61,7 +61,7 @@ const DatasetOptions = ({
       {iconify && !icons && (
         <Iconify
           icon={iconify}
-          width={24}
+          width={22}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       )}
@@ -77,7 +77,7 @@ const DatasetOptions = ({
           ) : (
             <SvgColor
               src={`/icons/datasets/${icons}.svg`}
-              sx={{ width: 24, height: 24, color: "text.secondary" }}
+              sx={{ width: 22, height: 22, color: "text.secondary" }}
             />
           )}
         </Box>
@@ -124,13 +124,13 @@ const DatasetOptions = ({
           aria-label={`${docsLabel ?? "Docs"} (opens in a new tab)`}
         >
           {docsLabel ?? "Docs"}
-          <Iconify icon="solar:arrow-right-up-linear" width={12} />
+          <Iconify icon="solar:arrow-right-up-linear" width={11} />
         </Link>
       )}
       <Iconify
         className="opt-chevron"
         icon="solar:alt-arrow-right-linear"
-        width={18}
+        width={16}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
     </Box>

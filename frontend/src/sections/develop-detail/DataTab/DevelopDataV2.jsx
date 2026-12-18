@@ -854,8 +854,8 @@ export const getAverageColumnConfig = (columns, tableRows) => {
                 display: "flex",
                 gap: 0.5,
                 alignItems: "center",
-                width: 12,
-                height: 12,
+                width: 11,
+                height: 11,
                 marginRight: "2px",
               }}
             />
@@ -863,8 +863,8 @@ export const getAverageColumnConfig = (columns, tableRows) => {
             <SvgColor
               src="/assets/icons/components/ic_coin.svg"
               sx={{
-                width: 15,
-                height: 15,
+                width: 14,
+                height: 14,
                 marginLeft: "16px",
                 marginRight: "2px",
                 color: "text.primary",
@@ -876,8 +876,8 @@ export const getAverageColumnConfig = (columns, tableRows) => {
               sx={{
                 display: "flex",
                 alignItems: "center",
-                width: 12,
-                height: 12,
+                width: 11,
+                height: 11,
                 marginLeft: "16px",
                 marginRight: "-2px",
               }}

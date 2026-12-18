@@ -94,7 +94,7 @@ const Share = ({ open, title = "Share as link", body, onClose }) => {
               size="small"
               sx={{
                 color: "text.primary",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 400,
               }}
               InputProps={{
@@ -102,8 +102,8 @@ const Share = ({ open, title = "Share as link", body, onClose }) => {
                 startAdornment: (
                   <Iconify
                     icon="solar:link-linear"
-                    width={20}
-                    height={20}
+                    width={18}
+                    height={18}
                     sx={{ marginRight: 1, color: "text.primary" }}
                   />
                 ),
@@ -121,8 +121,8 @@ const Share = ({ open, title = "Share as link", body, onClose }) => {
           >
             <Iconify
               icon="solar:copy-linear"
-              width={24}
-              height={24}
+              width={22}
+              height={22}
               color={"text.disabled"}
             />
           </IconButton>

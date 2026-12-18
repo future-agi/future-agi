@@ -341,7 +341,7 @@ export default function AnnotationLabelTable({
               <>
                 <Iconify
                   icon="solar:archive-up-bold"
-                  width={16}
+                  width={14}
                   sx={{ mr: 1 }}
                 />
                 Restore
@@ -350,7 +350,7 @@ export default function AnnotationLabelTable({
               <>
                 <SvgColor
                   src="/assets/icons/ic_edit.svg"
-                  sx={{ width: 18, height: 18, mr: 1 }}
+                  sx={{ width: 16, height: 16, mr: 1 }}
                 />
                 Edit
               </>
@@ -363,7 +363,7 @@ export default function AnnotationLabelTable({
             >
               <SvgColor
                 src="/assets/icons/ic_duplicate.svg"
-                sx={{ width: 18, height: 18, mr: 1 }}
+                sx={{ width: 16, height: 16, mr: 1 }}
               />
               Duplicate
             </MenuItem>
@@ -375,7 +375,7 @@ export default function AnnotationLabelTable({
             >
               <Iconify
                 icon="solar:archive-down-bold"
-                width={16}
+                width={14}
                 sx={{ mr: 1 }}
               />
               Archive

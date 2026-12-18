@@ -782,7 +782,7 @@ const DevelopView = () => {
           color="primary"
           disabled={!canCreate}
           size="small"
-          startIcon={<Iconify icon="solar:add-linear" width={20} />}
+          startIcon={<Iconify icon="solar:add-linear" width={18} />}
           onClick={() => openAdd()}
           sx={{ typography: "body2" }}
         >
@@ -1045,7 +1045,7 @@ const DevelopView = () => {
                       searchRef.current?.focus();
                     }}
                   >
-                    <Iconify icon="solar:close-linear" width={16} />
+                    <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
                 ) : (
                   <KeyCap>/</KeyCap>
@@ -1073,7 +1073,7 @@ const DevelopView = () => {
               startIcon={
                 <Iconify
                   icon={starredOnly ? "solar:star-bold" : "solar:star-linear"}
-                  width={16}
+                  width={14}
                   sx={{ color: starredOnly ? "warning.main" : "inherit" }}
                 />
               }
@@ -1150,7 +1150,7 @@ const DevelopView = () => {
             aria-haspopup="menu"
             aria-expanded={Boolean(moreAnchor)}
             onClick={(e) => setMoreAnchor(e.currentTarget)}
-            startIcon={<Iconify icon="solar:menu-dots-linear" width={16} />}
+            startIcon={<Iconify icon="solar:menu-dots-linear" width={14} />}
             sx={{ flexShrink: 0, color: "text.secondary" }}
           >
             More
@@ -1162,7 +1162,7 @@ const DevelopView = () => {
             variant="outlined"
             color="inherit"
             disabled={!canEdit}
-            startIcon={<Iconify icon="solar:add-folder-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-folder-linear" width={14} />}
             onClick={() => folderActions.open("create", "")}
             sx={{
               flexShrink: 0,

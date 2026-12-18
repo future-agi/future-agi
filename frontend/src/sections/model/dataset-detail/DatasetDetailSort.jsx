@@ -77,7 +77,7 @@ const DatasetDetailSort = ({
           >
             Lowest to highest score
             <Iconify
-              sx={{ width: "11px" }}
+              sx={{ width: "10px" }}
               icon="solar:alt-arrow-right-linear"
             />
           </MenuItem>
@@ -88,7 +88,7 @@ const DatasetDetailSort = ({
           >
             Highest to lowest score
             <Iconify
-              sx={{ width: "11px" }}
+              sx={{ width: "10px" }}
               icon="solar:alt-arrow-right-linear"
             />
           </MenuItem>

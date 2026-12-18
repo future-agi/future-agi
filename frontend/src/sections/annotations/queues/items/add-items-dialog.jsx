@@ -973,7 +973,7 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
                 aria-label="Back to sources"
                 onClick={handleBack}
               >
-                <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={18} />
               </IconButton>
               <Box sx={{ minWidth: 0 }}>
                 <Typography variant="h6" noWrap sx={{ minWidth: 0 }}>
@@ -986,7 +986,7 @@ export default function AddItemsDialog({ open, onClose, queueId, queue }) {
             </Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
               <IconButton aria-label="Close" onClick={handleClose}>
-                <Iconify icon="solar:close-linear" width={20} />
+                <Iconify icon="solar:close-linear" width={18} />
               </IconButton>
             </Box>
           </Box>
@@ -1128,8 +1128,8 @@ function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
         >
           <SvgColor
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
             }}
             src="/assets/icons/ic_close.svg"
           />
@@ -1233,19 +1233,19 @@ function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
                   <SvgColor
                     src={src.icon}
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       color: "primary.main",
                     }}
                   />
                 ) : (
-                  <Iconify icon={src.icon} width={16} color="primary.main" />
+                  <Iconify icon={src.icon} width={14} color="primary.main" />
                 )}
               </Box>
               <Box component="span" sx={{ flex: 1 }}>
                 <Typography
                   component="span"
-                  sx={{ display: "block", fontSize: 12, fontWeight: 600 }}
+                  sx={{ display: "block", fontSize: 11, fontWeight: 600 }}
                 >
                   {src.label}
                 </Typography>
@@ -1256,7 +1256,7 @@ function SourceTypeSelection({ onSelect, onClose, isDefaultQueue }) {
               {src.enabled && (
                 <Iconify
                   icon="solar:alt-arrow-right-linear"
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
               )}
@@ -1401,7 +1401,7 @@ function StatusBar({ api }) {
   }, [api]);
 
   return (
-    <Box sx={{ px: 2, py: 1, fontSize: 12, color: "text.secondary" }}>
+    <Box sx={{ px: 2, py: 1, fontSize: 11, color: "text.secondary" }}>
       Showing Rows: {loadedRows} /{" "}
       {totalRowsIsLowerBound ? "Matching Rows: at least" : "Total Rows:"}{" "}
       {totalRows}
@@ -1879,7 +1879,7 @@ export function DatasetRowSelector({
                     <Iconify
                       icon="solar:magnifier-linear"
                       sx={{ color: "text.disabled" }}
-                      width={16}
+                      width={14}
                     />
                   </InputAdornment>
                 ),
@@ -2514,8 +2514,8 @@ function TraceSelector({
               <SvgColor
                 src="/assets/icons/action_buttons/ic_filter.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: isFilterApplied ? "primary.main" : "text.primary",
                 }}
               />
@@ -3215,8 +3215,8 @@ function SpanSelector({ onSetSelection, onSelectAll, onProjectChange }) {
               <SvgColor
                 src="/assets/icons/action_buttons/ic_filter.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: isFilterApplied ? "primary.main" : "text.primary",
                 }}
               />
@@ -3596,7 +3596,7 @@ function SessionSelector({ onSetSelection, onSelectAll, onProjectChange }) {
       suppressSizeToFit: false,
       cellStyle: {
         padding: "0px 20px",
-        fontSize: "12px",
+        fontSize: "11px",
         height: "100%",
       },
     }),
@@ -3847,8 +3847,8 @@ function SessionSelector({ onSetSelection, onSelectAll, onProjectChange }) {
               <SvgColor
                 src="/assets/icons/action_buttons/ic_filter.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: isFilterApplied ? "primary.main" : "text.primary",
                 }}
               />
@@ -4954,8 +4954,8 @@ function SimulationSelector({ onSetSelection }) {
               <SvgColor
                 src="/assets/icons/action_buttons/ic_filter.svg"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  width: 14,
+                  height: 14,
                   color: isFilterApplied ? "primary.main" : "text.primary",
                 }}
               />

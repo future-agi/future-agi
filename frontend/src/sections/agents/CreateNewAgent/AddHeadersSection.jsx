@@ -36,8 +36,8 @@ function HeaderRow({ index, control, onRemove }) {
           src="/assets/icons/ic_close.svg"
           sx={{
             bgcolor: "text.primary",
-            height: "24px",
-            width: "24px",
+            height: "22px",
+            width: "22px",
           }}
         />
       </IconButton>
@@ -113,7 +113,7 @@ export default function AddHeadersSection({ control }) {
           startIcon={
             <SvgColor
               src="/assets/icons/ic_add.svg"
-              width="20px"
+              width="18px"
               sx={{ bgcolor: "primary.main" }}
             />
           }

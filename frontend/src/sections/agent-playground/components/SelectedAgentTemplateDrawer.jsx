@@ -138,8 +138,8 @@ export const SelectedAgentTemplateDrawer = ({
                 src="/assets/icons/navbar/ic_agents.svg"
                 sx={{
                   bgcolor: "status.discovery.solid",
-                  height: 20,
-                  width: 20,
+                  height: 18,
+                  width: 18,
                 }}
               />
             </Box>

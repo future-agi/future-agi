@@ -39,7 +39,7 @@ const CancelUploadDialog = ({ open, onClose, onConfirmCancel }) => {
           pl: 2,
         }}
       >
-        <Typography fontWeight="600" fontSize="16px" color="text.primary">
+        <Typography fontWeight="600" fontSize="14px" color="text.primary">
           Are you sure you want to cancel the upload?
         </Typography>
         <IconButton aria-label="close-cancel-upload" onClick={onClose}>
@@ -54,7 +54,7 @@ const CancelUploadDialog = ({ open, onClose, onConfirmCancel }) => {
         }}
       >
         <Typography
-          fontSize="12px"
+          fontSize="11px"
           color="text.secondary"
           sx={{
             pr: 4,

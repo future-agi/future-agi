@@ -114,7 +114,7 @@ export default function DatasetModalityIcons({ datasetId, kind }) {
             aria-label={m.label}
             sx={{ display: "inline-flex" }}
           >
-            <Iconify icon={m.icon} width={15} />
+            <Iconify icon={m.icon} width={14} />
           </Box>
         </CustomTooltip>
       ))}

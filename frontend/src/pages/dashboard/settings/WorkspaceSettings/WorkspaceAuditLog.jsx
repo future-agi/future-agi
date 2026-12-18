@@ -99,7 +99,7 @@ function OrgAuditEntryRow({ entry }) {
               ? "solar:alt-arrow-down-linear"
               : "solar:alt-arrow-right-linear"
           }
-          width={14}
+          width={13}
           sx={{ opacity: details.length > 0 ? 0.7 : 0 }}
         />
         <Box sx={{ flex: 1, minWidth: 220 }}>

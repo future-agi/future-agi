@@ -150,8 +150,8 @@ export default function CreateAgentScenarioHelp({ open, onClose }) {
             src="/assets/icons/ic_close.svg"
             color="text.primary"
             sx={{
-              width: "24px",
-              height: "24px",
+              width: "22px",
+              height: "22px",
             }}
           />
         </IconButton>

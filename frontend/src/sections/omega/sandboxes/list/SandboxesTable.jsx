@@ -80,7 +80,7 @@ export function useCardLayout(ref) {
   return narrowWindow || (width > 0 && width < TABLE_MIN_WIDTH);
 }
 
-const mono = { fontFamily: "monospace", fontSize: 12 };
+const mono = { fontFamily: "monospace", fontSize: 11 };
 
 function LabelPills({ sandbox }) {
   const entries = sandboxLabels(sandbox);
@@ -106,7 +106,7 @@ function LabelPills({ sandbox }) {
             bgcolor: "background.neutral",
             color: "text.secondary",
             fontFamily: "monospace",
-            fontSize: 11,
+            fontSize: 10,
             lineHeight: 1.5,
           }}
         >

@@ -142,19 +142,19 @@ const typeIcon = (type) =>
   type === PROMPT_CONFIG_TYPE.PROMPT ? (
     <SvgColor
       src="/assets/icons/navbar/ic_prompt.svg"
-      sx={{ width: 16, height: 16, color: "text.secondary" }}
+      sx={{ width: 14, height: 14, color: "text.secondary" }}
     />
   ) : type === PROMPT_CONFIG_TYPE.AGENT ? (
     <SvgColor
       src="/assets/icons/navbar/ic_agents.svg"
-      sx={{ width: 16, height: 16, color: "text.secondary" }}
+      sx={{ width: 14, height: 14, color: "text.secondary" }}
     />
   ) : type === PROMPT_CONFIG_TYPE.HTTP ? (
-    <Iconify icon="solar:plug-circle-linear" width={16} sx={{ color: "text.secondary" }} />
+    <Iconify icon="solar:plug-circle-linear" width={14} sx={{ color: "text.secondary" }} />
   ) : (
     <Iconify
       icon="solar:code-linear"
-      width={16}
+      width={14}
       sx={{ color: "text.secondary" }}
     />
   );
@@ -376,7 +376,7 @@ const EnhancedDataStep = ({
           >
             <Iconify
               icon="solar:lock-linear"
-              width={16}
+              width={14}
               sx={{ color: "status.info.fg" }}
             />
             <Typography typography="s2">
@@ -572,13 +572,13 @@ const EnhancedDataStep = ({
               >
                 {latest ? versionItem(latest) : null}
                 {tagged.length ? (
-                  <ListSubheader sx={{ typography: "s3", lineHeight: "28px" }}>
+                  <ListSubheader sx={{ typography: "s3", lineHeight: "25px" }}>
                     Tagged
                   </ListSubheader>
                 ) : null}
                 {tagged.map(versionItem)}
                 {others.length ? (
-                  <ListSubheader sx={{ typography: "s3", lineHeight: "28px" }}>
+                  <ListSubheader sx={{ typography: "s3", lineHeight: "25px" }}>
                     Versions
                   </ListSubheader>
                 ) : null}

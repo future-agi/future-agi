@@ -5,7 +5,7 @@ import Typography from "@mui/material/Typography";
 
 import { shortDigest } from "../../lib/format";
 
-const mono = { fontFamily: "monospace", fontSize: 12 };
+const mono = { fontFamily: "monospace", fontSize: 11 };
 
 export default function RevisionDiffPanel({ diff }) {
   if (!diff) return null;

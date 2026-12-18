@@ -236,7 +236,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                           setEditing({ index, text: entry });
                         }}
                       >
-                        <Icon icon="solar:pen-linear" width={16} />
+                        <Icon icon="solar:pen-linear" width={14} />
                       </IconButton>
                       <IconButton
                         size="small"
@@ -245,7 +245,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                         sx={{ color: "status.danger.fg" }}
                         onClick={() => setRemoving(entry)}
                       >
-                        <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                        <Icon icon="solar:trash-bin-trash-linear" width={14} />
                       </IconButton>
                     </>
                   )}

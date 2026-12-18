@@ -16,7 +16,7 @@ export default function WidgetSpanTree({ config, traceData }) {
           justifyContent: "center",
         }}
       >
-        <Typography variant="body2" color="text.disabled" fontSize={12}>
+        <Typography variant="body2" color="text.disabled" fontSize={11}>
           No span data available
         </Typography>
       </Box>

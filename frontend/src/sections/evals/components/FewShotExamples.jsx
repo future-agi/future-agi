@@ -103,7 +103,7 @@ const FewShotExamples = ({
             }
             sx={{
               "& .MuiInputBase-root": {
-                fontSize: "12px",
+                fontSize: "11px",
                 ...((disabled || isJevModel) && { cursor: "not-allowed" }),
               },
             }}
@@ -116,7 +116,7 @@ const FewShotExamples = ({
               key={opt.id}
               label={opt.name}
               size="small"
-              icon={<Iconify icon="solar:database-linear" width={14} />}
+              icon={<Iconify icon="solar:database-linear" width={13} />}
             />
           ))
         }
@@ -132,12 +132,12 @@ const FewShotExamples = ({
             >
               <Iconify
                 icon="solar:database-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Typography
                 variant="body2"
-                sx={{ fontSize: "12px", flex: 1 }}
+                sx={{ fontSize: "11px", flex: 1 }}
                 noWrap
               >
                 {option.name}

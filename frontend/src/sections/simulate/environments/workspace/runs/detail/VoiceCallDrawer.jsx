@@ -65,7 +65,7 @@ function StatePane({ children, onClose }) {
         onClick={onClose}
         sx={{ position: "absolute", top: 8, right: 8, color: "text.subtitle" }}
       >
-        <Iconify icon="solar:close-linear" width={18} />
+        <Iconify icon="solar:close-linear" width={16} />
       </IconButton>
       {children}
     </Stack>
@@ -345,7 +345,7 @@ export default function VoiceCallDrawer({
       <StatePane onClose={onClose}>
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={22}
+          width={20}
           sx={{ color: "text.subtitle" }}
         />
         <Typography sx={{ typography: "s2", color: "text.subtitle" }}>

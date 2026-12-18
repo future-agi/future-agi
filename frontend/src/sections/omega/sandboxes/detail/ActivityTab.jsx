@@ -16,7 +16,7 @@ import {
   verbLabel,
 } from "../lib/format";
 
-const mono = { fontFamily: "monospace", fontSize: 12 };
+const mono = { fontFamily: "monospace", fontSize: 11 };
 // Outcomes that are a choice or a limit, not a failure, stay in the quiet colour.
 const QUIET_OUTCOMES = new Set(["ok", "cancelled", "timed_out"]);
 

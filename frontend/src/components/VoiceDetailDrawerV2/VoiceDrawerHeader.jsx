@@ -18,7 +18,7 @@ const HeaderButton = ({ icon, tooltip, onClick, disabled }) => (
           bgcolor: "background.paper",
         }}
       >
-        <Iconify icon={icon} width={16} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={14} sx={{ color: "text.primary" }} />
       </IconButton>
     </span>
   </Tooltip>
@@ -45,7 +45,7 @@ const NavButton = ({ icon, tooltip, onClick, disabled }) => (
           bgcolor: "background.paper",
         }}
       >
-        <Iconify icon={icon} width={20} sx={{ color: "text.primary" }} />
+        <Iconify icon={icon} width={18} sx={{ color: "text.primary" }} />
       </IconButton>
     </span>
   </Tooltip>
@@ -144,7 +144,7 @@ const VoiceDrawerHeader = ({
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               color: "text.primary",
               whiteSpace: "nowrap",
@@ -155,7 +155,7 @@ const VoiceDrawerHeader = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               whiteSpace: "nowrap",
               minWidth: 0,
@@ -171,7 +171,7 @@ const VoiceDrawerHeader = ({
             >
               <Iconify
                 icon="solar:copy-linear"
-                width={12}
+                width={11}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -235,7 +235,7 @@ const VoiceDrawerHeader = ({
           <IconButton size="small" onClick={onClose} aria-label="Close">
             <Iconify
               icon="solar:close-linear"
-              width={20}
+              width={18}
               sx={{ color: "text.primary" }}
             />
           </IconButton>

@@ -294,7 +294,7 @@ export default function KeepAnswering({
       <Button
         variant="outlined"
         size="small"
-        startIcon={<Iconify icon="solar:refresh-circle-linear" width={16} />}
+        startIcon={<Iconify icon="solar:refresh-circle-linear" width={14} />}
         disabled={disabled || state.step === "checking"}
         onClick={resumeStopped ? start : () => setState({ step: "confirm" })}
       >

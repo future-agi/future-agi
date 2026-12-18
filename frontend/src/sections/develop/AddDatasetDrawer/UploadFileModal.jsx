@@ -407,7 +407,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
             color: "text.secondary",
           }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       )}
       <Box sx={{ padding: 2 }}>
@@ -436,7 +436,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
               fontWeight={"fontWeightBold"}
               color="text.primary"
               variant="h5"
-              sx={{ fontSize: "20px" }}
+              sx={{ fontSize: "18px" }}
             >
               Upload a file
             </Typography>
@@ -535,7 +535,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                     color="primary"
                     size="small"
                     startIcon={
-                      <Iconify icon="solar:folder-linear" width={16} />
+                      <Iconify icon="solar:folder-linear" width={14} />
                     }
                     sx={{
                       paddingY: (theme) => theme.spacing(0.75),
@@ -571,7 +571,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                     typography: "s2",
                   }}
                 >
-                  <Iconify icon="solar:document-text-linear" width={16} />
+                  <Iconify icon="solar:document-text-linear" width={14} />
                   {fileObj?.name} · {fmtBytes(fileObj?.size)}
                   <IconButton
                     size="small"
@@ -579,7 +579,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
                     onClick={onDelete}
                     sx={{ p: 0.25 }}
                   >
-                    <Iconify icon="solar:close-linear" width={14} />
+                    <Iconify icon="solar:close-linear" width={13} />
                   </IconButton>
                 </Box>
                 {parsed && (

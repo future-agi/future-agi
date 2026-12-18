@@ -226,7 +226,7 @@ export default function ConnectorForm({ open, connector, onClose }) {
               testing ? (
                 <CircularProgress size={16} />
               ) : (
-                <Iconify icon="solar:plug-circle-linear" width={20} />
+                <Iconify icon="solar:plug-circle-linear" width={18} />
               )
             }
             sx={{ mr: "auto" }}

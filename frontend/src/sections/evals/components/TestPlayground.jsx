@@ -386,7 +386,7 @@ const CustomJsonInput = ({
                   <Typography
                     variant="body2"
                     color="text.secondary"
-                    sx={{ fontSize: "12px" }}
+                    sx={{ fontSize: "11px" }}
                   >
                     Generating...
                   </Typography>
@@ -409,7 +409,7 @@ const CustomJsonInput = ({
                     flex: 1,
                     border: "none",
                     outline: "none",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     backgroundColor: "transparent",
                     color: "text.primary",
                     "&::placeholder": { color: "text.disabled" },
@@ -420,7 +420,7 @@ const CustomJsonInput = ({
                   variant="body2"
                   sx={{
                     flex: 1,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.secondary",
                     fontStyle: "italic",
                   }}
@@ -464,8 +464,8 @@ const CustomJsonInput = ({
                     <SvgColor
                       src="/assets/icons/navbar/ic_falcon_ai.svg"
                       sx={{
-                        width: 16,
-                        height: 16,
+                        width: 14,
+                        height: 14,
                         color: aiPrompt.trim()
                           ? "primary.main"
                           : "text.disabled",
@@ -476,7 +476,7 @@ const CustomJsonInput = ({
                 <IconButton size="small" onClick={handleClose}>
                   <Box
                     sx={{
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.disabled",
                       lineHeight: 1,
                     }}
@@ -504,7 +504,7 @@ const CustomJsonInput = ({
                     width: "100%",
                     border: "none",
                     outline: "none",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     backgroundColor: "transparent",
                     color: "text.primary",
                     borderTop: "1px solid",
@@ -545,7 +545,7 @@ const CustomJsonInput = ({
               >
                 <SvgColor
                   src="/assets/icons/navbar/ic_falcon_ai.svg"
-                  sx={{ width: 18, height: 18, color: "primary.main" }}
+                  sx={{ width: 16, height: 16, color: "primary.main" }}
                 />
               </IconButton>
             </Tooltip>
@@ -557,7 +557,7 @@ const CustomJsonInput = ({
         <Typography
           variant="caption"
           color="status.danger.fg"
-          sx={{ fontSize: "12px" }}
+          sx={{ fontSize: "11px" }}
         >
           {jsonError}
         </Typography>
@@ -586,7 +586,7 @@ const CustomJsonInput = ({
               >
                 <Box
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.secondary",
                     fontFamily: "monospace",
                   }}
@@ -597,7 +597,7 @@ const CustomJsonInput = ({
                   {variable}
                 </Typography>
               </Box>
-              <Box sx={{ fontSize: "12px", color: "text.disabled" }}>→</Box>
+              <Box sx={{ fontSize: "11px", color: "text.disabled" }}>→</Box>
               <Select
                 size="small"
                 displayEmpty
@@ -620,7 +620,7 @@ const CustomJsonInput = ({
                     /* ignore */
                   }
                 }}
-                sx={{ flex: 1, fontSize: "12px", height: 30 }}
+                sx={{ flex: 1, fontSize: "11px", height: 30 }}
               >
                 <MenuItem value="" disabled>
                   Select column
@@ -1220,7 +1220,7 @@ const TestPlayground = React.forwardRef(
           >
             <Iconify
               icon="solar:play-linear"
-              width={14}
+              width={13}
               sx={{
                 color:
                   activeMainTab === "test" ? "primary.main" : "text.secondary",
@@ -1229,7 +1229,7 @@ const TestPlayground = React.forwardRef(
             <Typography
               variant="body2"
               sx={{
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: activeMainTab === "test" ? 500 : 400,
                 color:
                   activeMainTab === "test" ? "primary.main" : "text.secondary",
@@ -1258,7 +1258,7 @@ const TestPlayground = React.forwardRef(
             >
               <Iconify
                 icon="solar:history-linear"
-                width={14}
+                width={13}
                 sx={{
                   color:
                     activeMainTab === "versions"
@@ -1269,7 +1269,7 @@ const TestPlayground = React.forwardRef(
               <Typography
                 variant="body2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: activeMainTab === "versions" ? 500 : 400,
                   color:
                     activeMainTab === "versions"
@@ -1445,7 +1445,7 @@ const TestPlayground = React.forwardRef(
                               m: 0,
                               p: 1.5,
                               fontFamily: "monospace",
-                              fontSize: "12px",
+                              fontSize: "11px",
                               lineHeight: 1.5,
                               whiteSpace: "pre-wrap",
                               wordBreak: "break-all",
@@ -1611,7 +1611,7 @@ const TestPlayground = React.forwardRef(
                             flex: 1,
                             px: 1,
                             py: 0.5,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontFamily: "monospace",
                             border: "1px solid",
                             borderColor: "divider",
@@ -1736,7 +1736,7 @@ const TestPlayground = React.forwardRef(
                           >
                             <Typography
                               sx={{
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 fontWeight: 600,
                                 fontFamily: "'IBM Plex Sans', sans-serif",
                                 color: isSelected
@@ -1774,7 +1774,7 @@ const TestPlayground = React.forwardRef(
                           >
                             <Typography
                               sx={{
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 fontWeight: 500,
                                 fontFamily: "'IBM Plex Sans', sans-serif",
                                 color: "text.primary",
@@ -1788,7 +1788,7 @@ const TestPlayground = React.forwardRef(
                                   px: 0.75,
                                   py: 0.125,
                                   borderRadius: "4px",
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   fontWeight: 600,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
                                   backgroundColor: "status.success.bg",
@@ -1805,7 +1805,7 @@ const TestPlayground = React.forwardRef(
                                   px: 0.75,
                                   py: 0.125,
                                   borderRadius: "4px",
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   fontWeight: 600,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
                                   backgroundColor: "status.discovery.bg",
@@ -1840,7 +1840,7 @@ const TestPlayground = React.forwardRef(
                               >
                                 <Typography
                                   sx={{
-                                    fontSize: "12px",
+                                    fontSize: "11px",
                                     fontWeight: 600,
                                     color: "primary.main",
                                   }}
@@ -1850,7 +1850,7 @@ const TestPlayground = React.forwardRef(
                               </Box>
                               <Typography
                                 sx={{
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   fontWeight: 400,
                                   fontFamily: "'IBM Plex Sans', sans-serif",
                                   color: "text.secondary",
@@ -1884,7 +1884,7 @@ const TestPlayground = React.forwardRef(
                           >
                             <Iconify
                               icon="solar:menu-dots-bold"
-                              width={16}
+                              width={14}
                               sx={{ color: "text.secondary" }}
                             />
                           </IconButton>
@@ -1919,7 +1919,7 @@ const TestPlayground = React.forwardRef(
                     >
                       <Iconify
                         icon="solar:star-bold"
-                        width={16}
+                        width={14}
                         sx={{ color: "status.warning.fg" }}
                       />
                       <Box>
@@ -1942,7 +1942,7 @@ const TestPlayground = React.forwardRef(
                   <MenuItem onClick={handleRestore} sx={{ gap: 1, py: 1 }}>
                     <Iconify
                       icon="solar:restart-bold"
-                      width={16}
+                      width={14}
                       sx={{ color: "info.main" }}
                     />
                     Restore Version

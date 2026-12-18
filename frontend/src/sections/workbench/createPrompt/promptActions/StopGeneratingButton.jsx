@@ -19,8 +19,8 @@ const StopGeneratingButton = ({ children, sx, ...props }) => {
           <Iconify
             icon="solar:stop-circle-linear"
             color="text.primary"
-            width="16px"
-            height="16px"
+            width="14px"
+            height="14px"
             sx={{
               cursor: "pointer",
               marginRight: "-4px",

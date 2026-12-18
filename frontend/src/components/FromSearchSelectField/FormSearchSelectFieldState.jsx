@@ -248,8 +248,8 @@ const FormSearchSelectFieldState = React.forwardRef(
                     sx={{
                       cursor: "pointer",
                       color: "text.primary",
-                      width: 20,
-                      height: 20,
+                      width: 18,
+                      height: 18,
                     }}
                     onClick={handleOnClear}
                   />
@@ -263,8 +263,8 @@ const FormSearchSelectFieldState = React.forwardRef(
                     sx={{
                       cursor: "pointer",
                       color: "text.primary",
-                      width: 20,
-                      height: 20,
+                      width: 18,
+                      height: 18,
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -277,8 +277,8 @@ const FormSearchSelectFieldState = React.forwardRef(
                     sx={{
                       cursor: rest?.disabled ? "not-allowed" : "pointer",
                       color: "text.primary",
-                      width: 20,
-                      height: 20,
+                      width: 18,
+                      height: 18,
                       transform: `rotateX(${openDropdown ? 0 : -180}deg)`,
                       transition: "transform 0.2s",
                     }}

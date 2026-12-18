@@ -353,7 +353,7 @@ function InvoiceRow({ inv }) {
                   ? "solar:alt-arrow-down-linear"
                   : "solar:alt-arrow-right-linear"
               }
-              width={20}
+              width={18}
             />
           </IconButton>
         </TableCell>
@@ -378,7 +378,7 @@ function InvoiceRow({ inv }) {
         </TableCell>
         <TableCell align="center">
           <Chip
-            icon={<Iconify icon={status.icon} width={16} />}
+            icon={<Iconify icon={status.icon} width={14} />}
             label={status.label}
             size="small"
             color={status.color}
@@ -397,7 +397,7 @@ function InvoiceRow({ inv }) {
               title="Download PDF"
               onClick={(e) => e.stopPropagation()}
             >
-              <Iconify icon="solar:download-minimalistic-linear" width={20} />
+              <Iconify icon="solar:download-minimalistic-linear" width={18} />
             </IconButton>
           )}
         </TableCell>

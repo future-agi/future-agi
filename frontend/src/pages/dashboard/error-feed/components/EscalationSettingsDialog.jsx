@@ -369,7 +369,7 @@ export default function EscalationSettingsDialog({
                       aria-label="How escalation works"
                       sx={{ p: 0.25, color: "text.secondary" }}
                     >
-                      <Iconify icon="eva:info-outline" width={16} />
+                      <Iconify icon="eva:info-outline" width={14} />
                     </IconButton>
                   </CustomTooltip>
                 )}
@@ -481,8 +481,8 @@ export default function EscalationSettingsDialog({
                     </Typography>
                     <Typography
                       sx={{
-                        fontSize: 11,
-                        lineHeight: "16px",
+                        fontSize: 10,
+                        lineHeight: "14px",
                         color:
                           active === preset.key ? "inherit" : "text.secondary",
                       }}
@@ -506,8 +506,8 @@ export default function EscalationSettingsDialog({
                   </Typography>
                   <Typography
                     sx={{
-                      fontSize: 11,
-                      lineHeight: "16px",
+                      fontSize: 10,
+                      lineHeight: "14px",
                       color: active === "custom" ? "inherit" : "text.secondary",
                     }}
                   >
@@ -534,7 +534,7 @@ export default function EscalationSettingsDialog({
               >
                 <AccordionSummary
                   expandIcon={
-                    <Iconify icon="eva:chevron-right-fill" width={20} />
+                    <Iconify icon="eva:chevron-right-fill" width={18} />
                   }
                 >
                   <Typography typography="s1" fontWeight="fontWeightSemiBold">
@@ -600,7 +600,7 @@ export default function EscalationSettingsDialog({
               >
                 <AccordionSummary
                   expandIcon={
-                    <Iconify icon="eva:chevron-right-fill" width={20} />
+                    <Iconify icon="eva:chevron-right-fill" width={18} />
                   }
                 >
                   <Typography typography="s1" fontWeight="fontWeightSemiBold">
@@ -633,7 +633,7 @@ export default function EscalationSettingsDialog({
               size="small"
               color="inherit"
               disabled={!editable || atDefaults}
-              startIcon={<Iconify icon="eva:refresh-outline" width={16} />}
+              startIcon={<Iconify icon="eva:refresh-outline" width={14} />}
               sx={{ mr: "auto", color: "text.secondary" }}
               onClick={() => applyValues(defaults)}
             >

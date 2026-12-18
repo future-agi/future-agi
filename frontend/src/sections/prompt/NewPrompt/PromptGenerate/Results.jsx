@@ -125,7 +125,7 @@ const Results = ({ resultState, output }) => {
                 <Typography
                   color="text.disabled"
                   fontWeight={600}
-                  fontSize={12}
+                  fontSize={11}
                   margin={"10px 0"}
                 >
                   Introduction

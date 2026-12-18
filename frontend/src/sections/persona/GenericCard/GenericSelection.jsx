@@ -28,7 +28,7 @@ const GenericSelection = ({ selected, onToggleSelect }) => {
       <ShowComponent condition={selected}>
         <SvgColor
           src="/assets/icons/ic_check.svg"
-          sx={{ width: "15px", height: "15px", color: "common.white" }}
+          sx={{ width: "14px", height: "14px", color: "common.white" }}
         />
       </ShowComponent>
     </Box>

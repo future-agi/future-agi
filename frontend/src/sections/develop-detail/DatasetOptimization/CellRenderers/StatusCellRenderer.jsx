@@ -78,7 +78,7 @@ const StatusCellRenderer = ({ value, data }) => {
           >
             <SvgColor
               src="/assets/icons/ic_refresh.svg"
-              sx={{ width: 16, height: 16, color: "text.primary" }}
+              sx={{ width: 14, height: 14, color: "text.primary" }}
             />
           </StyledIconButton>
         </CustomTooltip>

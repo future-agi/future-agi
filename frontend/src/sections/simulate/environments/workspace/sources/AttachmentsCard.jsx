@@ -78,7 +78,7 @@ export default function AttachmentsCard({ envId, files, prepared, failed }) {
               <Stack direction="row" alignItems="center" spacing={1}>
                 <Iconify
                   icon="solar:file-text-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography

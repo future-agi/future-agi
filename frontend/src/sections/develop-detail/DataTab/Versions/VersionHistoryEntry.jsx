@@ -123,7 +123,7 @@ const VersionHistoryEntry = ({
               color: "primary.contrastText",
               typography: "s3",
               fontWeight: 600,
-              lineHeight: "18px",
+              lineHeight: "16px",
               textAlign: "center",
               flexShrink: 0,
             }}
@@ -201,7 +201,7 @@ const VersionHistoryEntry = ({
           }}
           sx={{ p: 0.25, color: "text.secondary" }}
         >
-          <Iconify icon="solar:menu-dots-linear" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={16} />
         </IconButton>
       </Stack>
 
@@ -336,7 +336,7 @@ const VersionHistoryEntry = ({
             sx={{ typography: "s1" }}
           >
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon={m.icon} width={18} />
+              <Iconify icon={m.icon} width={16} />
             </ListItemIcon>
             {m.key === "view" && version.is_latest
               ? "View latest"

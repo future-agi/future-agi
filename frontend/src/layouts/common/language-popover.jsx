@@ -38,7 +38,7 @@ export default function LanguagePopover() {
       >
         <Iconify
           icon={currentLang.icon}
-          sx={{ borderRadius: 0.65, width: 28 }}
+          sx={{ borderRadius: 0.65, width: 25 }}
         />
       </IconButton>
 
@@ -55,7 +55,7 @@ export default function LanguagePopover() {
           >
             <Iconify
               icon={option.icon}
-              sx={{ borderRadius: 0.65, width: 28 }}
+              sx={{ borderRadius: 0.65, width: 25 }}
             />
 
             {option.label}

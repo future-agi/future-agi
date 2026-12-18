@@ -205,7 +205,7 @@ const CatalogueCard = forwardRef(function CatalogueCard(
                 variant="outlined"
                 color="inherit"
                 endIcon={
-                  <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                  <Iconify icon="solar:arrow-right-up-linear" width={12} />
                 }
                 sx={ACTION_BTN_SX}
               >

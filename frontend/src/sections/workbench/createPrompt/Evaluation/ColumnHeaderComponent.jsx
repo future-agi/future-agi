@@ -71,8 +71,8 @@ const CustomWorkbenchEvaluationColumn = (props) => {
                 buttonIcon={
                   <Iconify
                     icon="solar:graph-linear"
-                    width="16px"
-                    height="16px"
+                    width="14px"
+                    height="14px"
                     sx={{
                       // cursor: "pointer",
                       color: "text.primary",
@@ -145,7 +145,7 @@ const CustomWorkbenchEvaluationColumn = (props) => {
         }}
         startIcon={
           <SvgColor
-            width={16}
+            width={14}
             src="/assets/icons/action_buttons/ic_add.svg"
             color="primary.main"
             sx={{}}
@@ -215,7 +215,7 @@ const CustomWorkbenchEvaluationColumn = (props) => {
           }
         >
           <SvgColor
-            width={16}
+            width={14}
             src="/assets/icons/ic_delete.svg"
             color="text.primary"
             sx={{}}

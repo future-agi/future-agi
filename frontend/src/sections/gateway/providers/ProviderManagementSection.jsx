@@ -311,7 +311,7 @@ export default function ProviderManagementSection() {
               data-testid="providers-more-actions-btn"
               size="small"
             >
-              <Iconify icon="solar:menu-dots-bold" width={18} />
+              <Iconify icon="solar:menu-dots-bold" width={16} />
             </IconButton>
           </Tooltip>
           <Menu

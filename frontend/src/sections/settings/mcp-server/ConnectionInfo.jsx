@@ -85,7 +85,7 @@ export default function ConnectionInfo({ config }) {
                     size="small"
                     onClick={() => handleCopy(mcpUrl, "MCP URL")}
                   >
-                    <Iconify icon="solar:copy-linear" width={20} />
+                    <Iconify icon="solar:copy-linear" width={18} />
                   </IconButton>
                 </Tooltip>
               </InputAdornment>
@@ -96,7 +96,7 @@ export default function ConnectionInfo({ config }) {
         <Box display="flex" alignItems="center" gap={1}>
           <Iconify
             icon="solar:shield-check-linear"
-            width={20}
+            width={18}
             sx={{ color: "success.main" }}
           />
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>

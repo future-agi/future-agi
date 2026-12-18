@@ -18,7 +18,7 @@ const ScenarioNameCellRenderer = ({ data }) => {
       <Typography
         variant="body2"
         fontWeight={600}
-        sx={{ fontSize: "12px", color: "text.primary" }}
+        sx={{ fontSize: "11px", color: "text.primary" }}
       >
         {name}
       </Typography>
@@ -27,7 +27,7 @@ const ScenarioNameCellRenderer = ({ data }) => {
         variant="caption"
         color="text.secondary"
         sx={{
-          fontSize: "12px",
+          fontSize: "11px",
           overflow: "hidden",
           textOverflow: "ellipsis",
           whiteSpace: "nowrap",

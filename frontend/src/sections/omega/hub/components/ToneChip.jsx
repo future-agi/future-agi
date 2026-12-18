@@ -37,7 +37,7 @@ export default function ToneChip({
         color: (theme) => toneColor(theme, tone),
         typography: "s3",
         fontWeight: 600,
-        lineHeight: "18px",
+        lineHeight: "16px",
         whiteSpace: "nowrap",
         maxWidth: "100%",
         overflow: "hidden",

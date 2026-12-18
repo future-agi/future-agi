@@ -191,7 +191,7 @@ function HeaderCell(props) {
       {sort && (
         <Iconify
           icon={sort === "asc" ? "solar:arrow-up-linear" : "solar:arrow-down-linear"}
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
       )}
@@ -382,7 +382,7 @@ function RunCell({ data, colDef }) {
             }}
           >
             {run.is_pinned_baseline && (
-              <Iconify icon="solar:book-bookmark-linear" width={12} />
+              <Iconify icon="solar:book-bookmark-linear" width={11} />
             )}
             Baseline
           </Typography>
@@ -1027,7 +1027,7 @@ const AllRunsTable = ({
                           : "solar:chart-2-linear"
                         : "solar:table-linear"
                     }
-                    width={16}
+                    width={14}
                   />
                 }
                 onClick={() => onChart?.(view === "table" ? "radar" : "table")}

@@ -273,7 +273,7 @@ const ChatRightPanel = ({
                 size="small"
                 disabled={data?.status !== TestRunExecutionStatus.COMPLETED}
                 startIcon={
-                  <Iconify icon="solar:transfer-horizontal-linear" width={14} />
+                  <Iconify icon="solar:transfer-horizontal-linear" width={13} />
                 }
                 onClick={() => onCompareBaseline(true)}
                 sx={{
@@ -376,7 +376,7 @@ const ChatRightPanel = ({
                   <Button
                     size="small"
                     variant="outlined"
-                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     onClick={() => onAction("annotate")}
                     sx={{
                       borderColor: "divider",

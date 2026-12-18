@@ -138,7 +138,7 @@ export default function HistoryEntry({
               color: "text.secondary",
             }}
           >
-            <Iconify icon={KIND_ICON[piece]} width={15} />
+            <Iconify icon={KIND_ICON[piece]} width={14} />
           </Box>
           <Box flex={1} minWidth={0}>
             <Stack
@@ -203,7 +203,7 @@ export default function HistoryEntry({
           onClick={(e) => setMenu(e.currentTarget)}
           sx={{ mt: 1.25 }}
         >
-          <Iconify icon="solar:menu-dots-bold" width={16} />
+          <Iconify icon="solar:menu-dots-bold" width={14} />
         </IconButton>
       </Stack>
       <Collapse in={refused} unmountOnExit timeout={reduceMotion ? 0 : "auto"}>

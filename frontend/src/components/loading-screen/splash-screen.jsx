@@ -79,7 +79,7 @@ export default function SplashScreen({ sx, ...other }) {
     >
       <SvgColor
         src="/favicon/logo.svg"
-        sx={{ width: 32, height: 32, color: "primary.main" }}
+        sx={{ width: 29, height: 29, color: "primary.main" }}
       />
       <Typography variant="m1" fontWeight={600} color="text.primary">
         Future AGI

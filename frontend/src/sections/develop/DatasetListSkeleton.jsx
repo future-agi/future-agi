@@ -103,8 +103,8 @@ const DatasetListSkeleton = ({ phone, bars, rail }) => (
       <Typography
         role="status"
         sx={{
-          fontSize: 12,
-          lineHeight: "18px",
+          fontSize: 11,
+          lineHeight: "16px",
           color: "text.secondary",
           ...(phone ? { mb: 1 } : {}),
         }}

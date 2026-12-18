@@ -112,7 +112,7 @@ const ViewDetailsModal = ({ open, onClose, selectedViewDetail, title }) => {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={20}
+              width={18}
               color="text.secondary"
             />
             <Typography
@@ -312,7 +312,7 @@ const ViewDetailsModal = ({ open, onClose, selectedViewDetail, title }) => {
                     <Iconify
                       icon="solar:danger-triangle-linear"
                       color="status.danger.fg"
-                      width={20}
+                      width={18}
                     />
                     <Typography
                       color="status.danger.fg"
@@ -390,7 +390,7 @@ const ViewDetailsModal = ({ open, onClose, selectedViewDetail, title }) => {
                     })()}
                 </Box>
               ) : (
-                <Typography fontSize="12px" color="text.primary">
+                <Typography fontSize="11px" color="text.primary">
                   No errors found.
                 </Typography>
               )}

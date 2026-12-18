@@ -130,7 +130,7 @@ export default function DataTablePagination({
         onClick={() => onPageChange?.(page - 1)}
         aria-label="Previous page"
       >
-        <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+        <Iconify icon="solar:alt-arrow-left-linear" width={18} />
       </IconButton>
       <IconButton
         size="small"
@@ -138,7 +138,7 @@ export default function DataTablePagination({
         onClick={() => onPageChange?.(page + 1)}
         aria-label="Next page"
       >
-        <Iconify icon="solar:alt-arrow-right-linear" width={20} />
+        <Iconify icon="solar:alt-arrow-right-linear" width={18} />
       </IconButton>
     </Box>
   );

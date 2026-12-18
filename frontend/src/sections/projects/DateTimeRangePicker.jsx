@@ -53,7 +53,7 @@ const DateTimeRangePicker = ({
     setDateOption(newOption);
   };
   const getButtonStyles = (selected, isFirst = false, isLast = false) => ({
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: selected ? 600 : 400,
     color: selected ? "primary.main" : "text.primary",
     backgroundColor: selected ? "action.hover" : "transparent",
@@ -154,7 +154,7 @@ const DateTimeRangePicker = ({
           disableRipple
         >
           {dateOption === "Custom" && startDate && endDate ? (
-            <Iconify icon="solar:calendar-linear" height={16} width={16} />
+            <Iconify icon="solar:calendar-linear" height={14} width={14} />
           ) : null}
           {startDate && endDate && dateOption === "Custom"
             ? `${startDate} - ${endDate}`

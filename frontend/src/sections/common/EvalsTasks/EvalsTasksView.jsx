@@ -332,8 +332,8 @@ const EvalsTasksView = ({ observeId = null }) => {
                     <SvgColor
                       src="/assets/icons/action_buttons/ic_column.svg"
                       sx={{
-                        height: "16px",
-                        width: "16px",
+                        height: "14px",
+                        width: "14px",
                         color: "text.primary",
                       }}
                     />
@@ -373,7 +373,7 @@ const EvalsTasksView = ({ observeId = null }) => {
                       <Iconify
                         icon="solar:add-linear"
                         color="primary"
-                        width="20px"
+                        width="18px"
                       />
                     }
                     variant="contained"

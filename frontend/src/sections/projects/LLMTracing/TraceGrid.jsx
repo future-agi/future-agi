@@ -240,7 +240,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
           <Box
             component="span"
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: 500,
               lineHeight: 1.35,
               color: "text.primary",
@@ -263,7 +263,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
             gap: 0.5,
             flexShrink: 0,
             whiteSpace: "nowrap",
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             color: statusColor,
           }}
@@ -291,7 +291,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
           <Box
             component="span"
             aria-hidden="true"
-            sx={{ fontSize: 14, lineHeight: 1 }}
+            sx={{ fontSize: 13, lineHeight: 1 }}
           >
             ☆
           </Box>
@@ -315,7 +315,7 @@ const TracePhoneCard = React.memo(function TracePhoneCard({
             minWidth: 0,
             overflow: "hidden",
             color: "text.secondary",
-            fontSize: 12,
+            fontSize: 11,
             fontVariantNumeric: "tabular-nums",
           }}
         >
@@ -431,7 +431,7 @@ const TraceGrid = React.forwardRef(
         wrapperBorder: { width: 0 },
         wrapperBorderRadius: 0,
         rowBorder: { width: 1, color: theme.palette.border.subtle },
-        headerFontSize: "13px",
+        headerFontSize: "12px",
         headerFontWeight: 500,
         headerBackgroundColor: "transparent",
         headerTextColor: theme.palette.text.primary,
@@ -1498,7 +1498,7 @@ const TraceGrid = React.forwardRef(
             sx={{
               px: 1.5,
               py: 0.75,
-              fontSize: 12,
+              fontSize: 11,
               color: "warning.main",
               bgcolor: "warning.lighter",
               borderBottom: "1px solid",

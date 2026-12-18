@@ -68,28 +68,28 @@ const SaveViewPopover = ({
         <Box sx={{ flex: 1 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.primary",
               fontFamily: "'IBM Plex Sans', sans-serif",
-              lineHeight: "22px",
+              lineHeight: "20px",
             }}
           >
             Save view
           </Typography>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               fontFamily: "'IBM Plex Sans', sans-serif",
-              lineHeight: "18px",
+              lineHeight: "16px",
             }}
           >
             Save your current trace view for quick access later.
           </Typography>
         </Box>
         <IconButton size="small" onClick={handleClose}>
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Box>
 
@@ -121,7 +121,7 @@ const SaveViewPopover = ({
           autoFocus
           InputLabelProps={{
             sx: {
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.secondary",
@@ -129,7 +129,7 @@ const SaveViewPopover = ({
           }}
           InputProps={{
             sx: {
-              fontSize: 12,
+              fontSize: 11,
               fontFamily: "'IBM Plex Sans', sans-serif",
               borderRadius: "4px",
             },

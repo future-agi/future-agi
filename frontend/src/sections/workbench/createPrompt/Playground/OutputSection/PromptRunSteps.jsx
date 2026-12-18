@@ -66,7 +66,7 @@ function Mono({ children }) {
       component="span"
       sx={{
         fontFamily: "ui-monospace, SFMono-Regular, monospace",
-        fontSize: 12,
+        fontSize: 11,
         wordBreak: "break-word",
       }}
     >
@@ -109,7 +109,7 @@ function JsonToggle({ label, value, open, onToggle }) {
             bgcolor: "background.neutral",
             maxHeight: 220,
             overflow: "auto",
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "ui-monospace, SFMono-Regular, monospace",
           }}
         >
@@ -180,7 +180,7 @@ function StepRow({ step, last, ms }) {
               bgcolor: "background.neutral",
               maxHeight: 220,
               overflow: "auto",
-              fontSize: 12,
+              fontSize: 11,
               fontFamily: "ui-monospace, SFMono-Regular, monospace",
             }}
           >
@@ -200,7 +200,7 @@ function StepRow({ step, last, ms }) {
       <Stack alignItems="center" sx={{ flexShrink: 0, width: 20 }}>
         <Iconify
           icon={k.icon}
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", mt: "2px" }}
         />
         {last ? null : (
@@ -246,7 +246,7 @@ function RequestDialog({ open, onClose, request }) {
             bgcolor: "background.neutral",
             maxHeight: "60vh",
             overflow: "auto",
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "ui-monospace, SFMono-Regular, monospace",
           }}
         >
@@ -316,7 +316,7 @@ export default function PromptRunSteps({
       >
         <Iconify
           icon="solar:info-circle-linear"
-          width={16}
+          width={14}
           sx={{ color: "warning.main", flexShrink: 0, mt: "3px" }}
         />
         <Typography

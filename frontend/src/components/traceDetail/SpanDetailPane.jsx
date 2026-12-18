@@ -243,7 +243,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
         <Typography
           variant="body2"
           sx={{
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: 500,
             fontFamily: "'IBM Plex Sans', sans-serif",
             flex: 1,
@@ -261,7 +261,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
                 setLocalViewMode(mode);
               }}
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 px: 0.75,
                 py: 0.15,
                 cursor: "pointer",
@@ -282,7 +282,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
             copyText(displayText);
           }}
         >
-          <Iconify icon="solar:copy-linear" width={14} color="text.disabled" />
+          <Iconify icon="solar:copy-linear" width={13} color="text.disabled" />
         </IconButton>
         <Iconify
           icon={
@@ -290,7 +290,7 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
               ? "solar:alt-arrow-up-linear"
               : "solar:alt-arrow-down-linear"
           }
-          width={16}
+          width={14}
           sx={{ color: "text.disabled", ml: 0.25 }}
         />
       </Stack>
@@ -306,14 +306,14 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
             border: "1px solid",
             borderColor: "divider",
             borderRadius: "4px",
-            fontSize: 12,
+            fontSize: 11,
             fontFamily: "'Inter', sans-serif",
             color: "text.primary",
             maxHeight: 300,
             overflow: "auto",
             whiteSpace: "pre-wrap",
             wordBreak: "break-word",
-            lineHeight: "18px",
+            lineHeight: "16px",
           }}
         >
           {effectiveViewMode === "json" ||
@@ -325,8 +325,8 @@ const ContentCard = ({ title, content, viewMode = "markdown" }) => {
                 margin: 0,
                 padding: 0,
                 background: "transparent",
-                fontSize: "12px",
-                lineHeight: "18px",
+                fontSize: "11px",
+                lineHeight: "16px",
                 fontFamily: "'IBM Plex Mono', 'Fira Code', monospace",
               }}
               wrapLongLines
@@ -476,7 +476,7 @@ const JsonPreviewBlock = ({
           <>
             <Iconify
               icon="solar:magnifier-linear"
-              width={14}
+              width={13}
               color="text.disabled"
             />
             <Box
@@ -488,7 +488,7 @@ const JsonPreviewBlock = ({
                 border: "none",
                 outline: "none",
                 flex: 1,
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.primary",
                 bgcolor: "transparent",
                 py: 0.15,
@@ -498,7 +498,7 @@ const JsonPreviewBlock = ({
             {activeSearch && (
               <Typography
                 variant="caption"
-                sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}
+                sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}
               >
                 {matchCount} match{matchCount !== 1 ? "es" : ""}
               </Typography>
@@ -511,7 +511,7 @@ const JsonPreviewBlock = ({
             copyText(jsonString);
           }}
         >
-          <Iconify icon="solar:copy-linear" width={14} color="text.disabled" />
+          <Iconify icon="solar:copy-linear" width={13} color="text.disabled" />
         </IconButton>
       </Stack>
 
@@ -522,7 +522,7 @@ const JsonPreviewBlock = ({
           // inside the Preview pane and traps the wheel there.
           overflowX: "auto",
           p: 1,
-          fontSize: 12,
+          fontSize: 11,
           "& > div": {
             fontFamily: "monospace !important",
             backgroundColor: "transparent !important",
@@ -678,7 +678,7 @@ const LogViewRow = ({
         {/* Expand chevron */}
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.disabled",
             mr: 0.5,
@@ -715,7 +715,7 @@ const LogViewRow = ({
           >
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 color: cfg.color,
                 textTransform: "none",
@@ -729,7 +729,7 @@ const LogViewRow = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
               color: hasError ? "error.main" : "text.primary",
               lineHeight: 1.2,
@@ -742,7 +742,7 @@ const LogViewRow = ({
           <ContentUnavailableChip sides={span?.content_unavailable} compact />
           {childCount > 0 && (
             <Typography
-              sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}
+              sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}
             >
               {childCount} {childCount === 1 ? "item" : "items"}
             </Typography>
@@ -752,7 +752,7 @@ const LogViewRow = ({
         {/* Depth */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.disabled",
             width: 40,
             textAlign: "right",
@@ -765,7 +765,7 @@ const LogViewRow = ({
         {/* Start */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.disabled",
             fontFamily: "monospace",
             width: 56,
@@ -780,7 +780,7 @@ const LogViewRow = ({
         {/* Duration */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             fontWeight: 500,
             width: 56,
@@ -795,7 +795,7 @@ const LogViewRow = ({
         {/* Evals */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: evalCount > 0 ? "text.primary" : "text.disabled",
             width: 36,
             textAlign: "right",
@@ -809,7 +809,7 @@ const LogViewRow = ({
         {/* Annotations */}
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: annotationCount > 0 ? "text.primary" : "text.disabled",
             width: 36,
             textAlign: "right",
@@ -875,7 +875,7 @@ const LogViewRow = ({
           ) : (
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.disabled",
                 py: 1,
                 textAlign: "center",
@@ -1006,7 +1006,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={14}
+            width={13}
             color="text.disabled"
           />
           <Box
@@ -1018,7 +1018,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
               border: "none",
               outline: "none",
               flex: 1,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               bgcolor: "transparent",
               py: 0.15,
@@ -1045,7 +1045,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
               sx={{
                 px: 1,
                 py: 0.25,
-                fontSize: 12,
+                fontSize: 11,
                 cursor: "pointer",
                 fontWeight: logViewMode === mode ? 500 : 400,
                 bgcolor:
@@ -1073,7 +1073,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
           >
             <Iconify
               icon="solar:notes-linear"
-              width={14}
+              width={13}
               color="text.primary"
             />
           </IconButton>
@@ -1101,7 +1101,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
                   ? "solar:chevrons-down-up-linear"
                   : "solar:chevrons-up-down-linear"
               }
-              width={14}
+              width={13}
               color="text.primary"
             />
           </IconButton>
@@ -1118,7 +1118,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
               borderColor: "divider",
             }}
           >
-            <Iconify icon="solar:copy-linear" width={14} color="text.primary" />
+            <Iconify icon="solar:copy-linear" width={13} color="text.primary" />
           </IconButton>
         </CustomTooltip>
       </Stack>
@@ -1139,7 +1139,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         <Typography
           sx={{
             flex: 1,
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1150,7 +1150,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1163,7 +1163,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1177,7 +1177,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1191,7 +1191,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1205,7 +1205,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.disabled",
             textTransform: "none",
@@ -1223,7 +1223,7 @@ const LogViewTable = ({ allSpans, traceStartTime, drawerOpen = true }) => {
       <Box sx={{ flex: 1, overflow: "auto" }}>
         {filtered.length === 0 ? (
           <Box sx={{ p: 3, textAlign: "center" }}>
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               {q ? `No observations match "${q}"` : "No observations"}
             </Typography>
           </Box>
@@ -1294,7 +1294,7 @@ const InlineTagsRow = ({
     >
       <Iconify
         icon="solar:tag-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
 
@@ -1345,7 +1345,7 @@ const InlineTagsRow = ({
           <Button
             size="small"
             variant="text"
-            startIcon={<Iconify icon="solar:add-linear" width={12} />}
+            startIcon={<Iconify icon="solar:add-linear" width={11} />}
             onClick={() => setIsAdding(true)}
           >
             tag
@@ -1416,18 +1416,18 @@ const EvalCard = ({ ev, spanLabel }) => {
             icon={
               isPassing ? "solar:check-circle-bold" : "solar:close-circle-bold"
             }
-            width={14}
+            width={13}
             sx={{
               color: isPassing ? "success.dark" : "error.main",
               flexShrink: 0,
             }}
           />
           <Box sx={{ minWidth: 0 }}>
-            <Typography noWrap sx={{ fontSize: 12, fontWeight: 500 }}>
+            <Typography noWrap sx={{ fontSize: 11, fontWeight: 500 }}>
               {evalName}
             </Typography>
             {spanLabel && (
-              <Typography noWrap sx={{ fontSize: 12, color: "text.disabled" }}>
+              <Typography noWrap sx={{ fontSize: 11, color: "text.disabled" }}>
                 on {spanLabel}
               </Typography>
             )}
@@ -1443,7 +1443,7 @@ const EvalCard = ({ ev, spanLabel }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: isPassing ? "success.dark" : "error.main",
             }}
@@ -1457,7 +1457,7 @@ const EvalCard = ({ ev, spanLabel }) => {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
               color="text.disabled"
             />
           )}
@@ -1477,7 +1477,7 @@ const EvalCard = ({ ev, spanLabel }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "text.secondary",
               lineHeight: 1.5,
               whiteSpace: "pre-wrap",
@@ -1511,7 +1511,7 @@ const AnnotationsTabContent = ({ spanId, traceId, projectId, onAction }) => (
             <Button
               size="small"
               variant="outlined"
-              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              startIcon={<Iconify icon="solar:add-linear" width={13} />}
               onClick={(e) => onAction("annotate", e.currentTarget)}
               sx={{
                 borderColor: "divider",
@@ -1596,17 +1596,17 @@ const EventCard = ({ event }) => {
         >
           <Iconify
             icon="solar:danger-circle-linear"
-            width={20}
+            width={18}
             sx={{ color: "error.main" }}
           />
           <Typography
-            sx={{ fontSize: 13, fontWeight: 600, color: "error.main", flex: 1 }}
+            sx={{ fontSize: 12, fontWeight: 600, color: "error.main", flex: 1 }}
           >
             {exType || "Exception"}
           </Typography>
           {formattedTime && (
             <Typography
-              sx={{ fontSize: 12, color: "error.main", opacity: 0.7 }}
+              sx={{ fontSize: 11, color: "error.main", opacity: 0.7 }}
             >
               {formattedTime}
             </Typography>
@@ -1624,7 +1624,7 @@ const EventCard = ({ event }) => {
             }}
           >
             <Typography
-              sx={{ fontSize: 13, color: "text.primary", lineHeight: 1.5 }}
+              sx={{ fontSize: 12, color: "text.primary", lineHeight: 1.5 }}
             >
               {exMessage}
             </Typography>
@@ -1654,11 +1654,11 @@ const EventCard = ({ event }) => {
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={16}
+                width={14}
                 sx={{ color: "error.main" }}
               />
               <Typography
-                sx={{ fontSize: 12, fontWeight: 500, color: "error.main" }}
+                sx={{ fontSize: 11, fontWeight: 500, color: "error.main" }}
               >
                 Stack Trace
               </Typography>
@@ -1679,7 +1679,7 @@ const EventCard = ({ event }) => {
                         ? theme.palette.text.primary
                         : theme.palette.grey[300],
                     borderRadius: "6px",
-                    fontSize: 12,
+                    fontSize: 11,
                     fontFamily: "'IBM Plex Mono', monospace",
                     lineHeight: 1.6,
                     whiteSpace: "pre-wrap",
@@ -1721,16 +1721,16 @@ const EventCard = ({ event }) => {
       >
         <Iconify
           icon="solar:bell-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.disabled" }}
         />
         <Typography
-          sx={{ fontSize: 13, fontWeight: 600, color: "text.primary", flex: 1 }}
+          sx={{ fontSize: 12, fontWeight: 600, color: "text.primary", flex: 1 }}
         >
           {event?.name || "Event"}
         </Typography>
         {formattedTime && (
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             {formattedTime}
           </Typography>
         )}
@@ -1741,7 +1741,7 @@ const EventCard = ({ event }) => {
             <Box key={k} sx={{ display: "flex", gap: 1, py: 0.25 }}>
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 500,
                   color: "text.secondary",
                   minWidth: 120,
@@ -1752,7 +1752,7 @@ const EventCard = ({ event }) => {
               </Typography>
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.primary",
                   wordBreak: "break-word",
                 }}
@@ -1888,7 +1888,7 @@ export function SkillSpanSection({ span, projectId, beforeFirstLoad }) {
                   aria-label={SKILL_CARD.copyDigest}
                   onClick={copyDigest}
                 >
-                  <Iconify icon="solar:copy-linear" width={12} />
+                  <Iconify icon="solar:copy-linear" width={11} />
                 </IconButton>
               </Stack>
             </SkillCardRow>
@@ -2225,7 +2225,7 @@ const SpanDetailPane = ({
                 noWrap
                 title={span.name || "unnamed"}
                 sx={{
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: 500,
                   fontFamily: "'IBM Plex Sans', sans-serif",
                   minWidth: 0,
@@ -2241,7 +2241,7 @@ const SpanDetailPane = ({
               >
                 <Iconify
                   icon="solar:copy-linear"
-                  width={12}
+                  width={11}
                   color="text.disabled"
                 />
               </IconButton>
@@ -2259,7 +2259,7 @@ const SpanDetailPane = ({
                 sx={{
                   fontFamily: "monospace",
                   color: "text.secondary",
-                  fontSize: 12,
+                  fontSize: 11,
                   minWidth: 0,
                 }}
               >
@@ -2273,7 +2273,7 @@ const SpanDetailPane = ({
               >
                 <Iconify
                   icon="solar:copy-linear"
-                  width={12}
+                  width={11}
                   color="text.disabled"
                 />
               </IconButton>
@@ -2306,7 +2306,7 @@ const SpanDetailPane = ({
                   size="small"
                   variant="outlined"
                   endIcon={
-                    <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                    <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                   }
                   onClick={(e) => onAction("_open", e.currentTarget)}
                   sx={{
@@ -2371,7 +2371,7 @@ const SpanDetailPane = ({
             id={`${tabId}-${t.key}`}
             aria-controls={`${tabId}-panel`}
             value={t.key}
-            icon={<Iconify icon={t.icon} width={14} />}
+            icon={<Iconify icon={t.icon} width={13} />}
             iconPosition="start"
             label={t.label}
           />
@@ -2434,7 +2434,7 @@ const SpanDetailPane = ({
               >
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={14}
+                  width={13}
                   color="text.disabled"
                 />
                 <Box
@@ -2453,7 +2453,7 @@ const SpanDetailPane = ({
                     border: "none",
                     outline: "none",
                     flex: 1,
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.primary",
                     bgcolor: "transparent",
                     "&::placeholder": { color: "text.disabled" },
@@ -2469,7 +2469,7 @@ const SpanDetailPane = ({
                     <Typography
                       variant="caption"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: matchCount ? "text.secondary" : "text.disabled",
                         minWidth: 42,
                         textAlign: "right",
@@ -2486,7 +2486,7 @@ const SpanDetailPane = ({
                       onClick={prev}
                       aria-label="Previous match"
                     >
-                      <Iconify icon="solar:alt-arrow-up-linear" width={14} />
+                      <Iconify icon="solar:alt-arrow-up-linear" width={13} />
                     </IconButton>
                     <IconButton
                       size="small"
@@ -2494,7 +2494,7 @@ const SpanDetailPane = ({
                       onClick={next}
                       aria-label="Next match"
                     >
-                      <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                      <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                     </IconButton>
                   </Stack>
                 )}
@@ -2656,10 +2656,10 @@ const SpanDetailPane = ({
               <Box sx={{ textAlign: "center", py: 4, color: "text.secondary" }}>
                 <Iconify
                   icon="solar:bolt-linear"
-                  width={32}
+                  width={29}
                   sx={{ mb: 1, opacity: 0.4 }}
                 />
-                <Typography variant="body2" fontSize={12}>
+                <Typography variant="body2" fontSize={11}>
                   No events recorded
                 </Typography>
               </Box>
@@ -2743,7 +2743,7 @@ const AttrValueCell = ({
     );
   if (value === null || value === undefined) {
     return (
-      <Typography variant="caption" color="text.disabled" sx={{ fontSize: 12 }}>
+      <Typography variant="caption" color="text.disabled" sx={{ fontSize: 11 }}>
         null
       </Typography>
     );
@@ -2777,7 +2777,7 @@ const AttrValueCell = ({
         <Typography
           variant="caption"
           color="text.disabled"
-          sx={{ fontSize: 12 }}
+          sx={{ fontSize: 11 }}
         >
           empty {isArr ? "array" : "object"}
         </Typography>
@@ -2811,13 +2811,13 @@ const AttrValueCell = ({
                 ? "solar:alt-arrow-down-linear"
                 : "solar:alt-arrow-right-linear"
             }
-            width={12}
+            width={11}
             sx={{ color: "text.disabled" }}
           />
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ fontSize: 12 }}
+            sx={{ fontSize: 11 }}
           >
             {count} items
           </Typography>
@@ -2861,7 +2861,7 @@ const AttrValueCell = ({
     <Typography
       variant="caption"
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         color: typeof value === "string" ? "syntax.string" : "text.primary",
         wordBreak: "break-all",
       }}
@@ -2913,7 +2913,7 @@ const AttrNestedRow = ({ path, parts, value, spanId, traceId, audioCache }) => {
           variant="caption"
           fontWeight={500}
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             minWidth: 60,
             flexShrink: 0,
             color: "text.secondary",
@@ -3044,7 +3044,7 @@ const AttributesCard = ({
             <Typography
               variant="body2"
               sx={{
-                fontSize: 13,
+                fontSize: 12,
                 fontWeight: 500,
                 fontFamily: "'IBM Plex Sans', sans-serif",
                 flex: 1,
@@ -3061,7 +3061,7 @@ const AttributesCard = ({
             >
               <Iconify
                 icon="solar:copy-linear"
-                width={14}
+                width={13}
                 color="text.disabled"
               />
             </IconButton>
@@ -3081,7 +3081,7 @@ const AttributesCard = ({
                     ? "solar:alt-arrow-up-linear"
                     : "solar:alt-arrow-down-linear"
                 }
-                width={16}
+                width={14}
               />
             </IconButton>
           </Stack>
@@ -3106,7 +3106,7 @@ const AttributesCard = ({
                 >
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={12}
+                    width={11}
                     color="text.disabled"
                   />
                   <Box
@@ -3118,7 +3118,7 @@ const AttributesCard = ({
                       border: "none",
                       outline: "none",
                       flex: 1,
-                      fontSize: 12,
+                      fontSize: 11,
                       color: "text.primary",
                       bgcolor: "transparent",
                       py: 0.15,
@@ -3155,7 +3155,7 @@ const AttributesCard = ({
                   variant="caption"
                   sx={{
                     fontWeight: 600,
-                    fontSize: 12,
+                    fontSize: 11,
                     width: "40%",
                     flexShrink: 0,
                   }}
@@ -3164,7 +3164,7 @@ const AttributesCard = ({
                 </Typography>
                 <Typography
                   variant="caption"
-                  sx={{ fontWeight: 600, fontSize: 12, flex: 1 }}
+                  sx={{ fontWeight: 600, fontSize: 11, flex: 1 }}
                 >
                   Value
                 </Typography>
@@ -3235,7 +3235,7 @@ const AttributesCard = ({
                             width: "40%",
                             flexShrink: 0,
                             pt: 0.15,
-                            fontSize: 12,
+                            fontSize: 11,
                             color: "text.secondary",
                           }}
                         >
@@ -3250,7 +3250,7 @@ const AttributesCard = ({
                             <Typography
                               variant="caption"
                               color="text.disabled"
-                              sx={{ fontSize: 12 }}
+                              sx={{ fontSize: 11 }}
                             >
                               {isObj || isArr
                                 ? `empty ${isArr ? "array" : "object"}`

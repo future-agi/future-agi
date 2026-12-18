@@ -82,7 +82,7 @@ export default function RowMedia({
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={16}
+              width={14}
             />
           }
           // Over the block's bottom-right corner, so the collapsed block

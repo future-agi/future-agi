@@ -88,7 +88,7 @@ const InitialSetupOptions = ({ currentLabel, setCurrentLabel, data }) => {
           >
             <SvgColor
               aria-hidden
-              width={16}
+              width={14}
               src="/assets/icons/navbar/ic_evaluate.svg"
             />
             <Typography

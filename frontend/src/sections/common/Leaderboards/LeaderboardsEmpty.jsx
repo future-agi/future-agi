@@ -90,7 +90,7 @@ export default function LeaderboardsEmpty({ onNew, onTemplate }) {
         variant="contained"
         color="primary"
         size="small"
-        startIcon={<Iconify icon="solar:add-linear" width={20} />}
+        startIcon={<Iconify icon="solar:add-linear" width={18} />}
         onClick={onNew}
         sx={{ typography: "body2" }}
       >

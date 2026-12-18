@@ -73,7 +73,7 @@ const ConfirmRunEvaluations = ({
         }}
       >
         <Box display="flex" justifyContent="space-between" alignItems="center">
-          <Typography fontSize={16} fontWeight={600} color="text.primary">
+          <Typography fontSize={14} fontWeight={600} color="text.primary">
             {title ?? (
               <>
                 Are you sure you want to run the following evaluation
@@ -131,7 +131,7 @@ const ConfirmRunEvaluations = ({
               p={theme.spacing(1.5)}
               borderRadius="8px"
             >
-              <Typography fontSize={12} fontWeight={500}>
+              <Typography fontSize={11} fontWeight={500}>
                 {evalItem.name}
               </Typography>
               {evalsToRun.length > 1 && (
@@ -143,8 +143,8 @@ const ConfirmRunEvaluations = ({
                   <Iconify
                     icon="solar:close-linear"
                     color="text.primary"
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                   />
                 </IconButton>
               )}
@@ -166,7 +166,7 @@ const ConfirmRunEvaluations = ({
           onClick={onClose}
           size="small"
           sx={{
-            lineHeight: "18px",
+            lineHeight: "16px",
           }}
         >
           {cancelLabel}
@@ -179,7 +179,7 @@ const ConfirmRunEvaluations = ({
           onClick={handleConfirm}
           disabled={evalsToRun.length === 0}
           sx={{
-            lineHeight: "18px",
+            lineHeight: "16px",
           }}
         >
           {confirmLabel}

@@ -116,7 +116,7 @@ function Header({
           <SvgColor
             // @ts-ignore
             src="/assets/icons/ic_close.svg"
-            sx={{ height: "24px", width: "24px", bgcolor: "text.primary" }}
+            sx={{ height: "22px", width: "22px", bgcolor: "text.primary" }}
           />
         </IconButton>
       </Stack>

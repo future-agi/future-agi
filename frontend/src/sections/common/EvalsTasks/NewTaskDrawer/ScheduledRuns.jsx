@@ -133,7 +133,7 @@ const ScheduledRuns = ({ control, dayLimit, isEdit = false }) => {
                         >
                           <Iconify
                             icon="solar:alt-arrow-up-linear"
-                            width={20}
+                            width={18}
                             color="text.primary"
                           />
                         </IconButton>
@@ -148,7 +148,7 @@ const ScheduledRuns = ({ control, dayLimit, isEdit = false }) => {
                         >
                           <Iconify
                             icon="solar:alt-arrow-down-linear"
-                            width={20}
+                            width={18}
                             color="text.primary"
                           />
                         </IconButton>

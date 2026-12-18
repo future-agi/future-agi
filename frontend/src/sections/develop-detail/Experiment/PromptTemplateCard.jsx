@@ -239,8 +239,8 @@ const PromptTemplateCard = ({
               <IconButton size="small" onClick={onRemove}>
                 <SvgColor
                   sx={{
-                    height: "20px",
-                    width: "20px",
+                    height: "18px",
+                    width: "18px",
                     color: "text.primary",
                   }}
                   src={"/assets/icons/ic_delete.svg"}

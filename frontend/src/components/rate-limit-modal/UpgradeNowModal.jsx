@@ -137,7 +137,7 @@ function PlanCard({
           <Typography
             variant="subtitle1"
             mt={0.5}
-            fontSize={"16px"}
+            fontSize={"14px"}
             fontWeight="600"
             sx={{ minWidth: "fit-content", display: "flex", gap: 1 }}
           >
@@ -166,7 +166,7 @@ function PlanCard({
                 background: `linear-gradient(to right, ${theme.palette.primary.main}, ${theme.palette.pink[500]})`,
                 WebkitBackgroundClip: "text",
                 color: "transparent",
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 400,
               }}
             >
@@ -179,7 +179,7 @@ function PlanCard({
         {plan != PLAN_TYPES.CUSTOM && !isPaygPlan && (
           <Typography
             variant="h5"
-            sx={{ fontSize: "16px" }}
+            sx={{ fontSize: "14px" }}
             color={"text.primary"}
             fontWeight={600}
           >
@@ -187,7 +187,7 @@ function PlanCard({
             <Typography
               component="span"
               variant="body2"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
               fontWeight={400}
               color="text.primary"
             >
@@ -200,7 +200,7 @@ function PlanCard({
           <Box>
             <Typography
               variant="h5"
-              sx={{ fontSize: "16px" }}
+              sx={{ fontSize: "14px" }}
               color={"text.primary"}
               fontWeight={600}
             >
@@ -208,7 +208,7 @@ function PlanCard({
             </Typography>
             <Typography
               variant="body2"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
               fontWeight={400}
               color="text.primary"
             >
@@ -221,7 +221,7 @@ function PlanCard({
           <Typography
             variant="subtitle1"
             mt={0.5}
-            fontSize={"16px"}
+            fontSize={"14px"}
             color={"text.primary"}
             fontWeight={600}
           >
@@ -233,7 +233,7 @@ function PlanCard({
       {includesLowerTier && (
         <Typography
           variant="subtitle2"
-          fontSize={"12px"}
+          fontSize={"11px"}
           color={"text.primary"}
           fontWeight={600}
           sx={{ mt: 1 }}
@@ -292,7 +292,7 @@ function PlanCard({
         currentPlan == PLAN_TYPES.PRO) && (
         <Typography
           component="div"
-          fontSize={"12px"}
+          fontSize={"11px"}
           sx={{
             mt: 0.5,
           }}
@@ -385,7 +385,7 @@ const PricingDialog = ({ open, onClose, title, description }) => {
         >
           <Typography
             variant="body2"
-            fontSize="16px"
+            fontSize="14px"
             color="text.primary"
             fontWeight="600"
           >
@@ -405,7 +405,7 @@ const PricingDialog = ({ open, onClose, title, description }) => {
         </Box>
         <Typography
           variant="body2"
-          fontSize={"12px"}
+          fontSize={"11px"}
           color="text.secondary"
           sx={{ mb: 1 }}
         >

@@ -72,7 +72,7 @@ export const SingleTrackPlayer = ({ url, onInstance }) => {
                 width: "100%",
               }}
             >
-              <Iconify icon="svg-spinners:bars-scale" width={20} height={20} />
+              <Iconify icon="svg-spinners:bars-scale" width={18} height={18} />
               <Typography typography="s1" fontWeight="fontWeightMedium">
                 Painting sound waves...
               </Typography>

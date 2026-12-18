@@ -36,7 +36,7 @@ const MetadataItem = ({
         label={value}
         icon={
           iconSrc ? (
-            <SvgColor sx={{ width: 20, ...iconSx }} src={iconSrc} />
+            <SvgColor sx={{ width: 18, ...iconSx }} src={iconSrc} />
           ) : undefined
         }
         size="small"
@@ -55,7 +55,7 @@ const MetadataItem = ({
       />
     ) : (
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-        {iconSrc && <SvgColor sx={{ width: 20, ...iconSx }} src={iconSrc} />}
+        {iconSrc && <SvgColor sx={{ width: 18, ...iconSx }} src={iconSrc} />}
         <Typography
           typography="s2_1"
           color="text.secondary"

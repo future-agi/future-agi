@@ -140,7 +140,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
       theme: { mode: theme.palette.mode },
       xaxis: localTimeAxis({
         color: theme.palette.text.secondary,
-        fontSize: "12px",
+        fontSize: "11px",
         utc,
         categories: series.map((point) => point.timestamp || point.bucket),
       }),
@@ -148,7 +148,7 @@ const GuardrailAnalyticsTab = ({ gatewayId }) => {
         min: 0,
         forceNiceScale: true,
         labels: {
-          style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+          style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         },
       },
       stroke: { curve: "straight", width: 2 },

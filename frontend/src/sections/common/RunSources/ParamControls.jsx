@@ -75,7 +75,7 @@ function PromptField({ p, value, onChange, disabled }) {
             autoFocus
             inputProps={{
               "aria-label": p.label ?? p.name,
-              style: { fontFamily: "monospace", fontSize: 13 },
+              style: { fontFamily: "monospace", fontSize: 12 },
             }}
           />
         </DialogContent>

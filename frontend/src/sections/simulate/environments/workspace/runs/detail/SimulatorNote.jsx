@@ -18,7 +18,7 @@ export function SideNote({ note, reason }) {
     <Stack direction="row" spacing={1} sx={noteSx}>
       <Iconify
         icon="solar:shield-warning-bold"
-        width={16}
+        width={14}
         sx={{ color: purple, flexShrink: 0, mt: 0.25 }}
       />
       <Stack spacing={0.25} sx={{ minWidth: 0 }}>

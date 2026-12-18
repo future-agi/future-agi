@@ -470,7 +470,7 @@ const PrimaryGraph = ({
   const pillSx = {
     textTransform: "none",
     fontWeight: 500,
-    fontSize: 12,
+    fontSize: 11,
     fontFamily: "'IBM Plex Sans', sans-serif",
     height: 26,
     border: "1px solid",
@@ -1102,7 +1102,7 @@ const PrimaryGraph = ({
         type: "datetime",
         labels: {
           datetimeUTC: false,
-          style: { fontSize: "12px", colors: theme.palette.text.disabled },
+          style: { fontSize: "11px", colors: theme.palette.text.disabled },
           datetimeFormatter: {
             year: "yyyy",
             month: "MMM 'yy",
@@ -1123,7 +1123,7 @@ const PrimaryGraph = ({
           opposite: false,
           title: { text: undefined },
           labels: {
-            style: { fontSize: "12px", colors: theme.palette.text.disabled },
+            style: { fontSize: "11px", colors: theme.palette.text.disabled },
             formatter: (v) => {
               if (v == null) return "";
               if (v >= 1000000) return `${(v / 1000000).toFixed(1)}M`;
@@ -1141,7 +1141,7 @@ const PrimaryGraph = ({
           opposite: true,
           title: { text: undefined },
           labels: {
-            style: { fontSize: "12px", colors: theme.palette.text.disabled },
+            style: { fontSize: "11px", colors: theme.palette.text.disabled },
             formatter: (v) => (v != null ? Math.round(v).toLocaleString() : ""),
             offsetX: 4,
           },
@@ -1214,7 +1214,7 @@ const PrimaryGraph = ({
       >
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Typography
-            sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+            sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
           >
             {graphLabel}
           </Typography>
@@ -1241,18 +1241,18 @@ const PrimaryGraph = ({
               border: "1px solid",
               borderColor: "divider",
               borderRadius: "6px",
-              fontSize: 12,
+              fontSize: 11,
               gap: 0.5,
               maxWidth: 160,
               "&:hover": { borderColor: "text.disabled" },
             }}
           >
-            <Typography noWrap sx={{ fontSize: 12, maxWidth: 120 }}>
+            <Typography noWrap sx={{ fontSize: 11, maxWidth: 120 }}>
               {metricDef.label}
             </Typography>
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={14}
+              width={13}
               sx={{ flexShrink: 0, color: "text.secondary" }}
             />
           </ButtonBase>
@@ -1260,7 +1260,7 @@ const PrimaryGraph = ({
             <Typography
               data-testid="graph-metric-statistic"
               noWrap
-              sx={{ fontSize: 12, color: "text.secondary" }}
+              sx={{ fontSize: 11, color: "text.secondary" }}
             >
               ({statisticLabel})
             </Typography>
@@ -1306,12 +1306,12 @@ const PrimaryGraph = ({
                       <InputAdornment position="start">
                         <Iconify
                           icon="solar:magnifier-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.disabled" }}
                         />
                       </InputAdornment>
                     ),
-                    sx: { fontSize: 12, height: 32 },
+                    sx: { fontSize: 11, height: 32 },
                   },
                 }}
               />
@@ -1326,7 +1326,7 @@ const PrimaryGraph = ({
                   <Box key={groupKey}>
                     <Typography
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         color: "text.disabled",
                         textTransform: "none",
@@ -1364,14 +1364,14 @@ const PrimaryGraph = ({
                       >
                         <Typography
                           noWrap
-                          sx={{ fontSize: 12, flex: 1, maxWidth: 180 }}
+                          sx={{ fontSize: 11, flex: 1, maxWidth: 180 }}
                         >
                           {m.label}
                         </Typography>
                         {m.unit && (
                           <Typography
                             sx={{
-                              fontSize: 12,
+                              fontSize: 11,
                               color: "text.disabled",
                               flexShrink: 0,
                             }}
@@ -1387,7 +1387,7 @@ const PrimaryGraph = ({
               {Object.keys(filteredGroups).length === 0 && (
                 <Typography
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.disabled",
                     textAlign: "center",
                     py: 2,
@@ -1434,9 +1434,9 @@ const PrimaryGraph = ({
                 ref={dateButtonRef}
                 variant="outlined"
                 size="small"
-                startIcon={<Iconify icon="solar:calendar-linear" width={16} />}
+                startIcon={<Iconify icon="solar:calendar-linear" width={14} />}
                 endIcon={
-                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                 }
                 onClick={(e) => setDateAnchor(e.currentTarget)}
                 sx={pillSx}
@@ -1488,10 +1488,10 @@ const PrimaryGraph = ({
                   startIcon={
                     hasActiveFilter ? (
                       <Badge variant="dot" color="error" overlap="circular">
-                        <Iconify icon="solar:filter-linear" width={16} />
+                        <Iconify icon="solar:filter-linear" width={14} />
                       </Badge>
                     ) : (
-                      <Iconify icon="solar:filter-linear" width={16} />
+                      <Iconify icon="solar:filter-linear" width={14} />
                     )
                   }
                   onClick={(e) => onFilterToggle(e)}
@@ -1541,7 +1541,7 @@ const PrimaryGraph = ({
                 bgcolor: lineColor,
               }}
             />
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               {lineSeriesName}
             </Typography>
           </Box>
@@ -1554,7 +1554,7 @@ const PrimaryGraph = ({
                 bgcolor: barColor,
               }}
             />
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               Traffic
             </Typography>
           </Box>
@@ -1565,7 +1565,7 @@ const PrimaryGraph = ({
       {graphStatusMessage && displaySnapshot ? (
         <Typography
           role="status"
-          sx={{ px: 1, fontSize: 12, color: "text.secondary" }}
+          sx={{ px: 1, fontSize: 11, color: "text.secondary" }}
         >
           {graphStatusMessage}
         </Typography>
@@ -1600,7 +1600,7 @@ const PrimaryGraph = ({
             justifyContent: "center",
           }}
         >
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             {graphStatusMessage || "No data available for this time range"}
           </Typography>
         </Box>

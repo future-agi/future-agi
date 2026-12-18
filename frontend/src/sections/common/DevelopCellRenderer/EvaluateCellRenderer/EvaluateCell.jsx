@@ -83,14 +83,14 @@ const EvaluateCell = ({
         display: "inline-flex",
         alignItems: "center",
         gap: 0.5,
-        fontSize: "12px",
+        fontSize: "11px",
         fontWeight: 500,
         color: "text.tertiary",
         cursor: "pointer",
         "&:hover": { color: "text.primary" },
       }}
     >
-      <Iconify icon="solar:graph-linear" width={12} />
+      <Iconify icon="solar:graph-linear" width={11} />
       {`${parsedValueInfos?.children?.length ?? 0} children`}
     </Typography>
   ) : null;

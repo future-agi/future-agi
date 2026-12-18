@@ -22,8 +22,8 @@ export default function JsonBlock({ value, maxHeight = 320, label }) {
         bgcolor: "background.neutral",
         color: "text.primary",
         fontFamily: GATEWAY_MONO,
-        fontSize: 12,
-        lineHeight: "18px",
+        fontSize: 11,
+        lineHeight: "16px",
         whiteSpace: "pre-wrap",
         wordBreak: "break-word",
       }}

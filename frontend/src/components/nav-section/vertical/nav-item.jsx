@@ -61,7 +61,7 @@ const NavItem = forwardRef(
     const inLink = !hasChild && !disabled;
     // A row is 24 px in the desktop sidebar; the phone drawer asks for a
     // taller row (rowHeight) so each one is a full tap target.
-    const linkHeight = rowHeight ? `${rowHeight}px` : "24px";
+    const linkHeight = rowHeight ? `${rowHeight}px` : "22px";
 
     // `tooltip`: what the item opens, on hover only (no caption line). It
     // describes the link, which keeps its title as its name. A title the row
@@ -186,7 +186,7 @@ const NavItem = forwardRef(
 
         {hasChild && (
           <Iconify
-            width={16}
+            width={14}
             className="arrow"
             icon={
               open
@@ -343,15 +343,15 @@ const StyledNavItem = styled(ListItemButton, {
       }),
     },
     icon: {
-      width: 14,
-      height: 14,
+      width: 13,
+      height: 13,
       flexShrink: 0,
       color: active ? theme.palette.text.primary : theme.palette.action.active,
     },
     label: {
       ...noWrapStyles,
-      fontSize: "12px",
-      lineHeight: "20px",
+      fontSize: "11px",
+      lineHeight: "18px",
       fontWeight: 400,
       textTransform: "none",
     },
@@ -383,16 +383,16 @@ const StyledNavItem = styled(ListItemButton, {
     // Root item
     ...(!subItem && {
       ...baseStyles.item,
-      minHeight: 24,
+      minHeight: 22,
       "& .icon": {
         ...baseStyles.icon,
         "& > span": {
-          height: "14px",
-          width: "14px",
+          height: "13px",
+          width: "13px",
         },
         "& svg": {
-          width: "14px",
-          height: "14px",
+          width: "13px",
+          height: "13px",
         },
       },
       "& .sub-icon": {

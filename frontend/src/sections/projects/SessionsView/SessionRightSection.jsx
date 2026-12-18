@@ -23,7 +23,7 @@ const SessionRightSection = React.forwardRef(
         <IconButton>
           <SvgColor
             src="/assets/icons/action_buttons/ic_column.svg"
-            sx={{ height: "18px", width: "18px", color: "text.primary" }}
+            sx={{ height: "16px", width: "16px", color: "text.primary" }}
           />
         </IconButton>
       </Button>

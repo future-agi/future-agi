@@ -110,7 +110,7 @@ export function UploadsUnavailableText() {
 
 const CODE_SX = {
   fontFamily: "monospace",
-  fontSize: 12,
+  fontSize: 11,
   color: "text.primary",
   bgcolor: "background.neutral",
   borderRadius: 0.5,

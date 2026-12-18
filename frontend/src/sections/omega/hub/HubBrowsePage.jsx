@@ -92,7 +92,7 @@ const KBD_SX = {
   color: "text.secondary",
   fontFamily: "inherit",
   typography: "s2",
-  lineHeight: "18px",
+  lineHeight: "16px",
 };
 
 // The "/" hint is left out on a page as narrow as a phone's, which has no

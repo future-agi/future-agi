@@ -443,7 +443,7 @@ const ObserveHeader = ({
             size="small"
             onClick={handleBack}
             startIcon={
-              <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+              <Iconify icon="solar:alt-arrow-left-linear" width={14} />
             }
             /* Never squeezed by the row: the icon and label stay inside its border. */
             sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
@@ -509,7 +509,7 @@ const ObserveHeader = ({
                 sx={{
                   paddingX: theme.spacing(1),
                   paddingBottom: theme.spacing(0.5),
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                 }}
@@ -607,12 +607,12 @@ const ObserveHeader = ({
             >
               <Iconify
                 icon="solar:clock-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   fontFamily: "'IBM Plex Sans', sans-serif",
                   whiteSpace: "nowrap",
@@ -667,7 +667,7 @@ const ObserveHeader = ({
               <Typography
                 component="span"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 500,
                   fontFamily: "'IBM Plex Sans', sans-serif",
                   color: "text.primary",
@@ -749,7 +749,7 @@ const ObserveHeader = ({
                 {isAggregationRefreshing ? (
                   <CircularProgress size={14} />
                 ) : (
-                  <Iconify icon="solar:refresh-linear" width={16} />
+                  <Iconify icon="solar:refresh-linear" width={14} />
                 )}
               </ObserveIconButton>
             </CustomTooltip>
@@ -779,7 +779,7 @@ const ObserveHeader = ({
                     ) : (
                       <Iconify
                         icon="solar:download-minimalistic-linear"
-                        width={16}
+                        width={14}
                       />
                     )}
                   </ObserveIconButton>
@@ -801,7 +801,7 @@ const ObserveHeader = ({
                   window.open(handleDocLink(), "_blank", "noopener,noreferrer")
                 }
               >
-                <Iconify icon="solar:document-text-linear" width={16} />
+                <Iconify icon="solar:document-text-linear" width={14} />
               </ObserveIconButton>
             </CustomTooltip>
 
@@ -814,7 +814,7 @@ const ObserveHeader = ({
               type="black"
             >
               <ObserveIconButton size="small" onClick={handleProjectSelect}>
-                <Iconify icon="solar:settings-linear" width={16} />
+                <Iconify icon="solar:settings-linear" width={14} />
               </ObserveIconButton>
             </CustomTooltip>
 
@@ -824,7 +824,7 @@ const ObserveHeader = ({
                 size="small"
                 onClick={() => setOpenShareUrl(true)}
               >
-                <Iconify icon="solar:share-linear" width={16} />
+                <Iconify icon="solar:share-linear" width={14} />
               </ObserveIconButton>
             </CustomTooltip>
           </Box>

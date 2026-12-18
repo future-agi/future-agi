@@ -52,8 +52,8 @@ export default function CardWrapper({
               <SvgColor
                 src={icon}
                 sx={{
-                  height: 16,
-                  width: 16,
+                  height: 14,
+                  width: 14,
                   ...(iconColor && { bgcolor: iconColor }),
                 }}
               />

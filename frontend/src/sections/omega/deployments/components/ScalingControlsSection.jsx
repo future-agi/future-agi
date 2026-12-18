@@ -334,7 +334,7 @@ export default function ScalingControlsSection({
           color="text.primary"
           sx={{
             fontFamily: MONO,
-            fontSize: 12,
+            fontSize: 11,
             fontVariantNumeric: "tabular-nums",
             overflowWrap: "anywhere",
           }}

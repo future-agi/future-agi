@@ -64,7 +64,7 @@ export default function LeaderboardSortSheet({
                     .join(" · ")}
                 />
                 {active && (
-                  <Iconify icon="solar:check-circle-linear" width={16} />
+                  <Iconify icon="solar:check-circle-linear" width={14} />
                 )}
               </ListItemButton>
             );

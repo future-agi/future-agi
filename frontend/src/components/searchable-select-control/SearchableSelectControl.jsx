@@ -79,7 +79,7 @@ const SearchableSelectContent = ({
       >
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 500,
             color: "text.primary",
             maxWidth: 120,
@@ -96,8 +96,8 @@ const SearchableSelectContent = ({
         ) : (
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
-            height={14}
+            width={13}
+            height={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         )}
@@ -134,8 +134,8 @@ const SearchableSelectContent = ({
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
@@ -143,7 +143,7 @@ const SearchableSelectContent = ({
             }}
             sx={{
               "& .MuiOutlinedInput-root": {
-                fontSize: 12,
+                fontSize: 11,
                 height: 26,
                 "& fieldset": { borderColor: "divider" },
                 "&:hover fieldset": { borderColor: "text.disabled" },
@@ -205,7 +205,7 @@ const SearchableSelectContent = ({
                   >
                     <Typography
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: isSelected ? 500 : 400,
                         color: "text.primary",
                         overflow: "hidden",

@@ -387,7 +387,7 @@ export default function DraftSettings(props: DraftSettingsProps) {
           loading={busy}
           disabled={overCap || tagsInvalid || picks.count === 0}
           onClick={submit}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
         >
           {createdId ? SETTINGS_COPY.retry : SETTINGS_COPY.create(drafts)}
         </LoadingButton>

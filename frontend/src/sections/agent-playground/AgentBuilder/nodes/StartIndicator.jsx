@@ -58,7 +58,7 @@ const StartIndicator = ({
       )}
       <SvgColor
         src="/assets/icons/ic_start_agent.svg"
-        sx={{ width: 20, height: 20, bgcolor: "status.info.solid" }}
+        sx={{ width: 18, height: 18, bgcolor: "status.info.solid" }}
       />
     </Box>
   );

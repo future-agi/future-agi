@@ -158,7 +158,7 @@ const EvaluationTypes = ({
               size="small"
               onClick={onClose}
               aria-label="Back to evaluations"
-              startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
             >
               Back
             </Button>

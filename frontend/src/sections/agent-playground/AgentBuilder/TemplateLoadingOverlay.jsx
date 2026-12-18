@@ -27,8 +27,8 @@ export default function TemplateLoadingOverlay() {
         <SvgColor
           src="/assets/icons/ic_fan_loading.svg"
           sx={{
-            width: 20,
-            height: 20,
+            width: 18,
+            height: 18,
             color: "text.primary",
             animation: `${spin} 1s linear infinite`,
           }}

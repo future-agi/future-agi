@@ -39,7 +39,7 @@ const UploadResultsPopover = ({ run, anchorEl, onClose }) => {
             </Typography>
           </Box>
           <IconButton size="small" onClick={onClose} aria-label="Close">
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
       </Stack>

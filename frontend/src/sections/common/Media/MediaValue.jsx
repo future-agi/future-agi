@@ -270,7 +270,7 @@ function AudioBlock({ item }) {
           download={item.name ?? "audio.wav"}
           disabled={!seekable.ready}
           startIcon={
-            <Iconify icon="solar:download-minimalistic-linear" width={14} />
+            <Iconify icon="solar:download-minimalistic-linear" width={13} />
           }
           sx={{ typography: "s3" }}
         >
@@ -305,7 +305,7 @@ function DocumentBlock({ item, maxHeight }) {
             target="_blank"
             rel="noreferrer"
             startIcon={
-              <Iconify icon="solar:square-top-down-linear" width={14} />
+              <Iconify icon="solar:square-top-down-linear" width={13} />
             }
             sx={{ typography: "s3" }}
           >

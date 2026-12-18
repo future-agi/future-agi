@@ -139,7 +139,7 @@ const InitialSetup = ({ currentLabel, setCurrentLabel, data }) => {
                   pb={"12px"}
                 >
                   <SvgColor
-                    width={16}
+                    width={14}
                     src={item.icon}
                     sx={{
                       color: color.iconColor,

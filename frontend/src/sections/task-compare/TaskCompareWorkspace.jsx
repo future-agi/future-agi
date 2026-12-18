@@ -1266,7 +1266,7 @@ function Workspace({ datasetId }) {
           startIcon={
             <Iconify
               icon={foldedMark.wrong ? "solar:danger-triangle-linear" : "solar:routing-2-linear"}
-              width={12}
+              width={11}
             />
           }
           sx={{

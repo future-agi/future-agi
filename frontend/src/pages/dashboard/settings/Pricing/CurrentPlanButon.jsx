@@ -15,7 +15,7 @@ const CurrentPlanButton = ({ planType }) => {
       sx={{
         position: "relative",
         fontWeight: 600,
-        fontSize: "16px",
+        fontSize: "14px",
         padding: "8px 40px",
         color: planType === "custom" ? "primary.main" : "primary.contrastText",
         alignSelf: "center",

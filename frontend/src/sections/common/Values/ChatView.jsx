@@ -69,7 +69,7 @@ const Message = ({ message }) => {
       >
         <Iconify
           icon={style.icon}
-          width={14}
+          width={13}
           sx={{ color: `accent.${style.accent}` }}
         />
         <Typography
@@ -102,7 +102,7 @@ const Message = ({ message }) => {
             {items.map((p, i) => {
               if (p.type === "text")
                 return p.text ? (
-                  <CellMarkdown key={i} text={p.text} fontSize={13} />
+                  <CellMarkdown key={i} text={p.text} fontSize={12} />
                 ) : null;
               if (p.type === "image_url" && p.image_url?.url)
                 return <LazyImage key={i} src={p.image_url.url} height={120} />;
@@ -195,7 +195,7 @@ const ChatView = ({ messages, normalizedFrom }) => {
               borderRadius: 0.5,
               typography: "s3",
               fontWeight: 500,
-              lineHeight: "18px",
+              lineHeight: "16px",
               bgcolor: "action.hover",
               color: "text.secondary",
             }}

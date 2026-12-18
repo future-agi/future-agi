@@ -105,7 +105,7 @@ const UsersTable = ({
             backgroundColor: "background.default",
           },
           "& .MuiDataGrid-columnHeaders": {
-            fontSize: "12px",
+            fontSize: "11px",
             padding: "8px",
             backgroundColor: "background.paper",
             color: "text.disabled",
@@ -115,7 +115,7 @@ const UsersTable = ({
             borderColor: theme.palette.divider,
           },
           "& .MuiDataGrid-cell": {
-            fontSize: "12px",
+            fontSize: "11px",
             padding: "16px",
           },
           "& .MuiDataGrid-overlay": {

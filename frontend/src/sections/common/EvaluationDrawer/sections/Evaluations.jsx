@@ -32,7 +32,7 @@ export default function Evaluations({ control, setValue, isEvalsView }) {
     color: isSelected ? "primary.main" : "text.primary",
     backgroundColor: isSelected ? "action.hover" : "transparent",
     border: "1px solid",
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: 500,
     px: 1,
     borderColor: isSelected ? "primary.lighter" : "divider",
@@ -48,7 +48,7 @@ export default function Evaluations({ control, setValue, isEvalsView }) {
     isSelected ? "primary.main" : "text.primary";
   return (
     <>
-      <Typography fontWeight="500" fontSize={12}>
+      <Typography fontWeight="500" fontSize={11}>
         Use Cases
       </Typography>
 
@@ -72,7 +72,7 @@ export default function Evaluations({ control, setValue, isEvalsView }) {
                   }}
                   startIcon={
                     <SvgColor
-                      width={16}
+                      width={14}
                       src={`/assets/icons/evals_use_case/${button.icon}.svg`}
                       sx={{
                         color: iconColor(isSelected),
@@ -117,7 +117,7 @@ export default function Evaluations({ control, setValue, isEvalsView }) {
               <InputAdornment position="start">
                 <SvgColor
                   src={`/assets/icons/custom/search.svg`}
-                  sx={{ width: "20px", height: "20px", color: "text.disabled" }}
+                  sx={{ width: "18px", height: "18px", color: "text.disabled" }}
                 />
               </InputAdornment>
             ),

@@ -138,7 +138,7 @@ function EnumValuePicker({
         }}
       >
         {value.length === 0 ? (
-          <Typography sx={{ fontSize: 12, color: "text.disabled", flex: 1 }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled", flex: 1 }}>
             Select values...
           </Typography>
         ) : (
@@ -152,7 +152,7 @@ function EnumValuePicker({
                   e.stopPropagation();
                   onChange(value.filter((x) => x !== v));
                 }}
-                deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
+                deleteIcon={<Iconify icon="solar:close-linear" width={11} />}
                 sx={{
                   maxWidth: 80,
                   "& .MuiChip-label": { px: 0.5 },
@@ -160,7 +160,7 @@ function EnumValuePicker({
               />
             ))}
             {value.length > 2 && (
-              <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+              <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                 +{value.length - 2}
               </Typography>
             )}
@@ -172,7 +172,7 @@ function EnumValuePicker({
               ? "solar:alt-arrow-up-linear"
               : "solar:alt-arrow-down-linear"
           }
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", ml: "auto", flexShrink: 0 }}
         />
       </Box>
@@ -203,16 +203,16 @@ function EnumValuePicker({
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
               ),
-              sx: { fontSize: 12, height: 30 },
+              sx: { fontSize: 11, height: 30 },
             }}
           />
           <Typography
-            sx={{ fontSize: 12, color: "text.disabled", mt: 0.5, px: 0.25 }}
+            sx={{ fontSize: 11, color: "text.disabled", mt: 0.5, px: 0.25 }}
           >
             {single
               ? "Select a value"
@@ -257,7 +257,7 @@ function EnumValuePicker({
                 sx={{ p: 0, flexShrink: 0 }}
               />
               <Typography
-                sx={{ fontSize: 12, color: "text.primary", fontWeight: 500 }}
+                sx={{ fontSize: 11, color: "text.primary", fontWeight: 500 }}
               >
                 Select all matching in list ({filtered.length})
               </Typography>
@@ -294,7 +294,7 @@ function EnumValuePicker({
                 inputProps={{ "aria-hidden": true }}
                 sx={{ p: 0, flexShrink: 0 }}
               />
-              <Typography sx={{ fontSize: 12 }}>
+              <Typography sx={{ fontSize: 11 }}>
                 Specify: <strong>{search}</strong>
               </Typography>
             </Box>
@@ -305,7 +305,7 @@ function EnumValuePicker({
               sx={{
                 p: 1.5,
                 textAlign: "center",
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.disabled",
               }}
             >
@@ -351,7 +351,7 @@ function EnumValuePicker({
                 <Typography
                   noWrap
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     flex: 1,
                     fontWeight: isSelected ? 600 : 400,
                   }}
@@ -373,7 +373,7 @@ function EnumValuePicker({
               borderColor: "divider",
             }}
           >
-            <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
               {value.length} selected
             </Typography>
             <Button
@@ -418,7 +418,7 @@ function FilterRow({
             value: newField?.type === "enum" ? [] : "",
           });
         }}
-        sx={{ minWidth: 100, fontSize: 12, height: 30 }}
+        sx={{ minWidth: 100, fontSize: 11, height: 30 }}
       >
         {filterFields.map((f) => (
           <MenuItem
@@ -439,7 +439,7 @@ function FilterRow({
         onChange={(e) =>
           onChange(index, { ...filter, operator: e.target.value })
         }
-        sx={{ minWidth: 110, fontSize: 12, height: 30 }}
+        sx={{ minWidth: 110, fontSize: 11, height: 30 }}
       >
         {operators.map((op) => (
           <MenuItem key={op.value} value={op.value}>
@@ -472,13 +472,13 @@ function FilterRow({
           }
           sx={{
             minWidth: 100,
-            "& .MuiInputBase-root": { fontSize: 12, height: 30 },
+            "& .MuiInputBase-root": { fontSize: 11, height: 30 },
           }}
         />
       )}
 
       <IconButton size="small" onClick={() => onRemove(index)}>
-        <Iconify icon="solar:close-linear" width={14} />
+        <Iconify icon="solar:close-linear" width={13} />
       </IconButton>
     </Stack>
   );
@@ -1353,7 +1353,7 @@ const QueryInput = forwardRef(function QueryInput(
         size="small"
         onClick={() => editToken(idx)}
         onDelete={() => handleDeleteToken(idx)}
-        deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
+        deleteIcon={<Iconify icon="solar:close-linear" width={11} />}
         sx={{
           mr: 0.25,
           bgcolor: (theme) => alpha(theme.palette.primary.main, 0.08),
@@ -1383,7 +1383,7 @@ const QueryInput = forwardRef(function QueryInput(
       key={i}
       component="span"
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 600,
         color: p.color,
         mr: 0.5,
@@ -1398,7 +1398,7 @@ const QueryInput = forwardRef(function QueryInput(
     const rangeFieldSx = {
       flex: 1,
       minWidth: 100,
-      "& .MuiOutlinedInput-root": { height: 28, fontSize: 12 },
+      "& .MuiOutlinedInput-root": { height: 28, fontSize: 11 },
       "& .MuiInputBase-input": { p: "4px 8px" },
     };
     const onRangeKeyDown = (e) => {
@@ -1451,7 +1451,7 @@ const QueryInput = forwardRef(function QueryInput(
         />
         <Box
           component="span"
-          sx={{ fontSize: 12, color: "text.secondary", px: 0.25 }}
+          sx={{ fontSize: 11, color: "text.secondary", px: 0.25 }}
         >
           and
         </Box>
@@ -1476,7 +1476,7 @@ const QueryInput = forwardRef(function QueryInput(
             rangeToInvalid
           }
         >
-          <Iconify icon="solar:check-linear" width={16} />
+          <Iconify icon="solar:check-linear" width={14} />
         </IconButton>
       </Box>
     );
@@ -1540,7 +1540,7 @@ const QueryInput = forwardRef(function QueryInput(
         popper: { sx: { zIndex: 1500 } },
         paper: {
           sx: {
-            fontSize: 12,
+            fontSize: 11,
             mt: 0.5,
             borderRadius: "8px",
           },
@@ -1559,7 +1559,7 @@ const QueryInput = forwardRef(function QueryInput(
             {...rest}
             sx={{
               ...rest.sx,
-              fontSize: 12,
+              fontSize: 11,
               py: 0.5,
               px: 1.5,
               display: "flex",
@@ -1574,21 +1574,21 @@ const QueryInput = forwardRef(function QueryInput(
                     ? "solar:list-linear"
                     : "solar:notes-linear"
                 }
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled", flexShrink: 0 }}
               />
             )}
             {isOperator && (
               <Iconify
                 icon="solar:code-linear"
-                width={14}
+                width={13}
                 sx={{ color: "warning.main", flexShrink: 0 }}
               />
             )}
             {isValue && (
               <Iconify
                 icon="solar:tag-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.disabled", flexShrink: 0 }}
               />
             )}
@@ -1691,7 +1691,7 @@ const QueryInput = forwardRef(function QueryInput(
                   }
                   sx={{ mr: 0.5 }}
                 >
-                  <Iconify icon="solar:refresh-linear" width={16} />
+                  <Iconify icon="solar:refresh-linear" width={14} />
                 </IconButton>
                 {params.InputProps.endAdornment}
               </>
@@ -1703,7 +1703,7 @@ const QueryInput = forwardRef(function QueryInput(
             ),
             sx: {
               ...params.InputProps.sx,
-              fontSize: 12,
+              fontSize: 11,
               fontFamily: "monospace",
               flexWrap: "wrap",
               gap: 0.25,

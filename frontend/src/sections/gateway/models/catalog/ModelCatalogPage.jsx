@@ -91,7 +91,7 @@ function Freshness({ catalog }) {
       >
         <SvgColor
           src="/assets/icons/ic_info.svg"
-          sx={{ width: 14, height: 14, flexShrink: 0 }}
+          sx={{ width: 13, height: 13, flexShrink: 0 }}
         />
         <Typography typography="s2" color="text.secondary" noWrap>
           {freshness.text}

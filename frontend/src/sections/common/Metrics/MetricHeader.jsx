@@ -151,7 +151,7 @@ const MetricHeader = ({
             onClick={(e) => setAnchor(e.currentTarget)}
             sx={{ p: 0.25, color: "text.secondary" }}
           >
-            <Iconify icon="solar:menu-dots-vertical-linear" width={16} />
+            <Iconify icon="solar:menu-dots-vertical-linear" width={14} />
           </IconButton>
         )}
       </Stack>
@@ -349,7 +349,7 @@ const MetricHeader = ({
             >
               {item.icon && (
                 <ListItemIcon sx={{ minWidth: 28 }}>
-                  <Iconify icon={item.icon} width={16} />
+                  <Iconify icon={item.icon} width={14} />
                 </ListItemIcon>
               )}
               <ListItemText

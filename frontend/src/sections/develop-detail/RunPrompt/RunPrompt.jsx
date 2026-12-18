@@ -2183,7 +2183,7 @@ export const RunPromptForm = React.forwardRef(
             size="small"
             variant="outlined"
             onClick={handleViewDocs}
-            startIcon={<SvgColor width={16} src="/assets/icons/ic_paper.svg" />}
+            startIcon={<SvgColor width={14} src="/assets/icons/ic_paper.svg" />}
           >
             View Docs
           </Button>

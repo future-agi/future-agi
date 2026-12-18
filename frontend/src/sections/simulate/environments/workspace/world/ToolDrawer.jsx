@@ -174,7 +174,7 @@ export default function ToolDrawer({
                   startIcon={
                     <Iconify
                       icon="solar:trash-bin-minimalistic-linear"
-                      width={16}
+                      width={14}
                     />
                   }
                   sx={{ color: "text.primary", borderColor: "divider" }}

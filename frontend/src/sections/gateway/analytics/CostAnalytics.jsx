@@ -152,13 +152,13 @@ function buildBarChartOptions(
       categories,
       tickAmount: narrow ? 3 : 5,
       labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         formatter: (val) => formatChartCost(val, { compact: narrow }),
       },
     },
     yaxis: {
       labels: {
-        style: { colors: theme.palette.text.primary, fontSize: "12px" },
+        style: { colors: theme.palette.text.primary, fontSize: "11px" },
         maxWidth: 180,
       },
     },
@@ -217,7 +217,7 @@ function buildDonutChartOptions(
             // that vanishes on the dark theme.
             value: {
               show: true,
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 600,
               color: theme.palette.text.primary,
               // The grids' money format (grouped thousands, same digits).
@@ -228,7 +228,7 @@ function buildDonutChartOptions(
               showAlways: true,
               label: "Total",
               color: theme.palette.text.secondary,
-              fontSize: "12px",
+              fontSize: "11px",
               // The slices leave out requests with no price: a floor.
               formatter: (w) =>
                 costTotal(donutTotal(w.globals.seriesTotals, amounts), {
@@ -266,8 +266,8 @@ function buildDonutChartOptions(
               donut: {
                 size: "70%",
                 labels: {
-                  value: { fontSize: "12px" },
-                  total: { fontSize: "12px" },
+                  value: { fontSize: "11px" },
+                  total: { fontSize: "11px" },
                 },
               },
             },
@@ -278,14 +278,14 @@ function buildDonutChartOptions(
         breakpoint: 600,
         options: {
           chart: { height: 300 },
-          legend: { position: "bottom", fontSize: "12px" },
+          legend: { position: "bottom", fontSize: "11px" },
           plotOptions: {
             pie: {
               customScale: 0.78,
               donut: {
                 labels: {
-                  value: { fontSize: "12px" },
-                  total: { fontSize: "12px" },
+                  value: { fontSize: "11px" },
+                  total: { fontSize: "11px" },
                 },
               },
             },

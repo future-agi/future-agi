@@ -108,8 +108,8 @@ const AgentConfigurationView = () => {
                   target="_blank"
                   rel="noopener noreferrer"
                   fontWeight="fontWeightMedium"
-                  fontSize="12px"
-                  sx={{ textDecoration: "underline", fontSize: "12px" }}
+                  fontSize="11px"
+                  sx={{ textDecoration: "underline", fontSize: "11px" }}
                 >
                   Learn more
                 </Link>{" "}

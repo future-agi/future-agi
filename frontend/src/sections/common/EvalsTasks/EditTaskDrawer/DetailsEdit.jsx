@@ -596,7 +596,7 @@ const DetailsEdit = ({
                           <AccordionSummary>
                             <Typography
                               sx={{
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 color: "text.primary",
                                 fontWeight: 500,
                               }}
@@ -627,7 +627,7 @@ const DetailsEdit = ({
                         <AccordionSummary>
                           <Typography
                             sx={{
-                              fontSize: "12px",
+                              fontSize: "11px",
                               color: "text.primary",
                               fontWeight: 500,
                             }}
@@ -649,7 +649,7 @@ const DetailsEdit = ({
                         <AccordionSummary>
                           <Typography
                             sx={{
-                              fontSize: "12px",
+                              fontSize: "11px",
                               color: "text.primary",
                               fontWeight: 500,
                             }}

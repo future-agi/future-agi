@@ -32,7 +32,7 @@ const RESULT_DATA_THEME_PARAMS = {
   checkboxBorderRadius: 2,
   checkboxBorderWidth: 1.5,
   rowBorder: true,
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   headerColumnBorder: { width: "1px" },
   headerRowBorder: { width: "1px" },
   wrapperBorderRadius: 1,

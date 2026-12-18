@@ -78,7 +78,7 @@ export default function MediaCellRenderer({
             bgcolor: "background.paper",
           }}
         >
-          <Iconify icon="solar:pen-linear" width={14} />
+          <Iconify icon="solar:pen-linear" width={13} />
         </IconButton>
       ) : null}
     </Box>

@@ -225,7 +225,7 @@ export default function TagsAndSuitesDrawer({
                     variant="outlined"
                     color="inherit"
                     disabled={busy}
-                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={13} />}
                     onClick={() =>
                       setCreateFormOpen((previous) => !previous)
                     }
@@ -327,7 +327,7 @@ export default function TagsAndSuitesDrawer({
                       >
                         <Iconify
                           icon="solar:folder-linear"
-                          width={16}
+                          width={14}
                           sx={{ color: "text.secondary", flexShrink: 0 }}
                         />
 
@@ -472,7 +472,7 @@ export default function TagsAndSuitesDrawer({
                                   >
                                     <Iconify
                                       icon="solar:pen-2-linear"
-                                      width={16}
+                                      width={14}
                                       sx={{ color: "text.tertiary" }}
                                     />
                                   </IconButton>
@@ -499,7 +499,7 @@ export default function TagsAndSuitesDrawer({
                                   >
                                     <Iconify
                                       icon="solar:trash-bin-trash-linear"
-                                      width={16}
+                                      width={14}
                                       sx={{ color: "text.tertiary" }}
                                     />
                                   </IconButton>
@@ -518,7 +518,7 @@ export default function TagsAndSuitesDrawer({
                                       ? "solar:alt-arrow-up-linear"
                                       : "solar:alt-arrow-down-linear"
                                   }
-                                  width={14}
+                                  width={13}
                                   sx={{ color: "text.tertiary" }}
                                 />
                               </IconButton>
@@ -719,7 +719,7 @@ export default function TagsAndSuitesDrawer({
                         >
                           <Iconify
                             icon="solar:trash-bin-trash-linear"
-                            width={16}
+                            width={14}
                             sx={{ color: "text.tertiary" }}
                           />
                         </IconButton>

@@ -407,7 +407,7 @@ export default function PreviewScreen() {
                     mb: 1,
                     cursor: "pointer",
                   }}
-                  fontSize={12}
+                  fontSize={11}
                   fontWeight={600}
                 >
                   Annotations
@@ -532,8 +532,8 @@ export default function PreviewScreen() {
                   <Iconify
                     color="text.primary"
                     icon="solar:skip-previous-linear"
-                    height={14}
-                    width={14}
+                    height={13}
+                    width={13}
                   />
                 </IconButton>
                 <IconButton
@@ -544,15 +544,15 @@ export default function PreviewScreen() {
                   <Iconify
                     color="text.primary"
                     icon="solar:alt-arrow-left-linear"
-                    height={20}
-                    width={20}
+                    height={18}
+                    width={18}
                   />
                 </IconButton>
                 <Typography
                   sx={{
                     color: "text.primary",
                   }}
-                  fontSize={12}
+                  fontSize={11}
                   fontWeight={600}
                 >
                   Row {currentRowNumber} of {totalRows}
@@ -565,8 +565,8 @@ export default function PreviewScreen() {
                   <Iconify
                     color="text.primary"
                     icon="solar:alt-arrow-right-linear"
-                    height={20}
-                    width={20}
+                    height={18}
+                    width={18}
                   />
                 </IconButton>
                 <IconButton
@@ -577,8 +577,8 @@ export default function PreviewScreen() {
                   <Iconify
                     color="text.primary"
                     icon="solar:skip-next-linear"
-                    height={14}
-                    width={14}
+                    height={13}
+                    width={13}
                   />
                 </IconButton>
               </Box>

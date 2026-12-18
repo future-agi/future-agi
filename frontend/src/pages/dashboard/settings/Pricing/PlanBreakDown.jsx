@@ -201,8 +201,8 @@ const RenderValue = ({ value, heading }) => {
             // @ts-ignore
             icon={value ? "solar:check-linear" : "solar:close-linear"}
             sx={{
-              width: 20,
-              height: 20,
+              width: 18,
+              height: 18,
               color: value ? "status.success.fg" : "status.danger.fg",
             }}
           />

@@ -102,10 +102,10 @@ const ExperimentEvaluation = ({
         }}
       >
         <Box sx={{ gap: "12px", display: "flex", flexDirection: "column" }}>
-          <Typography fontWeight={600} color="text.secondary" fontSize="12px">
+          <Typography fontWeight={600} color="text.secondary" fontSize="11px">
             Added Evaluations
           </Typography>
-          <Typography variant="body2" fontSize="12px">
+          <Typography variant="body2" fontSize="11px">
             {fields?.length} selected
           </Typography>
         </Box>

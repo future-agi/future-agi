@@ -92,7 +92,7 @@ export default function NewerVersionRetry({ envId, offer, canEdit }) {
                 color="primary"
                 disabled={!canEdit || checking || answer.isPending}
                 onClick={() => (startOver ? setConfirming(true) : tryAgain())}
-                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
                 sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
               >
                 {C.tryOn(label)}

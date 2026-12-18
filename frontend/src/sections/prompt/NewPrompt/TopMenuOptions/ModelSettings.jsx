@@ -101,7 +101,7 @@ const ModelSettings = (props) => {
         variant="caption"
         fontWeight="fontWeightBold"
         color="text.disabled"
-        lineHeight="30px"
+        lineHeight="27px"
         display="block"
         padding="16px 16px 0 16px"
       >

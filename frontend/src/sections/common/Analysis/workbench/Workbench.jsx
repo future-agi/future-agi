@@ -666,7 +666,7 @@ const Workbench = ({
           onClick={onClick}
           disabled={disabled}
         >
-          <Iconify icon={icon} width={18} />
+          <Iconify icon={icon} width={16} />
         </IconButton>
       </span>
     </CustomTooltip>
@@ -1193,7 +1193,7 @@ const Workbench = ({
                   variant="outlined"
                   data-testid="by-dataset-focus"
                   icon={
-                    <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+                    <Iconify icon="solar:transfer-horizontal-linear" width={14} />
                   }
                   label={`Showing ${focusRun.label}'s agent · switch to ${otherFocus.label}`}
                   onClick={() =>

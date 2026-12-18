@@ -679,7 +679,7 @@ export default function McpAnalyticsDashboard({
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
             disabled={isFetching}
             onClick={() => refetch()}
             data-testid="mcp-analytics-refresh-btn"
@@ -705,7 +705,7 @@ export default function McpAnalyticsDashboard({
                 });
               }
             }}
-            endIcon={<Iconify icon="solar:arrow-right-linear" width={15} />}
+            endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
             data-testid="mcp-analytics-open-call-log-btn"
           >
             Open Call Log

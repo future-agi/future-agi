@@ -490,7 +490,7 @@ function Body({ request, onClose, onBusyChange }) {
                           data-testid="generate-regenerate"
                           aria-label="Regenerate this row"
                         >
-                          <Iconify icon="solar:refresh-linear" width={16} />
+                          <Iconify icon="solar:refresh-linear" width={14} />
                         </IconButton>
                       </CustomTooltip>
                     )}

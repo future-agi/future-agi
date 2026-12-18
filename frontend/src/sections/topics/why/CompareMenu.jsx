@@ -182,7 +182,7 @@ function ReleaseList({ anchorEl, projectId, current, onClose, onPick, onAdd }) {
       {query.isSuccess && markers.length === 0 && (
         <MenuItem onClick={onAdd}>
           <ListItemIcon>
-            <Iconify icon={LANE_ICON.agent} width={16} />
+            <Iconify icon={LANE_ICON.agent} width={14} />
           </ListItemIcon>
           Add a release marker
         </MenuItem>
@@ -282,7 +282,7 @@ export default function CompareMenu({
             disabled={Boolean(blocked) || busy}
             aria-haspopup="menu"
             aria-expanded={Boolean(anchorEl)}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
             data-testid="why-scope-compare"
             sx={{ maxWidth: "100%" }}
             onClick={(event) => setAnchorEl(event.currentTarget)}

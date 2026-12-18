@@ -141,7 +141,7 @@ function AddOnCard({
           flexShrink: 0,
         }}
       >
-        <Iconify icon={icon} width={18} sx={{ color: "text.secondary" }} />
+        <Iconify icon={icon} width={16} sx={{ color: "text.secondary" }} />
       </Box>
 
       <Box sx={{ minWidth: 0, flex: "1 1 200px" }}>

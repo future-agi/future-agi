@@ -127,7 +127,7 @@ const ValueCell = ({ value }) => {
       <Typography
         component="span"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           fontFamily: "monospace",
         }}
@@ -141,7 +141,7 @@ const ValueCell = ({ value }) => {
       <Typography
         component="span"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: value ? "success.main" : "error.main",
           fontFamily: "monospace",
           fontWeight: 600,
@@ -156,7 +156,7 @@ const ValueCell = ({ value }) => {
       <Typography
         component="span"
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
           fontFamily: "monospace",
         }}
@@ -169,7 +169,7 @@ const ValueCell = ({ value }) => {
     <Typography
       component="span"
       sx={{
-        fontSize: 12,
+        fontSize: 11,
         color: "text.primary",
         whiteSpace: "pre-wrap",
         wordBreak: "break-word",
@@ -219,7 +219,7 @@ const ObjectArrayTable = ({ rows }) => {
         sx={{
           width: "100%",
           borderCollapse: "collapse",
-          fontSize: 12,
+          fontSize: 11,
         }}
       >
         <Box component="thead" sx={{ position: "sticky", top: 0 }}>
@@ -233,7 +233,7 @@ const ObjectArrayTable = ({ rows }) => {
                   px: 1,
                   py: 0.5,
                   fontWeight: 600,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   textTransform: "none",
                   letterSpacing: 0,
@@ -289,7 +289,7 @@ const KeyValueTable = ({ data, depth = 0 }) => {
   if (entries.length === 0) {
     return (
       <Typography
-        sx={{ fontSize: 12, color: "text.disabled", fontStyle: "italic" }}
+        sx={{ fontSize: 11, color: "text.disabled", fontStyle: "italic" }}
       >
         (empty)
       </Typography>
@@ -301,7 +301,7 @@ const KeyValueTable = ({ data, depth = 0 }) => {
       sx={{
         width: "100%",
         borderCollapse: "collapse",
-        fontSize: 12,
+        fontSize: 11,
       }}
     >
       <Box component="tbody">
@@ -329,7 +329,7 @@ const KeyValueTable = ({ data, depth = 0 }) => {
                   px: 1,
                   py: 0.5,
                   fontWeight: 600,
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.secondary",
                   textTransform: "none",
                   letterSpacing: 0,
@@ -358,7 +358,7 @@ const KeyValueTable = ({ data, depth = 0 }) => {
                   depth >= 2 ? (
                     <Typography
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontFamily: "monospace",
                         color: "text.secondary",
                         whiteSpace: "pre-wrap",
@@ -373,7 +373,7 @@ const KeyValueTable = ({ data, depth = 0 }) => {
                 ) : isPrimitiveArray ? (
                   <Typography
                     sx={{
-                      fontSize: 12,
+                      fontSize: 11,
                       fontFamily: "monospace",
                       color: "text.primary",
                       wordBreak: "break-word",
@@ -425,7 +425,7 @@ const MessageRow = ({ message, index, isExpanded, onToggle }) => {
       >
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{
             color: "text.disabled",
             flexShrink: 0,
@@ -450,7 +450,7 @@ const MessageRow = ({ message, index, isExpanded, onToggle }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: cfg.color,
               letterSpacing: "0.02em",
@@ -463,7 +463,7 @@ const MessageRow = ({ message, index, isExpanded, onToggle }) => {
 
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             color: "text.disabled",
             width: 34,
             flexShrink: 0,
@@ -478,7 +478,7 @@ const MessageRow = ({ message, index, isExpanded, onToggle }) => {
           sx={{
             flex: 1,
             minWidth: 0,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.primary",
             lineHeight: 1.35,
           }}
@@ -572,7 +572,7 @@ const MessagesView = ({ messages }) => {
           p: 2,
         }}
       >
-        <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
           No messages
         </Typography>
       </Box>
@@ -622,7 +622,7 @@ const MessagesView = ({ messages }) => {
         >
           <Iconify
             icon="solar:magnifier-linear"
-            width={14}
+            width={13}
             color="text.disabled"
           />
           <Box
@@ -635,7 +635,7 @@ const MessagesView = ({ messages }) => {
               border: "none",
               outline: "none",
               bgcolor: "transparent",
-              fontSize: 12,
+              fontSize: 11,
               color: "text.primary",
               py: 0.25,
               fontFamily: "inherit",
@@ -657,7 +657,7 @@ const MessagesView = ({ messages }) => {
                 ? "solar:chevrons-down-up-linear"
                 : "solar:chevrons-up-down-linear"
             }
-            width={14}
+            width={13}
           />
         </IconButton>
       </Stack>
@@ -671,7 +671,7 @@ const MessagesView = ({ messages }) => {
               textAlign: "center",
             }}
           >
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               No matching messages
             </Typography>
           </Box>

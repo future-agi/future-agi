@@ -79,8 +79,8 @@ const CustomJsonViewer = ({ object, ...rest }) => {
         }}
         // Style overrides to hide any copy buttons
         sx={{
-          fontSize: "12px",
-          lineHeight: "22px",
+          fontSize: "11px",
+          lineHeight: "20px",
           "& [data-testid='copy-icon-button'], & .tj-copy-button, & [class*='copy-button'], & [class*='copyButton']":
             {
               display: "none !important",

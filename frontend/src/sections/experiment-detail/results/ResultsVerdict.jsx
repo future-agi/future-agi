@@ -513,7 +513,7 @@ export function VerdictStrip({
       data-testid={shown ? "results-verdict" : undefined}
       sx={
         shown
-          ? { minWidth: 0, typography: "s2", lineHeight: "22px", py: "1px" }
+          ? { minWidth: 0, typography: "s2", lineHeight: "20px", py: "1px" }
           : { display: "contents" }
       }
     >

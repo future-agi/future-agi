@@ -111,7 +111,7 @@ export default function SelectionBar({
               },
             }}
           >
-            <Iconify icon="solar:close-linear" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </Box>
         </CustomTooltip>
       </Stack>
@@ -144,7 +144,7 @@ export default function SelectionBar({
               aria-haspopup="menu"
               aria-expanded={organiseAnchor ? "true" : undefined}
               onClick={(event) => setOrganiseAnchor(event.currentTarget)}
-              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
+              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={11} />}
               sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             >
               {SCENARIOS_COPY.organise}
@@ -177,7 +177,7 @@ export default function SelectionBar({
                     ? "solar:shield-check-bold"
                     : "solar:shield-linear"
                 }
-                width={14}
+                width={13}
               />
             }
             sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
@@ -196,7 +196,7 @@ export default function SelectionBar({
               onClick={onEditInChat}
               sx={{ minWidth: 32, px: 0, flexShrink: 0 }}
             >
-              <Iconify icon="solar:pen-new-square-linear" width={15} />
+              <Iconify icon="solar:pen-new-square-linear" width={14} />
             </Button>
           </CustomTooltip>
         )}
@@ -231,7 +231,7 @@ export default function SelectionBar({
               <Chip
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="solar:lock-keyhole-linear" width={12} />}
+                icon={<Iconify icon="solar:lock-keyhole-linear" width={11} />}
                 label={`${lockedRepeats} repeat${lockedRepeats === 1 ? "" : "s"}`}
               />
             </span>
@@ -296,7 +296,7 @@ const DeleteButton = forwardRef(function DeleteButton(props, ref) {
         },
       }}
     >
-      <Iconify icon="solar:trash-bin-trash-linear" width={15} />
+      <Iconify icon="solar:trash-bin-trash-linear" width={14} />
     </Button>
   );
 });
@@ -314,7 +314,7 @@ const RunButton = forwardRef(function RunButton(
       color="primary"
       disabled={disabled}
       onClick={onClick}
-      startIcon={<Iconify icon="solar:play-bold" width={14} />}
+      startIcon={<Iconify icon="solar:play-bold" width={13} />}
       sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
     >
       {label}

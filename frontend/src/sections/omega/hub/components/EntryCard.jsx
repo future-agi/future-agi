@@ -508,7 +508,7 @@ function HowItRuns({ entry, title }) {
         data-testid="hub-entry-card-run-loading"
         sx={ABOUT_SX}
       >
-        <Skeleton variant="text" width={120} sx={{ fontSize: 12 }} />
+        <Skeleton variant="text" width={120} sx={{ fontSize: 11 }} />
         <Skeleton variant="rounded" height={34} />
       </Box>
     );
@@ -1000,15 +1000,15 @@ export function EntryGridSkeleton({
           >
             <Skeleton variant="rounded" width={cover} height={cover} />
             <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Skeleton variant="text" width="70%" sx={{ fontSize: 13 }} />
-              <Skeleton variant="text" width="50%" sx={{ fontSize: 11 }} />
+              <Skeleton variant="text" width="70%" sx={{ fontSize: 12 }} />
+              <Skeleton variant="text" width="50%" sx={{ fontSize: 10 }} />
             </Box>
           </Box>
           <Box>
-            <Skeleton variant="text" width="100%" sx={{ fontSize: 12 }} />
-            <Skeleton variant="text" width="80%" sx={{ fontSize: 12 }} />
+            <Skeleton variant="text" width="100%" sx={{ fontSize: 11 }} />
+            <Skeleton variant="text" width="80%" sx={{ fontSize: 11 }} />
           </Box>
-          <Skeleton variant="text" width="40%" sx={{ fontSize: 11 }} />
+          <Skeleton variant="text" width="40%" sx={{ fontSize: 10 }} />
           <Box
             sx={{
               display: "flex",
@@ -1019,7 +1019,7 @@ export function EntryGridSkeleton({
               borderColor: "divider",
             }}
           >
-            <Skeleton variant="text" width={96} sx={{ fontSize: 11 }} />
+            <Skeleton variant="text" width={96} sx={{ fontSize: 10 }} />
             <Skeleton variant="rounded" width={60} height={26} />
           </Box>
         </Box>

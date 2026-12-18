@@ -83,7 +83,7 @@ const LoadingModelHover = () => {
             gap: "4px",
             flexDirection: "column",
             "& > ul > li::marker": {
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             },
             width: "100%",
@@ -101,7 +101,7 @@ const LoadingModelHover = () => {
             gap: "4px",
             flexDirection: "column",
             "& > ul > li::marker": {
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             },
             width: "100%",
@@ -143,7 +143,7 @@ const LoadingModelHover = () => {
             gap: "4px",
             flexDirection: "column",
             "& > ul > li::marker": {
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             },
             width: "100%",
@@ -161,7 +161,7 @@ const LoadingModelHover = () => {
             gap: "4px",
             flexDirection: "column",
             "& > ul > li::marker": {
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.disabled",
             },
             width: "100%",

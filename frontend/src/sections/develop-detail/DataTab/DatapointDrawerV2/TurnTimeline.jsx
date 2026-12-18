@@ -115,7 +115,7 @@ const TurnTimeline = ({ conv, current, onPick }) => {
                           ? "solar:close-circle-linear"
                           : "solar:check-circle-linear"
                       }
-                      width={12}
+                      width={11}
                     />
                   </Box>
                 )}

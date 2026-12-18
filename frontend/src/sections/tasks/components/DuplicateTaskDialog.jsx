@@ -96,8 +96,8 @@ export default function DuplicateTaskDialog({
           <IconButton onClick={onClose} disabled={isSubmitting}>
             <Iconify
               icon="solar:close-linear"
-              width={24}
-              height={24}
+              width={22}
+              height={22}
               color="text.primary"
             />
           </IconButton>

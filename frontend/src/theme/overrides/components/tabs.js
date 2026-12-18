@@ -11,7 +11,7 @@ export function tabs(theme) {
         // Drawn as an inset shadow so the 2px indicator sits on top of it.
         // Screens that draw their own line opt out with boxShadow: "none".
         root: ({ ownerState }) => ({
-          minHeight: 32,
+          minHeight: 28,
           ...(ownerState.orientation !== "vertical" && {
             boxShadow: `inset 0 -1px 0 ${theme.palette.divider}`,
           }),
@@ -24,7 +24,7 @@ export function tabs(theme) {
             theme.palette.border?.selected || theme.palette.secondary.main,
         },
         scrollButtons: {
-          width: 48,
+          width: 44,
           borderRadius: "50%",
         },
       },
@@ -32,12 +32,12 @@ export function tabs(theme) {
     MuiTab: {
       styleOverrides: {
         root: {
-          padding: "0 6px",
+          padding: "0 4px",
           opacity: 1,
           minWidth: 0,
-          minHeight: 32,
-          fontSize: 12,
-          lineHeight: "18px",
+          minHeight: 28,
+          fontSize: 11,
+          lineHeight: "16px",
           fontWeight: 500,
           textTransform: "none",
           "&:not(:last-of-type)": {
@@ -54,9 +54,9 @@ export function tabs(theme) {
           // Design system: a tab's icon is 16px, whatever size the screen
           // passes to Iconify or SvgColor.
           [`& .${tabClasses.iconWrapper}`]: {
-            width: 16,
-            height: 16,
-            fontSize: 16,
+            width: 14,
+            height: 14,
+            fontSize: 14,
             flexShrink: 0,
           },
         },

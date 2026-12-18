@@ -637,7 +637,7 @@ export default function NodeOutputDetail({
             >
               <SvgColor
                 src="/assets/icons/navbar/ic_new_clock.svg"
-                sx={{ width: 14, height: 14, bgcolor: "text.disabled" }}
+                sx={{ width: 13, height: 13, bgcolor: "text.disabled" }}
               />
               <Typography
                 typography="s2"

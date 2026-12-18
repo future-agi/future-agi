@@ -407,8 +407,8 @@ const CreateNewAgentDefinitionView = () => {
                 startIcon={
                   <Iconify
                     icon="solar:alt-arrow-left-linear"
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     color={"text.primary"}
                   />
                 }
@@ -428,8 +428,8 @@ const CreateNewAgentDefinitionView = () => {
                   endIcon={
                     <Iconify
                       icon="solar:alt-arrow-right-linear"
-                      width={16}
-                      height={16}
+                      width={14}
+                      height={14}
                     />
                   }
                   onClick={handleNext}
@@ -444,8 +444,8 @@ const CreateNewAgentDefinitionView = () => {
                   endIcon={
                     <Iconify
                       icon="solar:alt-arrow-right-linear"
-                      width={16}
-                      height={16}
+                      width={14}
+                      height={14}
                     />
                   }
                   onClick={handleSubmit(onSubmit)}

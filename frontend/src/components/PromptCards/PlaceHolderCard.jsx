@@ -26,8 +26,8 @@ const PlaceHolderCard = ({ placeholder, onPlaceholderChange, onRemove }) => {
                   <SvgColor
                     src="/assets/icons/ic_delete.svg"
                     sx={{
-                      width: "20px",
-                      height: "20px",
+                      width: "18px",
+                      height: "18px",
                       color: "text.primary",
                     }}
                   />

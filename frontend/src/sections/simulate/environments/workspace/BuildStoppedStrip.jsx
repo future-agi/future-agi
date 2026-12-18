@@ -355,7 +355,7 @@ export default function BuildStoppedStrip({
                             ? "solar:check-circle-linear"
                             : "solar:copy-linear"
                         }
-                        width={13}
+                        width={12}
                       />
                     </IconButton>
                   </Tooltip>
@@ -467,7 +467,7 @@ export default function BuildStoppedStrip({
                     disabled={!canEdit || retry.isPending}
                     onClick={() => handleRetry()}
                     startIcon={
-                      <Iconify icon="solar:refresh-linear" width={14} />
+                      <Iconify icon="solar:refresh-linear" width={13} />
                     }
                     sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                   >

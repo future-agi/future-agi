@@ -818,7 +818,7 @@ export default function AgentConnectionsTab() {
                   variant="outlined"
                   color="inherit"
                   disabled={!canUpdate || change.isPending}
-                  startIcon={<Iconify icon={nextAction.icon} width={16} />}
+                  startIcon={<Iconify icon={nextAction.icon} width={14} />}
                   onClick={() =>
                     nextAction.kind === "sync"
                       ? handleSync()
@@ -1116,7 +1116,7 @@ export default function AgentConnectionsTab() {
                 startIcon={
                   <Iconify
                     icon="solar:trash-bin-minimalistic-linear"
-                    width={16}
+                    width={14}
                   />
                 }
                 onClick={() => setConfirmDelete(true)}

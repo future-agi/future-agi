@@ -67,7 +67,7 @@ function ChangeCard({ card }) {
             borderRadius: "4px",
             typography: "s2",
             fontWeight: 500,
-            lineHeight: "16px",
+            lineHeight: "14px",
             color: "text.secondary",
             bgcolor: "action.selected",
             flexShrink: 0,
@@ -78,7 +78,7 @@ function ChangeCard({ card }) {
       ) : (
         <Iconify
           icon={ARROW[card.direction]}
-          width={14}
+          width={13}
           sx={{ color: accent, flexShrink: 0 }}
         />
       )}

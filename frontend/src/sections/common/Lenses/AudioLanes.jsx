@@ -258,8 +258,8 @@ function LaneAudio({
               top: 0,
               left: 2,
               px: 0.25,
-              fontSize: 11,
-              lineHeight: "14px",
+              fontSize: 10,
+              lineHeight: "13px",
               color: "warning.dark",
               bgcolor: "background.paper",
               whiteSpace: "nowrap",
@@ -311,7 +311,7 @@ function LaneNotice({ icon, color, text, tip, phone }) {
       >
         <Iconify
           icon={icon}
-          width={16}
+          width={14}
           sx={{
             color: color === "warning" ? "warning.dark" : "text.disabled",
             flexShrink: 0,

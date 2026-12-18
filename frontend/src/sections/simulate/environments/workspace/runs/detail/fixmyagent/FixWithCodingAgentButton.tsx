@@ -20,7 +20,7 @@ const FixWithCodingAgentButton = forwardRef<
       ref={ref}
       variant="outlined"
       size="small"
-      startIcon={<Iconify icon="solar:programming-linear" width={15} />}
+      startIcon={<Iconify icon="solar:programming-linear" width={14} />}
       {...props}
     >
       {FIX_WITH_CODING_AGENT}

@@ -121,7 +121,7 @@ export function NumbersLoadError({ onRetry, retrying = false, sx }) {
     >
       <Iconify
         icon="solar:danger-circle-linear"
-        width={16}
+        width={14}
         sx={{ color: "error.main", flexShrink: 0 }}
       />
       <Typography typography="s2" color="text.secondary">

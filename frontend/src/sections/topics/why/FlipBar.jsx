@@ -48,7 +48,7 @@ export default function FlipBar({ flips, measurement = false }) {
               aria-label="What the pairs were matched on"
               sx={{ color: "text.disabled" }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </IconButton>
           </Tooltip>
         )}

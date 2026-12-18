@@ -1509,7 +1509,7 @@ const SimulationTestMode = React.forwardRef(
                 placeholder="Search simulations..."
                 InputProps={{
                   ...params.InputProps,
-                  sx: { ...params.InputProps.sx, fontSize: "12px" },
+                  sx: { ...params.InputProps.sx, fontSize: "11px" },
                   endAdornment: loadingRunTests ? (
                     <InputAdornment position="end">
                       <CircularProgress size={14} />
@@ -1531,7 +1531,7 @@ const SimulationTestMode = React.forwardRef(
                   {...rest}
                   sx={{
                     ...rest.sx,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     display: "flex",
                     gap: 1,
                     alignItems: "center",
@@ -1559,7 +1559,7 @@ const SimulationTestMode = React.forwardRef(
                   <Box sx={{ minWidth: 0 }}>
                     <Typography
                       variant="body2"
-                      sx={{ fontSize: "12px" }}
+                      sx={{ fontSize: "11px" }}
                       noWrap
                     >
                       {option.name || option.id}
@@ -1567,7 +1567,7 @@ const SimulationTestMode = React.forwardRef(
                     <Typography
                       variant="caption"
                       color="text.disabled"
-                      sx={{ fontSize: "12px" }}
+                      sx={{ fontSize: "11px" }}
                       noWrap
                     >
                       {[
@@ -1632,7 +1632,7 @@ const SimulationTestMode = React.forwardRef(
                 setPreview(null);
               }}
               disabled={!!initialExecutionId}
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               {selectedExecutionId &&
                 !executions.some((ex) => ex.id === selectedExecutionId) && (
@@ -1707,7 +1707,7 @@ const SimulationTestMode = React.forwardRef(
           >
             <Iconify
               icon="solar:table-linear"
-              width={28}
+              width={25}
               sx={{ color: "text.disabled" }}
             />
             <Typography variant="body2" fontWeight={600} color="text.secondary">
@@ -1739,7 +1739,7 @@ const SimulationTestMode = React.forwardRef(
             >
               <Iconify
                 icon="solar:table-linear"
-                width={28}
+                width={25}
                 sx={{ color: "text.disabled" }}
               />
               <Typography
@@ -1775,7 +1775,7 @@ const SimulationTestMode = React.forwardRef(
                   onClearResult?.();
                 }}
               >
-                <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-left-linear" width={14} />
               </IconButton>
               <IconButton
                 size="small"
@@ -1787,7 +1787,7 @@ const SimulationTestMode = React.forwardRef(
                   onClearResult?.();
                 }}
               >
-                <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+                <Iconify icon="solar:alt-arrow-right-linear" width={14} />
               </IconButton>
               {callsCursor && !callsError && (
                 <Button
@@ -1874,12 +1874,12 @@ const SimulationTestMode = React.forwardRef(
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
                   ),
-                  sx: { fontSize: "12px", height: 28 },
+                  sx: { fontSize: "11px", height: 28 },
                 }}
               />
             </Box>
@@ -1970,12 +1970,12 @@ const SimulationTestMode = React.forwardRef(
                         <InputAdornment position="start">
                           <Iconify
                             icon="solar:magnifier-linear"
-                            width={14}
+                            width={13}
                             sx={{ color: "text.disabled" }}
                           />
                         </InputAdornment>
                       ),
-                      sx: { fontSize: "12px", height: 28 },
+                      sx: { fontSize: "11px", height: 28 },
                     }}
                   />
                 </Box>
@@ -2136,7 +2136,7 @@ const SimulationTestMode = React.forwardRef(
                                       whiteSpace: "pre-wrap",
                                       wordBreak: "break-all",
                                       fontFamily: "monospace",
-                                      fontSize: 12,
+                                      fontSize: 11,
                                       maxWidth: 520,
                                     }}
                                   >
@@ -2151,7 +2151,7 @@ const SimulationTestMode = React.forwardRef(
                                   variant="caption"
                                   color="primary.main"
                                   sx={{
-                                    fontSize: "12px",
+                                    fontSize: "11px",
                                     wordBreak: "break-all",
                                     overflow: "hidden",
                                     textOverflow: "ellipsis",
@@ -2268,7 +2268,7 @@ const SimulationTestMode = React.forwardRef(
                           ...params.InputProps,
                           sx: {
                             ...params.InputProps.sx,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontFamily: "monospace",
                             height: 28,
                             py: 0,
@@ -2294,7 +2294,7 @@ const SimulationTestMode = React.forwardRef(
                           title={col}
                           sx={{
                             ...rest.sx,
-                            fontSize: "12px",
+                            fontSize: "11px",
                             fontFamily: "monospace",
                             pl: col.includes(".")
                               ? `${12 + (col.split(".").length - 1) * 12}px`
@@ -2336,20 +2336,20 @@ const SimulationTestMode = React.forwardRef(
                     >
                       <Iconify
                         icon="solar:code-linear"
-                        width={14}
+                        width={13}
                         sx={{ color: "text.secondary" }}
                       />
                       <Typography
                         variant="caption"
                         fontWeight={600}
-                        sx={{ fontSize: "12px" }}
+                        sx={{ fontSize: "11px" }}
                       >
                         {variable}
                       </Typography>
                     </Box>
                     <Iconify
                       icon="solar:arrow-right-linear"
-                      width={14}
+                      width={13}
                       sx={{ color: "text.disabled" }}
                     />
                     {isMappingPending ? (

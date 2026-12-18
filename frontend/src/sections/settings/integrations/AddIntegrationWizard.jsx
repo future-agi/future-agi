@@ -101,7 +101,7 @@ function WizardContent({ onClose, initialPlatform, onSelectInstall }) {
         alignItems="center"
         mb={theme.spacing(2)}
       >
-        <Typography fontSize={16} fontWeight={600}>
+        <Typography fontSize={14} fontWeight={600}>
           {isSuccess ? "" : "Add Integration"}
         </Typography>
         <IconButton

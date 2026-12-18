@@ -300,7 +300,7 @@ function KeyHelp({ id, provider, app }) {
             sx={HELP_LINK_SX}
           >
             {linkLabel}
-            <Iconify icon="solar:square-top-down-linear" width={14} />
+            <Iconify icon="solar:square-top-down-linear" width={13} />
           </Link>
         )}
         {echo && !direct && (
@@ -1323,7 +1323,7 @@ export default function ConnectForm({
               size="small"
               color="info"
               variant="outlined"
-              icon={<Iconify icon="solar:bolt-linear" width={14} />}
+              icon={<Iconify icon="solar:bolt-linear" width={13} />}
               label="No API key needed · Managed MCP"
             />
             {(() => {

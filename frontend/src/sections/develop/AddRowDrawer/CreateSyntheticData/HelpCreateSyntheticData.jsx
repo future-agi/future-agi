@@ -124,8 +124,8 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
                       expandIcon={
                         <Iconify
                           icon="ooui:expand"
-                          width="16px"
-                          height="16px"
+                          width="14px"
+                          height="14px"
                           color="text.primary"
                         />
                       }

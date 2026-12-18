@@ -96,7 +96,7 @@ export default function TrialPips({
                 },
               }}
             >
-              <Iconify icon={p.icon} width={12} sx={{ color: p.color }} />
+              <Iconify icon={p.icon} width={11} sx={{ color: p.color }} />
             </Box>
           </CustomTooltip>
         );

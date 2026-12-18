@@ -107,7 +107,7 @@ function ReasonLine({ children, id, testId }) {
     >
       <Iconify
         icon={REASON_ICON}
-        width={14}
+        width={13}
         sx={{ color: "status.warning.fg", flexShrink: 0, mt: "1px" }}
       />
       <span>{children}</span>
@@ -135,7 +135,7 @@ function SectionError({ children, testId }) {
     >
       <Iconify
         icon={REASON_ICON}
-        width={14}
+        width={13}
         sx={{ flexShrink: 0, mt: "1px" }}
       />
       <span>{children}</span>

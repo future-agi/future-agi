@@ -39,7 +39,7 @@ export function SortButton({ sort, measured, onSort, options = TOPIC_SORTS }) {
           aria-expanded={Boolean(anchor)}
           onClick={(event) => setAnchor(event.currentTarget)}
         >
-          <Iconify icon="solar:sort-vertical-linear" width={18} />
+          <Iconify icon="solar:sort-vertical-linear" width={16} />
         </IconButton>
       </Tooltip>
       <Menu
@@ -104,7 +104,7 @@ export function FindTopic({ open, query, onOpen, onQuery, onClear }) {
             onOpen();
           }}
         >
-          <Iconify icon="solar:magnifer-linear" width={18} />
+          <Iconify icon="solar:magnifer-linear" width={16} />
         </IconButton>
       </Tooltip>
     );
@@ -127,7 +127,7 @@ export function FindTopic({ open, query, onOpen, onQuery, onClear }) {
               aria-label="Clear search"
               onClick={onClear}
             >
-              <Iconify icon="solar:close-linear" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </IconButton>
           </InputAdornment>
         ),
@@ -176,7 +176,7 @@ export function MoreMenu({ onExport, items }) {
         }}
       >
         <ListItemIcon>
-          <Iconify icon={item.icon} width={16} />
+          <Iconify icon={item.icon} width={14} />
         </ListItemIcon>
         <ListItemText>{item.label}</ListItemText>
         {item.count != null && (
@@ -201,7 +201,7 @@ export function MoreMenu({ onExport, items }) {
           aria-expanded={Boolean(anchor)}
           onClick={(event) => setAnchor(event.currentTarget)}
         >
-          <Iconify icon="solar:menu-dots-bold" width={18} />
+          <Iconify icon="solar:menu-dots-bold" width={16} />
         </IconButton>
       </Tooltip>
       <Menu

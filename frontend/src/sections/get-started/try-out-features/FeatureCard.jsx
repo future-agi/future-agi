@@ -71,7 +71,7 @@ const FeatureCard = ({
               color: "text.primary",
             }}
           >
-            <Iconify icon={icon || "solar:widget-linear"} width={20} />
+            <Iconify icon={icon || "solar:widget-linear"} width={18} />
           </Box>
         </Box>
       )}

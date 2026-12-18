@@ -279,7 +279,7 @@ export default function EnvironmentsHome() {
                 size="small"
                 variant="outlined"
                 disabled={!canEdit}
-                startIcon={<Iconify icon="solar:import-linear" width={14} />}
+                startIcon={<Iconify icon="solar:import-linear" width={13} />}
                 onClick={() => setImportOpen(true)}
                 sx={{ color: "text.primary", borderColor: "divider" }}
               >
@@ -292,7 +292,7 @@ export default function EnvironmentsHome() {
                 variant="contained"
                 color="primary"
                 startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={14} />
+                  <Iconify icon="solar:add-circle-linear" width={13} />
                 }
                 onClick={() => setBuildWay("")}
               >

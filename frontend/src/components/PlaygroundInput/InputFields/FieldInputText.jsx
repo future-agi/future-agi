@@ -16,7 +16,7 @@ const FieldInputText = ({ value, onChange, ...rest }) => {
         sx={{
           width: "100%",
           flexGrow: 1,
-          fontSize: "16px",
+          fontSize: "14px",
           "& .MuiInputBase-input": {
             padding: "0px",
             border: "1px solid",

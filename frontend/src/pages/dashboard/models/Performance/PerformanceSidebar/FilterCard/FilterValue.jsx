@@ -60,7 +60,7 @@ const FilterValue = ({ value, updateFilter, dataType, options, disabled }) => {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     color="divider"
                   />
                 </InputAdornment>

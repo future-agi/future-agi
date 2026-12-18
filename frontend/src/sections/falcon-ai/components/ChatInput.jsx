@@ -336,7 +336,7 @@ export default function ChatInput({
                 }}
               >
                 <CircularProgress size={14} />
-                <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+                <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                   Uploading...
                 </Typography>
               </Box>
@@ -360,7 +360,7 @@ export default function ChatInput({
               <Chip
                 key={s.slug}
                 icon={
-                  <Iconify icon={s.icon || "solar:bolt-linear"} width={14} />
+                  <Iconify icon={s.icon || "solar:bolt-linear"} width={13} />
                 }
                 label={s.name}
                 size="small"
@@ -404,7 +404,7 @@ export default function ChatInput({
             pt: 1.5,
             pb: 0.5,
             "& .MuiInputBase-input": {
-              fontSize: 12,
+              fontSize: 11,
               lineHeight: 1.6,
               color: "text.primary",
               "&::placeholder": {
@@ -442,7 +442,7 @@ export default function ChatInput({
             >
               <Iconify
                 icon={isUploading ? "mdi:loading" : "solar:paperclip-linear"}
-                width={20}
+                width={18}
                 sx={
                   isUploading
                     ? {
@@ -464,7 +464,7 @@ export default function ChatInput({
                 "&:hover": { color: "text.secondary" },
               }}
             >
-              <Iconify icon="solar:add-linear" width={20} />
+              <Iconify icon="solar:add-linear" width={18} />
             </IconButton>
 
             {/* Plus menu */}
@@ -494,12 +494,12 @@ export default function ChatInput({
               >
                 <Iconify
                   icon="solar:paperclip-linear"
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
                 <ListItemText
                   primary={isUploading ? "Uploading..." : "Attach files"}
-                  primaryTypographyProps={{ fontSize: 12 }}
+                  primaryTypographyProps={{ fontSize: 11 }}
                 />
               </MenuItem>
 
@@ -510,14 +510,14 @@ export default function ChatInput({
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                   <Iconify
                     icon="solar:widget-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary" }}
                   />
-                  <Typography sx={{ fontSize: 12 }}>Connectors</Typography>
+                  <Typography sx={{ fontSize: 11 }}>Connectors</Typography>
                 </Box>
                 <Iconify
                   icon="solar:alt-arrow-right-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </MenuItem>
@@ -557,7 +557,7 @@ export default function ChatInput({
                             : "text.disabled",
                         }}
                       />
-                      <Typography sx={{ fontSize: 12 }}>{c.name}</Typography>
+                      <Typography sx={{ fontSize: 11 }}>{c.name}</Typography>
                     </Box>
                     <Switch size="small" checked={c.is_active !== false} />
                   </MenuItem>
@@ -566,7 +566,7 @@ export default function ChatInput({
                 <MenuItem disabled sx={{ py: 1 }}>
                   <Typography
                     sx={{
-                      fontSize: 12,
+                      fontSize: 11,
                       fontStyle: "italic",
                       color: "text.disabled",
                     }}
@@ -585,10 +585,10 @@ export default function ChatInput({
               >
                 <Iconify
                   icon="solar:settings-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary" }}
                 />
-                <Typography sx={{ fontSize: 12 }}>Manage connectors</Typography>
+                <Typography sx={{ fontSize: 11 }}>Manage connectors</Typography>
               </MenuItem>
             </Menu>
           </Box>
@@ -606,7 +606,7 @@ export default function ChatInput({
                 },
               }}
             >
-              <Iconify icon="solar:stop-linear" width={16} />
+              <Iconify icon="solar:stop-linear" width={14} />
             </IconButton>
           ) : (
             <IconButton
@@ -635,7 +635,7 @@ export default function ChatInput({
                 },
               }}
             >
-              <Iconify icon="solar:arrow-up-linear" width={20} />
+              <Iconify icon="solar:arrow-up-linear" width={18} />
             </IconButton>
           )}
         </Box>
@@ -648,7 +648,7 @@ export default function ChatInput({
           textAlign: "center",
           mt: 0.5,
           mb: 0.5,
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           userSelect: "none",
         }}

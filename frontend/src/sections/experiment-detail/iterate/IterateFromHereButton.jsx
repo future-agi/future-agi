@@ -89,7 +89,7 @@ const IterateFromHereButton = ({
             color="primary"
             disabled={!canEdit}
             data-testid="iterate-from-here"
-            startIcon={<Iconify icon="solar:git-branch-linear" width={16} />}
+            startIcon={<Iconify icon="solar:git-branch-linear" width={14} />}
             onClick={() =>
               navigate(
                 fromHereHref(pathname, search, {

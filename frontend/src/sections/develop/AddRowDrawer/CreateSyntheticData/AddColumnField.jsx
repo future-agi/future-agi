@@ -94,8 +94,8 @@ const AddColumnField = ({
               <SvgColor
                 src="/assets/icons/ic_delete.svg"
                 sx={{
-                  height: "20px",
-                  width: "20px",
+                  height: "18px",
+                  width: "18px",
                   cursor: "pointer",
                   bgcolor: "text.primary",
                   marginRight: "12px",

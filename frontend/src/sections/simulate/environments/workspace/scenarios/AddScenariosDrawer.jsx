@@ -284,7 +284,7 @@ function SourceTile({ source, selected, off = false, onClick }) {
     >
       <Iconify
         icon={source.icon}
-        width={16}
+        width={14}
         sx={{
           color: off ? "text.disabled" : "text.secondary",
           mt: "2px",

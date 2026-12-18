@@ -138,8 +138,8 @@ export default function GatewayAdminNotice({ error = null }) {
         src="/assets/icons/ic_info.svg"
         aria-hidden
         sx={{
-          width: 16,
-          height: 16,
+          width: 14,
+          height: 14,
           flexShrink: 0,
           mt: "2px",
           color: "text.secondary",

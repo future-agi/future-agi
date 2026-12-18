@@ -69,7 +69,7 @@ function StageRail({ current }) {
               {done && (
                 <Iconify
                   icon="solar:check-read-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.secondary" }}
                 />
               )}
@@ -136,7 +136,7 @@ function StopRun({ run }) {
       <Button
         size="small"
         variant="outlined"
-        startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
+        startIcon={<Iconify icon="solar:stop-circle-linear" width={14} />}
         onClick={() => setOpen(true)}
         disabled={!canRun}
       >

@@ -231,10 +231,10 @@ const AddColumnForm = ({
                   marginBottom: "5px",
                 }}
               >
-                <Iconify icon={icon} width={20} height={20} />
+                <Iconify icon={icon} width={18} height={18} />
                 <Typography
                   sx={{
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: 600,
                     color: "text.primary",
                   }}
@@ -244,7 +244,7 @@ const AddColumnForm = ({
               </Box>
               <Typography
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: "text.secondary",
                   marginLeft: "28px",
                   transition: "color 0.2s ease",
@@ -387,7 +387,7 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
         <Typography
           id="add-column-title"
           fontWeight={600}
-          fontSize={"16px"}
+          fontSize={"14px"}
           color="text.primary"
         >
           {staticColumnType ? `${staticColumnType} Column` : "Add Columns"}
@@ -408,7 +408,7 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
                   <Typography
                     sx={{
                       color: "text.secondary",
-                      fontSize: "12px",
+                      fontSize: "11px",
                       paddingLeft: "13px",
                       fontWeight: 600,
                     }}
@@ -442,7 +442,7 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
                               ? "var(--ds-fg-default)"
                               : "text.secondary",
                           "& .MuiFormControlLabel-label": {
-                            fontSize: 12,
+                            fontSize: 11,
                             fontWeight: 600,
                           },
                         }}

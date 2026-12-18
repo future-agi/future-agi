@@ -86,7 +86,7 @@ export default function NavList({ data, depth, slotProps }) {
                 alignItems: "center",
                 minWidth: 0,
                 maxWidth: "100%",
-                fontSize: "12px",
+                fontSize: "11px",
                 color: active ? "primary.main" : "text.secondary",
                 fontWeight: active ? 600 : 500,
               }}

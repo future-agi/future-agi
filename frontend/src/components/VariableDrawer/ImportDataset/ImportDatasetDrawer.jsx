@@ -127,14 +127,14 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
             justifyContent="space-between"
             alignItems="center"
           >
-            <Typography fontSize={16} fontWeight={600} color={"text.primary"}>
+            <Typography fontSize={14} fontWeight={600} color={"text.primary"}>
               Import from Dataset
             </Typography>
             <IconButton onClick={onClose}>
               <Iconify
                 icon="solar:close-linear"
                 color="text.primary"
-                width="24px"
+                width="22px"
               />
             </IconButton>
           </Box>
@@ -172,7 +172,7 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
               <Iconify
                 icon="solar:info-circle-bold"
                 color="text.secondary"
-                width="16px"
+                width="14px"
               />
               <Typography
                 variant="caption"
@@ -207,7 +207,7 @@ const ImportDatasetDrawerChild = ({ onClose, variables, setVariableData }) => {
             }}
           >
             <Box sx={{ p: theme.spacing(2), pt: theme.spacing(1) }}>
-              <Typography fontSize={12} fontWeight={600} color={"text.primary"}>
+              <Typography fontSize={11} fontWeight={600} color={"text.primary"}>
                 Map columns to variable
               </Typography>
               <ShowComponent condition={datasetValue && isLoadingDatasetDetail}>

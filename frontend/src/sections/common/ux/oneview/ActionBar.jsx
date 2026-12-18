@@ -75,7 +75,7 @@ function ActionButton({ action, compact, onOpenMenu, measure = false }) {
         {...common}
         sx={{ color: "text.secondary", ...toggleSx }}
       >
-        <Iconify icon={a.icon} width={18} />
+        <Iconify icon={a.icon} width={16} />
       </IconButton>
     );
   } else {
@@ -84,10 +84,10 @@ function ActionButton({ action, compact, onOpenMenu, measure = false }) {
         size="small"
         variant={variant}
         color={a.variant === "primary" ? "primary" : "inherit"}
-        startIcon={a.icon ? <Iconify icon={a.icon} width={16} /> : undefined}
+        startIcon={a.icon ? <Iconify icon={a.icon} width={14} /> : undefined}
         endIcon={
           a.menu?.length ? (
-            <Iconify icon="solar:alt-arrow-down-linear" width={16} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
           ) : undefined
         }
         {...common}
@@ -418,7 +418,7 @@ export default function ActionBar({
               aria-haspopup="menu"
               aria-label="More actions"
               onClick={(e) => setMenu({ anchor: e.currentTarget })}
-              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
               sx={{
                 typography: "s2",
                 color: "text.secondary",
@@ -474,7 +474,7 @@ export default function ActionBar({
           <Button
             size="small"
             tabIndex={-1}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             sx={{ typography: "s2", minWidth: 0 }}
           >
             {moreLabel}

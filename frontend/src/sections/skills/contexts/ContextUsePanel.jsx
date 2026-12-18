@@ -103,13 +103,13 @@ export function InstallSteps({ snapshot, origin, originError, organizationId, wo
             <Button variant="outlined" size="small" disabled={copyBusy} onClick={() => copyCommand(adminRequest)}>Copy request for admin</Button>
           </Stack>}
           {copied === adminRequest && <Typography variant="s3" role="status">Copied the request for an admin.</Typography>}
-          <CodeBlock label={`${Noun} install plan command`} code={visibleCommand} copyLabel="Copy" ariaLabel="Copy plan command" action={<Button aria-label="Copy plan command" {...reasonProps(`${noun}-copy-reason`, viewerReason)} variant="outlined" size="small" startIcon={<Iconify icon="solar:copy-linear" width={16} />} disabled={copyBusy || isViewer} onClick={() => copyCommand(command)}>Copy</Button>} />
+          <CodeBlock label={`${Noun} install plan command`} code={visibleCommand} copyLabel="Copy" ariaLabel="Copy plan command" action={<Button aria-label="Copy plan command" {...reasonProps(`${noun}-copy-reason`, viewerReason)} variant="outlined" size="small" startIcon={<Iconify icon="solar:copy-linear" width={14} />} disabled={copyBusy || isViewer} onClick={() => copyCommand(command)}>Copy</Button>} />
           {copied === command && <Typography variant="s3" role="status">Copied the complete plan command.</Typography>}
           {copyError && <Alert severity="error">{copyError}</Alert>}
           <Stack spacing={1}>
             <Typography variant="m3" component="h3">4. Install</Typography>
             <Typography variant="s3" color="text.secondary">Check every file change in the preview and confirm the version number{snapshot.version != null ? ` (v${snapshot.version})` : ''} in Before you install. Stop the coding tool before installing. This page does not run commands.</Typography>
-            <CodeBlock label={`${Noun} apply command`} code={applyCommand} copyLabel="Copy" ariaLabel="Copy apply command" action={<Button aria-label="Copy apply command" {...reasonProps(`${noun}-copy-reason`, viewerReason)} variant="outlined" size="small" startIcon={<Iconify icon="solar:copy-linear" width={16} />} disabled={copyBusy || isViewer} onClick={() => copyCommand(applyCommand)}>Copy</Button>} />
+            <CodeBlock label={`${Noun} apply command`} code={applyCommand} copyLabel="Copy" ariaLabel="Copy apply command" action={<Button aria-label="Copy apply command" {...reasonProps(`${noun}-copy-reason`, viewerReason)} variant="outlined" size="small" startIcon={<Iconify icon="solar:copy-linear" width={14} />} disabled={copyBusy || isViewer} onClick={() => copyCommand(applyCommand)}>Copy</Button>} />
             {copied === applyCommand && <Typography variant="s3" role="status">Copied the apply command.</Typography>}
           </Stack>
         </>}

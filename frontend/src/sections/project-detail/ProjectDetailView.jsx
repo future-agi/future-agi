@@ -220,7 +220,7 @@ const ProjectDetailView = () => {
             size="small"
             // sx={{
             //   color: "text.disabled",
-            //   fontSize: "12px",
+            //   fontSize: "11px",
             //   fontWeight: 500,
             //   width: "119px",
             //   height: "38px",
@@ -237,7 +237,7 @@ const ProjectDetailView = () => {
             variant="outlined"
             // sx={{
             //   color: "text.disabled",
-            //   fontSize: "12px",
+            //   fontSize: "11px",
             //   fontWeight: 500,
             //   width: "138px",
             //   height: "38px",
@@ -254,7 +254,7 @@ const ProjectDetailView = () => {
             size="small"
             // sx={{
             //   color: "text.disabled",
-            //   fontSize: "12px",
+            //   fontSize: "11px",
             //   fontWeight: 500,
             //   width: "114px",
             //   height: "38px",

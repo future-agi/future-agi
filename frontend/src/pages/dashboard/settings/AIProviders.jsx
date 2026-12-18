@@ -319,7 +319,7 @@ const ConfigureProviders = () => {
                 disabled={!RolePermission.API_KEYS[PERMISSIONS.CREATE][role]}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     sx={{ color: "text.primary" }}
                     src={"/assets/icons/ic_add.svg"}
                   />

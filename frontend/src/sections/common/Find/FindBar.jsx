@@ -104,7 +104,7 @@ export default function FindBar({
           >
             <Iconify
               icon="solar:magnifer-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary" }}
             />
             <InputBase
@@ -118,7 +118,7 @@ export default function FindBar({
                 width: onFilterRows ? 150 : 220,
                 minWidth: 80,
                 flexShrink: 1,
-                fontSize: 13,
+                fontSize: 12,
               }}
             />
             <Typography
@@ -137,7 +137,7 @@ export default function FindBar({
                   disabled={!matchCount}
                   onClick={prev}
                 >
-                  <Iconify icon="solar:alt-arrow-up-linear" width={18} />
+                  <Iconify icon="solar:alt-arrow-up-linear" width={16} />
                 </IconButton>
               </span>
             </Tooltip>
@@ -149,7 +149,7 @@ export default function FindBar({
                   disabled={!matchCount}
                   onClick={next}
                 >
-                  <Iconify icon="solar:alt-arrow-down-linear" width={18} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={16} />
                 </IconButton>
               </span>
             </Tooltip>
@@ -167,7 +167,7 @@ export default function FindBar({
             <Box sx={{ width: 4 }} />
             <Tooltip title="Close (Esc)">
               <IconButton size="small" aria-label="Close find" onClick={close}>
-                <Iconify icon="solar:close-linear" width={16} />
+                <Iconify icon="solar:close-linear" width={14} />
               </IconButton>
             </Tooltip>
           </Paper>

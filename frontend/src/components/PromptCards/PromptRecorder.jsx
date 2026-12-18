@@ -82,8 +82,8 @@ const PromptRecorderChild = ({ onClose, handleEmbedMedia }) => {
           <SvgColor
             src="/assets/icons/ic_tick.svg"
             sx={{
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
             }}
           />
         </IconButton>
@@ -91,8 +91,8 @@ const PromptRecorderChild = ({ onClose, handleEmbedMedia }) => {
           <SvgColor
             src="/assets/icons/ic_close.svg"
             sx={{
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
             }}
           />
         </IconButton>

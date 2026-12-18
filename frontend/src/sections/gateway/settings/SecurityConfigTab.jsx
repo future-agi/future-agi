@@ -196,7 +196,7 @@ const SecurityConfigTab = ({
     <Box>
       {confirmation}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:shield-keyhole-linear" width={24} />
+        <Icon icon="solar:shield-keyhole-linear" width={22} />
         <Typography variant="h6">Security</Typography>
       </Stack>
 
@@ -218,7 +218,7 @@ const SecurityConfigTab = ({
       ) : (
         <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
           <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-            <Icon icon="solar:global-linear" width={20} />
+            <Icon icon="solar:global-linear" width={18} />
             <Typography variant="subtitle1" fontWeight="600">
               IP Access Control
             </Typography>
@@ -339,7 +339,7 @@ const SecurityConfigTab = ({
         data-testid="gateway-log-storage-section"
       >
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Icon icon="solar:database-linear" width={20} />
+          <Icon icon="solar:database-linear" width={18} />
           <Typography variant="subtitle1" fontWeight="600">
             Gateway Request Log Storage
           </Typography>
@@ -371,7 +371,7 @@ const SecurityConfigTab = ({
       {/* ===== PRIVACY ===== */}
       <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Icon icon="solar:eye-closed-linear" width={20} />
+          <Icon icon="solar:eye-closed-linear" width={18} />
           <Typography variant="subtitle1" fontWeight="600">
             Privacy & PII Redaction
           </Typography>
@@ -500,7 +500,7 @@ const SecurityConfigTab = ({
                   aria-label={`Remove PII pattern ${p.name || idx + 1}`}
                   onClick={() => removePattern(idx)}
                 >
-                  <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                  <Icon icon="solar:trash-bin-trash-linear" width={14} />
                 </IconButton>
               </Stack>
             ))}
@@ -572,7 +572,7 @@ const SecurityConfigTab = ({
       {/* ===== TOOL POLICY ===== */}
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-          <Icon icon="solar:toolbox-linear" width={20} />
+          <Icon icon="solar:toolbox-linear" width={18} />
           <Typography variant="subtitle1" fontWeight="600">
             Tool / Function calling Policy
           </Typography>

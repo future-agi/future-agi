@@ -64,8 +64,8 @@ export default function Header({
                     src={"/assets/icons/ic_copy.svg"}
                     sx={{
                       bgcolor: "text.primary",
-                      height: "16px",
-                      width: "16px",
+                      height: "14px",
+                      width: "14px",
                     }}
                   />
                 </IconButton>
@@ -109,7 +109,7 @@ export default function Header({
           variant="outlined"
           startIcon={
             <SvgColor
-              width="20px"
+              width="18px"
               sx={{
                 bgcolor:
                   !hasPrevTrace || isNextLoading || isPrevLoading
@@ -131,7 +131,7 @@ export default function Header({
           variant="outlined"
           startIcon={
             <SvgColor
-              width="20px"
+              width="18px"
               sx={{
                 bgcolor:
                   !hasNextTrace || isPrevLoading || isNextLoading
@@ -148,8 +148,8 @@ export default function Header({
           <SvgColor
             src={"/assets/icons/ic_close.svg"}
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
               bgcolor: "text.primary",
             }}
           />

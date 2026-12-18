@@ -66,8 +66,8 @@ export default function NodeCard({
           <SvgColor
             src={node?.iconSrc}
             sx={{
-              width: 16,
-              height: 16,
+              width: 14,
+              height: 14,
               bgcolor: node?.color,
             }}
           />
@@ -117,8 +117,8 @@ export default function NodeCard({
             <SvgColor
               src="/assets/icons/custom/lucide--chevron-right.svg"
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 bgcolor: "text.secondary",
               }}
             />

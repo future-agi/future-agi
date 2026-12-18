@@ -144,7 +144,7 @@ const CustomModelOptions = ({
           }}
           onClick={handleOpenDropdown}
           startIcon={
-            <SvgColor src="/assets/prompt/slider-options.svg" width="16px" />
+            <SvgColor src="/assets/prompt/slider-options.svg" width="14px" />
           }
         >
           Params

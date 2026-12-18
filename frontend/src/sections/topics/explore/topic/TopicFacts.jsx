@@ -158,7 +158,7 @@ export default function TopicFacts({
               label={chip.label}
               color={chip.color}
               icon={
-                chip.icon ? <Iconify icon={chip.icon} width={14} /> : undefined
+                chip.icon ? <Iconify icon={chip.icon} width={13} /> : undefined
               }
               {...(opens ? { onClick: onAlert, clickable: true } : {})}
             />

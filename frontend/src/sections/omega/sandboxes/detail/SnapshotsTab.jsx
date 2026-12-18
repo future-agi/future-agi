@@ -29,7 +29,7 @@ import { sandboxPath } from "../lib/links";
 import { sandboxErrorText } from "../lib/offerCopy";
 import SnapshotTimelineSpine from "./SnapshotTimelineSpine";
 
-const mono = { fontFamily: "monospace", fontSize: 12 };
+const mono = { fontFamily: "monospace", fontSize: 11 };
 
 function retentionLine(snapshot) {
   const parts = [];

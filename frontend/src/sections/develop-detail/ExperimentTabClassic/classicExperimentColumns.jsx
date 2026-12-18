@@ -48,8 +48,8 @@ const StatusChip = ({ status }) => {
           <SvgColor
             src={s.icon}
             sx={{
-              height: 14,
-              width: 14,
+              height: 13,
+              width: 13,
               ...(status === "Running" && {
                 animation: `${spin} 1s linear infinite`,
               }),
@@ -131,7 +131,7 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
               disabled={isReRunningExperiment || !canRunExp}
             >
               <SvgColor
-                sx={{ width: 20, height: 20 }}
+                sx={{ width: 18, height: 18 }}
                 src="/assets/icons/navbar/ic_evaluate.svg"
               />
             </IconButton>
@@ -174,7 +174,7 @@ const ExperimentActions = ({ experimentId, status, onRefresh }) => {
               }
             >
               <SvgColor
-                sx={{ width: 20, height: 20, color: "error.main" }}
+                sx={{ width: 18, height: 18, color: "error.main" }}
                 src="/assets/icons/ic_stop.svg"
               />
             </IconButton>

@@ -44,7 +44,7 @@ const CustomSortChip = ({
               ? "solar:arrow-down-linear"
               : "solar:arrow-up-linear"
           }
-          width={14}
+          width={13}
         />
       }
       label={compact ? customSortShortLabel(parsed, def, runs) : label}

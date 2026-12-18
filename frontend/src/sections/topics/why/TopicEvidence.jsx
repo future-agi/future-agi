@@ -67,8 +67,8 @@ export default function TopicEvidence({ explanation }) {
           component="h2"
           sx={{
             flex: 1,
-            fontSize: 14,
-            lineHeight: "20px",
+            fontSize: 13,
+            lineHeight: "18px",
             fontWeight: 600,
             color: "text.primary",
           }}

@@ -94,7 +94,7 @@ function FirstExperimentAction() {
       {reason ? (
         <Typography
           data-testid="first-experiment-reason"
-          sx={{ fontSize: 12, lineHeight: "18px", color: "text.secondary" }}
+          sx={{ fontSize: 11, lineHeight: "16px", color: "text.secondary" }}
         >
           {reason}
         </Typography>
@@ -137,7 +137,7 @@ const ExperimentTabEmptyState = ({ sdkRunShown, onRunExperiment }) => {
         icon={
           <SvgColor
             src="/assets/icons/navbar/ic_experiment.svg"
-            sx={{ width: 20, height: 20 }}
+            sx={{ width: 18, height: 18 }}
           />
         }
         action={
