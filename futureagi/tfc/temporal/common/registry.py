@@ -979,6 +979,7 @@ def _ensure_activities_registered() -> None:
         from simulate.temporal.activities.agent_fix import (
             advance_agent_fix_issue,
             advance_agent_fix_variations,
+            close_agent_fix_issue,
             close_agent_fix_run,
             launch_agent_fix_sandbox,
             release_agent_fix_sandbox,
@@ -1040,6 +1041,7 @@ def _ensure_activities_registered() -> None:
             cancel_hosted_harness_attempt,
             advance_agent_fix_variations,
             advance_agent_fix_issue,
+            close_agent_fix_issue,
             advance_agent_fix_verify,
             prepare_agent_fix_recheck,
             launch_agent_fix_sandbox,
