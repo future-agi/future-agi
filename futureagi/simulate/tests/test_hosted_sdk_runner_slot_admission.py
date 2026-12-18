@@ -6,6 +6,8 @@ import uuid
 
 import pytest
 from temporalio import activity
+from temporalio.api.enums.v1 import EventType
+from temporalio.client import WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
@@ -242,6 +244,17 @@ async def test_simulation_runner_workflow_waits_for_slot_and_requeues_from_busy_
     assert acts.finalized[0].job_phase == "completed"
 
 
+async def _wait_until_parked_in_busy_backoff(handle: WorkflowHandle) -> None:
+    # The first timer is the busy-worker backoff (wait_polls=0 means the slot
+    # is admitted without a wait timer), and it starts only after Temporal has
+    # recorded the run_hosted_sdk_job completion.
+    while True:
+        async for event in handle.fetch_history_events():
+            if event.event_type == EventType.EVENT_TYPE_TIMER_STARTED:
+                return
+        await asyncio.sleep(0.05)
+
+
 @pytest.mark.asyncio
 async def test_simulation_runner_workflow_releases_slot_when_cancelled_while_waiting_on_busy_worker(
     temporal_test_server_options,
@@ -285,6 +298,14 @@ async def test_simulation_runner_workflow_releases_slot_when_cancelled_while_wai
                 task_queue=QUEUE_RUNNER,
             )
             await asyncio.wait_for(first_busy.wait(), timeout=10)
+            # first_busy fires inside the activity, before the server records
+            # its completion. Cancelling right then races that completion: the
+            # time-skipping test server rejects a cancel of an activity it has
+            # just closed (ACTIVITY_UNKNOWN) and the workflow stalls. Cancel
+            # only once the workflow is parked in the busy backoff timer.
+            await asyncio.wait_for(
+                _wait_until_parked_in_busy_backoff(handle), timeout=10
+            )
             await handle.cancel()
             result = await asyncio.wait_for(handle.result(), timeout=30)
 
