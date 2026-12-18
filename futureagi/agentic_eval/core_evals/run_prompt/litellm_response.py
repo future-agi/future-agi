@@ -3566,6 +3566,7 @@ class RunPrompt:
             streaming=streaming,
         )
 
+        self._last_span_context = None
         with run_prompt_span(
             model=self.model,
             organization_id=self.organization_id,
@@ -3574,6 +3575,7 @@ class RunPrompt:
             streaming=streaming,
             run_type=run_type,
         ) as span_ctx:
+            self._last_span_context = span_ctx
             if USE_NEW_RUNPROMPT_HANDLERS:
                 logger.info(
                     "[RunPrompt] Using NEW handler implementation",
@@ -3640,6 +3642,7 @@ class RunPrompt:
             streaming=streaming,
         )
 
+        self._last_span_context = None
         with run_prompt_span(
             model=self.model,
             organization_id=self.organization_id,
@@ -3648,6 +3651,7 @@ class RunPrompt:
             streaming=streaming,
             run_type=type,
         ) as span_ctx:
+            self._last_span_context = span_ctx
             if USE_NEW_RUNPROMPT_HANDLERS:
                 logger.info(
                     "[RunPrompt] Using NEW handler implementation (async)",

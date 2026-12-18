@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 NATIVE_PROMPT_TRIAL_SPAN = "native.prompt.trial"
 RUN_PROMPT_SPAN = "run_prompt.execute"
+_EXC_TRACE_ID_ATTR = "_fi_run_prompt_trace_id"
+_EXC_ROOT_SPAN_ID_ATTR = "_fi_run_prompt_root_span_id"
 
 
 @dataclass
@@ -46,6 +51,31 @@ def canonical_span_id(raw: Any) -> str | None:
     return text or None
 
 
+def attach_span_context_to_exception(
+    exc: BaseException,
+    span_ctx: RunPromptSpanContext,
+) -> None:
+    """Attach canonical trace_id/root_span_id onto an exception before leaving span scope."""
+    try:
+        if span_ctx.trace_id:
+            setattr(exc, _EXC_TRACE_ID_ATTR, span_ctx.trace_id)
+        if span_ctx.root_span_id:
+            setattr(exc, _EXC_ROOT_SPAN_ID_ATTR, span_ctx.root_span_id)
+    except (AttributeError, TypeError) as err:
+        logger.debug("run_prompt_span_exception_attach_skipped: %s", err)
+
+
+def extract_span_context_from_exception(
+    exc: BaseException | None,
+) -> tuple[str | None, str | None]:
+    """Return (trace_id, root_span_id) captured on an exception raised inside run_prompt_span."""
+    if exc is None:
+        return None, None
+    trace_id = canonical_trace_id(getattr(exc, _EXC_TRACE_ID_ATTR, None))
+    root_span_id = canonical_span_id(getattr(exc, _EXC_ROOT_SPAN_ID_ATTR, None))
+    return trace_id, root_span_id
+
+
 def _build_span_attributes(
     *,
     model: str | None,
@@ -76,7 +106,10 @@ def _build_span_attributes(
     row_id = cfg.get("row_id")
     example_id = cfg.get("example_id")
     column_id = cfg.get("column_id")
+    execution_id = cfg.get("execution_id")
     trial_number = cfg.get("trial_number")
+    if trial_number is None:
+        trial_number = cfg.get("trial")
 
     if exp_run_id not in (None, ""):
         attrs["fi.experiment.run_id"] = str(exp_run_id)
@@ -88,8 +121,11 @@ def _build_span_attributes(
         attrs["fi.experiment.example_id"] = str(example_id)
     if column_id not in (None, ""):
         attrs["fi.experiment.column_id"] = str(column_id)
+    if execution_id not in (None, ""):
+        attrs["fi.experiment.execution_id"] = str(execution_id)
     if isinstance(trial_number, int) and not isinstance(trial_number, bool):
         attrs["fi.experiment.trial_number"] = trial_number
+        attrs["fi.experiment.trial"] = trial_number
 
     is_experiment = any(
         val not in (None, "") for val in (exp_run_id, exp_id, row_id, example_id)
@@ -103,7 +139,8 @@ def _get_otel_tracer() -> Any:
         from opentelemetry import trace as otel_trace
 
         return otel_trace.get_tracer("agentic_eval.run_prompt")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("run_prompt_otel_tracer_unavailable: %s", exc)
         return None
 
 
@@ -112,7 +149,8 @@ def _extract_ids_from_span(span: Any) -> tuple[str | None, str | None]:
         return None, None
     try:
         ctx = span.get_span_context()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("run_prompt_otel_span_context_unavailable: %s", exc)
         return None, None
     if ctx is None or not getattr(ctx, "is_valid", False):
         return None, None
@@ -121,6 +159,21 @@ def _extract_ids_from_span(span: Any) -> tuple[str | None, str | None]:
     tid = str(uuid.UUID(int=int(raw_tid))) if raw_tid else None
     sid = f"{int(raw_sid):016x}" if raw_sid else None
     return tid, sid
+
+
+def _mark_span_error(span: Any, exc: BaseException) -> None:
+    if hasattr(span, "record_exception"):
+        try:
+            span.record_exception(exc)
+        except Exception as err:  # noqa: BLE001
+            logger.debug("run_prompt_span_record_exception_failed: %s", err)
+    if hasattr(span, "set_status"):
+        try:
+            from opentelemetry.trace.status import Status, StatusCode
+
+            span.set_status(Status(StatusCode.ERROR, str(exc)))
+        except Exception as err:  # noqa: BLE001
+            logger.debug("run_prompt_span_set_status_failed: %s", err)
 
 
 @contextmanager
@@ -146,7 +199,14 @@ def run_prompt_span(
     )
     tracer = _get_otel_tracer()
     if tracer is None:
-        yield RunPromptSpanContext(span=None, trace_id=fallback_tid, root_span_id=None)
+        state = RunPromptSpanContext(
+            span=None, trace_id=fallback_tid, root_span_id=None
+        )
+        try:
+            yield state
+        except Exception as exc:
+            attach_span_context_to_exception(exc, state)
+            raise
         return
 
     with tracer.start_as_current_span(span_name, attributes=attrs) as span:
@@ -159,11 +219,16 @@ def run_prompt_span(
         try:
             yield state
         except Exception as exc:
-            if hasattr(span, "record_exception"):
-                try:
-                    span.record_exception(exc)
-                except Exception:  # noqa: BLE001
-                    pass
+            # Capture the active span identity BEFORE exiting the context so failed
+            # callers persist the actual opened span rather than a synthetic fallback
+            # or an outer worker parent span.
+            active_tid, active_sid = _extract_ids_from_span(span)
+            if active_tid:
+                state.trace_id = active_tid
+            if active_sid:
+                state.root_span_id = active_sid
+            _mark_span_error(span, exc)
+            attach_span_context_to_exception(exc, state)
             raise
 
 
@@ -187,8 +252,13 @@ def record_run_prompt_result_on_span(
                     if isinstance(val, (int, float)) and not isinstance(val, bool):
                         try:
                             span.set_attribute(attr_key, val)
-                        except Exception:  # noqa: BLE001
-                            pass
+                        except Exception as err:  # noqa: BLE001
+                            logger.debug(
+                                "run_prompt_span_set_attribute_failed: %s=%s (%s)",
+                                attr_key,
+                                val,
+                                err,
+                            )
 
         existing_tid = canonical_trace_id(value_info.get("trace_id"))
         resolved_tid = existing_tid or span_ctx.trace_id

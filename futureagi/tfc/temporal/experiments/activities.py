@@ -608,6 +608,25 @@ def _setup_prompt_v2_sync(
             column.status = StatusType.RUNNING.value
             column.save(update_fields=["status"])
 
+        # Stamp the canonical bound ExperimentRun id onto run_prompt_config when present
+        # so emitted RunPrompt OTel spans carry fi.experiment.run_id for trace joins.
+        from model_hub.models.native_experiment_runs import NativeRunBinding
+
+        native_binding = (
+            NativeRunBinding.objects.filter(
+                snapshot__experiment_id=uuid.UUID(str(experiment_id)),
+                output_column_id=column.id,
+                run__deleted=False,
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        if native_binding is not None:
+            run_prompt_config.setdefault("run_id", str(native_binding.run_id))
+            run_prompt_config.setdefault(
+                "execution_id", str(native_binding.execution_id)
+            )
+
         # Resolve rows and create RUNNING cells
         row_ids = _resolve_row_ids(
             snapshot_dataset_id, rerun_row_ids, failed_only, [column.id]
