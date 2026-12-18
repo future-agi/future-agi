@@ -1201,12 +1201,24 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                     )
                 }
             )
-        provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
-            "mode"
-        ) in (
-            {"connect_only", "provider_import"} if release_context else {"connect_only"}
+        provider_target_mode = (
+            agent["connector"] == HOSTED_AGENT
+            or (
+                agent["connector"] in {"http", "chat_endpoint"}
+                and agent.get("mode") in (None, "connect_only")
+            )
+            or agent.get("mode")
+            in (
+                {"connect_only", "provider_import"}
+                if release_context
+                else {"connect_only"}
+            )
         )
-        no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
+        no_source = PROVIDER_TARGET_CONNECTORS | {
+            "http",
+            "chat_endpoint",
+            HOSTED_AGENT,
+        }
         if source is None:
             if agent["connector"] not in no_source or not provider_target_mode:
                 raise serializers.ValidationError(
@@ -2588,7 +2600,7 @@ class HarnessStageOutputSerializer(serializers.Serializer):
     title = serializers.CharField()
     summary = serializers.CharField(allow_blank=True)
     kind = serializers.CharField()
-    data = serializers.JSONField()
+    data = JsonValueField()  # type: ignore[assignment]  # shadows Serializer.data
 
 
 class HarnessScenarioSerializer(serializers.Serializer):

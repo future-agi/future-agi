@@ -17,6 +17,11 @@ from tracer.services.clickhouse.v2.span_reader import (
     ConflictingSpanOwnerError,
     UnscopedSpanReadError,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+    content_unavailable_sides,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -246,8 +251,10 @@ def _export_span_rows(
             project_id=str(project_id) if project_id else None,
             org_id=str(org_id) if org_id else None,
         )
-    except UnscopedSpanReadError:
-        raise  # a missing scope fails every half too: never bisect it
+    except (UnscopedSpanReadError, TrajectoryHydrationUnavailable):
+        # A missing scope fails every half too, and a hydration failure is
+        # retried as a whole: never bisect either.
+        raise
     except Exception:
         if len(span_ids) == 1:
             raise
@@ -285,6 +292,8 @@ def _child_tree_spans_by_trace_ids(
         )
     except (UnscopedSpanReadError, ConflictingSpanOwnerError):
         raise  # a missing scope or another owner's span fails every half too
+    except TrajectoryHydrationUnavailable:
+        raise  # never bisect a retryable hydration failure: retry it whole
     except Exception:
         if len(trace_ids) == 1:
             raise
@@ -323,7 +332,7 @@ def _org_project_ids(org_id) -> list[str]:
 
 
 def _serialize_span_trees_batch(
-    span_ids, project_id=None, org_id=None
+    span_ids, project_id=None, org_id=None, rejected: set[str] | None = None
 ) -> dict[str, list]:
     """Batch-serialize child trees for multiple span IDs in minimal CH queries.
 
@@ -339,6 +348,10 @@ def _serialize_span_trees_batch(
     for an org-wide export: the same trace id can exist in another tenant.
     With ``org_id``, a span of those traces tagged with another organization
     fails the read (``ConflictingSpanOwnerError``); a NULL tag is accepted.
+
+    A subtree holding a child span whose full content is unavailable raises
+    ``TrajectoryContentUnavailable``; with ``rejected`` given, that span id
+    is added to it instead and left out of the result.
     """
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -389,7 +402,12 @@ def _serialize_span_trees_batch(
             continue
 
         children_map = trace_children_maps.get(trace_id, {})
-        result[str_span_id] = _build_subtree_from_dicts(children_map, str_span_id)
+        try:
+            result[str_span_id] = _build_subtree_from_dicts(children_map, str_span_id)
+        except TrajectoryContentUnavailable:
+            if rejected is None:
+                raise
+            rejected.add(str_span_id)
 
     return result
 
@@ -400,6 +418,14 @@ def _build_subtree_from_dicts(children_map, parent_id, depth=0) -> list[dict]:
     children = children_map.get(parent_id, [])
     result = []
     for child in children:
+        if content_unavailable_sides(child):
+            # A child span whose full content is gone would land in the
+            # dataset as its preview: the row is refused instead.
+            raise TrajectoryContentUnavailable(
+                "child span content unavailable",
+                span_ids=(str(child.get("id", "")),),
+                surface="dataset_child_spans",
+            )
         child_data = {}
         for field_name in _CHILD_SPAN_FIELDS:
             value = _export_span_field_value(child, field_name)
@@ -429,6 +455,8 @@ def _is_json_container(text: str) -> bool:
 
 def _serialize_cell_value(value, *, data_type=None, field_name=None):
     """Serialize a value for storage in a Cell's TextField."""
+    from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
+
     if value is None:
         return None
     if data_type == "json":
@@ -441,6 +469,7 @@ def _serialize_cell_value(value, *, data_type=None, field_name=None):
                 return value
             return json.dumps(value)
         return json.dumps(value, default=str)
+    value = unwrap_single_key_text_envelope(value)
     if isinstance(value, (dict, list)):
         return json.dumps(value, default=str)
     return str(value)
@@ -626,7 +655,17 @@ def _write_span_rows_and_cells(
     org_id=None,
     source_context=None,
     before_write=None,
+    rejected: set[str] | None = None,
 ):
+    """Read ``span_ids`` and write one dataset row (and its cells) per span.
+
+    A span whose full input/output, or a mapped child span's, is unavailable
+    would be written as its preview, which is never done. With ``rejected``
+    given, that row is refused and logged, its id is added to ``rejected``
+    and the other rows are still created. Without it (a caller that pairs
+    every span with a row), ``TrajectoryContentUnavailable`` is raised before
+    anything is written.
+    """
     from model_hub.models.develop_dataset import Cell, Row
     from tracer.services.clickhouse.v2 import get_reader
 
@@ -655,6 +694,13 @@ def _write_span_rows_and_cells(
                 )
             )
     observation_spans = [by_id[str(s)] for s in span_ids if str(s) in by_id]
+    # A span whose full input/output is unavailable would be written as
+    # its preview: that row is refused (never a silent preview), and the
+    # chunk's other rows are still created. The condition is permanent,
+    # so it is not raised for a retry.
+    rejected_ids: set[str] = {
+        str(span["id"]) for span in observation_spans if content_unavailable_sides(span)
+    }
 
     if len(observation_spans) != len(span_ids):
         missing = [str(s) for s in span_ids if str(s) not in by_id]
@@ -673,6 +719,12 @@ def _write_span_rows_and_cells(
             f"Action: let Celery retry, OR re-run after rebackfill if "
             f"misses are sustained beyond the dual-write window."
         )
+    if rejected_ids and rejected is None:
+        raise TrajectoryContentUnavailable(
+            "span content unavailable",
+            span_ids=tuple(sorted(rejected_ids)[:10]),
+            surface="dataset",
+        )
 
     rows_to_create = []
     cells_to_create = []
@@ -685,8 +737,25 @@ def _write_span_rows_and_cells(
     child_spans_cache = {}
     if needs_child_spans:
         child_spans_cache = _serialize_span_trees_batch(
-            span_ids, project_id=project_id, org_id=org_id
+            span_ids,
+            project_id=project_id,
+            org_id=org_id,
+            # Without ``rejected`` an unavailable child span raises.
+            rejected=rejected_ids if rejected is not None else None,
         )
+    if rejected_ids:
+        logger.error(
+            "dataset_chunk_span_content_unavailable",
+            dataset_id=str(dataset_id),
+            span_ids=sorted(rejected_ids)[:10],
+            count=len(rejected_ids),
+            surface="dataset",
+        )
+        observation_spans = [
+            span for span in observation_spans if str(span["id"]) not in rejected_ids
+        ]
+    if rejected is not None:
+        rejected.update(rejected_ids)
 
     row_pairs: dict = {}
     if needs_metrics:
@@ -768,7 +837,12 @@ def write_spans_to_dataset(
     *,
     source_context=None,
 ):
-    """Synchronously write ClickHouse spans into dataset rows and cells."""
+    """Synchronously write ClickHouse spans into dataset rows and cells.
+
+    Every span gets a row (callers pair ``row_ids`` with ``span_ids``), so a
+    span whose full content is unavailable raises
+    ``TrajectoryContentUnavailable`` before anything is written.
+    """
     created_rows, cells_to_create = _write_span_rows_and_cells(
         span_ids,
         dataset_id,
@@ -840,12 +914,14 @@ def process_spans_chunk_task(
             scope, dataset_id=dataset_id, project_id=project_id, org_id=org_id
         )
 
+        rejected_ids: set[str] = set()
         created_rows, cells_to_create = _write_span_rows_and_cells(
             span_ids,
             dataset_id,
             column_span_mapping_data,
             project_id=project_id,
             org_id=org_id,
+            rejected=rejected_ids,
             before_write=lambda: verify_export_scope(
                 scope,
                 dataset_id=dataset_id,
@@ -893,10 +969,13 @@ def process_spans_chunk_task(
                 "emit_dataset_storage_event_failed", dataset_id=str(dataset_id)
             )
 
-        return {
+        summary = {
             "rows_created": len(created_rows),
             "cells_created": len(cells_to_create),
         }
+        if rejected_ids:
+            summary["rows_rejected"] = len(rejected_ids)
+        return summary
 
     except Exception as exc:
         logger.exception(

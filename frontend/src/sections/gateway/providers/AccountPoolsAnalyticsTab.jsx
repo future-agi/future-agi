@@ -161,7 +161,19 @@ KpiCard.propTypes = {
   testId: PropTypes.string,
 };
 
-function AttributionTable({ rows, kind, selectedAccountId }) {
+// The account filter a user or API key row's View Logs carries: the chosen
+// account, else every account the row routed through, else every account in
+// the window (All Accounts). Never only the row's top account, which would
+// hide its requests on the other accounts.
+function aggregateAccountFilter(row, selectedAccountId, allAccountIdsCsv) {
+  if (selectedAccountId) return selectedAccountId;
+  if (Array.isArray(row?.account_pool_ids) && row.account_pool_ids.length > 0) {
+    return row.account_pool_ids.filter(Boolean).join(",");
+  }
+  return allAccountIdsCsv;
+}
+
+function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
   const labelHeader =
     kind === "user" ? "User" : kind === "api_key" ? "API Key" : "Account";
   const topHeader = kind === "account" ? "Top Model" : "Top Account / Model";
@@ -239,13 +251,19 @@ function AttributionTable({ rows, kind, selectedAccountId }) {
                       .filter(Boolean)
                       .join(" · ") || "—";
 
+              // Requests with no user or key have nothing to filter logs by.
+              const unattributed =
+                (kind === "user" && row.user_id === "unattributed") ||
+                (kind === "api_key" && row.api_key_id === "unattributed");
               const logsHref = buildGatewayLogsHref({
                 accountPoolId:
                   kind === "account"
                     ? row.account_pool_id || row.id
-                    : selectedAccountId ||
-                      row.top_account_pool_id ||
-                      row.top_account,
+                    : aggregateAccountFilter(
+                        row,
+                        selectedAccountId,
+                        allAccountIdsCsv,
+                      ),
                 userId: kind === "user" ? row.user_id || row.id : undefined,
                 apiKeyId: kind === "api_key" ? row.api_key_id || row.id : undefined,
               });
@@ -291,15 +309,17 @@ function AttributionTable({ rows, kind, selectedAccountId }) {
                     </Typography>
                   </TableCell>
                   <TableCell align="right">
-                    <Button
-                      size="small"
-                      variant="text"
-                      component={RouterLink}
-                      href={logsHref}
-                      data-testid={`account-analytics-view-logs-${kind}-${rowId}`}
-                    >
-                      View Logs
-                    </Button>
+                    {!unattributed && (
+                      <Button
+                        size="small"
+                        variant="text"
+                        component={RouterLink}
+                        href={logsHref}
+                        data-testid={`account-analytics-view-logs-${kind}-${rowId}`}
+                      >
+                        View Logs
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               );
@@ -315,6 +335,7 @@ AttributionTable.propTypes = {
   rows: PropTypes.arrayOf(PropTypes.object).isRequired,
   kind: PropTypes.oneOf(["user", "api_key", "account"]).isRequired,
   selectedAccountId: PropTypes.string,
+  allAccountIdsCsv: PropTypes.string,
 };
 
 function RecentLogsTable({ logs, selectedAccountId }) {
@@ -482,6 +503,15 @@ export default function AccountPoolsAnalyticsTab({
     }
     return Array.from(map.values());
   }, [poolsQuery.data, data?.by_account, selectedAccountId]);
+
+  const allAccountIdsCsv = useMemo(
+    () =>
+      (data?.by_account || [])
+        .map((row) => row.account_pool_id)
+        .filter(Boolean)
+        .join(","),
+    [data?.by_account],
+  );
 
   const openLogsHref = buildGatewayLogsHref({
     accountPoolId: selectedAccountId || undefined,
@@ -725,6 +755,7 @@ export default function AccountPoolsAnalyticsTab({
                   kind="user"
                   rows={data?.by_user || []}
                   selectedAccountId={selectedAccountId}
+                  allAccountIdsCsv={allAccountIdsCsv}
                 />
               )}
               {subTab === "api_key" && (
@@ -732,6 +763,7 @@ export default function AccountPoolsAnalyticsTab({
                   kind="api_key"
                   rows={data?.by_api_key || []}
                   selectedAccountId={selectedAccountId}
+                  allAccountIdsCsv={allAccountIdsCsv}
                 />
               )}
               {subTab === "account" && (
