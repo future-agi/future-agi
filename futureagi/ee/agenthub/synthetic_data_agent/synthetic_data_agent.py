@@ -70,10 +70,10 @@ _BATCH_CONTAINER_KEYS = (
 
 def _extract_batch_records(
     validated_batch: Any,
-    schema_definitions: Dict[str, Any],
+    schema_definitions: dict[str, Any],
     *,
     fallback_text: str = _PROMPT_VARIABLE_FALLBACK,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """Normalize validated LLM batch output into schema-aligned row dicts.
 
     Unwraps common container envelopes (e.g. ``{"datapoints": [...]}``), accepts
@@ -135,7 +135,7 @@ def _extract_batch_records(
     else:
         source_iterable = [validated_batch]
 
-    records_to_add: List[Dict[str, Any]] = []
+    records_to_add: list[dict[str, Any]] = []
     for item in source_iterable:
         if not isinstance(item, dict):
             continue
