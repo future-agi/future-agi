@@ -66,6 +66,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks",
     "tracer.tasks.trace_scanner",
     "tracer.tasks.eval_task_sweeper",
+    "tracer.tasks.eval_block_alerts",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
     "tracer.services.feed_escalation",

@@ -66,12 +66,15 @@ from simulate.services.run_results_v3_queries import (
 )
 from simulate.services.run_results_v3_scan import scan_call_values
 from simulate.services.run_results_v3_scoring import (
+    HARNESS_FAILED,
     HARNESS_PASSED,
+    WITHHELD_UNMEASURED_HARNESS_STATUSES,
     LiveEvals,
     live_eval_specs,
     live_eval_specs_by_run_test,
 )
 from simulate.services.scoring_status import SCORING_ROW_FIELDS, scoring_values
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -98,11 +101,14 @@ CALL_VALUE_FIELDS = (
     "result_actors",
     "surface_measurement_status",
     "result_harness_passed",
+    "result_harness_failed",
+    "result_verdict_withheld",
+    "result_withheld_unmeasured",
     "result_has_step_trajectory",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v12"
-GRADING_RULES_VERSION = "v5"
+ROWS_SHAPE = "calls:v15"
+GRADING_RULES_VERSION = "v6"
 RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
 RUN_VERDICTS_SHAPE = f"run-verdicts:v2:{GRADING_RULES_VERSION}"
 TRIALS_SHAPE = f"trials:v2:{GRADING_RULES_VERSION}"
@@ -168,7 +174,40 @@ def _call_values(
         ),
         result_harness_passed=Case(
             When(
+                **{f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True},
+                then=Value(False),
+            ),
+            When(
                 call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_harness_failed=Case(
+            When(
+                call_metadata__harness_outcome_status__in=list(HARNESS_FAILED),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_verdict_withheld=Case(
+            When(
+                **{f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True},
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_withheld_unmeasured=Case(
+            When(
+                **{
+                    f"call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True,
+                    "call_metadata__harness_outcome_status__in": list(
+                        WITHHELD_UNMEASURED_HARNESS_STATUSES
+                    ),
+                },
                 then=Value(True),
             ),
             default=Value(False),
