@@ -208,7 +208,7 @@ def test_workflow_pages_calls_by_test_execution_id_without_full_id_list_payload(
                 scenarios=[{"id": "scen-1", "row_ids": [], "row_count": len(all_ids)}],
                 workspace_id="ws-1",
             )
-        if name == "create_call_execution_records":
+        if name == "create_call_execution_records_bounded":
             assert arg.return_call_ids is False
             return CreateCallRecordsOutput(call_ids=[], total_created=len(all_ids))
         if name == "get_unlaunched_call_ids":
@@ -268,6 +268,12 @@ def test_workflow_pages_calls_by_test_execution_id_without_full_id_list_payload(
     page_calls = [
         arg for name, arg in activity_calls if name == "get_unlaunched_call_ids"
     ]
+    assert any(
+        name == "create_call_execution_records_bounded" for name, _ in activity_calls
+    )
+    assert not any(
+        name == "create_call_execution_records" for name, _ in activity_calls
+    )
     assert len(page_calls) == 3
     assert all(arg.limit == MAX_CALLS_PER_ORCHESTRATOR for arg in page_calls)
 
@@ -356,3 +362,204 @@ def test_legacy_input_output_and_state_shapes_remain_backward_compatible(
     assert result.status == "COMPLETED"
     assert launched == ["c1", "c2"]
     assert not any(name == "get_unlaunched_call_ids" for name, _ in activity_calls)
+
+
+def test_create_call_execution_records_bounded_streams_dataset_rows_without_returning_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """create_call_execution_records_bounded streams dataset rows from DB and returns count-only output."""
+    from simulate.temporal.activities import test_execution as te_act
+
+    dataset_row_ids = ["row-1", "row-2", "row-3"]
+    created_rows: list[Any] = []
+    saved_totals: list[int] = []
+
+    class _RowQS:
+        def __init__(self, items: list[str]) -> None:
+            self._items = list(items)
+
+        def order_by(self, _field: str) -> _RowQS:
+            return self
+
+        def values_list(self, _field: str, flat: bool = False) -> _RowQS:
+            del flat
+            return self
+
+        def aiterator(self) -> _RowQS:
+            self._it = iter(self._items)
+            return self
+
+        def __aiter__(self) -> _RowQS:
+            return self
+
+        async def __anext__(self) -> str:
+            try:
+                return next(self._it)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
+    class _FakeRow:
+        class DoesNotExist(Exception):
+            pass
+
+        class _Mgr:
+            def filter(self, **_kwargs: Any) -> _RowQS:
+                return _RowQS(dataset_row_ids)
+
+            async def aget(self, id: str) -> SimpleNamespace:
+                return SimpleNamespace(id=id)
+
+        objects = _Mgr()
+
+    class _EmptyCellQS:
+        def select_related(self, *_args: Any) -> _EmptyCellQS:
+            return self
+
+        def aiterator(self) -> _EmptyCellQS:
+            return self
+
+        def __aiter__(self) -> _EmptyCellQS:
+            return self
+
+        async def __anext__(self) -> Any:
+            raise StopAsyncIteration
+
+    class _FakeCell:
+        class _Mgr:
+            def filter(self, **_kwargs: Any) -> _EmptyCellQS:
+                return _EmptyCellQS()
+
+        objects = _Mgr()
+
+    class _FakeTestExecObj:
+        id = "exec-1"
+        run_test_id = "rt-1"
+        agent_definition_id = None
+        run_test = SimpleNamespace(workspace_id="ws-1", organization_id="org-1")
+        agent_version = SimpleNamespace(configuration_snapshot={})
+        total_calls = 0
+
+        async def asave(self, update_fields: list[str] | None = None) -> None:
+            del update_fields
+            saved_totals.append(self.total_calls)
+
+    class _FakeTestExec:
+        class _Mgr:
+            def select_related(self, *_args: Any) -> _FakeTestExec._Mgr:
+                return self
+
+            async def aget(self, **_kwargs: Any) -> _FakeTestExecObj:
+                return _FakeTestExecObj()
+
+        objects = _Mgr()
+
+    class _FakeScenarios:
+        class _Mgr:
+            def select_related(self, *_args: Any) -> _FakeScenarios._Mgr:
+                return self
+
+            async def aget(self, *_args: Any, **_kwargs: Any) -> SimpleNamespace:
+                return SimpleNamespace(
+                    id="scen-1",
+                    name="Scenario 1",
+                    dataset_id="ds-1",
+                    simulator_agent=None,
+                )
+
+        objects = _Mgr()
+
+    class _FakeCallExec:
+        class CallStatus:
+            PENDING = "PENDING"
+
+        class _Mgr:
+            async def acreate(self, **kwargs: Any) -> SimpleNamespace:
+                created_rows.append((kwargs.get("call_metadata") or {}).get("row_id"))
+                return SimpleNamespace(id=f"call-{len(created_rows)}")
+
+        objects = _Mgr()
+
+    class _FakeCreateCallExec:
+        class CallStatus:
+            ONGOING = "ONGOING"
+
+        class _Mgr:
+            async def acreate(self, **_kwargs: Any) -> SimpleNamespace:
+                return SimpleNamespace(id="cce-1")
+
+        objects = _Mgr()
+
+    class _FakeHeartbeater:
+        details: Any = None
+
+        async def __aenter__(self) -> _FakeHeartbeater:
+            return self
+
+        async def __aexit__(self, *_args: Any) -> None:
+            return None
+
+    mh_dev = types.ModuleType("model_hub.models.develop_dataset")
+    mh_dev.Row = _FakeRow  # type: ignore[attr-defined]
+    mh_dev.Cell = _FakeCell  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "model_hub", types.ModuleType("model_hub"))
+    monkeypatch.setitem(
+        sys.modules, "model_hub.models", types.ModuleType("model_hub.models")
+    )
+    monkeypatch.setitem(sys.modules, "model_hub.models.develop_dataset", mh_dev)
+
+    sim_models = sys.modules["simulate.models"]
+    monkeypatch.setattr(sim_models, "Scenarios", _FakeScenarios, raising=False)
+
+    run_test_mod = types.ModuleType("simulate.models.run_test")
+    run_test_mod.CreateCallExecution = _FakeCreateCallExec  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "simulate.models.run_test", run_test_mod)
+
+    scen_mod = types.ModuleType("simulate.models.scenarios")
+    scen_mod.run_test_scenario_scope = lambda _rt: SimpleNamespace()  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "simulate.models.scenarios", scen_mod)
+
+    te_mod = sys.modules["simulate.models.test_execution"]
+    monkeypatch.setattr(te_mod, "CallExecution", _FakeCallExec, raising=False)
+    monkeypatch.setattr(te_mod, "TestExecution", _FakeTestExec, raising=False)
+
+    settings_mod = types.ModuleType("tfc.settings.settings")
+    settings_mod.VAPI_INDIAN_PHONE_NUMBER_ID = ""  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "tfc", types.ModuleType("tfc"))
+    monkeypatch.setitem(sys.modules, "tfc.settings", types.ModuleType("tfc.settings"))
+    monkeypatch.setitem(sys.modules, "tfc.settings.settings", settings_mod)
+
+    hb_mod = types.ModuleType("tfc.temporal.common.heartbeat")
+    hb_mod.Heartbeater = _FakeHeartbeater  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "tfc.temporal", types.ModuleType("tfc.temporal"))
+    monkeypatch.setitem(
+        sys.modules, "tfc.temporal.common", types.ModuleType("tfc.temporal.common")
+    )
+    monkeypatch.setitem(sys.modules, "tfc.temporal.common.heartbeat", hb_mod)
+
+    monkeypatch.setattr(te_act, "close_old_connections", lambda: None)
+    monkeypatch.setattr(
+        te_act.activity,
+        "logger",
+        SimpleNamespace(
+            info=lambda *a, **k: None,
+            warning=lambda *a, **k: None,
+            error=lambda *a, **k: None,
+            exception=lambda *a, **k: None,
+            debug=lambda *a, **k: None,
+        ),
+    )
+
+    out = asyncio.run(
+        te_act.create_call_execution_records_bounded(
+            CreateCallRecordsInput(
+                test_execution_id="exec-1",
+                scenarios=[{"id": "scen-1", "row_ids": [], "row_count": 3}],
+                return_call_ids=False,
+            )
+        )
+    )
+    assert out.error is None
+    assert out.call_ids == []
+    assert out.total_created == 3
+    assert created_rows == dataset_row_ids
+    assert saved_totals == [3]

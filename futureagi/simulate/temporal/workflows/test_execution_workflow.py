@@ -167,9 +167,15 @@ class TestExecutionWorkflow:
                 # Store workspace_id from setup (from run_test.workspace)
                 self._workspace_id = setup_result.workspace_id
 
-                # Create call records
+                # Create call records (versioned activity name when bounded so older
+                # workers during a rolling deploy cannot misread empty row_ids)
+                create_activity_name = (
+                    "create_call_execution_records_bounded"
+                    if bounded_payload
+                    else "create_call_execution_records"
+                )
                 create_result = await workflow.execute_activity(
-                    "create_call_execution_records",
+                    create_activity_name,
                     CreateCallRecordsInput(
                         test_execution_id=input.test_execution_id,
                         scenarios=setup_result.scenarios,

@@ -377,16 +377,16 @@ async def create_call_execution_records(
 
                 explicit_row_ids = scenario_data.get("row_ids", [])
 
-                async def _iter_row_ids():
-                    if explicit_row_ids:
-                        for rid in explicit_row_ids:
+                async def _iter_row_ids(row_id_list: list[Any], dataset_id: Any):
+                    if row_id_list:
+                        for rid in row_id_list:
                             yield rid
                         return
-                    if scenario.dataset_id:
+                    if dataset_id:
                         yielded = False
                         async for rid in (
                             Row.objects.filter(
-                                dataset_id=scenario.dataset_id,
+                                dataset_id=dataset_id,
                                 deleted=False,
                             )
                             .order_by("id")
@@ -400,7 +400,9 @@ async def create_call_execution_records(
                     yield None
 
                 # Create CallExecution and CreateCallExecution records
-                async for row_id in _iter_row_ids():
+                async for row_id in _iter_row_ids(
+                    explicit_row_ids, scenario.dataset_id
+                ):
                     try:
                         # Fetch row data if row_id is provided
                         row_data = {}
@@ -589,6 +591,19 @@ async def create_call_execution_records(
         return CreateCallRecordsOutput(error=error_msg)
 
 
+@activity.defn(name="create_call_execution_records_bounded")
+async def create_call_execution_records_bounded(
+    input: CreateCallRecordsInput,
+) -> CreateCallRecordsOutput:
+    """Bounded-payload alias for ``create_call_execution_records``.
+
+    Using a distinct activity name ensures that during a rolling deployment an
+    older worker on ``QUEUE_L`` cannot pick up a count-only setup payload and
+    fall back to creating a single row-less call.
+    """
+    return await create_call_execution_records(input)
+
+
 @activity.defn(name="get_unlaunched_call_ids")
 async def get_unlaunched_call_ids(
     input: GetUnlaunchedCallsInput,
@@ -611,7 +626,6 @@ async def get_unlaunched_call_ids(
         )
 
         from simulate.models.test_execution import CallExecution
-
         from simulate.temporal.constants import MAX_CALLS_PER_ORCHESTRATOR
 
         qs = CallExecution.objects.filter(
