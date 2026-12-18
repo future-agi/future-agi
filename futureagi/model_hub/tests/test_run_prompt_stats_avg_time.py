@@ -25,8 +25,8 @@ def test_get_prompt_stats_returns_none_avg_time_when_no_timed_cells():
     with (
         patch("tfc.utils.functions.Cell.objects.filter", return_value=qs),
         patch(
-            "tfc.utils.functions.calculate_total_cost",
-            return_value={"total_cost": 0.01},
+            "tfc.utils.functions.run_prompt_cells_cost",
+            return_value=0.01,
         ),
     ):
         stats = get_prompt_stats([rp], "dataset-1")
@@ -52,8 +52,8 @@ def test_get_prompt_stats_averages_only_timed_cells():
     with (
         patch("tfc.utils.functions.Cell.objects.filter", return_value=qs),
         patch(
-            "tfc.utils.functions.calculate_total_cost",
-            return_value={"total_cost": 0.04},
+            "tfc.utils.functions.run_prompt_cells_cost",
+            return_value=0.04,
         ),
     ):
         stats = get_prompt_stats([rp], "dataset-1")
@@ -87,8 +87,8 @@ def test_get_prompt_stats_ignores_non_finite_response_time():
     with (
         patch("tfc.utils.functions.Cell.objects.filter", return_value=qs),
         patch(
-            "tfc.utils.functions.calculate_total_cost",
-            return_value={"total_cost": 0.0},
+            "tfc.utils.functions.run_prompt_cells_cost",
+            return_value=0.0,
         ),
     ):
         stats = get_prompt_stats([rp], "dataset-1")
@@ -166,7 +166,9 @@ def test_get_prompt_stats_handles_unpriced_model_returning_none_total_cost():
         "cells_count": 2,
     }
     qs = MagicMock()
-    qs.aggregate.return_value = agg_result
+    # The stats, then the cost's own sums: one stretch, as the model has no
+    # scheduled price.
+    qs.aggregate.side_effect = [agg_result, {"prompt_0": 100, "completion_0": 50}]
 
     with patch("tfc.utils.functions.Cell.objects.filter", return_value=qs):
         stats = get_prompt_stats([rp], "dataset-1")

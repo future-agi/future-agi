@@ -67,7 +67,6 @@ from agentic_eval.core.embeddings.embedding_manager import (
     model_manager,
 )
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from analytics.utils import (
     MixpanelEvents,
@@ -271,6 +270,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_in_run_prompter,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.run_prompt_cost import run_prompt_cells_cost
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
@@ -3259,22 +3259,17 @@ class GetDatasetTableView(APIView):
                         if status == StatusType.COMPLETED.value:
                             if column_config_only:
                                 # Use DB aggregation instead of per-cell Python loop
-                                agg = (
-                                    Cell.objects.filter(
-                                        column=column,
-                                        deleted=False,
-                                    )
-                                    .exclude(
-                                        status=CellStatus.ERROR.value,
-                                    )
-                                    .aggregate(
-                                        cell_count=Count("id"),
-                                        total_prompt_tokens=Sum("prompt_tokens"),
-                                        total_completion_tokens=Sum(
-                                            "completion_tokens"
-                                        ),
-                                        total_response_time=Sum("response_time"),
-                                    )
+                                cells = Cell.objects.filter(
+                                    column=column,
+                                    deleted=False,
+                                ).exclude(
+                                    status=CellStatus.ERROR.value,
+                                )
+                                agg = cells.aggregate(
+                                    cell_count=Count("id"),
+                                    total_prompt_tokens=Sum("prompt_tokens"),
+                                    total_completion_tokens=Sum("completion_tokens"),
+                                    total_response_time=Sum("response_time"),
                                 )
                                 cell_count = agg["cell_count"] or 0
                                 if cell_count:
@@ -3285,16 +3280,10 @@ class GetDatasetTableView(APIView):
                                     total_response = agg["total_response_time"] or 0
                                     total_tokens = total_prompt + total_completion
 
-                                    # Single cost calculation on totals (pricing is linear)
-                                    cost_calculation = calculate_total_cost(
-                                        model_name,
-                                        {
-                                            "prompt_tokens": total_prompt,
-                                            "completion_tokens": total_completion,
-                                        },
-                                    )
-                                    total_cost = (
-                                        cost_calculation.get("total_cost", 0) or 0
+                                    # Each cell at the rates in force when it
+                                    # was last run.
+                                    total_cost = run_prompt_cells_cost(
+                                        cells, model_name
                                     )
 
                                     metadata["average_latency"] = (

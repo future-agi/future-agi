@@ -783,6 +783,30 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
     return pricing
 
 
+def price_changes(model_name: str) -> tuple[datetime, ...]:
+    """The instants at which ``model_name``'s scheduled price rows begin, in
+    order: its price is the catalogue's before the first, and each row's from
+    its own start (inclusive) to the next. Empty for a model priced only from
+    the catalogue.
+
+    Found as get_model_pricing finds the rows (a model the catalogue lacks is
+    looked up by its exact id, as scheduled_rates does), so a caller summing
+    usage over time can price each stretch at an instant inside it.
+    """
+    from evaluations.decision_models import is_decision_model
+
+    if is_decision_model(model_name):
+        return ()
+    resolved = _catalogue_pricing(model_name)
+    if resolved is None:
+        key = model_name
+    else:
+        key = _schedule_key(model_name, resolved[0])
+    if key is None:
+        return ()
+    return tuple(start for start, _rates in _PRICE_SCHEDULE.get(key, ()))
+
+
 def list_available_models(
     mode: str | None = None, provider: str | None = None
 ) -> list[str]:

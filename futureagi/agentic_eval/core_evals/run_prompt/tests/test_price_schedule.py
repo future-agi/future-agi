@@ -440,6 +440,33 @@ class TestGetModelPricingAcrossMidnight:
         assert get_model_pricing(name, at=FIRST_2027) == catalogue
 
     @pytest.mark.parametrize(
+        ("name", "key"),
+        [
+            ("gemini/gemini-3.6-flash", "gemini/gemini-3.6-flash"),
+            ("gemini-3.7-flash", "gemini-3.7-flash"),
+            ("google/gemini-3.8-flash", "gemini/gemini-3.8-flash"),
+            ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.7-flash"),
+        ],
+    )
+    def test_price_changes_are_the_scheduled_rows_starts(self, name, key):
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        changes = model_pricing.price_changes(name)
+        assert changes == tuple(
+            start for start, _rates in model_pricing._PRICE_SCHEDULE[key]
+        )
+        assert FIRST_2027 in changes
+
+    @pytest.mark.parametrize(
+        "name",
+        ["gpt-5-mini", "openrouter/google/gemini-3.7-flash", "groq/gemini-3.7-flash"],
+    )
+    def test_a_model_priced_from_the_catalogue_has_no_price_changes(self, name):
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        assert model_pricing.price_changes(name) == ()
+
+    @pytest.mark.parametrize(
         ("name", "own_name"),
         [
             ("google/gemini-3.7-flash", "gemini/gemini-3.7-flash"),
