@@ -4,6 +4,7 @@ A private ClickHouse database gets the complete v2 schema, so the suggestion
 selector and the shared-link overlay run against real tables.
 """
 
+import sys
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
@@ -24,8 +25,20 @@ from tracer.views import shared_link
 
 pytestmark = pytest.mark.django_db
 
+# The clock the tests read against is taken per test (the autouse fixture
+# below), never at import: a shard imports this file minutes before it runs it,
+# and the saved tags are stamped with the clock at the moment of the write.
 NOW = datetime.now(UTC)
 START = NOW - timedelta(hours=1)
+IMPORTED_NOW = NOW
+
+
+@pytest.fixture(autouse=True)
+def _clock_for_this_test(monkeypatch):
+    """NOW and START as of this test, not of the import."""
+    now = datetime.now(UTC)
+    monkeypatch.setattr(sys.modules[__name__], "NOW", now)
+    monkeypatch.setattr(sys.modules[__name__], "START", now - timedelta(hours=1))
 
 
 @pytest.fixture(autouse=True)
@@ -285,3 +298,10 @@ def test_shared_link_without_saved_tags_keeps_ingested_tags(analytics, project):
 
     assert trace_tags is None
     assert spans[0]["tags"] == ["ingested"]
+
+
+def test_the_clock_is_taken_per_test_not_at_import():
+    # A shard runs this file minutes after importing it; the saved tags are
+    # stamped at the write, so the read window must end after this test began.
+    assert NOW > IMPORTED_NOW
+    assert datetime.now(UTC) - NOW < timedelta(minutes=1)
