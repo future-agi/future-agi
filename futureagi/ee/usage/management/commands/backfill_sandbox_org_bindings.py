@@ -43,7 +43,7 @@ def _select_eligible_credentials(
     if credential_names:
         qs = qs.filter(name__in=credential_names)
     elif _has_auto_bind_orgs_field(LedgerServiceCredential):
-        qs = qs.filter(auto_bind_orgs=True)
+        qs = qs.filter(**{"auto_bind_orgs": True})
 
     eligible: list[Any] = []
     skipped_ee_daemon = 0
