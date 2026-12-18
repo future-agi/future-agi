@@ -128,29 +128,44 @@ def test_compare_previous_30_days_on_30_days(observe_project):
     assert result["end"] == month[0]
 
 
-# The compare is always as long as the window, so a count is never set
-# against a span of another length (one day against seven read as -84%).
-@pytest.mark.parametrize(
-    "compare,days,label",
-    [("prev7", 7, "Same day last week"), ("prev30", 30, "Same day, 30 days before")],
-)
-def test_compare_on_a_day_is_the_same_day_earlier(
-    observe_project, compare, days, label
-):
+# On prev7 a day is set against one day, so a count is never set against a
+# span of another length (one day against seven read as -84%).
+def test_compare_on_a_day_is_the_same_day_last_week(observe_project):
     day = (NOW - timedelta(hours=24), NOW)
-    result = analytics.compare_window(observe_project, day, compare)
-    assert result["mode"] == compare
-    assert result["label"] == label
-    assert result["start"] == day[0] - timedelta(days=days)
-    assert result["end"] == day[1] - timedelta(days=days)
-    assert result["end"] - result["start"] == day[1] - day[0]
+    result = analytics.compare_window(observe_project, day, "prev7")
+    assert result["mode"] == "prev7"
+    assert result["label"] == "Same day last week"
+    assert result["start"] == day[0] - timedelta(days=7)
+    assert result["end"] == day[1] - timedelta(days=7)
+    assert result["scale"] == 1.0
 
 
-def test_compare_previous_30_days_on_a_week_is_a_week(observe_project):
-    result = analytics.compare_window(observe_project, WINDOW, "prev30")
-    assert result["label"] == "Same week, 30 days before"
-    assert result["start"] == WINDOW[0] - timedelta(days=30)
-    assert result["end"] == WINDOW[1] - timedelta(days=30)
+# Previous 30 days is the 30 days before the window (the design's Compare);
+# its counts are set against the window's through ``scale``.
+@pytest.mark.parametrize("window_days", [1, 7])
+def test_compare_previous_30_days_is_the_30_days_before(
+    observe_project, window_days
+):
+    window = (NOW - timedelta(days=window_days), NOW)
+    result = analytics.compare_window(observe_project, window, "prev30")
+    assert result["label"] == "Previous 30 days"
+    assert result["start"] == window[0] - timedelta(days=30)
+    assert result["end"] == window[0]
+    assert result["scale"] == pytest.approx(window_days / 30)
+    assert analytics.count_scale(result) == pytest.approx(window_days / 30)
+    assert analytics.count_scale(None) == 1.0
+
+
+def test_grew_is_read_per_day_against_a_longer_compare(observe_project):
+    live(observe_project)
+    owner = topic(observe_project, "Refunds", first_seen_at=NOW - timedelta(days=60))
+    # 40 this week; 120 over the 30 days before: 28 a week, so +43%: grew.
+    many(observe_project, owner, 40, 40)
+    many(observe_project, owner, 120, 120, started_at=NOW - timedelta(days=20))
+    rows = rows_by_id(observe_project, compare="prev30")
+    assert "grew" in rows[str(owner.id)]["chips"]
+    # Set against the 30 days' raw count it would have read as fewer.
+    assert "fewer" not in rows[str(owner.id)]["chips"]
 
 
 def test_compare_previous_7_days_on_30_days_never_overlaps(observe_project):

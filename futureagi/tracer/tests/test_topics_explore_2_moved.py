@@ -381,15 +381,37 @@ def test_pull_answer():
     assert out["text"] == "No topic far from average"
 
 
+def test_pull_answer_never_names_an_expected_hand_off():
+    steps = named(("Cancel subscription", -2.4), ("Change delivery", -1.3))
+    steps.insert(0, {"name": "Talk to a human", "value": -2.6, "np": False})
+    steps[0]["expected_handoff"] = True
+    out = moved.answer_for(
+        "pull", steps, 0.7, 0.7, label="Resolution rate", unit="pct", hib=True
+    )
+    assert out["text"] == "Pulled down most by Cancel subscription, Change delivery"
+
+
+def test_no_before_names_the_compare():
+    assert moved.no_before_note("prev7", None) == "Nothing last week to compare with"
+    assert (
+        moved.no_before_note("prev30", None)
+        == "Nothing in the previous 30 days to compare with"
+    )
+    release = {"marker": {"name": "Prompt v2.4"}}
+    assert (
+        moved.no_before_note("release:m1", release)
+        == "Nothing before Prompt v2.4 to compare with"
+    )
+
+
 def test_labels():
     assert moved.labels_for("prev7", {}, WEEK) == (
         "Last week",
         "This week",
         "What moved this week",
     )
-    # The compare is as long as the window: on a week, prev30 is the same
-    # week 30 days before, not the last 30 days.
-    assert moved.labels_for("prev30", {}, WEEK)[0] == "30 days before"
+    # Previous 30 days is the 30 days before the window, whatever its length.
+    assert moved.labels_for("prev30", {}, WEEK)[0] == "Last 30 days"
     month = (WEEK[1] - timedelta(days=30), WEEK[1])
     assert moved.labels_for("prev30", {}, month)[0] == "Last 30 days"
     marker = {
@@ -405,7 +427,7 @@ def test_labels():
         "Today",
         "What moved today",
     )
-    assert moved.labels_for("prev30", {}, DAY)[0] == "Same day, 30 days before"
+    assert moved.labels_for("prev30", {}, DAY)[0] == "Last 30 days"
     half = (DAY[1] - timedelta(hours=12), DAY[1])
     span = {"label": "Same 12 hours last week", "marker": None}
     assert moved.labels_for("prev7", span, half)[0] == "Same 12 hours last week"

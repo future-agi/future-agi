@@ -226,34 +226,66 @@ def _span_words(length: timedelta) -> str:
 
 
 def _previous(window, compare: str) -> dict:
-    """``prev7`` / ``prev30``: a window as long as this one, so counts set
-    against it compare like for like. A window shorter than 7 (30) days is
-    set against the same span 7 (30) days earlier; a longer one against the
-    span just before it, so the two never overlap."""
+    """``prev7`` / ``prev30``. A window at least as long as the compare is
+    set against the span just before it, as long as it, so the two never
+    overlap. A shorter one:
+
+    - ``prev7`` (a day, say) is set against the same span 7 days earlier
+      ("Same day last week"), so a day is never set against a week;
+    - ``prev30`` is set against the 30 days before the window ("Previous 30
+      days"), as the design's Compare says.
+
+    ``scale`` is the window's length over the compare's: a count set against
+    the compare is scaled by it (a week against 30 days), so counts still
+    compare like for like. 1.0 when the two are as long."""
     start, end = window
     length = end - start
-    shift = max(timedelta(days=COMPARE_DAYS[compare]), length)
-    if length >= timedelta(days=COMPARE_DAYS[compare]):
-        label = f"Previous {_days_words(length)}"
-    else:
-        label = f"Same {_span_words(length)}{COMPARE_EARLIER[compare]}"
+    days = timedelta(days=COMPARE_DAYS[compare])
+    if length >= days:
+        return {
+            "mode": compare,
+            "label": f"Previous {_days_words(length)}",
+            "start": start - length,
+            "end": start,
+            "marker": None,
+            "scale": 1.0,
+        }
+    if compare == "prev30":
+        return {
+            "mode": compare,
+            "label": COMPARE_LABELS[compare],
+            "start": start - days,
+            "end": start,
+            "marker": None,
+            "scale": length / days,
+        }
     return {
         "mode": compare,
-        "label": label,
-        "start": start - shift,
-        "end": end - shift,
+        "label": f"Same {_span_words(length)}{COMPARE_EARLIER[compare]}",
+        "start": start - days,
+        "end": end - days,
         "marker": None,
+        "scale": 1.0,
     }
+
+
+def count_scale(compared: dict | None) -> float:
+    """What a count in the compare window is multiplied by to set it against
+    the window's (``_previous``'s ``scale``); 1.0 when they are as long."""
+    scale = (compared or {}).get("scale")
+    return float(scale) if isinstance(scale, int | float) and scale > 0 else 1.0
 
 
 def compare_window(project, window, compare: str) -> dict:
     """{"mode", "label", "start", "end", "marker"} for a compare:
 
     - ``none``: no window;
-    - ``prev7`` / ``prev30``: a window as long as this one: the 7 (30) days
-      before a 7-day (30-day) window, the same span 7 (30) days earlier for a
-      shorter window ("Same day last week"), and the span just before a
-      longer one ("Previous 30 days" for a 30-day window on prev7);
+    - ``prev7`` / ``prev30``: the 7 (30) days before a 7-day (30-day)
+      window, the span just before a longer one ("Previous 30 days" for a
+      30-day window on prev7), the same span 7 days earlier for a window
+      shorter than a week on prev7 ("Same day last week"), and the 30 days
+      before a window shorter than that on prev30, with ``scale`` for its
+      counts (``_previous``);
     - ``release:<uuid>``: the span before the release, as long as the window
       (at most 30 days); ``marker`` is ``{id, name, at}``.
 
@@ -603,8 +635,20 @@ def is_worse(delta, hib: bool) -> bool:
 
 
 def _chips(
-    topic, *, start, now_group, prev_group, change, hib, silent, costs_most
+    topic,
+    *,
+    start,
+    now_group,
+    prev_group,
+    change,
+    hib,
+    silent,
+    costs_most,
+    scale: float = 1.0,
 ) -> list:
+    """The row's chips in CHIP_ORDER, at most MAX_CHIPS. ``scale`` sets the
+    compare window's count against the window's (a week against the 30 days
+    before it) for Grew and Fewer."""
     n = int(now_group.get("n") or 0) if now_group else 0
     found = set()
     if _sorting(topic):
@@ -624,7 +668,8 @@ def _chips(
         found.add("costs_most")
     prev_n = int(prev_group.get("n") or 0) if prev_group else 0
     if prev_n >= MIN_N:
-        jump = (n - prev_n) / prev_n
+        expected = prev_n * scale
+        jump = (n - expected) / expected
         if jump >= VOLUME_CHANGE:
             found.add("grew")
         elif jump <= -VOLUME_CHANGE:
@@ -879,6 +924,7 @@ def topic_rows(
                     hib=hib,
                     silent=bool(silent_signal(now_group, lens_rates)),
                     costs_most=costs_most_id == tid,
+                    scale=count_scale(compared),
                 ),
                 "has_children": tid in parents,
                 "position": getattr(topic, "position", None),

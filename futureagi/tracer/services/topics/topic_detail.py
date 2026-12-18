@@ -1011,17 +1011,28 @@ def _metrics(ctx, row: dict) -> list[dict]:
     short = ctx.lens == SHORT
     compare_on = ctx.facts_prev is not None
     n_now, n_prev = ctx.n_now, ctx.n_prev or 0
+    # A compare longer than the window (a week against the 30 days before)
+    # sets its count down to the window's length, so the two compare. Rates
+    # keep the compare's own counts.
+    scale = (ctx.cw or {}).get("scale")
+    scaled = isinstance(scale, int | float) and 0 < scale != 1
+
+    def before(count):
+        """A count of the compare window as long as the window's."""
+        return round(count * scale) if scaled and count is not None else count
+
+    units_before = before(n_prev)
     words = ctx.unit_label
     cells = []
 
     # 1. Units: only a falls-short topic's volume takes a tone.
-    rel = (n_now / n_prev - 1) if compare_on and n_prev else None
+    rel = (n_now / units_before - 1) if compare_on and units_before else None
     cells.append(
         _cell(
             "sessions",
             capitalised(words["many"]),
             n_now,
-            n_prev or None,
+            units_before or None,
             "count",
             higher_is_better=not short,
             compare_on=compare_on,
@@ -1066,7 +1077,7 @@ def _metrics(ctx, row: dict) -> list[dict]:
             "users",
             "Callers" if getattr(ctx.project, "source", "") == "simulator" else "Users",
             users_now,
-            users_prev or None,
+            before(users_prev) or None,
             "count",
             higher_is_better=True,
             compare_on=compare_on,
@@ -1084,7 +1095,7 @@ def _metrics(ctx, row: dict) -> list[dict]:
             "escalated",
             "Escalated",
             escalated_now,
-            escalated_prev,
+            before(escalated_prev),
             "count",
             higher_is_better=False,
             compare_on=compare_on,
