@@ -116,14 +116,14 @@ def _hold_target(cursor, dataset_id, row_id, column_id):
         with transaction.atomic():
             for model, pk in ((Row, row_id), (Column, column_id)):
                 cursor.execute(
-                    f"SELECT 1 FROM {quote(model._meta.db_table)} "
+                    f"SELECT 1 FROM {quote(model._meta.db_table)} "  # noqa: S608 - only quoted internal table names and int(limit); values are bound params
                     "WHERE id = %s AND dataset_id = %s FOR KEY SHARE NOWAIT",
                     [pk, dataset_id],
                 )
                 if cursor.fetchone() is None:
                     raise SlotTargetMissing()
             cursor.execute(
-                f"SELECT organization_id FROM {quote(Dataset._meta.db_table)} "
+                f"SELECT organization_id FROM {quote(Dataset._meta.db_table)} "  # noqa: S608 - only quoted internal table names and int(limit); values are bound params
                 "WHERE id = %s FOR KEY SHARE NOWAIT",
                 [dataset_id],
             )
@@ -487,7 +487,7 @@ def _cells_referencing(key, *, organization_id, exclude=None, horizon=None, limi
         values.extend(extra + params)
     sql = " UNION ALL ".join(selects)
     if limit is not None:
-        sql = f"SELECT id FROM ({sql}) AS found LIMIT {int(limit)}"
+        sql = f"SELECT id FROM ({sql}) AS found LIMIT {int(limit)}"  # noqa: S608 - only quoted internal table names and int(limit); values are bound params
     with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute(sql, values)
         found.extend(found_id for (found_id,) in cursor.fetchall())
@@ -731,7 +731,7 @@ def _target_still_gone(claim, horizon):
                 (Column, claim.column_id),
             ):
                 cursor.execute(
-                    f"SELECT deleted, deleted_at FROM {quote(model._meta.db_table)} "
+                    f"SELECT deleted, deleted_at FROM {quote(model._meta.db_table)} "  # noqa: S608 - only quoted internal table names and int(limit); values are bound params
                     "WHERE id = %s FOR NO KEY UPDATE NOWAIT",
                     [pk],
                 )
@@ -1118,7 +1118,7 @@ def _adopt(claim, cell_id):
             _set_local(cursor, "lock_timeout", _milliseconds(_LOCK_WAIT))
             try:
                 cursor.execute(
-                    f"SELECT c.value, c.column_id, r.id, r.dataset_id, d.organization_id "
+                    f"SELECT c.value, c.column_id, r.id, r.dataset_id, d.organization_id "  # noqa: S608 - only quoted internal table names and int(limit); values are bound params
                     f"FROM {quote(Cell._meta.db_table)} c "
                     f"JOIN {quote(Row._meta.db_table)} r ON r.id = c.row_id "
                     f"JOIN {quote(Dataset._meta.db_table)} d ON d.id = r.dataset_id "
@@ -1139,7 +1139,7 @@ def _adopt(claim, cell_id):
             if tenant != claim.organization_id:
                 return "other_tenant"
             cursor.execute(
-                f"SELECT COALESCE(MAX(slot) + 1, 0) FROM "
+                f"SELECT COALESCE(MAX(slot) + 1, 0) FROM "  # noqa: S608 - only quoted internal table names and int(limit); values are bound params
                 f"{quote(ImportImageSlotClaim._meta.db_table)} "
                 "WHERE dataset_id = %s AND row_id = %s AND column_id = %s",
                 [dataset_id, row_id, column_id],
@@ -1164,7 +1164,7 @@ def _adopt(claim, cell_id):
                 lease_granted_until=_db_now(cursor),
             )
             cursor.execute(
-                f"UPDATE {quote(Cell._meta.db_table)} SET value = %s WHERE id = %s",
+                f"UPDATE {quote(Cell._meta.db_table)} SET value = %s WHERE id = %s",  # noqa: S608 - only quoted internal table names and int(limit); values are bound params
                 [value.replace(key, target), cell_id],
             )
     except Exception:  # noqa: BLE001 - this cell is left as it was
