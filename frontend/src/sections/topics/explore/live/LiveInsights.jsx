@@ -1248,10 +1248,7 @@ function PairsGrid({ grid, open }) {
                   key={j}
                   sx={cell?.worse ? worseCell(theme, cell.sev) : undefined}
                 >
-                  <Tooltip
-                    title={cellTip(topic, columns[j] ?? {}, cell)}
-                    arrow
-                  >
+                  <Tooltip title={cellTip(topic, columns[j] ?? {}, cell)} arrow>
                     <ButtonBase
                       sx={cellButton}
                       aria-label={cellTip(topic, columns[j] ?? {}, cell)}

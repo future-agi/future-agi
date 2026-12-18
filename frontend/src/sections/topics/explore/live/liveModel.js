@@ -514,8 +514,7 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       // Why the goal is where it is, for its tooltip.
       goalWhy: aligned ? card.goal_why || null : null,
       why: topic.why ?? card?.why ?? null,
-      headline:
-        (aligned || countStory) && card.title ? card.title : topic.name,
+      headline: (aligned || countStory) && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,
       facts: { cost: { per_session: topic.cost?.per_session_usd } },
       cells: (split?.values ?? []).map(({ v }) => {

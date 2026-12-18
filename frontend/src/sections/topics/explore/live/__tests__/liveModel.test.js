@@ -840,7 +840,8 @@ describe("the toolbar's menus", () => {
     expect(crossed[1]).toMatchObject({
       id: "matrix",
       label: "Requests × failures",
-      detail: "What users want (rows) against where the AI fell short (columns)",
+      detail:
+        "What users want (rows) against where the AI fell short (columns)",
     });
     expect(menu[4]).toMatchObject({
       id: "moved",

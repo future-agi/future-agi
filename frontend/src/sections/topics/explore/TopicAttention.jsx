@@ -1284,8 +1284,7 @@ export default function TopicAttention({
   const perDay = live && lead.countValue ? lead.countValue : null;
   const volume = !perDay && lead.measure.value == null;
   // A live card shows a change only as big as a table row would show.
-  const change =
-    !perDay && (!live || strongChange(lead.measure, measure.unit));
+  const change = !perDay && (!live || strongChange(lead.measure, measure.unit));
   const declining =
     change &&
     Number.isFinite(lead.measure.delta) &&
@@ -1323,9 +1322,7 @@ export default function TopicAttention({
   // tried; a saved report's, by its kind.
   const simulate =
     Boolean(onFix) &&
-    (live
-      ? lead.action?.id === "simulate_fix"
-      : !NO_SIMULATION.has(lead.kind));
+    (live ? lead.action?.id === "simulate_fix" : !NO_SIMULATION.has(lead.kind));
   // The big number's tip: what it is, and what it was before.
   const valueTip = perDay
     ? `${capital(units.many)} a day${Number.isFinite(perDay.before) ? ` · Was ${formatCount(Math.round(perDay.before))} a day` : ""}`
