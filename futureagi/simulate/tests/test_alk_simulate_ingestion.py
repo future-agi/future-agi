@@ -13144,7 +13144,7 @@ class TestSilentAgentSkipsTheErrorLocalizer:
 class TestSilentTextRerunAndErroredAlkIngestion:
     @pytest.mark.parametrize("rerun_mode", ["single", "bulk"])
     def test_silent_text_rerun_clears_old_chat_messages_and_withholds_pass(
-        self, auth_client, text_run_test, rerun_mode
+        self, auth_client, api_client, text_run_test, rerun_mode
     ):
         from simulate.models.chat_message import ChatMessageModel
         from simulate.models.test_execution import CallExecutionSnapshot
@@ -13198,14 +13198,18 @@ class TestSilentTextRerunAndErroredAlkIngestion:
             )
             assert resp.status_code == 200, resp.content
         else:
-            from simulate.services.alk_simulate_ingestion import ingest_alk_sim_result
+            from django.test import override_settings
 
-            # Bulk rerun registers a platform CreateCallExecution, so ingestion
-            # runs via the trusted internal runner path rather than an SDK caller.
-            call.refresh_from_db()
-            ingest_alk_sim_result(
-                call, text_run_test.organization, retry_payload, sdk_caller=False
-            )
+            # Bulk rerun registers a platform CreateCallExecution, so the route
+            # accepts the result under internal-service auth rather than SDK auth.
+            api_client.credentials(HTTP_AUTHORIZATION="Bearer hosted-runner-secret")
+            with override_settings(INTERNAL_API_SECRET="hosted-runner-secret"):
+                resp = api_client.patch(
+                    f"{ALK_BASE}/call-executions/{call.id}/result/",
+                    retry_payload,
+                    format="json",
+                )
+            assert resp.status_code == 200, resp.content
         call.refresh_from_db()
 
         (output,) = call.eval_outputs.values()
