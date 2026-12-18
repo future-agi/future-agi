@@ -29,18 +29,18 @@ from model_hub.views.dataset_share import (
     DatasetAccessView,
     WorkspaceSharingPolicyView,
 )
+from model_hub.views.dataset_splits import (
+    DatasetSplitDetailView,
+    DatasetSplitExportView,
+    DatasetSplitMembershipView,
+    DatasetSplitsView,
+)
 from model_hub.views.dataset_version_changes import DatasetVersionChangesView
 from model_hub.views.dataset_version_table import DatasetVersionTableView
 from model_hub.views.dataset_versions import (
     DatasetVersionDetailView,
     DatasetVersionListView,
     DatasetVersionResolveView,
-)
-from model_hub.views.dataset_splits import (
-    DatasetSplitDetailView,
-    DatasetSplitExportView,
-    DatasetSplitMembershipView,
-    DatasetSplitsView,
 )
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
@@ -73,8 +73,8 @@ from model_hub.views.derived_variables import (
 from model_hub.views.develop_annotations import (
     AnnotationsLabelsViewSet,
     AnnotationSummaryView,
-    AnnotationTaskViewSet,
     AnnotationsViewSet,
+    AnnotationTaskViewSet,
     UserViewSet,
 )
 from model_hub.views.develop_dataset import *  # noqa: F403
@@ -101,7 +101,6 @@ from model_hub.views.dynamic_columns import (
     AddVectorDBColumnView,
     ClassifyColumnView,
     ConditionalColumnView,
-    ExecutePythonCodeView,
     ExtractEntitiesView,
     ExtractJsonColumnView,
     GetOperationConfigView,
@@ -162,6 +161,7 @@ from model_hub.views.experiments import (
     ExperimentRerunV2View,
     ExperimentRerunView,
     ExperimentsTableDetailView,
+    ExperimentsTableV2CarryOverPreviewView,
     ExperimentsTableV2CreateView,
     ExperimentsTableV2DetailView,
     ExperimentsTableView,
@@ -242,6 +242,7 @@ from model_hub.views.results_to_dataset import (
 )
 from model_hub.views.row_activity import RowActivityView
 from model_hub.views.row_runs import DatasetRowRunsView
+from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.run_prompt import *  # noqa: F403
 from model_hub.views.run_prompt import (
     ApiKeyViewSet,
@@ -270,11 +271,6 @@ from model_hub.views.separate_evals import (
     EvalTemplateDetailView,
     EvalTemplateListChartsView,
     EvalTemplateListView,
-)
-from model_hub.views.separate_evals import (
-    EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
-)
-from model_hub.views.separate_evals import (
     EvalTemplateVersionCreateView,
     EvalTemplateVersionListView,
     EvalUsageStatsView,
@@ -294,7 +290,9 @@ from model_hub.views.separate_evals import (
     TestEvaluationTemplateAPIView,
     UpdateEvalTemplateView,
 )
-from model_hub.views.run_comparison import RunComparisonView
+from model_hub.views.separate_evals import (
+    EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
+)
 from model_hub.views.task_comparison import (
     ResultsMatchView,
     TaskCompareView,
@@ -1522,6 +1520,11 @@ urlpatterns = [
         name="experiments-v2-create",
     ),
     path(
+        "experiments/v2/carry-over-preview/",
+        ExperimentsTableV2CarryOverPreviewView.as_view(),
+        name="experiments-v2-carry-over-preview",
+    ),
+    path(
         "experiments/v2/<uuid:experiment_id>/",
         ExperimentsTableV2DetailView.as_view(),
         name="experiments-v2-detail",
@@ -1874,5 +1877,32 @@ urlpatterns += [
         "eval-templates/remote/jobs/<uuid:job_id>/",
         RemoteJobView.as_view(),
         name="remote-eval-job",
+    ),
+]
+
+# Dataset collaboration: translate and review corrections
+from model_hub.views.dataset_collab_corrections import (  # noqa: E402
+    DatasetCorrectionsView,
+    DatasetCorrectionView,
+)
+from model_hub.views.dataset_collab_translate import (  # noqa: E402
+    DatasetCollabTranslateView,
+)
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/translate/",
+        DatasetCollabTranslateView.as_view(),
+        name="dataset-collab-translate",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/corrections/",
+        DatasetCorrectionsView.as_view(),
+        name="dataset-corrections",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/corrections/<uuid:correction_id>/",
+        DatasetCorrectionView.as_view(),
+        name="dataset-correction",
     ),
 ]

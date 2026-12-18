@@ -688,6 +688,34 @@ class ExperimentCreateV2Serializer(serializers.Serializer):
         return data
 
 
+class ExperimentCarryOverPreviewSerializer(ExperimentCreateV2Serializer):
+    """The create body without a name: what carrying over would copy, nothing written."""
+
+    name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    dataset_version_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Optional saved dataset version to preview carrying over onto.",
+    )
+    carry_over_from_experiment_id = serializers.UUIDField(
+        help_text="The earlier experiment on this dataset to carry results over from.",
+    )
+    user_eval_metrics = EvalMetricEntrySerializer(
+        many=True, required=False, default=list
+    )
+    error_policy = serializers.ChoiceField(
+        choices=["zero", "exclude"],
+        required=False,
+    )
+    trials = serializers.IntegerField(min_value=1, max_value=10, required=False)
+    max_concurrency = serializers.IntegerField(
+        min_value=1, max_value=50, required=False
+    )
+
+    def validate_user_eval_metrics(self, value):
+        return value
+
+
 # ---- V2 Serializers (Output) ----
 
 
