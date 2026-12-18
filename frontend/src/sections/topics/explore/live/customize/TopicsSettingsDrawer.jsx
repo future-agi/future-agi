@@ -236,8 +236,11 @@ export default function TopicsSettingsDrawer({
       try {
         await syncAlerts();
       } catch (err) {
+        // Settings sends alerts to Slack only: the server's wording, which
+        // also offers an email, would point to a field it doesn't have.
+        const said = errorMessage(err, "The alerts could not be saved.");
         setError(
-          `Settings saved. ${errorMessage(err, "The alerts could not be saved.")}`,
+          `Settings saved. ${said.replace(" or an email", "").replace(" or email", "")}`,
         );
         return;
       }
@@ -305,17 +308,31 @@ export default function TopicsSettingsDrawer({
             Coverage and cost
           </Typography>
           <Stack direction="row" alignItems="baseline" gap={1} sx={{ my: 1 }}>
-            <Typography
-              variant="m1"
-              component="p"
-              data-testid="week-credits"
-              sx={{ fontWeight: 600 }}
-            >
-              {weekText}
-            </Typography>
-            <Typography variant="s1" color="text.secondary">
-              credits a week
-            </Typography>
+            {/* A deployment that bills nothing says so, not "– credits". */}
+            {!basic && !billed ? (
+              <Typography
+                variant="m3"
+                component="p"
+                data-testid="week-credits"
+                sx={{ fontWeight: 600 }}
+              >
+                No credits on this deployment
+              </Typography>
+            ) : (
+              <>
+                <Typography
+                  variant="m1"
+                  component="p"
+                  data-testid="week-credits"
+                  sx={{ fontWeight: 600 }}
+                >
+                  {weekText}
+                </Typography>
+                <Typography variant="s1" color="text.secondary">
+                  credits a week
+                </Typography>
+              </>
+            )}
             <InfoTip title={costHelp} label="How the credits are counted" />
           </Stack>
           <RadioGroup
@@ -492,11 +509,13 @@ export default function TopicsSettingsDrawer({
           )}
         </Section>
         <Section id="language" title="Naming language">
+          {/* The default ("") reads "Same as most conversations", not blank. */}
           <TextField
             select
             size="small"
             label="Topic names in"
             value={language}
+            SelectProps={{ displayEmpty: true }}
             onChange={(event) => setLanguage(event.target.value)}
             helperText="Conversations in any language are grouped together."
           >

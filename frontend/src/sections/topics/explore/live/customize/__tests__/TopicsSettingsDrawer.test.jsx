@@ -128,6 +128,18 @@ describe("Topics settings", () => {
     expect(screen.getByTestId("week-credits")).toHaveTextContent(/^4$/);
   });
 
+  it("says a deployment bills no credits, and names the default language", () => {
+    h.pricing = { data: { billed: false } };
+    setup();
+    expect(screen.getByTestId("week-credits")).toHaveTextContent(
+      "No credits on this deployment",
+    );
+    expect(screen.queryByText("credits a week")).toBeNull();
+    expect(
+      screen.getByRole("combobox", { name: /^Topic names in/ }),
+    ).toHaveTextContent("Same as most conversations");
+  });
+
   it("saves coverage, language, groupings, privacy and the wait, then says when they apply", async () => {
     const { onClose } = setup();
     fireEvent.click(screen.getByRole("radio", { name: "Sample" }));
