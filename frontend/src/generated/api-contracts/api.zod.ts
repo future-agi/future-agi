@@ -874,7 +874,13 @@ export const AccountsOrganizationInviteCreateBody = zod.object({
     .min(1)
     .max(accountsOrganizationInviteCreateBodyEmailsMax),
   org_level: zod
-    .union([zod.literal(15), zod.literal(8), zod.literal(3), zod.literal(1)])
+    .union([
+      zod.literal(15),
+      zod.literal(8),
+      zod.literal(3),
+      zod.literal(2),
+      zod.literal(1),
+    ])
     .describe(
       "Integer org level to grant (Owner=15, Admin=8, Member=3, Viewer=1).",
     ),
@@ -884,7 +890,12 @@ export const AccountsOrganizationInviteCreateBody = zod.object({
         .object({
           workspace_id: zod.guid(),
           level: zod
-            .union([zod.literal(8), zod.literal(3), zod.literal(1)])
+            .union([
+              zod.literal(8),
+              zod.literal(3),
+              zod.literal(2),
+              zod.literal(1),
+            ])
             .optional(),
         })
         .describe('List of {"workspace_id": "<uuid>", "level": <int>}.'),
@@ -938,7 +949,13 @@ Resets expiration and resends the invite email.
 export const AccountsOrganizationInviteResendCreateBody = zod.object({
   invite_id: zod.guid(),
   org_level: zod
-    .union([zod.literal(15), zod.literal(8), zod.literal(3), zod.literal(1)])
+    .union([
+      zod.literal(15),
+      zod.literal(8),
+      zod.literal(3),
+      zod.literal(2),
+      zod.literal(1),
+    ])
     .optional(),
 });
 
@@ -1115,10 +1132,16 @@ export const accountsOrganizationMembersRoleCreateBodyWorkspaceAccessDefault =
 export const AccountsOrganizationMembersRoleCreateBody = zod.object({
   user_id: zod.guid(),
   org_level: zod
-    .union([zod.literal(15), zod.literal(8), zod.literal(3), zod.literal(1)])
+    .union([
+      zod.literal(15),
+      zod.literal(8),
+      zod.literal(3),
+      zod.literal(2),
+      zod.literal(1),
+    ])
     .optional(),
   ws_level: zod
-    .union([zod.literal(8), zod.literal(3), zod.literal(1)])
+    .union([zod.literal(8), zod.literal(3), zod.literal(2), zod.literal(1)])
     .optional(),
   workspace_id: zod
     .guid()
@@ -1130,7 +1153,12 @@ export const AccountsOrganizationMembersRoleCreateBody = zod.object({
         .object({
           workspace_id: zod.guid(),
           level: zod
-            .union([zod.literal(8), zod.literal(3), zod.literal(1)])
+            .union([
+              zod.literal(8),
+              zod.literal(3),
+              zod.literal(2),
+              zod.literal(1),
+            ])
             .optional(),
         })
         .describe('List of {"workspace_id": "<uuid>", "level": <int>}.'),
@@ -1819,9 +1847,11 @@ export const AccountsTeamUsersCreateBody = zod.object({
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer",
           ])
           .optional(),
@@ -1957,9 +1987,11 @@ export const AccountsUpdateUserCreateBody = zod.object({
       "Owner",
       "Admin",
       "Member",
+      "Operator",
       "Viewer",
       "workspace_admin",
       "workspace_member",
+      "workspace_operator",
       "workspace_viewer",
     ])
     .optional(),
@@ -2085,9 +2117,11 @@ export const AccountsUserListListQueryParams = zod.object({
         "Owner",
         "Admin",
         "Member",
+        "Operator",
         "Viewer",
         "workspace_admin",
         "workspace_member",
+        "workspace_operator",
         "workspace_viewer",
       ]),
     )
@@ -2141,9 +2175,11 @@ export const AccountsUserRoleUpdateCreateBody = zod.object({
     "Owner",
     "Admin",
     "Member",
+    "Operator",
     "Viewer",
     "workspace_admin",
     "workspace_member",
+    "workspace_operator",
     "workspace_viewer",
   ]),
   workspace_id: zod.guid().optional(),
@@ -2414,7 +2450,12 @@ export const AccountsWorkspaceMembersRoleCreateParams = zod.object({
 
 export const AccountsWorkspaceMembersRoleCreateBody = zod.object({
   user_id: zod.guid(),
-  ws_level: zod.union([zod.literal(8), zod.literal(3), zod.literal(1)]),
+  ws_level: zod.union([
+    zod.literal(8),
+    zod.literal(3),
+    zod.literal(2),
+    zod.literal(1),
+  ]),
 });
 
 export const AccountsWorkspaceMembersRoleCreateResponse = zod.object({
@@ -6416,6 +6457,7 @@ export const AgentccConnectorsCatalogListQueryParams = zod.object({
     .min(1)
     .max(agentccConnectorsCatalogListQueryTierMax)
     .optional(),
+  auth_mode: zod.enum(["oauth", "api_key", "managed", "no_auth"]).optional(),
   connected: zod.enum(["true", "false"]).optional(),
   page: zod
     .number()
@@ -44223,9 +44265,11 @@ export const ModelHubOrganizationsUsersListResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -44253,9 +44297,11 @@ export const ModelHubOrganizationsUsersReadResponse = zod.object({
       "Owner",
       "Admin",
       "Member",
+      "Operator",
       "Viewer",
       "workspace_admin",
       "workspace_member",
+      "workspace_operator",
       "workspace_viewer",
     ])
     .optional(),
@@ -118581,7 +118627,7 @@ export const simulateApiHarnessJobsCancelBodyReasonDefault = `user_canceled`;
 
 export const SimulateApiHarnessJobsCancelBody = zod.object({
   reason: zod
-    .enum(["user_canceled", "ttl_exceeded"])
+    .enum(["user_canceled"])
     .default(simulateApiHarnessJobsCancelBodyReasonDefault),
 });
 
@@ -126868,6 +126914,9 @@ export const simulateApiRlV1RunsCreateBodyParallelismMax = 8;
 export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
 export const simulateApiRlV1RunsCreateBodyPolicyModelMax = 255;
 
+export const simulateApiRlV1RunsCreateBodyMaxCreditsMin = 0.01;
+export const simulateApiRlV1RunsCreateBodyMaxCreditsMax = 2147483647;
+
 export const SimulateApiRlV1RunsCreateBody = zod.object({
   env_name: zod.string().optional(),
   task_specs: zod.array(zod.string().min(1)).optional(),
@@ -126901,6 +126950,14 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
   training_run: zod.string().optional(),
   round: zod.number().optional(),
   checkpoint: zod.string().optional(),
+  max_credits: zod
+    .number()
+    .min(simulateApiRlV1RunsCreateBodyMaxCreditsMin)
+    .max(simulateApiRlV1RunsCreateBodyMaxCreditsMax)
+    .optional()
+    .describe(
+      "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+    ),
 });
 
 export const SimulateApiRlV1RunsCreateResponse = zod.object({
@@ -142235,9 +142292,11 @@ export const TracerDashboardListResponseItem = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -142306,9 +142365,11 @@ export const TracerDashboardListResponseItem = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -143811,9 +143872,11 @@ export const TracerDashboardSimulationAgentsResponseItem = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -143888,9 +143951,11 @@ export const TracerDashboardSimulationAgentsResponseItem = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -145857,9 +145922,11 @@ export const TracerDashboardReadResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -145928,9 +145995,11 @@ export const TracerDashboardReadResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -184365,9 +184434,11 @@ export const TracerUserAlertLogsListResponse = zod.object({
               "Owner",
               "Admin",
               "Member",
+              "Operator",
               "Viewer",
               "workspace_admin",
               "workspace_member",
+              "workspace_operator",
               "workspace_viewer",
             ])
             .optional(),
@@ -184509,9 +184580,11 @@ export const TracerUserAlertLogsListAllResponse = zod.object({
               "Owner",
               "Admin",
               "Member",
+              "Operator",
               "Viewer",
               "workspace_admin",
               "workspace_member",
+              "workspace_operator",
               "workspace_viewer",
             ])
             .optional(),
@@ -184649,9 +184722,11 @@ export const TracerUserAlertLogsReadResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -184771,9 +184846,11 @@ export const TracerUserAlertLogsUpdateResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -184895,9 +184972,11 @@ export const TracerUserAlertLogsPartialUpdateResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -185005,9 +185084,11 @@ export const TracerUserAlertLogsListForAlertResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),

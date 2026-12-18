@@ -5802,9 +5802,11 @@
                                 "Owner",
                                 "Admin",
                                 "Member",
+                                "Operator",
                                 "Viewer",
                                 "workspace_admin",
                                 "workspace_member",
+                                "workspace_operator",
                                 "workspace_viewer"
                             ]
                         },
@@ -11778,6 +11780,18 @@
                         "type": "string",
                         "maxLength": 32,
                         "minLength": 1
+                    },
+                    {
+                        "name": "auth_mode",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "oauth",
+                            "api_key",
+                            "managed",
+                            "no_auth"
+                        ]
                     },
                     {
                         "name": "connected",
@@ -162532,6 +162546,7 @@
                     "enum": [
                         8,
                         3,
+                        2,
                         1
                     ]
                 }
@@ -162562,6 +162577,7 @@
                         15,
                         8,
                         3,
+                        2,
                         1
                     ]
                 },
@@ -162703,6 +162719,7 @@
                         15,
                         8,
                         3,
+                        2,
                         1
                     ],
                     "x-nullable": true
@@ -162943,6 +162960,7 @@
                         15,
                         8,
                         3,
+                        2,
                         1
                     ],
                     "x-nullable": true
@@ -162953,6 +162971,7 @@
                     "enum": [
                         8,
                         3,
+                        2,
                         1
                     ],
                     "x-nullable": true
@@ -164118,9 +164137,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ],
                     "x-nullable": true
@@ -164553,9 +164574,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ]
                 }
@@ -165055,9 +165078,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ]
                 },
@@ -165616,6 +165641,7 @@
                     "enum": [
                         8,
                         3,
+                        2,
                         1
                     ]
                 }
@@ -229996,9 +230022,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ],
                     "x-nullable": true
@@ -300147,8 +300175,7 @@
                     "title": "Reason",
                     "type": "string",
                     "enum": [
-                        "user_canceled",
-                        "ttl_exceeded"
+                        "user_canceled"
                     ],
                     "default": "user_canceled"
                 }
@@ -309065,6 +309092,15 @@
                 "checkpoint": {
                     "title": "Checkpoint",
                     "type": "string",
+                    "x-nullable": true
+                },
+                "max_credits": {
+                    "title": "Max credits",
+                    "description": "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+                    "type": "number",
+                    "format": "decimal",
+                    "maximum": 2147483647.0,
+                    "minimum": 0.01,
                     "x-nullable": true
                 }
             }
@@ -326134,9 +326170,11 @@
                         "Owner",
                         "Admin",
                         "Member",
+                        "Operator",
                         "Viewer",
                         "workspace_admin",
                         "workspace_member",
+                        "workspace_operator",
                         "workspace_viewer"
                     ],
                     "x-nullable": true

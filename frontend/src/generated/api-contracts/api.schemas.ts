@@ -828,6 +828,7 @@ export const InviteCreateApiOrgLevel = {
   NUMBER_15: 15,
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -837,6 +838,7 @@ export type WorkspaceAccessInputApiLevel =
 export const WorkspaceAccessInputApiLevel = {
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -903,6 +905,7 @@ export const InviteResendApiOrgLevel = {
   NUMBER_15: 15,
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -988,6 +991,7 @@ export const MemberRoleUpdateApiOrgLevel = {
   NUMBER_15: 15,
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -997,6 +1001,7 @@ export type MemberRoleUpdateApiWsLevel =
 export const MemberRoleUpdateApiWsLevel = {
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -1387,9 +1392,11 @@ export const CreateMemberApiRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -1561,9 +1568,11 @@ export const UpdateUserApiOrganizationRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -1709,9 +1718,11 @@ export const UserRoleUpdateApiNewRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -1896,6 +1907,7 @@ export type WorkspaceMemberRoleUpdateApiWsLevel =
 export const WorkspaceMemberRoleUpdateApiWsLevel = {
   NUMBER_8: 8,
   NUMBER_3: 3,
+  NUMBER_2: 2,
   NUMBER_1: 1,
 } as const;
 
@@ -24158,9 +24170,11 @@ export const DevelopAnnotationsUserApiOrganizationRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -52431,7 +52445,6 @@ export type HarnessJobActionApiReason =
 
 export const HarnessJobActionApiReason = {
   user_canceled: "user_canceled",
-  ttl_exceeded: "ttl_exceeded",
 } as const;
 
 export interface HarnessJobActionApi {
@@ -56142,6 +56155,12 @@ export interface RlRunRequestApi {
   training_run?: string;
   round?: number;
   checkpoint?: string;
+  /**
+   * Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.
+   * @minimum 0.01
+   * @maximum 2147483647
+   */
+  max_credits?: number;
 }
 
 export interface RlProvenanceApi {
@@ -62644,9 +62663,11 @@ export const UserApiOrganizationRole = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -85025,9 +85046,11 @@ export const AccountsUserListListFilterRoleItem = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "workspace_admin",
   workspace_member: "workspace_member",
+  workspace_operator: "workspace_operator",
   workspace_viewer: "workspace_viewer",
 } as const;
 
@@ -85446,6 +85469,7 @@ export type AgentccConnectorsCatalogListParams = {
    * @maxLength 32
    */
   tier?: string;
+  auth_mode?: AgentccConnectorsCatalogListAuthMode;
   connected?: AgentccConnectorsCatalogListConnected;
   /**
    * @minimum 1
@@ -85457,6 +85481,16 @@ export type AgentccConnectorsCatalogListParams = {
    */
   limit?: number;
 };
+
+export type AgentccConnectorsCatalogListAuthMode =
+  (typeof AgentccConnectorsCatalogListAuthMode)[keyof typeof AgentccConnectorsCatalogListAuthMode];
+
+export const AgentccConnectorsCatalogListAuthMode = {
+  oauth: "oauth",
+  api_key: "api_key",
+  managed: "managed",
+  no_auth: "no_auth",
+} as const;
 
 export type AgentccConnectorsCatalogListConnected =
   (typeof AgentccConnectorsCatalogListConnected)[keyof typeof AgentccConnectorsCatalogListConnected];
