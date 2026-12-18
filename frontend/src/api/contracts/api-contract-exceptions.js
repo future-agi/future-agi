@@ -41,6 +41,9 @@ const modelHubException = (reason) =>
 const MODEL_HUB_EXPERIMENTS = modelHubException(
   "Experiment run-control and frozen results routes not yet in backend Swagger.",
 );
+const MODEL_HUB_EVALS = modelHubException(
+  "Composite jury config/report routes not yet in backend Swagger.",
+);
 
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/accounts/organization/audit-logs/": Object.freeze({
@@ -65,4 +68,7 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
     MODEL_HUB_EXPERIMENTS,
+  "/model-hub/eval-templates/{template_id}/composite/jury/config/":
+    MODEL_HUB_EVALS,
+  "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
 });
