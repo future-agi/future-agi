@@ -136,4 +136,30 @@ describe("SelectWorkspace inside the account menu", () => {
     const group = screen.getByRole("group", { name: "Workspaces" });
     expect(group.contains(document.activeElement)).toBe(true);
   });
+
+  it("cancels the anchor row's close timer when the mouse enters the flyout", () => {
+    // Browsers fire the anchor's mouseleave after the flyout's pointerenter,
+    // so the row's close timer can be armed after the flyout cleared it.
+    vi.useFakeTimers();
+    try {
+      const setOpen = vi.fn();
+      const timeoutRef = { current: null };
+      render(
+        <SelectWorkspace
+          open
+          anchorEl={document.body}
+          setOpen={setOpen}
+          ref={timeoutRef}
+        />,
+      );
+      const group = screen.getByRole("group", { name: "Workspaces" });
+      timeoutRef.current = setTimeout(() => setOpen(false), 100);
+      fireEvent.mouseEnter(group.firstChild);
+      expect(timeoutRef.current).toBeNull();
+      vi.advanceTimersByTime(200);
+      expect(setOpen).not.toHaveBeenCalledWith(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
