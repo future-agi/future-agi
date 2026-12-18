@@ -955,7 +955,7 @@ SUPPORT = ProjectSpec(
         topic="refund-status",
         # Of this week's units; it ramps up over the first days
         # (``scenarios.RAMP``).
-        share=0.80,
+        share=0.75,
         component="prompt",
         summary="Ask the customer to confirm the order number before lookup.",
         short_topic="tool-failed",

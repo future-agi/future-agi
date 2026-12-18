@@ -68,9 +68,9 @@ def test_the_rollout_ramps_up_and_keeps_its_weekly_share(scale):
     assert sum(news) == round(sum(counts) * seed.SUPPORT.release.share)
     assert all(0 <= new <= n for new, n in zip(news, counts, strict=True))
     shares = [new / n for new, n in zip(news, counts, strict=True)]
-    # Part of the way rolled out at first, more each day, and the version
-    # before keeps about one unit in eight at the end.
-    assert shares[0] < 0.7 < shares[1] < shares[2] < shares[3]
+    # Under a third at first, more each day, and the version before keeps
+    # about one unit in eight at the end.
+    assert shares[0] < 0.4 < shares[1] < shares[2] < shares[3]
     assert 0.8 < shares[-1] < 0.9
     # The dose chart needs three shares at least 5 points apart.
     levels = []
@@ -95,7 +95,7 @@ def test_the_refund_split_holds_under_the_ramp():
     days = writer._week(refund, 1)
     after = [item for day in days for item in day]
     on = [item for item in after if item[1]]
-    assert len(on) / len(after) == pytest.approx(0.80, abs=0.002)
+    assert len(on) / len(after) == pytest.approx(0.75, abs=0.002)
     shares = [sum(flag for _, flag in day) / len(day) for day in days]
     assert shares[0] < shares[2] < shares[-1]
 

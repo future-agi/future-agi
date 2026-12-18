@@ -162,9 +162,9 @@ def test_refund_outcomes_split_by_version():
     assert resolved(after) == pytest.approx(0.61, abs=0.001)
     assert resolved(before) == pytest.approx(0.92, abs=0.001)
     assert resolved(off_release) == pytest.approx(0.92, abs=0.002)
-    # The release ramps up over the week (``scenarios.RAMP``): 80% of it.
-    assert resolved(on_release) == pytest.approx(0.5325, abs=0.005)
-    assert len(on_release) / len(after) == pytest.approx(0.80, abs=0.002)
+    # The release ramps up over the week (``scenarios.RAMP``): 75% of it.
+    assert resolved(on_release) == pytest.approx(0.507, abs=0.005)
+    assert len(on_release) / len(after) == pytest.approx(0.75, abs=0.002)
     assert not any(on for _, on in before)
 
 
