@@ -2979,6 +2979,28 @@ export interface AccountPoolUpdateRequestApi {
   strategy?: string;
 }
 
+export interface AdoptParentKeyRequestApi {
+  [key: string]: unknown;
+}
+
+export interface AdoptParentKeyResponseApi {
+  /** @minLength 1 */
+  agent_key_id: string;
+  /** @minLength 1 */
+  owner: string;
+}
+
+export interface DeploymentGrantCreateRequestApi {
+  /** @minLength 1 */
+  deployment: string;
+  revision?: number;
+  spend_cap_micros?: number;
+  ttl_seconds?: number;
+  /** @minLength 1 */
+  workspace?: string;
+  gateway_scopes?: string[];
+}
+
 export type AgentccRequestLogApiMetadata = { [key: string]: unknown };
 
 export interface AgentccRequestLogApi {
@@ -6607,6 +6629,460 @@ export interface MCPRunStopRequestApi {
    * @pattern ^[A-Za-z0-9_.:-]{1,64}$
    */
   reason?: string;
+}
+
+export type RefusalEventApiCode =
+  (typeof RefusalEventApiCode)[keyof typeof RefusalEventApiCode];
+
+export const RefusalEventApiCode = {
+  agent_key_budget_exhausted: "agent_key_budget_exhausted",
+  key_scope_denied: "key_scope_denied",
+} as const;
+
+export interface RefusalEventApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  agent_key_id: string;
+  code: RefusalEventApiCode;
+  /**
+   * An HTTP method, PIPELINE, or OTHER for any other method.
+   * @minLength 1
+   * @maxLength 16
+   */
+  method: string;
+  /**
+   * Without control characters, at most 300 characters.
+   * @minLength 1
+   * @maxLength 300
+   */
+  path: string;
+  /** @minimum 1 */
+  count: number;
+  first_at: string;
+  last_at: string;
+}
+
+export interface RefusalsRequestApi {
+  events: RefusalEventApi[];
+}
+
+export interface RefusalsResultApi {
+  audited: number;
+  /** Events for a key that is not an agent key. */
+  skipped: number;
+  /** Events that could not be read (an unknown code, a missing field); the batch's other events are audited. */
+  invalid: number;
+}
+
+export interface RefusalsResponseApi {
+  status: boolean;
+  result: RefusalsResultApi;
+}
+
+export interface EEMintAgentKeyRequestApi {
+  /**
+   * Workspace id.
+   * @minLength 1
+   */
+  workspace: string;
+}
+
+export interface EEMintAgentKeyResultApi {
+  /**
+   * @minLength 1
+   * @pattern ^key_[0-9a-f]{24}$
+   */
+  agent_key_id: string;
+  /**
+   * The raw key, returned this once.
+   * @minLength 1
+   */
+  key: string;
+  /**
+   * @minLength 1
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace: string;
+  /** The key expires 90 days after it was minted (CN22c). */
+  expires_at: string;
+}
+
+export interface EEMintAgentKeyResponseApi {
+  status: boolean;
+  result: EEMintAgentKeyResultApi;
+}
+
+export type EEMintConflictResponseApiType =
+  (typeof EEMintConflictResponseApiType)[keyof typeof EEMintConflictResponseApiType];
+
+export const EEMintConflictResponseApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type EEMintConflictResponseApiDetails = { [key: string]: string[] };
+
+export interface EEMintConflictResponseApi {
+  status?: boolean;
+  type?: EEMintConflictResponseApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  message?: string;
+  error?: string;
+  attr?: string;
+  details?: EEMintConflictResponseApiDetails;
+  /**
+   * agent_key_mint_replayed: the key the first mint made.
+   * @minLength 1
+   * @pattern ^key_[0-9a-f]{24}$
+   */
+  agent_key_id?: string;
+  created_at?: string;
+  expires_at?: string;
+  /** True once the key is revoked: EE then mints with a new Idempotency-Key. */
+  revoked?: boolean;
+}
+
+export interface EERevokeAgentKeyResultApi {
+  /** @minLength 1 */
+  agent_key_id: string;
+  revoked: boolean;
+}
+
+export interface EERevokeAgentKeyResponseApi {
+  status: boolean;
+  result: EERevokeAgentKeyResultApi;
+}
+
+export interface EERotateAgentKeyResultApi {
+  /**
+   * @minLength 1
+   * @pattern ^key_[0-9a-f]{24}$
+   */
+  agent_key_id: string;
+  /**
+   * The new raw key, returned this once.
+   * @minLength 1
+   */
+  key: string;
+  /**
+   * @minLength 1
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace: string;
+  expires_at: string;
+  /**
+   * @minLength 1
+   * @pattern ^key_[0-9a-f]{24}$
+   */
+  previous_agent_key_id: string;
+  /** The replaced key is revoked at this moment. */
+  previous_key_valid_until: string;
+}
+
+export interface EERotateAgentKeyResponseApi {
+  status: boolean;
+  result: EERotateAgentKeyResultApi;
+}
+
+/**
+ * `expired` is an active credential past its 30-day lifetime: it is refused.
+ */
+export type EEServiceCredentialApiStatus =
+  (typeof EEServiceCredentialApiStatus)[keyof typeof EEServiceCredentialApiStatus];
+
+export const EEServiceCredentialApiStatus = {
+  active: "active",
+  rotated: "rotated",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export interface EEServiceCredentialApi {
+  id: string;
+  /**
+   * Sent as X-Api-Key.
+   * @minLength 1
+   */
+  api_key: string;
+  /** `expired` is an active credential past its 30-day lifetime: it is refused. */
+  status: EEServiceCredentialApiStatus;
+  created_at: string;
+  last_used_at: string;
+  /** The credential is refused from this moment (30 days after it was issued). */
+  expires_at: string;
+  /** A rotated credential keeps working until this moment. */
+  overlap_until: string;
+}
+
+export interface EEServiceCredentialResponseApi {
+  status: boolean;
+  result: EEServiceCredentialApi;
+}
+
+/**
+ * `expired` is an active credential past its 30-day lifetime: it is refused.
+ */
+export type EEIssuedServiceCredentialApiStatus =
+  (typeof EEIssuedServiceCredentialApiStatus)[keyof typeof EEIssuedServiceCredentialApiStatus];
+
+export const EEIssuedServiceCredentialApiStatus = {
+  active: "active",
+  rotated: "rotated",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export interface EEIssuedServiceCredentialApi {
+  id: string;
+  /**
+   * Sent as X-Api-Key.
+   * @minLength 1
+   */
+  api_key: string;
+  /** `expired` is an active credential past its 30-day lifetime: it is refused. */
+  status: EEIssuedServiceCredentialApiStatus;
+  created_at: string;
+  last_used_at: string;
+  /** The credential is refused from this moment (30 days after it was issued). */
+  expires_at: string;
+  /** A rotated credential keeps working until this moment. */
+  overlap_until: string;
+  /**
+   * Sent as X-Secret-Key. Shown this once; only its hash is kept.
+   * @minLength 1
+   */
+  secret_key: string;
+}
+
+export interface EEIssuedServiceCredentialResponseApi {
+  status: boolean;
+  result: EEIssuedServiceCredentialApi;
+}
+
+/**
+ * `expired` is an active credential past its 30-day lifetime: it is refused.
+ */
+export type EERevokedServiceCredentialApiStatus =
+  (typeof EERevokedServiceCredentialApiStatus)[keyof typeof EERevokedServiceCredentialApiStatus];
+
+export const EERevokedServiceCredentialApiStatus = {
+  active: "active",
+  rotated: "rotated",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export interface EERevokedServiceCredentialApi {
+  id: string;
+  /**
+   * Sent as X-Api-Key.
+   * @minLength 1
+   */
+  api_key: string;
+  /** `expired` is an active credential past its 30-day lifetime: it is refused. */
+  status: EERevokedServiceCredentialApiStatus;
+  created_at: string;
+  last_used_at: string;
+  /** The credential is refused from this moment (30 days after it was issued). */
+  expires_at: string;
+  /** A rotated credential keeps working until this moment. */
+  overlap_until: string;
+  /** Every live agent key EE held in this organization, revoked with the credential. */
+  agent_keys_revoked: string[];
+  /** False when the gateway could not be told yet; it drops those keys at its next key sync. */
+  gateway_synced: boolean;
+}
+
+export interface EERevokedServiceCredentialResponseApi {
+  status: boolean;
+  result: EERevokedServiceCredentialApi;
+}
+
+export interface EERotateRequestApi {
+  /**
+   * Keep the old credential working this long (at most 24 hours); 0, the default, stops it at once.
+   * @minimum 0
+   * @maximum 86400
+   */
+  overlap_seconds?: number;
+}
+
+export type EEEnsureRequestApiMode =
+  (typeof EEEnsureRequestApiMode)[keyof typeof EEEnsureRequestApiMode];
+
+export const EEEnsureRequestApiMode = {
+  agent: "agent",
+} as const;
+
+export interface EEEnsureRequestApi {
+  /**
+   * Workspace id.
+   * @minLength 1
+   */
+  workspace: string;
+  /**
+   * EE's IntegrationConnection.id; with the workspace, the idempotency key.
+   * @minLength 1
+   */
+  connection_id: string;
+  /**
+   * 1 to 8 MCP server ids of the org.
+   * @minItems 1
+   * @maxItems 8
+   */
+  servers: string[];
+  mode: EEEnsureRequestApiMode;
+  /**
+   * key_ and 24 hex digits.
+   * @minLength 1
+   */
+  agent_key_id?: string;
+}
+
+export type EEEnsureResultApiMode =
+  (typeof EEEnsureResultApiMode)[keyof typeof EEEnsureResultApiMode];
+
+export const EEEnsureResultApiMode = {
+  agent: "agent",
+} as const;
+
+export interface EEEnsureResultApi {
+  /**
+   * @minLength 1
+   * @pattern ^vs_[0-9A-HJKMNP-TV-Z]{26}$
+   */
+  vs_id: string;
+  /** @minLength 1 */
+  url: string;
+  mode: EEEnsureResultApiMode;
+  /**
+   * @minLength 1
+   * @pattern ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  workspace: string;
+  /** @minLength 1 */
+  connection_id: string;
+  created: boolean;
+  /** When the bound agent key expires (90 days after it was minted). EE mints a new key and ensures with it before then (CN22c). */
+  agent_key_expires_at: string;
+}
+
+export interface EEEnsureResponseApi {
+  status: boolean;
+  result: EEEnsureResultApi;
+}
+
+export interface EEDetachResultApi {
+  /**
+   * @minLength 1
+   * @pattern ^vs_[0-9A-HJKMNP-TV-Z]{26}$
+   */
+  vs_id: string;
+  /** @minLength 1 */
+  connection_id: string;
+  removed: boolean;
+}
+
+export interface EEDetachResponseApi {
+  status: boolean;
+  result: EEDetachResultApi;
+}
+
+export type AgentKeyPolicyApiBudgetPeriod =
+  (typeof AgentKeyPolicyApiBudgetPeriod)[keyof typeof AgentKeyPolicyApiBudgetPeriod];
+
+export const AgentKeyPolicyApiBudgetPeriod = {
+  daily: "daily",
+  weekly: "weekly",
+  monthly: "monthly",
+} as const;
+
+export interface AgentKeyPolicyApi {
+  workspace: string;
+  /** @minLength 1 */
+  budget_usd: string;
+  budget_period: AgentKeyPolicyApiBudgetPeriod;
+  /** True when no Owner or Admin set one. */
+  default: boolean;
+  /**
+   * What every agent key may call.
+   * @minLength 1
+   */
+  scopes: string;
+  lifetime_days: number;
+  /** Live agent keys the org may hold. */
+  org_cap: number;
+  live_agent_keys: number;
+}
+
+export interface AgentKeyPolicyResponseApi {
+  status: boolean;
+  result: AgentKeyPolicyApi;
+}
+
+export type AgentKeyPolicyRequestApiBudgetPeriod =
+  (typeof AgentKeyPolicyRequestApiBudgetPeriod)[keyof typeof AgentKeyPolicyRequestApiBudgetPeriod];
+
+export const AgentKeyPolicyRequestApiBudgetPeriod = {
+  daily: "daily",
+  weekly: "weekly",
+  monthly: "monthly",
+} as const;
+
+export interface AgentKeyPolicyRequestApi {
+  /** What each agent key of the workspace may spend per period, in USD. */
+  budget_usd: string;
+  budget_period: AgentKeyPolicyRequestApiBudgetPeriod;
+}
+
+export interface AgentKeyUsageApi {
+  /** @minLength 1 */
+  agent_key_id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  status: string;
+  created_at: string;
+  expires_at: string;
+  last_used_at: string;
+  /** @minLength 1 */
+  budget_usd: string;
+  /** @minLength 1 */
+  budget_period: string;
+  period_start: string;
+  /** @minLength 1 */
+  period_spend_usd: string;
+  requests: number;
+  /**
+   * CN22d: the Idempotency-Key (UUIDv7) EE minted the key with; null for a key minted before CN22d.
+   * @minLength 1
+   */
+  mint_idempotency_key: string;
+}
+
+export interface AgentKeyUsageListApi {
+  workspace: string;
+  keys: AgentKeyUsageApi[];
+}
+
+export interface AgentKeyUsageResponseApi {
+  status: boolean;
+  result: AgentKeyUsageListApi;
 }
 
 export type AgentccToolCallApiGuardrail = { [key: string]: unknown };
@@ -86546,6 +87022,14 @@ export const AgentccMcpRevisionsListStatus = {
   superseded: "superseded",
   all: "all",
 } as const;
+
+export type AgentccMcpServiceWorkspacesAgentKeysListParams = {
+  /**
+   * CN22d: only the keys minted with this Idempotency-Key (UUIDv7): the key EE minted when it lost the answer.
+   * @minLength 1
+   */
+  mint_idempotency_key?: string;
+};
 
 export type AgentccMcpVendorConnectionsListParams = {
   /**

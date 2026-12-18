@@ -18,6 +18,9 @@ from agentcc.models import (
     AgentccAPIKey,
     AgentccBlocklist,
     AgentccCustomPropertySchema,
+    AgentccEEAgentKey,
+    AgentccEEServiceCredential,
+    AgentccEEVirtualServer,
     AgentccGuardrailFeedback,
     AgentccGuardrailPolicy,
     AgentccOrgConfig,
@@ -387,3 +390,74 @@ class AgentccRoutingPolicyAdmin(admin.ModelAdmin):
     list_filter = ("is_active",)
     search_fields = ("name", "description")
     readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(AgentccEEServiceCredential)
+class AgentccEEServiceCredentialAdmin(admin.ModelAdmin):
+    list_display = (
+        "api_key",
+        "organization",
+        "status",
+        "created_by",
+        "created_at",
+        "expires_at",
+        "last_used_at",
+    )
+    list_filter = ("status",)
+    search_fields = ("api_key", "organization__name")
+    exclude = ("secret_hash",)
+    readonly_fields = (
+        "id",
+        "api_key",
+        "created_at",
+        "rotated_at",
+        "revoked_at",
+        "last_used_at",
+    )
+
+
+@admin.register(AgentccEEAgentKey)
+class AgentccEEAgentKeyAdmin(admin.ModelAdmin):
+    list_display = (
+        "api_key",
+        "organization",
+        "workspace",
+        "adopted_by",
+        "parked_reason",
+        "rotation_revoke_pending",
+        "created_at",
+    )
+    list_filter = ("rotation_revoke_pending", "parked_reason")
+    search_fields = (
+        "api_key__gateway_key_id",
+        "api_key__name",
+        "organization__name",
+        "workspace__name",
+    )
+    readonly_fields = (
+        "id",
+        "mint_idempotency_key",
+        "consent_at",
+        "rotated_from",
+        "rotation_overlap_until",
+        "rotation_revoke_attempts",
+        "parked_at",
+        "created_at",
+    )
+
+
+@admin.register(AgentccEEVirtualServer)
+class AgentccEEVirtualServerAdmin(admin.ModelAdmin):
+    list_display = (
+        "vs_id",
+        "slug",
+        "mode",
+        "connection_id",
+        "organization",
+        "workspace",
+        "detached_at",
+        "created_at",
+    )
+    list_filter = ("mode",)
+    search_fields = ("vs_id", "slug", "connection_id", "organization__name")
+    readonly_fields = ("id", "created_at", "updated_at", "detached_at")

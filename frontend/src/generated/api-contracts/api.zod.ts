@@ -5154,6 +5154,55 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
 });
 
 /**
+ * POST agent-keys/<parent_id>/adopt/: a signed-in org Owner or Admin
+(never a service credential or an API key) becomes the owner of a legacy
+agent key that has none, so EE's grants can be made from it. Audited,
+value-free.
+ */
+export const AgentccAgentKeysAdoptCreateParams = zod.object({
+  parent_id: zod.string(),
+});
+
+export const AgentccAgentKeysAdoptCreateBody = zod.looseObject({});
+
+export const AgentccAgentKeysAdoptCreateResponse = zod.object({
+  agent_key_id: zod.string().min(1),
+  owner: zod.string().min(1),
+});
+
+/**
+ * POST mints (the key, once); GET lists the parent's grants.
+ */
+export const AgentccAgentKeysGrantsListParams = zod.object({
+  parent_id: zod.string(),
+});
+
+/**
+ * POST mints (the key, once); GET lists the parent's grants.
+ */
+export const AgentccAgentKeysGrantsCreateParams = zod.object({
+  parent_id: zod.string(),
+});
+
+export const AgentccAgentKeysGrantsCreateBody = zod.object({
+  deployment: zod.string().min(1),
+  revision: zod.number().optional(),
+  spend_cap_micros: zod.number().optional(),
+  ttl_seconds: zod.number().optional(),
+  workspace: zod.string().min(1).optional(),
+  gateway_scopes: zod.array(zod.string().min(1)).optional(),
+});
+
+/**
+ * DELETE revokes one grant for a closed reason (FA-5): the JSON body is
+``{reason, deployment?, revision?}``; see ``deployment_grants.parse_revoke``.
+ */
+export const AgentccAgentKeysGrantsDeleteParams = zod.object({
+  parent_id: zod.string(),
+  grant_id: zod.string(),
+});
+
+/**
  * Per-user and per-API-key usage attribution with org-scoped enrichment.
  */
 export const AgentccAnalyticsAttributionQueryParams = zod.object({
@@ -11511,6 +11560,392 @@ export const AgentccMcpRunsStopCreateResponse = zod.object({
   max_calls: zod.number(),
   on_breach: zod.string(),
   paused: zod.boolean(),
+});
+
+/**
+ * POST mcp/service/agent-key-refusals/ (gateway admin token): the
+gateway's refusals of agent keys (keyscope.Reporter), each audited with
+the key's workspace and EE as the actor. Events for a key that is not an
+agent key are skipped; an event that cannot be read is counted as
+invalid, and the batch's other events are still audited.
+ */
+export const agentccMcpServiceAgentKeyRefusalsCreateBodyEventsItemAgentKeyIdMax = 64;
+
+export const agentccMcpServiceAgentKeyRefusalsCreateBodyEventsItemMethodMax = 16;
+
+export const agentccMcpServiceAgentKeyRefusalsCreateBodyEventsItemPathMax = 300;
+
+export const AgentccMcpServiceAgentKeyRefusalsCreateBody = zod.object({
+  events: zod.array(
+    zod.object({
+      agent_key_id: zod
+        .string()
+        .min(1)
+        .max(
+          agentccMcpServiceAgentKeyRefusalsCreateBodyEventsItemAgentKeyIdMax,
+        ),
+      code: zod.enum(["agent_key_budget_exhausted", "key_scope_denied"]),
+      method: zod
+        .string()
+        .min(1)
+        .max(agentccMcpServiceAgentKeyRefusalsCreateBodyEventsItemMethodMax)
+        .describe("An HTTP method, PIPELINE, or OTHER for any other method."),
+      path: zod
+        .string()
+        .min(1)
+        .max(agentccMcpServiceAgentKeyRefusalsCreateBodyEventsItemPathMax)
+        .describe("Without control characters, at most 300 characters."),
+      count: zod.number().min(1),
+      first_at: zod.iso.datetime({ offset: true }),
+      last_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+export const AgentccMcpServiceAgentKeyRefusalsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    audited: zod.number(),
+    skipped: zod
+      .number()
+      .describe("Events for a key that is not an agent key."),
+    invalid: zod
+      .number()
+      .describe(
+        "Events that could not be read (an unknown code, a missing field); the batch's other events are audited.",
+      ),
+  }),
+});
+
+/**
+ * POST mcp/service/agent-keys/ (spec section 3.7): the raw key, once.
+ */
+
+export const AgentccMcpServiceAgentKeysCreateBody = zod.object({
+  workspace: zod.string().min(1).describe("Workspace id."),
+});
+
+/**
+ * POST mcp/service/agent-keys/<agent_key_id>/revoke/ (spec section 3.7).
+ */
+export const AgentccMcpServiceAgentKeysRevokeCreateParams = zod.object({
+  agent_key_id: zod.string(),
+});
+
+export const AgentccMcpServiceAgentKeysRevokeCreateBody = zod.object({});
+
+export const AgentccMcpServiceAgentKeysRevokeCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    agent_key_id: zod.string().min(1),
+    revoked: zod.boolean(),
+  }),
+});
+
+/**
+ * POST mcp/service/agent-keys/<agent_key_id>/rotate/: a new key for the
+person-owned key named, same owner, workspace and scope, shown once; the
+old key is revoked after the overlap. Body: ``workspace`` only. An
+``X-Host-Assertion`` of the key's owner (purpose agentcc.agent_keys.mint)
+re-enables a parked key.
+ */
+export const AgentccMcpServiceAgentKeysRotateCreateParams = zod.object({
+  agent_key_id: zod.string(),
+});
+
+export const AgentccMcpServiceAgentKeysRotateCreateBody = zod.object({
+  workspace: zod.string().min(1).describe("Workspace id."),
+});
+
+/**
+ * GET mcp/service/credential/: the current credential, never its
+secret (``null`` when there is none). POST: issue the first one.
+ */
+
+export const AgentccMcpServiceCredentialListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    api_key: zod.string().min(1).describe("Sent as X-Api-Key."),
+    status: zod
+      .enum(["active", "rotated", "revoked", "expired"])
+      .describe(
+        "`expired` is an active credential past its 30-day lifetime: it is refused.",
+      ),
+    created_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso
+      .datetime({ offset: true })
+      .describe(
+        "The credential is refused from this moment (30 days after it was issued).",
+      ),
+    overlap_until: zod.iso
+      .datetime({ offset: true })
+      .describe("A rotated credential keeps working until this moment."),
+  }),
+});
+
+/**
+ * GET mcp/service/credential/: the current credential, never its
+secret (``null`` when there is none). POST: issue the first one.
+ */
+export const AgentccMcpServiceCredentialCreateBody = zod.object({});
+
+/**
+ * POST mcp/service/credential/revoke/: EE is out for good. Every live
+agent key it held in the org is revoked too, so EE can neither provision
+nor call a virtual server until an admin issues a new credential and EE
+mints new keys. The answer is 200 even when the gateway could not be told
+(``gateway_synced`` false): a repeat would find no credential, and the
+gateway drops those keys at its next key sync.
+ */
+export const AgentccMcpServiceCredentialRevokeCreateBody = zod.object({});
+
+export const AgentccMcpServiceCredentialRevokeCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    api_key: zod.string().min(1).describe("Sent as X-Api-Key."),
+    status: zod
+      .enum(["active", "rotated", "revoked", "expired"])
+      .describe(
+        "`expired` is an active credential past its 30-day lifetime: it is refused.",
+      ),
+    created_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso
+      .datetime({ offset: true })
+      .describe(
+        "The credential is refused from this moment (30 days after it was issued).",
+      ),
+    overlap_until: zod.iso
+      .datetime({ offset: true })
+      .describe("A rotated credential keeps working until this moment."),
+    agent_keys_revoked: zod
+      .array(zod.string().min(1))
+      .describe(
+        "Every live agent key EE held in this organization, revoked with the credential.",
+      ),
+    gateway_synced: zod
+      .boolean()
+      .describe(
+        "False when the gateway could not be told yet; it drops those keys at its next key sync.",
+      ),
+  }),
+});
+
+/**
+ * POST mcp/service/credential/rotate/: a new pair. The old one stops
+working at once, or after ``overlap_seconds`` (at most 24 hours), when its
+digest is revoked.
+ */
+export const agentccMcpServiceCredentialRotateCreateBodyOverlapSecondsDefault = 0;
+export const agentccMcpServiceCredentialRotateCreateBodyOverlapSecondsMin = 0;
+export const agentccMcpServiceCredentialRotateCreateBodyOverlapSecondsMax = 86400;
+
+export const AgentccMcpServiceCredentialRotateCreateBody = zod.object({
+  overlap_seconds: zod
+    .number()
+    .min(agentccMcpServiceCredentialRotateCreateBodyOverlapSecondsMin)
+    .max(agentccMcpServiceCredentialRotateCreateBodyOverlapSecondsMax)
+    .default(agentccMcpServiceCredentialRotateCreateBodyOverlapSecondsDefault)
+    .describe(
+      "Keep the old credential working this long (at most 24 hours); 0, the default, stops it at once.",
+    ),
+});
+
+/**
+ * POST mcp/service/virtual-servers/ensure/ (spec section 3.2).
+ */
+
+export const agentccMcpServiceVirtualServersEnsureCreateBodyServersMax = 8;
+
+export const AgentccMcpServiceVirtualServersEnsureCreateBody = zod.object({
+  workspace: zod.string().min(1).describe("Workspace id."),
+  connection_id: zod
+    .string()
+    .min(1)
+    .describe(
+      "EE's IntegrationConnection.id; with the workspace, the idempotency key.",
+    ),
+  servers: zod
+    .array(zod.string().min(1))
+    .min(1)
+    .max(agentccMcpServiceVirtualServersEnsureCreateBodyServersMax)
+    .describe("1 to 8 MCP server ids of the org."),
+  mode: zod.enum(["agent"]),
+  agent_key_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("key_ and 24 hex digits."),
+});
+
+export const agentccMcpServiceVirtualServersEnsureCreateResponseResultVsIdRegExp =
+  new RegExp("^vs_[0-9A-HJKMNP-TV-Z]{26}$");
+
+export const agentccMcpServiceVirtualServersEnsureCreateResponseResultWorkspaceRegExp =
+  new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+
+export const AgentccMcpServiceVirtualServersEnsureCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    vs_id: zod
+      .string()
+      .min(1)
+      .regex(
+        agentccMcpServiceVirtualServersEnsureCreateResponseResultVsIdRegExp,
+      ),
+    url: zod.string().min(1),
+    mode: zod.enum(["agent"]),
+    workspace: zod
+      .string()
+      .min(1)
+      .regex(
+        agentccMcpServiceVirtualServersEnsureCreateResponseResultWorkspaceRegExp,
+      ),
+    connection_id: zod.string().min(1),
+    created: zod.boolean(),
+    agent_key_expires_at: zod.iso
+      .datetime({ offset: true })
+      .describe(
+        "When the bound agent key expires (90 days after it was minted). EE mints a new key and ensures with it before then (CN22c).",
+      ),
+  }),
+});
+
+/**
+ * DELETE mcp/service/virtual-servers/<vs_id>/ (spec section 3.4).
+ */
+export const AgentccMcpServiceVirtualServersDeleteParams = zod.object({
+  vs_id: zod.string(),
+});
+
+export const agentccMcpServiceVirtualServersDeleteResponseResultVsIdRegExp =
+  new RegExp("^vs_[0-9A-HJKMNP-TV-Z]{26}$");
+
+export const AgentccMcpServiceVirtualServersDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    vs_id: zod
+      .string()
+      .min(1)
+      .regex(agentccMcpServiceVirtualServersDeleteResponseResultVsIdRegExp),
+    connection_id: zod.string().min(1),
+    removed: zod.boolean(),
+  }),
+});
+
+/**
+ * GET and PUT mcp/service/workspaces/<id>/agent-key-policy/: the budget
+each EE agent key of the workspace may spend per period. A change
+reaches every live key at the gateway's next key sync.
+ */
+export const AgentccMcpServiceWorkspacesAgentKeyPolicyListParams = zod.object({
+  workspace_id: zod.string(),
+});
+
+export const AgentccMcpServiceWorkspacesAgentKeyPolicyListResponse = zod.object(
+  {
+    status: zod.boolean(),
+    result: zod.object({
+      workspace: zod.guid(),
+      budget_usd: zod.string().min(1),
+      budget_period: zod.enum(["daily", "weekly", "monthly"]),
+      default: zod.boolean().describe("True when no Owner or Admin set one."),
+      scopes: zod.string().min(1).describe("What every agent key may call."),
+      lifetime_days: zod.number(),
+      org_cap: zod.number().describe("Live agent keys the org may hold."),
+      live_agent_keys: zod.number(),
+    }),
+  },
+);
+
+/**
+ * GET and PUT mcp/service/workspaces/<id>/agent-key-policy/: the budget
+each EE agent key of the workspace may spend per period. A change
+reaches every live key at the gateway's next key sync.
+ */
+export const AgentccMcpServiceWorkspacesAgentKeyPolicyUpdateParams = zod.object(
+  {
+    workspace_id: zod.string(),
+  },
+);
+
+export const AgentccMcpServiceWorkspacesAgentKeyPolicyUpdateBody = zod.object({
+  budget_usd: zod
+    .string()
+    .describe(
+      "What each agent key of the workspace may spend per period, in USD.",
+    ),
+  budget_period: zod.enum(["daily", "weekly", "monthly"]),
+});
+
+export const AgentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      workspace: zod.guid(),
+      budget_usd: zod.string().min(1),
+      budget_period: zod.enum(["daily", "weekly", "monthly"]),
+      default: zod.boolean().describe("True when no Owner or Admin set one."),
+      scopes: zod.string().min(1).describe("What every agent key may call."),
+      lifetime_days: zod.number(),
+      org_cap: zod.number().describe("Live agent keys the org may hold."),
+      live_agent_keys: zod.number(),
+    }),
+  });
+
+/**
+ * GET mcp/service/workspaces/<id>/agent-keys/: every agent key minted
+for the workspace, with its budget, this period's spend, its expiry and
+the Idempotency-Key it was minted with. ``?mint_idempotency_key=`` keeps
+the keys minted with that one (none, one, or more than one when it was
+sent again after 24 hours or under a rotated credential).
+
+An org Owner or Admin reads it, and so does EE's service credential
+(CN22d), to find a key whose mint answer it lost.
+ */
+export const AgentccMcpServiceWorkspacesAgentKeysListParams = zod.object({
+  workspace_id: zod.string(),
+});
+
+export const AgentccMcpServiceWorkspacesAgentKeysListQueryParams = zod.object({
+  mint_idempotency_key: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "CN22d: only the keys minted with this Idempotency-Key (UUIDv7): the key EE minted when it lost the answer.",
+    ),
+});
+
+export const AgentccMcpServiceWorkspacesAgentKeysListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    workspace: zod.guid(),
+    keys: zod.array(
+      zod.object({
+        agent_key_id: zod.string().min(1),
+        name: zod.string().min(1),
+        status: zod.string().min(1),
+        created_at: zod.iso.datetime({ offset: true }),
+        expires_at: zod.iso.datetime({ offset: true }),
+        last_used_at: zod.iso.datetime({ offset: true }),
+        budget_usd: zod.string().min(1),
+        budget_period: zod.string().min(1),
+        period_start: zod.iso.datetime({ offset: true }),
+        period_spend_usd: zod.string().min(1),
+        requests: zod.number(),
+        mint_idempotency_key: zod
+          .string()
+          .min(1)
+          .describe(
+            "CN22d: the Idempotency-Key (UUIDv7) EE minted the key with; null for a key minted before CN22d.",
+          ),
+      }),
+    ),
+  }),
 });
 
 export const AgentccMcpToolCallsListResponse = zod.object({

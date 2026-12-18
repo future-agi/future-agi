@@ -102,6 +102,8 @@ import type {
   AdminPricingListResponseApi,
   AdminPricingMutationRequestApi,
   AdminPricingMutationResponseApi,
+  AdoptParentKeyRequestApi,
+  AdoptParentKeyResponseApi,
   AgentBuildPreflightResponseApi,
   AgentChangelogItemApi,
   AgentCodeChangesResponseApi,
@@ -154,6 +156,9 @@ import type {
   AgentFixVerifyCreateApi,
   AgentFixVerifyOptionsApi,
   AgentFoundCheckResponseApi,
+  AgentKeyPolicyRequestApi,
+  AgentKeyPolicyResponseApi,
+  AgentKeyUsageResponseApi,
   AgentPlaygroundErrorResponseApi,
   AgentPlaygroundGraphsExecutionsListParams,
   AgentPlaygroundGraphsList200,
@@ -258,6 +263,7 @@ import type {
   AgentccMcpOauthConsentsListParams,
   AgentccMcpRegistryListParams,
   AgentccMcpRevisionsListParams,
+  AgentccMcpServiceWorkspacesAgentKeysListParams,
   AgentccMcpVendorConnectionsDeleteParams,
   AgentccMcpVendorConnectionsListParams,
   AgentccOrgConfigApi,
@@ -688,6 +694,7 @@ import type {
   DeleteUserApi,
   DeleteUserEvalRequestApi,
   DeleteUserResponseApi,
+  DeploymentGrantCreateRequestApi,
   DeploymentHeartbeatApi,
   DeploymentHeartbeatResponseApi,
   DeploymentInfoResponseApi,
@@ -730,6 +737,18 @@ import type {
   DuplicateRowsResponseApi,
   DynamicColumnCreateResponseApi,
   DynamicColumnMessageResponseApi,
+  EEDetachResponseApi,
+  EEEnsureRequestApi,
+  EEEnsureResponseApi,
+  EEIssuedServiceCredentialResponseApi,
+  EEMintAgentKeyRequestApi,
+  EEMintAgentKeyResponseApi,
+  EEMintConflictResponseApi,
+  EERevokeAgentKeyResponseApi,
+  EERevokedServiceCredentialResponseApi,
+  EERotateAgentKeyResponseApi,
+  EERotateRequestApi,
+  EEServiceCredentialResponseApi,
   EarlyAccessApi,
   EarlyAccessRequestApi,
   EditRunPromptColumnApi,
@@ -1852,6 +1871,8 @@ import type {
   RecoveryCodesRegenerateResponseApi,
   RecoveryCodesRemainingResponseApi,
   RefreshApi,
+  RefusalsRequestApi,
+  RefusalsResponseApi,
   ReliabilityApi,
   RemoteDetailResponseApi,
   RemoteJobResponseApi,
@@ -14367,6 +14388,192 @@ export const agentccAccountPoolsOauthRefreshCreate = async (
   );
 };
 
+export type agentccAgentKeysAdoptCreateResponse200 = {
+  data: AdoptParentKeyResponseApi;
+  status: 200;
+};
+
+export type agentccAgentKeysAdoptCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAgentKeysAdoptCreateResponseSuccess =
+  agentccAgentKeysAdoptCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentKeysAdoptCreateResponseError =
+  agentccAgentKeysAdoptCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAgentKeysAdoptCreateResponse =
+  | agentccAgentKeysAdoptCreateResponseSuccess
+  | agentccAgentKeysAdoptCreateResponseError;
+
+export const getAgentccAgentKeysAdoptCreateUrl = (parentId: string) => {
+  return `/agentcc/agent-keys/${parentId}/adopt/`;
+};
+
+/**
+ * POST agent-keys/<parent_id>/adopt/: a signed-in org Owner or Admin
+(never a service credential or an API key) becomes the owner of a legacy
+agent key that has none, so EE's grants can be made from it. Audited,
+value-free.
+ */
+export const agentccAgentKeysAdoptCreate = async (
+  parentId: string,
+  adoptParentKeyRequestApi: AdoptParentKeyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAgentKeysAdoptCreateResponse> => {
+  return apiMutator<agentccAgentKeysAdoptCreateResponse>(
+    getAgentccAgentKeysAdoptCreateUrl(parentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(adoptParentKeyRequestApi),
+    },
+  );
+};
+
+export type agentccAgentKeysGrantsListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type agentccAgentKeysGrantsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAgentKeysGrantsListResponseSuccess =
+  agentccAgentKeysGrantsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentKeysGrantsListResponseError =
+  agentccAgentKeysGrantsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAgentKeysGrantsListResponse =
+  | agentccAgentKeysGrantsListResponseSuccess
+  | agentccAgentKeysGrantsListResponseError;
+
+export const getAgentccAgentKeysGrantsListUrl = (parentId: string) => {
+  return `/agentcc/agent-keys/${parentId}/grants/`;
+};
+
+/**
+ * POST mints (the key, once); GET lists the parent's grants.
+ */
+export const agentccAgentKeysGrantsList = async (
+  parentId: string,
+  options?: RequestInit,
+): Promise<agentccAgentKeysGrantsListResponse> => {
+  return apiMutator<agentccAgentKeysGrantsListResponse>(
+    getAgentccAgentKeysGrantsListUrl(parentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAgentKeysGrantsCreateResponse201 = {
+  data: DeploymentGrantCreateRequestApi;
+  status: 201;
+};
+
+export type agentccAgentKeysGrantsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type agentccAgentKeysGrantsCreateResponseSuccess =
+  agentccAgentKeysGrantsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentKeysGrantsCreateResponseError =
+  agentccAgentKeysGrantsCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAgentKeysGrantsCreateResponse =
+  | agentccAgentKeysGrantsCreateResponseSuccess
+  | agentccAgentKeysGrantsCreateResponseError;
+
+export const getAgentccAgentKeysGrantsCreateUrl = (parentId: string) => {
+  return `/agentcc/agent-keys/${parentId}/grants/`;
+};
+
+/**
+ * POST mints (the key, once); GET lists the parent's grants.
+ */
+export const agentccAgentKeysGrantsCreate = async (
+  parentId: string,
+  deploymentGrantCreateRequestApi: DeploymentGrantCreateRequestApi,
+  options?: RequestInit,
+): Promise<agentccAgentKeysGrantsCreateResponse> => {
+  return apiMutator<agentccAgentKeysGrantsCreateResponse>(
+    getAgentccAgentKeysGrantsCreateUrl(parentId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(deploymentGrantCreateRequestApi),
+    },
+  );
+};
+
+export type agentccAgentKeysGrantsDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type agentccAgentKeysGrantsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type agentccAgentKeysGrantsDeleteResponseSuccess =
+  agentccAgentKeysGrantsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAgentKeysGrantsDeleteResponseError =
+  agentccAgentKeysGrantsDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAgentKeysGrantsDeleteResponse =
+  | agentccAgentKeysGrantsDeleteResponseSuccess
+  | agentccAgentKeysGrantsDeleteResponseError;
+
+export const getAgentccAgentKeysGrantsDeleteUrl = (
+  parentId: string,
+  grantId: string,
+) => {
+  return `/agentcc/agent-keys/${parentId}/grants/${grantId}/`;
+};
+
+/**
+ * DELETE revokes one grant for a closed reason (FA-5): the JSON body is
+``{reason, deployment?, revision?}``; see ``deployment_grants.parse_revoke``.
+ */
+export const agentccAgentKeysGrantsDelete = async (
+  parentId: string,
+  grantId: string,
+  options?: RequestInit,
+): Promise<agentccAgentKeysGrantsDeleteResponse> => {
+  return apiMutator<agentccAgentKeysGrantsDeleteResponse>(
+    getAgentccAgentKeysGrantsDeleteUrl(parentId, grantId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type agentccAnalyticsAttributionResponse200 = {
   data: AgentccAnalyticsAttribution200;
   status: 200;
@@ -24026,6 +24233,1044 @@ export const agentccMcpRunsStopCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(mCPRunStopRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse200 = {
+  data: RefusalsResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 503>;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponseSuccess =
+  agentccMcpServiceAgentKeyRefusalsCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceAgentKeyRefusalsCreateResponseError = (
+  | agentccMcpServiceAgentKeyRefusalsCreateResponse400
+  | agentccMcpServiceAgentKeyRefusalsCreateResponse403
+  | agentccMcpServiceAgentKeyRefusalsCreateResponse503
+  | agentccMcpServiceAgentKeyRefusalsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceAgentKeyRefusalsCreateResponse =
+  | agentccMcpServiceAgentKeyRefusalsCreateResponseSuccess
+  | agentccMcpServiceAgentKeyRefusalsCreateResponseError;
+
+export const getAgentccMcpServiceAgentKeyRefusalsCreateUrl = () => {
+  return `/agentcc/mcp/service/agent-key-refusals/`;
+};
+
+/**
+ * POST mcp/service/agent-key-refusals/ (gateway admin token): the
+gateway's refusals of agent keys (keyscope.Reporter), each audited with
+the key's workspace and EE as the actor. Events for a key that is not an
+agent key are skipped; an event that cannot be read is counted as
+invalid, and the batch's other events are still audited.
+ */
+export const agentccMcpServiceAgentKeyRefusalsCreate = async (
+  refusalsRequestApi: RefusalsRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceAgentKeyRefusalsCreateResponse> => {
+  return apiMutator<agentccMcpServiceAgentKeyRefusalsCreateResponse>(
+    getAgentccMcpServiceAgentKeyRefusalsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(refusalsRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse201 = {
+  data: EEMintAgentKeyResponseApi;
+  status: 201;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse409 = {
+  data: EEMintConflictResponseApi;
+  status: 409;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse422 = {
+  data: AgentccErrorResponseApi;
+  status: 422;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 401 | 403 | 404 | 409 | 422 | 503
+  >;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponseSuccess =
+  agentccMcpServiceAgentKeysCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceAgentKeysCreateResponseError = (
+  | agentccMcpServiceAgentKeysCreateResponse400
+  | agentccMcpServiceAgentKeysCreateResponse401
+  | agentccMcpServiceAgentKeysCreateResponse403
+  | agentccMcpServiceAgentKeysCreateResponse404
+  | agentccMcpServiceAgentKeysCreateResponse409
+  | agentccMcpServiceAgentKeysCreateResponse422
+  | agentccMcpServiceAgentKeysCreateResponse503
+  | agentccMcpServiceAgentKeysCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceAgentKeysCreateResponse =
+  | agentccMcpServiceAgentKeysCreateResponseSuccess
+  | agentccMcpServiceAgentKeysCreateResponseError;
+
+export const getAgentccMcpServiceAgentKeysCreateUrl = () => {
+  return `/agentcc/mcp/service/agent-keys/`;
+};
+
+/**
+ * POST mcp/service/agent-keys/ (spec section 3.7): the raw key, once.
+ */
+export const agentccMcpServiceAgentKeysCreate = async (
+  eEMintAgentKeyRequestApi: EEMintAgentKeyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceAgentKeysCreateResponse> => {
+  return apiMutator<agentccMcpServiceAgentKeysCreateResponse>(
+    getAgentccMcpServiceAgentKeysCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(eEMintAgentKeyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse200 = {
+  data: EERevokeAgentKeyResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponseSuccess =
+  agentccMcpServiceAgentKeysRevokeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceAgentKeysRevokeCreateResponseError = (
+  | agentccMcpServiceAgentKeysRevokeCreateResponse400
+  | agentccMcpServiceAgentKeysRevokeCreateResponse401
+  | agentccMcpServiceAgentKeysRevokeCreateResponse403
+  | agentccMcpServiceAgentKeysRevokeCreateResponse404
+  | agentccMcpServiceAgentKeysRevokeCreateResponse503
+  | agentccMcpServiceAgentKeysRevokeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceAgentKeysRevokeCreateResponse =
+  | agentccMcpServiceAgentKeysRevokeCreateResponseSuccess
+  | agentccMcpServiceAgentKeysRevokeCreateResponseError;
+
+export const getAgentccMcpServiceAgentKeysRevokeCreateUrl = (
+  agentKeyId: string,
+) => {
+  return `/agentcc/mcp/service/agent-keys/${agentKeyId}/revoke/`;
+};
+
+/**
+ * POST mcp/service/agent-keys/<agent_key_id>/revoke/ (spec section 3.7).
+ */
+export const agentccMcpServiceAgentKeysRevokeCreate = async (
+  agentKeyId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceAgentKeysRevokeCreateResponse> => {
+  return apiMutator<agentccMcpServiceAgentKeysRevokeCreateResponse>(
+    getAgentccMcpServiceAgentKeysRevokeCreateUrl(agentKeyId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse201 = {
+  data: EERotateAgentKeyResponseApi;
+  status: 201;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    201 | 400 | 401 | 403 | 404 | 409 | 429 | 503
+  >;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponseSuccess =
+  agentccMcpServiceAgentKeysRotateCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceAgentKeysRotateCreateResponseError = (
+  | agentccMcpServiceAgentKeysRotateCreateResponse400
+  | agentccMcpServiceAgentKeysRotateCreateResponse401
+  | agentccMcpServiceAgentKeysRotateCreateResponse403
+  | agentccMcpServiceAgentKeysRotateCreateResponse404
+  | agentccMcpServiceAgentKeysRotateCreateResponse409
+  | agentccMcpServiceAgentKeysRotateCreateResponse429
+  | agentccMcpServiceAgentKeysRotateCreateResponse503
+  | agentccMcpServiceAgentKeysRotateCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceAgentKeysRotateCreateResponse =
+  | agentccMcpServiceAgentKeysRotateCreateResponseSuccess
+  | agentccMcpServiceAgentKeysRotateCreateResponseError;
+
+export const getAgentccMcpServiceAgentKeysRotateCreateUrl = (
+  agentKeyId: string,
+) => {
+  return `/agentcc/mcp/service/agent-keys/${agentKeyId}/rotate/`;
+};
+
+/**
+ * POST mcp/service/agent-keys/<agent_key_id>/rotate/: a new key for the
+person-owned key named, same owner, workspace and scope, shown once; the
+old key is revoked after the overlap. Body: ``workspace`` only. An
+``X-Host-Assertion`` of the key's owner (purpose agentcc.agent_keys.mint)
+re-enables a parked key.
+ */
+export const agentccMcpServiceAgentKeysRotateCreate = async (
+  agentKeyId: string,
+  eEMintAgentKeyRequestApi: EEMintAgentKeyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceAgentKeysRotateCreateResponse> => {
+  return apiMutator<agentccMcpServiceAgentKeysRotateCreateResponse>(
+    getAgentccMcpServiceAgentKeysRotateCreateUrl(agentKeyId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(eEMintAgentKeyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceCredentialListResponse200 = {
+  data: EEServiceCredentialResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceCredentialListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceCredentialListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceCredentialListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceCredentialListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 503>;
+};
+
+export type agentccMcpServiceCredentialListResponseSuccess =
+  agentccMcpServiceCredentialListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceCredentialListResponseError = (
+  | agentccMcpServiceCredentialListResponse401
+  | agentccMcpServiceCredentialListResponse403
+  | agentccMcpServiceCredentialListResponse503
+  | agentccMcpServiceCredentialListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceCredentialListResponse =
+  | agentccMcpServiceCredentialListResponseSuccess
+  | agentccMcpServiceCredentialListResponseError;
+
+export const getAgentccMcpServiceCredentialListUrl = () => {
+  return `/agentcc/mcp/service/credential/`;
+};
+
+/**
+ * GET mcp/service/credential/: the current credential, never its
+secret (``null`` when there is none). POST: issue the first one.
+ */
+export const agentccMcpServiceCredentialList = async (
+  options?: RequestInit,
+): Promise<agentccMcpServiceCredentialListResponse> => {
+  return apiMutator<agentccMcpServiceCredentialListResponse>(
+    getAgentccMcpServiceCredentialListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpServiceCredentialCreateResponse201 = {
+  data: EEIssuedServiceCredentialResponseApi;
+  status: 201;
+};
+
+export type agentccMcpServiceCredentialCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceCredentialCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceCredentialCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceCredentialCreateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccMcpServiceCredentialCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceCredentialCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 409 | 503>;
+};
+
+export type agentccMcpServiceCredentialCreateResponseSuccess =
+  agentccMcpServiceCredentialCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceCredentialCreateResponseError = (
+  | agentccMcpServiceCredentialCreateResponse400
+  | agentccMcpServiceCredentialCreateResponse401
+  | agentccMcpServiceCredentialCreateResponse403
+  | agentccMcpServiceCredentialCreateResponse409
+  | agentccMcpServiceCredentialCreateResponse503
+  | agentccMcpServiceCredentialCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceCredentialCreateResponse =
+  | agentccMcpServiceCredentialCreateResponseSuccess
+  | agentccMcpServiceCredentialCreateResponseError;
+
+export const getAgentccMcpServiceCredentialCreateUrl = () => {
+  return `/agentcc/mcp/service/credential/`;
+};
+
+/**
+ * GET mcp/service/credential/: the current credential, never its
+secret (``null`` when there is none). POST: issue the first one.
+ */
+export const agentccMcpServiceCredentialCreate = async (
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceCredentialCreateResponse> => {
+  return apiMutator<agentccMcpServiceCredentialCreateResponse>(
+    getAgentccMcpServiceCredentialCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse200 = {
+  data: EERevokedServiceCredentialResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponseSuccess =
+  agentccMcpServiceCredentialRevokeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceCredentialRevokeCreateResponseError = (
+  | agentccMcpServiceCredentialRevokeCreateResponse400
+  | agentccMcpServiceCredentialRevokeCreateResponse401
+  | agentccMcpServiceCredentialRevokeCreateResponse403
+  | agentccMcpServiceCredentialRevokeCreateResponse404
+  | agentccMcpServiceCredentialRevokeCreateResponse503
+  | agentccMcpServiceCredentialRevokeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceCredentialRevokeCreateResponse =
+  | agentccMcpServiceCredentialRevokeCreateResponseSuccess
+  | agentccMcpServiceCredentialRevokeCreateResponseError;
+
+export const getAgentccMcpServiceCredentialRevokeCreateUrl = () => {
+  return `/agentcc/mcp/service/credential/revoke/`;
+};
+
+/**
+ * POST mcp/service/credential/revoke/: EE is out for good. Every live
+agent key it held in the org is revoked too, so EE can neither provision
+nor call a virtual server until an admin issues a new credential and EE
+mints new keys. The answer is 200 even when the gateway could not be told
+(``gateway_synced`` false): a repeat would find no credential, and the
+gateway drops those keys at its next key sync.
+ */
+export const agentccMcpServiceCredentialRevokeCreate = async (
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceCredentialRevokeCreateResponse> => {
+  return apiMutator<agentccMcpServiceCredentialRevokeCreateResponse>(
+    getAgentccMcpServiceCredentialRevokeCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse201 = {
+  data: EEIssuedServiceCredentialResponseApi;
+  status: 201;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponseSuccess =
+  agentccMcpServiceCredentialRotateCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceCredentialRotateCreateResponseError = (
+  | agentccMcpServiceCredentialRotateCreateResponse400
+  | agentccMcpServiceCredentialRotateCreateResponse401
+  | agentccMcpServiceCredentialRotateCreateResponse403
+  | agentccMcpServiceCredentialRotateCreateResponse404
+  | agentccMcpServiceCredentialRotateCreateResponse503
+  | agentccMcpServiceCredentialRotateCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceCredentialRotateCreateResponse =
+  | agentccMcpServiceCredentialRotateCreateResponseSuccess
+  | agentccMcpServiceCredentialRotateCreateResponseError;
+
+export const getAgentccMcpServiceCredentialRotateCreateUrl = () => {
+  return `/agentcc/mcp/service/credential/rotate/`;
+};
+
+/**
+ * POST mcp/service/credential/rotate/: a new pair. The old one stops
+working at once, or after ``overlap_seconds`` (at most 24 hours), when its
+digest is revoked.
+ */
+export const agentccMcpServiceCredentialRotateCreate = async (
+  eERotateRequestApi: EERotateRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceCredentialRotateCreateResponse> => {
+  return apiMutator<agentccMcpServiceCredentialRotateCreateResponse>(
+    getAgentccMcpServiceCredentialRotateCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(eERotateRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse200 = {
+  data: EEEnsureResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponseSuccess =
+  agentccMcpServiceVirtualServersEnsureCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceVirtualServersEnsureCreateResponseError = (
+  | agentccMcpServiceVirtualServersEnsureCreateResponse400
+  | agentccMcpServiceVirtualServersEnsureCreateResponse401
+  | agentccMcpServiceVirtualServersEnsureCreateResponse403
+  | agentccMcpServiceVirtualServersEnsureCreateResponse404
+  | agentccMcpServiceVirtualServersEnsureCreateResponse503
+  | agentccMcpServiceVirtualServersEnsureCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceVirtualServersEnsureCreateResponse =
+  | agentccMcpServiceVirtualServersEnsureCreateResponseSuccess
+  | agentccMcpServiceVirtualServersEnsureCreateResponseError;
+
+export const getAgentccMcpServiceVirtualServersEnsureCreateUrl = () => {
+  return `/agentcc/mcp/service/virtual-servers/ensure/`;
+};
+
+/**
+ * POST mcp/service/virtual-servers/ensure/ (spec section 3.2).
+ */
+export const agentccMcpServiceVirtualServersEnsureCreate = async (
+  eEEnsureRequestApi: EEEnsureRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceVirtualServersEnsureCreateResponse> => {
+  return apiMutator<agentccMcpServiceVirtualServersEnsureCreateResponse>(
+    getAgentccMcpServiceVirtualServersEnsureCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(eEEnsureRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse200 = {
+  data: EEDetachResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponseSuccess =
+  agentccMcpServiceVirtualServersDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceVirtualServersDeleteResponseError = (
+  | agentccMcpServiceVirtualServersDeleteResponse400
+  | agentccMcpServiceVirtualServersDeleteResponse401
+  | agentccMcpServiceVirtualServersDeleteResponse403
+  | agentccMcpServiceVirtualServersDeleteResponse404
+  | agentccMcpServiceVirtualServersDeleteResponse503
+  | agentccMcpServiceVirtualServersDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceVirtualServersDeleteResponse =
+  | agentccMcpServiceVirtualServersDeleteResponseSuccess
+  | agentccMcpServiceVirtualServersDeleteResponseError;
+
+export const getAgentccMcpServiceVirtualServersDeleteUrl = (vsId: string) => {
+  return `/agentcc/mcp/service/virtual-servers/${vsId}/`;
+};
+
+/**
+ * DELETE mcp/service/virtual-servers/<vs_id>/ (spec section 3.4).
+ */
+export const agentccMcpServiceVirtualServersDelete = async (
+  vsId: string,
+  options?: RequestInit,
+): Promise<agentccMcpServiceVirtualServersDeleteResponse> => {
+  return apiMutator<agentccMcpServiceVirtualServersDeleteResponse>(
+    getAgentccMcpServiceVirtualServersDeleteUrl(vsId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse200 = {
+  data: AgentKeyPolicyResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponseSuccess =
+  agentccMcpServiceWorkspacesAgentKeyPolicyListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponseError = (
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponse401
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponse403
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponse404
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponse503
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyListResponse =
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponseSuccess
+  | agentccMcpServiceWorkspacesAgentKeyPolicyListResponseError;
+
+export const getAgentccMcpServiceWorkspacesAgentKeyPolicyListUrl = (
+  workspaceId: string,
+) => {
+  return `/agentcc/mcp/service/workspaces/${workspaceId}/agent-key-policy/`;
+};
+
+/**
+ * GET and PUT mcp/service/workspaces/<id>/agent-key-policy/: the budget
+each EE agent key of the workspace may spend per period. A change
+reaches every live key at the gateway's next key sync.
+ */
+export const agentccMcpServiceWorkspacesAgentKeyPolicyList = async (
+  workspaceId: string,
+  options?: RequestInit,
+): Promise<agentccMcpServiceWorkspacesAgentKeyPolicyListResponse> => {
+  return apiMutator<agentccMcpServiceWorkspacesAgentKeyPolicyListResponse>(
+    getAgentccMcpServiceWorkspacesAgentKeyPolicyListUrl(workspaceId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse200 = {
+  data: AgentKeyPolicyResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseSuccess =
+  agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseError = (
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse400
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse401
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse403
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse404
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse503
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse =
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseSuccess
+  | agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponseError;
+
+export const getAgentccMcpServiceWorkspacesAgentKeyPolicyUpdateUrl = (
+  workspaceId: string,
+) => {
+  return `/agentcc/mcp/service/workspaces/${workspaceId}/agent-key-policy/`;
+};
+
+/**
+ * GET and PUT mcp/service/workspaces/<id>/agent-key-policy/: the budget
+each EE agent key of the workspace may spend per period. A change
+reaches every live key at the gateway's next key sync.
+ */
+export const agentccMcpServiceWorkspacesAgentKeyPolicyUpdate = async (
+  workspaceId: string,
+  agentKeyPolicyRequestApi: AgentKeyPolicyRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse> => {
+  return apiMutator<agentccMcpServiceWorkspacesAgentKeyPolicyUpdateResponse>(
+    getAgentccMcpServiceWorkspacesAgentKeyPolicyUpdateUrl(workspaceId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentKeyPolicyRequestApi),
+    },
+  );
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse200 = {
+  data: AgentKeyUsageResponseApi;
+  status: 200;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse401 = {
+  data: AgentccErrorResponseApi;
+  status: 401;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 503>;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponseSuccess =
+  agentccMcpServiceWorkspacesAgentKeysListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpServiceWorkspacesAgentKeysListResponseError = (
+  | agentccMcpServiceWorkspacesAgentKeysListResponse400
+  | agentccMcpServiceWorkspacesAgentKeysListResponse401
+  | agentccMcpServiceWorkspacesAgentKeysListResponse403
+  | agentccMcpServiceWorkspacesAgentKeysListResponse404
+  | agentccMcpServiceWorkspacesAgentKeysListResponse503
+  | agentccMcpServiceWorkspacesAgentKeysListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccMcpServiceWorkspacesAgentKeysListResponse =
+  | agentccMcpServiceWorkspacesAgentKeysListResponseSuccess
+  | agentccMcpServiceWorkspacesAgentKeysListResponseError;
+
+export const getAgentccMcpServiceWorkspacesAgentKeysListUrl = (
+  workspaceId: string,
+  params?: AgentccMcpServiceWorkspacesAgentKeysListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/service/workspaces/${workspaceId}/agent-keys/?${stringifiedParams}`
+    : `/agentcc/mcp/service/workspaces/${workspaceId}/agent-keys/`;
+};
+
+/**
+ * GET mcp/service/workspaces/<id>/agent-keys/: every agent key minted
+for the workspace, with its budget, this period's spend, its expiry and
+the Idempotency-Key it was minted with. ``?mint_idempotency_key=`` keeps
+the keys minted with that one (none, one, or more than one when it was
+sent again after 24 hours or under a rotated credential).
+
+An org Owner or Admin reads it, and so does EE's service credential
+(CN22d), to find a key whose mint answer it lost.
+ */
+export const agentccMcpServiceWorkspacesAgentKeysList = async (
+  workspaceId: string,
+  params?: AgentccMcpServiceWorkspacesAgentKeysListParams,
+  options?: RequestInit,
+): Promise<agentccMcpServiceWorkspacesAgentKeysListResponse> => {
+  return apiMutator<agentccMcpServiceWorkspacesAgentKeysListResponse>(
+    getAgentccMcpServiceWorkspacesAgentKeysListUrl(workspaceId, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };

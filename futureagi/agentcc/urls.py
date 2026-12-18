@@ -180,6 +180,7 @@ urlpatterns = [
     *connector_catalog_urlpatterns,
     *connector_oauth_clients_urlpatterns,
     *mcp_vendors_urlpatterns,
+    path("", include("agentcc.urls_mcp_service_provisioning")),
     *account_pools_urlpatterns,
     *siem_urlpatterns,
     path("", include("agentcc.urls_billing")),
