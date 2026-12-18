@@ -1014,6 +1014,27 @@ class FewShotExamples(list):
         self.example_count = example_count
 
 
+_SKIPPED_EVAL_STATUSES = frozenset({"skipped", "na", "n/a", "not_applicable"})
+
+
+def _is_skipped_eval_result(result_data) -> bool:
+    """Return True when evaluator metadata marks the evaluation as skipped/N/A."""
+    if not isinstance(result_data, dict):
+        return False
+    metadata = result_data.get("metadata")
+    if isinstance(metadata, str) and metadata.strip().startswith("{"):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            metadata = None
+    if not isinstance(metadata, dict):
+        return False
+    if metadata.get("skipped") is True:
+        return True
+    status = str(metadata.get("status", "")).strip().lower()
+    return status in _SKIPPED_EVAL_STATUSES
+
+
 class EvaluationRunner:
     # Few-shot examples from past feedback join the evaluator's message. A caller
     # that measures that message before sending turns them off.
@@ -2590,6 +2611,8 @@ class EvaluationRunner:
 
         # Handle output type specific processing
         if output_type == "Pass/Fail":
+            if _is_skipped_eval_result(result_data):
+                return "N/A"
             data = result_data.get("data")
             # Function evals return data as dict (input kwargs), use failure flag
             if isinstance(data, dict):

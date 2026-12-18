@@ -279,8 +279,14 @@ def read_board(board, sources, query):
         key=lambda r: r["values"][key], reverse=definition["sort"]["dir"] == "desc"
     )
     unranked.sort(key=tie)
-    for rank, row in enumerate(rows, 1):
-        row["rank"] = rank
+    last_value = object()
+    current_rank = 0
+    for position, row in enumerate(rows, 1):
+        value = row["values"][key]
+        if value != last_value:
+            current_rank = position
+            last_value = value
+        row["rank"] = current_rank
     snapshot = revision(
         [
             definition,
