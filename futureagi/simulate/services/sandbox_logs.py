@@ -1767,15 +1767,15 @@ def _job_trial_metadata(
         "source_scenario__scenario_key",
         "call_execution__scenario__name",
     )
-    for row in executions:
-        call_id_raw = row.get("call_execution_id")
+    for exec_row in executions:
+        call_id_raw: object = exec_row.get("call_execution_id")
         if call_id_raw is None:
             continue
         call_id = str(call_id_raw)
-        execution_key = str(row.get("execution_key") or "")
-        source_scen_name = str(row.get("source_scenario__name") or "")
-        source_scen_key = str(row.get("source_scenario__scenario_key") or "")
-        call_scen_name = str(row.get("call_execution__scenario__name") or "")
+        execution_key = str(exec_row.get("execution_key") or "")
+        source_scen_name = str(exec_row.get("source_scenario__name") or "")
+        source_scen_key = str(exec_row.get("source_scenario__scenario_key") or "")
+        call_scen_name = str(exec_row.get("call_execution__scenario__name") or "")
         title = str(
             source_scen_name
             or call_scen_name
@@ -1811,14 +1811,14 @@ def _job_trial_metadata(
         "scenario_key",
         "scenario__name",
     )
-    for row in registrations:
-        reg_call_id_raw = row.get("call_execution_id")
+    for reg_row in registrations:
+        reg_call_id_raw: object = reg_row.get("call_execution_id")
         if reg_call_id_raw is None:
             continue
         reg_call_id = str(reg_call_id_raw)
-        reg_name = str(row.get("name") or "")
-        scen_name = str(row.get("scenario__name") or "")
-        scen_key = str(row.get("scenario_key") or "")
+        reg_name = str(reg_row.get("name") or "")
+        scen_name = str(reg_row.get("scenario__name") or "")
+        scen_key = str(reg_row.get("scenario_key") or "")
         title = str(reg_name or scen_name or scen_key or f"Trial {reg_call_id[:8]}")
         info = {"call_execution_id": reg_call_id, "title": title}
         if scen_key and len(scenario_infos.get(scen_key, ())) <= 1:
