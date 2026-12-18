@@ -351,7 +351,7 @@ describe("EnvVersionPin", () => {
   };
   const confirmButton = () =>
     screen.getByRole("button", {
-      name: /^(Roll back to env v1|Rolling back…)$/,
+      name: /^(Roll back|Rolling back…)$/,
     });
 
   it("checks against the default shown when the roll back was opened", async () => {

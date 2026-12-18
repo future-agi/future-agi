@@ -1298,7 +1298,7 @@ describe("VersionsPanel", () => {
         "New runs use it. If this combination hasn't run before, the next run prepares it first.",
       );
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
 
       expect(move.calls).toEqual([
@@ -1344,7 +1344,7 @@ describe("VersionsPanel", () => {
         `Roll back to environment v1 · ${longName}?`,
       );
       expect(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       ).toBeInTheDocument();
     });
 
@@ -1365,7 +1365,7 @@ describe("VersionsPanel", () => {
       };
       rerender(<VersionsPanel env={ENV} />);
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
 
       // The server can then refuse it instead of moving a default the reader
@@ -1387,7 +1387,7 @@ describe("VersionsPanel", () => {
       const dialog = confirmDialog("Roll back to scenarios v0?");
       await user.click(
         within(dialog).getByRole("button", {
-          name: "Roll back to scenarios v0",
+          name: "Roll back",
         }),
       );
 
@@ -1473,7 +1473,7 @@ describe("VersionsPanel", () => {
       await rollBack(user, "environment", "v1");
       const dialog = confirmDialog("Roll back to environment v1?");
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
 
       expect(
@@ -1506,7 +1506,7 @@ describe("VersionsPanel", () => {
       await rollBack(user, "environment", "v1");
       const dialog = confirmDialog("Roll back to environment v1?");
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
       await waitFor(() =>
         expect(confirmDialog("Roll back to environment v1?")).toBeNull(),
@@ -1564,7 +1564,7 @@ describe("VersionsPanel", () => {
       await rollBack(user, "environment", "v1");
       const dialog = confirmDialog("Roll back to environment v1?");
       await user.click(
-        within(dialog).getByRole("button", { name: "Roll back to env v1" }),
+        within(dialog).getByRole("button", { name: "Roll back" }),
       );
 
       await waitFor(() =>
