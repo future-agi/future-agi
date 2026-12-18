@@ -329,10 +329,16 @@ def _broke_reply(fact) -> str:
     turn = fact.broke_turn
     if turn is None:
         return ""
-    for quote in fact.quotes or []:
-        if isinstance(quote, dict) and _int(quote.get("turn")) == turn:
-            return str(quote.get("quote") or "")[:QUOTE_CHARS]
-    return ""
+    # A run or a call is one exchange: its user's ask and the reply that
+    # broke share turn 1, the reply last.
+    at_turn = [
+        str(quote.get("quote") or "")
+        for quote in fact.quotes or []
+        if isinstance(quote, dict) and _int(quote.get("turn")) == turn
+    ]
+    if not at_turn or (turn == 1 and len(at_turn) == 1):
+        return ""
+    return at_turn[-1][:QUOTE_CHARS]
 
 
 def _asks(project, unit: str, unit_ids: list[str]) -> dict[str, str]:

@@ -113,14 +113,20 @@ def _turn(value) -> int | None:
 def _fallback_reply(fact) -> str:
     """The quote at the turn where the unit broke, as the cross view reads
     it; '' without one. Any other quote (often the user's own words) is
-    never shown as the agent's reply."""
+    never shown as the agent's reply. A run or a call is one exchange, so
+    its user's ask and the reply that broke share turn 1: the reply is the
+    last quote there, and a turn holding only the ask has no reply."""
     turn = fact.broke_turn
     if turn is None:
         return ""
-    for quote in fact.quotes or []:
-        if isinstance(quote, dict) and _turn(quote.get("turn")) == turn:
-            return transcript.cut(str(quote.get("quote") or ""), CARD_CHARS)
-    return ""
+    at_turn = [
+        str(quote.get("quote") or "")
+        for quote in fact.quotes or []
+        if isinstance(quote, dict) and _turn(quote.get("turn")) == turn
+    ]
+    if not at_turn or (turn == 1 and len(at_turn) == 1):
+        return ""
+    return transcript.cut(at_turn[-1], CARD_CHARS)
 
 
 def example_card(fact, *, ask=None, reply=None, broke=None) -> dict:
