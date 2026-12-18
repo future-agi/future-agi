@@ -160,7 +160,7 @@ def test_check_usage_developer_enforces_monthly_key_without_double_counting(
     )
     monkeypatch.setattr(metering, "get_redis", lambda: redis_store)
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
-    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "developer")
+    monkeypatch.setattr(metering, "get_cached_plan", lambda org_id: "developer")
     monkeypatch.setattr(metering, "_get_current_period", lambda: period)
     monkeypatch.setattr(
         metering, "_check_cloud_v2_usage_admission", lambda *a, **k: None

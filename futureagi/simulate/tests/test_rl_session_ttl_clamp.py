@@ -112,7 +112,16 @@ def test_boot_uses_clamped_ttl_for_sandbox_spec_slot_and_preview(settings):
     )
 
     # The session's gateway key is minted per session, with its own metadata.
-    def _capture_key(*, run_id, models, ttl_seconds, extra_metadata=None):
+    def _capture_key(
+        *,
+        run_id,
+        models,
+        ttl_seconds,
+        organization_id=None,
+        workspace_id=None,
+        user_id=None,
+        extra_metadata=None,
+    ):
         captured["key_ttl"] = ttl_seconds
         return None
 
