@@ -2043,13 +2043,15 @@ def _mint_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
         return simulator_env, None
-    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
     fallback_models = [
         one.strip()
@@ -2065,9 +2067,11 @@ def _mint_ephemeral_sandbox_key(
         *fallback_models,
         *extra_models,
     ]
-    ephemeral = issue_ephemeral_sandbox_key(
+    ephemeral = issue_platform_sandbox_key(
         run_id=str(run_id),
         models=models,
+        customer_organization_id=organization_id,
+        customer_workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
     )
     if ephemeral is None:
@@ -2082,6 +2086,8 @@ def _with_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
 ) -> dict[str, str]:
@@ -2089,6 +2095,8 @@ def _with_ephemeral_sandbox_key(
     updated, _key_id = _mint_ephemeral_sandbox_key(
         simulator_env,
         run_id=run_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
     )
@@ -2098,6 +2106,8 @@ def _with_ephemeral_sandbox_key(
 def _platform_simulator_material(
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
 ) -> dict[str, str]:
@@ -2149,7 +2159,7 @@ def _platform_simulator_material(
     ).strip()
     if run_id:
         from simulate.services.sandbox_ephemeral_key import (
-            issue_ephemeral_sandbox_key,
+            issue_platform_sandbox_key,
         )
 
         fallback_models = [
@@ -2159,7 +2169,7 @@ def _platform_simulator_material(
             )
             if one.strip()
         ]
-        ephemeral = issue_ephemeral_sandbox_key(
+        ephemeral = issue_platform_sandbox_key(
             run_id=str(run_id),
             models=[
                 model,
@@ -2168,6 +2178,8 @@ def _platform_simulator_material(
                 *fallback_models,
                 *extra_models,
             ],
+            customer_organization_id=organization_id,
+            customer_workspace_id=workspace_id,
             ttl_seconds=ttl_seconds,
         )
         if ephemeral is not None:
@@ -6738,6 +6750,8 @@ class HostedHarnessGateway:
         simulator_env = _with_ephemeral_sandbox_key(
             _platform_simulator_material(),
             run_id=authoring_key_run_id,
+            organization_id=getattr(job, "organization_id", None),
+            workspace_id=getattr(job, "workspace_id", None),
             ttl_seconds=ttl_seconds,
         )
 
@@ -8028,6 +8042,8 @@ class HostedHarnessGateway:
             simulator_env, minted_key_id = _mint_ephemeral_sandbox_key(
                 simulator_env,
                 run_id=ephemeral_key_run_id,
+                organization_id=getattr(job, "organization_id", None),
+                workspace_id=getattr(job, "workspace_id", None),
                 ttl_seconds=ttl_seconds,
                 extra_models=(hosted_agent_model,) if hosted_agent_model else (),
             )
@@ -9427,6 +9443,14 @@ class HostedHarnessGateway:
         simulator_env = _with_ephemeral_sandbox_key(
             _platform_simulator_material(),
             run_id=f"chat-{conversation.id}",
+            organization_id=(
+                getattr(conversation, "organization_id", None)
+                or getattr(job, "organization_id", None)
+            ),
+            workspace_id=(
+                getattr(conversation, "workspace_id", None)
+                or getattr(job, "workspace_id", None)
+            ),
             ttl_seconds=_execution_ttl_seconds(
                 job.payload["runtime"], self.client.name
             ),
@@ -10145,6 +10169,14 @@ class HostedHarnessGateway:
             simulator_env, minted_chat_key_id = _mint_ephemeral_sandbox_key(
                 simulator_env,
                 run_id=chat_key_run_id,
+                organization_id=(
+                    getattr(conversation, "organization_id", None)
+                    or getattr(job, "organization_id", None)
+                ),
+                workspace_id=(
+                    getattr(conversation, "workspace_id", None)
+                    or getattr(job, "workspace_id", None)
+                ),
                 ttl_seconds=ttl_seconds,
             )
             with slot_lease_heartbeat(
