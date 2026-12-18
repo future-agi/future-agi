@@ -4419,6 +4419,18 @@ export interface GatewayPlaygroundTestRequestApi {
   prompt: string;
   model?: string;
   system_prompt?: string;
+  /**
+   * @minimum 0
+   * @maximum 2
+   */
+  temperature?: number;
+  /** @minimum 1 */
+  max_tokens?: number;
+  /**
+   * @minimum 0
+   * @maximum 1
+   */
+  top_p?: number;
   tools?: GatewayPlaygroundTestRequestApiToolsItem[];
   /** Any valid JSON value. */
   tool_choice?: GatewayPlaygroundTestRequestApiToolChoice;

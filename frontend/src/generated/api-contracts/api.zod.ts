@@ -8018,16 +8018,74 @@ export const AgentccGatewaysTestMcpToolResponse = zod.object({
 });
 
 /**
+ * Stream a real chat completion through the gateway as Server-Sent Events.
+ */
+export const AgentccGatewaysTestPlaygroundStreamParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccGatewaysTestPlaygroundStreamBodyTemperatureMin = 0;
+export const agentccGatewaysTestPlaygroundStreamBodyTemperatureMax = 2;
+
+export const agentccGatewaysTestPlaygroundStreamBodyTopPMin = 0;
+export const agentccGatewaysTestPlaygroundStreamBodyTopPMax = 1;
+
+export const AgentccGatewaysTestPlaygroundStreamBody = zod.object({
+  prompt: zod.string().min(1),
+  model: zod.string().optional(),
+  system_prompt: zod.string().optional(),
+  temperature: zod
+    .number()
+    .min(agentccGatewaysTestPlaygroundStreamBodyTemperatureMin)
+    .max(agentccGatewaysTestPlaygroundStreamBodyTemperatureMax)
+    .optional(),
+  max_tokens: zod.number().min(1).optional(),
+  top_p: zod
+    .number()
+    .min(agentccGatewaysTestPlaygroundStreamBodyTopPMin)
+    .max(agentccGatewaysTestPlaygroundStreamBodyTopPMax)
+    .optional(),
+  tools: zod
+    .array(
+      zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+    )
+    .optional(),
+  tool_choice: zod.looseObject({}).optional().describe("Any valid JSON value."),
+});
+
+export const AgentccGatewaysTestPlaygroundStreamResponse = zod.string();
+
+/**
  * Send a real chat completion through the gateway to test guardrails.
  */
 export const AgentccGatewaysTestPlaygroundParams = zod.object({
   id: zod.string(),
 });
 
+export const agentccGatewaysTestPlaygroundBodyTemperatureMin = 0;
+export const agentccGatewaysTestPlaygroundBodyTemperatureMax = 2;
+
+export const agentccGatewaysTestPlaygroundBodyTopPMin = 0;
+export const agentccGatewaysTestPlaygroundBodyTopPMax = 1;
+
 export const AgentccGatewaysTestPlaygroundBody = zod.object({
   prompt: zod.string().min(1),
   model: zod.string().optional(),
   system_prompt: zod.string().optional(),
+  temperature: zod
+    .number()
+    .min(agentccGatewaysTestPlaygroundBodyTemperatureMin)
+    .max(agentccGatewaysTestPlaygroundBodyTemperatureMax)
+    .optional(),
+  max_tokens: zod.number().min(1).optional(),
+  top_p: zod
+    .number()
+    .min(agentccGatewaysTestPlaygroundBodyTopPMin)
+    .max(agentccGatewaysTestPlaygroundBodyTopPMax)
+    .optional(),
   tools: zod
     .array(
       zod.record(
