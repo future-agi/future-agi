@@ -138007,6 +138007,14 @@
                         "schema": {
                             "$ref": "#/definitions/TraceSessionListTopicQuery"
                         }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceSessionListQuery"
+                        }
                     }
                 ],
                 "responses": {
@@ -138653,13 +138661,53 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "A page number within the paginated result set.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Number of results to return per page.",
+                        "required": false,
+                        "type": "integer"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/TraceEvalNamesResponse"
+                            "$ref": "#/definitions/TraceEvalNamesResponse",
+                            "required": [
+                                "count",
+                                "results"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "count": {
+                                    "type": "integer"
+                                },
+                                "next": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "previous": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "results": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/Trace"
+                                    }
+                                }
+                            }
                         }
                     },
                     "400": {
@@ -139210,6 +139258,14 @@
                         "schema": {
                             "$ref": "#/definitions/TraceListTopicQuery"
                         }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceListQuery"
+                        }
                     }
                 ],
                 "responses": {
@@ -139437,6 +139493,14 @@
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/TraceObserveListTopicQuery"
+                        }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceObserveListQuery"
                         }
                     }
                 ],
@@ -156264,6 +156328,165 @@
                 "tags": [
                     "workspace-config"
                 ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/internal/mcp/tool-price-rates/": {
+            "get": {
+                "operationId": "agentcc_internal_mcp_tool_price_rates_list",
+                "description": "GET /agentcc/internal/mcp/tool-price-rates/.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ToolPriceRatesFeedResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
+        "/agentcc/managed-tools/settings/": {
+            "get": {
+                "operationId": "agentcc_managed_tools_settings_read",
+                "description": "GET and PUT /agentcc/managed-tools/settings/?workspace=.",
+                "parameters": [
+                    {
+                        "name": "workspace",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagedToolSettingsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "agentcc_managed_tools_settings_update",
+                "description": "GET and PUT /agentcc/managed-tools/settings/?workspace=.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ManagedToolSettingsUpdateRequest"
+                        }
+                    },
+                    {
+                        "name": "workspace",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagedToolSettingsResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/managed-tools/usage/": {
+            "get": {
+                "operationId": "agentcc_managed_tools_usage_list",
+                "description": "GET /agentcc/managed-tools/usage/?workspace=&from=&to=&cursor=&limit=.",
+                "parameters": [
+                    {
+                        "name": "workspace",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "from_time",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "to",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "cursor",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagedToolUsageResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
                 "x-runtime-response-validation": true
             },
             "parameters": []
@@ -354249,7 +354472,8 @@
                     "items": {
                         "type": "object",
                         "x-string-or-object": true,
-                        "description": "A tag name, or a {name, color} object."
+                        "description": "A tag name, or a {name, color} object.",
+                        "minLength": 1
                     },
                     "maxItems": 50
                 }
@@ -359088,7 +359312,8 @@
         },
         "WhyMetric": {
             "required": [
-                "type"
+                "type",
+                "id"
             ],
             "type": "object",
             "properties": {
@@ -368385,6 +368610,522 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
+                }
+            }
+        },
+        "ToolPriceRateCard": {
+            "required": [
+                "app_id",
+                "tool_name",
+                "unit",
+                "upstream_micros",
+                "billed_micros",
+                "markup_micros",
+                "markup_bps",
+                "free_on_failure",
+                "max_micros_per_call",
+                "vendor_pricing_url",
+                "last_verified_at",
+                "price_effective_until"
+            ],
+            "type": "object",
+            "properties": {
+                "app_id": {
+                    "title": "App id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "tool_name": {
+                    "title": "Tool name",
+                    "type": "string"
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "upstream_micros": {
+                    "title": "Upstream micros",
+                    "type": "integer"
+                },
+                "billed_micros": {
+                    "title": "Billed micros",
+                    "type": "integer"
+                },
+                "markup_micros": {
+                    "title": "Markup micros",
+                    "type": "integer"
+                },
+                "markup_bps": {
+                    "title": "Markup bps",
+                    "type": "integer"
+                },
+                "free_on_failure": {
+                    "title": "Free on failure",
+                    "type": "boolean"
+                },
+                "max_micros_per_call": {
+                    "title": "Max micros per call",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "vendor_pricing_url": {
+                    "title": "Vendor pricing url",
+                    "type": "string"
+                },
+                "last_verified_at": {
+                    "title": "Last verified at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "price_effective_until": {
+                    "title": "Price effective until",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ToolPriceRatesFeedResponse": {
+            "required": [
+                "schema",
+                "generated_at",
+                "count",
+                "cards"
+            ],
+            "type": "object",
+            "properties": {
+                "schema": {
+                    "title": "Schema",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "generated_at": {
+                    "title": "Generated at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "cards": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ToolPriceRateCard"
+                    }
+                }
+            }
+        },
+        "ManagedToolSettingsResponse": {
+            "required": [
+                "workspace_id",
+                "org_enabled",
+                "workspace_override",
+                "enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "org_enabled": {
+                    "title": "Org enabled",
+                    "type": "boolean"
+                },
+                "workspace_override": {
+                    "title": "Workspace override",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ManagedToolSettingsUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                },
+                "workspace_override": {
+                    "title": "Workspace override",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ManagedToolUsageRow": {
+            "required": [
+                "occurred_at",
+                "idempotency_key",
+                "workspace_id",
+                "capability",
+                "vendor",
+                "sku",
+                "units",
+                "unit",
+                "cost_usd",
+                "cost_source",
+                "charge_state",
+                "credential_type",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "occurred_at": {
+                    "title": "Occurred at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "idempotency_key": {
+                    "title": "Idempotency key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "capability": {
+                    "title": "Capability",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "vendor": {
+                    "title": "Vendor",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "sku": {
+                    "title": "Sku",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "units": {
+                    "title": "Units",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "unit": {
+                    "title": "Unit",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "cost_source": {
+                    "title": "Cost source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "charge_state": {
+                    "title": "Charge state",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "credential_type": {
+                    "title": "Credential type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "agent_run_id": {
+                    "title": "Agent run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "conversation_id": {
+                    "title": "Conversation id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "deployment_id": {
+                    "title": "Deployment id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ManagedToolUsageResponse": {
+            "required": [
+                "results",
+                "next_cursor"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManagedToolUsageRow"
+                    }
+                },
+                "next_cursor": {
+                    "title": "Next cursor",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "TraceSessionListQuery": {
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string"
+                },
+                "bookmarked": {
+                    "title": "Bookmarked",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "description": "Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "cursor_mode": {
+                    "title": "Cursor mode",
+                    "type": "boolean",
+                    "default": false
+                },
+                "interval": {
+                    "title": "Interval",
+                    "type": "string"
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "TraceListQuery": {
+            "required": [
+                "project_version_id"
+            ],
+            "type": "object",
+            "properties": {
+                "project_version_id": {
+                    "title": "Project version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "trace_ids": {
+                    "title": "Trace ids",
+                    "type": "string",
+                    "default": ""
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "TraceObserveListQuery": {
+            "type": "object",
+            "properties": {
+                "include_skill_links": {
+                    "title": "Include skill links",
+                    "type": "boolean"
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_version_id": {
+                    "title": "Project version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "description": "Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "cursor_mode": {
+                    "title": "Cursor mode",
+                    "type": "boolean",
+                    "default": false
+                },
+                "attribute_keys": {
+                    "title": "Attribute keys",
+                    "description": "JSON-encoded list of custom attribute keys to hydrate; only requested keys are returned. Each key resolves to its latest live span value by (start_time, span_id). Comma-separated simple keys remain supported.",
+                    "type": "string"
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
+                    "type": "boolean"
+                },
+                "interval": {
+                    "title": "Interval",
+                    "type": "string"
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ],
+                    "default": "exclude"
                 }
             }
         }
