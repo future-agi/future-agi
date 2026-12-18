@@ -74,6 +74,19 @@ EVAL_QUEUED_KEY = "eval_queued"
 # absent, `False`, or otherwise non-`True` value all mean "not finished."
 EVAL_COMPLETED_KEY = "eval_completed"
 
+# Bounded batch size for `CallExecution.objects.bulk_update` when stamping or
+# clearing queued evals on large runs so one UPDATE does not carry thousands of
+# JSONB payloads in a single statement.
+EVAL_STAMP_BATCH_SIZE = 500
+
+# Runs with up to this many eligible calls dispatch inline inside the
+# `on_commit` hook; larger runs hand off bounded chunks to the background
+# dispatcher activity so the HTTP request returns well before timeout.
+EVAL_INLINE_DISPATCH_LIMIT = 50
+
+# Maximum calls handed off per background dispatcher activity chunk.
+EVAL_DISPATCH_CHUNK_SIZE = 200
+
 
 def _metadata(call_execution: CallExecution) -> dict[str, Any]:
     """This call's metadata as a dict, whatever the column actually holds.
@@ -193,6 +206,24 @@ def _dispatch_one(call_execution_id: str, eval_config_ids: list[str]) -> None:
     )
 
 
+def _dispatch_chunk_async(
+    chunk: list[tuple[str, list[str]]], test_execution_id: str
+) -> None:
+    """Hand off a bounded chunk of ``(call_execution_id, eval_config_ids)``
+    pairs to the background dispatcher activity on ``tasks_xl``."""
+    from simulate.services.test_executor import (
+        dispatch_harness_run_eval_batch_task,
+    )
+
+    serializable_chunk = [
+        [str(call_id), [str(cfg_id) for cfg_id in cfg_ids]]
+        for call_id, cfg_ids in chunk
+    ]
+    dispatch_harness_run_eval_batch_task.apply_async(
+        args=(serializable_chunk, str(test_execution_id)),
+    )
+
+
 # Stands for "the call did not have this key" in the record a failed dispatch
 # restores a call from. Never stored.
 _ABSENT: Any = object()
@@ -302,7 +333,9 @@ def _clear_queued_stamps(
                 to_update.append(call_execution)
             if to_update:
                 CallExecution.objects.bulk_update(
-                    to_update, ["call_metadata", "eval_outputs", "updated_at"]
+                    to_update,
+                    ["call_metadata", "eval_outputs", "updated_at"],
+                    batch_size=EVAL_STAMP_BATCH_SIZE,
                 )
             if reopened_run_id is not None:
                 # Local import: `scoring_status` imports this module.
@@ -343,6 +376,59 @@ def _clear_queued_stamps(
             ),
             run_restore_attempted=reopened_run_id is not None,
         )
+
+
+def _undo_unreached_dispatch(
+    remaining: list[tuple[str, list[str]]],
+    *,
+    test_execution_id: str,
+    previous: dict[str, dict[str, dict[str, Any]]] | None,
+    run_reopened: bool,
+    nothing_dispatched: bool,
+    previous_grading_snapshot: Any,
+) -> None:
+    """Undo queued stamps (and restore run status/snapshot if nothing went out)."""
+    # Every config stamped on a call not reached is undone, config by
+    # config. The run goes back to `completed` (when nothing was
+    # dispatched) only with the last of them, once no stamp is left.
+    unreached: dict[str, list[str]] = {}
+    for call_id, config_ids in remaining:
+        for config_id in config_ids:
+            unreached.setdefault(config_id, []).append(call_id)
+    for position, (config_id, call_ids) in enumerate(unreached.items()):
+        last = position == len(unreached) - 1
+        _clear_queued_stamps(
+            call_ids,
+            config_id,
+            (previous or {}).get(config_id),
+            reopened_run_id=(
+                test_execution_id
+                if run_reopened and nothing_dispatched and last
+                else None
+            ),
+            test_execution_id=test_execution_id,
+        )
+    if nothing_dispatched and previous_grading_snapshot is not _ABSENT:
+        try:
+            with transaction.atomic():
+                locked_exec = (
+                    TestExecution.objects.select_for_update()
+                    .only("id", "execution_metadata")
+                    .get(id=test_execution_id)
+                )
+                exec_meta = (
+                    dict(locked_exec.execution_metadata)
+                    if isinstance(locked_exec.execution_metadata, dict)
+                    else {}
+                )
+                exec_meta[GRADING_SNAPSHOT_KEY] = previous_grading_snapshot
+                locked_exec.execution_metadata = exec_meta
+                locked_exec.save(update_fields=["execution_metadata"])
+        except Exception:  # noqa: BLE001 - best-effort snapshot restore
+            logger.exception(
+                "harness_run_eval_snapshot_restore_failed",
+                test_execution_id=test_execution_id,
+            )
 
 
 def _dispatch_batch_after_commit(
@@ -393,6 +479,32 @@ def _dispatch_batch_after_commit(
     start together from producing two stored verdicts, so this function does
     not try to tell the two failure modes apart.
     """
+    if len(batch) > EVAL_INLINE_DISPATCH_LIMIT:
+        for start in range(0, len(batch), EVAL_DISPATCH_CHUNK_SIZE):
+            chunk = batch[start : start + EVAL_DISPATCH_CHUNK_SIZE]
+            try:
+                _dispatch_chunk_async(chunk, test_execution_id)
+            except Exception as exc:  # noqa: BLE001 - stop the batch, not the request
+                remaining = batch[start:]
+                logger.exception(
+                    "harness_run_eval_dispatch_chunk_failed",
+                    chunk_start=start,
+                    chunk_size=len(chunk),
+                    test_execution_id=test_execution_id,
+                    remaining_count=len(remaining),
+                    error=str(exc),
+                )
+                _undo_unreached_dispatch(
+                    remaining,
+                    test_execution_id=test_execution_id,
+                    previous=previous,
+                    run_reopened=run_reopened,
+                    nothing_dispatched=start == 0,
+                    previous_grading_snapshot=previous_grading_snapshot,
+                )
+                return
+        return
+
     for index, (call_execution_id, eval_config_ids) in enumerate(batch):
         try:
             _dispatch_one(call_execution_id, eval_config_ids)
@@ -406,47 +518,14 @@ def _dispatch_batch_after_commit(
                 remaining_count=len(remaining),
                 error=str(exc),
             )
-            # Every config stamped on a call not reached is undone, config by
-            # config. The run goes back to `completed` (when nothing was
-            # dispatched) only with the last of them, once no stamp is left.
-            unreached: dict[str, list[str]] = {}
-            for call_id, config_ids in remaining:
-                for config_id in config_ids:
-                    unreached.setdefault(config_id, []).append(call_id)
-            for position, (config_id, call_ids) in enumerate(unreached.items()):
-                last = position == len(unreached) - 1
-                _clear_queued_stamps(
-                    call_ids,
-                    config_id,
-                    (previous or {}).get(config_id),
-                    reopened_run_id=(
-                        test_execution_id
-                        if run_reopened and index == 0 and last
-                        else None
-                    ),
-                    test_execution_id=test_execution_id,
-                )
-            if index == 0 and previous_grading_snapshot is not _ABSENT:
-                try:
-                    with transaction.atomic():
-                        locked_exec = (
-                            TestExecution.objects.select_for_update()
-                            .only("id", "execution_metadata")
-                            .get(id=test_execution_id)
-                        )
-                        exec_meta = (
-                            dict(locked_exec.execution_metadata)
-                            if isinstance(locked_exec.execution_metadata, dict)
-                            else {}
-                        )
-                        exec_meta[GRADING_SNAPSHOT_KEY] = previous_grading_snapshot
-                        locked_exec.execution_metadata = exec_meta
-                        locked_exec.save(update_fields=["execution_metadata"])
-                except Exception:  # noqa: BLE001 - best-effort snapshot restore
-                    logger.exception(
-                        "harness_run_eval_snapshot_restore_failed",
-                        test_execution_id=test_execution_id,
-                    )
+            _undo_unreached_dispatch(
+                remaining,
+                test_execution_id=test_execution_id,
+                previous=previous,
+                run_reopened=run_reopened,
+                nothing_dispatched=index == 0,
+                previous_grading_snapshot=previous_grading_snapshot,
+            )
             return
 
 
@@ -719,7 +798,9 @@ def queue_evals_for_finished_calls(
         # is held for this single statement, not N of them.
         if to_stamp:
             CallExecution.objects.bulk_update(
-                to_stamp, ["call_metadata", "eval_outputs", "updated_at"]
+                to_stamp,
+                ["call_metadata", "eval_outputs", "updated_at"],
+                batch_size=EVAL_STAMP_BATCH_SIZE,
             )
             keep_replaced_verdicts(replaced_rows)
 
