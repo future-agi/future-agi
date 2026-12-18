@@ -2891,7 +2891,7 @@ class TestPostRunEvalCreditLimit:
         )
 
         with pytest.raises(HostedHarnessError) as exc_info:
-            queue_eval_for_finished_calls(execution, eval_config)
+            queue_eval_for_finished_calls(execution, eval_config, keep_replaced=False)
         assert exc_info.value.status_code == 409
         assert exc_info.value.code == "run_limit_reached"
 
@@ -2905,7 +2905,7 @@ class TestPostRunEvalCreditLimit:
             ),
             pytest.raises(HostedHarnessError) as exc_spend,
         ):
-            queue_eval_for_finished_calls(execution, eval_config)
+            queue_eval_for_finished_calls(execution, eval_config, keep_replaced=False)
         assert exc_spend.value.status_code == 409
         assert exc_spend.value.code == "run_limit_reached"
 
@@ -2974,6 +2974,6 @@ class TestPostRunEvalCreditLimit:
         )
 
         with pytest.raises(HostedHarnessError) as exc_info:
-            queue_eval_for_finished_calls(execution, eval_config)
+            queue_eval_for_finished_calls(execution, eval_config, keep_replaced=False)
         assert exc_info.value.status_code == 409
         assert exc_info.value.code == "run_limit_reached"
