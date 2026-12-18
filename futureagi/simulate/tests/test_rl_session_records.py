@@ -1031,6 +1031,30 @@ class TestWeightedRewardRecords:
             },
         ) in warnings
 
+    def test_record_call_does_not_warn_when_weighted_reward_reason_is_ungraded(
+        self, lock, monkeypatch
+    ):
+        warnings = []
+        monkeypatch.setattr(
+            rl_sessions.logger,
+            "warning",
+            lambda event, **kw: warnings.append((event, kw)),
+        )
+        session = self._session(lock, weighted_reward=rl_sessions.WEIGHTED_REWARD_V1)
+        answer = self._finished_answer(
+            {
+                "definition": rl_sessions.WEIGHTED_REWARD_V1,
+                "value": None,
+                "reason": "ungraded",
+            }
+        )
+        rl_sessions.record_call(
+            session.id,
+            b'{"name": "end_conversation"}',
+            _sse(("end", json.dumps(answer))),
+        )
+        assert not [w for w in warnings if w[0] == "rl_weighted_reward_unavailable"]
+
     def test_record_call_strips_subgoal_role_weight_reason_for_ready_locks(
         self, lock, monkeypatch
     ):

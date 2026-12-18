@@ -54076,12 +54076,16 @@ export interface RlAccessSessionApi {
   split?: string;
   release?: RlAccessSessionApiRelease;
   reward_version?: string | null;
+  weighted_reward_definition?: string | null;
   grading?: RlAccessSessionApiGrading;
   status?: string | null;
   ended?: string | null;
   reward?: number | null;
   scored?: boolean;
   cancel_reason?: string | null;
+  training_run?: string | null;
+  round?: number | null;
+  checkpoint?: string | null;
   opened_at?: string | null;
   finished_at?: string | null;
   ended_at?: string | null;
@@ -54099,6 +54103,41 @@ export interface RlAccessResponseApi {
   sessions: RlAccessSessionApi[];
 }
 
+export interface RlUiWeightedProgressApi {
+  met_weight: number;
+  credited_weight: number;
+  total_weight: number;
+}
+
+export interface RlUiWeightedSubGoalApi {
+  /** @minLength 1 */
+  role?: string;
+  met: boolean | null;
+  weight?: number;
+}
+
+export interface RlUiWeightedScoreApi {
+  value: number;
+  pass_threshold?: number | null;
+  /** @minLength 1 */
+  verifier_id: string;
+}
+
+export type RlUiWeightedRewardApiSubGoals = {
+  [key: string]: RlUiWeightedSubGoalApi;
+} | null;
+
+export interface RlUiWeightedRewardApi {
+  /** @minLength 1 */
+  definition: string;
+  value: number | null;
+  reason?: string | null;
+  partial_cap?: number | null;
+  progress?: RlUiWeightedProgressApi | null;
+  sub_goals?: RlUiWeightedRewardApiSubGoals;
+  score?: RlUiWeightedScoreApi | null;
+}
+
 export interface RlUiAttemptRowApi {
   /** @minLength 1 */
   attempt_ref: string;
@@ -54114,6 +54153,8 @@ export interface RlUiAttemptRowApi {
   /** @minLength 1 */
   result: string;
   reward: number | null;
+  weighted_reward?: RlUiWeightedRewardApi | null;
+  weighted_reward_definition?: string | null;
   /** @minLength 1 */
   status: string;
   not_scored_reason: string | null;
@@ -54168,6 +54209,8 @@ export interface RlUiAttemptDetailApi {
   result: string;
   reward: number | null;
   reward_version: string | null;
+  weighted_reward?: RlUiWeightedRewardApi | null;
+  weighted_reward_definition?: string | null;
   credits: string | null;
   round: number | null;
   checkpoint: string | null;

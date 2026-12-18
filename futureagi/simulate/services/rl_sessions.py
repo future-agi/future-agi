@@ -57,7 +57,18 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.cache import cache
 from django.db import DatabaseError, transaction
-from django.db.models import Case, CharField, Count, F, Func, JSONField, Q, Sum, Value, When
+from django.db.models import (
+    Case,
+    CharField,
+    Count,
+    F,
+    Func,
+    JSONField,
+    Q,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Least
 from django.http import HttpRequest, HttpResponse, StreamingHttpResponse
 from django.http.request import split_domain_port
@@ -4322,13 +4333,15 @@ def record_call(session_id, request_body: bytes, stream: bytes) -> None:
             if session.weighted_reward and session.test_evaluation_id is None:
                 wr = grading.get(WEIGHTED_REWARD_KEY)
                 if not isinstance(wr, Mapping) or wr.get("value") is None:
-                    logger.warning(
-                        "rl_weighted_reward_unavailable",
-                        session_id=str(session.id),
-                        reason=(
-                            wr.get("reason") if isinstance(wr, Mapping) else "missing"
-                        ),
+                    reason = (
+                        wr.get("reason") if isinstance(wr, Mapping) else "missing"
                     )
+                    if reason != "ungraded":
+                        logger.warning(
+                            "rl_weighted_reward_unavailable",
+                            session_id=str(session.id),
+                            reason=reason,
+                        )
             fields.update(
                 finished_at=timezone.now(),
                 reward=output.get("reward") if grading.get("graded") else None,

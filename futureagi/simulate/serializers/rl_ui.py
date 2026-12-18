@@ -397,14 +397,34 @@ class RlUiPassRuleListSerializer(serializers.Serializer):
     results = RlUiPassRuleRowSerializer(many=True)
 
 
+class RlUiWeightedProgressSerializer(serializers.Serializer):
+    met_weight = serializers.FloatField()
+    credited_weight = serializers.FloatField()
+    total_weight = serializers.FloatField()
+
+
+class RlUiWeightedSubGoalSerializer(serializers.Serializer):
+    role = serializers.CharField(required=False)
+    met = serializers.BooleanField(allow_null=True)
+    weight = serializers.FloatField(required=False)
+
+
+class RlUiWeightedScoreSerializer(serializers.Serializer):
+    value = serializers.FloatField()
+    pass_threshold = serializers.FloatField(allow_null=True, required=False)
+    verifier_id = serializers.CharField()
+
+
 class RlUiWeightedRewardSerializer(serializers.Serializer):
     definition = serializers.CharField()
     value = serializers.FloatField(allow_null=True)
     reason = serializers.CharField(allow_null=True, required=False)
     partial_cap = serializers.FloatField(allow_null=True, required=False)
-    progress = serializers.DictField(required=False)
-    sub_goals = serializers.DictField(required=False)
-    score = serializers.DictField(required=False)
+    progress = RlUiWeightedProgressSerializer(allow_null=True, required=False)
+    sub_goals = serializers.DictField(
+        child=RlUiWeightedSubGoalSerializer(), allow_null=True, required=False
+    )
+    score = RlUiWeightedScoreSerializer(allow_null=True, required=False)
 
 
 class RlUiAttemptRowSerializer(serializers.Serializer):

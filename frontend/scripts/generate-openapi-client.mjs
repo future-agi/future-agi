@@ -333,12 +333,15 @@ const RUN_BUDGET_NULLABLE_REFS = {
   RunLimitRefusal: [],
 };
 const RL_UI_NULLABLE_REFS = {
+  RlUiAttemptDetail: ["weighted_reward"],
+  RlUiAttemptRow: ["weighted_reward"],
   RlUiCompareRun: ["held_out"],
   RlUiHeldOutStartRequest: ["harness"],
   RlUiRunDetail: ["lock"],
   RlUiRunRow: ["lock", "held_out"],
   RlUiScenarioRow: ["most_common_failure"],
   RlUiSupport: ["lock"],
+  RlUiWeightedReward: ["progress", "score"],
   RlUiWorkspaceRunRow: ["active_lock", "run"],
 };
 // Existing definitions where only the listed fields should become nullable,
