@@ -513,7 +513,7 @@ def run_billed_eval(
 
     organization = _evaluation_organization(user, organization)
     if getattr(eval_template, "template_type", None) == "composite":
-        return _run_composite_eval(
+        composite_result: dict[str, Any] = _run_composite_eval(
             eval_template,
             inputs,
             model,
@@ -523,6 +523,7 @@ def run_billed_eval(
             organization=organization,
             reference_id=reference_id,
         )
+        return composite_result
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
             eval_template, version_number=version_number, organization=organization
