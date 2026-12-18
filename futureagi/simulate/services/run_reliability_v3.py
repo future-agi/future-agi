@@ -53,6 +53,71 @@ NOT_COMPARABLE = Q(
 UNFINISHED_OUTCOMES = frozenset({"queued", "in_progress"})
 # A run in one of these will start or finish no more trials.
 RUN_ENDED_STATUSES = frozenset({"completed", "failed", "cancelled"})
+# Proven hosted-infrastructure error marker so ``scenario_result`` keeps hosted
+# infrastructure errors as ``not_scored`` while counting non-hosted / unattributed
+# ``error`` outcomes as ``failed`` (matching ``run_results_v3_scan.py`` Pass rate).
+HOSTED_INFRA_ERROR_OUTCOME = "hosted_error"
+FAILED_SCENARIO_OUTCOMES = frozenset({"failed", "error"})
+SCENARIOS_CACHE_VERSION = "v6"
+RUN_VERDICTS_CACHE_VERSION = "v3"
+
+
+def scenarios_cache_shape() -> str:
+    from simulate.services.run_results_v3_page import GRADING_RULES_VERSION
+
+    return f"scenarios:{SCENARIOS_CACHE_VERSION}:{GRADING_RULES_VERSION}"
+
+
+def run_verdicts_cache_shape() -> str:
+    from simulate.services.run_results_v3_page import GRADING_RULES_VERSION
+
+    return f"run-verdicts:{RUN_VERDICTS_CACHE_VERSION}:{GRADING_RULES_VERSION}"
+
+
+def _hosted_infra_error_expr() -> ExpressionWrapper:
+    """True when a ``CallExecution`` is a proven hosted-infrastructure error,
+    matching ``run_results_v3_scan._VERDICTS_SCAN_SQL``."""
+    from django.db.models import Exists, OuterRef
+
+    from simulate.models import HostedHarnessExecution, HostedHarnessScenario
+    from simulate.services.run_results_v3_scoring import HARNESS_ERROR
+
+    hosted_scenario = HostedHarnessScenario.objects.filter(
+        call_execution_id=OuterRef("id"),
+        deleted=False,
+        job__test_execution_id=OuterRef("test_execution_id"),
+        job__deleted=False,
+    )
+    hosted_exec = HostedHarnessExecution.objects.filter(
+        call_execution_id=OuterRef("id"),
+        deleted=False,
+        job__test_execution_id=OuterRef("test_execution_id"),
+        job__deleted=False,
+    )
+    return ExpressionWrapper(
+        Q(
+            In(
+                Coalesce(
+                    KT("call_metadata__harness_outcome_status"),
+                    Value(""),
+                    output_field=TextField(),
+                ),
+                list(HARNESS_ERROR),
+            )
+        )
+        & ~Q(
+            In(
+                Coalesce(
+                    KT("call_metadata__hosted_harness_receipt__failure__domain"),
+                    Value(""),
+                    output_field=TextField(),
+                ),
+                ["agent"],
+            )
+        )
+        & (Exists(hosted_scenario) | Exists(hosted_exec)),
+        output_field=BooleanField(),
+    )
 
 
 def run_ended(execution: Any) -> bool:
@@ -67,8 +132,11 @@ def scenario_result(
     - running: a trial is still queued or in progress, in a run that has not
       ``ended``; in one that has, such a trial never finished and is not scored.
     - passed: every trial passed.
-    - failed: no trial passed and at least one failed.
-    - not_scored: no trial passed or failed.
+    - failed: no trial passed and at least one failed (including non-hosted
+      ``error`` outcomes, matching Pass rate).
+    - not_scored: no trial passed or failed (hosted-infrastructure errors
+      tagged ``HOSTED_INFRA_ERROR_OUTCOME``, ``inconclusive``, ``cancelled``,
+      and ``no_score``).
     - flaky: anything else. A trial that did not pass (failed, errored, unscored
       or not comparable) next to a pass makes the scenario flaky.
 
@@ -79,7 +147,11 @@ def scenario_result(
         return "running"
     passed = outcomes.count("passed")
     if not passed:
-        return "failed" if "failed" in outcomes else "not_scored"
+        return (
+            "failed"
+            if any(outcome in FAILED_SCENARIO_OUTCOMES for outcome in outcomes)
+            else "not_scored"
+        )
     return "passed" if passed == len(outcomes) else "flaky"
 
 
@@ -302,13 +374,20 @@ def scenario_trials(calls: Iterable[tuple[Any, Any, str]]) -> list[Trial]:
     )
 
 
-def scenario_rollup(trials: list[Trial], *, ended: bool = False) -> ScenarioRollup:
+def scenario_rollup(
+    trials: list[Trial],
+    *,
+    ended: bool = False,
+    verdict_outcomes: Sequence[str | None] | None = None,
+) -> ScenarioRollup:
     outcomes = [trial["outcome"] for trial in trials]
-    passed = outcomes.count("passed")
+    scored_outcomes = outcomes if verdict_outcomes is None else list(verdict_outcomes)
+    passed = scored_outcomes.count("passed")
+    failed = sum(outcome in FAILED_SCENARIO_OUTCOMES for outcome in scored_outcomes)
     return {
-        "result": scenario_result(outcomes, ended=ended),
+        "result": scenario_result(scored_outcomes, ended=ended),
         "trials_passed": passed,
-        "trials_scored": passed + outcomes.count("failed"),
+        "trials_scored": passed + failed,
         "trials_total": len(outcomes),
         "trials": trials,
     }
@@ -368,19 +447,37 @@ def call_rollups(
     """Each call's scenario rollup over all of that scenario's trials in
     ``queryset``, keyed by call id: a run's calls, read unfiltered."""
     calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
-    for call_id, ref, trial_index, outcome in (
+    verdict_outcomes: dict[str, list[str]] = defaultdict(list)
+    for call_id, ref, trial_index, outcome, hosted_infra_error in (
         queryset.order_by("started_at", "id")
         .annotate(
             rollup_ref=scenario_ref(),
             rollup_trial=KT("call_metadata__harness_trial_index"),
+            rollup_hosted_infra_error=_hosted_infra_error_expr(),
         )
-        .values_list("id", "rollup_ref", "rollup_trial", "result_outcome")
+        .values_list(
+            "id",
+            "rollup_ref",
+            "rollup_trial",
+            "result_outcome",
+            "rollup_hosted_infra_error",
+        )
         .iterator(chunk_size=2000)
     ):
-        calls[str(ref)].append((call_id, trial_index, outcome))
+        key = str(ref)
+        calls[key].append((call_id, trial_index, outcome))
+        verdict_outcomes[key].append(
+            HOSTED_INFRA_ERROR_OUTCOME
+            if (outcome == "error" and hosted_infra_error)
+            else outcome
+        )
     by_call: dict[str, ScenarioRollup] = {}
-    for trials in calls.values():
-        rollup = scenario_rollup(scenario_trials(trials), ended=ended)
+    for key, trials in calls.items():
+        rollup = scenario_rollup(
+            scenario_trials(trials),
+            ended=ended,
+            verdict_outcomes=verdict_outcomes[key],
+        )
         for trial in rollup["trials"]:
             by_call[trial["call_execution_id"]] = rollup
     return by_call
@@ -514,17 +611,10 @@ def build_reliability(
     )
     labels: dict[str, str] = {}
     calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
+    verdict_outcomes: dict[str, list[str]] = defaultdict(list)
     excluded_not_comparable = 0
     failure_codes: set[str | None] = set()
-    for (
-        call_id,
-        scenario_key,
-        scenario_label,
-        outcome,
-        trial_index,
-        comparable,
-        failure_code,
-    ) in (
+    for row in (
         queryset.order_by("started_at", "id")
         .annotate(
             reliability_ref=scenario_ref(),
@@ -535,6 +625,7 @@ def build_reliability(
             reliability_failure_code=KT(
                 "call_metadata__hosted_harness_receipt__failure__code"
             ),
+            reliability_hosted_infra_error=_hosted_infra_error_expr(),
         )
         .values_list(
             "id",
@@ -544,12 +635,31 @@ def build_reliability(
             "reliability_trial",
             "reliability_comparable",
             "reliability_failure_code",
+            "reliability_hosted_infra_error",
         )
         .iterator(chunk_size=2000)
     ):
+        (
+            call_id,
+            scenario_key,
+            scenario_label,
+            outcome,
+            trial_index,
+            comparable,
+            failure_code,
+            *rest,
+        ) = row
+        hosted_infra_error = (
+            bool(rest[0]) if rest else (outcome == "error" and bool(failure_code))
+        )
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
+        verdict_outcomes[key].append(
+            HOSTED_INFRA_ERROR_OUTCOME
+            if (outcome == "error" and hosted_infra_error)
+            else outcome
+        )
         failure_codes.add(str(failure_code).strip() if failure_code else None)
         if comparable:
             counts[key][outcome] += 1
@@ -571,9 +681,7 @@ def build_reliability(
                 **outcome_counts,
                 "evaluated": evaluated,
                 "pass_rate": round(passed * 100 / evaluated, 2) if evaluated else None,
-                "verdict": scenario_result(
-                    (trial["outcome"] for trial in scenario_trial_list), ended=ended
-                ),
+                "verdict": scenario_result(verdict_outcomes[scenario_key], ended=ended),
                 "trials": scenario_trial_list,
             }
         )
@@ -710,7 +818,6 @@ def scenario_summaries(
     from simulate.models import TestExecution
     from simulate.selectors.runs import user_executions
     from simulate.services.run_results_v3_page import (
-        SCENARIOS_SHAPE,
         _run_key_inputs,
         cached_run_values,
     )
@@ -744,7 +851,7 @@ def scenario_summaries(
     counts = cached_run_values(
         everyone,
         lambda missed: _scenario_counts_of(missed, specs),
-        shape=SCENARIOS_SHAPE,
+        shape=scenarios_cache_shape(),
         key_inputs=shared_keys,
     )
     trial_rates = {
@@ -805,7 +912,6 @@ def run_verdict_summaries(
     from simulate.models import TestExecution
     from simulate.selectors.runs import user_executions
     from simulate.services.run_results_v3_page import (
-        RUN_VERDICTS_SHAPE,
         _run_key_inputs,
         cached_run_values,
     )
@@ -879,7 +985,7 @@ def run_verdict_summaries(
     cached = cached_run_values(
         everyone,
         _read_missed,
-        shape=RUN_VERDICTS_SHAPE,
+        shape=run_verdicts_cache_shape(),
         key_inputs=shared_keys,
     )
 
