@@ -1,4 +1,5 @@
 import { fireEvent, screen } from "@testing-library/react";
+import { Route, Routes } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +8,7 @@ import { ID, detailView, fakeApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
+const planState = vi.hoisted(() => ({ current: "developer" }));
 vi.mock("src/auth/hooks/use-auth-context", () => ({
   useSafeAuthContext: () => auth,
 }));
@@ -19,11 +21,12 @@ vi.mock("src/sections/omega/shared", async (importOriginal) => ({
 }));
 vi.mock("../lib/useDeploymentPlan", async (importOriginal) => ({
   ...(await importOriginal()),
-  useDeploymentPlan: () => "developer",
+  useDeploymentPlan: () => planState.current,
 }));
 
 beforeEach(() => {
   auth.role = "Owner";
+  planState.current = "developer";
   Object.assign(session, { state: "ready", code: null, message: null });
 });
 
@@ -91,5 +94,39 @@ describe("Redeploy wizard replica cap on the Developer plan", () => {
     expect(
       screen.getByText("Exceeds plan cap of 2 replicas."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("Wizard scaling preservation across SessionGate remounts", () => {
+  it("keeps a user-lowered max replica count on Team plan after SessionGate flips checking -> ready", async () => {
+    planState.current = "team";
+    const { rerender } = renderDeployments(<DeploymentNewPage />, {
+      api: fakeApi(),
+      route: "/dashboard/deployments/new",
+    });
+
+    await userEvent.click(await screen.findByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+
+    const maxReplicas = screen.getByTestId("scaling-max-replicas");
+    expect(maxReplicas).toHaveValue(5);
+
+    fireEvent.change(maxReplicas, { target: { value: "1" } });
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(1);
+
+    const renderRoute = () => (
+      <Routes>
+        <Route path="/dashboard/deployments/new" element={<DeploymentNewPage />} />
+      </Routes>
+    );
+
+    session.state = "checking";
+    rerender(renderRoute());
+    expect(screen.queryByTestId("scaling-max-replicas")).toBeNull();
+
+    session.state = "ready";
+    rerender(renderRoute());
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(1);
   });
 });

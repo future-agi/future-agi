@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -88,7 +88,7 @@ function Wizard({ base, initialBundle = null }) {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
   const workspacePlan = useDeploymentPlan();
-  const scalingTouchedRef = useRef(false);
+  const scalingTouchedRef = useHubDraftRef("wizard.scalingTouched", false);
   const hasSavedScaling = Boolean(base?.scaling || base?.scale);
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
@@ -153,7 +153,7 @@ function Wizard({ base, initialBundle = null }) {
         },
       };
     });
-  }, [hasSavedScaling, workspacePlan, setSettings]);
+  }, [hasSavedScaling, workspacePlan, setSettings, scalingTouchedRef]);
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();
