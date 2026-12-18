@@ -35028,6 +35028,83 @@ export const ModelHubDevelopsAddEmptyRowsCreateResponse = zod.object({
 });
 
 /**
+ * Workspace write permission is enforced strictly inside ``materialize``
+whenever ``dry_run`` is ``False``, while ``dry_run=True`` previews stay
+available to read-only workspace members.
+ * @summary Preview (read-only dry_run) or materialize an expression column.
+ */
+export const ModelHubDevelopsAddExpressionColumnCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDevelopsAddExpressionColumnCreateBodyNewColumnNameMax = 255;
+
+export const modelHubDevelopsAddExpressionColumnCreateBodyNameMax = 255;
+
+export const modelHubDevelopsAddExpressionColumnCreateBodyExprMax = 2000;
+
+export const modelHubDevelopsAddExpressionColumnCreateBodyReadsDefault = [];
+export const modelHubDevelopsAddExpressionColumnCreateBodyReadsMax = 1000;
+
+export const modelHubDevelopsAddExpressionColumnCreateBodyDryRunDefault = false;
+export const modelHubDevelopsAddExpressionColumnCreateBodyFirstNRowsDefault = 3;
+export const modelHubDevelopsAddExpressionColumnCreateBodyFirstNRowsMax = 100;
+
+export const modelHubDevelopsAddExpressionColumnCreateBodyScopeDefault = `all`;
+
+export const ModelHubDevelopsAddExpressionColumnCreateBody = zod.object({
+  new_column_name: zod
+    .string()
+    .max(modelHubDevelopsAddExpressionColumnCreateBodyNewColumnNameMax)
+    .optional(),
+  name: zod
+    .string()
+    .max(modelHubDevelopsAddExpressionColumnCreateBodyNameMax)
+    .optional(),
+  expr: zod.string().max(modelHubDevelopsAddExpressionColumnCreateBodyExprMax),
+  reads: zod
+    .array(zod.guid())
+    .max(modelHubDevelopsAddExpressionColumnCreateBodyReadsMax)
+    .default(modelHubDevelopsAddExpressionColumnCreateBodyReadsDefault),
+  dry_run: zod
+    .boolean()
+    .default(modelHubDevelopsAddExpressionColumnCreateBodyDryRunDefault),
+  first_n_rows: zod
+    .number()
+    .min(1)
+    .max(modelHubDevelopsAddExpressionColumnCreateBodyFirstNRowsMax)
+    .default(modelHubDevelopsAddExpressionColumnCreateBodyFirstNRowsDefault),
+  column_id: zod.guid().optional(),
+  scope: zod
+    .enum(["all", "changed", "failed"])
+    .default(modelHubDevelopsAddExpressionColumnCreateBodyScopeDefault),
+});
+
+export const ModelHubDevelopsAddExpressionColumnCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    data_type: zod.enum(["text", "integer", "float", "boolean", "json"]),
+    preview_results: zod
+      .array(
+        zod.object({
+          row_id: zod.guid(),
+          row_number: zod.number(),
+          output: zod.string(),
+          status: zod.enum(["pass", "error"]),
+          error: zod.string().min(1),
+        }),
+      )
+      .optional(),
+    message: zod.string().min(1).optional(),
+    column_id: zod.guid().optional(),
+    cells: zod.number().optional(),
+    name: zod.string().min(1).optional(),
+    scope: zod.enum(["all", "changed", "failed"]).optional(),
+    rows: zod.number().optional(),
+  }),
+});
+
+/**
  * Expected request data:
 {
     "columns": [

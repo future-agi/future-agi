@@ -44807,6 +44807,68 @@
                 }
             ]
         },
+        "/model-hub/develops/{dataset_id}/add_expression_column/": {
+            "post": {
+                "operationId": "model-hub_develops_add_expression_column_create",
+                "summary": "Preview (read-only dry_run) or materialize an expression column.",
+                "description": "Workspace write permission is enforced strictly inside ``materialize``\nwhenever ``dry_run`` is ``False``, while ``dry_run=True`` previews stay\navailable to read-only workspace members.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ExpressionColumnRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExpressionColumnResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExpressionColumnError"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExpressionColumnError"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExpressionColumnError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/develops/{dataset_id}/add_multiple_static_columns/": {
             "post": {
                 "operationId": "model-hub_develops_add_multiple_static_columns_create",
@@ -218482,6 +218544,195 @@
                     "type": "integer",
                     "default": 1,
                     "minimum": 1
+                }
+            }
+        },
+        "ExpressionColumnRequest": {
+            "required": [
+                "expr"
+            ],
+            "type": "object",
+            "properties": {
+                "new_column_name": {
+                    "title": "New column name",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "expr": {
+                    "title": "Expr",
+                    "type": "string",
+                    "maxLength": 2000
+                },
+                "reads": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": [],
+                    "maxItems": 1000
+                },
+                "dry_run": {
+                    "title": "Dry run",
+                    "type": "boolean",
+                    "default": false
+                },
+                "first_n_rows": {
+                    "title": "First n rows",
+                    "type": "integer",
+                    "default": 3,
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "changed",
+                        "failed"
+                    ],
+                    "default": "all"
+                }
+            }
+        },
+        "ExpressionPreviewCell": {
+            "required": [
+                "row_id",
+                "row_number",
+                "output",
+                "status",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_number": {
+                    "title": "Row number",
+                    "type": "integer"
+                },
+                "output": {
+                    "title": "Output",
+                    "type": "string"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pass",
+                        "error"
+                    ]
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExpressionColumnResult": {
+            "required": [
+                "data_type"
+            ],
+            "type": "object",
+            "properties": {
+                "data_type": {
+                    "title": "Data type",
+                    "type": "string",
+                    "enum": [
+                        "text",
+                        "integer",
+                        "float",
+                        "boolean",
+                        "json"
+                    ]
+                },
+                "preview_results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExpressionPreviewCell"
+                    }
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "cells": {
+                    "title": "Cells",
+                    "type": "integer"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "changed",
+                        "failed"
+                    ]
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer"
+                }
+            }
+        },
+        "ExpressionColumnResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExpressionColumnResult"
+                }
+            }
+        },
+        "ExpressionColumnError": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },

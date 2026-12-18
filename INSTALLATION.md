@@ -829,9 +829,13 @@ The Omega Console is served to Future AGI at `/omega/console/?embed=1` on the
 UI's origin. Nothing serves that path by default: it answers 404 JSON. To
 serve the Console with a self-hosted install, follow
 [deploy/README.md: Omega gateway](deploy/README.md#omega-gateway---profile-omega-optional)
-and its [Omega Console](deploy/README.md#omega-console) steps (the Compose
-overlay, the Console build from Omega EE, and the check that
-`/omega/console/?embed=1` answers 200).
+and its [Omega Console](deploy/README.md#omega-console) steps (local
+`OMEGA_CONSOLE_STATIC_DIR`, or the opt-in Compose `--profile omega-console-bundle`
+/ Helm `omega.gateway.console.bundleImage.repository` once `omega-console-static`
+is published by Omega EE's `publish-ee-registry` workflow to
+`us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>`
+and pinned by `@sha256:...` digest, and the check that `/omega/console/?embed=1`
+answers 200).
 
 ---
 
