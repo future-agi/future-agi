@@ -89,7 +89,7 @@ import {
 } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
 import AskWhyLink from "src/sections/topics/why/AskWhyLink";
-import { problemAnswer } from "src/sections/topics/explore/track/problemAnswer";
+import { problemAnswer as trackProblemAnswer } from "src/sections/topics/explore/track/problemAnswer";
 import AskChartBoundary from "./AskChartBoundary";
 import AskRowsTable from "./AskRowsTable";
 import { runScopeWords, runTime } from "./askFormat";
@@ -1120,13 +1120,15 @@ export default function AskRunView({
   const focusAnswer =
     question && focus.configId === question.configId ? focus.answer : null;
   // Only the problem answer becomes a topic: the one in focus, else the one
-  // the run's origin names, else the one the question's words point to
-  // ("Yes" to "Did the agent say … while the tool said pending?").
+  // the run's origin or the question itself names (as Explain in Reports
+  // reads it), else the one the question's words point to ("Yes" to "Did
+  // the agent say … while the tool said pending?").
   const trackAnswer =
     question && question.answerType !== ANSWER_TYPES.CATEGORY
-      ? problemAnswer({
+      ? trackProblemAnswer({
           focus: focusAnswer,
-          origin: summary?.scope?.origin?.problem,
+          origin:
+            summary?.scope?.origin?.problem || namedProblemAnswer(question),
           question: question.question,
         })
       : focusAnswer;
