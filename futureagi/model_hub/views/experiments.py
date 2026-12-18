@@ -104,6 +104,7 @@ from model_hub.services.dataset_table_snapshot import (
     assert_dataset_table_response_within_limits,
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
+from model_hub.services.eval_template_scope import scoped_eval_template
 from model_hub.services.experiment_agent_versions import resolve_agent_version
 from model_hub.services.lifecycle import bulk_soft_delete
 from model_hub.tasks.experiment_runner import process_experiments
@@ -261,11 +262,7 @@ def _scoped_eval_template(organization, template_id, *, request=None):
             _readable_eval_template_filter(request, organization, field_prefix=""),
             id=template_id,
         ).first()
-    return EvalTemplate.no_workspace_objects.filter(
-        Q(organization=organization)
-        | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
-        id=template_id,
-    ).first()
+    return scoped_eval_template(organization, template_id)
 
 
 def _readable_eval_template_filter(
