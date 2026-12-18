@@ -74,15 +74,54 @@ def safe_download_filename(stem: str, extension: str) -> str:
     return f"{cleaned}.{clean_ext}"
 
 
+def _optional_non_negative_int(raw: Any) -> int | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if val >= 0 else None
+
+
+def _optional_bool(raw: Any) -> bool | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        return raw
+    lowered = str(raw).strip().lower()
+    if lowered in {"1", "true", "yes"}:
+        return True
+    if lowered in {"0", "false", "no"}:
+        return False
+    return None
+
+
 def filters_from_request(request: Any) -> tuple[SandboxLogFilters, str | None]:
     query = getattr(request, "validated_query_data", None) or {}
+    raw_params = getattr(request, "query_params", {}) or {}
     download = query.get("download") or None
-    explicit_limit = "limit" in getattr(request, "query_params", {})
+    explicit_limit = "limit" in raw_params
     limit = (
         int(query.get("limit") or DEFAULT_LOG_LIMIT)
         if explicit_limit or not download
         else MAX_DOWNLOAD_LINES
     )
+    after_sequence = _optional_non_negative_int(
+        query.get("after_sequence")
+        if "after_sequence" in query
+        else raw_params.get("after_sequence")
+    )
+    before_sequence = _optional_non_negative_int(
+        query.get("before_sequence")
+        if "before_sequence" in query
+        else raw_params.get("before_sequence")
+    )
+    tail = _optional_bool(
+        query.get("tail") if "tail" in query else raw_params.get("tail")
+    )
+    if download:
+        tail = False
     filters = SandboxLogFilters(
         attempt=query.get("attempt"),
         levels=frozenset(query.get("level") or ()),
@@ -92,6 +131,9 @@ def filters_from_request(request: Any) -> tuple[SandboxLogFilters, str | None]:
         trial_key=str(query.get("trial_key") or "").strip(),
         limit=limit,
         cursor=int(query.get("cursor") or 0),
+        after_sequence=after_sequence,
+        before_sequence=before_sequence,
+        tail=tail,
     )
     return filters, download
 
