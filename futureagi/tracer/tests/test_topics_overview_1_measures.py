@@ -435,6 +435,36 @@ def test_builtin_words_follow_the_unit():
     assert measures.builtin_words("cost_per_session", call)[0] == "Cost per call"
 
 
+def test_builtin_hints_speak_of_the_projects_unit():
+    session = measures.unit_words(SESSIONS, "sessions")
+    run = measures.unit_words(RUNS, "traces")
+    call = measures.unit_words(CALLS, "traces")
+    assert measures.builtin_words("signal_reasked", session)[1] == (
+        "The user sent the same request again in the session"
+    )
+    assert measures.builtin_words("signal_reasked", run)[1] == (
+        "The user sent the same request again in the run"
+    )
+    assert measures.builtin_words("frustrated_share", run)[1] == (
+        "Share of these runs where the user ended frustrated"
+    )
+    # A call is the caller's: no "user", no "session".
+    for measure_id in (
+        "resolution_rate",
+        "unresolved_rate",
+        "signal_reasked",
+        "signal_corrected",
+        "frustrated_share",
+        "satisfied_share",
+        "confused_share",
+    ):
+        hint = measures.builtin_words(measure_id, call)[1]
+        assert "user" not in hint and "session" not in hint, (measure_id, hint)
+    assert measures.builtin_words("unresolved_rate", call)[1] == (
+        "Ended without what the caller came for, or the caller hung up"
+    )
+
+
 def test_outcome_words_follow_the_unit():
     assert measures.outcome_words(SESSIONS, "sessions") == {
         "resolved": "Resolved",
