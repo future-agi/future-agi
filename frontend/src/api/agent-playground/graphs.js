@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import axios, { endpoints } from "src/utils/axios";
+import { useAgentPlaygroundStore } from "src/sections/agent-playground/store/agent-playground-store";
 
 // Shared mapping from API response → currentAgent store shape.
 // Uses snake_case to match the store fields written by updateVersion(),
@@ -91,24 +92,70 @@ export const useGetGraphDetail = (graphId, options = {}) =>
     ...options,
   });
 
+const graphDetailKey = (id) => ["agent-playground", "graph", id];
+
+// Writes `fields` onto the open agent only when it is still the graph being saved.
+const patchCurrentAgent = (id, fields) => {
+  const { currentAgent, setCurrentAgent } = useAgentPlaygroundStore.getState();
+  if (currentAgent?.id !== id) return;
+  setCurrentAgent({ ...currentAgent, ...fields });
+};
+
 /**
- * Hook for updating graph metadata (name, description).
- * Caller is responsible for optimistic store updates and rollback on error.
+ * Hook for updating graph metadata (name, description, max_concurrent_nodes).
+ * Optimistically patches the open agent and the graph detail cache, and
+ * restores both if the request fails. These run at the mutation level, so
+ * they still run when the calling component has unmounted.
  * @param {object} options - useMutation options
  */
 export const useUpdateGraph = (options = {}) => {
   const queryClient = useQueryClient();
+  const { onMutate, onError, onSuccess, onSettled, ...rest } = options;
 
   return useMutation({
+    ...rest,
     mutationFn: ({ id, ...data }) =>
       axios.patch(endpoints.agentPlayground.updateGraph(id), data),
-    onSuccess: (res, variables, context) => {
-      queryClient.invalidateQueries({
-        queryKey: ["agent-playground", "graph", variables.id],
-      });
-      options.onSuccess?.(res, variables, context);
+    onMutate: async (variables) => {
+      const { id, ...fields } = variables;
+      const agent = useAgentPlaygroundStore.getState().currentAgent;
+      const previousFields =
+        agent?.id === id
+          ? Object.fromEntries(Object.keys(fields).map((k) => [k, agent[k]]))
+          : null;
+      const previousDetail = queryClient.getQueryData(graphDetailKey(id));
+
+      patchCurrentAgent(id, fields);
+      if (previousDetail?.data?.result) {
+        queryClient.setQueryData(graphDetailKey(id), {
+          ...previousDetail,
+          data: {
+            ...previousDetail.data,
+            result: { ...previousDetail.data.result, ...fields },
+          },
+        });
+      }
+      const extra = await onMutate?.(variables);
+      return { previousFields, previousDetail, extra };
     },
-    ...options,
+    onError: (error, variables, context) => {
+      if (context?.previousFields) {
+        patchCurrentAgent(variables.id, context.previousFields);
+      }
+      if (context?.previousDetail !== undefined) {
+        queryClient.setQueryData(
+          graphDetailKey(variables.id),
+          context.previousDetail,
+        );
+      }
+      onError?.(error, variables, context?.extra);
+    },
+    onSuccess: (res, variables, context) => {
+      queryClient.invalidateQueries({ queryKey: graphDetailKey(variables.id) });
+      onSuccess?.(res, variables, context?.extra);
+    },
+    onSettled: (data, error, variables, context) =>
+      onSettled?.(data, error, variables, context?.extra),
   });
 };
 

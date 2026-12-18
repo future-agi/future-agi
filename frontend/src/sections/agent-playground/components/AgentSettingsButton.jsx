@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useState } from "react";
 import { IconButton, Popover, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -6,14 +6,6 @@ import StepConcurrencyControl from "./StepConcurrencyControl";
 
 export default function AgentSettingsButton() {
   const [anchorEl, setAnchorEl] = useState(null);
-  // A save started on blur must finish before the popover closes, so its
-  // error can still be shown next to the field.
-  const busyRef = useRef(false);
-
-  const handleClose = () => {
-    if (busyRef.current) return;
-    setAnchorEl(null);
-  };
 
   return (
     <>
@@ -29,7 +21,7 @@ export default function AgentSettingsButton() {
       <Popover
         open={Boolean(anchorEl)}
         anchorEl={anchorEl}
-        onClose={handleClose}
+        onClose={() => setAnchorEl(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
@@ -37,11 +29,7 @@ export default function AgentSettingsButton() {
           <Typography typography="m3" color="text.primary">
             Agent settings
           </Typography>
-          <StepConcurrencyControl
-            onBusyChange={(busy) => {
-              busyRef.current = busy;
-            }}
-          />
+          <StepConcurrencyControl />
         </Stack>
       </Popover>
     </>

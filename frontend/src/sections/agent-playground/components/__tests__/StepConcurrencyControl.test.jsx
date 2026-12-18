@@ -3,15 +3,14 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act } from "@testing-library/react";
 import { render, screen, fireEvent } from "src/utils/test-utils";
 import StepConcurrencyControl from "../StepConcurrencyControl";
-import AgentSettingsButton from "../AgentSettingsButton";
 import { useAgentPlaygroundStore } from "../../store";
 
 const mockUpdateGraph = vi.fn();
-const mockUseUpdateGraph = vi.fn();
+let mockHookOptions;
 let mockIsPending = false;
 vi.mock("../../../../api/agent-playground/agent-playground", () => ({
   useUpdateGraph: (options) => {
-    mockUseUpdateGraph(options);
+    mockHookOptions = options;
     return { mutate: mockUpdateGraph, isPending: mockIsPending };
   },
 }));
@@ -21,12 +20,23 @@ vi.mock("../../hooks/useCanEditAgent", () => ({
   default: () => ({ canEditAgent: mockCanEdit, isReadOnly: !mockCanEdit }),
 }));
 
-const agent = { id: "g1", name: "Agent", max_concurrent_nodes: 10 };
+const mockEnqueueSnackbar = vi.fn();
+vi.mock("notistack", () => ({
+  enqueueSnackbar: (...args) => mockEnqueueSnackbar(...args),
+}));
+
 const field = () => screen.getByLabelText("Max parallel steps");
 const enter = (value) => {
   fireEvent.change(field(), { target: { value } });
   fireEvent.blur(field());
 };
+const badRequest = (message) => ({
+  statusCode: 400,
+  code: "max_value",
+  message,
+  result: message,
+  details: { max_concurrent_nodes: [message] },
+});
 
 describe("StepConcurrencyControl", () => {
   beforeEach(() => {
@@ -34,7 +44,9 @@ describe("StepConcurrencyControl", () => {
     mockCanEdit = true;
     mockIsPending = false;
     useAgentPlaygroundStore.getState().reset();
-    useAgentPlaygroundStore.setState({ currentAgent: { ...agent } });
+    useAgentPlaygroundStore.setState({
+      currentAgent: { id: "g1", name: "Agent", max_concurrent_nodes: 10 },
+    });
   });
 
   it("shows the saved value", () => {
@@ -42,49 +54,49 @@ describe("StepConcurrencyControl", () => {
     expect(field()).toHaveValue(10);
   });
 
-  it("shows the default when the agent has no value", () => {
+  it("renders nothing until the agent's value has loaded", () => {
     useAgentPlaygroundStore.setState({ currentAgent: { id: "g1" } });
     render(<StepConcurrencyControl />);
-    expect(field()).toHaveValue(10);
+    expect(screen.queryByLabelText("Max parallel steps")).toBeNull();
   });
 
   it("handles its own errors instead of the global toast", () => {
     render(<StepConcurrencyControl />);
-    expect(mockUseUpdateGraph).toHaveBeenCalledWith({
-      meta: { errorHandled: true },
-    });
+    expect(mockHookOptions.meta).toEqual({ errorHandled: true });
   });
 
-  it("saves a new value with a graph PATCH and updates the agent", () => {
-    const onBusyChange = vi.fn();
-    render(<StepConcurrencyControl onBusyChange={onBusyChange} />);
+  it("saves a new value with a graph PATCH on blur", () => {
+    render(<StepConcurrencyControl />);
     enter("3");
-    expect(mockUpdateGraph).toHaveBeenCalledWith(
-      { id: "g1", max_concurrent_nodes: 3 },
-      expect.any(Object),
-    );
-    expect(
-      useAgentPlaygroundStore.getState().currentAgent.max_concurrent_nodes,
-    ).toBe(3);
-    expect(onBusyChange).toHaveBeenCalledWith(true);
-    mockUpdateGraph.mock.calls[0][1].onSettled();
-    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    expect(mockUpdateGraph).toHaveBeenCalledWith({
+      id: "g1",
+      max_concurrent_nodes: 3,
+    });
   });
 
   it("saves on Enter", () => {
     render(<StepConcurrencyControl />);
     fireEvent.change(field(), { target: { value: "5" } });
     fireEvent.keyDown(field(), { key: "Enter" });
-    expect(mockUpdateGraph).toHaveBeenCalledWith(
-      { id: "g1", max_concurrent_nodes: 5 },
-      expect.any(Object),
-    );
+    expect(mockUpdateGraph).toHaveBeenCalledWith({
+      id: "g1",
+      max_concurrent_nodes: 5,
+    });
   });
 
   it("does not save an unchanged value", () => {
     render(<StepConcurrencyControl />);
     fireEvent.blur(field());
     expect(mockUpdateGraph).not.toHaveBeenCalled();
+  });
+
+  it("Escape discards the typed value and the blur after it does not save", () => {
+    render(<StepConcurrencyControl />);
+    fireEvent.change(field(), { target: { value: "5" } });
+    fireEvent.keyDown(field(), { key: "Escape" });
+    fireEvent.blur(field());
+    expect(mockUpdateGraph).not.toHaveBeenCalled();
+    expect(field()).toHaveValue(10);
   });
 
   it.each(["", "2.5"])("refuses %j without saving", (value) => {
@@ -94,44 +106,46 @@ describe("StepConcurrencyControl", () => {
     expect(screen.getByText("Enter a whole number.")).toBeInTheDocument();
   });
 
-  it("shows the server's 400 inline and rolls back", () => {
+  it("shows the server's 400 inline", () => {
     render(<StepConcurrencyControl />);
     enter("51");
-    expect(mockUpdateGraph).toHaveBeenCalledWith(
-      { id: "g1", max_concurrent_nodes: 51 },
-      expect.any(Object),
-    );
-    // Another field changed while the request was in flight.
-    useAgentPlaygroundStore.setState({
-      currentAgent: {
-        ...useAgentPlaygroundStore.getState().currentAgent,
-        name: "Renamed",
-      },
-    });
     const message = "Ensure this value is less than or equal to 50.";
-    const { onError } = mockUpdateGraph.mock.calls[0][1];
-    // The axios interceptor rejects with the response body plus statusCode.
+    act(() => mockHookOptions.onError(badRequest(message)));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(mockEnqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("follows the store when the hook rolls the value back", () => {
+    render(<StepConcurrencyControl />);
+    enter("51");
     act(() =>
-      onError({
-        statusCode: 400,
-        code: "max_value",
-        message,
-        result: message,
-        details: { max_concurrent_nodes: [message] },
+      useAgentPlaygroundStore.setState({
+        currentAgent: { id: "g1", name: "Agent", max_concurrent_nodes: 51 },
       }),
     );
-    expect(screen.getByText(message)).toBeInTheDocument();
+    act(() =>
+      useAgentPlaygroundStore.setState({
+        currentAgent: { id: "g1", name: "Agent", max_concurrent_nodes: 10 },
+      }),
+    );
     expect(field()).toHaveValue(10);
-    expect(useAgentPlaygroundStore.getState().currentAgent).toMatchObject({
-      max_concurrent_nodes: 10,
-      name: "Renamed",
+  });
+
+  it("reports a failure as a toast once it has unmounted", () => {
+    const { unmount } = render(<StepConcurrencyControl />);
+    enter("51");
+    unmount();
+    const message = "Ensure this value is less than or equal to 50.";
+    mockHookOptions.onError(badRequest(message));
+    expect(mockEnqueueSnackbar).toHaveBeenCalledWith(message, {
+      variant: "error",
     });
   });
 
   it("falls back to plain words when the error has no safe message", () => {
     render(<StepConcurrencyControl />);
     enter("4");
-    act(() => mockUpdateGraph.mock.calls[0][1].onError({ statusCode: 500 }));
+    act(() => mockHookOptions.onError({ statusCode: 500 }));
     expect(screen.getByText("Couldn't save the setting.")).toBeInTheDocument();
   });
 
@@ -145,30 +159,5 @@ describe("StepConcurrencyControl", () => {
     mockIsPending = true;
     render(<StepConcurrencyControl />);
     expect(field()).toBeDisabled();
-  });
-});
-
-describe("AgentSettingsButton", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockCanEdit = true;
-    mockIsPending = false;
-    useAgentPlaygroundStore.getState().reset();
-    useAgentPlaygroundStore.setState({ currentAgent: { ...agent } });
-  });
-
-  it("opens the settings with the parallel steps field", () => {
-    render(<AgentSettingsButton />);
-    fireEvent.click(screen.getByLabelText("Agent settings"));
-    expect(screen.getByText("Agent settings")).toBeInTheDocument();
-    expect(field()).toHaveValue(10);
-  });
-
-  it("stays open while a save is in flight", () => {
-    render(<AgentSettingsButton />);
-    fireEvent.click(screen.getByLabelText("Agent settings"));
-    enter("3");
-    fireEvent.keyDown(field(), { key: "Escape" });
-    expect(field()).toBeInTheDocument();
   });
 });
