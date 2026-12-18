@@ -533,6 +533,7 @@ function ScopeCard({
   empty = false,
   embedded = false,
   countPresets,
+  projectName,
 }) {
   const meta = unitMeta(unit);
   const fixed = population.handedOver;
@@ -574,7 +575,12 @@ function ScopeCard({
   const counted = `${formatCount(count, estimate?.population_is_lower_bound)} ${noun}`;
   const view = sourceViewTitle(unit);
   const fromWords = words ? ` from ${words}` : "";
-  let headline = `${counted} in the ${view} view`;
+  // In the hub a question asked about the whole project (not started from a
+  // view) names the project, as the design does; one from a view names it.
+  let headline =
+    embedded && projectName && !startedFrom
+      ? `${counted} in ${projectName}`
+      : `${counted} in the ${view} view`;
   if (topic) headline = `${counted} in ${topic.name || "this topic"}`;
   else if (fixed)
     headline = `${formatCount(count)} selected ${noun}${fromWords}`;
@@ -1047,6 +1053,8 @@ ScopeCard.propTypes = {
   embedded: PropTypes.bool,
   // Show each date preset's count in the date menu.
   countPresets: PropTypes.bool,
+  // The project's name, for a hub question about the whole project.
+  projectName: PropTypes.string,
 };
 
 // A run past the confirm size, in a side drawer, worded as the design words
@@ -1672,6 +1680,7 @@ export default function AskComposer({
       empty={nothingToRead}
       embedded={inHub}
       countPresets={inHub}
+      projectName={inHub ? projectDetail?.name : undefined}
     />
   );
 
