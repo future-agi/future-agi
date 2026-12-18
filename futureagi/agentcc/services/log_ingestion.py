@@ -751,6 +751,25 @@ def _stored_payload_bytes(obj: AgentccRequestLog) -> int:
     )
 
 
+def _non_billed_platform_key_ids(key_ids) -> set[str]:
+    """Return gateway key ids whose traffic must not emit GATEWAY_REQUEST billing.
+
+    Includes both RL session metering keys (charged on the RL episode) and
+    org-bound platform gateway keys (already billed at the platform activity
+    level for Run prompt, eval judges, experiments, and Playground). Their
+    request logs, guardrails, and org budgets still apply normally.
+    """
+    ids = {key_id for key_id in key_ids if key_id}
+    if not ids:
+        return set()
+    platform_ids = set(
+        AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=ids, is_platform_key=True
+        ).values_list("gateway_key_id", flat=True)
+    )
+    return platform_ids | _rl_metering_key_ids(ids)
+
+
 def _rl_metering_key_ids(key_ids) -> set[str]:
     """Return gateway key ids bound to RL sessions as platform metering keys.
 
@@ -894,7 +913,7 @@ def _ingest_org_logs(org, logs):
 
     # An RL session's metering key is the platform's own simulator traffic,
     # charged on the episode (OME-2660): never a gateway request or stored-log row it bills itself.
-    metering_keys = _rl_metering_key_ids(o.api_key_id for o in objects)
+    metering_keys = _non_billed_platform_key_ids(o.api_key_id for o in objects)
     billed_pairs = [
         (o, e)
         for o, e in zip(objects, entries, strict=True)
@@ -951,7 +970,9 @@ def _ingest_unstored_logs(org, logs):
         compute_cost=_compute_cost,
         key_id_of=lambda e: _entry_key_id(e) or "",
     )
-    metering_keys = _rl_metering_key_ids(_entry_key_id(e) or "" for e in entries)
+    metering_keys = _non_billed_platform_key_ids(
+        _entry_key_id(e) or "" for e in entries
+    )
     billed_entries = [
         e for e in entries if (_entry_key_id(e) or "") not in metering_keys
     ]

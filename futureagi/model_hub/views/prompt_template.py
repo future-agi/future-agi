@@ -2495,6 +2495,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         ),
                         ws_manager=ws_manager,
                         workspace_id=workspace.id if workspace else None,
+                        run_id=str(execution.id) if execution else None,
+                        source="prompt_playground",
                     )
 
                     # Get the response and value info

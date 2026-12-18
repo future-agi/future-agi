@@ -1325,6 +1325,12 @@ class ExperimentRunner:
                 row_id=row.id,
                 column_id=column.id,
             )
+            exp_dataset_id = getattr(self.experiment, "dataset_id", None)
+            if exp_dataset_id is not None:
+                effective_run_prompt_config.setdefault(
+                    "dataset_id", str(exp_dataset_id)
+                )
+            effective_run_prompt_config.setdefault("source", "experiment")
 
             run_prompt = RunPrompt(
                 model=model,
@@ -1972,6 +1978,11 @@ def _process_row_impl(
             row_id=row_id,
             column_id=column_id,
         )
+        if getattr(experiment, "dataset_id", None) is not None:
+            effective_run_prompt_config.setdefault(
+                "dataset_id", str(experiment.dataset_id)
+            )
+        effective_run_prompt_config.setdefault("source", "experiment")
 
         run_prompt = RunPrompt(
             model=model,
