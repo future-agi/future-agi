@@ -115,6 +115,7 @@ from simulate.services.run_results_v3 import (
 )
 from simulate.services.run_results_v3_page import (
     ACTOR_GROUP,
+    GRADING_RULES_VERSION,
     SCENARIO_ORDERINGS,
     SCENARIO_PAGE_SIZE_MAX,
     page_calls,
@@ -1463,8 +1464,8 @@ class RunCallsV3View(APIView):
             version = execution.completed_at or execution.updated_at
             # A deleted call moves the run's total and nothing else in this key.
             facets_cache_key = (
-                f"simulate:v3:facets:outcomes-v6:{execution.id}:{version.timestamp()}"
-                f":{calls_page['execution_summary']['total']}"
+                f"simulate:v3:facets:outcomes-v7:{GRADING_RULES_VERSION}:{execution.id}"
+                f":{version.timestamp()}:{calls_page['execution_summary']['total']}"
             )
         facets = run_call_facets(
             lambda: _facet_rows(calls_page, execution, call_ids, live_evals),

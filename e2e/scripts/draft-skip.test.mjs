@@ -211,6 +211,7 @@ const WORKFLOWS = {
     elsewhere: {
       timings: "github.event_name == 'push'",
       "contract-drift": "github.event_name == 'push'",
+      "released-migrations-dev": "github.event_name == 'push'",
       // The release gate's forced full run (release-images.yml backend_tests).
       certification: "inputs.scope == 'full'",
       "queue-pool": "github.event_name == 'merge_group'",

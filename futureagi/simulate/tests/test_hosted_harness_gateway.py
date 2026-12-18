@@ -8948,6 +8948,11 @@ def test_cleanup_with_every_result_in_keeps_a_guest_failure_or_a_cancellation(
 @pytest.mark.django_db
 @override_settings(ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS=0)
 def test_a_narrowed_retry_counts_the_calls_it_kept(organization, monkeypatch):
+    # The agent answered in both calls; these stub receipts carry no transcript.
+    monkeypatch.setattr(
+        "simulate.services.test_executor.conversation_presence_signals",
+        lambda _call: (2, True, True),
+    )
     first = _delivered_run(organization, "run-narrowed-call-counts", receipts=1)
     assert _lost_by(monkeypatch, "guest_crashed").reconcile_completed(first).state == (
         HostedHarnessJob.State.RETRY_WAIT
@@ -16097,12 +16102,14 @@ class _FakeEphemeralGatewayAdminClient:
     def __init__(self) -> None:
         self.minted_ids: list[str] = []
         self.revoked_ids: list[str] = []
+        self.created_calls: list[dict] = []
         self._seq = 0
 
-    def create_key(self, **_kwargs):
+    def create_key(self, **kwargs):
         self._seq += 1
         key_id = f"ek-{self._seq}"
         self.minted_ids.append(key_id)
+        self.created_calls.append(kwargs)
         return {"id": key_id, "key": f"sk-{key_id}"}
 
     def revoke_key(self, key_id: str) -> None:
@@ -16111,6 +16118,7 @@ class _FakeEphemeralGatewayAdminClient:
     def reset_counts(self) -> None:
         self.minted_ids.clear()
         self.revoked_ids.clear()
+        self.created_calls.clear()
 
 
 def _ephemeral_simulator_material() -> dict[str, str]:
@@ -16151,6 +16159,7 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
 
     from django.core.cache import cache
 
+    from accounts.models.organization import Organization
     from simulate.models import SandboxSlot
     from simulate.services import sandbox_admission
     from simulate.services.hosted_harness import AlreadyLaunched, LaunchStopped
@@ -16161,6 +16170,9 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
         _ACTIVE_KEY_IDS,
         issue_ephemeral_sandbox_key,
     )
+
+    platform_organization = Organization.objects.create(name="Platform Sandbox Org")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_organization.id)
 
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-gateway")
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
@@ -16448,6 +16460,7 @@ def test_launch_ephemeral_key_not_leaked_on_capacity_deferral_stop_cancel_or_pha
                 winner_key = issue_ephemeral_sandbox_key(
                     run_id=f"job-{job_race.id}",
                     models=["openai/gpt-4o-mini"],
+                    organization_id=job_race.organization_id,
                 )
                 assert winner_key is not None
                 winner_holder["key_id"] = winner_key.key_id
@@ -16525,14 +16538,21 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
     monkeypatch.setattr(f"{_GATEWAY}.release_slot", lambda *_a, **_kw: 1)
     monkeypatch.setattr(f"{_GATEWAY}.set_provider_cooldown", lambda *_a, **_kw: None)
 
+    platform_org_id = uuid.uuid4()
     admin = _FakeEphemeralGatewayAdminClient()
     _ACTIVE_KEY_IDS.clear()
     cache.clear()
 
     try:
-        with patch(
-            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
-            return_value=admin,
+        with (
+            patch(
+                "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+                return_value=admin,
+            ),
+            patch(
+                "simulate.services.rl_gateway_metering.platform_org",
+                return_value=SimpleNamespace(id=platform_org_id),
+            ),
         ):
             job = _unbound_job()
             conversation = SimpleNamespace(id=uuid.uuid4(), job_id=job.id)
@@ -16574,6 +16594,13 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
                 )
             assert len(admin.minted_ids) == 1
             assert admin.revoked_ids == admin.minted_ids
+            assert admin.created_calls[0]["metadata"]["org_id"] == str(platform_org_id)
+            assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
+                job.organization_id
+            )
+            assert "workspace_id" not in admin.created_calls[0]["metadata"]
+            assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+            assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
             assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
 
             # 3. Non-capacity error during client.create -> error propagated, key revoked.
@@ -16593,6 +16620,13 @@ def test_start_chat_sandbox_ephemeral_key_not_leaked_on_capacity_deferral_or_cre
                 )
             assert len(admin.minted_ids) == 1
             assert admin.revoked_ids == admin.minted_ids
+            assert admin.created_calls[0]["metadata"]["org_id"] == str(platform_org_id)
+            assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
+                job.organization_id
+            )
+            assert "workspace_id" not in admin.created_calls[0]["metadata"]
+            assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+            assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
             assert f"chat-{conversation.id}" not in _ACTIVE_KEY_IDS
     finally:
         _ACTIVE_KEY_IDS.clear()
@@ -16605,11 +16639,15 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
 ):
     from django.core.cache import cache
 
+    from accounts.models.organization import Organization
     from simulate.services import sandbox_admission
     from simulate.services.sandbox_ephemeral_key import (
         _ACTIVE_KEY_IDS,
         _remember_key_id,
     )
+
+    platform_organization = Organization.objects.create(name="Platform Sandbox Org")
+    settings.RL_METERING_PLATFORM_ORG_ID = str(platform_organization.id)
 
     settings.HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = 5
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
@@ -16712,6 +16750,15 @@ def test_launch_superseded_attempt_cleanup_revokes_old_key_and_preserves_new_key
         assert client.deleted_refs == ["sbx-stale-1"]
         assert admin.minted_ids == ["ek-1"]
         assert admin.revoked_ids == ["key-stale-1"]
+        assert admin.created_calls[0]["metadata"]["org_id"] == str(
+            platform_organization.id
+        )
+        assert admin.created_calls[0]["metadata"]["customer_org_id"] == str(
+            organization.id
+        )
+        assert "workspace_id" not in admin.created_calls[0]["metadata"]
+        assert admin.created_calls[0]["metadata"]["auth_platform_speech"] == "true"
+        assert admin.created_calls[0]["metadata"]["billing"] == "platform_funded"
         uploaded_env = json.loads(fresh_sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
         assert uploaded_env["AGENTCC_API_KEY"] == "sk-ek-1"
         assert uploaded_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-ek-1"
@@ -17240,6 +17287,7 @@ def test_delete_chat_sandbox_old_ref_after_new_start_preserves_new_key_warm_and_
             old_key = issue_ephemeral_sandbox_key(
                 run_id=f"chat-{conversation.id}",
                 models=["openai/gpt-4o-mini"],
+                organization_id=organization.id,
                 ttl_seconds=600,
             )
             assert old_key is not None
@@ -17248,6 +17296,7 @@ def test_delete_chat_sandbox_old_ref_after_new_start_preserves_new_key_warm_and_
             new_key = issue_ephemeral_sandbox_key(
                 run_id=f"chat-{conversation.id}",
                 models=["openai/gpt-4o-mini"],
+                organization_id=organization.id,
                 ttl_seconds=600,
             )
             assert new_key is not None
@@ -17335,6 +17384,7 @@ def test_delete_chat_sandbox_db_outage_fails_closed_on_key_revoke_and_still_dele
             key = issue_ephemeral_sandbox_key(
                 run_id=f"chat-{conversation.id}",
                 models=["openai/gpt-4o-mini"],
+                organization_id=organization.id,
                 ttl_seconds=600,
             )
             assert key is not None
@@ -17374,6 +17424,11 @@ def test_discard_failed_chat_sandbox_without_minted_key_preserves_successor_key(
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
 
+    platform_org_id = uuid.uuid4()
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=platform_org_id),
+    )
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-discard-failed")
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
     monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
@@ -17425,6 +17480,7 @@ def test_discard_failed_chat_sandbox_without_minted_key_preserves_successor_key(
             issue_ephemeral_sandbox_key(
                 run_id=f"chat-{conversation.id}",
                 models=["openai/gpt-4o-mini"],
+                organization_id=organization.id,
                 ttl_seconds=600,
             )
             raise RuntimeError("upload failed")
@@ -17567,6 +17623,11 @@ def test_start_chat_sandbox_records_per_ref_key_alias_in_cache_only(
     settings.HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = 0
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
 
+    platform_org_id = uuid.uuid4()
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=platform_org_id),
+    )
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-chat-alias")
     monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
     monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
