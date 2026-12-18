@@ -34,6 +34,7 @@ from tfc.utils.audit import mute_audit_signals
 pytestmark = pytest.mark.django_db
 preserve_capability_service = capability_testing.preserve_capability_service
 URL = "/api/audit-logs/"
+ORGANIZATION_READER_URL = "/accounts/organization/audit-logs/"
 
 
 class _AuditLogsLicense:
@@ -274,6 +275,74 @@ def test_cloud_plan_is_checked_for_the_selected_organization():
     allowed = client.get(URL, HTTP_X_ORGANIZATION_ID=str(selected.pk))
     assert allowed.status_code == 200
     resolver.has_feature.assert_called_with(str(selected.pk), "audit_logs")
+
+
+def _configure_cloud_plan(entitled: set[str]) -> None:
+    resolver = Mock(spec=service.CloudPlanResolver)
+    resolver.has_feature.side_effect = lambda org, feature: org in entitled
+    resolver.get_upgrade_cta.return_value = None
+    service.configure(
+        flavor=DeploymentFlavor.CLOUD,
+        location=DeploymentLocation.CLOUD,
+        cloud_plan_resolver=resolver,
+    )
+
+
+def test_organization_reader_refuses_an_org_without_the_audit_logs_plan():
+    organization = make_organization()
+    admin = add_user(organization, level=Level.ADMIN)
+    AuditLog.objects.create(
+        organization=organization,
+        action=AuditAction.INVITE_RESENT,
+        scope=AuditScope.ORGANIZATION,
+        target_id=uuid4(),
+    )
+    _configure_cloud_plan(entitled=set())
+    client = _session(admin)
+
+    reader = client.get(ORGANIZATION_READER_URL)
+    gated = client.get(URL)
+
+    assert reader.status_code == gated.status_code == 402
+    assert reader.json() == gated.json()
+    assert reader.json()["error"]["detail"]["feature"] == "audit_logs"
+
+
+def test_organization_reader_lists_only_the_entitled_orgs_events():
+    entitled = make_organization()
+    other = make_organization()
+    admin = add_user(entitled, level=Level.ADMIN)
+    _unrecorded_default_workspace(entitled, admin)
+    own_event = AuditLog.objects.create(
+        organization=entitled,
+        action=AuditAction.INVITE_RESENT,
+        scope=AuditScope.ORGANIZATION,
+        target_id=uuid4(),
+    )
+    AuditLog.objects.create(
+        organization=other,
+        action=AuditAction.MEMBER_INVITED,
+        scope=AuditScope.ORGANIZATION,
+        target_id=uuid4(),
+    )
+    _configure_cloud_plan(entitled={str(entitled.pk)})
+
+    response = _session(admin).get(ORGANIZATION_READER_URL)
+
+    assert response.status_code == 200
+    payload = response.json()["result"]
+    assert payload["total"] == 1
+    assert [row["id"] for row in payload["results"]] == [str(own_event.pk)]
+
+
+def test_organization_reader_checks_the_admin_level_before_the_plan():
+    organization = make_organization()
+    member = add_user(organization, level=Level.MEMBER)
+    _configure_cloud_plan(entitled=set())
+
+    response = _session(member).get(ORGANIZATION_READER_URL)
+
+    assert response.status_code == 403
 
 
 def test_audit_log_list_is_read_only(organization):

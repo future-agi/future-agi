@@ -1,0 +1,373 @@
+"""Evaluating topic alerts (tracer.services.topics.alerts.process_topic_monitor)
+and the hook in tracer.utils.monitor.
+
+The hourly Observe sweep hands topic monitors to process_topic_monitor; no
+ClickHouse builder runs for them. A condition fires at most once a day per
+monitor, needs at least 30 units in the window, and measure_above fires only
+on a below → above change. volume_jump compares the last day with the daily
+average of the week before and needs 20 units a day there. new_topic names
+topics that appeared since its cursor and moves the cursor on. A hidden,
+merged or missing topic mutes its alert with a log entry. Topics not live is
+a no-op. A sender that raises after the log is written is swallowed.
+
+Store reads (unit counts and measure values) are stubbed per window; the
+senders are stubbed.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+from tracer.models.topics import TopicReviewItem, TopicStatus
+from tracer.services.topics import alerts
+from tracer.tests._topics import live, topic
+from tracer.utils import monitor as monitor_utils
+
+pytestmark = pytest.mark.django_db
+
+NOW = timezone.now().replace(microsecond=0)
+
+
+class Store:
+    """Counts and values by window: the last day ("day") or the week before
+    ("base")."""
+
+    def __init__(self, monkeypatch, *, day=100, base=700, value=0.61, before=0.9):
+        self.counts = {"day": day, "base": base}
+        self.values = {"day": value, "base": before}
+        monkeypatch.setattr(alerts, "unit_count", self.count)
+        monkeypatch.setattr(alerts, "current_value", self.value)
+
+    @staticmethod
+    def which(window):
+        return "day" if window[1] - window[0] <= timedelta(hours=24) else "base"
+
+    def count(self, project, topic_id, lens, window):
+        return self.counts[self.which(window)]
+
+    def value(self, project, topic_id, lens, measure_id, window):
+        return self.values[self.which(window)]
+
+
+class Senders:
+    def __init__(self, monkeypatch):
+        self.sent = []
+        self.raises = False
+        for name in ("_send_alert_email", "_send_slack_notification"):
+            monkeypatch.setattr(monitor_utils, name, self.recorder(name))
+        monkeypatch.setattr(
+            monitor_utils, "_send_webhook_notification", self.recorder("webhook")
+        )
+
+    def recorder(self, name):
+        def send(monitor, message, alert_type, *args, **kwargs):
+            self.sent.append((name, message))
+            if self.raises:
+                raise RuntimeError("slack down")
+
+        return send
+
+    @property
+    def messages(self):
+        return [m for name, m in self.sent if name == "_send_slack_notification"]
+
+
+@pytest.fixture
+def senders(monkeypatch):
+    return Senders(monkeypatch)
+
+
+def monitor_for(project, topic_obj, kind, threshold, *, logs=None, lens="want"):
+    return UserAlertMonitor.objects.create(
+        name=f"Topic alert {kind}",
+        metric_type=alerts.KIND_TO_METRIC[kind],
+        metric=str(topic_obj.id) if topic_obj is not None else "",
+        organization=project.organization,
+        workspace=project.workspace,
+        project=project,
+        filters={"lens": lens, "measure": "resolution_rate", "kind": kind},
+        threshold_type="static",
+        threshold_operator=alerts.KIND_TO_OPERATOR[kind],
+        critical_threshold_value=threshold,
+        alert_frequency=60,
+        slack_webhook_url="https://hooks.slack.com/services/T000/B000/topics-fixture",
+        notification_emails=[],
+        logs=logs or [],
+    )
+
+
+def run(monitor, now=NOW):
+    monitor = UserAlertMonitor.objects.get(id=monitor.id)
+    alerts.process_topic_monitor(monitor, now)
+    return UserAlertMonitor.objects.get(id=monitor.id)
+
+
+def fired(monitor) -> int:
+    return UserAlertMonitorLog.objects.filter(alert=monitor).count()
+
+
+def test_measure_below_fires_once_a_day(observe_project, monkeypatch, senders):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.61)
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+
+    run(watch)
+    run(watch, NOW + timedelta(hours=1))
+
+    assert fired(watch) == 1
+    [message] = senders.messages
+    assert message.startswith(
+        "Refund status: resolution rate is 61% over the last 24 hours (alert below 85%). "
+        "100 sessions."
+    )
+    assert (
+        f"/dashboard/topics/{observe_project.id}/topic/want/{refunds.id}?source=live"
+        in message
+    )
+
+    # A day later it may fire again.
+    run(watch, NOW + timedelta(hours=25))
+    assert fired(watch) == 2
+
+
+def test_measure_below_does_not_fire_above_the_threshold(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.9)
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+
+    run(watch)
+
+    assert fired(watch) == 0
+    assert senders.sent == []
+
+
+def test_too_few_units_are_skipped(observe_project, monkeypatch, senders):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, day=29, value=0.1)
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+
+    run(watch)
+
+    assert fired(watch) == 0
+
+
+def test_measure_above_fires_only_on_the_change_to_above(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, value=0.9)
+    watch = monitor_for(observe_project, refunds, "measure_above", 0.87)
+
+    # First look: above, but nothing to compare with. Only recorded.
+    watch = run(watch)
+    assert fired(watch) == 0
+    assert watch.logs[-1]["state"] == "above"
+
+    store.values["day"] = 0.6
+    watch = run(watch, NOW + timedelta(hours=1))
+    assert fired(watch) == 0
+    assert watch.logs[-1]["state"] == "below"
+
+    store.values["day"] = 0.9
+    watch = run(watch, NOW + timedelta(hours=2))
+    assert fired(watch) == 1
+    assert "back above 87%" in senders.messages[0]
+
+
+def test_measure_drop_points_compares_with_the_week_before(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.7, before=0.9)
+    watch = monitor_for(observe_project, refunds, "measure_drop_points", 0.1)
+
+    run(watch)
+
+    assert fired(watch) == 1
+    assert "fell 20 points" in senders.messages[0]
+
+
+def test_volume_jump_uses_the_daily_average_of_the_week_before(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    store = Store(monkeypatch, day=160, base=700)
+    watch = monitor_for(observe_project, refunds, "volume_jump", 50)
+
+    run(watch)
+    assert fired(watch) == 1
+    assert "up 60%" in senders.messages[0]
+
+    # Under the threshold.
+    store.counts["day"] = 140
+    quiet = monitor_for(observe_project, refunds, "volume_jump", 50)
+    run(quiet)
+    assert fired(quiet) == 0
+
+
+def test_volume_jump_skips_a_small_base(observe_project, monkeypatch, senders):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, day=100, base=7 * 19)
+    watch = monitor_for(observe_project, refunds, "volume_jump", 50)
+
+    run(watch)
+
+    assert fired(watch) == 0
+
+
+def test_new_topic_names_what_appeared_and_moves_its_cursor(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    watch = monitor_for(observe_project, None, "new_topic", 0)
+    UserAlertMonitor.objects.filter(id=watch.id).update(
+        created_at=NOW - timedelta(days=2)
+    )
+    topic(observe_project, "Coupon codes")
+    topic(observe_project, "Typed by me", origin="user")
+    topic(observe_project, "Hidden one", status=TopicStatus.HIDDEN)
+    topic(observe_project, "Other lens", lens="short")
+    TopicReviewItem.objects.create(
+        project=observe_project, lens="want", proposed_name="Gift cards", sessions=40
+    )
+    first = timezone.now() + timedelta(seconds=1)
+
+    watch = run(watch, first)
+
+    assert fired(watch) == 1
+    message = senders.messages[0]
+    assert message.startswith("New in What users want: Coupon codes, Gift cards.")
+    assert watch.logs[-1]["cursor"] == first.isoformat()
+
+    # Nothing new since the cursor: no message, the cursor still moves.
+    later = first + timedelta(days=2)
+    watch = run(watch, later)
+    assert fired(watch) == 1
+    assert watch.logs[-1]["cursor"] == later.isoformat()
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [("hidden", "topic_hidden"), ("merged", "topic_merged"), ("deleted", "topic_gone")],
+)
+def test_a_closed_topic_mutes_its_alert(
+    observe_project, monkeypatch, senders, change, reason
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.1)
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+    if change == "hidden":
+        refunds.status = TopicStatus.HIDDEN
+        refunds.save()
+    elif change == "merged":
+        refunds.status = TopicStatus.MERGED
+        refunds.merged_into = topic(observe_project, "Refunds")
+        refunds.save()
+    else:
+        refunds.delete()
+
+    watch = run(watch)
+
+    assert watch.is_mute is True
+    assert watch.logs[-1]["event"] == reason
+    assert fired(watch) == 0
+    assert senders.sent == []
+
+
+def test_topics_off_is_a_no_op(observe_project, monkeypatch, senders):
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.1)
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+
+    watch = run(watch)
+
+    assert fired(watch) == 0
+    assert watch.is_mute is False
+
+
+def test_a_sender_that_raises_after_the_log_is_swallowed(
+    observe_project, monkeypatch, senders
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    Store(monkeypatch, value=0.1)
+    senders.raises = True
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+
+    run(watch)
+
+    assert fired(watch) == 1
+
+
+def test_an_unknown_condition_is_a_config_error(observe_project):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    watch = monitor_for(observe_project, refunds, "measure_below", 0.85)
+    UserAlertMonitor.objects.filter(id=watch.id).update(filters={"kind": "nope"})
+
+    with pytest.raises(monitor_utils.MonitorConfigError):
+        run(watch)
+
+
+def test_process_monitor_routes_topic_types_away_from_clickhouse(
+    observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    seen = []
+
+    def builder(monitor):
+        raise AssertionError("no ClickHouse builder for a topic monitor")
+
+    monkeypatch.setattr(monitor_utils, "build_monitor_ch_builder", builder)
+    monkeypatch.setattr(
+        alerts, "process_topic_monitor", lambda monitor, now: seen.append(monitor.id)
+    )
+    for kind in ("measure_below", "volume_jump", "new_topic"):
+        watch = monitor_for(
+            observe_project,
+            refunds if kind != "new_topic" else None,
+            kind,
+            50 if kind == "volume_jump" else 0.5,
+        )
+        monitor_utils._process_monitor(watch, NOW)
+        assert seen[-1] == watch.id
+    assert len(seen) == 3
+
+
+@pytest.mark.parametrize("metric_type", ["topic_measure", "topic_volume", "topic_new"])
+def test_no_clickhouse_builder_is_built_for_a_topic_monitor(
+    observe_project, metric_type
+):
+    watch = UserAlertMonitor(
+        name="x",
+        metric_type=metric_type,
+        project=observe_project,
+        organization=observe_project.organization,
+        threshold_operator="less_than",
+    )
+    with pytest.raises(monitor_utils.MonitorConfigError):
+        monitor_utils.build_monitor_ch_builder(watch)
+
+
+def test_the_metric_type_labels():
+    from tracer.models.monitor import MonitorMetricTypeChoices
+
+    assert MonitorMetricTypeChoices.TOPIC_MEASURE.label == "Topic measure"
+    assert MonitorMetricTypeChoices.TOPIC_VOLUME.label == "Topic volume"
+    assert MonitorMetricTypeChoices.TOPIC_NEW.label == "New topic"
+    assert set(monitor_utils.TOPIC_METRIC_TYPES) == set(alerts.TOPIC_METRIC_TYPES)

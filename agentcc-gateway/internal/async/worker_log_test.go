@@ -45,6 +45,21 @@ func captureDebugLog(t *testing.T) *lockedLogBuffer {
 	return &buf
 }
 
+// waitLogLine returns the captured log once it holds want, or after 5 s. A
+// worker stores a job's final status before it logs the outcome
+// (logAsyncOutcome), so a test that has seen the status can read the log
+// before the line is written.
+func waitLogLine(buf *lockedLogBuffer, want string) string {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out := buf.String()
+		if strings.Contains(out, want) || time.Now().After(deadline) {
+			return out
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func runFailingLogJob(t *testing.T, id string, jobErr error) *Job {
 	t.Helper()
 	s := NewStore()
@@ -76,7 +91,7 @@ func TestWorkerFailureLogOmitsProviderKey(t *testing.T) {
 			Code:    "invalid_api_key",
 			Message: "Incorrect API key provided: " + shaped + " / " + plain,
 		})
-		out := buf.String()
+		out := waitLogLine(buf, "async job failed")
 		if !strings.Contains(out, "async job failed") {
 			t.Fatalf("failure line missing from log output")
 		}
@@ -94,7 +109,7 @@ func TestWorkerFailureLogOmitsProviderKey(t *testing.T) {
 		buf := captureDebugLog(t)
 		runFailingLogJob(t, "plain-error-job",
 			errors.New("upstream rejected key "+shaped))
-		out := buf.String()
+		out := waitLogLine(buf, "async job failed")
 		if !strings.Contains(out, "async job failed") {
 			t.Fatalf("failure line missing from log output")
 		}
@@ -221,15 +236,7 @@ func TestSharedRedisWorkerLogAndStoredErrorOmitRequestOrgSecret(t *testing.T) {
 	if !strings.Contains(got.Error.Message, "upstream rejected org key") {
 		t.Errorf("shared async job error lost diagnosis: %q", got.Error.Message)
 	}
-	// The worker logs the outcome after it stores the job, so the stored
-	// failure can be read before the line is written; wait for the job's
-	// goroutine to finish before reading the log.
-	drainCtx, cancelDrain := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelDrain()
-	if err := w.Drain(drainCtx); err != nil {
-		t.Fatalf("drain worker: %v", err)
-	}
-	out := buf.String()
+	out := waitLogLine(buf, "async job failed")
 	if !strings.Contains(out, "async job failed") {
 		t.Fatalf("failure line missing from log output: %q", out)
 	}

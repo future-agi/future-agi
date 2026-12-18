@@ -882,7 +882,10 @@ def _draft_opened(unsaved: str) -> tuple[str, str]:
 
 
 def _outdate_workspace(
-    environment: HostedHarnessJob, conversation: HostedHarnessConversation
+    environment: HostedHarnessJob,
+    conversation: HostedHarnessConversation,
+    *,
+    retire: bool = True,
 ) -> None:
     """The chat's sandbox holds the variations. A new token for its composed workspace
     makes any later save from that sandbox an outdated one, refused as ``draft_changed``,
@@ -902,7 +905,10 @@ def _outdate_workspace(
             payload["metadata"] = metadata
             locked.payload = payload
             locked.save(update_fields=["payload", "updated_at"])
-        transaction.on_commit(lambda: drafts.retire_chat_runtime(locked, conversation))
+        if retire:
+            transaction.on_commit(
+                lambda: drafts.retire_chat_runtime(locked, conversation)
+            )
 
 
 def _settle(
@@ -1038,7 +1044,9 @@ def stop_writing(fix_run: AgentFixRun) -> None:
             state=HostedHarnessConversationMessage.State.FAILED,
             updated_at=timezone.now(),
         )
-        _outdate_workspace(fix_run.environment, command.conversation)
+        _outdate_workspace(
+            fix_run.environment, command.conversation, retire=not running
+        )
         if running:
             transaction.on_commit(partial(_hand_back, str(fix_run.environment_id)))
     except Exception:
@@ -1048,6 +1056,7 @@ def stop_writing(fix_run: AgentFixRun) -> None:
 def _hand_back(environment_id: str) -> None:
     """Stop the builder's sandbox that ran the withdrawn turn, and start one for the
     messages that wait behind it."""
+    from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
     from simulate.tasks.harness_nudges import schedule_sandbox_stop
     from simulate.tasks.hosted_harness_conversation import (
         schedule_conversation_runtime,
@@ -1059,7 +1068,15 @@ def _hand_back(environment_id: str) -> None:
             return
         conversation_id, ref, waiting = handed
         if ref:
-            schedule_sandbox_stop(conversation_id, ref)
+            try:
+                schedule_sandbox_stop(conversation_id, ref)
+            except Exception:  # noqa: BLE001 - durable marker covers the stop
+                logger.exception(
+                    "agent_fix_variations_sandbox_stop_failed",
+                    environment=environment_id,
+                    conversation=conversation_id,
+                )
+                retain_pending_sandbox_stop(conversation_id, ref)
         if waiting:
             schedule_conversation_runtime(conversation_id, _public_base_url(None))
     except Exception:  # noqa: BLE001 - the chat's recovery sweep restarts it
