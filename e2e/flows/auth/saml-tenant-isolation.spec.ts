@@ -327,8 +327,12 @@ test.describe('SAML tenant isolation', () => {
         );
         await completeBrowserLogin(page, idp, actor.email, unsafe);
         const landing = new URL((await completion).headers().location);
-        // next rides in the handoff fragment beside the code (login_handoff_redirect).
-        expect(new URLSearchParams(landing.hash.slice(1)).get('next')).toBe('/dashboard/develop');
+        // next rides beside the one-time code: in the query today
+        // (saml2_auth/views.py _issue_sso_handoff_redirect), in the fragment once
+        // the handoff moves there. The landing reads both, the fragment first
+        // (frontend src/auth/saml-bootstrap.js bootstrapSamlSession).
+        const handoff = new URLSearchParams(landing.hash.slice(1));
+        expect(handoff.get('next') ?? landing.searchParams.get('next')).toBe('/dashboard/develop');
         await expect(page).toHaveURL(`${E2E.appUrl}/dashboard/develop`, { timeout: UI_READY });
       }
     } finally {
