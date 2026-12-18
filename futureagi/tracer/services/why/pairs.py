@@ -338,7 +338,7 @@ def _hydrate(spans: list[dict], state) -> None:
     """Each content ref of the transcript read turned back into text, in
     place, under ``state`` (the state the read was built with): the first
     ``MAX_TEXT_CHARS`` characters of the side's full text, as the read cuts
-    inline text, from one batched items read per side.
+    inline text, from batched items reads that stop once each cut is whole.
 
     Only the sides a run's turns read are rebuilt: the input of each trace's
     first LLM span and every span's output. Any other input is never read,
