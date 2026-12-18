@@ -38,6 +38,8 @@ from tfc.temporal.common.heartbeat import Heartbeater
 
 logger = structlog.get_logger(__name__)
 
+_OFFLINE_RECOVERY_HEARTBEAT_INTERVAL_SECONDS: float = 15.0
+
 
 @activity.defn(name="acquire_hosted_harness_slot")
 async def acquire_hosted_harness_slot(
@@ -650,15 +652,21 @@ async def recover_hosted_harness_offline_delivery(
     latest_progress: list[dict[str, Any]] = [{"phase": "starting"}]
 
     def _on_progress(details: dict[str, Any]) -> None:
+        if stop_event.is_set():
+            return
         latest_progress[0] = dict(details)
-        loop.call_soon_threadsafe(wakeup.set)
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(wakeup.set)
 
     async def _heartbeat_loop() -> None:
-        while True:
+        while not stop_event.is_set():
             activity.heartbeat(latest_progress[0])
             wakeup.clear()
             try:
-                await asyncio.wait_for(wakeup.wait(), timeout=15.0)
+                async with asyncio.timeout(
+                    _OFFLINE_RECOVERY_HEARTBEAT_INTERVAL_SECONDS
+                ):
+                    await wakeup.wait()
             except TimeoutError:
                 continue
 
@@ -694,11 +702,10 @@ async def recover_hosted_harness_offline_delivery(
         raise
     finally:
         stop_event.set()
+        wakeup.set()
         heartbeater.cancel()
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await heartbeater
-        except asyncio.CancelledError:
-            pass
     return HostedHarnessOfflineRecoveryOutput(completed=completed, has_more=has_more)
 
 
