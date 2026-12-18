@@ -380,3 +380,155 @@ def test_trace_bookmark_patch_and_cross_org_isolation():
         format="json",
     )
     assert cross.status_code == status.HTTP_404_NOT_FOUND
+
+
+def test_can_delete_traces_with_api_key_policy_present(monkeypatch):
+    import sys
+    from types import ModuleType
+
+    from tracer.services.trace_delete import can_delete_traces
+
+    class _PolicyModule(ModuleType):
+        @staticmethod
+        def live_membership(user_id: str, _org_id: str) -> SimpleNamespace:
+            role = (
+                OrganizationRoles.MEMBER_VIEW_ONLY
+                if user_id == "viewer-id"
+                else OrganizationRoles.ADMIN
+            )
+            return SimpleNamespace(role=role)
+
+        @staticmethod
+        def membership_role(membership: SimpleNamespace) -> str:
+            return str(membership.role)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "accounts.api_key_policy",
+        _PolicyModule("accounts.api_key_policy"),
+    )
+
+    workspace = object()
+    project = SimpleNamespace(organization_id="org-1", workspace=workspace)
+    viewer = SimpleNamespace(
+        pk="viewer-id",
+        is_authenticated=True,
+        is_active=True,
+        can_write_to_workspace=lambda _ws: True,
+    )
+    admin = SimpleNamespace(
+        pk="admin-id",
+        is_authenticated=True,
+        is_active=True,
+        can_write_to_workspace=lambda ws: ws is workspace,
+    )
+    readonly_member = SimpleNamespace(
+        pk="member-id",
+        is_authenticated=True,
+        is_active=True,
+        can_write_to_workspace=lambda _ws: False,
+    )
+
+    assert can_delete_traces(viewer, project) is False
+    assert can_delete_traces(admin, project) is True
+    assert can_delete_traces(readonly_member, project) is False
+
+
+def test_public_automation_rules_list_detail_enable_disable_with_persisted_rule(
+    monkeypatch,
+):
+    from model_hub.models.annotation_queues import AnnotationQueue, AutomationRule
+    from model_hub.models.choices import (
+        AutomationRuleTriggerFrequency,
+        QueueItemSourceType,
+    )
+
+    org_a, ws_a, user_a, project_a = _make_tenant("ar-a")
+    _org_b, _ws_b, _user_b, project_b = _make_tenant("ar-b")
+
+    queue_a = AnnotationQueue.no_workspace_objects.create(
+        name="ar-queue-a",
+        organization=org_a,
+        workspace=ws_a,
+        project=project_a,
+        created_by=user_a,
+    )
+    rule = AutomationRule.no_workspace_objects.create(
+        name="route-traces",
+        queue=queue_a,
+        source_type=QueueItemSourceType.TRACE.value,
+        conditions={},
+        enabled=True,
+        trigger_frequency=AutomationRuleTriggerFrequency.MANUAL.value,
+        organization=org_a,
+        created_by=user_a,
+    )
+
+    read_key, read_secret = _mint_api_key(
+        org_a, user_a, scope="observe:read", workspace=ws_a
+    )
+    full_key, full_secret = _mint_api_key(org_a, user_a, scope="full", workspace=ws_a)
+    if not any(f.name == "scope" for f in OrgApiKey._meta.get_fields()):
+        monkeypatch.setattr(
+            OrgApiKey,
+            "scope",
+            property(lambda self: "observe:read" if self.id == read_key.id else "full"),
+            raising=False,
+        )
+    read_client = _api_key_client(read_key, read_secret)
+    full_client = _api_key_client(full_key, full_secret)
+
+    list_resp = read_client.get(
+        f"/tracer/public/v1/projects/{project_a.id}/automation-rules/"
+    )
+    assert list_resp.status_code == status.HTTP_200_OK, list_resp.content
+    rows = list_resp.json()["data"]
+    assert len(rows) == 1
+    assert rows[0]["id"] == str(rule.id)
+    assert rows[0]["name"] == "route-traces"
+    assert rows[0]["destination"] == "queue"
+    assert rows[0]["queue_id"] == str(queue_a.id)
+    assert rows[0]["dataset_id"] is None
+    assert rows[0]["sampling_rate"] == 100.0
+    assert rows[0]["enabled"] is True
+    assert rows[0]["column_span_mapping"] == []
+
+    detail_resp = read_client.get(
+        f"/tracer/public/v1/projects/{project_a.id}/automation-rules/{rule.id}/"
+    )
+    assert detail_resp.status_code == status.HTTP_200_OK, detail_resp.content
+    assert detail_resp.json()["data"]["id"] == str(rule.id)
+    assert detail_resp.json()["data"]["enabled"] is True
+
+    # Read-only key cannot switch a rule
+    read_disable = read_client.post(
+        f"/tracer/public/v1/projects/{project_a.id}/automation-rules/{rule.id}/disable/",
+        {},
+        format="json",
+    )
+    assert read_disable.status_code == status.HTTP_403_FORBIDDEN
+
+    # Full key can disable and re-enable the persisted rule cleanly
+    disable_resp = full_client.post(
+        f"/tracer/public/v1/projects/{project_a.id}/automation-rules/{rule.id}/disable/",
+        {},
+        format="json",
+    )
+    assert disable_resp.status_code == status.HTTP_200_OK, disable_resp.content
+    assert disable_resp.json()["data"]["enabled"] is False
+    assert AutomationRule.no_workspace_objects.get(pk=rule.id).enabled is False
+
+    enable_resp = full_client.post(
+        f"/tracer/public/v1/projects/{project_a.id}/automation-rules/{rule.id}/enable/",
+        {},
+        format="json",
+    )
+    assert enable_resp.status_code == status.HTTP_200_OK, enable_resp.content
+    assert enable_resp.json()["data"]["enabled"] is True
+    assert AutomationRule.no_workspace_objects.get(pk=rule.id).enabled is True
+
+    # Cross-org project lookup returns 404
+    cross_resp = read_client.get(
+        f"/tracer/public/v1/projects/{project_b.id}/automation-rules/{rule.id}/"
+    )
+    assert cross_resp.status_code == status.HTTP_404_NOT_FOUND

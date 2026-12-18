@@ -1757,7 +1757,7 @@ def create_eval_task(view, data):
             filters = attach_dataset_source_to_filters(filters, config)
         data["filters"] = filters
 
-        data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        data["last_run"] = timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         serializer = view.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
         invalid_eval_ids = view._invalid_eval_ids_for_project(

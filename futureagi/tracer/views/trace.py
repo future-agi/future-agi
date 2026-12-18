@@ -825,7 +825,7 @@ def _trace_bookmark_filter_scope(bookmarked, project_ids, *, reused_id_probe=Non
             "trace_bookmark_filter_truncated", limit=TRACE_BOOKMARK_FILTER_MAX_IDS
         )
         pairs = pairs[:TRACE_BOOKMARK_FILTER_MAX_IDS]
-    projects_by_id = {}
+    projects_by_id: dict[str, set[str]] = {}
     for bookmark_project_id, trace_id in pairs:
         projects_by_id.setdefault(str(trace_id), set()).add(str(bookmark_project_id))
     if bookmarked:
@@ -870,7 +870,7 @@ def _bookmark_reused_id_probe(analytics, project_ids, filters, *, timeout_ms):
 
     def probe(candidates):
         start_date, end_date = BaseQueryBuilder.parse_time_range(filters)
-        params = {
+        params: dict[str, object] = {
             "bookmark_probe_project_ids": scope,
             "bookmark_probe_trace_ids": tuple(candidates),
         }

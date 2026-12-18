@@ -22,6 +22,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2 import collector_tombstones
@@ -70,7 +71,6 @@ def can_delete_traces(user, project) -> bool:
         from accounts.api_key_policy import live_membership, membership_role
     except ImportError:
         from accounts.models.organization_membership import OrganizationMembership
-        from tfc.constants.roles import OrganizationRoles
 
         def live_membership(user_id, organization_id):
             uid = getattr(user_id, "pk", user_id)
