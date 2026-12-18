@@ -104,6 +104,7 @@ const SelectWorkspaceChild = React.forwardRef(
 
     const chooseWorkspace = (workspace) => {
       if (workspace.id === currentWorkspaceId) return;
+      if (workspaceSwitch.pending || switchingRef?.current) return;
       clearPendingCloseTimeout();
       const landing = workspaceSwitchLanding(pathname);
       // Guard blur/leave synchronously before disabling the clicked row causes
@@ -144,7 +145,7 @@ const SelectWorkspaceChild = React.forwardRef(
           },
         },
       );
-      if (!token && switchingRef) {
+      if (!token && !workspaceSwitch.pending && switchingRef) {
         switchingRef.current = false;
       }
       // The row will be disabled. Keep focus inside the flyout so Escape

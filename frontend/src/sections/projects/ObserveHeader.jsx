@@ -99,7 +99,8 @@ const ObserveHeader = ({
   );
   const { observeId } = useParams();
 
-  const { data: projectDetail } = useGetProjectDetails(observeId, false);
+  const { data: projectDetail, isPlaceholderData: projectDetailIsPlaceholder } =
+    useGetProjectDetails(observeId, false);
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   const [searchText, setSearchText] = useState("");
 
@@ -119,11 +120,13 @@ const ObserveHeader = ({
     headerConfig?.selectedTab ??
     new URLSearchParams(location.search || "").get("selectedTab") ??
     "trace";
-  const isSimulatorProject =
-    projectDetail?.source === PROJECT_SOURCE.SIMULATOR;
+  const isConfirmedNonSimulatorProject =
+    Boolean(projectDetail) &&
+    !projectDetailIsPlaceholder &&
+    projectDetail.source !== PROJECT_SOURCE.SIMULATOR;
   const passiveTraceRefreshEnabled =
     isLLMTracingTab &&
-    !isSimulatorProject &&
+    isConfirmedNonSimulatorProject &&
     (activeObserveTab === "trace" || activeObserveTab === "traces");
 
   const handleBack = () => {

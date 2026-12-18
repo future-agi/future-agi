@@ -13,6 +13,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import axios from "src/utils/axios";
 import LLMTracingView from "../LLMTracingView";
+import { OBSERVE_LIST_REFRESH_EVENT } from "../../observeEvents";
 import { getTraceGridRowId } from "../traceGridRowId";
 
 const harness = vi.hoisted(() => ({
@@ -39,6 +40,7 @@ const harness = vi.hoisted(() => ({
   },
   selectedTab: "trace",
   testDetailState: { setTestDetailDrawerOpen: vi.fn() },
+  callLogsAutoRefresh: vi.fn(),
 }));
 
 vi.mock("src/auth/hooks", () => ({
@@ -68,7 +70,7 @@ vi.mock("src/routes/hooks/use-url-state", async () => {
       const getVal = () =>
         harness.urlParams.has(key)
           ? harness.urlParams.get(key)
-          : ({ selectedTab: harness.selectedTab }[key] ?? defaultRef.current);
+          : { selectedTab: harness.selectedTab }[key] ?? defaultRef.current;
       const value = ReactModule.useSyncExternalStore(subscribe, getVal, getVal);
       const setValue = ReactModule.useCallback(
         (next) => {
@@ -193,7 +195,14 @@ vi.mock("../SpanGrid", async () => {
 
 vi.mock("src/sections/agents/CallLogs/CallLogsGrid", async () => {
   const ReactModule = await import("react");
-  return { default: ReactModule.forwardRef((_props, _ref) => null) };
+  return {
+    default: ReactModule.forwardRef((_props, ref) => {
+      ReactModule.useImperativeHandle(ref, () => ({
+        autoRefresh: harness.callLogsAutoRefresh,
+      }));
+      return null;
+    }),
+  };
 });
 
 vi.mock("../ObserveToolbar", () => ({
@@ -303,7 +312,17 @@ vi.mock(
   () => ({ default: () => null }),
 );
 
-const buildEnvelope = ({ id, project, name, input, output, durationMs, totalTokens, totalCost, tags }) => ({
+const buildEnvelope = ({
+  id,
+  project,
+  name,
+  input,
+  output,
+  durationMs,
+  totalTokens,
+  totalCost,
+  tags,
+}) => ({
   data: {
     status: true,
     result: {
@@ -391,7 +410,9 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
           }),
         );
       }
-      return Promise.reject(new Error(`Unexpected unpinned project_id: ${pid}`));
+      return Promise.reject(
+        new Error(`Unexpected unpinned project_id: ${pid}`),
+      );
     });
   });
 
@@ -414,16 +435,16 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() =>
-      expect(harness.toolbarProps.length).toBeGreaterThan(0),
-    );
+    await waitFor(() => expect(harness.toolbarProps.length).toBeGreaterThan(0));
 
     expect(harness.toolbarProps.at(-1).selectedCount).toBe(2);
     act(() => {
       harness.toolbarProps.at(-1).onBulkAction("compare");
     });
 
-    expect(harness.urlParams.get("compareTraces")).toBe("proj-alpha:trace-shared,proj-beta:trace-shared");
+    expect(harness.urlParams.get("compareTraces")).toBe(
+      "proj-alpha:trace-shared,proj-beta:trace-shared",
+    );
     await waitFor(() => {
       expect(screen.getByText("Alpha Project Trace")).toBeInTheDocument();
       expect(screen.getByText("Beta Project Trace")).toBeInTheDocument();
@@ -458,6 +479,61 @@ describe("LLMTracingView user-mode cross-project comparison", () => {
           "Alpha Project Trace",
         ),
       ).toBeInTheDocument();
+    });
+  });
+
+  it("ignores passive observe-list-refresh events on simulator voice projects (OBS-E2E-008) while preserving explicit auto-refresh", async () => {
+    harness.params = { observeId: "voice-proj-1" };
+    harness.projectDetail = { source: "simulator" };
+    harness.callLogsAutoRefresh.mockClear();
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider theme={createTheme()}>
+          <LLMTracingView mode="project" />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+            detail: {
+              observeId: "voice-proj-1",
+              passive: true,
+              target: "trace",
+              reason: "interval",
+            },
+          }),
+        );
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+            detail: {
+              observeId: "voice-proj-1",
+              passive: true,
+              target: "trace",
+              reason: "focus",
+            },
+          }),
+        );
+      });
+      expect(harness.callLogsAutoRefresh).not.toHaveBeenCalled();
+    });
+
+    // Explicit non-passive auto-refresh (when user turns polling on) still works.
+    await waitFor(() => {
+      act(() => {
+        window.dispatchEvent(
+          new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+            detail: { observeId: "voice-proj-1" },
+          }),
+        );
+      });
+      expect(harness.callLogsAutoRefresh).toHaveBeenCalledTimes(1);
     });
   });
 });

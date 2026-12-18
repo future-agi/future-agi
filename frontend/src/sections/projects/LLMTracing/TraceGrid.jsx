@@ -702,6 +702,7 @@ const TraceGrid = React.forwardRef(
       const autoRefresh = (event) => {
         if (!enabled) return;
         const isPassive = Boolean(event?.detail?.passive);
+        if (isPassive && !sourceConfirmed) return;
         if (
           isPassive &&
           typeof document !== "undefined" &&
@@ -724,6 +725,7 @@ const TraceGrid = React.forwardRef(
       const handleVisibilityRefresh = () => {
         if (
           !enabled ||
+          !sourceConfirmed ||
           page > 1 ||
           document.visibilityState !== "visible" ||
           inFlightPageLoads.current.size > 0 ||
@@ -749,7 +751,7 @@ const TraceGrid = React.forwardRef(
           handleVisibilityRefresh,
         );
       };
-    }, [enabled, hasHeldRequests, page, refreshGrid]);
+    }, [enabled, hasHeldRequests, page, refreshGrid, sourceConfirmed]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.

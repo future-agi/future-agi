@@ -21,7 +21,8 @@ const h = vi.hoisted(() => ({
   observeId: "project-1",
   pathname: "/dashboard/observe/project-1/llm-tracing",
   configureProps: null,
-  projectDetail: null,
+  projectDetail: { source: "traces" },
+  projectDetailIsPlaceholder: false,
 }));
 
 // The real module stays under the stubs: QueryClient is constructed when
@@ -57,7 +58,10 @@ vi.mock("src/auth/hooks/use-auth-context", () => ({
 }));
 vi.mock("src/api/project/project-detail", () => ({
   projectDetailQueryKey: (id) => ["project-detail", id],
-  useGetProjectDetails: () => ({ data: h.projectDetail }),
+  useGetProjectDetails: () => ({
+    data: h.projectDetail,
+    isPlaceholderData: h.projectDetailIsPlaceholder,
+  }),
 }));
 vi.mock("../LLMTracing/common", () => ({
   useProjectList: () => ({ data: [], isLoading: false }),
@@ -123,7 +127,8 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     h.getStorage.mockReturnValue(false);
     h.observeId = "project-1";
     h.pathname = "/dashboard/observe/project-1/llm-tracing";
-    h.projectDetail = null;
+    h.projectDetail = { source: "traces" };
+    h.projectDetailIsPlaceholder = false;
   });
 
   afterEach(() => vi.useRealTimers());
@@ -416,38 +421,57 @@ describe("ObserveHeader exact aggregation refresh state", () => {
 
   it.each([
     [
+      "unresolved project detail while loading",
+      "/dashboard/observe/project-1/llm-tracing",
+      undefined,
+      {},
+      false,
+    ],
+    [
+      "placeholder detail from a previous non-simulator project",
+      "/dashboard/observe/project-1/llm-tracing",
+      { source: "traces" },
+      {},
+      true,
+    ],
+    [
       "simulator voice-calls project",
       "/dashboard/observe/project-1/llm-tracing",
       { source: "simulator" },
       {},
+      false,
     ],
     [
       "users tab",
       "/dashboard/observe/project-1/users",
       { source: "traces" },
       {},
+      false,
     ],
     [
       "sessions tab",
       "/dashboard/observe/project-1/sessions",
       { source: "traces" },
       {},
+      false,
     ],
     [
       "spans tab",
       "/dashboard/observe/project-1/llm-tracing",
       { source: "traces" },
       { selectedTab: "spans" },
+      false,
     ],
   ])(
     "suppresses passive refresh when polling is off on %s",
-    (_label, pathname, projectDetail, extraProps) => {
+    (_label, pathname, projectDetail, extraProps, isPlaceholder = false) => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
       resetPassiveListRefreshThrottle();
       h.getStorage.mockReturnValue(false);
       h.pathname = pathname;
       h.projectDetail = projectDetail;
+      h.projectDetailIsPlaceholder = isPlaceholder;
       const events = [];
       const listener = (event) => events.push(event.detail);
       window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
@@ -468,6 +492,40 @@ describe("ObserveHeader exact aggregation refresh state", () => {
       window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
     },
   );
+
+  it("never dispatches passive refreshes across cold load into a simulator voice project (OBS-E2E-008)", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
+    resetPassiveListRefreshThrottle();
+    h.getStorage.mockReturnValue(false);
+    h.pathname = "/dashboard/observe/voice-proj-1/llm-tracing";
+    h.observeId = "voice-proj-1";
+    h.projectDetail = undefined;
+    h.projectDetailIsPlaceholder = false;
+    const events = [];
+    const listener = (event) => events.push(event.detail);
+    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+
+    const { rerender } = render(
+      <ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />,
+    );
+
+    // Cold entry before GET /tracer/project/{id}/ resolves.
+    act(() => window.dispatchEvent(new Event("focus")));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS));
+
+    // Project detail resolves as simulator (voice calls).
+    h.projectDetail = { source: "simulator" };
+    rerender(<ObserveHeader text="LLM Tracing" refreshData={vi.fn()} />);
+
+    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS * 3));
+    act(() => window.dispatchEvent(new Event("focus")));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+
+    expect(events).toHaveLength(0);
+    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
+  });
 
   it("defers passive interval ticks while the user is actively interacting", () => {
     vi.useFakeTimers();

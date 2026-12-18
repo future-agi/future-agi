@@ -89,7 +89,9 @@ function AccountMenu({ timeoutRef: externalTimeoutRef = null }) {
   return (
     <>
       <Popover open anchorEl={document.body}>
-        <div ref={setRow} data-testid="popover-row">Workspace A</div>
+        <div ref={setRow} data-testid="popover-row">
+          Workspace A
+        </div>
       </Popover>
       {row && (
         <SelectWorkspace
@@ -152,7 +154,9 @@ describe("SelectWorkspace inside the account menu", () => {
       expect(h.switchCalls).toHaveLength(1);
       // Real Chromium blurs a focused button when it becomes disabled, and
       // Popover's FocusTrap pulls focus back into the parent Popover.
-      fireEvent.blur(panel, { relatedTarget: screen.getByTestId("popover-row") });
+      fireEvent.blur(panel, {
+        relatedTarget: screen.getByTestId("popover-row"),
+      });
       fireEvent.pointerLeave(panel, { pointerType: "mouse" });
 
       expect(h.switchCalls[0].signal.aborted).toBe(false);
@@ -225,5 +229,23 @@ describe("SelectWorkspace inside the account menu", () => {
         screen.queryByRole("group", { name: "Workspaces" }),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("keeps the blur guard active if a second click occurs while a switch is already in flight", async () => {
+    render(<AccountMenu />);
+    const panel = await screen.findByRole("group", { name: "Workspaces" });
+    const rowB = await screen.findByText("Workspace B");
+    await userEvent.setup().click(rowB);
+
+    expect(h.switchCalls).toHaveLength(1);
+    // Simulate a duplicate click hitting the handler while the first switch is pending.
+    fireEvent.click(rowB);
+    fireEvent.blur(panel, { relatedTarget: screen.getByTestId("popover-row") });
+
+    expect(h.switchCalls).toHaveLength(1);
+    expect(h.switchCalls[0].signal.aborted).toBe(false);
+    expect(
+      screen.getByRole("group", { name: "Workspaces" }),
+    ).toBeInTheDocument();
   });
 });
