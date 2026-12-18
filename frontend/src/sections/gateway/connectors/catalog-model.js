@@ -1545,18 +1545,30 @@ const WORD_CHARS = String.raw`\p{L}\p{M}\p{N}`;
 function searchTerms(search) {
   const query = String(search || "")
     .trim()
+    .replace(/\s+/g, " ")
     .toLowerCase();
   if (!query) return null;
   const literal = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const wordStart = `(?:^|[^${WORD_CHARS}])(${literal})`;
+  const words = nameWords(query);
+  // Normalize spaced or hyphenated compound queries (e.g., "git hub" -> "github")
+  // only when 2+ meaningful tokens (>=2 chars each) form at least 4 characters.
+  const compact =
+    words.length >= 2 &&
+    words.every((w) => w.length >= 2) &&
+    words.join("").length >= 4
+      ? words.join("")
+      : "";
   return {
     query,
+    words,
+    compact,
     word: new RegExp(`${wordStart}(?![${WORD_CHARS}])`, "iu"),
     wordPrefix: new RegExp(wordStart, "iu"),
   };
 }
 
-function matchApp(app, { query, word, wordPrefix }) {
+function matchApp(app, { query, compact, word, wordPrefix }) {
   if (!app) return null;
   const tags = (app.tags || []).filter((tag) => typeof tag === "string");
   const exactTag = tags.find((tag) => tag.toLowerCase() === query);
@@ -1572,6 +1584,17 @@ function matchApp(app, { query, word, wordPrefix }) {
   if (lowerName.startsWith(query)) return match(SEARCH_RANK.NAME_PREFIX);
   if (word.test(name)) return match(SEARCH_RANK.NAME_WORD);
   if (wordPrefix.test(name)) return match(SEARCH_RANK.NAME_WORD_PREFIX);
+  if (compact) {
+    const compactAppName = nameWords(name).join("");
+    if (compactAppName === compact) return match(SEARCH_RANK.NAME_WORD);
+    if (compactAppName.startsWith(compact)) {
+      return match(SEARCH_RANK.NAME_WORD_PREFIX);
+    }
+    const compactId = nameWords(app.id || "").join("");
+    if (compactId && compactId === compact) {
+      return match(SEARCH_RANK.ID, `Matches id: ${app.id}`);
+    }
+  }
 
   const tag = exactTag || tags.find((value) => word.test(value));
   if (tag) return match(SEARCH_RANK.TAG, `Matches tag: ${tag}`);
@@ -1731,16 +1754,27 @@ export function suggestAppName(apps, filters, readiness) {
   const candidates = scopedApps(apps, filters, readiness);
   if (candidates.some((app) => matchApp(app, terms))) return null;
 
+  const compactQuery = words.join("");
   let best = Math.min(2, Math.floor(length / 4));
   let suggestion = null;
   let tied = false;
   for (const { name } of candidates) {
     const candidate = nameWords(name || "");
-    if (candidate.length !== words.length) continue;
-    const edits = words.reduce(
-      (sum, word, i) => sum + wordEdits(word, candidate[i]),
-      0,
-    );
+    if (!candidate.length) continue;
+    let edits = Infinity;
+    if (candidate.length === words.length) {
+      edits = words.reduce(
+        (sum, word, i) => sum + wordEdits(word, candidate[i]),
+        0,
+      );
+    }
+    if (words.length >= 2 || candidate.length >= 2) {
+      const compactCandidate = candidate.join("");
+      const compactEdits = wordEdits(compactQuery, compactCandidate);
+      if (compactEdits < edits) {
+        edits = compactEdits;
+      }
+    }
     if (edits > best) continue;
     if (edits === best && suggestion !== null) {
       if (suggestion !== name) tied = true;
@@ -1756,9 +1790,15 @@ export function suggestAppName(apps, filters, readiness) {
 // The line by the filter bar: the catalogue's size ("312 apps"), or while a
 // search or filter is on, how much of it the list shows ("Showing 14 of 312
 // apps"). Nothing before the catalogue is read.
-export function appCountText({ total, shown, filtered }) {
+export function appCountText({ total, shown, filtered, complete = true }) {
   if (!total) return "";
   const apps = total === 1 ? "app" : "apps";
+  if (!complete) {
+    if (!filtered) {
+      return `Loading catalog… ${total.toLocaleString()}+ ${apps} loaded`;
+    }
+    return `Showing ${shown.toLocaleString()} of ${total.toLocaleString()}+ ${apps} (loading more…)`;
+  }
   if (!filtered) return `${total} ${apps}`;
   return `Showing ${shown} of ${total} ${apps}`;
 }

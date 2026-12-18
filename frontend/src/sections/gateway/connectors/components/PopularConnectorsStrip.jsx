@@ -39,16 +39,19 @@ export function MarketplaceMetricsStrip({
   totalTools,
   connectedCount = 0,
   upstreamOAuth = true,
+  isComplete = true,
 }) {
   if (!totalApps) return null;
   const appTotal = typeof uniqueApps === "number" && uniqueApps > 0 ? uniqueApps : totalApps;
   const appNoun = appTotal === 1 ? "unique app" : "unique apps";
+  const suffix = isComplete ? "" : "+";
+  const partialTag = isComplete ? "" : " (loading catalog…)";
   const connectorLabel =
     typeof connectableApps === "number" &&
     connectableApps >= 0 &&
     connectableApps < appTotal
-      ? `${connectableApps.toLocaleString()} ready · ${appTotal.toLocaleString()} ${appNoun}`
-      : `${appTotal.toLocaleString()} ${appNoun}`;
+      ? `${connectableApps.toLocaleString()}${suffix} ready · ${appTotal.toLocaleString()}${suffix} ${appNoun}${partialTag}`
+      : `${appTotal.toLocaleString()}${suffix} ${appNoun}${partialTag}`;
   const methodTotal =
     typeof connectionMethods === "number" && connectionMethods > 0
       ? connectionMethods
@@ -60,8 +63,8 @@ export function MarketplaceMetricsStrip({
       ? typeof readyConnectionMethods === "number" &&
         readyConnectionMethods >= 0 &&
         readyConnectionMethods < methodTotal
-        ? `${readyConnectionMethods.toLocaleString()} ready · ${methodTotal.toLocaleString()} ${methodNoun}`
-        : `${methodTotal.toLocaleString()} ${methodNoun}`
+        ? `${readyConnectionMethods.toLocaleString()}${suffix} ready · ${methodTotal.toLocaleString()}${suffix} ${methodNoun}${partialTag}`
+        : `${methodTotal.toLocaleString()}${suffix} ${methodNoun}${partialTag}`
       : null;
   const items = [
     {
@@ -183,6 +186,7 @@ MarketplaceMetricsStrip.propTypes = {
   totalTools: PropTypes.number.isRequired,
   connectedCount: PropTypes.number,
   upstreamOAuth: PropTypes.bool,
+  isComplete: PropTypes.bool,
 };
 
 export default function PopularConnectorsStrip({
