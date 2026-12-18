@@ -31,6 +31,16 @@ _TEXT_COLUMNS = ("text", "content", "message")
 # A speaker label: one word, a colon, then a space or the line's end, so a line
 # that starts with a link (https://…) or a time (10:30) is not one.
 _SPEAKER = re.compile(r"([A-Za-z]{1,20}):(?:[ \t](.*))?$")
+# Optional leading timestamps before a speaker prefix (e.g. [10:31], [10:31:05],
+# (10:31), 10:31 AM, 10:31:05 PM). Linear-time regex with no nested quantifiers.
+_LEADING_TIMESTAMP = re.compile(
+    r"^[ \t]*(?:"
+    r"\[\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?\]"
+    r"|\(\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?\)"
+    r"|\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?"
+    r")(?:[ \t]+(?:[-|][ \t]+)?|[ \t]*)"
+)
+_KNOWN_SPEAKERS = _USER | _AGENT | _LEFT_OUT
 _JSON_GAP = " \t\r\n,"
 # An unknown speaker is named in the refusal, cut to this: a role cell can hold
 # anything, and the refusal should not repeat a transcript back.
@@ -118,7 +128,12 @@ def _json(text: str) -> tuple[list[ParsedTurn], int]:
 def _content(message: dict, line: int | None) -> str | None:
     """A message's text; None for an agent message holding only tool calls."""
     key = next((key for key in _TEXT_COLUMNS if key in message), None)
-    value = message[key] if key else None
+    if key is not None:
+        value = message[key]
+    elif "parts" in message:
+        value = message["parts"]
+    else:
+        value = None
     if value is None:
         if message.get("tool_calls"):
             return None
@@ -126,13 +141,19 @@ def _content(message: dict, line: int | None) -> str | None:
     if isinstance(value, str):
         return value
     if isinstance(value, list):
-        # Content parts: their text, without images or audio.
-        return "\n".join(
-            part if isinstance(part, str) else str(part.get("text") or "")
-            for part in value
-            if isinstance(part, str)
-            or (isinstance(part, dict) and part.get("type") == "text")
-        )
+        # Content parts: OpenAI/Anthropic typed text blocks and Gemini {"text": ...}
+        # parts, without images, audio, or non-text blocks.
+        pieces: list[str] = []
+        for part in value:
+            if isinstance(part, str):
+                pieces.append(part)
+            elif isinstance(part, dict):
+                if "type" in part:
+                    if part.get("type") == "text":
+                        pieces.append(str(part.get("text") or ""))
+                elif isinstance(part.get("text"), str):
+                    pieces.append(part["text"])
+        return "\n".join(pieces)
     raise TranscriptError("A message's content must be text.", line)
 
 
@@ -164,14 +185,20 @@ def _message_lines(text: str, messages: list, *, top_level: bool) -> list[int | 
     return lines
 
 
+def _match_speaker(line: str) -> re.Match[str] | None:
+    """Match a speaker prefix, ignoring an optional leading timestamp."""
+    candidate = _LEADING_TIMESTAMP.sub("", line, count=1)
+    return _SPEAKER.match(candidate)
+
+
 def _text(text: str) -> tuple[list[ParsedTurn], int]:
     turns: list[tuple[Role, list[str]]] = []
     left_out = 0
     # The lines of the turn being read; None inside a message that is left out.
     current: list[str] | None = None
     for number, line in enumerate(text.splitlines(), start=1):
-        found = _SPEAKER.match(line)
-        if found:
+        found = _match_speaker(line)
+        if found and found.group(1).strip().lower() in _KNOWN_SPEAKERS:
             role = _role(found.group(1), number)
             if role is None:
                 left_out += 1
@@ -182,6 +209,8 @@ def _text(text: str) -> tuple[list[ParsedTurn], int]:
         elif current is not None:
             current.append(line)
         elif line.strip() and not turns and not left_out:
+            if found:
+                _role(found.group(1), number)
             raise TranscriptError(
                 "Expected a speaker, such as 'User:' or 'Agent:', at the start of "
                 "the line.",
