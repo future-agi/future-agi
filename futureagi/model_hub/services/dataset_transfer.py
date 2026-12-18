@@ -27,7 +27,9 @@ from rest_framework.exceptions import (
 
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import SourceChoices
+from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.experiments import ExperimentRun, ExperimentsTable
 from model_hub.validators.dataset_validators import available_dataset_copy_name
 from model_hub.views.develop_dataset import (
     _request_dataset_queryset,
@@ -101,16 +103,39 @@ def _copy_name(dataset, organization, requested):
     return requested
 
 
+COPY_NOT_MIGRATED = (
+    "dataset_versions",
+    "experiments",
+    "experiment_runs",
+    "generated_columns",
+    "annotation_queues",
+    "leaderboards",
+)
+
+
 def _plan(dataset):
     columns = Column.no_workspace_objects.filter(dataset=dataset)
     counts = dict(columns.values_list("source").annotate(n=Count("id")).order_by())
     copied = counts.get(SourceChoices.OTHERS.value, 0)
+    versions_left_out = DatasetVersion.no_workspace_objects.filter(
+        dataset=dataset, deleted=False
+    ).count()
+    experiments_left_out = ExperimentsTable.no_workspace_objects.filter(
+        dataset=dataset, deleted=False
+    ).count()
+    runs_left_out = ExperimentRun.no_workspace_objects.filter(
+        dataset_version__dataset=dataset, deleted=False
+    ).count()
     return {
         "rows": Row.no_workspace_objects.filter(dataset=dataset).count(),
         "columns": copied,
         "columns_left_out": sum(counts.values()) - copied,
-        # A copy is a new dataset; the source keeps its folder.
+        # A copy is a new dataset; the source keeps its folder, versions, and runs.
         "leaves_folder": False,
+        "versions_left_out": versions_left_out,
+        "experiments_left_out": experiments_left_out,
+        "runs_left_out": runs_left_out,
+        "not_migrated": list(COPY_NOT_MIGRATED),
     }
 
 
@@ -127,8 +152,9 @@ def prepare(request, dataset_id, to_workspace_id, mode, new_dataset_name=None):
     if source_workspace is not None and target.pk == source_workspace.pk:
         raise ValidationError("The dataset is already in that workspace.")
     if mode != "copy":
-        # Every move, preview or not (see the module docstring).
-        raise TransferConflict()
+        raise ValidationError(
+            {"mode": "Moving datasets between workspaces is not supported. Copy it instead."}
+        )
     return Transfer(
         mode=mode,
         dataset=dataset,
