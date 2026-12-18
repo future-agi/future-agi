@@ -37,6 +37,7 @@ def _make_call(
     scenario_updated: datetime | None = None,
     scenario_name: str = "Billing Scenario",
     persona: dict | None = None,
+    **extra_fields,
 ):
     run_test_id = "22222222-2222-2222-2222-222222222222"
     test_exec_id = "33333333-3333-3333-3333-333333333333"
@@ -84,6 +85,7 @@ def _make_call(
         transcripts=_make_relation(transcript_count, transcript_updated or updated_at),
         chat_messages=_make_relation(chat_count, chat_updated),
         snapshots=_make_relation(snapshot_count, snapshot_updated),
+        **extra_fields,
     )
 
 
@@ -92,6 +94,13 @@ def _make_qs_mock(agg_result: dict):
     qs.filter.return_value = qs
     qs.exclude.return_value = qs
     qs.aggregate.return_value = agg_result
+    return qs
+
+
+def _make_el_qs_mock(rows: list[tuple] | None = None):
+    qs = MagicMock()
+    qs.order_by.return_value = qs
+    qs.values_list.return_value = list(rows or [])
     return qs
 
 
@@ -104,6 +113,7 @@ def _call_get(
     scenario_graph_agg: dict | None = None,
     earlier_attempts_agg: dict | None = None,
     recordings_kept: bool = True,
+    error_localizer_rows: list[tuple] | None = None,
 ):
     factory = APIRequestFactory()
     headers = {"HTTP_IF_NONE_MATCH": if_none_match} if if_none_match is not None else {}
@@ -166,6 +176,12 @@ def _call_get(
             patch(
                 "simulate.views.run_results_v3._call_detail_recordings_kept",
                 return_value=recordings_kept,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "model_hub.selectors.error_localizer.list_error_localizer_tasks_for_call_execution",
+                return_value=_make_el_qs_mock(error_localizer_rows),
             )
         )
         response = view(request, call_execution_id=call_obj.id)
@@ -252,6 +268,10 @@ class CallDetailETagTests(SimpleTestCase):
             patch(
                 "simulate.views.run_results_v3._call_detail_recordings_kept",
                 return_value=True,
+            ),
+            patch(
+                "model_hub.selectors.error_localizer.list_error_localizer_tasks_for_call_execution",
+                return_value=_make_el_qs_mock(),
             ),
         ):
             response = CallExecutionV3DetailView().get(
@@ -399,6 +419,7 @@ class CallDetailETagTests(SimpleTestCase):
         )
         graph_qs = _make_qs_mock({"n": 1, "max_u": ts})
         earlier_qs = _make_qs_mock({"n": 1, "max_u": ts})
+        el_qs = _make_el_qs_mock()
         with (
             patch(
                 "simulate.views.run_results_v3.SimulateEvalConfig.all_objects",
@@ -410,6 +431,10 @@ class CallDetailETagTests(SimpleTestCase):
                 "simulate.views.run_results_v3._call_detail_recordings_kept",
                 return_value=True,
             ),
+            patch(
+                "model_hub.selectors.error_localizer.list_error_localizer_tasks_for_call_execution",
+                return_value=el_qs,
+            ),
         ):
             etag = _call_detail_etag(call)
 
@@ -420,6 +445,108 @@ class CallDetailETagTests(SimpleTestCase):
         eval_cfg_qs.aggregate.assert_called_once()
         graph_qs.aggregate.assert_called_once()
         earlier_qs.aggregate.assert_called_once()
+        el_qs.values_list.assert_called_once()
         call.transcripts.all.assert_not_called()
         call.chat_messages.all.assert_not_called()
         call.snapshots.all.assert_not_called()
+
+    def test_error_localizer_task_completion_invalidates_etag(self) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        call = _make_call(updated_at=ts)
+
+        first_resp, _ = _call_get(
+            call,
+            error_localizer_rows=[("task-1", "running", None, None, ts)],
+        )
+        etag_v1 = first_resp["ETag"]
+
+        # mark_as_completed updates status/selected_input_key without bumping updated_at.
+        second_resp, mock_build = _call_get(
+            call,
+            if_none_match=etag_v1,
+            error_localizer_rows=[("task-1", "completed", "transcript", None, ts)],
+        )
+
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertNotEqual(second_resp["ETag"], etag_v1)
+        mock_build.assert_called_once()
+
+    def test_visual_evidence_presign_bucket_expiry_invalidates_etag(self) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        visual_call = _make_call(
+            updated_at=ts,
+            call_metadata={
+                "alk_visual_artifacts": {
+                    "recording_video": {"object_key": "private/video.mp4"}
+                }
+            },
+        )
+        non_visual_call = _make_call(updated_at=ts, call_metadata={"outcome": "passed"})
+
+        with patch(
+            "simulate.views.run_results_v3.time.time", return_value=1_710_000_000.0
+        ):
+            first_vis, _ = _call_get(visual_call)
+            first_non_vis, _ = _call_get(non_visual_call)
+
+        # Within the same presign bucket (+60s < 450s), visual call still hits 304.
+        with patch(
+            "simulate.views.run_results_v3.time.time", return_value=1_710_000_060.0
+        ):
+            same_bucket_resp, same_bucket_build = _call_get(
+                visual_call, if_none_match=first_vis["ETag"]
+            )
+        self.assertEqual(same_bucket_resp.status_code, 304)
+        same_bucket_build.assert_not_called()
+
+        # Advancing past the presign bucket (+450s) invalidates visual ETag, not non-visual.
+        with patch(
+            "simulate.views.run_results_v3.time.time", return_value=1_710_000_450.0
+        ):
+            expired_vis, expired_build = _call_get(
+                visual_call, if_none_match=first_vis["ETag"]
+            )
+            still_cached_non_vis, non_vis_build = _call_get(
+                non_visual_call, if_none_match=first_non_vis["ETag"]
+            )
+        self.assertEqual(expired_vis.status_code, 200)
+        self.assertNotEqual(expired_vis["ETag"], first_vis["ETag"])
+        expired_build.assert_called_once()
+        self.assertEqual(still_cached_non_vis.status_code, 304)
+        non_vis_build.assert_not_called()
+
+    def test_additional_call_execution_serializer_fields_invalidate_etag(self) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        base_call = _make_call(
+            updated_at=ts,
+            response_time_ms=120,
+            user_wpm=110.0,
+            bot_wpm=130.0,
+            talk_ratio=0.45,
+            user_interruption_rate=0.1,
+            ai_interruption_rate=0.05,
+            customer_call_id="cust-1",
+            customer_number="+15550001111",
+            phone_number="+15550002222",
+            simulation_call_type="voice",
+        )
+        first_resp, _ = _call_get(base_call)
+        etag_v1 = first_resp["ETag"]
+
+        updated_call = _make_call(
+            updated_at=ts,
+            response_time_ms=240,
+            user_wpm=110.0,
+            bot_wpm=130.0,
+            talk_ratio=0.45,
+            user_interruption_rate=0.1,
+            ai_interruption_rate=0.05,
+            customer_call_id="cust-1",
+            customer_number="+15550001111",
+            phone_number="+15550002222",
+            simulation_call_type="voice",
+        )
+        second_resp, mock_build = _call_get(updated_call, if_none_match=etag_v1)
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertNotEqual(second_resp["ETag"], etag_v1)
+        mock_build.assert_called_once()

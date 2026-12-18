@@ -6,8 +6,9 @@ import csv
 import functools
 import hashlib
 import json
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import asdict
 from itertools import islice
 from typing import Any, get_args
@@ -1811,10 +1812,70 @@ _CALL_ETAG_FIELDS = (
     "provider_call_data",
     "monitor_call_data",
     "conversation_metrics_data",
+    "response_time_ms",
+    "user_wpm",
+    "bot_wpm",
+    "talk_ratio",
+    "user_interruption_rate",
+    "ai_interruption_rate",
+    "customer_call_id",
+    "customer_number",
+    "phone_number",
+    "simulation_call_type",
 )
 
 
-def _call_detail_etag(call: CallExecution) -> str:
+def _error_localizer_tasks_stamp(
+    call: CallExecution, workspace: Any = None
+) -> list[tuple[str, str, str, str, str]]:
+    if not getattr(call, "id", None):
+        return []
+    from model_hub.selectors.error_localizer import (
+        list_error_localizer_tasks_for_call_execution,
+    )
+
+    qs = list_error_localizer_tasks_for_call_execution(call.id, workspace=workspace)
+    rows = qs.order_by("id").values_list(
+        "id",
+        "status",
+        "selected_input_key",
+        "error_message",
+        "updated_at",
+    )
+    return [
+        (
+            str(task_id),
+            str(task_status or ""),
+            str(selected_input_key or ""),
+            str(error_message or ""),
+            updated_at.isoformat() if updated_at else "",
+        )
+        for task_id, task_status, selected_input_key, error_message, updated_at in rows
+    ]
+
+
+def _has_visual_evidence_artifacts(call: CallExecution) -> bool:
+    meta = getattr(call, "call_metadata", None)
+    if not isinstance(meta, Mapping):
+        return False
+    visual = meta.get("alk_visual_artifacts")
+    rec_artifacts = meta.get("alk_recording_artifacts")
+    return bool(
+        (isinstance(visual, Mapping) and visual)
+        or (isinstance(rec_artifacts, Mapping) and rec_artifacts)
+    )
+
+
+def _visual_presign_bucket(call: CallExecution) -> int | None:
+    if not _has_visual_evidence_artifacts(call):
+        return None
+    from tfc.utils.storage_client import DEFAULT_PRESIGN_EXPIRY
+
+    bucket_seconds = max(60, int(DEFAULT_PRESIGN_EXPIRY.total_seconds()) // 2)
+    return int(time.time() // bucket_seconds)
+
+
+def _call_detail_etag(call: CallExecution, *, workspace: Any = None) -> str:
     """Compute a weak ETag from response-affecting call fields and related-row stamps."""
     test_exec = getattr(call, "test_execution", None)
     run_test = getattr(test_exec, "run_test", None) if test_exec is not None else None
@@ -1864,6 +1925,10 @@ def _call_detail_etag(call: CallExecution) -> str:
         "eval_configs": _eval_configs_stamp(run_test_id),
         "earlier_attempts": _earlier_attempts_stamp(call),
         "recordings_kept": _call_detail_recordings_kept(call, {}),
+        "error_localizer_tasks": _error_localizer_tasks_stamp(
+            call, workspace=workspace
+        ),
+        "visual_presign_bucket": _visual_presign_bucket(call),
         "transcripts": _relation_stamp(call.transcripts),
         "chat_messages": _relation_stamp(call.chat_messages),
         "snapshots": _relation_stamp(call.snapshots),
@@ -1911,7 +1976,9 @@ class CallExecutionV3DetailView(APIView):
                 "test_execution__simulator_agent",
             ),
         )
-        etag = _call_detail_etag(lightweight_call)
+        etag = _call_detail_etag(
+            lightweight_call, workspace=getattr(request, "workspace", None)
+        )
         cache_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
         if _if_none_match_matches(
             (getattr(request, "META", None) or {}).get("HTTP_IF_NONE_MATCH"), etag
