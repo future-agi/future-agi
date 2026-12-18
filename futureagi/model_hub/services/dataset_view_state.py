@@ -49,11 +49,18 @@ def validate_grid_state(state, dataset):
         )
     )
     _require(selected == available, "Saved split is not accessible.")
-    from model_hub.services.expression_language import Expression, ExpressionError
-
     expr = state.get("expr", "")
     _require(isinstance(expr, str), "Expression must be text.")
     if expr:
+        try:
+            from model_hub.services.expression_language import (
+                Expression,
+                ExpressionError,
+            )
+        except ImportError as error:
+            raise ValidationError(
+                {"state": "Expression filters are not available."}
+            ) from error
         try:
             Expression(
                 expr,

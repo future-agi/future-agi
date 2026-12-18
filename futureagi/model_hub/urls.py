@@ -1855,7 +1855,6 @@ urlpatterns += [
         RemoteJobView.as_view(),
         name="remote-eval-job",
     ),
-
     # Ported datasets views, schema, comments & eval helper routes
     path(
         "r4/endpoints/test/",

@@ -286,7 +286,7 @@ def _live_records(dataset, records):
                 (str(values.get("project_id")), session_id)
                 for session_id, values in fields.items()
             }
-    except Exception:
+    except Exception:  # noqa: BLE001 - best-effort liveness probe; degrades to unknown
         logger.warning("row_source_liveness_unavailable", dataset_id=str(dataset.id))
         return None
 

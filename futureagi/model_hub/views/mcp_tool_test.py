@@ -87,11 +87,19 @@ def _destination_error_message(exc: outbound_destination.DestinationError) -> st
 
 class McpServerSpecSerializer(serializers.Serializer):
     transport = serializers.CharField(required=False, default="http", max_length=32)
-    url = serializers.CharField(required=False, allow_blank=True, default="", max_length=8192)
-    command = serializers.CharField(required=False, allow_blank=True, default="", max_length=1024)
-    name = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="", max_length=256)
+    url = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=8192
+    )
+    command = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=1024
+    )
+    name = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default="", max_length=256
+    )
     known = serializers.BooleanField(required=False, allow_null=True)
-    env_secret = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="", max_length=255)
+    env_secret = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default="", max_length=255
+    )
     headers = HttpEndpointHeader(many=True, required=False, max_length=64)  # type: ignore[call-arg]
 
     def validate(self, data):
@@ -124,9 +132,13 @@ class McpToolCallRequestSerializer(serializers.Serializer):
     server = McpServerSpecSerializer()
     tool = serializers.CharField(max_length=256)
     arguments = serializers.DictField(required=False, default=dict)
-    side_effects = serializers.CharField(required=False, allow_blank=True, default="stubs", max_length=32)
+    side_effects = serializers.CharField(
+        required=False, allow_blank=True, default="stubs", max_length=32
+    )
     dataset_id = serializers.UUIDField(required=False, allow_null=True)
-    row_id = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=128)
+    row_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=128
+    )
 
     def validate_tool(self, value: str) -> str:
         cleaned = value.strip()
@@ -171,7 +183,9 @@ def _make_workspace_secret_resolver(request):
     return resolve_secret
 
 
-def _build_mcp_headers(server_spec: dict, *, resolve_secret) -> tuple[dict[str, str], list[str]]:
+def _build_mcp_headers(
+    server_spec: dict, *, resolve_secret
+) -> tuple[dict[str, str], list[str]]:
     headers = CaseInsensitiveDict(
         {
             "Content-Type": "application/json",
@@ -208,7 +222,9 @@ def _normalize_mcp_arg_specs(raw_args: dict) -> dict:
     return specs
 
 
-def _resolve_sample_row_values(request, dataset_id, row_id) -> tuple[dict, tuple[str, ...]]:
+def _resolve_sample_row_values(
+    request, dataset_id, row_id
+) -> tuple[dict, tuple[str, ...]]:
     if not dataset_id or not row_id:
         return {}, ()
     try:
@@ -273,11 +289,15 @@ def execute_mcp_list_tools(server_spec: dict, *, resolve_secret) -> dict:
         ) from exc
 
     if not isinstance(payload, dict):
-        raise EndpointConfigurationError("The MCP server's reply is not a JSON-RPC object.")
+        raise EndpointConfigurationError(
+            "The MCP server's reply is not a JSON-RPC object."
+        )
     if payload.get("error") is not None:
         err = payload["error"]
         code = err.get("code") if isinstance(err, dict) else None
-        suffix = f" {code}" if isinstance(code, int) and not isinstance(code, bool) else ""
+        suffix = (
+            f" {code}" if isinstance(code, int) and not isinstance(code, bool) else ""
+        )
         raise EndpointConfigurationError(
             f"The MCP server answered with JSON-RPC error{suffix}. Check credentials and retry."
         )
@@ -290,13 +310,21 @@ def execute_mcp_list_tools(server_spec: dict, *, resolve_secret) -> dict:
 
     tools = []
     for item in raw_tools[:_MAX_TOOLS_RETURNED]:
-        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item["name"].strip():
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("name"), str)
+            or not item["name"].strip()
+        ):
             continue
         tools.append(
             {
                 "name": item["name"].strip(),
-                "description": item.get("description") if isinstance(item.get("description"), str) else "",
-                "inputSchema": item.get("inputSchema") if isinstance(item.get("inputSchema"), dict) else {"type": "object", "properties": {}},
+                "description": item.get("description")
+                if isinstance(item.get("description"), str)
+                else "",
+                "inputSchema": item.get("inputSchema")
+                if isinstance(item.get("inputSchema"), dict)
+                else {"type": "object", "properties": {}},
                 **(
                     {"annotations": item["annotations"]}
                     if isinstance(item.get("annotations"), dict)
@@ -412,7 +440,10 @@ class McpToolListView(APIView):
         reject_unknown_fields=False,
     )
     def post(self, request):
-        if getattr(request, "organization", None) is None or getattr(request, "workspace", None) is None:
+        if (
+            getattr(request, "organization", None) is None
+            or getattr(request, "workspace", None) is None
+        ):
             return Response(
                 {"status": False, "result": "Select a workspace and test again."},
                 status=400,
@@ -438,7 +469,10 @@ class McpToolCallView(APIView):
         reject_unknown_fields=False,
     )
     def post(self, request):
-        if getattr(request, "organization", None) is None or getattr(request, "workspace", None) is None:
+        if (
+            getattr(request, "organization", None) is None
+            or getattr(request, "workspace", None) is None
+        ):
             return Response(
                 {"status": False, "result": "Select a workspace and test again."},
                 status=400,
