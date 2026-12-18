@@ -1,0 +1,26 @@
+meta {
+  name: Preview import plan
+  type: http
+  seq: 29
+}
+
+post {
+  url: {{backend_url}}/model-hub/skills/import/plans/
+  body: multipart-form
+  auth: none
+}
+
+headers {
+  X-Api-Key: {{api_key}}
+  X-Secret-Key: {{secret_key}}
+  X-Workspace-Id: {{workspace_id}}
+}
+
+body:multipart-form {
+  files: @file({{skills_zip_path}})
+}
+
+docs {
+  Retains the parsed skills and returns the plan id, its fingerprint and one item per skill. The plan can be used for 15 minutes (at most 20 open reviews); after that it is refused with 410. The retained file text is erased by the daily clean-up, so it can stay stored for up to a day after the plan stops working.
+  Needs a signed-in user or a user key with write access. Items carry the destination head they were checked against.
+}

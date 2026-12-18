@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHIP_VALUE_LABELS,
+  FILTER_CATEGORY_ICONS,
+  FILTER_CATEGORY_LABELS,
   FRONTMATTER_FIELDS,
   FRONTMATTER_KEY_FIELD,
   PANEL_PARAMS,
@@ -10,18 +12,23 @@ import {
   contentSearchEnabled,
   filterChips,
   filterFields,
+  filterParams,
   filterRequest,
   filtersToRows,
   hasFilters,
   noResultsCopy,
   readFilters,
+  readSavedFilters,
+  removeSavedFilters,
   rowsToContent,
   rowsToParams,
+  savedFiltersKey,
   termSize,
   validAgentId,
   validContentSearch,
   validFrontmatterKey,
   validLoadDays,
+  writeSavedFilters,
 } from "./libraryFilters";
 
 const AGENT = "0f1e2d3c-4b5a-4968-8776-655443322110";
@@ -422,6 +429,7 @@ describe("filterFields", () => {
         operators: ["equals"],
         // A Query token names the value as the chip does.
         valueLabels: { worse: "Made it worse" },
+        category: "evidence",
         rowGroup: "last_production_change",
       },
       {
@@ -429,6 +437,7 @@ describe("filterFields", () => {
         label: "Fetched, not loaded (days)",
         type: "number",
         operators: ["equals"],
+        category: "evidence",
         rowGroup: "not_loaded_days",
       },
     ]);
@@ -453,6 +462,7 @@ describe("filterFields", () => {
       multiple: false,
       operators: ["contains"],
       blockReplay: true,
+      category: "files",
       rowGroup: "content_search",
     });
     expect(
@@ -484,6 +494,7 @@ describe("filterFields", () => {
       allowCustomValue: true,
       // The server matches tags exactly, so "Finance" and "finance" differ.
       caseSensitive: true,
+      category: "skill",
       rowGroup: "tag",
     });
     expect(filterFields()[0].options).toEqual([]);
@@ -509,6 +520,7 @@ describe("filterFields", () => {
       // Names for the ids, so a picked agent reads by name in its row and
       // in a Query token.
       valueLabels: { [AGENT]: "Reader", [other]: agentLabel(other, "") },
+      category: "skill",
       rowGroup: "used_by_agent_id",
     });
     // A linked agent already in the list is not repeated, and a nameless one
@@ -604,6 +616,50 @@ describe("filterFields", () => {
     });
   });
 
+  it("puts every field in a category of the picker's sidebar, as Tracing does", () => {
+    const categories = Object.fromEntries(
+      filterFields({
+        traces: true,
+        contentSearch: true,
+        frontmatterKey: "team.lead",
+      }).map((field) => [field.id, field.category]),
+    );
+    expect(categories).toEqual({
+      tag: "skill",
+      label: "skill",
+      used_by_agent_id: "skill",
+      "fm:metadata.owner": "frontmatter",
+      "fm:license": "frontmatter",
+      "fm:compatibility": "frontmatter",
+      "fm:allowed-tools": "frontmatter",
+      "fm:team.lead": "frontmatter",
+      latest_test: "evidence",
+      last_production_change: "evidence",
+      not_loaded_days: "evidence",
+      content_search: "files",
+    });
+    // A typed key sits with the built-in keys, so its row keeps matching.
+    expect(FRONTMATTER_KEY_FIELD.fromSearch("team.lead").category).toBe(
+      "frontmatter",
+    );
+    // Every category has a name and a Solar icon, and none is Tracing's
+    // fallback "system".
+    expect(Object.keys(FILTER_CATEGORY_LABELS)).toEqual([
+      "skill",
+      "frontmatter",
+      "evidence",
+      "files",
+    ]);
+    for (const key of new Set(Object.values(categories))) {
+      expect(FILTER_CATEGORY_LABELS[key]).toEqual(expect.any(String));
+      expect(FILTER_CATEGORY_ICONS[key]).toMatch(/^solar:[a-z0-9-]+-linear$/);
+    }
+    // Files only while the build allows file search.
+    expect(filterFields().map((field) => field.category)).not.toContain(
+      "files",
+    );
+  });
+
   it("gives each field one value and the operators the API can send", () => {
     const byId = Object.fromEntries(
       filterFields().map((field) => [field.id, field]),
@@ -627,6 +683,7 @@ describe("filterFields", () => {
       operators: ["equals"],
       // A Query token names the value as the chip does.
       valueLabels: { failed: "Failed" },
+      category: "evidence",
       rowGroup: "latest_test",
     });
     // A frontmatter key takes Tracing's text operators and starts on equals.
@@ -645,6 +702,7 @@ describe("filterFields", () => {
         "is_null",
         "is_not_null",
       ],
+      category: "frontmatter",
       rowGroup: "frontmatter",
     });
   });
@@ -659,6 +717,8 @@ describe("filterFields", () => {
       multiple: false,
       operators: filterFields().find((field) => field.id === "fm:license")
         .operators,
+      // In the picker's Frontmatter category, as the built-in keys are.
+      category: "frontmatter",
       rowGroup: "frontmatter",
     });
     // The same field a link with that key gets, so the row keeps its name.
@@ -1213,6 +1273,186 @@ describe("removing filters", () => {
       "frontmatter_value",
       "used_by_agent_id",
     ]);
+  });
+});
+
+describe("saved filters", () => {
+  const KEY = savedFiltersKey('["org-a","workspace-a","user-a"]');
+  // A browser's localStorage, as far as these helpers use it.
+  const memoryStorage = (entries = {}) => {
+    const data = new Map(Object.entries(entries));
+    return {
+      data,
+      getItem: (key) => (data.has(key) ? data.get(key) : null),
+      setItem: (key, value) => data.set(key, String(value)),
+      removeItem: (key) => data.delete(key),
+    };
+  };
+  // A browser that refuses storage altogether.
+  const refusing = {
+    getItem() {
+      throw new Error("SecurityError");
+    },
+    setItem() {
+      throw new Error("QuotaExceededError");
+    },
+    removeItem() {
+      throw new Error("SecurityError");
+    },
+  };
+
+  it("names this screen and the organization, workspace and user", () => {
+    expect(KEY).toBe('skills.library.filters:["org-a","workspace-a","user-a"]');
+    expect(savedFiltersKey('["org-a","workspace-a","user-b"]')).not.toBe(KEY);
+    // No scope, no key.
+    expect(savedFiltersKey("")).toBeNull();
+    expect(savedFiltersKey(undefined)).toBeNull();
+    // A scope with no signed-in user names no one, so it gets no key either.
+    expect(savedFiltersKey('["org-a","workspace-a",null]')).toBeNull();
+    expect(savedFiltersKey('["org-a","workspace-a",""]')).toBeNull();
+    expect(savedFiltersKey('["org-a","workspace-a"]')).toBeNull();
+    expect(savedFiltersKey('["org-a","workspace-a",42]')).toBe(
+      'skills.library.filters:["org-a","workspace-a",42]',
+    );
+  });
+
+  it("names only the set filter params, as a link would carry them", () => {
+    const filters = fromUrl(`${EVERY_FILTER}&search=refund&sort=name&page=2`);
+    expect(filterParams(filters)).toEqual({
+      tag: "finance",
+      label: "staging",
+      latest_test_failed: "true",
+      no_runtime_load_days: "7",
+      frontmatter_key: "metadata.owner",
+      frontmatter_op: "equals",
+      frontmatter_value: "payments",
+      used_by_agent_id: AGENT,
+    });
+    // Read back as a link, they are the same filters.
+    const params = new URLSearchParams(filterParams(filters)).toString();
+    expect(fromUrl(params)).toEqual(filters);
+    expect(filterParams(fromUrl(""))).toEqual({});
+    // A regression keeps the production label it brings with it.
+    expect(
+      filterParams(fromUrl("regressed_after_last_label_move=true")),
+    ).toEqual({ label: "production", regressed_after_last_label_move: "true" });
+    // A presence match has no value.
+    expect(
+      filterParams(
+        fromUrl(
+          "frontmatter_key=license&frontmatter_op=is_not_set&frontmatter_value=old",
+        ),
+      ),
+    ).toEqual({ frontmatter_key: "license", frontmatter_op: "is_not_set" });
+  });
+
+  it("stores the filter params under the key and reads them back", () => {
+    const storage = memoryStorage();
+    const filters = fromUrl(`tag=finance&used_by_agent_id=${AGENT}`);
+    expect(writeSavedFilters(KEY, filters, { storage })).toBe(true);
+    expect(JSON.parse(storage.data.get(KEY))).toEqual({
+      tag: "finance",
+      used_by_agent_id: AGENT,
+    });
+    expect(readSavedFilters(KEY, { storage })).toEqual({
+      tag: "finance",
+      used_by_agent_id: AGENT,
+    });
+    // Another scope's key holds nothing.
+    expect(
+      readSavedFilters(savedFiltersKey('["org-a","workspace-b","user-a"]'), {
+        storage,
+      }),
+    ).toBeNull();
+    removeSavedFilters(KEY, { storage });
+    expect(storage.data.has(KEY)).toBe(false);
+    expect(readSavedFilters(KEY, { storage })).toBeNull();
+  });
+
+  it("stores the filter params alone: no search text, sort, page or file phrase", () => {
+    const storage = memoryStorage();
+    // The file phrase lives beside the filters object, never in it, so the
+    // helper has no way to store it.
+    writeSavedFilters(
+      KEY,
+      fromUrl("tag=finance&search=refund&sort=name&page=3"),
+      { storage },
+    );
+    const stored = storage.data.get(KEY);
+    expect(JSON.parse(stored)).toEqual({ tag: "finance" });
+    for (const word of ["content", "refund", "sort", "page"])
+      expect(stored).not.toContain(word);
+  });
+
+  it("brings back every stored filter param as it was stored, for the URL to read as a link", () => {
+    const storage = memoryStorage({
+      [KEY]: JSON.stringify({
+        tag: " finance ",
+        label: ["production"],
+        frontmatter_key: "bad key",
+        frontmatter_value: "x",
+        used_by_agent_id: "not-an-id",
+        latest_test_failed: "true",
+        no_runtime_load_days: "7",
+        regressed_after_last_label_move: "true",
+        frontmatter_op: " ",
+        search: "refund",
+        content_search: "handoff",
+      }),
+    });
+    // Filter param names with text values only: never the search text or the
+    // file phrase, and nothing that is not a string.
+    const saved = readSavedFilters(KEY, { storage });
+    expect(saved).toEqual({
+      tag: " finance ",
+      frontmatter_key: "bad key",
+      frontmatter_value: "x",
+      used_by_agent_id: "not-an-id",
+      latest_test_failed: "true",
+      no_runtime_load_days: "7",
+      regressed_after_last_label_move: "true",
+    });
+    // Written to the URL, they read as a link's would: values the server
+    // refuses drop out there, and the skill-traces flag decides whether the
+    // load and regression params apply, so they are kept until it is on.
+    const link = new URLSearchParams(saved).toString();
+    expect(filterParams(fromUrl(link, false))).toEqual({
+      tag: "finance",
+      latest_test_failed: "true",
+    });
+    expect(filterParams(fromUrl(link, true))).toEqual({
+      tag: "finance",
+      label: "production",
+      latest_test_failed: "true",
+      regressed_after_last_label_move: "true",
+      no_runtime_load_days: "7",
+    });
+  });
+
+  it.each([
+    ["nothing", null],
+    ["not JSON", "{tag"],
+    ["a list", JSON.stringify(["tag", "finance"])],
+    ["a string", JSON.stringify("tag=finance")],
+    [
+      "no filter param with text",
+      JSON.stringify({ tag: " ", label: 3, search: "refund" }),
+    ],
+  ])("brings back nothing from %s", (_name, stored) => {
+    const storage = memoryStorage(stored === null ? {} : { [KEY]: stored });
+    expect(readSavedFilters(KEY, { storage })).toBeNull();
+  });
+
+  it("does nothing, and says so, where the browser refuses storage", () => {
+    const filters = fromUrl("tag=finance");
+    expect(writeSavedFilters(KEY, filters, { storage: refusing })).toBe(false);
+    expect(readSavedFilters(KEY, { storage: refusing })).toBeNull();
+    expect(() => removeSavedFilters(KEY, { storage: refusing })).not.toThrow();
+    // Without a scope key nothing is read or written.
+    const storage = memoryStorage();
+    expect(writeSavedFilters(null, filters, { storage })).toBe(false);
+    expect(storage.data.size).toBe(0);
+    expect(readSavedFilters(null, { storage })).toBeNull();
   });
 });
 

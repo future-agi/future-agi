@@ -74,6 +74,7 @@ import NextStepsChecklist from "./NextStepsChecklist";
 import StateSummary from "./StateSummary";
 import BenchmarkReleaseCard from "./BenchmarkReleaseCard";
 import LockedVersionCard from "./LockedVersionCard";
+import rlNotReadyReason from "../rl/rlNotReadyReason";
 import { UseCasesCard, AmendmentsCard } from "./OverviewCards";
 import { DependsOnCard, SeededDataCard, StartingDataCard } from "./WorldCards";
 import ConnectOnlyWorld from "../world/ConnectOnlyWorld";
@@ -660,6 +661,7 @@ export default function OverviewPanel({
           onGo={onGo}
           // a ready-made release keeps its own RL row on BenchmarkReleaseCard
           rlRow={!env.benchmarkRelease}
+          rlBlockedReason={rlNotReadyReason(env.buildStatus)}
         />
       )}
 

@@ -48,6 +48,8 @@ services:
 
   test-redis:
     image: mirror.gcr.io/library/redis:7-alpine
+    # xdist workers gw14 and up use Redis dbs 16+ (tfc/settings/xdist_isolation.py).
+    command: ["redis-server", "--databases", "64"]
     ports:
       - "16379:6379"
     healthcheck:

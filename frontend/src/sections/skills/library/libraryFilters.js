@@ -12,7 +12,8 @@ import {
  * Sorting, paging and the search box text belong to the view, not to this
  * file. The file-text phrase comes from the panel's File text row; the view
  * keeps it in memory and hands it to the functions that take `content`. It
- * never enters the URL.
+ * never enters the URL, nor the browser storage behind the chips row's Save
+ * (writeSavedFilters, readSavedFilters), which holds filter params only.
  */
 
 // Off unless the build sets VITE_SKILL_CONTENT_SEARCH=on. While the phrase is
@@ -92,6 +93,32 @@ const NAMES = {
   not_loaded_days: "Fetched, not loaded (days)",
   used_by_agent_id: "Used by",
   content_search: "File text",
+};
+
+// The property picker's category sidebar, as on Tracing. Keys are lowercase
+// because each property row shows its category key as it is, as Tracing's
+// "system" and "eval" rows do. Every frontmatter key, a typed one included,
+// is "frontmatter" (frontmatterField); FIELD_CATEGORY has the rest.
+export const FILTER_CATEGORY_LABELS = {
+  skill: "Skill",
+  frontmatter: "Frontmatter",
+  evidence: "Evidence",
+  files: "Files",
+};
+export const FILTER_CATEGORY_ICONS = {
+  skill: "solar:book-bookmark-linear",
+  frontmatter: "solar:document-text-linear",
+  evidence: "solar:test-tube-linear",
+  files: "solar:folder-linear",
+};
+const FIELD_CATEGORY = {
+  tag: "skill",
+  label: "skill",
+  used_by_agent_id: "skill",
+  latest_test: "evidence",
+  last_production_change: "evidence",
+  not_loaded_days: "evidence",
+  content_search: "files",
 };
 
 // Words for enum values by field id, in FilterChips' fieldLabelMap shape.
@@ -233,12 +260,119 @@ export function filterRequest(filters, content = "") {
   return request;
 }
 
+/**
+ * The URL params a filters object stands for, set filters only, in
+ * PANEL_PARAMS order: what the chips row's Save stores and what bringing the
+ * saved filters back writes. A regression keeps its label=production, as in
+ * the URL. The file phrase is not a filter param, so it is never among them.
+ */
+export function filterParams(filters) {
+  const params = {};
+  if (filters.tag) params.tag = filters.tag;
+  if (filters.label) params.label = filters.label;
+  if (filters.latestTestFailed) params.latest_test_failed = "true";
+  if (filters.regressed) params.regressed_after_last_label_move = "true";
+  if (filters.noRuntimeLoadDays)
+    params.no_runtime_load_days = String(filters.noRuntimeLoadDays);
+  const { frontmatter } = filters;
+  if (frontmatter) {
+    params.frontmatter_key = frontmatter.key;
+    params.frontmatter_op = frontmatter.op;
+    if (!PRESENCE_OPS.has(frontmatter.op))
+      params.frontmatter_value = frontmatter.value;
+  }
+  if (filters.agentId) params.used_by_agent_id = filters.agentId;
+  return params;
+}
+
+// Tracing's Save on the chips row keeps the filters in this browser. The key
+// names this screen and the organization, workspace and user (the Skills
+// scope key), so one login's saved filters never reach another's library.
+const SAVED_FILTERS_PREFIX = "skills.library.filters";
+
+// The Skills scope key is the JSON identity [organization, workspace, user].
+// One whose user slot is empty (signed out, or a session still loading) names
+// no one, and every login passing through that state in this browser would
+// share its key, so it gets none. A key that is not that identity is used as
+// it is.
+const scopeNamesUser = (scopeKey) => {
+  let identity;
+  try {
+    identity = JSON.parse(scopeKey);
+  } catch {
+    return true;
+  }
+  if (!Array.isArray(identity)) return true;
+  const user = identity[2];
+  return (typeof user === "string" && user !== "") || typeof user === "number";
+};
+
+export const savedFiltersKey = (scopeKey) =>
+  scopeKey && scopeNamesUser(scopeKey)
+    ? `${SAVED_FILTERS_PREFIX}:${scopeKey}`
+    : null;
+
+// Storage is optional: where the browser refuses it (a blocked origin, a full
+// quota) every call below does nothing. `storage` stands in for tests. Reading
+// window.localStorage can itself throw, so it happens inside each try.
+const browserStorage = (storage) => storage ?? window.localStorage;
+
+// Stores filterParams(filters) under `key`; true once stored.
+export function writeSavedFilters(key, filters, { storage } = {}) {
+  if (!key) return false;
+  try {
+    browserStorage(storage).setItem(key, JSON.stringify(filterParams(filters)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The filter params stored under `key`, as they were stored: each PANEL_PARAMS
+ * name whose value is a string with some text, and nothing else, so never the
+ * search text or the file phrase. Their values are not checked here. The view
+ * writes them to the URL and reads them back with readFilters and the live
+ * skill-traces flag, as it reads a link: a filter the flag holds back applies
+ * once the flag is on, and one the server would refuse is dropped there. Null
+ * when no such param is stored or storage can't be read.
+ */
+export function readSavedFilters(key, { storage } = {}) {
+  if (!key) return null;
+  try {
+    const stored = JSON.parse(browserStorage(storage).getItem(key) ?? "null");
+    if (!stored || typeof stored !== "object" || Array.isArray(stored))
+      return null;
+    const params = {};
+    PANEL_PARAMS.forEach((name) => {
+      const value = Object.prototype.hasOwnProperty.call(stored, name)
+        ? stored[name]
+        : undefined;
+      if (typeof value === "string" && value.trim() !== "")
+        params[name] = value;
+    });
+    return Object.keys(params).length ? params : null;
+  } catch {
+    return null;
+  }
+}
+
+export function removeSavedFilters(key, { storage } = {}) {
+  if (!key) return;
+  try {
+    browserStorage(storage).removeItem(key);
+  } catch {
+    // Storage is optional; nothing was saved where it is refused.
+  }
+}
+
 const frontmatterField = (key, label) => ({
   id: `${FM_PREFIX}${key}`,
   label,
   type: "text",
   multiple: false,
   operators: TEXT_OPERATORS,
+  category: "frontmatter",
 });
 
 // Words a typed key is taken to mean something listed by, ignoring case: a
@@ -306,6 +440,7 @@ const wordOptions = (words) =>
  *
  * Every filter takes one value and a request one frontmatter match, so each
  * field, and the frontmatter keys together, go on one panel row at a time.
+ * Each field also names its picker category (FILTER_CATEGORY_LABELS).
  */
 export function filterFields({
   traces = false,
@@ -414,6 +549,7 @@ export function filterFields({
     });
   return fields.map((field) => ({
     ...field,
+    category: field.category ?? FIELD_CATEGORY[field.id],
     rowGroup: field.id.startsWith(FM_PREFIX) ? FRONTMATTER_ROW_GROUP : field.id,
   }));
 }

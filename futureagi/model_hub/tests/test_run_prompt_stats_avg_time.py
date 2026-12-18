@@ -149,3 +149,29 @@ def test_delete_column_view_reraises_http404_instead_of_500():
     ):
         with pytest.raises(Http404):
             view.delete(request, "00000000-0000-0000-0000-000000000000", "col-missing")
+
+
+@pytest.mark.unit
+def test_get_prompt_stats_handles_unpriced_model_returning_none_total_cost():
+    rp = MagicMock(
+        id="rp-1",
+        name="Prompt Placeholder",
+        model="unpriced-custom-model-xyz",
+    )
+    agg_result = {
+        "total_prompt_tokens": 100,
+        "total_completion_tokens": 50,
+        "total_response_time": 1.5,
+        "timed_cells_count": 1,
+        "cells_count": 2,
+    }
+    qs = MagicMock()
+    qs.aggregate.return_value = agg_result
+
+    with patch("tfc.utils.functions.Cell.objects.filter", return_value=qs):
+        stats = get_prompt_stats([rp], "dataset-1")
+
+    assert stats["avg_cost"] == 0.0
+    assert stats["avg_tokens"] == 75.0
+    assert stats["avg_time"] == 1.5
+    assert len(stats["prompts"]) == 1

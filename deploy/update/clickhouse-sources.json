@@ -338,6 +338,11 @@
       "sha256": "d6598c6921e9e4c8ade1dbe318949977778111072431ec10a4345e4d28f3d414"
     },
     {
+      "pattern": "fi-collector/cmd/fi-dead-letter-replay/main_test.go",
+      "reason": "Inspected testing.T fake ClickHouse server fixtures; the DROP TABLE text is a hostile _dead_letter_table value asserted to land in the remainder, never sent to ClickHouse.",
+      "sha256": "4b59e443bc526592c4ab0bfd66888a49ac83e1ca1eed7536532c368d4ee0adf2"
+    },
+    {
       "pattern": "fi-collector/cmd/fi-observed-catalog-backfill/postgres_integration_test.go",
       "reason": "Inspected testing.T disposable PostgreSQL/Kafka fixtures, not a shipping entrypoint.",
       "sha256": "47928121f0401a375b7011d39248ae69798630a6c7a024b077e2d5f4a1ab275d"
@@ -393,6 +398,11 @@
       "sha256": "3cd6f0ab1536820d52cded504cbd9b5c338dfaf54f3783da45a0a604b1dfe474"
     },
     {
+      "pattern": "fi-collector/pkg/server/trajectory_refresh_integration_test.go",
+      "reason": "Inspected testing.T disposable ClickHouse fixture: CREATE/DROP DATABASE of a per-run scratch database, the 040 trajectory_items CREATE TABLE inside it (the ALTER TABLE spans part is cut off, never run) and SYSTEM STOP MERGES on that scratch table; not a shipping entrypoint.",
+      "sha256": "001cd56bb4595dc74151b169c58ffcd7990d02639b69e6b15264816fca97f97b"
+    },
+    {
       "pattern": "fi-collector/pkg/auth/secret_hash_test.go",
       "reason": "Inspected `routingDatabase(t)` (pgresolver_test.go): runs only against a disposable per-test database on the loopback PostgreSQL named by OBS_TEST_PG_DSN. The ALTER TABLE statements add secret_key_hash only in that fixture database so PGResolver.ValidateKey is tested on sealed and legacy rows; never sent to ClickHouse and dropped with FORCE in t.Cleanup.",
       "sha256": "f9be3105667ccb66d738d926b6ab8ef987d451a3bbc9cff6b881eec0f3ee3ee5"
@@ -415,12 +425,12 @@
     {
       "pattern": "fi-collector/pkg/server/trajectory_integration_test.go",
       "reason": "Inspected testing.T disposable ClickHouse trajectory fixtures, not a shipping entrypoint: per-test databases with the rendered 002/040 schema, a per-test span_rows table and materialized view inside such a database, and CREATE USER/DROP USER for a per-run insert-only test user, all in the isolated integration fixture and dropped when the test ends.",
-      "sha256": "c2e41549ffc7f60765378f101716bd181be2afc9e2d926ec0436982c67f1f7ac"
+      "sha256": "0b5e67e14d3e3f489ccf370cea039fbda6a1e5cd0edee26e2b1bd22c4c0c9233"
     },
     {
       "pattern": "futureagi/conftest.py",
       "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup.",
-      "sha256": "2669f5a2291db1fe6bb7e951e127d079837f3c669bf58963126bcbe86d6f762a"
+      "sha256": "5dc051ba0e31163e7e59d4a8f7eb14abf5fdc91ed92ebea055b69c8cfd55830c"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
@@ -469,8 +479,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "afcba460d8cbcfc8fde768f65e118b520bca22228a11468b2192a82187dc88eb"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. The added managed (one key) refusal tables and their classifiers, the Omega Hub, rollout, observe and agent error messages and KEY_LIMIT_NOT_ENFORCED are display text and dict lookups that do not execute SQL. Re-pinned after the added NO_COLUMNS_SELECTED and DATASET_AND_FILES_PROVIDED knowledge-base messages, which are display text. No removed ClickHouse operation.",
+      "sha256": "9669ba8c4a5b2bfc8f1e98d356c8cf809252f9a5202e87e03192929c22822c99"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -516,6 +526,16 @@
       "pattern": "futureagi/tracer/services/export_destination.py",
       "reason": "Inspected Snowflake warehouse export destination: DROP TABLE, CREATE TABLE, ALTER TABLE and DELETE FROM statements run only against customer-configured Snowflake staging/target tables via the Snowflake SQL API, never against platform ClickHouse or PostgreSQL.",
       "sha256": "6bdb718ff334d039115ae4b3996c2c43ad3872add8d0dce0aae544a398411b48"
+    },
+    {
+      "pattern": "futureagi/accounts/host_events/capture_sql.py",
+      "reason": "Inspected PostgreSQL PL/pgSQL trigger functions and CREATE/DROP TRIGGER statements for the accounts_host_event_outbox; install/uninstall run them only through the Django schema_editor when connection.vendor is postgresql, called from accounts migration 0049 (which carries its own reviewed UPDATE_SAFETY declaration). Never sent to ClickHouse.",
+      "sha256": "3cd66dd7ee3796f075fc44f90f6ac122a6725596243cfbb7152b06230c9aff12"
+    },
+    {
+      "pattern": "futureagi/accounts/lifecycle/capture_sql.py",
+      "reason": "Inspected PostgreSQL PL/pgSQL trigger functions for workspace and organization deletion into accounts_host_event_outbox; installed only through host_events.capture_sql.install_triggers (Django schema_editor, postgresql vendor only) from accounts migration 0049. Never sent to ClickHouse.",
+      "sha256": "f7febded0f4311ab447c372c8008468d28799d8356b6f96c7bd7cd7c646b5575"
     }
   ]
 }

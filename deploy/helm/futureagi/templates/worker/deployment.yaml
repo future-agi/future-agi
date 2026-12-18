@@ -109,9 +109,11 @@ backend.image. */ -}}
 {{- $metricsPort := int (ternary $v.metricsPort $w.metricsPort (hasKey $v "metricsPort")) -}}
 {{- $pdb := deepCopy $w.pdb -}}
 {{- range $key, $value := ($v.pdb | default dict) }}{{ $_ := set $pdb $key $value }}{{ end -}}
-{{- $component := merge (dict
+{{- $omegaEnvFromPins := include "futureagi.omega.envFromPins" $root | fromYaml | default dict -}}
+{{- $omegaHostEventsEnv := include "futureagi.omega.hostEvents.env" $root | fromYaml | default dict -}}
+{{- $component := mergeOverwrite (dict) $omegaEnvFromPins (dict
       "SERVICE_TYPE" "temporal-worker"
-      "TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT" (toString $graceful)) $spec.env -}}
+      "TEMPORAL_GRACEFUL_SHUTDOWN_TIMEOUT" (toString $graceful)) $spec.env $omegaHostEventsEnv -}}
 {{- if gt $metricsPort 0 -}}
 {{- $_ := set $component "TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS" (printf "0.0.0.0:%d" $metricsPort) -}}
 {{- end -}}
@@ -138,6 +140,9 @@ spec:
     metadata:
       labels:
         {{- include "futureagi.componentLabels" $ctx | nindent 8 }}
+        {{- if $omegaHostEventsEnv }}
+        {{- include "futureagi.omega.hostEvents.senderLabel" $root | nindent 8 }}
+        {{- end }}
         {{- with merge (dict) ($v.podLabels | default dict) ($w.podLabels | default dict) }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -193,6 +198,8 @@ spec:
           env:
             {{- include "futureagi.env.python" (dict "root" $root "component" $component "overrides" $overrides) | trim | nindent 12 }}
           {{- with $root.Values.config.extraEnvFrom }}
+            - name: AGENTCC_ADMIN_TOKEN_PREVIOUS
+              value: ""
           envFrom:
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -202,11 +209,17 @@ spec:
             {{- include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $w.containerSecurityContext) | nindent 12 }}
           volumeMounts:
             {{- include "futureagi.python.volumeMounts" $root | trim | nindent 12 }}
+            {{- with include "futureagi.omega.hostEvents.volumeMounts" $root | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with $w.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
         {{- include "futureagi.python.volumes" $root | trim | nindent 8 }}
+        {{- with include "futureagi.omega.hostEvents.volumes" $root | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with $w.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

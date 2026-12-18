@@ -17,6 +17,17 @@ from accounts.models.workspace import Workspace
 from tfc.utils.base_model import BaseModel
 
 
+class ReleaseVisibility(models.TextChoices):
+    """How far an environment release is shared. New scopes (for example cross-organization)
+    extend this list; code that reads visibility goes through `PUBLISHED_VISIBILITIES`."""
+
+    PRIVATE = "private", "Private"
+    ORGANIZATION = "org", "Organization"
+
+
+PUBLISHED_VISIBILITIES = (ReleaseVisibility.ORGANIZATION,)
+
+
 class HarnessEnvironmentRelease(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
@@ -39,6 +50,22 @@ class HarnessEnvironmentRelease(BaseModel):
     manifest = models.JSONField()
     tools = models.JSONField(default=list)
     policy = models.JSONField(default=dict)
+    # Who may see and install this release beyond its author. Only organization-owned
+    # releases are ever published; system releases keep the default and never change.
+    visibility = models.CharField(
+        max_length=16,
+        choices=ReleaseVisibility.choices,
+        default=ReleaseVisibility.PRIVATE,
+        db_default=ReleaseVisibility.PRIVATE,
+    )
+    published_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="published_environment_releases",
+    )
 
     class Meta:
         db_table = "simulate_harness_environment_release"

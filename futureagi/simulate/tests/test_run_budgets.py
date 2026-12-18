@@ -2649,6 +2649,71 @@ class TestAuditRegressionsB1ToB10:
             assert batched_prov[ex.id]["not_started"] == 1
             assert batched_prov[ex.id]["state"] == "provisional"
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.parametrize(
+        ("agent_type", "used_up", "allowed"),
+        [
+            (AgentDefinition.AgentTypeChoices.TEXT, "voice_call", True),
+            (AgentDefinition.AgentTypeChoices.TEXT, "text_call", False),
+            (AgentDefinition.AgentTypeChoices.VOICE, "voice_call", False),
+            (AgentDefinition.AgentTypeChoices.VOICE, "text_call", True),
+        ],
+    )
+    def test_up_front_and_per_call_checks_meter_the_same_call_type(
+        self, user, workspace, monkeypatch, agent_type, used_up, allowed
+    ):
+        from ee.usage.exceptions import UsageLimitExceeded
+        from ee.usage.schemas.events import CheckResult
+        from ee.usage.services import metering
+
+        checked = []
+
+        def one_dimension_used_up(org_id, event_type, *args, **kwargs):
+            checked.append(event_type)
+            if event_type != used_up:
+                return CheckResult(allowed=True)
+            return CheckResult(
+                allowed=False, error_code="FREE_TIER_LIMIT", reason="Used up"
+            )
+
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        monkeypatch.setattr(metering, "check_usage", one_dimension_used_up)
+        run_test, scenario, _ = self._native_setup(
+            user, workspace, agent_type=agent_type
+        )
+        execution = TestExecution.no_workspace_objects.create(
+            run_test=run_test,
+            agent_definition=run_test.agent_definition,
+            status=TestExecution.ExecutionStatus.RUNNING,
+        )
+        call = CallExecution.no_workspace_objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            simulation_call_type=agent_type,
+            status=CallExecution.CallStatus.PENDING,
+            call_metadata={},
+        )
+
+        try:
+            harness_usage.require_native_call_usage(run_test, execution)
+            up_front = True
+        except UsageLimitExceeded:
+            up_front = False
+        per_call = asyncio.run(
+            check_call_balance(
+                CheckBalanceInput(
+                    org_id=str(user.organization.id),
+                    estimated_duration_minutes=5,
+                    test_execution_id=str(execution.id),
+                    call_id=str(call.id),
+                )
+            )
+        ).sufficient
+
+        expected = "voice_call" if agent_type == "voice" else "text_call"
+        assert checked == [expected, expected]
+        assert up_front is per_call is allowed
+
 
 # ---------------------------------------------------------------------------
 # Run caps still stored in $0.01 credits keep their dollar meaning

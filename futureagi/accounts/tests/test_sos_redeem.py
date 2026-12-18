@@ -378,3 +378,16 @@ class TestTheSupportSessionEndsAfterAnHour:
         )
 
         assert decode_token(access)[0] == user
+
+
+def test_handoff_exchange_keeps_sos_browser_bound():
+    """Defense-in-depth: KIND_SOS stays browser-bound in handoff_exchange."""
+    from accounts.services.handoff_exchange import (
+        BROWSER_BOUND_KINDS,
+        KIND_SOS,
+        issue,
+    )
+
+    assert KIND_SOS in BROWSER_BOUND_KINDS
+    with pytest.raises(ValueError, match="Invalid handoff binder"):
+        issue(KIND_SOS, {"access": "tok"}, binder="not-a-valid-binder")
