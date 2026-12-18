@@ -294,9 +294,9 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette") and
-  // Cmd/Ctrl+Shift+K. Plain Cmd/Ctrl+K belongs to FalconAIFab so both never
-  // double-fire. Capture phase, for every focused element.
+  // Palette shortcuts: Cmd/Ctrl+Shift+P and Cmd/Ctrl+Shift+K. Plain
+  // Cmd/Ctrl+K is reserved for Falcon AI when that feature is available.
+  // Capture phase, for every focused element.
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;

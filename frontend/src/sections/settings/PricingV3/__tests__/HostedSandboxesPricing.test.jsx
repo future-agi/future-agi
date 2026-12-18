@@ -6,7 +6,6 @@ import HostedSandboxesPricingSection from "../HostedSandboxesPricingSection";
 import hostedSandboxPricingSource from "../hostedSandboxPricing.js?raw";
 import * as hostedSandboxPricing from "../hostedSandboxPricing";
 import {
-  COMPETITOR_PRICING_BENCHMARKS,
   DEPLOYMENT_AND_STATE_RATES,
   HOSTED_SANDBOX_COPY,
   HOSTED_SANDBOX_DIMENSIONS,
@@ -16,7 +15,6 @@ import {
   SANDBOX_GPU_TIERS,
   UNIFIED_PLANS,
   SECURITY_PACK_ADDON,
-  calculateFullStackEstimate,
   calculateHostedSandboxCost,
   estimateMonthlySpend,
   estimateSandboxSizeHourlyUsd,
@@ -26,13 +24,12 @@ describe("Unified Master Pricing V2 constants", () => {
   it("never names an Omega 2.x version (Omega is 1.x)", () => {
     expect(hostedSandboxPricingSource).not.toMatch(/Omega\s*2(\.\d+)?/i);
     expect(JSON.stringify(hostedSandboxPricing)).not.toMatch(/Omega\s*2/i);
-    expect(COMPETITOR_PRICING_BENCHMARKS.omega.name).toBe("Omega (Future AGI)");
     expect(HOSTED_SANDBOX_COPY.sectionDescription).toContain(
       "across Future AGI & Omega surfaces",
     );
   });
 
-  it("defines the 4-plan $0/seat ladder, active-only compute rates, 9 GPU tiers, Gateway/MCP & Living Memory rates", () => {
+  it("defines the 4-plan ladder, active-only compute rates, 9 GPU tiers, Gateway/MCP & Living Memory rates", () => {
     expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.048);
     expect(HOSTED_SANDBOX_RATES.cpuUsdPerVcpuSecond).toBe(0.00001333);
     expect(HOSTED_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.015);
@@ -112,9 +109,6 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(DEPLOYMENT_AND_STATE_RATES.mcpManagedOauthUsdPer1kCalls).toBe(1.5);
     expect(DEPLOYMENT_AND_STATE_RATES.gatewayByokMarkupPct).toBe(0);
     expect(DEPLOYMENT_AND_STATE_RATES.gatewayRequestFeeUsd).toBe(0);
-    expect(COMPETITOR_PRICING_BENCHMARKS.vercel.referenceContainerHourUsd).toBe(
-      0.3408,
-    );
     expect(Object.isFrozen(HOSTED_SANDBOX_RATES)).toBe(true);
     expect(Object.isFrozen(HOSTED_SANDBOX_PLANS)).toBe(true);
     expect(Object.isFrozen(HOSTED_SANDBOX_COPY)).toBe(true);
@@ -165,44 +159,6 @@ describe("Unified Master Pricing V2 constants", () => {
     expect(estimateSandboxSizeHourlyUsd(0.5, 1024)).toBe(0.039);
   });
 
-  it("computes full-stack sandbox + GPU + deployment + managed state estimates and idle auto-pause = $0", () => {
-    const prod = calculateFullStackEstimate({
-      sandboxVcpuHours: 200,
-      sandboxGibHours: 400,
-      gpuTierId: "h100",
-      gpuHours: 10,
-      deploymentVcpuHours: 100,
-      deploymentGibHours: 200,
-      managedMemoryGb: 3,
-      managedPostgresCuHours: 80,
-      managedKvCommandsK: 1000,
-      teamSeats: 5,
-    });
-
-    expect(prod.sandboxUsd).toBe(15.6);
-    expect(prod.gpuUsd).toBe(34.9);
-    expect(prod.deploymentComputeUsd).toBe(7.8);
-    expect(prod.stateLayerUsd).toBe(3.93);
-    expect(prod.totalUsd).toBe(62.23);
-    expect(prod.comparison.langsmithSeatCostUsd).toBe(195);
-    expect(prod.comparison.vercelSeatCostUsd).toBe(100);
-    expect(prod.comparison.savingsVsVercelPct).toBeGreaterThan(35);
-    expect(prod.comparison.savingsVsModalPct).toBeGreaterThan(15);
-
-    const paused = calculateFullStackEstimate({
-      sandboxVcpuHours: 200,
-      sandboxGibHours: 400,
-      gpuTierId: "h100",
-      gpuHours: 10,
-      deploymentVcpuHours: 100,
-      deploymentGibHours: 200,
-      paused: true,
-    });
-    expect(paused.sandboxUsd).toBe(0);
-    expect(paused.gpuUsd).toBe(0);
-    expect(paused.deploymentComputeUsd).toBe(0);
-    expect(paused.totalUsd).toBe(0);
-  });
 });
 
 describe("estimateMonthlySpend pure math", () => {

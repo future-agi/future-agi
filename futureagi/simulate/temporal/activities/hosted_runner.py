@@ -374,7 +374,8 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
 
 async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
     try:
-        await asyncio.wait_for(_child_semaphore.acquire(), timeout=timeout)
+        async with asyncio.timeout(timeout):
+            await _child_semaphore.acquire()
         return True
     except TimeoutError:
         return False
@@ -383,10 +384,8 @@ async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
 async def _acquire_child_slot() -> None:
     while True:
         try:
-            await asyncio.wait_for(
-                _child_semaphore.acquire(),
-                timeout=_CHILD_SLOT_HEARTBEAT_SECONDS,
-            )
+            async with asyncio.timeout(_CHILD_SLOT_HEARTBEAT_SECONDS):
+                await _child_semaphore.acquire()
             return
         except TimeoutError:
             activity.heartbeat("waiting_for_child_slot")
