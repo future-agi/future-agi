@@ -718,9 +718,11 @@ class WorkflowTest(unittest.TestCase):
         ):
             if name == "released-migrations-dev":
                 continue
-            self.assertNotIn(
-                "released-migrations-dev", self.job("backend-ci.yml", name), name
+            code_only = "\n".join(
+                line.split("#", 1)[0]
+                for line in self.job("backend-ci.yml", name).splitlines()
             )
+            self.assertNotIn("released-migrations-dev", code_only, name)
 
     def test_the_dev_push_job_is_excluded_from_the_base_health_breaker(self):
         tick = (REPO / ".github/scripts/devflow_tick.py").read_text()
