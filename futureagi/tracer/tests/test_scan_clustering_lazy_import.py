@@ -1,26 +1,34 @@
-"""Unit tests verifying scan_clustering defers embedding_manager import and feed baseline fails open."""
+"""Tests for deferred embedding_manager import in scan_clustering and fail-open baseline lookup."""
 
 from __future__ import annotations
 
+import ast
 import importlib
-import importlib.abc
 import sys
 import types
+from importlib.abc import MetaPathFinder
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 
-class _BlockingFinder(importlib.abc.MetaPathFinder):
-    def __init__(self, blocked: str) -> None:
-        self._blocked = blocked
 
-    def find_spec(self, fullname: str, path=None, target=None):
-        if fullname == self._blocked or fullname.startswith(f"{self._blocked}."):
-            raise ImportError(f"blocked optional dependency: {fullname}")
+class _BlockingFinder(MetaPathFinder):
+    """Meta-path finder that raises ImportError for a blocked module prefix."""
+
+    def __init__(self, blocked_prefix: str) -> None:
+        self._blocked_prefix = blocked_prefix
+
+    def find_spec(self, fullname: str, path: object = None, target: object = None):
+        if fullname == self._blocked_prefix or fullname.startswith(
+            f"{self._blocked_prefix}."
+        ):
+            raise ImportError(f"blocked optional import: {fullname}")
         return None
 
 
-def _stub_scan_clustering_deps() -> dict[str, types.ModuleType | None]:
+def _stub_scan_clustering_deps(monkeypatch: pytest.MonkeyPatch) -> None:
     stub_names = [
         "django",
         "django.db",
@@ -44,50 +52,39 @@ def _stub_scan_clustering_deps() -> dict[str, types.ModuleType | None]:
         "tracer.utils",
         "tracer.utils.semantic_conventions",
     ]
-    saved: dict[str, types.ModuleType | None] = {}
+    if "structlog" not in stub_names:
+        stub_names.append("structlog")
     for name in stub_names:
-        saved[name] = sys.modules.get(name)
         mod = types.ModuleType(name)
         mod.__getattr__ = lambda _attr: MagicMock()  # type: ignore[method-assign]
-        sys.modules[name] = mod
-    return saved
+        monkeypatch.setitem(sys.modules, name, mod)
 
 
-def _restore_modules(saved: dict[str, types.ModuleType | None]) -> None:
-    for name, prev in saved.items():
-        if prev is None:
-            sys.modules.pop(name, None)
-        else:
-            sys.modules[name] = prev
-
-
-def test_importing_scan_clustering_does_not_eagerly_import_embedding_manager() -> None:
+def test_importing_scan_clustering_does_not_eagerly_import_embedding_manager(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     target = "tracer.queries.scan_clustering"
     blocked = "agentic_eval.core.embeddings"
-    saved = _stub_scan_clustering_deps()
-    saved[target] = sys.modules.pop(target, None)
+    _stub_scan_clustering_deps(monkeypatch)
+    monkeypatch.delitem(sys.modules, target, raising=False)
     for key in list(sys.modules):
         if key == blocked or key.startswith(f"{blocked}."):
-            saved[key] = sys.modules.pop(key)
+            monkeypatch.delitem(sys.modules, key, raising=False)
 
     finder = _BlockingFinder(blocked)
-    sys.meta_path.insert(0, finder)
-    try:
-        mod = importlib.import_module(target)
-        assert callable(mod.find_success_trace_baseline)
-        assert callable(mod.get_cluster_trace_embeddings)
-    finally:
-        sys.meta_path.remove(finder)
-        _restore_modules(saved)
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+    mod = importlib.import_module(target)
+    assert callable(mod.find_success_trace_baseline)
+    assert callable(mod.get_cluster_trace_embeddings)
 
 
-def test_embed_texts_lazily_imports_model_manager() -> None:
+def test_embed_texts_lazily_imports_model_manager(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     target = "tracer.queries.scan_clustering"
     em_name = "agentic_eval.core.embeddings.embedding_manager"
-    saved = _stub_scan_clustering_deps()
-    saved[target] = sys.modules.pop(target, None)
-    for name in ("agentic_eval.core.embeddings", em_name):
-        saved[name] = sys.modules.get(name)
+    _stub_scan_clustering_deps(monkeypatch)
+    monkeypatch.delitem(sys.modules, target, raising=False)
 
     calls: list[str] = []
 
@@ -100,20 +97,17 @@ def test_embed_texts_lazily_imports_model_manager() -> None:
     em_mod.model_manager = SimpleNamespace(  # type: ignore[attr-defined]
         text_model=_fake_embed
     )
-    sys.modules["agentic_eval.core.embeddings"] = em_pkg
-    sys.modules[em_name] = em_mod
-    try:
-        mod = importlib.import_module(target)
-        assert mod.embed_texts(["hi", "hello"]) == [[2.0], [5.0]]
-        assert calls == ["hi", "hello"]
-    finally:
-        _restore_modules(saved)
+    monkeypatch.setitem(sys.modules, "agentic_eval.core.embeddings", em_pkg)
+    monkeypatch.setitem(sys.modules, em_name, em_mod)
+
+    mod = importlib.import_module(target)
+    assert mod.embed_texts(["hi", "hello"]) == [[2.0], [5.0]]
+    assert calls == ["hi", "hello"]
 
 
-def test_passing_baseline_trace_ids_degrades_gracefully_on_import_error() -> None:
-    import ast
-    from pathlib import Path
-
+def test_passing_baseline_trace_ids_degrades_gracefully_on_import_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     feed_path = Path(__file__).resolve().parents[1] / "queries" / "feed.py"
     tree = ast.parse(feed_path.read_text(encoding="utf-8"), filename=str(feed_path))
     fn_nodes: list[ast.stmt] = [
@@ -135,15 +129,10 @@ def test_passing_baseline_trace_ids_degrades_gracefully_on_import_error() -> Non
         compile(ast.Module(body=fn_nodes, type_ignores=[]), str(feed_path), "exec"), ns
     )
 
-    saved_sc = sys.modules.pop("tracer.queries.scan_clustering", None)
+    monkeypatch.delitem(sys.modules, "tracer.queries.scan_clustering", raising=False)
     finder = _BlockingFinder("tracer.queries.scan_clustering")
-    sys.meta_path.insert(0, finder)
-    try:
-        fn = ns["_passing_baseline_trace_ids"]
-        assert callable(fn)
-        assert fn("cluster-1", "proj-1", ["t-1"]) == []
-        assert len(warnings) == 1
-    finally:
-        sys.meta_path.remove(finder)
-        if saved_sc is not None:
-            sys.modules["tracer.queries.scan_clustering"] = saved_sc
+    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
+    fn = ns["_passing_baseline_trace_ids"]
+    assert callable(fn)
+    assert fn("cluster-1", "proj-1", ["t-1"]) == []
+    assert len(warnings) == 1
