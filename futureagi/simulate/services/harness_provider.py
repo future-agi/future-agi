@@ -8637,11 +8637,9 @@ class HostedHarnessProvider:
                 and int(getattr(settings, "ALK_E2B_MAX_TTL_SECONDS", 0)) > 0
             )
         elif provider == "boxd":
-            configured = bool(
-                getattr(settings, "BOXD_API_KEY", "")
-                and runtime_name
-                and runtime_build_id
-            )
+            from simulate.services.hosted_sandbox.boxd import configuration_problem
+
+            configured = configuration_problem() is None
         else:
             configured = bool(getattr(settings, "DAYTONA_API_KEY", "") and runtime_name)
         # Daytona and E2B expose callbacks through the platform relay; the provider-specific

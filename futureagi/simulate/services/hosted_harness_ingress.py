@@ -165,12 +165,10 @@ def hosted_runner_preflight_blockers() -> list[dict[str, object]]:
             )
         )
     elif provider == "boxd":
+        from simulate.services.hosted_sandbox.boxd import configuration_problem
+
         sdk_installed = importlib.util.find_spec("boxd") is not None
-        configured = bool(
-            str(getattr(settings, "BOXD_API_KEY", "") or "").strip()
-            and str(getattr(settings, "ALK_BOXD_SNAPSHOT", "") or "").strip()
-            and str(getattr(settings, "ALK_BOXD_SNAPSHOT_DIGEST", "") or "").strip()
-        )
+        configured = configuration_problem() is None
     else:
         sdk_installed = True
         configured = False

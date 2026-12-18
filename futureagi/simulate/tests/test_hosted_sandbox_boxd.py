@@ -1247,10 +1247,23 @@ def test_boxd_configured_is_a_ready_hosted_runner(boxd, settings):
 
 
 @pytest.mark.parametrize(
-    "missing", ["BOXD_API_KEY", "ALK_BOXD_SNAPSHOT", "ALK_BOXD_SNAPSHOT_DIGEST"]
+    ("name", "value"),
+    [
+        ("BOXD_API_KEY", ""),
+        ("ALK_BOXD_SNAPSHOT", ""),
+        ("ALK_BOXD_SNAPSHOT_DIGEST", ""),
+        ("ALK_BOXD_SNAPSHOT_DIGEST", "sha256:abc"),
+        ("ALK_BOXD_SNAPSHOT_DIGEST", DIGEST + "\n"),
+    ],
 )
-def test_boxd_preflight_names_a_missing_setting(boxd, settings, missing):
-    settings.HARNESS_PUBLIC_BASE_URL = "https://api.selfhost.example"
-    setattr(settings, missing, " ")
+def test_boxd_readiness_agrees_with_the_provider(boxd, settings, name, value):
+    from simulate.services.harness_provider import HostedHarnessProvider
 
+    settings.HARNESS_PUBLIC_BASE_URL = "https://api.selfhost.example"
+    setattr(settings, name, value)
+
+    # A setting the provider refuses is not reported ready anywhere.
+    with pytest.raises(SandboxProviderConfigurationError):
+        BoxdSandboxRuntimeProvider()
     assert "sandbox_provider_not_configured" in _preflight_codes()
+    assert HostedHarnessProvider().health()["configured"] is False

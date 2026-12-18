@@ -131,6 +131,25 @@ PUBLIC_INGRESS_UNSUPPORTED = (
 )
 
 
+def configuration_problem() -> str | None:
+    """What keeps the boxd provider from starting with these settings, or None. Readiness
+    checks ask this too, so they agree with the provider. Reads settings only: the SDK's
+    presence is checked apart."""
+    api_key = str(getattr(settings, "BOXD_API_KEY", "") or "")
+    snapshot = str(getattr(settings, "ALK_BOXD_SNAPSHOT", "") or "")
+    digest = str(getattr(settings, "ALK_BOXD_SNAPSHOT_DIGEST", "") or "")
+    if not api_key or not snapshot or not digest:
+        return (
+            "BOXD_API_KEY, ALK_BOXD_SNAPSHOT, and ALK_BOXD_SNAPSHOT_DIGEST are required"
+        )
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        return (
+            "ALK_BOXD_SNAPSHOT_DIGEST must be the sha256: image ID of the "
+            f"{CONTAINER} container in ALK_BOXD_SNAPSHOT"
+        )
+    return None
+
+
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
     from boxd import errors
 
@@ -743,20 +762,14 @@ class BoxdSandboxRuntimeProvider(SandboxRuntimeProvider):
         except ImportError as exc:
             raise SandboxProviderUnavailableError("boxd", "boxd") from exc
 
+        problem = configuration_problem()
+        if problem is not None:
+            raise SandboxProviderConfigurationError(problem)
         api_key = str(getattr(settings, "BOXD_API_KEY", "") or "")
         self.runtime_name = str(getattr(settings, "ALK_BOXD_SNAPSHOT", "") or "")
         self.runtime_digest = str(
             getattr(settings, "ALK_BOXD_SNAPSHOT_DIGEST", "") or ""
         )
-        if not api_key or not self.runtime_name or not self.runtime_digest:
-            raise SandboxProviderConfigurationError(
-                "BOXD_API_KEY, ALK_BOXD_SNAPSHOT, and ALK_BOXD_SNAPSHOT_DIGEST are required"
-            )
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", self.runtime_digest):
-            raise SandboxProviderConfigurationError(
-                "ALK_BOXD_SNAPSHOT_DIGEST must be the sha256: image ID of the "
-                f"{CONTAINER} container in ALK_BOXD_SNAPSHOT"
-            )
         self.name_prefix = str(
             getattr(settings, "BOXD_MACHINE_NAME_PREFIX", "futureagi-") or ""
         )
