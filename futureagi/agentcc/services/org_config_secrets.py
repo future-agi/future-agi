@@ -25,6 +25,7 @@ compares URLs.
 import copy
 import re
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
@@ -1333,3 +1334,68 @@ def scrub_existing_guardrail_secrets(organization=None) -> dict[str, int]:
         "rows_scrubbed": rows_scrubbed,
         "secrets_migrated": secrets_migrated,
     }
+
+
+MASK_STEM = "__encrypted__"
+_MASK_FINGERPRINT_LEN = 16
+_MASK_TOKEN_RE = re.compile(
+    re.escape(MASK_STEM) + rf"(?:[0-9a-f]{{{_MASK_FINGERPRINT_LEN}}})?"
+)
+_MCP_MANAGED_TOOLS_SECTIONS = ("managed_tools", "managedTools")
+
+
+def is_mask(value: object) -> bool:
+    """Return True when ``value`` is a read-back secret mask sentinel."""
+    return isinstance(value, str) and _MASK_TOKEN_RE.fullmatch(value) is not None
+
+
+def _clear_mcp_secret_leaf(container: dict[str, object], key: str) -> None:
+    """Decrypt an inline ``enc::`` ciphertext leaf in place, or drop an unreadable one."""
+    from agentcc.models.mcp_credential import _is_fernet_token
+    from agentcc.services.credential_manager import ENCRYPTED_PREFIX, decrypt_token
+
+    value = container.get(key)
+    if not isinstance(value, str) or not value.startswith(ENCRYPTED_PREFIX):
+        return
+    try:
+        container[key] = decrypt_token(value)
+    except Exception:  # noqa: BLE001 - unreadable ciphertext is dropped rather than sent literally
+        if _is_fernet_token(value[len(ENCRYPTED_PREFIX) :]):
+            del container[key]
+
+
+def clear_mcp_secrets(mcp):
+    """Return a deep copy of an ``mcp`` section with inline ``enc::`` secrets decrypted.
+
+    Well-formed Fernet tokens that cannot be decrypted with the current key are
+    removed (matching push behavior), while clear values are preserved as-is.
+    The input ``mcp`` mapping is never mutated.
+    """
+    if not isinstance(mcp, Mapping):
+        return mcp
+    clear = copy.deepcopy(dict(mcp))
+    servers = clear.get("servers")
+    if isinstance(servers, dict):
+        for server in servers.values():
+            if not isinstance(server, dict):
+                continue
+            auth = server.get("auth")
+            if isinstance(auth, dict):
+                for key in ("token", "key"):
+                    if key in auth:
+                        _clear_mcp_secret_leaf(auth, key)
+            credential = server.get("credential")
+            secret = credential.get("secret") if isinstance(credential, dict) else None
+            if isinstance(secret, dict) and "value" in secret:
+                _clear_mcp_secret_leaf(secret, "value")
+    for section in _MCP_MANAGED_TOOLS_SECTIONS:
+        managed = clear.get(section)
+        credentials = managed.get("credentials") if isinstance(managed, dict) else None
+        if isinstance(credentials, dict):
+            for entry in credentials.values():
+                if not isinstance(entry, dict):
+                    continue
+                secret = entry.get("secret")
+                if isinstance(secret, dict) and "value" in secret:
+                    _clear_mcp_secret_leaf(secret, "value")
+    return clear

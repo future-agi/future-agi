@@ -145,3 +145,38 @@ func TestAuthoringOutboxMetricsStartAtZero(t *testing.T) {
 		}
 	}
 }
+
+// The gateway's shutdown calls CloseContext, not Close, so the last delivery
+// of queued authoring usage must happen there, within the caller's deadline.
+func TestCloseContextDeliversQueuedAuthoringUsage(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR unset")
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	defer rdb.Close()
+	ctx := context.Background()
+	var delivered atomic.Int32
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload logFlushPayload
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		delivered.Add(int32(len(payload.Logs)))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer hook.Close()
+	o := NewAuthoringOutbox(rdb, "test:authoring:"+time.Now().Format("150405.000000000")+":", hook.URL, "secret")
+	defer rdb.Del(ctx, o.queue)
+	if err := o.Put(TraceRecord{RequestID: "at-shutdown", PromptTokens: 100}); err != nil {
+		t.Fatal(err)
+	}
+	p := New(config.RequestLoggingConfig{}, nil)
+	p.SetAuthoringOutbox(o)
+	closeCtx, cancel := context.WithTimeout(ctx, shutdownFlushTimeout)
+	defer cancel()
+	p.CloseContext(closeCtx)
+	if delivered.Load() != 1 || rdb.HLen(ctx, o.queue).Val() != 0 {
+		t.Fatalf("shutdown left authoring usage undelivered: delivered=%d queued=%d", delivered.Load(), rdb.HLen(ctx, o.queue).Val())
+	}
+}

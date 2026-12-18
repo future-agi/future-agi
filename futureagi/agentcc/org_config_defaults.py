@@ -1,17 +1,24 @@
-DEFAULT_COST_TRACKING = {"enabled": True}
+import math
+from typing import Any
 
-DEFAULT_CACHE = {
+DEFAULT_COST_TRACKING: dict[str, Any] = {"enabled": True}
+
+DEFAULT_CACHE: dict[str, Any] = {
     "enabled": False,
     "default_ttl": 300,
     "max_entries": 10000,
 }
 
+MIN_SEMANTIC_THRESHOLD = 0.50
+MAX_SEMANTIC_THRESHOLD = 1.00
+SEMANTIC_THRESHOLD_ERROR = "cache.semantic.threshold must be between 0.50 and 1.00"
+
 _DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
-def _coerce_ttl_seconds(value):
+def _coerce_ttl_seconds(value: object) -> int:
     if isinstance(value, bool):
-        return DEFAULT_CACHE["default_ttl"]
+        return int(DEFAULT_CACHE["default_ttl"])
     if isinstance(value, int):
         return value
     if isinstance(value, float):
@@ -22,14 +29,59 @@ def _coerce_ttl_seconds(value):
             return int(v)
         if len(v) >= 2 and v[-1] in _DURATION_UNITS and v[:-1].isdigit():
             return int(v[:-1]) * _DURATION_UNITS[v[-1]]
-    return DEFAULT_CACHE["default_ttl"]
+    return int(DEFAULT_CACHE["default_ttl"])
 
 
-def default_cost_tracking_config():
+def _parse_semantic_threshold(raw_threshold: object) -> float | None:
+    if isinstance(raw_threshold, bool):
+        return None
+    if isinstance(raw_threshold, (int, float, str)):
+        try:
+            parsed = float(raw_threshold)
+        except (ValueError, TypeError, OverflowError):
+            return None
+    else:
+        return None
+    if not math.isfinite(parsed):
+        return None
+    if not (MIN_SEMANTIC_THRESHOLD <= parsed <= MAX_SEMANTIC_THRESHOLD):
+        return None
+    return parsed
+
+
+def cache_semantic_threshold_error(value: object) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    semantic = value.get("semantic")
+    if not isinstance(semantic, dict):
+        return None
+    if "threshold" not in semantic or semantic["threshold"] is None:
+        return None
+    if _parse_semantic_threshold(semantic["threshold"]) is None:
+        return SEMANTIC_THRESHOLD_ERROR
+    return None
+
+
+def _normalize_semantic_config(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {"enabled": False}
+    normalized: dict[str, Any] = dict(value)
+    normalized["enabled"] = normalized.get("enabled") is True
+    raw_threshold = normalized.get("threshold")
+    if raw_threshold is not None:
+        parsed = _parse_semantic_threshold(raw_threshold)
+        if parsed is not None:
+            normalized["threshold"] = parsed
+        else:
+            normalized.pop("threshold", None)
+    return normalized
+
+
+def default_cost_tracking_config() -> dict[str, Any]:
     return DEFAULT_COST_TRACKING.copy()
 
 
-def normalize_cost_tracking_config(value):
+def normalize_cost_tracking_config(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         value = {}
     normalized = value.copy()
@@ -37,14 +89,14 @@ def normalize_cost_tracking_config(value):
     return normalized
 
 
-def default_cache_config():
-    return DEFAULT_CACHE.copy()
+def default_cache_config() -> dict[str, Any]:
+    return {**DEFAULT_CACHE, "semantic": {"enabled": False}}
 
 
-def normalize_cache_config(value):
+def normalize_cache_config(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         value = {}
-    normalized = value.copy()
+    normalized: dict[str, Any] = value.copy()
     for alias in ("defaultTtl", "defaultTTL"):
         if "default_ttl" not in normalized and alias in normalized:
             normalized["default_ttl"] = normalized[alias]
@@ -53,6 +105,7 @@ def normalize_cache_config(value):
     for key, default in DEFAULT_CACHE.items():
         normalized.setdefault(key, default)
     normalized["default_ttl"] = _coerce_ttl_seconds(normalized.get("default_ttl"))
+    normalized["semantic"] = _normalize_semantic_config(normalized.get("semantic"))
     normalized.pop("defaultTtl", None)
     normalized.pop("defaultTTL", None)
     normalized.pop("maxEntries", None)

@@ -295,25 +295,54 @@ const shutdownFlushTimeout = 4 * time.Second
 // last, bounded attempt to deliver the request logs still buffered for the
 // webhook.
 func (p *Plugin) Close() {
-	if p.authoring != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushTimeout)
-		p.authoring.Flush(ctx)
-		cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushTimeout)
+	defer cancel()
+	p.CloseContext(ctx)
+}
+
+// CloseContext drains buffered trace records, flushes webhook request logs and
+// makes a last attempt to deliver queued authoring usage, all bounded by ctx.
+// Returns promptly if ctx expires.
+func (p *Plugin) CloseContext(ctx context.Context) {
+	if p == nil {
+		return
+	}
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), shutdownFlushTimeout)
+		defer cancel()
 	}
 	var wg sync.WaitGroup
+	if p.authoring != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.authoring.Flush(ctx)
+		}()
+	}
 	if p.flusher != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), shutdownFlushTimeout)
-			defer cancel()
 			p.flusher.Close(ctx)
 		}()
 	}
 	if p.emitter != nil {
-		p.emitter.Close()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.emitter.Close()
+		}()
 	}
-	wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // Dropped returns the cumulative count of request log records dropped by the flusher.
