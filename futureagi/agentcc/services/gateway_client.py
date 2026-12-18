@@ -206,6 +206,21 @@ class GatewayClient:
     def revoke_key(self, key_id):
         return self._request("DELETE", f"/-/keys/{key_id}")
 
+    def import_committed_key(self, payload):
+        """Import one committed key hash and return True when the gateway accepted it."""
+        res = self.import_keys([payload])
+        return isinstance(res, dict) and not res.get("error")
+
+    def revoke_key_confirmed(self, key_id):
+        """Revoke a gateway key and return True when the gateway accepted or had already removed it."""
+        try:
+            self.revoke_key(key_id)
+            return True
+        except GatewayClientError as exc:
+            if exc.status_code == 404:
+                return True
+            return False
+
     def import_keys(self, keys):
         """Load keys the gateway lacks, by hash; see gateway_key_payload."""
         body = ImportKeysRequest(keys=keys).model_dump(exclude_none=True)
@@ -336,6 +351,10 @@ class GatewayClient:
             f"/-/batches/{quote(batch_id, safe='')}",
             params=self._batch_lookup_params(batch_id, org_id),
         )
+
+    def list_delegated_batches(self):
+        """List batches tracked on the gateway for reconciliation."""
+        return self._request("GET", "/-/batches")
 
     def cancel_batch(self, batch_id, org_id=None):
         return self._request(
