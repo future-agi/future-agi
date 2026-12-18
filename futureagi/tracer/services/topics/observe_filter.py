@@ -14,10 +14,17 @@ list deadline wrappers expect ``@action`` to sit directly on the handler.
 
 An unknown topic, a topic of another project, or Topics off for the caller
 leaves the list as it is, with no ``topic_filter`` in the response.
+
+The parameter may carry a slice of the topic after it, as Explore's views
+open one: ``;outcome=unresolved`` (how the unit ended), ``;signal=reasked``
+(a behaviour users showed) or ``;attr.prompt_version=v2.4`` (a group of one
+attribute). The list then holds the topic's units in that slice, and the
+meta names it (``topic_filter.slice``) for the page's chips.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -42,12 +49,44 @@ SESSIONS = "sessions"
 TRACES = "traces"
 SUB_TOPIC_SEPARATOR = " › "
 _DATE_COLUMNS = ("created_at", "start_time")
+# A slice of the topic after it: how its units ended, a behaviour users
+# showed, or a group of one attribute (``attr.prompt_version=v2.4``).
+SLICE_SEPARATOR = ";"
+ATTR_PREFIX = "attr."
+ATTR_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}$")
+SLICE_VALUE_CHARS = 64
+OUTCOME_BUCKETS = ("resolved", "partial", "escalated", "unresolved", "unclear")
+SIGNALS = ("reasked", "corrected", "left_mid", "asked_human")
+
+
+def parse_topic_slice(param) -> dict:
+    """The slice after the topic in ``<lens>:<topic_uuid>;outcome=…;signal=…;
+    attr.<key>=…``: {"outcome": bucket, "signal": behaviour, "attrs": {key:
+    value}}, each only when given and well formed; {} for none."""
+    _, *parts = str(param or "").split(SLICE_SEPARATOR)
+    found: dict = {}
+    for part in parts:
+        key, sep, value = part.partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or not value or len(value) > SLICE_VALUE_CHARS:
+            continue
+        if key == "outcome" and value in OUTCOME_BUCKETS:
+            found["outcome"] = value
+        elif key == "signal" and value in SIGNALS:
+            found["signal"] = value
+        elif key.startswith(ATTR_PREFIX):
+            name = key[len(ATTR_PREFIX) :]
+            # No "__": the name is one key of the reading's attributes.
+            if ATTR_KEY.match(name) and "__" not in name:
+                found.setdefault("attrs", {})[name] = value
+    return found
 
 
 def parse_topic_param(param) -> tuple[str, str] | None:
     """``(lens, topic uuid)`` from ``<lens>:<topic_uuid>`` (split at the last
-    colon, so a lens id may hold one); None for anything else."""
-    text = str(param or "").strip()
+    colon, so a lens id may hold one), with any slice after it left out;
+    None for anything else."""
+    text = str(param or "").split(SLICE_SEPARATOR)[0].strip()
     lens, sep, topic = text.rpartition(":")
     if not sep or not lens or len(lens) > LENS_CHARS:
         return None
@@ -167,16 +206,29 @@ def topic_filter_entries(
         return [], {}
     resolved = store.resolve_topic(topic)
     window = window or window_from_filters([])
-    ids, truncated = store.unit_ids_for_topic(
-        project_id, lens, str(resolved.pk), window=window, limit=MAX_IDS
-    )
-    matched = store.assignments(
+    narrowing = parse_topic_slice(topic_param)
+    in_topic = store.assignments(
         project_id,
         lens,
         window=window,
         topic_ids=[str(resolved.pk)],
         include_other=False,
-    ).count()
+    )
+    if narrowing:
+        # A slice of the topic: its units that ended that way, showed that
+        # behaviour or carried that attribute value.
+        in_topic = in_topic.filter(_slice_q(narrowing))
+        rows = list(
+            in_topic.order_by("-started_at", "unit_id").values_list(
+                "unit_id", flat=True
+            )[: MAX_IDS + 1]
+        )
+        ids, truncated = rows[:MAX_IDS], len(rows) > MAX_IDS
+    else:
+        ids, truncated = store.unit_ids_for_topic(
+            project_id, lens, str(resolved.pk), window=window, limit=MAX_IDS
+        )
+    matched = in_topic.count()
     total_sorted = store.facts(project_id, unit=unit, window=window).count()
     config = store.config_for(project_id)
     column = "session_id" if unit == SESSIONS else "trace_id"
@@ -201,9 +253,32 @@ def topic_filter_entries(
             "share": round(matched / total_sorted, 4) if total_sorted else None,
             "total_sorted": total_sorted,
             "unit_label": _unit_label(project_id, unit),
+            **({"slice": narrowing} if narrowing else {}),
         }
     }
     return entries, meta
+
+
+def _slice_q(narrowing: dict):
+    """The assignments whose facts are in the slice."""
+    from django.db.models import Q
+
+    from tracer.models.topics import OUTCOME_BUCKET
+    from tracer.services.topics.measures import signal_q
+
+    query = Q()
+    if narrowing.get("outcome"):
+        outcomes = [
+            outcome
+            for outcome, bucket in OUTCOME_BUCKET.items()
+            if bucket == narrowing["outcome"]
+        ]
+        query &= Q(fact__outcome__in=outcomes)
+    if narrowing.get("signal"):
+        query &= signal_q("fact__", narrowing["signal"])
+    for key, value in (narrowing.get("attrs") or {}).items():
+        query &= Q(**{f"fact__attrs__{key}": value})
+    return query
 
 
 def attach_topic_meta(response, meta: dict):

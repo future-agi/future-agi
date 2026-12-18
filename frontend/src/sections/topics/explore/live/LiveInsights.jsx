@@ -1194,10 +1194,23 @@ const cellButton = {
   justifyContent: "flex-end",
   "&.Mui-focusVisible": { outline: "2px solid", outlineColor: "border.focus" },
 };
-function PairsGrid({ grid, open }) {
+function PairsGrid({ grid, open, onCell }) {
   const theme = useTheme();
   const ratio = grid.mode === "ratio";
   const columns = grid.columns ?? [];
+  // A cell opens its group's sessions in the topic (onCell), else the topic.
+  const types = Object.fromEntries(
+    (grid.attributes ?? []).map((a) => [
+      a.key,
+      a.kind === "enum" ? a.type : "number",
+    ]),
+  );
+  const cellSlice = (column) =>
+    column.range || column.is_other || column.is_unset
+      ? null
+      : groupSlice(column.key, column.v, types[column.key]);
+  const openCell = (topic, column) =>
+    onCell ? onCell(topic, cellSlice(column)) : open(topic);
   const rows = (grid.rows ?? []).filter((topic) => !topic.quiet);
   if (!columns.length || !rows.length)
     return (
@@ -1304,7 +1317,7 @@ function PairsGrid({ grid, open }) {
                     <ButtonBase
                       sx={cellButton}
                       aria-label={cellTip(topic, columns[j] ?? {}, cell)}
-                      onClick={() => open(topic)}
+                      onClick={() => openCell(topic, columns[j] ?? {})}
                     >
                       {cellText(cell)}
                     </ButtonBase>
@@ -1335,9 +1348,11 @@ const GRID_SAMPLE = 60000;
 PairsGrid.propTypes = {
   grid: PropTypes.object.isRequired,
   open: PropTypes.func.isRequired,
+  // Opens a cell's group: (topic, slice or null).
+  onCell: PropTypes.func,
 };
 
-function PairsPanel({ query, open }) {
+function PairsPanel({ query, open, onCell }) {
   if (query.isLoading)
     return <Skeleton aria-label="Loading every pair" height={120} />;
   if (query.isError || failedView(query.data))
@@ -1356,15 +1371,29 @@ function PairsPanel({ query, open }) {
         No shared grid for these attributes.
       </Typography>
     );
-  return <PairsGrid grid={grid} open={open} />;
+  return <PairsGrid grid={grid} open={open} onCell={onCell} />;
 }
 PairsPanel.propTypes = {
   query: PropTypes.object.isRequired,
   open: PropTypes.func.isRequired,
+  onCell: PropTypes.func,
 };
 
 // The group a row is about: the server's own words ("Prompt v2.4"), else
 // the attribute and its value.
+const UUID_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UNSLICED_TYPES = new Set(["eval", "bool", "boolean", "number"]);
+
+// A group as a slice of its topic's sessions ("Prompt version is v2.4"):
+// one text value of a reading's attribute. A number range, a yes/no, an
+// eval, Other or no value can't be opened as one.
+function groupSlice(key, value, type) {
+  if (typeof key !== "string" || !key || UUID_KEY.test(key)) return null;
+  if (UNSLICED_TYPES.has(type)) return null;
+  if (typeof value !== "string" || !value) return null;
+  return { attrs: { [key]: value } };
+}
+
 function groupOf(item) {
   if (item.v_label) return item.v_label;
   const name = item.property?.label || item.property?.key;
@@ -1410,8 +1439,20 @@ function hurtLines(item, short) {
   ];
 }
 
-function HurtView({ data, items, open, pairs, explain }) {
+function HurtView({ data, items, open, pairs, explain, sessionsOf, units }) {
+  const navigate = useNavigate();
   const short = data.extra?.row_lens === "short";
+  const rowLens = data.extra?.row_lens || undefined;
+  // A row or cell opens its group's sessions in the topic (Topic is X ·
+  // Prompt version is v2.4) when the list can show them; else the topic.
+  const groupLink = (topic, slice) =>
+    slice ? sessionsOf?.({ ...topic, lens: rowLens }, slice) : null;
+  const openGroup = (topic, slice) => {
+    const link = groupLink(topic, slice);
+    if (link) navigate(link);
+    else open(topic);
+  };
+  const many = units?.many ?? "sessions";
   // A rate sits on a fixed 0-100% scale, so a gap looks as big as it is;
   // how often a group hits a problem is a small share, so it fits the data.
   const shares = items.flatMap((i) => [i.value, i.rest]);
@@ -1469,6 +1510,12 @@ function HurtView({ data, items, open, pairs, explain }) {
             ? `${Number(item.ratio ?? 0).toFixed(1)}x`
             : gapPoints(item);
           const marked = item === worst;
+          const slice = item.cut
+            ? null
+            : groupSlice(item.property?.key, item.v, item.property?.type);
+          const go = groupLink(item, slice)
+            ? `Click to see these ${formatCount(item.sessions ?? 0)} ${many}`
+            : openGo(item.name);
           return (
             <Box
               key={`${item.topic_id}-${i}`}
@@ -1482,9 +1529,9 @@ function HurtView({ data, items, open, pairs, explain }) {
                 },
               }}
             >
-              <RowTip lines={hurtLines(item, short)} go={openGo(item.name)}>
+              <RowTip lines={hurtLines(item, short)} go={go}>
                 <ButtonBase
-                  onClick={() => open(item)}
+                  onClick={() => openGroup(item, slice)}
                   aria-label={`${item.name}, ${group}: ${value} vs ${rest} for the rest`}
                   sx={{ ...rowStyle(HURT_COLUMNS), flex: 1, minWidth: 0 }}
                 >
@@ -1576,7 +1623,9 @@ function HurtView({ data, items, open, pairs, explain }) {
           {pairs.open ? "Hide all pairs" : "Show all pairs"}
         </Button>
       )}
-      {pairs?.open && <PairsPanel query={pairs.query} open={open} />}
+      {pairs?.open && (
+        <PairsPanel query={pairs.query} open={open} onCell={openGroup} />
+      )}
     </>
   );
 }
@@ -1587,6 +1636,9 @@ HurtView.propTypes = {
   pairs: PropTypes.object,
   // Starts a report asking why the topic is worse for the group.
   explain: PropTypes.func,
+  // The list of a slice of a topic (Sessions or Trace), or null.
+  sessionsOf: PropTypes.func,
+  units: PropTypes.object,
 };
 
 // ---- What to fix first: topics by sessions lost --------------------------
@@ -1679,8 +1731,15 @@ const FIX_WHY = {
 
 // One Fix first row: the topic, what it lost and the running share, and
 // beside it the one action its kind of fix calls for.
-function FixRow({ item, peak, worse, open, ask }) {
+function FixRow({ item, peak, worse, open, ask, sessionsOf, units }) {
+  const navigate = useNavigate();
   const kind = (item.chips ?? []).find((id) => FIX_WHY[id]);
+  // The row opens the topic's sessions that ended unresolved, when the list
+  // can show them; else the topic, at its fix.
+  const unresolved = item.topic_id
+    ? sessionsOf?.(item, { outcome: "unresolved" })
+    : null;
+  const go = () => (unresolved ? navigate(unresolved) : open(item, "fix"));
   return (
     <Box
       sx={{
@@ -1697,10 +1756,14 @@ function FixRow({ item, peak, worse, open, ask }) {
           `${formatCount(item.lost)} not served of ${formatCount(item.sessions)}${item.no_tool_escalated ? ` (${formatCount(item.no_tool_escalated)} escalated with no tool)` : ""}`,
           kind ? FIX_WHY[kind] : null,
         ]}
-        go={openGo(item.name)}
+        go={
+          unresolved
+            ? `Click to see the unresolved ${units?.many ?? "sessions"}`
+            : openGo(item.name)
+        }
       >
         <ButtonBase
-          onClick={() => open(item, "fix")}
+          onClick={go}
           aria-label={`${item.name}: ${formatCount(item.lost)} lost, ${formatPercent(item.running_share)} of everything lost so far`}
           sx={{ ...rowStyle(FIX_COLUMNS), flex: 1, minWidth: 0 }}
         >
@@ -1760,9 +1823,12 @@ FixRow.propTypes = {
   worse: PropTypes.bool,
   open: PropTypes.func.isRequired,
   ask: PropTypes.func,
+  // The list of a slice of a topic (Sessions or Trace), or null.
+  sessionsOf: PropTypes.func,
+  units: PropTypes.object,
 };
 
-function FixFirstView({ data, items, open, ask, onSort }) {
+function FixFirstView({ data, items, open, ask, onSort, sessionsOf, units }) {
   const extra = data.extra ?? {};
   const ranked = items.filter((item) => item.ranked !== false);
   const notRanked =
@@ -1824,6 +1890,8 @@ function FixFirstView({ data, items, open, ask, onSort }) {
               worse={worse(item)}
               open={open}
               ask={ask}
+              sessionsOf={sessionsOf}
+              units={units}
             />
             {i === ruleK - 1 && shown.length > ruleK && (
               <Box sx={rowDivider}>
@@ -1925,6 +1993,8 @@ FixFirstView.propTypes = {
   ask: PropTypes.func,
   // Opens the Outcome bars by most unresolved (the Others row).
   onSort: PropTypes.func,
+  sessionsOf: PropTypes.func,
+  units: PropTypes.object,
 };
 
 // ---- Where the money goes ------------------------------------------------
@@ -2268,10 +2338,14 @@ function SilentView({
             : item.silent
               ? "no_errors"
               : null;
-          // The signal's own sessions, filtered to the topic, when the
-          // list can open them; else the topic.
+          // The signal's own sessions, filtered to the topic and to the
+          // behaviour ("Users did: Re-asked"), when the list can open them;
+          // else the topic.
           const sessions = item.topic_id
-            ? sessionsOf?.({ ...item, lens: extra.row_lens || undefined })
+            ? sessionsOf?.(
+                { ...item, lens: extra.row_lens || undefined },
+                extra.signal ? { signal: extra.signal } : undefined,
+              )
             : null;
           // A quiet topic (not one where a handover is expected) can be
           // asked about directly.

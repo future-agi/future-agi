@@ -18,7 +18,12 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { useTopicFilterMeta } from "./topicFilterStore";
-import { readTopicFilter, withoutTopicFilter } from "./topicSessionsLink";
+import {
+  readTopicFilter,
+  sliceChips,
+  withTopicSlice,
+  withoutTopicFilter,
+} from "./topicSessionsLink";
 
 // Above the Sessions or Trace list opened from a topic: the "Topic is
 // <name> ×" chip (removing it shows every row again), "3,920 sessions · 7%"
@@ -96,6 +101,27 @@ function Bar({ list, filtered }) {
             {`This list shows every ${units.replace(/s$/, "")}: it can't be narrowed to ${name} yet.`}
           </Typography>
         )}
+        {/* The part of the topic Explore opened: how it ended, what users
+            did, or one group. Its × keeps the topic and the rest. */}
+        {filtered &&
+          sliceChips(filter.slice).map((chip) => (
+            <Chip
+              key={chip.key}
+              size="small"
+              variant="outlined"
+              label={chip.label}
+              onDelete={() =>
+                navigate(
+                  {
+                    pathname: location.pathname,
+                    search: withTopicSlice(location.search, chip.rest),
+                  },
+                  { replace: true },
+                )
+              }
+              sx={{ maxWidth: 360 }}
+            />
+          ))}
         {filtered && meta && Number.isFinite(meta.matched) && !meta.sorting && (
           <Tooltip title={shareTip || ""} arrow describeChild>
             <Typography

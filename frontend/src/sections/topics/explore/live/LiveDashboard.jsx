@@ -1403,9 +1403,10 @@ function ReadyDashboard({
         lensNames={Object.fromEntries(lenses.map((l) => [l.id, l.name]))}
         units={counted}
         // A row's own sessions in Sessions (Trace for traces), filtered to
-        // its topic. With the page's filters on, the topic page keeps
-        // them, so the row opens that instead.
-        sessionsOf={(item) =>
+        // its topic, and to a slice of it when one is given (how they
+        // ended, what users did, one group). With the page's filters on,
+        // the topic page keeps them, so the row opens that instead.
+        sessionsOf={(item, slice) =>
           narrowed
             ? null
             : topicSessionsLink({
@@ -1415,6 +1416,7 @@ function ReadyDashboard({
                 topicId: item.topic_id,
                 name: item.name,
                 back: topicPath({ ...item, lens: item.lens ?? lensId }),
+                slice,
               })
         }
       />
