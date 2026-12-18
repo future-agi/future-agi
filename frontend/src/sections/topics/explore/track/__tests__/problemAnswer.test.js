@@ -36,7 +36,9 @@ describe("the answer Track as topic counts", () => {
       }),
     ).toBe("No");
     expect(
-      problemAnswer({ question: "Did the agent repeat the order number back?" }),
+      problemAnswer({
+        question: "Did the agent repeat the order number back?",
+      }),
     ).toBe("No");
   });
 

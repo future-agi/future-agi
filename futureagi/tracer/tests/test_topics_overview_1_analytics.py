@@ -317,7 +317,9 @@ def test_a_topic_nothing_could_seed_says_so(observe_project):
         "finished_at": NOW.isoformat(),
         "error": "no_seed",
     }
-    added = topic(observe_project, "Flaky test retry", origin="user", sort_progress=done)
+    added = topic(
+        observe_project, "Flaky test retry", origin="user", sort_progress=done
+    )
     found = topic(observe_project, "Orders", sort_progress=done)
     many(observe_project, found, 5, 5)
     rows = rows_by_id(observe_project, compare="none")

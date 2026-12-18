@@ -362,9 +362,7 @@ export default function NewGroupingDrawer({
               <Typography variant="s1" color="text.secondary">
                 No credits on this deployment
               </Typography>
-              <InfoTip
-                title="This deployment does not bill credits. Your model provider bills the reads."
-              />
+              <InfoTip title="This deployment does not bill credits. Your model provider bills the reads." />
             </Stack>
           )}
           <Box sx={{ flex: 1 }} />
