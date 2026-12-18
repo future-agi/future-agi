@@ -16,7 +16,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOLERANCE_S = 300  # reject signatures older than 5 minutes (replays)
 TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
-SAFE_LOG_HEADERS = frozenset({"content-type", "accept", "user-agent", "traceparent", "tracestate"})
+SAFE_LOG_HEADERS = frozenset(
+    {"content-type", "accept", "user-agent", "traceparent", "tracestate"}
+)
 
 
 def arg(name, default=None):
@@ -57,7 +59,11 @@ def verify(secret, header, raw, now=None):
     if abs((now or time.time()) - t) > TOLERANCE_S:
         return "signature too old"
     want = sign(secret, t, raw)
-    return None if any(hmac.compare_digest(want, s) for s in sigs) else "signature does not match the body"
+    return (
+        None
+        if any(hmac.compare_digest(want, s) for s in sigs)
+        else "signature does not match the body"
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -68,7 +74,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")  # for Test on one row
         # Allow whatever headers the request asks for (traceparent, X-…).
         asked = self.headers.get("Access-Control-Request-Headers")
-        self.send_header("Access-Control-Allow-Headers", asked or "Content-Type, Authorization, traceparent")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            asked or "Content-Type, Authorization, traceparent",
+        )
         self.send_header("Access-Control-Expose-Headers", "traceparent")
         if traceparent:
             self.send_header("traceparent", traceparent)
@@ -86,7 +95,11 @@ class Handler(BaseHTTPRequestHandler):
             for k, v in self.headers.items()
             if k.lower() not in ("host", "content-length", "connection")
         }
-        print(json.dumps({"method": "POST", "path": self.path, "headers": sent}), file=sys.stderr, flush=True)
+        print(
+            json.dumps({"method": "POST", "path": self.path, "headers": sent}),
+            file=sys.stderr,
+            flush=True,
+        )
         tp = self.headers.get("traceparent")
         tp = tp if tp and TRACEPARENT.match(tp.strip()) else None
         if SECRET:
@@ -109,7 +122,10 @@ if __name__ == "__main__":
                     raw = json.dumps(body).encode()
                     t = int(time.time())
                     ok = verify(SECRET, f"t={t},v1={sign(SECRET, t, raw)}", raw) is None
-                    bad = verify(SECRET, f"t={t},v1={sign(SECRET, t, raw)}", raw + b" ") is not None
+                    bad = (
+                        verify(SECRET, f"t={t},v1={sign(SECRET, t, raw)}", raw + b" ")
+                        is not None
+                    )
                     assert ok and bad, "signature check failed"
                 print(json.dumps(reply(body)))
         sys.exit(0)
