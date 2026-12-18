@@ -474,7 +474,7 @@ class TestIntegrationsReencryptLifecycle:
             (AgentccEmailAlert, ("encrypted_config",)),
             (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
             (AgentccAccountPoolRecord, ("encrypted_credentials",)),
-    (AgentccSIEMDestination, ("encrypted_secret",)),
+            (AgentccSIEMDestination, ("encrypted_secret",)),
             (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
             (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
             (AgentccMCPConnectState, ("encrypted_verifier",)),

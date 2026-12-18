@@ -2952,16 +2952,14 @@ export const endpoints = {
     mcpToolCalls: apiPath("/agentcc/mcp/tool-calls/"),
     mcpToolCallsExport: apiPath("/agentcc/mcp/tool-calls/export/"),
     siemDestinations: apiPath("/agentcc/siem/destinations/"),
-    siemTestConnection: uncontractedApiPath(
-      "/agentcc/siem/destinations/test-connection/",
-    ),
+    siemTestConnection: apiPath("/agentcc/siem/destinations/test-connection/"),
     siemDestination: (id) =>
-      uncontractedApiPath("/agentcc/siem/destinations/{id}/", { id }),
-    siemDeliveries: uncontractedApiPath("/agentcc/siem/deliveries/"),
+      apiPath("/agentcc/siem/destinations/{id}/", { id }),
+    siemDeliveries: apiPath("/agentcc/siem/deliveries/"),
     siemRetryDelivery: (id) =>
-      uncontractedApiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
+      apiPath("/agentcc/siem/deliveries/{id}/retry/", { id }),
     siemDiscardDelivery: (id) =>
-      uncontractedApiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
+      apiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
     mcpToolCall: (pk) => apiPath("/agentcc/mcp/tool-calls/{id}/", { id: pk }),
     mcpConnections: apiPath("/agentcc/mcp/connect/"),
     mcpConnectionTools: (serverId) =>

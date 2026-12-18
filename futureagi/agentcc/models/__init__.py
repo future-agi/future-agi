@@ -21,6 +21,7 @@ from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
 from agentcc.models.mcp_approval import AgentccMCPApproval
 from agentcc.models.mcp_cleanup_receipt import AgentccMCPCleanupReceipt
 from agentcc.models.mcp_connect_generation import (
@@ -35,7 +36,6 @@ from agentcc.models.mcp_oauth import (
     AgentccMCPOAuthSigningKey,
     AgentccMCPRegistrationHost,
 )
-from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
 from agentcc.models.mcp_tool_call import AgentccToolCall
 from agentcc.models.mcp_tool_revision import AgentccMCPToolRevision
@@ -61,7 +61,7 @@ from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.models.session import AgentccSession
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
-from agentcc.models.siem import AgentccSIEMDestination
+from agentcc.models.siem import AgentccSIEMDelivery, AgentccSIEMDestination
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 
 __all__ = [
@@ -104,6 +104,7 @@ __all__ = [
     "AgentccWebhookEvent",
     "AgentccCustomPropertySchema",
     "AgentccRoutingPolicy",
+    "AgentccSIEMDelivery",
     "AgentccSIEMDestination",
     "AgentccEmailAlert",
     "AgentccShadowExperiment",

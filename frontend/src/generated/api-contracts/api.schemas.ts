@@ -4713,6 +4713,34 @@ export interface AgentccGuardrailPolicyApi {
   readonly updated_at?: string;
 }
 
+export interface ToolPriceRateCardApi {
+  /** @minLength 1 */
+  app_id: string;
+  tool_name: string;
+  /** @minLength 1 */
+  unit: string;
+  upstream_micros: number;
+  billed_micros: number;
+  markup_micros: number;
+  markup_bps: number;
+  free_on_failure: boolean;
+  max_micros_per_call: number;
+  vendor_pricing_url: string;
+  /** @minLength 1 */
+  last_verified_at: string;
+  /** @minLength 1 */
+  price_effective_until: string;
+}
+
+export interface ToolPriceRatesFeedResponseApi {
+  /** @minLength 1 */
+  schema: string;
+  /** @minLength 1 */
+  generated_at: string;
+  count: number;
+  cards: ToolPriceRateCardApi[];
+}
+
 /**
  * Why spending on Future AGI credits is paused, or empty: receivable_open (the organization owes for credit it already used, after a refunded or disputed payment; credit added pays it first) or dispute_open (a payment dispute is open). While paused the spendable balance is zero.
  */
@@ -5180,6 +5208,60 @@ export interface ManagedCreditStatementResponseApi {
   result: ManagedCreditStatementApi;
 }
 
+export interface ManagedToolSettingsResponseApi {
+  /** @minLength 1 */
+  workspace_id: string;
+  org_enabled: boolean;
+  workspace_override: boolean;
+  enabled: boolean;
+}
+
+export interface ManagedToolSettingsUpdateRequestApi {
+  enabled?: boolean;
+  workspace_override?: boolean;
+}
+
+export interface ManagedToolUsageRowApi {
+  /** @minLength 1 */
+  occurred_at: string;
+  /** @minLength 1 */
+  idempotency_key: string;
+  /** @minLength 1 */
+  workspace_id: string;
+  /** @minLength 1 */
+  capability: string;
+  /** @minLength 1 */
+  vendor: string;
+  /** @minLength 1 */
+  sku: string;
+  /** @minLength 1 */
+  units: string;
+  /** @minLength 1 */
+  unit: string;
+  /** @minLength 1 */
+  cost_usd: string;
+  /** @minLength 1 */
+  cost_source: string;
+  /** @minLength 1 */
+  charge_state: string;
+  /** @minLength 1 */
+  credential_type: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  agent_run_id?: string;
+  /** @minLength 1 */
+  conversation_id?: string;
+  /** @minLength 1 */
+  deployment_id?: string;
+}
+
+export interface ManagedToolUsageResponseApi {
+  results: ManagedToolUsageRowApi[];
+  /** @minLength 1 */
+  next_cursor: string;
+}
+
 export interface _ClientApi {
   /** @minLength 1 */
   client_id: string;
@@ -5442,6 +5524,202 @@ export interface MCPRegistryDeleteResultApi {
 export interface MCPRegistryDeleteResponseApi {
   status: boolean;
   result: MCPRegistryDeleteResultApi;
+}
+
+export interface MCPApprovalPrincipalApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  key_id?: string;
+  /** @minLength 1 */
+  user_id?: string;
+  /** @minLength 1 */
+  client_id?: string;
+}
+
+export type MCPApprovalApiStatus =
+  (typeof MCPApprovalApiStatus)[keyof typeof MCPApprovalApiStatus];
+
+export const MCPApprovalApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  denied: "denied",
+  used: "used",
+  expired: "expired",
+} as const;
+
+export type MCPApprovalCallApiReason =
+  (typeof MCPApprovalCallApiReason)[keyof typeof MCPApprovalCallApiReason];
+
+export const MCPApprovalCallApiReason = {
+  recorded: "recorded",
+  not_recorded: "not_recorded",
+  not_matched: "not_matched",
+  awaiting_record: "awaiting_record",
+  too_large: "too_large",
+} as const;
+
+export type MCPApprovalCallApiKind =
+  (typeof MCPApprovalCallApiKind)[keyof typeof MCPApprovalCallApiKind];
+
+export const MCPApprovalCallApiKind = {
+  fields: "fields",
+} as const;
+
+export type MCPApprovalArgumentApiType =
+  (typeof MCPApprovalArgumentApiType)[keyof typeof MCPApprovalArgumentApiType];
+
+export const MCPApprovalArgumentApiType = {
+  string: "string",
+  number: "number",
+  boolean: "boolean",
+  null: "null",
+  object: "object",
+  array: "array",
+} as const;
+
+export interface MCPApprovalArgumentApi {
+  name: string;
+  value: string;
+  type: MCPApprovalArgumentApiType;
+  non_ascii?: boolean;
+}
+
+export interface MCPApprovalCallApi {
+  recorded: boolean;
+  reason: MCPApprovalCallApiReason;
+  kind?: MCPApprovalCallApiKind;
+  /** @minLength 1 */
+  args_hash?: string;
+  fields?: MCPApprovalArgumentApi[];
+  over_limit?: boolean;
+  approvable: boolean;
+  size?: number;
+  call_id?: number;
+}
+
+export interface MCPApprovalRequesterApi {
+  /** @minLength 1 */
+  key_name?: string;
+  /** @minLength 1 */
+  key_owner?: string;
+  /** @minLength 1 */
+  user_name?: string;
+  /** @minLength 1 */
+  client_name?: string;
+  /** @minLength 1 */
+  agent_name?: string;
+}
+
+export interface MCPApprovalCallResultApi {
+  call_id: number;
+  /** @minLength 1 */
+  outcome: string;
+  recorded: boolean;
+  /** @minLength 1 */
+  message_id?: string;
+  /** @minLength 1 */
+  summary?: string;
+}
+
+export interface MCPApprovalApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  approval_id: string;
+  /** @minLength 1 */
+  org_id: string;
+  /** @minLength 1 */
+  virtual_server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  /** @minLength 1 */
+  args_hash: string;
+  /** @minLength 1 */
+  agent_run_id?: string;
+  principal: MCPApprovalPrincipalApi;
+  /** @minLength 1 */
+  readonly end_user?: string;
+  status: MCPApprovalApiStatus;
+  requested_at: string;
+  expires_at: string;
+  /** @minLength 1 */
+  decided_by?: string;
+  decided_at?: string;
+  /** @minLength 1 */
+  note?: string;
+  /** @minLength 1 */
+  decided_by_name?: string;
+  call?: MCPApprovalCallApi;
+  requested_by?: MCPApprovalRequesterApi;
+  used_call?: MCPApprovalCallResultApi;
+}
+
+export interface MCPApprovalListResultApi {
+  result: MCPApprovalApi[];
+}
+
+export interface MCPApprovalMessageApi {
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface MCPApprovalResultApi {
+  result: MCPApprovalApi;
+}
+
+export type MCPApprovalNotFoundApiType =
+  (typeof MCPApprovalNotFoundApiType)[keyof typeof MCPApprovalNotFoundApiType];
+
+export const MCPApprovalNotFoundApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type MCPApprovalNotFoundApiDetails = { [key: string]: string[] };
+
+export interface MCPApprovalNotFoundApi {
+  status?: boolean;
+  type?: MCPApprovalNotFoundApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  /** @minLength 1 */
+  message: string;
+  error?: string;
+  attr?: string;
+  details?: MCPApprovalNotFoundApiDetails;
+}
+
+export type MCPApprovalDecisionApiDecision =
+  (typeof MCPApprovalDecisionApiDecision)[keyof typeof MCPApprovalDecisionApiDecision];
+
+export const MCPApprovalDecisionApiDecision = {
+  approve: "approve",
+  deny: "deny",
+} as const;
+
+export interface MCPApprovalDecisionApi {
+  decision: MCPApprovalDecisionApiDecision;
+  /** @maxLength 1024 */
+  note?: string;
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  args_hash?: string;
 }
 
 /**
@@ -6328,6 +6606,139 @@ export interface AgentccToolCallDetailApi {
 export interface AgentccToolCallDetailResponseApi {
   status: boolean;
   result: AgentccToolCallDetailApi;
+}
+
+export type VendorBindingRequestApiVendor =
+  (typeof VendorBindingRequestApiVendor)[keyof typeof VendorBindingRequestApiVendor];
+
+export const VendorBindingRequestApiVendor = {
+  pipedream: "pipedream",
+  composio: "composio",
+} as const;
+
+export type VendorBindingRequestApiIdentityPolicy =
+  (typeof VendorBindingRequestApiIdentityPolicy)[keyof typeof VendorBindingRequestApiIdentityPolicy];
+
+export const VendorBindingRequestApiIdentityPolicy = {
+  member: "member",
+  member_or_asserted: "member_or_asserted",
+} as const;
+
+export type VendorBindingRequestApiEnvironment =
+  (typeof VendorBindingRequestApiEnvironment)[keyof typeof VendorBindingRequestApiEnvironment];
+
+export const VendorBindingRequestApiEnvironment = {
+  development: "development",
+  production: "production",
+} as const;
+
+export type VendorBindingRequestApiTools = { [key: string]: string[] };
+
+export interface VendorBindingRequestApi {
+  /**
+   * @minLength 1
+   * @pattern ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$
+   */
+  server_id: string;
+  vendor: VendorBindingRequestApiVendor;
+  credential_id: string;
+  identity_policy?: VendorBindingRequestApiIdentityPolicy;
+  /** @pattern ^[A-Za-z0-9_-]{1,128}$ */
+  project_id?: string;
+  environment?: VendorBindingRequestApiEnvironment;
+  /** @pattern ^[a-z0-9_-]{1,100}$ */
+  app_slug?: string;
+  /** @maxItems 1 */
+  toolkits?: string[];
+  tools?: VendorBindingRequestApiTools;
+  enabled?: boolean;
+}
+
+export type VendorBindingResponseApiVendor =
+  (typeof VendorBindingResponseApiVendor)[keyof typeof VendorBindingResponseApiVendor];
+
+export const VendorBindingResponseApiVendor = {
+  pipedream: "pipedream",
+  composio: "composio",
+} as const;
+
+export interface VendorBindingResponseApi {
+  id: string;
+  /** @minLength 1 */
+  server_id: string;
+  vendor: VendorBindingResponseApiVendor;
+  enabled: boolean;
+}
+
+export interface VendorErrorResponseApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message?: string;
+}
+
+export interface VendorBindingDisableRequestApi {
+  enabled: false;
+}
+
+export interface VendorBindingDisabledResponseApi {
+  id: string;
+  enabled: false;
+}
+
+export type VendorConnectionResponseApiSource =
+  (typeof VendorConnectionResponseApiSource)[keyof typeof VendorConnectionResponseApiSource];
+
+export const VendorConnectionResponseApiSource = {
+  member: "member",
+  asserted: "asserted",
+} as const;
+
+export type VendorConnectionResponseApiStatus =
+  (typeof VendorConnectionResponseApiStatus)[keyof typeof VendorConnectionResponseApiStatus];
+
+export const VendorConnectionResponseApiStatus = {
+  pending: "pending",
+  active: "active",
+  revoked: "revoked",
+  needs_reauth: "needs_reauth",
+} as const;
+
+export interface VendorConnectionResponseApi {
+  readonly id?: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  vendor: string;
+  source: VendorConnectionResponseApiSource;
+  status?: VendorConnectionResponseApiStatus;
+  gateway_purge_pending?: boolean;
+  vendor_revoke_pending?: boolean;
+  /** @maxLength 16 */
+  vendor_revoke_outcome?: string;
+  readonly created_at?: string;
+}
+
+export interface VendorConnectionsListResponseApi {
+  connections: VendorConnectionResponseApi[];
+}
+
+export interface VendorConnectRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  binding?: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  asserted_id?: string;
+}
+
+export interface VendorConnectResponseApi {
+  /** @minLength 1 */
+  connect_url: string;
 }
 
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
@@ -82748,202 +83159,6 @@ export interface WorkspaceConfigStateResponseApi {
   document: WorkspaceSettingsDocumentApi;
 }
 
-export interface MCPApprovalPrincipalApi {
-  /** @minLength 1 */
-  kind: string;
-  /** @minLength 1 */
-  key_id?: string;
-  /** @minLength 1 */
-  user_id?: string;
-  /** @minLength 1 */
-  client_id?: string;
-}
-
-export type MCPApprovalApiStatus =
-  (typeof MCPApprovalApiStatus)[keyof typeof MCPApprovalApiStatus];
-
-export const MCPApprovalApiStatus = {
-  pending: "pending",
-  approved: "approved",
-  denied: "denied",
-  used: "used",
-  expired: "expired",
-} as const;
-
-export type MCPApprovalCallApiReason =
-  (typeof MCPApprovalCallApiReason)[keyof typeof MCPApprovalCallApiReason];
-
-export const MCPApprovalCallApiReason = {
-  recorded: "recorded",
-  not_recorded: "not_recorded",
-  not_matched: "not_matched",
-  awaiting_record: "awaiting_record",
-  too_large: "too_large",
-} as const;
-
-export type MCPApprovalCallApiKind =
-  (typeof MCPApprovalCallApiKind)[keyof typeof MCPApprovalCallApiKind];
-
-export const MCPApprovalCallApiKind = {
-  fields: "fields",
-} as const;
-
-export type MCPApprovalArgumentApiType =
-  (typeof MCPApprovalArgumentApiType)[keyof typeof MCPApprovalArgumentApiType];
-
-export const MCPApprovalArgumentApiType = {
-  string: "string",
-  number: "number",
-  boolean: "boolean",
-  null: "null",
-  object: "object",
-  array: "array",
-} as const;
-
-export interface MCPApprovalArgumentApi {
-  name: string;
-  value: string;
-  type: MCPApprovalArgumentApiType;
-  non_ascii?: boolean;
-}
-
-export interface MCPApprovalCallApi {
-  recorded: boolean;
-  reason: MCPApprovalCallApiReason;
-  kind?: MCPApprovalCallApiKind;
-  /** @minLength 1 */
-  args_hash?: string;
-  fields?: MCPApprovalArgumentApi[];
-  over_limit?: boolean;
-  approvable: boolean;
-  size?: number;
-  call_id?: number;
-}
-
-export interface MCPApprovalRequesterApi {
-  /** @minLength 1 */
-  key_name?: string;
-  /** @minLength 1 */
-  key_owner?: string;
-  /** @minLength 1 */
-  user_name?: string;
-  /** @minLength 1 */
-  client_name?: string;
-  /** @minLength 1 */
-  agent_name?: string;
-}
-
-export interface MCPApprovalCallResultApi {
-  call_id: number;
-  /** @minLength 1 */
-  outcome: string;
-  recorded: boolean;
-  /** @minLength 1 */
-  message_id?: string;
-  /** @minLength 1 */
-  summary?: string;
-}
-
-export interface MCPApprovalApi {
-  /**
-   * @minLength 1
-   * @maxLength 4096
-   */
-  approval_id: string;
-  /** @minLength 1 */
-  org_id: string;
-  /** @minLength 1 */
-  virtual_server_id: string;
-  /** @minLength 1 */
-  tool: string;
-  /** @minLength 1 */
-  args_hash: string;
-  /** @minLength 1 */
-  agent_run_id?: string;
-  principal: MCPApprovalPrincipalApi;
-  /** @minLength 1 */
-  readonly end_user?: string;
-  status: MCPApprovalApiStatus;
-  requested_at: string;
-  expires_at: string;
-  /** @minLength 1 */
-  decided_by?: string;
-  decided_at?: string;
-  /** @minLength 1 */
-  note?: string;
-  /** @minLength 1 */
-  decided_by_name?: string;
-  call?: MCPApprovalCallApi;
-  requested_by?: MCPApprovalRequesterApi;
-  used_call?: MCPApprovalCallResultApi;
-}
-
-export interface MCPApprovalListResultApi {
-  result: MCPApprovalApi[];
-}
-
-export interface MCPApprovalMessageApi {
-  /** @minLength 1 */
-  message: string;
-}
-
-export interface MCPApprovalResultApi {
-  result: MCPApprovalApi;
-}
-
-export type MCPApprovalNotFoundApiType =
-  (typeof MCPApprovalNotFoundApiType)[keyof typeof MCPApprovalNotFoundApiType];
-
-export const MCPApprovalNotFoundApiType = {
-  validation_error: "validation_error",
-  authentication_error: "authentication_error",
-  payment_required: "payment_required",
-  entitlement_error: "entitlement_error",
-  permission_error: "permission_error",
-  not_found: "not_found",
-  conflict: "conflict",
-  client_error: "client_error",
-  rate_limit: "rate_limit",
-  server_error: "server_error",
-  service_unavailable: "service_unavailable",
-  timeout: "timeout",
-  api_error: "api_error",
-} as const;
-
-export type MCPApprovalNotFoundApiDetails = { [key: string]: string[] };
-
-export interface MCPApprovalNotFoundApi {
-  status?: boolean;
-  type?: MCPApprovalNotFoundApiType;
-  code?: string;
-  detail?: string;
-  result?: string;
-  /** @minLength 1 */
-  message: string;
-  error?: string;
-  attr?: string;
-  details?: MCPApprovalNotFoundApiDetails;
-}
-
-export type MCPApprovalDecisionApiDecision =
-  (typeof MCPApprovalDecisionApiDecision)[keyof typeof MCPApprovalDecisionApiDecision];
-
-export const MCPApprovalDecisionApiDecision = {
-  approve: "approve",
-  deny: "deny",
-} as const;
-
-export interface MCPApprovalDecisionApi {
-  decision: MCPApprovalDecisionApiDecision;
-  /** @maxLength 1024 */
-  note?: string;
-  /**
-   * @minLength 1
-   * @pattern ^[a-f0-9]{64}$
-   */
-  args_hash?: string;
-}
-
 export type AttachmentCompletedRecordingImportApiMimeType =
   (typeof AttachmentCompletedRecordingImportApiMimeType)[keyof typeof AttachmentCompletedRecordingImportApiMimeType];
 
@@ -83858,6 +84073,22 @@ export const AgentccManagedCreditsStatementListFormat = {
   csv: "csv",
 } as const;
 
+export type AgentccManagedToolsSettingsReadParams = {
+  workspace?: string;
+};
+
+export type AgentccManagedToolsSettingsUpdateParams = {
+  workspace?: string;
+};
+
+export type AgentccManagedToolsUsageListParams = {
+  workspace?: string;
+  from_time?: string;
+  to?: string;
+  cursor?: string;
+  limit?: string;
+};
+
 export type AgentccMcpOauthConsentsListParams = {
   scope?: AgentccMcpOauthConsentsListScope;
 };
@@ -83958,6 +84189,26 @@ export const AgentccMcpRevisionsListStatus = {
   superseded: "superseded",
   all: "all",
 } as const;
+
+export type AgentccMcpVendorConnectionsListParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+  connection_id?: string;
+  user_id?: string;
+};
+
+export type AgentccMcpVendorConnectionsDeleteParams = {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  server_id?: string;
+  connection_id?: string;
+  user_id?: string;
+};
 
 export type AgentccOrgConfigsListParams = {
   /**
@@ -96593,211 +96844,3 @@ export const WorkspaceConfigPlansListStatus = {
   partially_applied: "partially_applied",
   failed: "failed",
 } as const;
-
-export interface ToolPriceRateCardApi {
-  /** @minLength 1 */
-  app_id: string;
-  tool_name: string;
-  /** @minLength 1 */
-  unit: string;
-  upstream_micros: number;
-  billed_micros: number;
-  markup_micros: number;
-  markup_bps: number;
-  free_on_failure: boolean;
-  max_micros_per_call: number;
-  vendor_pricing_url: string;
-  /** @minLength 1 */
-  last_verified_at: string;
-  /** @minLength 1 */
-  price_effective_until: string;
-}
-export interface ToolPriceRatesFeedResponseApi {
-  /** @minLength 1 */
-  schema: string;
-  /** @minLength 1 */
-  generated_at: string;
-  count: number;
-  cards: ToolPriceRateCardApi[];
-}
-export interface ManagedToolSettingsResponseApi {
-  /** @minLength 1 */
-  workspace_id: string;
-  org_enabled: boolean;
-  workspace_override: boolean;
-  enabled: boolean;
-}
-export interface ManagedToolSettingsUpdateRequestApi {
-  enabled?: boolean;
-  workspace_override?: boolean;
-}
-export interface ManagedToolUsageRowApi {
-  /** @minLength 1 */
-  occurred_at: string;
-  /** @minLength 1 */
-  idempotency_key: string;
-  /** @minLength 1 */
-  workspace_id: string;
-  /** @minLength 1 */
-  capability: string;
-  /** @minLength 1 */
-  vendor: string;
-  /** @minLength 1 */
-  sku: string;
-  /** @minLength 1 */
-  units: string;
-  /** @minLength 1 */
-  unit: string;
-  /** @minLength 1 */
-  cost_usd: string;
-  /** @minLength 1 */
-  cost_source: string;
-  /** @minLength 1 */
-  charge_state: string;
-  /** @minLength 1 */
-  credential_type: string;
-  /** @minLength 1 */
-  status: string;
-  /** @minLength 1 */
-  agent_run_id?: string;
-  /** @minLength 1 */
-  conversation_id?: string;
-  /** @minLength 1 */
-  deployment_id?: string;
-}
-export interface ManagedToolUsageResponseApi {
-  results: ManagedToolUsageRowApi[];
-  /** @minLength 1 */
-  next_cursor: string;
-}
-export interface TraceSessionListQueryApi {
-  project_id?: string;
-  user_id?: string;
-  bookmarked?: boolean;
-  /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
-   * @minLength 1
-   */
-  filters?: string;
-  /**
-   * JSON-encoded list of sort params.
-   * @minLength 1
-   */
-  sort_params?: string;
-  /**
-   * Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.
-   * @minimum 0
-   */
-  page_number?: number;
-  /**
-   * @minimum 1
-   * @maximum 500
-   */
-  page_size?: number;
-  /**
-   * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
-   * @minLength 1
-   * @maxLength 4096
-   */
-  cursor?: string;
-  cursor_mode?: boolean;
-  interval?: string;
-  /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
-  allow_sampled?: boolean;
-}
-export interface TraceListQueryApi {
-  project_version_id: string;
-  trace_ids?: string;
-  /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
-   * @minLength 1
-   */
-  filters?: string;
-  /**
-   * JSON-encoded list of sort params.
-   * @minLength 1
-   */
-  sort_params?: string;
-  /**
-   * Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.
-   * @minimum 0
-   */
-  page_number?: number;
-  /**
-   * @minimum 1
-   * @maximum 500
-   */
-  page_size?: number;
-  /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals. */
-  allow_sampled?: boolean;
-}
-
-/**
- * Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture.
- */
-export type TraceObserveListQueryApiSimulationFilter =
-  (typeof TraceObserveListQueryApiSimulationFilter)[keyof typeof TraceObserveListQueryApiSimulationFilter];
-export const TraceObserveListQueryApiSimulationFilter = {
-  exclude: "exclude",
-  include: "include",
-  only: "only",
-} as const;
-export interface TraceObserveListQueryApi {
-  include_skill_links?: boolean;
-  /**
-   * JSON-encoded list of sort params.
-   * @minLength 1
-   */
-  sort_params?: string;
-  project_id?: string;
-  project_version_id?: string;
-  session_id?: string;
-  /**
-   * JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.
-   * @minLength 1
-   */
-  filters?: string;
-  /**
-   * Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.
-   * @minimum 0
-   */
-  page_number?: number;
-  /**
-   * @minimum 1
-   * @maximum 500
-   */
-  page_size?: number;
-  /**
-   * Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.
-   * @minLength 1
-   * @maxLength 4096
-   */
-  cursor?: string;
-  cursor_mode?: boolean;
-  /** JSON-encoded list of custom attribute keys to hydrate; only requested keys are returned. Each key resolves to its latest live span value by (start_time, span_id). Comma-separated simple keys remain supported. */
-  attribute_keys?: string;
-  /** Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget. */
-  allow_sampled?: boolean;
-  interval?: string;
-  /** Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both. */
-  simulation_filter?: TraceObserveListQueryApiSimulationFilter;
-}
-export type AgentccManagedToolsSettingsReadParams = {
-  workspace?: string;
-};
-export type AgentccManagedToolsSettingsUpdateParams = {
-  workspace?: string;
-};
-export type AgentccManagedToolsUsageListParams = {
-  workspace?: string;
-  from_time?: string;
-  to?: string;
-  cursor?: string;
-  limit?: string;
-};
-export type TracerTraceGetEvalNames200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: TraceApi[];
-};

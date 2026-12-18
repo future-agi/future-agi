@@ -8874,6 +8874,32 @@ export const AgentccGuardrailPoliciesApplyBody = zod.object({
 });
 
 /**
+ * GET /agentcc/internal/mcp/tool-price-rates/.
+ */
+
+export const AgentccInternalMcpToolPriceRatesListResponse = zod.object({
+  schema: zod.string().min(1),
+  generated_at: zod.string().min(1),
+  count: zod.number(),
+  cards: zod.array(
+    zod.object({
+      app_id: zod.string().min(1),
+      tool_name: zod.string(),
+      unit: zod.string().min(1),
+      upstream_micros: zod.number(),
+      billed_micros: zod.number(),
+      markup_micros: zod.number(),
+      markup_bps: zod.number(),
+      free_on_failure: zod.boolean(),
+      max_micros_per_call: zod.number(),
+      vendor_pricing_url: zod.string(),
+      last_verified_at: zod.string().min(1),
+      price_effective_until: zod.string().min(1),
+    }),
+  ),
+});
+
+/**
  * The org's managed credit: ledger totals, the gateway's live account,
 settings, and whether credits can be bought in this build.
  */
@@ -9605,6 +9631,74 @@ export const AgentccManagedCreditsStatementListResponse = zod.object({
   }),
 });
 
+/**
+ * GET and PUT /agentcc/managed-tools/settings/?workspace=.
+ */
+export const AgentccManagedToolsSettingsReadQueryParams = zod.object({
+  workspace: zod.guid().optional(),
+});
+
+export const AgentccManagedToolsSettingsReadResponse = zod.object({
+  workspace_id: zod.string().min(1),
+  org_enabled: zod.boolean(),
+  workspace_override: zod.boolean(),
+  enabled: zod.boolean(),
+});
+
+/**
+ * GET and PUT /agentcc/managed-tools/settings/?workspace=.
+ */
+export const AgentccManagedToolsSettingsUpdateQueryParams = zod.object({
+  workspace: zod.guid().optional(),
+});
+
+export const AgentccManagedToolsSettingsUpdateBody = zod.object({
+  enabled: zod.boolean().optional(),
+  workspace_override: zod.boolean().optional(),
+});
+
+export const AgentccManagedToolsSettingsUpdateResponse = zod.object({
+  workspace_id: zod.string().min(1),
+  org_enabled: zod.boolean(),
+  workspace_override: zod.boolean(),
+  enabled: zod.boolean(),
+});
+
+/**
+ * GET /agentcc/managed-tools/usage/?workspace=&from=&to=&cursor=&limit=.
+ */
+export const AgentccManagedToolsUsageListQueryParams = zod.object({
+  workspace: zod.guid().optional(),
+  from_time: zod.string().optional(),
+  to: zod.string().optional(),
+  cursor: zod.string().optional(),
+  limit: zod.string().optional(),
+});
+
+export const AgentccManagedToolsUsageListResponse = zod.object({
+  results: zod.array(
+    zod.object({
+      occurred_at: zod.string().min(1),
+      idempotency_key: zod.string().min(1),
+      workspace_id: zod.string().min(1),
+      capability: zod.string().min(1),
+      vendor: zod.string().min(1),
+      sku: zod.string().min(1),
+      units: zod.string().min(1),
+      unit: zod.string().min(1),
+      cost_usd: zod.string().min(1),
+      cost_source: zod.string().min(1),
+      charge_state: zod.string().min(1),
+      credential_type: zod.string().min(1),
+      status: zod.string().min(1),
+      agent_run_id: zod.string().min(1).optional(),
+      conversation_id: zod.string().min(1).optional(),
+      deployment_id: zod.string().min(1).optional(),
+    }),
+  ),
+  next_cursor: zod.string().min(1),
+});
+
 export const AgentccMcpOauthConsentReadParams = zod.object({
   request_id: zod.string(),
 });
@@ -10039,6 +10133,285 @@ export const AgentccMcpAnalyticsListResponse = zod.object({
       error_code: zod.string(),
     }),
   ),
+});
+
+export const agentccMcpApprovalsListResponseResultItemApprovalIdMax = 4096;
+
+export const AgentccMcpApprovalsListResponse = zod.object({
+  result: zod.array(
+    zod.object({
+      approval_id: zod
+        .string()
+        .min(1)
+        .max(agentccMcpApprovalsListResponseResultItemApprovalIdMax),
+      org_id: zod.string().min(1),
+      virtual_server_id: zod.string().min(1),
+      tool: zod.string().min(1),
+      args_hash: zod.string().min(1),
+      agent_run_id: zod.string().min(1).optional(),
+      principal: zod.object({
+        kind: zod.string().min(1),
+        key_id: zod.string().min(1).optional(),
+        user_id: zod.string().min(1).optional(),
+        client_id: zod.string().min(1).optional(),
+      }),
+      end_user: zod.string().min(1).optional(),
+      status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
+      requested_at: zod.iso.datetime({ offset: true }),
+      expires_at: zod.iso.datetime({ offset: true }),
+      decided_by: zod.string().min(1).optional(),
+      decided_at: zod.iso.datetime({ offset: true }).optional(),
+      note: zod.string().min(1).optional(),
+      decided_by_name: zod.string().min(1).optional(),
+      call: zod
+        .object({
+          recorded: zod.boolean(),
+          reason: zod.enum([
+            "recorded",
+            "not_recorded",
+            "not_matched",
+            "awaiting_record",
+            "too_large",
+          ]),
+          kind: zod.enum(["fields"]).optional(),
+          args_hash: zod.string().min(1).optional(),
+          fields: zod
+            .array(
+              zod.object({
+                name: zod.string(),
+                value: zod.string(),
+                type: zod.enum([
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "object",
+                  "array",
+                ]),
+                non_ascii: zod.boolean().optional(),
+              }),
+            )
+            .optional(),
+          over_limit: zod.boolean().optional(),
+          approvable: zod.boolean(),
+          size: zod.number().optional(),
+          call_id: zod.number().optional(),
+        })
+        .optional(),
+      requested_by: zod
+        .object({
+          key_name: zod.string().min(1).optional(),
+          key_owner: zod.string().min(1).optional(),
+          user_name: zod.string().min(1).optional(),
+          client_name: zod.string().min(1).optional(),
+          agent_name: zod.string().min(1).optional(),
+        })
+        .optional(),
+      used_call: zod
+        .object({
+          call_id: zod.number(),
+          outcome: zod.string().min(1),
+          recorded: zod.boolean(),
+          message_id: zod.string().min(1).optional(),
+          summary: zod.string().min(1).optional(),
+        })
+        .optional(),
+    }),
+  ),
+});
+
+export const AgentccMcpApprovalsReadParams = zod.object({
+  approval_id: zod.string(),
+});
+
+export const agentccMcpApprovalsReadResponseResultApprovalIdMax = 4096;
+
+export const AgentccMcpApprovalsReadResponse = zod.object({
+  result: zod.object({
+    approval_id: zod
+      .string()
+      .min(1)
+      .max(agentccMcpApprovalsReadResponseResultApprovalIdMax),
+    org_id: zod.string().min(1),
+    virtual_server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    args_hash: zod.string().min(1),
+    agent_run_id: zod.string().min(1).optional(),
+    principal: zod.object({
+      kind: zod.string().min(1),
+      key_id: zod.string().min(1).optional(),
+      user_id: zod.string().min(1).optional(),
+      client_id: zod.string().min(1).optional(),
+    }),
+    end_user: zod.string().min(1).optional(),
+    status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
+    requested_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1).optional(),
+    decided_at: zod.iso.datetime({ offset: true }).optional(),
+    note: zod.string().min(1).optional(),
+    decided_by_name: zod.string().min(1).optional(),
+    call: zod
+      .object({
+        recorded: zod.boolean(),
+        reason: zod.enum([
+          "recorded",
+          "not_recorded",
+          "not_matched",
+          "awaiting_record",
+          "too_large",
+        ]),
+        kind: zod.enum(["fields"]).optional(),
+        args_hash: zod.string().min(1).optional(),
+        fields: zod
+          .array(
+            zod.object({
+              name: zod.string(),
+              value: zod.string(),
+              type: zod.enum([
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "object",
+                "array",
+              ]),
+              non_ascii: zod.boolean().optional(),
+            }),
+          )
+          .optional(),
+        over_limit: zod.boolean().optional(),
+        approvable: zod.boolean(),
+        size: zod.number().optional(),
+        call_id: zod.number().optional(),
+      })
+      .optional(),
+    requested_by: zod
+      .object({
+        key_name: zod.string().min(1).optional(),
+        key_owner: zod.string().min(1).optional(),
+        user_name: zod.string().min(1).optional(),
+        client_name: zod.string().min(1).optional(),
+        agent_name: zod.string().min(1).optional(),
+      })
+      .optional(),
+    used_call: zod
+      .object({
+        call_id: zod.number(),
+        outcome: zod.string().min(1),
+        recorded: zod.boolean(),
+        message_id: zod.string().min(1).optional(),
+        summary: zod.string().min(1).optional(),
+      })
+      .optional(),
+  }),
+});
+
+export const AgentccMcpApprovalsDecisionCreateParams = zod.object({
+  approval_id: zod.string(),
+});
+
+export const agentccMcpApprovalsDecisionCreateBodyNoteDefault = ``;
+export const agentccMcpApprovalsDecisionCreateBodyNoteMax = 1024;
+
+export const agentccMcpApprovalsDecisionCreateBodyArgsHashRegExp = new RegExp(
+  "^[a-f0-9]{64}$",
+);
+
+export const AgentccMcpApprovalsDecisionCreateBody = zod.object({
+  decision: zod.enum(["approve", "deny"]),
+  note: zod
+    .string()
+    .max(agentccMcpApprovalsDecisionCreateBodyNoteMax)
+    .default(agentccMcpApprovalsDecisionCreateBodyNoteDefault),
+  args_hash: zod
+    .string()
+    .min(1)
+    .regex(agentccMcpApprovalsDecisionCreateBodyArgsHashRegExp)
+    .optional(),
+});
+
+export const agentccMcpApprovalsDecisionCreateResponseResultApprovalIdMax = 4096;
+
+export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
+  result: zod.object({
+    approval_id: zod
+      .string()
+      .min(1)
+      .max(agentccMcpApprovalsDecisionCreateResponseResultApprovalIdMax),
+    org_id: zod.string().min(1),
+    virtual_server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    args_hash: zod.string().min(1),
+    agent_run_id: zod.string().min(1).optional(),
+    principal: zod.object({
+      kind: zod.string().min(1),
+      key_id: zod.string().min(1).optional(),
+      user_id: zod.string().min(1).optional(),
+      client_id: zod.string().min(1).optional(),
+    }),
+    end_user: zod.string().min(1).optional(),
+    status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
+    requested_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1).optional(),
+    decided_at: zod.iso.datetime({ offset: true }).optional(),
+    note: zod.string().min(1).optional(),
+    decided_by_name: zod.string().min(1).optional(),
+    call: zod
+      .object({
+        recorded: zod.boolean(),
+        reason: zod.enum([
+          "recorded",
+          "not_recorded",
+          "not_matched",
+          "awaiting_record",
+          "too_large",
+        ]),
+        kind: zod.enum(["fields"]).optional(),
+        args_hash: zod.string().min(1).optional(),
+        fields: zod
+          .array(
+            zod.object({
+              name: zod.string(),
+              value: zod.string(),
+              type: zod.enum([
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "object",
+                "array",
+              ]),
+              non_ascii: zod.boolean().optional(),
+            }),
+          )
+          .optional(),
+        over_limit: zod.boolean().optional(),
+        approvable: zod.boolean(),
+        size: zod.number().optional(),
+        call_id: zod.number().optional(),
+      })
+      .optional(),
+    requested_by: zod
+      .object({
+        key_name: zod.string().min(1).optional(),
+        key_owner: zod.string().min(1).optional(),
+        user_name: zod.string().min(1).optional(),
+        client_name: zod.string().min(1).optional(),
+        agent_name: zod.string().min(1).optional(),
+      })
+      .optional(),
+    used_call: zod
+      .object({
+        call_id: zod.number(),
+        outcome: zod.string().min(1),
+        recorded: zod.boolean(),
+        message_id: zod.string().min(1).optional(),
+        summary: zod.string().min(1).optional(),
+      })
+      .optional(),
+  }),
 });
 
 /**
@@ -10939,6 +11312,218 @@ export const AgentccMcpToolCallsReadResponse = zod.object({
     arguments: zod.looseObject({}).optional(),
     result: zod.looseObject({}).optional(),
   }),
+});
+
+/**
+ * Create an MCP partner vendor binding for an org server.
+ */
+
+export const agentccMcpVendorBindingsCreateBodyServerIdRegExp = new RegExp(
+  "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+);
+export const agentccMcpVendorBindingsCreateBodyIdentityPolicyDefault = `member`;
+export const agentccMcpVendorBindingsCreateBodyProjectIdDefault = ``;
+export const agentccMcpVendorBindingsCreateBodyProjectIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const agentccMcpVendorBindingsCreateBodyEnvironmentDefault = `development`;
+export const agentccMcpVendorBindingsCreateBodyAppSlugDefault = ``;
+export const agentccMcpVendorBindingsCreateBodyAppSlugRegExp = new RegExp(
+  "^[a-z0-9_-]{1,100}$",
+);
+
+export const agentccMcpVendorBindingsCreateBodyToolkitsItemRegExp = new RegExp(
+  "^[a-z0-9_-]{1,100}$",
+);
+export const agentccMcpVendorBindingsCreateBodyToolkitsDefault = [];
+export const agentccMcpVendorBindingsCreateBodyToolkitsMax = 1;
+
+export const agentccMcpVendorBindingsCreateBodyToolsItemRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const agentccMcpVendorBindingsCreateBodyToolsMaxOne = 1000;
+
+export const agentccMcpVendorBindingsCreateBodyToolsDefault = {};
+export const agentccMcpVendorBindingsCreateBodyEnabledDefault = false;
+
+export const AgentccMcpVendorBindingsCreateBody = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .regex(agentccMcpVendorBindingsCreateBodyServerIdRegExp),
+  vendor: zod.enum(["pipedream", "composio"]),
+  credential_id: zod.guid(),
+  identity_policy: zod
+    .enum(["member", "member_or_asserted"])
+    .default(agentccMcpVendorBindingsCreateBodyIdentityPolicyDefault),
+  project_id: zod
+    .string()
+    .regex(agentccMcpVendorBindingsCreateBodyProjectIdRegExp)
+    .default(agentccMcpVendorBindingsCreateBodyProjectIdDefault),
+  environment: zod
+    .enum(["development", "production"])
+    .default(agentccMcpVendorBindingsCreateBodyEnvironmentDefault),
+  app_slug: zod
+    .string()
+    .regex(agentccMcpVendorBindingsCreateBodyAppSlugRegExp)
+    .default(agentccMcpVendorBindingsCreateBodyAppSlugDefault),
+  toolkits: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(agentccMcpVendorBindingsCreateBodyToolkitsItemRegExp),
+    )
+    .max(agentccMcpVendorBindingsCreateBodyToolkitsMax)
+    .default(agentccMcpVendorBindingsCreateBodyToolkitsDefault),
+  tools: zod
+    .record(
+      zod.string(),
+      zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .regex(agentccMcpVendorBindingsCreateBodyToolsItemRegExp),
+        )
+        .min(1)
+        .max(agentccMcpVendorBindingsCreateBodyToolsMaxOne),
+    )
+    .default(agentccMcpVendorBindingsCreateBodyToolsDefault),
+  enabled: zod
+    .boolean()
+    .default(agentccMcpVendorBindingsCreateBodyEnabledDefault),
+});
+
+/**
+ * Disable an MCP partner vendor binding.
+ */
+export const AgentccMcpVendorBindingsPartialUpdateParams = zod.object({
+  binding_id: zod.string(),
+});
+
+export const AgentccMcpVendorBindingsPartialUpdateBody = zod.object({
+  enabled: zod.literal(false),
+});
+
+export const AgentccMcpVendorBindingsPartialUpdateResponse = zod.object({
+  id: zod.guid(),
+  enabled: zod.literal(false),
+});
+
+/**
+ * Disable and delete a cleaned-up MCP partner vendor binding.
+ */
+export const AgentccMcpVendorBindingsDeleteParams = zod.object({
+  binding_id: zod.string(),
+});
+
+/**
+ * List partner vendor connections scoped to the caller or org.
+ */
+export const agentccMcpVendorConnectionsListQueryServerIdMax = 64;
+
+export const AgentccMcpVendorConnectionsListQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpVendorConnectionsListQueryServerIdMax)
+    .optional(),
+  connection_id: zod.guid().optional(),
+  user_id: zod.guid().optional(),
+});
+
+export const agentccMcpVendorConnectionsListResponseConnectionsItemVendorRevokeOutcomeMax = 16;
+
+export const AgentccMcpVendorConnectionsListResponse = zod.object({
+  connections: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      server_id: zod.string().min(1),
+      vendor: zod.string().min(1),
+      source: zod.enum(["member", "asserted"]),
+      status: zod
+        .enum(["pending", "active", "revoked", "needs_reauth"])
+        .optional(),
+      gateway_purge_pending: zod.boolean().optional(),
+      vendor_revoke_pending: zod.boolean().optional(),
+      vendor_revoke_outcome: zod
+        .string()
+        .max(
+          agentccMcpVendorConnectionsListResponseConnectionsItemVendorRevokeOutcomeMax,
+        )
+        .optional(),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
+    }),
+  ),
+});
+
+/**
+ * Disconnect matching partner vendor connections.
+ */
+export const agentccMcpVendorConnectionsDeleteQueryServerIdMax = 64;
+
+export const AgentccMcpVendorConnectionsDeleteQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpVendorConnectionsDeleteQueryServerIdMax)
+    .optional(),
+  connection_id: zod.guid().optional(),
+  user_id: zod.guid().optional(),
+});
+
+export const agentccMcpVendorConnectionsDeleteResponseConnectionsItemVendorRevokeOutcomeMax = 16;
+
+export const AgentccMcpVendorConnectionsDeleteResponse = zod.object({
+  connections: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      server_id: zod.string().min(1),
+      vendor: zod.string().min(1),
+      source: zod.enum(["member", "asserted"]),
+      status: zod
+        .enum(["pending", "active", "revoked", "needs_reauth"])
+        .optional(),
+      gateway_purge_pending: zod.boolean().optional(),
+      vendor_revoke_pending: zod.boolean().optional(),
+      vendor_revoke_outcome: zod
+        .string()
+        .max(
+          agentccMcpVendorConnectionsDeleteResponseConnectionsItemVendorRevokeOutcomeMax,
+        )
+        .optional(),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
+    }),
+  ),
+});
+
+/**
+ * Start a partner vendor connect flow for an org server.
+ */
+export const AgentccMcpVendorConnectionsConnectCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccMcpVendorConnectionsConnectCreateBodyBindingMax = 4096;
+
+export const agentccMcpVendorConnectionsConnectCreateBodyAssertedIdMax = 128;
+
+export const AgentccMcpVendorConnectionsConnectCreateBody = zod.object({
+  binding: zod
+    .string()
+    .min(1)
+    .max(agentccMcpVendorConnectionsConnectCreateBodyBindingMax)
+    .optional(),
+  asserted_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpVendorConnectionsConnectCreateBodyAssertedIdMax)
+    .optional(),
+});
+
+export const AgentccMcpVendorConnectionsConnectCreateResponse = zod.object({
+  connect_url: zod.url().min(1),
 });
 
 /**
@@ -193077,285 +193662,6 @@ export const WorkspaceConfigStateListResponse = zod.object({
           placeholders: zod.array(zod.looseObject({})).optional(),
         }),
       )
-      .optional(),
-  }),
-});
-
-export const agentccMcpApprovalsListResponseResultItemApprovalIdMax = 4096;
-
-export const AgentccMcpApprovalsListResponse = zod.object({
-  result: zod.array(
-    zod.object({
-      approval_id: zod
-        .string()
-        .min(1)
-        .max(agentccMcpApprovalsListResponseResultItemApprovalIdMax),
-      org_id: zod.string().min(1),
-      virtual_server_id: zod.string().min(1),
-      tool: zod.string().min(1),
-      args_hash: zod.string().min(1),
-      agent_run_id: zod.string().min(1).optional(),
-      principal: zod.object({
-        kind: zod.string().min(1),
-        key_id: zod.string().min(1).optional(),
-        user_id: zod.string().min(1).optional(),
-        client_id: zod.string().min(1).optional(),
-      }),
-      end_user: zod.string().min(1).optional(),
-      status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
-      requested_at: zod.iso.datetime({ offset: true }),
-      expires_at: zod.iso.datetime({ offset: true }),
-      decided_by: zod.string().min(1).optional(),
-      decided_at: zod.iso.datetime({ offset: true }).optional(),
-      note: zod.string().min(1).optional(),
-      decided_by_name: zod.string().min(1).optional(),
-      call: zod
-        .object({
-          recorded: zod.boolean(),
-          reason: zod.enum([
-            "recorded",
-            "not_recorded",
-            "not_matched",
-            "awaiting_record",
-            "too_large",
-          ]),
-          kind: zod.enum(["fields"]).optional(),
-          args_hash: zod.string().min(1).optional(),
-          fields: zod
-            .array(
-              zod.object({
-                name: zod.string(),
-                value: zod.string(),
-                type: zod.enum([
-                  "string",
-                  "number",
-                  "boolean",
-                  "null",
-                  "object",
-                  "array",
-                ]),
-                non_ascii: zod.boolean().optional(),
-              }),
-            )
-            .optional(),
-          over_limit: zod.boolean().optional(),
-          approvable: zod.boolean(),
-          size: zod.number().optional(),
-          call_id: zod.number().optional(),
-        })
-        .optional(),
-      requested_by: zod
-        .object({
-          key_name: zod.string().min(1).optional(),
-          key_owner: zod.string().min(1).optional(),
-          user_name: zod.string().min(1).optional(),
-          client_name: zod.string().min(1).optional(),
-          agent_name: zod.string().min(1).optional(),
-        })
-        .optional(),
-      used_call: zod
-        .object({
-          call_id: zod.number(),
-          outcome: zod.string().min(1),
-          recorded: zod.boolean(),
-          message_id: zod.string().min(1).optional(),
-          summary: zod.string().min(1).optional(),
-        })
-        .optional(),
-    }),
-  ),
-});
-
-export const AgentccMcpApprovalsReadParams = zod.object({
-  approval_id: zod.string(),
-});
-
-export const agentccMcpApprovalsReadResponseResultApprovalIdMax = 4096;
-
-export const AgentccMcpApprovalsReadResponse = zod.object({
-  result: zod.object({
-    approval_id: zod
-      .string()
-      .min(1)
-      .max(agentccMcpApprovalsReadResponseResultApprovalIdMax),
-    org_id: zod.string().min(1),
-    virtual_server_id: zod.string().min(1),
-    tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
-    agent_run_id: zod.string().min(1).optional(),
-    principal: zod.object({
-      kind: zod.string().min(1),
-      key_id: zod.string().min(1).optional(),
-      user_id: zod.string().min(1).optional(),
-      client_id: zod.string().min(1).optional(),
-    }),
-    end_user: zod.string().min(1).optional(),
-    status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
-    requested_at: zod.iso.datetime({ offset: true }),
-    expires_at: zod.iso.datetime({ offset: true }),
-    decided_by: zod.string().min(1).optional(),
-    decided_at: zod.iso.datetime({ offset: true }).optional(),
-    note: zod.string().min(1).optional(),
-    decided_by_name: zod.string().min(1).optional(),
-    call: zod
-      .object({
-        recorded: zod.boolean(),
-        reason: zod.enum([
-          "recorded",
-          "not_recorded",
-          "not_matched",
-          "awaiting_record",
-          "too_large",
-        ]),
-        kind: zod.enum(["fields"]).optional(),
-        args_hash: zod.string().min(1).optional(),
-        fields: zod
-          .array(
-            zod.object({
-              name: zod.string(),
-              value: zod.string(),
-              type: zod.enum([
-                "string",
-                "number",
-                "boolean",
-                "null",
-                "object",
-                "array",
-              ]),
-              non_ascii: zod.boolean().optional(),
-            }),
-          )
-          .optional(),
-        over_limit: zod.boolean().optional(),
-        approvable: zod.boolean(),
-        size: zod.number().optional(),
-        call_id: zod.number().optional(),
-      })
-      .optional(),
-    requested_by: zod
-      .object({
-        key_name: zod.string().min(1).optional(),
-        key_owner: zod.string().min(1).optional(),
-        user_name: zod.string().min(1).optional(),
-        client_name: zod.string().min(1).optional(),
-        agent_name: zod.string().min(1).optional(),
-      })
-      .optional(),
-    used_call: zod
-      .object({
-        call_id: zod.number(),
-        outcome: zod.string().min(1),
-        recorded: zod.boolean(),
-        message_id: zod.string().min(1).optional(),
-        summary: zod.string().min(1).optional(),
-      })
-      .optional(),
-  }),
-});
-
-export const AgentccMcpApprovalsDecisionCreateParams = zod.object({
-  approval_id: zod.string(),
-});
-
-export const agentccMcpApprovalsDecisionCreateBodyNoteDefault = ``;
-export const agentccMcpApprovalsDecisionCreateBodyNoteMax = 1024;
-
-export const agentccMcpApprovalsDecisionCreateBodyArgsHashRegExp = new RegExp(
-  "^[a-f0-9]{64}$",
-);
-
-export const AgentccMcpApprovalsDecisionCreateBody = zod.object({
-  decision: zod.enum(["approve", "deny"]),
-  note: zod
-    .string()
-    .max(agentccMcpApprovalsDecisionCreateBodyNoteMax)
-    .default(agentccMcpApprovalsDecisionCreateBodyNoteDefault),
-  args_hash: zod
-    .string()
-    .min(1)
-    .regex(agentccMcpApprovalsDecisionCreateBodyArgsHashRegExp)
-    .optional(),
-});
-
-export const agentccMcpApprovalsDecisionCreateResponseResultApprovalIdMax = 4096;
-
-export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
-  result: zod.object({
-    approval_id: zod
-      .string()
-      .min(1)
-      .max(agentccMcpApprovalsDecisionCreateResponseResultApprovalIdMax),
-    org_id: zod.string().min(1),
-    virtual_server_id: zod.string().min(1),
-    tool: zod.string().min(1),
-    args_hash: zod.string().min(1),
-    agent_run_id: zod.string().min(1).optional(),
-    principal: zod.object({
-      kind: zod.string().min(1),
-      key_id: zod.string().min(1).optional(),
-      user_id: zod.string().min(1).optional(),
-      client_id: zod.string().min(1).optional(),
-    }),
-    end_user: zod.string().min(1).optional(),
-    status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
-    requested_at: zod.iso.datetime({ offset: true }),
-    expires_at: zod.iso.datetime({ offset: true }),
-    decided_by: zod.string().min(1).optional(),
-    decided_at: zod.iso.datetime({ offset: true }).optional(),
-    note: zod.string().min(1).optional(),
-    decided_by_name: zod.string().min(1).optional(),
-    call: zod
-      .object({
-        recorded: zod.boolean(),
-        reason: zod.enum([
-          "recorded",
-          "not_recorded",
-          "not_matched",
-          "awaiting_record",
-          "too_large",
-        ]),
-        kind: zod.enum(["fields"]).optional(),
-        args_hash: zod.string().min(1).optional(),
-        fields: zod
-          .array(
-            zod.object({
-              name: zod.string(),
-              value: zod.string(),
-              type: zod.enum([
-                "string",
-                "number",
-                "boolean",
-                "null",
-                "object",
-                "array",
-              ]),
-              non_ascii: zod.boolean().optional(),
-            }),
-          )
-          .optional(),
-        over_limit: zod.boolean().optional(),
-        approvable: zod.boolean(),
-        size: zod.number().optional(),
-        call_id: zod.number().optional(),
-      })
-      .optional(),
-    requested_by: zod
-      .object({
-        key_name: zod.string().min(1).optional(),
-        key_owner: zod.string().min(1).optional(),
-        user_name: zod.string().min(1).optional(),
-        client_name: zod.string().min(1).optional(),
-        agent_name: zod.string().min(1).optional(),
-      })
-      .optional(),
-    used_call: zod
-      .object({
-        call_id: zod.number(),
-        outcome: zod.string().min(1),
-        recorded: zod.boolean(),
-        message_id: zod.string().min(1).optional(),
-        summary: zod.string().min(1).optional(),
-      })
       .optional(),
   }),
 });
