@@ -523,6 +523,8 @@ _ESCAPED_OR_REAL_NEWLINE_RE = re.compile(r"\n|\\n")
 _STREAM_BUDGET = 2000
 _STDOUT_PREFIX = "stdout: "
 _STDERR_PREFIX = "stderr: "
+_NO_OUTPUT = "no stdout or stderr"
+_UNTRUSTED_RESPONSE = "<untrusted_response>"
 _BLOCK_END_RE = re.compile(
     r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ (?:job|voice_run)=|"
     r"(?:ProcessRuntimeError|RuntimeValidationError): |"
@@ -633,7 +635,11 @@ def _escaped_block(rest: str) -> str:
 
 
 def _ends_block(line: str) -> bool:
-    return bool(_BLOCK_END_RE.match(line) or _BUILD_FAILED_PROCESS_RE.search(line))
+    return bool(
+        _BLOCK_END_RE.match(line)
+        or _BUILD_FAILED_PROCESS_RE.search(line)
+        or _SUBMITTED_COMMAND_EXITED_RE.search(line)
+    )
 
 
 def _stream_continues(
@@ -654,12 +660,20 @@ def _stream_continues(
 
 
 def _raw_block(first: str, lines: list[str], index: int) -> tuple[str, int]:
+    if first == _NO_OUTPUT:
+        return first, index
+    start = index
     block = [first]
+    last_stream = 0
     stream = "stderr" if first.startswith(_STDERR_PREFIX) else "stdout"
     with_stdout = stream == "stdout"
     used = len(first) - len(_STDOUT_PREFIX) + 1
+    ended = False
     while index < len(lines):
         line, suffix, _ = lines[index].partition(_GUEST_CAUSE_AGENT_SUFFIX)
+        if line.startswith(_UNTRUSTED_RESPONSE):
+            ended = True
+            break
         if _ends_block(line):
             break
         if (
@@ -668,28 +682,30 @@ def _raw_block(first: str, lines: list[str], index: int) -> tuple[str, int]:
             and used <= _STREAM_BUDGET // 2 + 1
         ):
             stream, used = "stderr", len(line) - len(_STDERR_PREFIX) + 1
-            block.append(line)
-            index += 1
-            if suffix:
+            last_stream = len(block)
+        else:
+            previous = next((kept for kept in reversed(block) if kept.strip()), "")
+            if not line.strip() and not _stream_continues(
+                lines, index + 1, stream, used, previous
+            ):
+                ended = True
                 break
-            continue
-        previous = next((kept for kept in reversed(block) if kept.strip()), "")
-        if not line.strip() and not _stream_continues(
-            lines, index + 1, stream, used, previous
-        ):
-            break
-        budget = (
-            _STREAM_BUDGET // 2
-            if stream == "stderr" and with_stdout
-            else _STREAM_BUDGET
-        )
-        if used + len(line) + 1 > budget + 1:
-            break
+            budget = (
+                _STREAM_BUDGET // 2
+                if stream == "stderr" and with_stdout
+                else _STREAM_BUDGET
+            )
+            if used + len(line) + 1 > budget + 1:
+                break
+            used += len(line) + 1
         block.append(line)
-        used += len(line) + 1
         index += 1
         if suffix:
+            ended = True
             break
+    if not ended:
+        block = block[: last_stream + 1]
+        index = start + last_stream
     return "\n".join(block), index
 
 
