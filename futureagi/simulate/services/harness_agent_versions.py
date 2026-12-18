@@ -5342,7 +5342,7 @@ def _lock_agent(definition_id: Any) -> None:
         )
 
 
-def _version_of(definition_id: Any, version_id: Any) -> AgentVersion:
+def version_of(definition_id: Any, version_id: Any) -> AgentVersion:
     """Exactly this version of the agent; 404 when it is not one of its versions."""
     version = AgentVersion.no_workspace_objects.filter(
         id=version_id, agent_definition_id=definition_id
@@ -5365,7 +5365,7 @@ def _named_version(
     requested = metadata.get(key)
     if not requested:
         return None
-    return _version_of(definition.id, requested)
+    return version_of(definition.id, requested)
 
 
 def _runtime_label(runtime: HarnessAgentVersionRuntime) -> str:
@@ -5502,7 +5502,7 @@ def bind_version(
         raise HostedHarnessError(
             "agent_not_found", "that agent no longer exists", status_code=404
         )
-    version = _version_of(definition.id, version_id)
+    version = version_of(definition.id, version_id)
     runtime = _side_row(version.id)
     if readiness == READY_ENVIRONMENT:
         if runtime is None:
@@ -5613,7 +5613,7 @@ def _bind_connected_agent(
     version: AgentVersion | None
     if version_id is not None:
         _lock_agent(definition.id)
-        version = _version_of(definition.id, version_id)
+        version = version_of(definition.id, version_id)
     else:
         # Never production again once admission resolved it: it may have moved since.
         version = (

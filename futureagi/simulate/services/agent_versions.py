@@ -31,7 +31,6 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
-    _version_of,
     bound_environments,
     create_agent_version,
     discard_agent_version,
@@ -54,6 +53,7 @@ from simulate.services.harness_agent_versions import (
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
+    version_of,
     version_provider_keys,
 )
 from simulate.services.hosted_harness import HostedHarnessError
@@ -917,7 +917,7 @@ def credentials_version(
     parent = (
         _parent(definition)
         if source_version_id is None
-        else _version_of(definition.id, source_version_id)
+        else version_of(definition.id, source_version_id)
     )
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
