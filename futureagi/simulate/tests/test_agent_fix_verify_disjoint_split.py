@@ -1,0 +1,174 @@
+"""Unit tests for disjoint verify scenario splits and FixRequest overlap validation."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from pydantic import ValidationError
+
+from simulate.pydantic_schemas.agent_fix import FixRequest, LaunchScenario, Surface
+from simulate.selectors.agent_fix_verify import compute_verify_split
+
+SELECTOR = "simulate.selectors.agent_fix_verify"
+
+
+def _scenario(
+    key: str,
+    *,
+    failing_sub_goals: list[str] | None = None,
+    trial_outcomes: list[str] | None = None,
+) -> LaunchScenario:
+    fails = list(failing_sub_goals or [])
+    outcomes = (
+        list(trial_outcomes)
+        if trial_outcomes is not None
+        else (["failed"] if fails else ["passed"])
+    )
+    return LaunchScenario(
+        key=key,
+        name=key,
+        passed=not fails,
+        failing_sub_goals=fails,
+        trial_outcomes=outcomes,
+    )
+
+
+def _fix_request(
+    *,
+    target_keys: list[str],
+    protected_keys: list[str] | None = None,
+    held_back_keys: list[str] | None = None,
+) -> FixRequest:
+    return FixRequest(
+        target_scenario_keys=target_keys,
+        protected_scenario_keys=list(protected_keys or []),
+        held_back_scenario_keys=list(held_back_keys or []),
+        failing_sub_goals=["regression_check"],
+        surfaces=[Surface.PROMPT],
+        budget_usd=15.0,
+        max_minutes=60,
+    )
+
+
+def test_all_passing_baseline_unlocked_produces_disjoint_split_and_no_held_back() -> (
+    None
+):
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    rows = [_scenario(f"s-{i}") for i in range(4)]
+
+    with (
+        patch(f"{SELECTOR}.scenario_results", return_value=rows),
+        patch(f"{SELECTOR}.run_locked_version", return_value=None),
+    ):
+        split = compute_verify_split(source_run)
+
+    assert split.total_count == 4
+    assert split.target_keys == ["s-0", "s-1", "s-2", "s-3"]
+    assert split.held_back_keys == []
+    assert split.protected_keys == []
+    assert set(split.target_keys).isdisjoint(split.protected_keys)
+    assert set(split.held_back_keys).isdisjoint(split.protected_keys)
+    assert split.failing_sub_goals == ["regression_check"]
+    assert split.flaky_only is False
+
+    req = _fix_request(
+        target_keys=split.target_keys,
+        protected_keys=split.protected_keys,
+        held_back_keys=split.held_back_keys,
+    )
+    assert req.target_scenario_keys == split.target_keys
+    assert req.protected_scenario_keys == []
+    assert req.held_back_scenario_keys == []
+
+
+def test_all_passing_baseline_locked_version_produces_disjoint_split_and_no_held_back() -> (
+    None
+):
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    locked = SimpleNamespace(id=uuid.uuid4(), test_keys=frozenset({"s-1"}))
+    rows = [_scenario("s-0"), _scenario("s-1"), _scenario("s-2")]
+
+    with (
+        patch(f"{SELECTOR}.scenario_results", return_value=rows),
+        patch(f"{SELECTOR}.run_locked_version", return_value=locked),
+    ):
+        split = compute_verify_split(source_run)
+
+    assert split.target_keys == ["s-0", "s-1", "s-2"]
+    assert split.held_back_keys == []
+    assert split.protected_keys == []
+    assert split.locked_version_id == locked.id
+    assert set(split.target_keys).isdisjoint(split.protected_keys)
+
+
+def test_mixed_baseline_split_preserves_failing_targets_and_passing_protected() -> None:
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    rows = [
+        _scenario("fail-0", failing_sub_goals=["refunded"], trial_outcomes=["failed"]),
+        _scenario("pass-0", trial_outcomes=["passed"]),
+        _scenario("pass-1", trial_outcomes=["passed"]),
+    ]
+
+    with (
+        patch(f"{SELECTOR}.scenario_results", return_value=rows),
+        patch(f"{SELECTOR}.run_locked_version", return_value=None),
+    ):
+        split = compute_verify_split(source_run)
+
+    assert split.target_keys == ["fail-0"]
+    assert split.held_back_keys == []
+    assert split.protected_keys == ["pass-0", "pass-1"]
+    assert split.failing_sub_goals == ["refunded"]
+    assert split.flaky_only is False
+    assert set(split.target_keys).isdisjoint(split.protected_keys)
+
+
+def test_mixed_baseline_with_locked_version_keeps_majority_passing_held_back() -> None:
+    source_run = SimpleNamespace(id=uuid.uuid4())
+    locked = SimpleNamespace(id=uuid.uuid4(), test_keys=frozenset({"flaky-test"}))
+    rows = [
+        _scenario(
+            "fail-train",
+            failing_sub_goals=["refunded"],
+            trial_outcomes=["failed", "failed", "failed"],
+        ),
+        _scenario(
+            "flaky-test",
+            failing_sub_goals=["refunded"],
+            trial_outcomes=["passed", "failed", "passed"],
+        ),
+        _scenario("pass-train", trial_outcomes=["passed", "passed", "passed"]),
+    ]
+
+    with (
+        patch(f"{SELECTOR}.scenario_results", return_value=rows),
+        patch(f"{SELECTOR}.run_locked_version", return_value=locked),
+        patch(f"{SELECTOR}.held_back_keys", return_value=["flaky-test"]),
+    ):
+        split = compute_verify_split(source_run)
+
+    assert split.target_keys == ["fail-train", "flaky-test"]
+    assert split.held_back_keys == ["flaky-test"]
+    assert split.protected_keys == ["pass-train"]
+    assert set(split.target_keys).isdisjoint(split.protected_keys)
+    assert set(split.held_back_keys).isdisjoint(split.protected_keys)
+
+
+def test_fix_request_rejects_overlapping_target_and_protected_scenario_keys() -> None:
+    with pytest.raises(ValidationError, match="must be disjoint"):
+        _fix_request(
+            target_keys=["s-0", "s-1"],
+            protected_keys=["s-1", "s-2"],
+        )
+
+
+def test_fix_request_allows_disjoint_target_and_protected_scenario_keys() -> None:
+    req = _fix_request(
+        target_keys=["s-0", "s-1"],
+        protected_keys=["s-2", "s-3"],
+    )
+    assert req.target_scenario_keys == ["s-0", "s-1"]
+    assert req.protected_scenario_keys == ["s-2", "s-3"]

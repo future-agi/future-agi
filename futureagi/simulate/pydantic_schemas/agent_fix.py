@@ -2,10 +2,10 @@
 improvement engine (in its sandbox) say to each other."""
 
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from simulate.pydantic_schemas.evidence_import import ImportKind
 
@@ -361,6 +361,20 @@ class FixRequest(BaseModel):
     # inventory, baseline, and candidate check runs grade against one consistent set.
     # None on runs created before this field existed (readers fall back to the live proof).
     excused_sub_goals: dict[str, list[str]] | None = None
+
+    @model_validator(mode="after")
+    def _reject_overlapping_target_and_protected_keys(self) -> Self:
+        if self.target_scenario_keys and self.protected_scenario_keys:
+            overlap = sorted(
+                set(self.target_scenario_keys) & set(self.protected_scenario_keys)
+            )
+            if overlap:
+                joined = ", ".join(overlap)
+                raise ValueError(
+                    "target_scenario_keys and protected_scenario_keys must be disjoint"
+                    f" (overlapping: {joined})"
+                )
+        return self
 
 
 class InventoryScenario(BaseModel):
