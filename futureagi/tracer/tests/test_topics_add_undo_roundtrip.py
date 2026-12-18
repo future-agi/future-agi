@@ -347,9 +347,7 @@ def test_an_undo_landing_mid_pass_puts_every_session_back(
 
     def nearest(vectors, centroids, min_sim):
         if not undone:
-            undone.append(
-                _post(auth_client, project, "undo", edit_id=added["edit_id"])
-            )
+            undone.append(_post(auth_client, project, "undo", edit_id=added["edit_id"]))
         return _nearest(vectors, centroids, min_sim)
 
     monkeypatch.setattr(
