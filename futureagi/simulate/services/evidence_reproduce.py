@@ -65,6 +65,7 @@ from simulate.services.hosted_harness_ingestion import (
 )
 from simulate.services.run_results_v3 import build_evaluation_catalog
 from simulate.services.run_results_v3_scoring import (
+    HARNESS_NO_SCORE,
     HARNESS_PASSED,
     judge_stored_eval,
     live_eval_specs,
@@ -580,13 +581,17 @@ def _settle_chunk(
                 receipt["withheld"]
                 and str(raw_status or "").strip().lower() in HARNESS_PASSED
             )
+            is_unverified_no_score = (
+                bool(receipt["unverified"])
+                and str(effective_status or "").strip().lower() in HARNESS_NO_SCORE
+            )
             if (
                 False in judged.values()
                 or receipt_call_id in failed_eval_calls
                 or effective_status == "failed"
             ):
                 failed += 1
-            elif is_withheld_pass:
+            elif is_withheld_pass or is_unverified_no_score:
                 continue
             elif effective_status == "passed":
                 passed += 1

@@ -13136,3 +13136,111 @@ class TestSilentAgentSkipsTheErrorLocalizer:
         (output,) = call.eval_outputs.values()
         assert (output["status"] == "completed") is localized
         assert trigger_localizer.called is localized
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestSilentTextRerunAndErroredAlkIngestion:
+    @pytest.mark.parametrize("rerun_mode", ["single", "bulk"])
+    def test_silent_text_rerun_clears_old_chat_messages_and_withholds_pass(
+        self, auth_client, text_run_test, rerun_mode
+    ):
+        from simulate.models.chat_message import ChatMessageModel
+        from simulate.models.test_execution import CallExecutionSnapshot
+        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.services.run_results_v3 import call_outcome
+        from simulate.utils.processing_outcomes import (
+            HARNESS_VERDICT_WITHHELD_KEY,
+            SILENT_AGENT_SKIP_REASON,
+        )
+        from simulate.views.run_test import TestExecutionRerunView
+
+        # Attempt 1: agent answered, so ChatMessageModel holds an assistant row.
+        call = _ingest_with_harness_evals(
+            auth_client, text_run_test, _answered_transcript()
+        )
+        assert call_outcome(call, {}) == "passed"
+        assert ChatMessageModel.objects.filter(call_execution=call).count() == 2
+
+        if rerun_mode == "single":
+            clear_call_for_rerun(call, clear_metadata=False)
+        else:
+            view = TestExecutionRerunView()
+            ok, failed = view._prepare_call_executions_for_rerun_bulk(
+                CallExecution.objects.filter(id=call.id), "call_and_eval"
+            )
+            assert ok == [str(call.id)]
+            assert failed == []
+
+        # Old chat rows are snapshotted and removed before the rerun ingests.
+        assert ChatMessageModel.objects.filter(call_execution=call).count() == 0
+        snap = CallExecutionSnapshot.objects.filter(call_execution=call).latest(
+            "snapshot_timestamp"
+        )
+        assert any(row.get("speaker_role") == "assistant" for row in snap.transcripts)
+
+        # Attempt 2: agent never answers; harness still reports a pass.
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call.id}/result/",
+            {
+                "status": "completed",
+                "transcript": _customer_only_transcript(),
+                "call_metadata": {
+                    "harness_outcome_status": "passed",
+                    "harness_evaluations": [{"name": "ride_booked", "passed": True}],
+                },
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+        call.refresh_from_db()
+
+        (output,) = call.eval_outputs.values()
+        assert output["status"] == "skipped"
+        assert output["reason"] == SILENT_AGENT_SKIP_REASON
+        assert call.call_metadata[HARNESS_VERDICT_WITHHELD_KEY] is True
+        assert call.call_metadata["processing_skip_reason"] == SILENT_AGENT_SKIP_REASON
+        assert call_outcome(call, {}) == "inconclusive"
+
+    @pytest.mark.parametrize(
+        ("payload_status", "extra_meta"),
+        [
+            ("failed", {"harness_outcome_status": "errored"}),
+            ("cancelled", {"harness_outcome_status": "skipped"}),
+            (
+                "completed",
+                {
+                    "harness_outcome_status": "passed",
+                    "hosted_harness_receipt": {
+                        "status": "passed",
+                        "call": {"turns": 4},
+                    },
+                },
+            ),
+        ],
+    )
+    def test_alk_errored_skipped_and_lost_transcript_calls_skip_silent_stamp(
+        self, auth_client, text_run_test, payload_status, extra_meta
+    ):
+        from simulate.utils.processing_outcomes import (
+            HARNESS_VERDICT_WITHHELD_KEY,
+            SILENT_AGENT_SKIP_REASON,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": payload_status,
+                "transcript": [],
+                "call_metadata": extra_meta,
+            },
+            format="json",
+        )
+        assert resp.status_code == 200, resp.content
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert not call.call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY)
+        assert (
+            call.call_metadata.get("processing_skip_reason") != SILENT_AGENT_SKIP_REASON
+        )

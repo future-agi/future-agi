@@ -3311,6 +3311,48 @@ def _skip_harness_evals_without_agent(
     return True
 
 
+def _should_skip_silent_withhold_for_alk_call(
+    call_execution: CallExecution, segments: list[dict[str, Any]]
+) -> bool:
+    from simulate.services.run_results_v3_scoring import HARNESS_ERROR, HARNESS_FAILED
+
+    if call_execution.status in (
+        CallExecution.CallStatus.FAILED,
+        CallExecution.CallStatus.CANCELLED,
+    ):
+        return True
+    metadata = (
+        call_execution.call_metadata
+        if isinstance(call_execution.call_metadata, dict)
+        else {}
+    )
+    outcome_status = str(metadata.get("harness_outcome_status") or "").strip().lower()
+    if outcome_status in (*HARNESS_ERROR, "skipped"):
+        return True
+    receipt = metadata.get("hosted_harness_receipt")
+    if isinstance(receipt, dict):
+        receipt_status = str(receipt.get("status") or "").strip().lower()
+        if receipt_status in (*HARNESS_ERROR, "skipped"):
+            return True
+        if (
+            "call" in receipt
+            and receipt.get("call") is None
+            and (receipt_status in HARNESS_FAILED or outcome_status in HARNESS_FAILED)
+        ):
+            return True
+        receipt_call = receipt.get("call")
+        if (
+            isinstance(receipt_call, dict)
+            and not segments
+            and not metadata.get("alk_visual_artifacts")
+            and isinstance(receipt_call.get("turns"), int)
+            and not isinstance(receipt_call.get("turns"), bool)
+            and receipt_call["turns"] > 0
+        ):
+            return True
+    return False
+
+
 def _apply_harness_verdicts(
     call_execution: CallExecution, segments: list[dict[str, Any]]
 ) -> None:
@@ -3320,6 +3362,16 @@ def _apply_harness_verdicts(
         transcript_segments=segments,
         localize_errors=_call_agent_acted(call_execution, segments),
     )
+    if _should_skip_silent_withhold_for_alk_call(call_execution, segments):
+        metadata = call_execution.call_metadata
+        if is_silent_agent_skip(metadata):
+            metadata = set_processing_skip_metadata(metadata, skipped=False)
+        if is_harness_verdict_withheld(metadata):
+            metadata = {
+                k: v for k, v in metadata.items() if k != HARNESS_VERDICT_WITHHELD_KEY
+            }
+        call_execution.call_metadata = metadata
+        return
     _skip_harness_evals_without_agent(call_execution, segments)
 
 

@@ -666,6 +666,7 @@ def clear_call_for_rerun(
         )
         snapshot.save()
         call_execution.transcripts.all().delete()
+        call_execution.chat_messages.all().delete()
         SDKPromptChatSend.objects.filter(call_execution=call_execution).delete()
         from tracer.services.simulation_investigation import retire_call_investigations
 

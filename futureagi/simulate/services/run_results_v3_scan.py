@@ -68,6 +68,7 @@ from simulate.services.run_results_v3_scoring import (
     SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
     UNMEASURED_EVAL_STATUSES,
+    WITHHELD_UNMEASURED_HARNESS_STATUSES,
     EvalScoringSpec,
     LiveEvals,
     judged_by_required_evals,
@@ -501,6 +502,7 @@ _HARNESS_FAILED = frozenset(HARNESS_FAILED)
 _HARNESS_INCONCLUSIVE = frozenset(HARNESS_INCONCLUSIVE)
 _HARNESS_PASSED = frozenset(HARNESS_PASSED)
 _HARNESS_NO_SCORE = frozenset(HARNESS_NO_SCORE)
+_WITHHELD_UNMEASURED_HARNESS_STATUSES = frozenset(WITHHELD_UNMEASURED_HARNESS_STATUSES)
 
 
 def _outcome(
@@ -1129,6 +1131,10 @@ def scan_call_values(
                     ),
                     "result_harness_failed": harness_status in _HARNESS_FAILED,
                     "result_verdict_withheld": bool(withheld),
+                    "result_withheld_unmeasured": (
+                        bool(withheld)
+                        and harness_status in _WITHHELD_UNMEASURED_HARNESS_STATUSES
+                    ),
                     "result_has_step_trajectory": bool(has_step_trajectory),
                     "scores": scores,
                 }

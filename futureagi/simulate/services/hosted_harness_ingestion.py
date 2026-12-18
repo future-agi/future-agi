@@ -1858,9 +1858,22 @@ def _apply_receipt_to_call(
     )
     from simulate.services.scoring_status import locked_call_metadata_update
 
+    from simulate.services.run_results_v3_scoring import HARNESS_ERROR, HARNESS_FAILED
+
     _apply_harness_evaluation_outputs(call)
     # Withhold passing harness verdicts before saving and before eval dispatch reads call_metadata.
-    if infra_transcript_loss:
+    receipt_status = str(body.get("status") or "").strip().lower()
+    outcome_status = str(metadata.get("harness_outcome_status") or "").strip().lower()
+    skip_silent_withhold = (
+        infra_transcript_loss
+        or receipt_status in (*HARNESS_ERROR, "skipped")
+        or outcome_status in (*HARNESS_ERROR, "skipped")
+        or (
+            not call_data
+            and (receipt_status in HARNESS_FAILED or outcome_status in HARNESS_FAILED)
+        )
+    )
+    if skip_silent_withhold:
         meta = call.call_metadata
         if is_silent_agent_skip(meta):
             meta = set_processing_skip_metadata(meta, skipped=False)
@@ -2896,7 +2909,10 @@ def live_web_run_metrics(
     in the denominator as an agent failure. When ``only_if_present`` is True, returns
     ``None`` for runs with no ``surface_measurement_status`` recorded on any call.
     """
-    from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PASSED
+    from simulate.services.run_results_v3_scoring import (
+        HARNESS_PASSED,
+        WITHHELD_UNMEASURED_HARNESS_STATUSES,
+    )
 
     test_execution_id = getattr(test_execution, "id", test_execution)
     status_enum = CallExecution.SurfaceMeasurementStatus
@@ -2907,10 +2923,14 @@ def live_web_run_metrics(
     not_withheld_q = Q(call_metadata__isnull=True) | ~Q(
         call_metadata__contains={HARNESS_VERDICT_WITHHELD_KEY: True}
     )
-    failing_or_not_withheld_q = (
-        not_withheld_q
-        | Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
-        | Q(call_metadata__harness_outcome_status__in=list(HARNESS_FAILED))
+    excluded_withheld_q = (
+        Q(call_metadata__contains={HARNESS_VERDICT_WITHHELD_KEY: True})
+        & ~Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
+        & Q(
+            call_metadata__harness_outcome_status__in=list(
+                WITHHELD_UNMEASURED_HARNESS_STATUSES
+            )
+        )
     )
     measured_q = (
         Q(status__in=terminal_statuses)
@@ -2923,7 +2943,7 @@ def live_web_run_metrics(
             )
             | Q(surface_measurement_status__isnull=True)
         )
-        & failing_or_not_withheld_q
+        & ~excluded_withheld_q
     )
     passed_q = (
         measured_q
@@ -3017,11 +3037,15 @@ def live_web_run_metrics_from_rows(
             sms in (status_enum.MEASURED, status_enum.AGENT_INDUCED_BLOCK)
             or sms is None
         ):
-            if (
-                bool(row.get("result_verdict_withheld"))
-                and sms != status_enum.AGENT_INDUCED_BLOCK
-                and not bool(row.get("result_harness_failed"))
-            ):
+            withheld_unmeasured = (
+                bool(row["result_withheld_unmeasured"])
+                if "result_withheld_unmeasured" in row
+                else (
+                    bool(row.get("result_verdict_withheld"))
+                    and not bool(row.get("result_harness_failed"))
+                )
+            )
+            if withheld_unmeasured and sms != status_enum.AGENT_INDUCED_BLOCK:
                 continue
             measured_calls += 1
             if (

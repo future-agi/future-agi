@@ -1177,5 +1177,264 @@ class TestRerunAndDownstreamReaders:
         silent_fail_call = _call(
             execution, scenario, _sealed_pass(skipped=True, status="failed")
         )
+        silent_err_call = _call(
+            execution,
+            scenario,
+            _sealed_pass(skipped=True, status="errored"),
+            status=CallExecution.CallStatus.FAILED,
+        )
+        silent_agent_err_meta = _sealed_pass(skipped=True, status="errored")
+        silent_agent_err_meta["hosted_harness_receipt"]["failure"] = {
+            "domain": "agent",
+            "code": "target_agent_stalled",
+        }
+        silent_agent_err_call = _call(
+            execution,
+            scenario,
+            silent_agent_err_meta,
+            status=CallExecution.CallStatus.FAILED,
+        )
+        failed_no_outcome_call = _call(
+            execution,
+            scenario,
+            {HARNESS_VERDICT_WITHHELD_KEY: True},
+            status=CallExecution.CallStatus.FAILED,
+        )
         assert _call_export_outcome(silent_pass_call, None) == "inconclusive"
         assert _call_export_outcome(silent_fail_call, None) == "failed"
+        assert _call_export_outcome(silent_err_call, None) == "error"
+        assert _call_export_outcome(silent_agent_err_call, None) == "failed"
+        assert _call_export_outcome(failed_no_outcome_call, None) == "failed"
+
+    def test_silent_errored_calls_stay_in_live_web_measured_denominator(self, run):
+        execution, scenario = run
+        status_enum = CallExecution.SurfaceMeasurementStatus
+        # Answered pass -> counted in measured_calls and passed_calls.
+        _call(
+            execution,
+            scenario,
+            {"harness_outcome_status": "passed"},
+            surface_measurement_status=status_enum.MEASURED,
+        )
+        # Silent pass / no_score / inconclusive -> excluded from measured_calls.
+        for excluded_status in ("passed", "no_score", "inconclusive"):
+            _call(
+                execution,
+                scenario,
+                {
+                    "harness_outcome_status": excluded_status,
+                    HARNESS_VERDICT_WITHHELD_KEY: True,
+                },
+                surface_measurement_status=status_enum.MEASURED,
+            )
+        # Silent errored stall -> stays in measured_calls (denominator) so pass rate is 50%.
+        err_call = _call(
+            execution,
+            scenario,
+            {"harness_outcome_status": "errored", HARNESS_VERDICT_WITHHELD_KEY: True},
+            status=CallExecution.CallStatus.FAILED,
+            surface_measurement_status=status_enum.MEASURED,
+        )
+
+        sql_metrics = live_web_run_metrics(execution)
+        assert sql_metrics is not None
+        assert sql_metrics["total_calls"] == 5
+        assert sql_metrics["measured_calls"] == 2
+        assert sql_metrics["measured_pass_rate"] == pytest.approx(0.5)
+
+        scanned_rows = scan_call_values(execution, [], "-started_at")
+        assert live_web_run_metrics_from_rows(scanned_rows) == sql_metrics
+        scan_by_id = {row["id"]: row for row in scanned_rows}
+        assert scan_by_id[str(err_call.id)]["result_withheld_unmeasured"] is False
+
+        page_rows = _call_values(run_calls_queryset(execution), [], {})
+        assert live_web_run_metrics_from_rows(page_rows) == sql_metrics
+        page_by_id = {row["id"]: row for row in page_rows}
+        assert page_by_id[str(err_call.id)]["result_withheld_unmeasured"] is False
+
+        dash_rows = dashboard_call_rows(queryset=run_calls_queryset(execution))
+        assert live_web_run_metrics_from_rows(dash_rows) == sql_metrics
+        dash_by_id = {str(row["id"]): row for row in dash_rows}
+        assert dash_by_id[str(err_call.id)]["result_withheld_unmeasured"] is False
+
+    @pytest.mark.parametrize(
+        ("receipt_status", "call_payload"),
+        [
+            ("errored", None),
+            ("skipped", None),
+            ("failed", None),
+            ("errored", {"turns": 0, "stop_reason": "target_agent_stalled"}),
+        ],
+    )
+    def test_hosted_errored_skipped_and_no_call_failed_receipts_skip_silent_stamp(
+        self, run, organization, workspace, receipt_status, call_payload
+    ):
+        from simulate.services.hosted_harness_ingestion import _apply_receipt_to_call
+
+        execution, scenario = run
+        job, _ = _hosted_job(execution, organization, workspace)
+        # Seed a stale silent-agent mark to confirm these receipts clear it too.
+        stale_meta = set_processing_skip_metadata(
+            {HARNESS_VERDICT_WITHHELD_KEY: True},
+            skipped=True,
+            reason=SILENT_AGENT_SKIP_REASON,
+        )
+        call = _call(execution, scenario, stale_meta)
+        reg = HostedHarnessScenario.no_workspace_objects.create(
+            job=job,
+            scenario_key=KEY,
+            name="Errored or skipped",
+            call_execution=call,
+        )
+        body = {
+            "digest": "sha256:" + "e" * 64,
+            "scenario_key": KEY,
+            "status": receipt_status,
+            "sub_goals": [],
+            "evaluations": [],
+            "call": call_payload,
+            "failure": (
+                {
+                    "code": "result_not_received",
+                    "message": "Lost receipt",
+                    "domain": "platform",
+                }
+                if receipt_status == "errored"
+                else None
+            ),
+        }
+        _apply_receipt_to_call(reg, body)
+        call.refresh_from_db()
+
+        assert not call.call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY)
+        assert (
+            call.call_metadata.get("processing_skip_reason") != SILENT_AGENT_SKIP_REASON
+        )
+
+    def test_evidence_reproduce_unverified_no_score_is_not_counted_as_errored(
+        self, run, organization, workspace, user
+    ):
+        execution, scenario = run
+        env, _ = _hosted_job(execution, organization, workspace, link_execution=False)
+        repro_job, attempt = _hosted_job(
+            execution, organization, workspace, state=HostedHarnessJob.State.COMPLETED
+        )
+        repro_job.environment = env
+        repro_job.save(update_fields=["environment"])
+
+        imp = EvidenceImport.objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=env,
+            source_kind=EvidenceImport.SourceKind.FAILING_CASE,
+            reproduce_trials=2,
+            created_by=user,
+        )
+        case_unverified = EvidenceImportCase.objects.create(
+            evidence_import=imp,
+            position=0,
+            source_id="src:unverified",
+            variant=1,
+            status=EvidenceImportCase.Status.DRAFTED,
+            scenario_key="case-unverified",
+        )
+        case_mixed_unverified = EvidenceImportCase.objects.create(
+            evidence_import=imp,
+            position=1,
+            source_id="src:mixed-unverified",
+            variant=1,
+            status=EvidenceImportCase.Status.DRAFTED,
+            scenario_key="case-mixed-unverified",
+        )
+        repro_run = EvidenceReproduceRun.objects.create(
+            evidence_import=imp,
+            run=repro_job,
+            chunk_index=0,
+            case_ids=[str(case_unverified.id), str(case_mixed_unverified.id)],
+        )
+
+        # (a) Lone trial whose only check is unverified -> no_score -> inconclusive, not failed.
+        reg_u = HostedHarnessScenario.no_workspace_objects.create(
+            job=repro_job, scenario_key="case-unverified", name="Unverified"
+        )
+        call_u = _call(
+            execution,
+            scenario,
+            {"harness_outcome_status": "no_score", UNVERIFIED_KEY: ["ok"]},
+        )
+        hx_u = HostedHarnessExecution.no_workspace_objects.create(
+            job=repro_job,
+            source_scenario=reg_u,
+            execution_key="case-unverified:0",
+            trial_index=0,
+            call_execution=call_u,
+        )
+        HostedHarnessReceipt.no_workspace_objects.create(
+            job=repro_job,
+            attempt=attempt,
+            scenario=reg_u,
+            execution=hx_u,
+            attempt_number=1,
+            digest="sha256:" + "9" * 64,
+            status="passed",
+            body={"status": "passed", "sub_goals": [{"name": "ok", "held": True}]},
+        )
+
+        # (b) One unverified no_score trial + one verified pass -> not_reproduced with errored=0.
+        reg_m = HostedHarnessScenario.no_workspace_objects.create(
+            job=repro_job, scenario_key="case-mixed-unverified", name="Mixed unverified"
+        )
+        call_mu = _call(
+            execution,
+            scenario,
+            {"harness_outcome_status": "no_score", UNVERIFIED_KEY: ["ok"]},
+        )
+        call_mp = _call(execution, scenario, {"harness_outcome_status": "passed"})
+        hx_mu = HostedHarnessExecution.no_workspace_objects.create(
+            job=repro_job,
+            source_scenario=reg_m,
+            execution_key="case-mixed-unverified:0",
+            trial_index=0,
+            call_execution=call_mu,
+        )
+        hx_mp = HostedHarnessExecution.no_workspace_objects.create(
+            job=repro_job,
+            source_scenario=reg_m,
+            execution_key="case-mixed-unverified:1",
+            trial_index=1,
+            call_execution=call_mp,
+        )
+        for ch, hx in (("a", hx_mu), ("b", hx_mp)):
+            HostedHarnessReceipt.no_workspace_objects.create(
+                job=repro_job,
+                attempt=attempt,
+                scenario=reg_m,
+                execution=hx,
+                attempt_number=1,
+                digest="sha256:" + ch * 64,
+                status="passed",
+                body={"status": "passed", "sub_goals": [{"name": "ok", "held": True}]},
+            )
+
+        _settle_chunk(
+            repro_run,
+            {
+                str(case_unverified.id): case_unverified,
+                str(case_mixed_unverified.id): case_mixed_unverified,
+            },
+            trials=2,
+        )
+        case_unverified.refresh_from_db()
+        case_mixed_unverified.refresh_from_db()
+        assert case_unverified.reproduction["status"] == "inconclusive"
+        assert (
+            case_unverified.reproduction["passed"],
+            case_unverified.reproduction["failed"],
+            case_unverified.reproduction["errored"],
+        ) == (0, 0, 0)
+        assert case_mixed_unverified.reproduction["status"] == "not_reproduced"
+        assert (
+            case_mixed_unverified.reproduction["passed"],
+            case_mixed_unverified.reproduction["failed"],
+            case_mixed_unverified.reproduction["errored"],
+        ) == (1, 0, 0)
