@@ -5324,7 +5324,6 @@ function FilterRow({
             flex: 1,
             borderColor: "divider",
             color: "text.disabled",
-            fontWeight: 400,
           }}
         >
           Select property first
