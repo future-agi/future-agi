@@ -323,7 +323,7 @@ def start_verify_change(
                 summary=clean_summary,
                 number=attempt_number,
             ),
-        )
+        ).validate_disjoint_scenario_keys()
         plan = {
             "target": max(0, len(target_keys) - len(held_back)),
             "held_back": len(held_back),
