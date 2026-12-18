@@ -79,18 +79,11 @@ export function useManagedCatalog({ enabled = true } = {}) {
   return useQuery({
     queryKey: [MANAGED_CATALOG_QUERY_KEY],
     queryFn: async () => {
-      try {
-        const { data } = await axios.get(
-          endpoints.gateway.managedModelsCatalog,
-          REQUEST_CONFIG,
-        );
-        return data.result;
-      } catch (err) {
-        if (isManagedRouteMissing(err)) {
-          return { providers: [], models: [] };
-        }
-        throw err;
-      }
+      const { data } = await axios.get(
+        endpoints.gateway.managedModelsCatalog,
+        REQUEST_CONFIG,
+      );
+      return data.result;
     },
     enabled,
     staleTime: 5 * 60 * 1000,

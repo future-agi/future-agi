@@ -70,10 +70,6 @@ vi.mock("../hooks/useAvailableModels", () => ({
 vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: {} }),
 }));
-vi.mock("../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayControlHidden: () => false,
-}));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
   endpoints: {

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { apiPath } from "src/api/contracts/api-surface";
 import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 
@@ -141,14 +140,10 @@ export function resolveMcpAnalyticsUrl(gatewayId) {
   if (gatewayId) {
     return (
       endpoints?.gateway?.mcpAnalytics?.(gatewayId) ||
-      apiPath("/agentcc/gateways/{gateway_id}/mcp-analytics/", {
-        gateway_id: gatewayId,
-      })
+      `/agentcc/gateways/${encodeURIComponent(gatewayId)}/mcp-analytics/`
     );
   }
-  return (
-    endpoints?.gateway?.mcpAnalyticsOrg || apiPath("/agentcc/mcp/analytics/")
-  );
+  return endpoints?.gateway?.mcpAnalyticsOrg || "/agentcc/mcp/analytics/";
 }
 
 export function useMcpAnalytics(

@@ -13,10 +13,6 @@ vi.mock("ag-grid-react", async () => {
   return { AgGridReact: MockAgGrid };
 });
 
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayControlHidden: () => false,
-}));
 vi.mock("src/utils/axios", async (importOriginal) => {
   const actual = await importOriginal();
   return {

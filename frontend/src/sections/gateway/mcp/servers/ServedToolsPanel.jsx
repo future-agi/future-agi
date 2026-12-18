@@ -13,11 +13,7 @@ import {
 } from "../../components/frame";
 import { useApiKeys } from "../../keys/hooks/useApiKeys";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
-import { isGatewayControlHidden } from "../../shell/page-status";
-import {
-  isServedToolsRouteMissing,
-  useMCPServedTools,
-} from "../hooks/useMCPServedTools";
+import { useMCPServedTools } from "../hooks/useMCPServedTools";
 import FilterSelect from "../components/FilterSelect";
 import SectionTitle from "../components/SectionTitle";
 import {
@@ -80,24 +76,18 @@ export default function ServedToolsPanel({
   const virtualServers =
     features.shown?.virtualServers ?? features.virtualServers;
   const virtualServersOff = features.off?.virtualServers === true;
-  const servedToolsHidden = isGatewayControlHidden("mcpServedTools");
   const vs = virtualServers ? virtualServer || selectedVS : "";
-  const { data, isPending, isError, error, refetch } = useMCPServedTools(
+  const { data, isPending, isError, refetch } = useMCPServedTools(
     gatewayId,
     vs,
     keyId,
     serverId,
   );
-  const routeUnavailable =
-    servedToolsHidden || (isError && isServedToolsRouteMissing(error));
-  const { data: keys, isError: keysError } = useApiKeys(
-    servedToolsHidden ? undefined : gatewayId,
-    {
-      meta: { errorHandled: true },
-    },
-  );
+  const { data: keys, isError: keysError } = useApiKeys(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const { data: config } = useGatewayConfig(
-    servedToolsHidden || virtualServer ? undefined : gatewayId,
+    virtualServer ? undefined : gatewayId,
   );
   const servers = Object.entries(config?.mcp?.virtual_servers || {})
     .filter(
@@ -178,7 +168,7 @@ export default function ServedToolsPanel({
       sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}
     >
       <SectionTitle
-        title={`Served tools${!routeUnavailable && !isPending && !isError ? ` (${own.length})` : ""}`}
+        title={`Served tools${!isPending && !isError ? ` (${own.length})` : ""}`}
         note={
           vs
             ? "Served by this virtual server; select a key to apply its ACL."
@@ -244,12 +234,7 @@ export default function ServedToolsPanel({
           Keys could not be loaded. The current context has not changed.
         </Typography>
       )}
-      {routeUnavailable ? (
-        <GatewayEmptyState
-          title="Live served tools unavailable"
-          description="This deployment does not serve the live served-tools endpoint."
-        />
-      ) : isError ? (
+      {isError ? (
         <GatewayEmptyState
           title="Served tools could not be loaded"
           description="No inventory fallback is shown. Check the virtual server and key, then try again."

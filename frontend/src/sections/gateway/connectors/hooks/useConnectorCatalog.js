@@ -23,7 +23,6 @@ import {
   useRemovalHolds,
 } from "../removal-hold";
 import { ACCOUNT_TOOLS_QUERY_KEY } from "./useAccountTools";
-import { isGatewayControlHidden } from "../../shell/page-status";
 import { MY_CONNECTIONS_QUERY_KEY } from "./useMyConnections";
 import { recordAppliedCatalogAdd } from "./useAppliedCatalogReadiness";
 import { withOAuthSwitchRead } from "./useMCPSwitch";
@@ -356,12 +355,11 @@ function useSubmitAdd(gatewayId, onResult, setPending) {
           endpoints.gateway.connectorAdd(appId),
           body,
         );
-        const result = data?.result ?? null;
         // Record the write outcome before refreshing inventory; a saved row
         // alone cannot establish whether this write reached the gateway.
-        onResult?.(result);
+        onResult?.(data.result);
         // Reflect the saved switch before the inventories are read again.
-        await markMCPOnFromSave(queryClient, result);
+        await markMCPOnFromSave(queryClient, data.result);
         recordAppliedCatalogAdd(
           queryClient,
           {
@@ -370,9 +368,9 @@ function useSubmitAdd(gatewayId, onResult, setPending) {
             appId,
             providerId: body.provider,
           },
-          result,
+          data.result,
         );
-        return result;
+        return data.result;
       } finally {
         try {
           await refresh();
@@ -438,16 +436,6 @@ export function useRemoveConnector(gatewayId) {
         serverIds,
       });
       if (!hold) throw new Error(REMOVAL_NOT_SENT);
-      if (typeof endpoints.gateway?.connectorAdd !== "function") {
-        settleRemovalHold(hold, {
-          error: new Error(
-            "Connector catalog routes are not available on this deployment.",
-          ),
-        });
-        throw new Error(
-          "Connector catalog routes are not available on this deployment.",
-        );
-      }
       try {
         const { data } = await axios.delete(
           endpoints.gateway.connectorAdd(appId),
@@ -460,16 +448,18 @@ export function useRemoveConnector(gatewayId) {
         );
         const outcome = settleRemovalHold(hold, { data });
         if (outcome !== "removed") return undefined;
-        const removedServers = Array.isArray(data?.result?.removed_servers)
-          ? data.result.removed_servers
-          : [];
         clearRemovedKeyReceipts(queryClient, {
           orgId,
           gatewayId,
           appId,
-          serverIds: removedServers,
+          serverIds: data.result.removed_servers,
         });
-        forgetAccountTools(queryClient, orgId, viewer, removedServers);
+        forgetAccountTools(
+          queryClient,
+          orgId,
+          viewer,
+          data.result.removed_servers,
+        );
         return data.result;
       } catch (error) {
         settleRemovalHold(hold, { error });
@@ -633,13 +623,8 @@ export function useUpdateConnectionScope() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ appId, connectionScope }) => {
-      if (
-        isGatewayControlHidden("connectorConnection") ||
-        typeof endpoints.gateway?.connectorConnection !== "function"
-      ) {
-        throw new Error(
-          "Connector connection routes are not available on this deployment.",
-        );
+      if (typeof endpoints.gateway?.connectorConnection !== "function") {
+        throw new Error("Connector connection routes are not available on this deployment.");
       }
       const { data } = await axios.patch(
         endpoints.gateway.connectorConnection(appId),
