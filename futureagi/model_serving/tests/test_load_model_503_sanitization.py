@@ -19,7 +19,11 @@ def _load_serving_modules():
     if str(SERVING_DIR) not in sys.path:
         sys.path.insert(0, str(SERVING_DIR))
 
-    saved = {k: sys.modules.get(k) for k in list(sys.modules) if k == "app" or k.startswith("app.")}
+    saved = {
+        k: sys.modules.get(k)
+        for k in list(sys.modules)
+        if k == "app" or k.startswith("app.")
+    }
     try:
         app_pkg = types.ModuleType("app")
         app_pkg.__path__ = [str(SERVING_DIR / "app")]
@@ -70,7 +74,9 @@ def _load_serving_modules():
 def test_model_loader_sanitizes_runtime_error_message():
     load_model_mod, _, _ = _load_serving_modules()
     ModelLoader = load_model_mod.ModelLoader
-    secret_detail = "/internal/vault/model_weights.bin failed with token=sk-secret-internal-123"
+    secret_detail = (
+        "/internal/vault/model_weights.bin failed with token=sk-secret-internal-123"
+    )
 
     def _boom(**kwargs):
         raise OSError(secret_detail)
@@ -79,7 +85,9 @@ def test_model_loader_sanitizes_runtime_error_message():
     with (
         mock.patch.dict(ModelLoader._models, {}, clear=True),
         mock.patch.dict(ModelLoader._model_last_used, {}, clear=True),
-        mock.patch.object(load_model_mod, "MODEL_NAME_TO_CLASS_MAPPING", {model_name: _boom}),
+        mock.patch.object(
+            load_model_mod, "MODEL_NAME_TO_CLASS_MAPPING", {model_name: _boom}
+        ),
         mock.patch.object(load_model_mod.request_params, "check_request_params"),
         mock.patch.object(
             load_model_mod.request_params,

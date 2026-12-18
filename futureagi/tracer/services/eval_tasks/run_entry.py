@@ -13,9 +13,9 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from django.utils import timezone
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType

@@ -126,9 +126,7 @@ class TelemetryClient:
                     attempt=attempt + 1,
                 )
                 if is_final_rejection(response.status_code):
-                    return TelemetryResponse(
-                        ok=False, status_code=response.status_code
-                    )
+                    return TelemetryResponse(ok=False, status_code=response.status_code)
             except requests.RequestException:
                 last_status_code = None
                 logger.warning(

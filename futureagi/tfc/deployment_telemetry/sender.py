@@ -377,6 +377,13 @@ def _flush_buffer() -> tuple[int, bool]:
         _record_heartbeat_attempt(payload_instance_id)
         response = client.post("/telemetry/heartbeat/", payload)
         if not response.ok:
+            if response.status_code in (401, 403):
+                logger.warning(
+                    "deployment_telemetry_heartbeat_unauthorized",
+                    instance_id=str(owner_instance_id),
+                    status_code=response.status_code,
+                )
+                return sent_count, False
             if is_final_rejection(response.status_code):
                 logger.warning(
                     "deployment_telemetry_heartbeat_rejected",

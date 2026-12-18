@@ -18,7 +18,11 @@ SENDER_PATH = FUTUREAGI_DIR / "tfc" / "deployment_telemetry" / "sender.py"
 
 def _load_transport():
     """Load transport.py in isolation without requiring full Django settings."""
-    saved = {k: sys.modules.get(k) for k in list(sys.modules) if k.startswith("tfc.deployment_telemetry")}
+    saved = {
+        k: sys.modules.get(k)
+        for k in list(sys.modules)
+        if k.startswith("tfc.deployment_telemetry")
+    }
     try:
         pkg = types.ModuleType("tfc.deployment_telemetry")
         cfg = types.ModuleType("tfc.deployment_telemetry.config")
@@ -31,7 +35,9 @@ def _load_transport():
         sys.modules["tfc.deployment_telemetry.config"] = cfg
         sys.modules["tfc.deployment_telemetry.schema"] = schema
 
-        spec = importlib.util.spec_from_file_location("tfc.deployment_telemetry.transport", TRANSPORT_PATH)
+        spec = importlib.util.spec_from_file_location(
+            "tfc.deployment_telemetry.transport", TRANSPORT_PATH
+        )
         mod = importlib.util.module_from_spec(spec)
         sys.modules["tfc.deployment_telemetry.transport"] = mod
         spec.loader.exec_module(mod)
@@ -49,10 +55,15 @@ def _load_transport():
 def test_transport_does_not_retry_permanent_4xx(status_code):
     transport, _ = _load_transport()
     fake_resp = mock.MagicMock(status_code=status_code)
-    with mock.patch.object(transport.requests, "post", return_value=fake_resp) as post_mock, mock.patch.object(
-        transport.time, "sleep"
-    ) as sleep_mock:
-        client = transport.TelemetryClient(base_url="https://telemetry.example.test", secret="s" * 32)
+    with (
+        mock.patch.object(
+            transport.requests, "post", return_value=fake_resp
+        ) as post_mock,
+        mock.patch.object(transport.time, "sleep") as sleep_mock,
+    ):
+        client = transport.TelemetryClient(
+            base_url="https://telemetry.example.test", secret="s" * 32
+        )
         result = client.post("/telemetry/heartbeat/", {"hello": "world"})
     assert result.ok is False
     assert result.status_code == status_code
@@ -64,10 +75,15 @@ def test_transport_does_not_retry_permanent_4xx(status_code):
 def test_transport_retries_transient_408_429_and_5xx(status_code):
     transport, _ = _load_transport()
     fake_resp = mock.MagicMock(status_code=status_code)
-    with mock.patch.object(transport.requests, "post", return_value=fake_resp) as post_mock, mock.patch.object(
-        transport.time, "sleep"
-    ) as sleep_mock:
-        client = transport.TelemetryClient(base_url="https://telemetry.example.test", secret="s" * 32)
+    with (
+        mock.patch.object(
+            transport.requests, "post", return_value=fake_resp
+        ) as post_mock,
+        mock.patch.object(transport.time, "sleep") as sleep_mock,
+    ):
+        client = transport.TelemetryClient(
+            base_url="https://telemetry.example.test", secret="s" * 32
+        )
         result = client.post("/telemetry/heartbeat/", {"hello": "world"})
     assert result.ok is False
     assert result.status_code == status_code
@@ -80,14 +96,26 @@ def test_sender_flush_buffer_drops_4xx_window_and_continues_but_keeps_5xx():
     inst_id = UUID("11111111-1111-1111-1111-111111111111")
 
     # Load sender.py with lightweight stubs for Django ORM & buffer helpers
-    saved = {k: sys.modules.get(k) for k in list(sys.modules) if k.startswith("tfc.deployment_telemetry")}
+    saved = {
+        k: sys.modules.get(k)
+        for k in list(sys.modules)
+        if k.startswith("tfc.deployment_telemetry")
+    }
     try:
         deleted: list[str] = []
         attempted: list[UUID] = []
         succeeded: list[dict] = []
 
-        w1_payload = {"instance_id": str(inst_id), "window_start": "2026-12-17T00:00:00Z", "window_end": "2026-12-17T01:00:00Z"}
-        w2_payload = {"instance_id": str(inst_id), "window_start": "2026-12-17T01:00:00Z", "window_end": "2026-12-17T02:00:00Z"}
+        w1_payload = {
+            "instance_id": str(inst_id),
+            "window_start": "2026-12-17T00:00:00Z",
+            "window_end": "2026-12-17T01:00:00Z",
+        }
+        w2_payload = {
+            "instance_id": str(inst_id),
+            "window_start": "2026-12-17T01:00:00Z",
+            "window_end": "2026-12-17T02:00:00Z",
+        }
         windows = {"w1.json": w1_payload, "w2.json": w2_payload}
 
         buf = types.ModuleType("tfc.deployment_telemetry.buffer")
@@ -127,7 +155,9 @@ def test_sender_flush_buffer_drops_4xx_window_and_continues_but_keeps_5xx():
         state_mod = types.ModuleType("tfc.deployment_telemetry.state")
         state_mod.get_or_create_telemetry_state = lambda: None
 
-        sys.modules["tfc.deployment_telemetry"] = types.ModuleType("tfc.deployment_telemetry")
+        sys.modules["tfc.deployment_telemetry"] = types.ModuleType(
+            "tfc.deployment_telemetry"
+        )
         sys.modules["tfc.deployment_telemetry.buffer"] = buf
         sys.modules["tfc.deployment_telemetry.collectors"] = collectors
         sys.modules["tfc.deployment_telemetry.config"] = cfg
@@ -136,19 +166,25 @@ def test_sender_flush_buffer_drops_4xx_window_and_continues_but_keeps_5xx():
         sys.modules["tfc.deployment_telemetry.state"] = state_mod
         sys.modules["tfc.deployment_telemetry.transport"] = transport
 
-        spec = importlib.util.spec_from_file_location("tfc.deployment_telemetry.sender", SENDER_PATH)
+        spec = importlib.util.spec_from_file_location(
+            "tfc.deployment_telemetry.sender", SENDER_PATH
+        )
         sender = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sender)
         sender._record_heartbeat_attempt = lambda uid: attempted.append(uid)
         sender._record_heartbeat_success = lambda p: succeeded.append(p)
 
         # Case 1: w1 returns 400 (permanent 4xx -> deleted & skipped), w2 returns 200 (sent & deleted)
-        responses = iter([
-            transport.TelemetryResponse(ok=False, status_code=400),
-            transport.TelemetryResponse(ok=True, status_code=200),
-        ])
+        responses = iter(
+            [
+                transport.TelemetryResponse(ok=False, status_code=400),
+                transport.TelemetryResponse(ok=True, status_code=200),
+            ]
+        )
         with mock.patch.object(sender, "TelemetryClient") as client_cls:
-            client_cls.return_value.post.side_effect = lambda path, payload: next(responses)
+            client_cls.return_value.post.side_effect = lambda path, payload: next(
+                responses
+            )
             sent_count, flush_complete = sender._flush_buffer()
 
         assert sent_count == 1
@@ -160,7 +196,9 @@ def test_sender_flush_buffer_drops_4xx_window_and_continues_but_keeps_5xx():
         deleted.clear()
         succeeded.clear()
         with mock.patch.object(sender, "TelemetryClient") as client_cls:
-            client_cls.return_value.post.return_value = transport.TelemetryResponse(ok=False, status_code=503)
+            client_cls.return_value.post.return_value = transport.TelemetryResponse(
+                ok=False, status_code=503
+            )
             sent_count, flush_complete = sender._flush_buffer()
 
         assert sent_count == 0
@@ -170,12 +208,29 @@ def test_sender_flush_buffer_drops_4xx_window_and_continues_but_keeps_5xx():
 
         # Case 3: w1 returns 429 (retryable 4xx -> NOT deleted, flush stops for retry)
         with mock.patch.object(sender, "TelemetryClient") as client_cls:
-            client_cls.return_value.post.return_value = transport.TelemetryResponse(ok=False, status_code=429)
+            client_cls.return_value.post.return_value = transport.TelemetryResponse(
+                ok=False, status_code=429
+            )
             sent_count, flush_complete = sender._flush_buffer()
 
         assert sent_count == 0
         assert flush_complete is False
         assert deleted == []
+
+        # Case 4: w1 returns 401/403 (auth error -> NOT deleted, flush stops so secret can be fixed)
+        for auth_status in (401, 403):
+            deleted.clear()
+            succeeded.clear()
+            with mock.patch.object(sender, "TelemetryClient") as client_cls:
+                client_cls.return_value.post.return_value = transport.TelemetryResponse(
+                    ok=False, status_code=auth_status
+                )
+                sent_count, flush_complete = sender._flush_buffer()
+
+            assert sent_count == 0
+            assert flush_complete is False
+            assert deleted == []
+            assert succeeded == []
     finally:
         for k in list(sys.modules):
             if k.startswith("tfc.deployment_telemetry") and k not in saved:

@@ -23,7 +23,6 @@ import structlog
 from agentic_eval.core_evals.fi_utils.code_sandbox_cause import (
     code_sandbox_error_code,
 )
-
 from tracer.services.clickhouse.query_builders.trace_detail import (
     TraceDetail,
     TraceDetailHandler,

@@ -11,7 +11,15 @@ FUTUREAGI_DIR = Path(__file__).resolve().parents[2]
 SANDBOX_PATH = FUTUREAGI_DIR / "agentic_eval" / "core_evals" / "fi_utils" / "sandbox.py"
 RUN_ENTRY_PATH = FUTUREAGI_DIR / "tracer" / "services" / "eval_tasks" / "run_entry.py"
 EVAL_UTILS_PATH = FUTUREAGI_DIR / "tracer" / "utils" / "eval.py"
-TRACE_DETAIL_PATH = FUTUREAGI_DIR / "tracer" / "services" / "clickhouse" / "v2" / "query_builders" / "trace_detail.py"
+TRACE_DETAIL_PATH = (
+    FUTUREAGI_DIR
+    / "tracer"
+    / "services"
+    / "clickhouse"
+    / "v2"
+    / "query_builders"
+    / "trace_detail.py"
+)
 
 from agentic_eval.core_evals.fi_utils import code_sandbox_cause as csc  # noqa: E402
 from agentic_eval.core_evals.fi_utils import sandbox  # noqa: E402
@@ -70,7 +78,9 @@ def test_code_sandbox_cause_unwraps_chained_exception_and_ignores_non_sandbox_er
     assert csc.code_sandbox_cause(CustomCodeEvalPausedError("paused")) is None
     assert csc.code_sandbox_cause(CodeEvalInternalServiceError("internal")) is None
     assert (
-        csc.code_sandbox_error_code(f"Runtime error: {sandbox.EXECUTOR_UNAVAILABLE_MESSAGE}")
+        csc.code_sandbox_error_code(
+            f"Runtime error: {sandbox.EXECUTOR_UNAVAILABLE_MESSAGE}"
+        )
         is None
     )
 
@@ -111,15 +121,24 @@ def test_trace_detail_eval_error_fields_extracts_sandbox_error_code():
 
 def test_code_sandbox_cause_is_wired_in_run_entry_eval_utils_and_trace_detail():
     run_entry_src = RUN_ENTRY_PATH.read_text(encoding="utf-8")
-    assert "from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause" in run_entry_src
+    assert (
+        "from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause"
+        in run_entry_src
+    )
     assert "sandbox_cause = code_sandbox_cause(e)" in run_entry_src
     assert 'sandbox_cause["reason"]' in run_entry_src
 
     eval_utils_src = EVAL_UTILS_PATH.read_text(encoding="utf-8")
-    assert "from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause" in eval_utils_src
+    assert (
+        "from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause"
+        in eval_utils_src
+    )
     assert eval_utils_src.count("sandbox_cause = code_sandbox_cause(e)") == 3
     assert eval_utils_src.count('"error_code": sandbox_cause["code"]') == 3
 
     trace_detail_src = TRACE_DETAIL_PATH.read_text(encoding="utf-8")
     assert "code_sandbox_error_code" in trace_detail_src
-    assert "**_eval_error_fields(row, explanation, is_errored=is_errored)" in trace_detail_src
+    assert (
+        "**_eval_error_fields(row, explanation, is_errored=is_errored)"
+        in trace_detail_src
+    )
