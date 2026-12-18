@@ -72,6 +72,10 @@ under a prefix; a bare EE base URL such as omega.gateway.ee.url would deliver no
 {{- if and $g.upstreamCa.existingSecret $g.upstreamCa.existingConfigMap -}}
 {{- $errors = append $errors "omega.gateway.upstreamCa: set existingSecret or existingConfigMap, not both" -}}
 {{- end -}}
+{{- $internalToken := $o.internalToken | default dict -}}
+{{- if and ($internalToken.existingSecret | default "" | toString | trim) (not ($internalToken.secretKey | default "" | toString | trim)) -}}
+{{- $errors = append $errors "omega.internalToken.secretKey is required when omega.internalToken.existingSecret is set" -}}
+{{- end -}}
 {{- $exchange := include "futureagi.omega.exchangeUrl" . -}}
 {{- if not $exchange -}}
 {{- $errors = append $errors "omega.gateway.sessionExchangeUrl is required when omega.internalTls.enabled is false: the gateway calls the session exchange over https" -}}

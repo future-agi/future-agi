@@ -21,7 +21,10 @@ const h = vi.hoisted(() => ({
   projectDetail: null,
 }));
 
-vi.mock("@tanstack/react-query", () => ({
+// The real module stays under the stubs: QueryClient is constructed when
+// the capability hooks load, through the header's Project changes link.
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal()),
   keepPreviousData: (prev) => prev,
   useMutation: h.useMutation,
   useQuery: () => ({
@@ -415,11 +418,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
 
       try {
         render(
-          <ObserveHeader
-            text={text}
-            refreshData={vi.fn()}
-            {...filterProps}
-          />,
+          <ObserveHeader text={text} refreshData={vi.fn()} {...filterProps} />,
         );
 
         const exportButton = screen.getByRole("button", {

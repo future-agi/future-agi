@@ -47,4 +47,28 @@ describe("required tool fields", () => {
       screen.queryByText(/post_reply is missing fields/),
     ).not.toBeInTheDocument();
   });
+
+
+  it("renders conversation-only ready verdict for HTTP chat endpoints without tool selects", () => {
+    render(
+      <WorldFitReport
+        agentName="HTTP Bot"
+        fit={{
+          agent_tools: [],
+          rows: [{ world: "lookup_ticket", agent: null, kind: "unmapped" }],
+          requires_mapping_review: false,
+          total: 3,
+          unmeasured: [],
+          platform_actions: [],
+        }}
+        conversationOnly
+        onPair={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText(/all 3 cases can be measured over HTTP chat with HTTP Bot/),
+    ).toBeVisible();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.getByText("lookup_ticket")).toBeVisible();
+  });
 });

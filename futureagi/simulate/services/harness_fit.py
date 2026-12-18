@@ -11,7 +11,6 @@ once. The same model reads the agent's instructions against the world's rules an
 conflict with the instruction quoted; a quote the instructions don't hold is dropped.
 """
 
-import hashlib
 import json
 import os
 import re
@@ -335,26 +334,30 @@ def agent_of(agent_version, *, allow_empty_tools: bool = False) -> dict[str, Any
     its instructions and the digest of the profile they were read from. A code agent is defined
     by the reading of its code."""
     from simulate.services import harness_code_agents
+    from simulate.services.harness_releases import http_chat_digest
 
     if harness_code_agents.is_code_agent(agent_version):
         return harness_code_agents.agent_of(
             agent_version, allow_empty_tools=allow_empty_tools
         )
-    definition = agent_version.agent_definition
-    connector = str(definition.provider or "").strip().lower()
     if is_chat_endpoint_agent(agent_version):
+        definition = agent_version.agent_definition
         endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
         instructions = str(getattr(definition, "description", "") or "").strip()
         model_name = str(getattr(definition, "model", "") or "").strip()
-        digest = hashlib.sha256(
-            f"http:{endpoint_url}:{model_name}:{instructions}".encode()
-        ).hexdigest()
+        chat_config: dict[str, Any] = {"url": endpoint_url}
+        if model_name:
+            chat_config["model"] = model_name
+        if instructions:
+            chat_config["target_system_prompt"] = instructions
         return {
             "tools": [],
             "platform_actions": [],
             "instructions": instructions,
-            "digest": digest,
+            "digest": http_chat_digest(chat_config),
         }
+    definition = agent_version.agent_definition
+    connector = str(definition.provider or "").strip().lower()
     provider = CONNECTOR_PROVIDERS.get(connector)
     profile = profile_for_version(agent_version) if provider else None
     if provider is None or profile is None:
@@ -737,7 +740,8 @@ def _release_fit(
 ) -> dict[str, Any]:
     progress.start("agent")
     world_tools = _world_tools(suite)
-    allow_empty_tools = is_public_benchmark_suite(suite)
+    is_http_chat = is_chat_endpoint_agent(agent_version)
+    allow_empty_tools = is_public_benchmark_suite(suite) or is_http_chat
     agent = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
     agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     progress.done("agent", f"{len(agent_tools)} tools")
@@ -776,24 +780,29 @@ def _release_fit(
     }
     # Coverage is per route, not the union of every case's fields. An ordinary reply
     # remains measurable even when the approval-dependent reply cannot be measured.
-    measurable = {
-        key
-        for key, _name, routes in scenarios
-        if any(
-            route.tools <= reached
-            and all(
-                not _missing_fields(required[name], available[name])
-                for name in route.tools
+    if is_http_chat:
+        # HTTP chat endpoints execute in `conversation_only` mode without tool patching.
+        measurable = {key for key, _name, _routes in scenarios}
+        requires_mapping_review = False
+    else:
+        measurable = {
+            key
+            for key, _name, routes in scenarios
+            if any(
+                route.tools <= reached
+                and all(
+                    not _missing_fields(required[name], available[name])
+                    for name in route.tools
+                )
+                for route in routes
             )
-            for route in routes
+        }
+        # Missing tools can leave cases unscorable. A paired route with missing inputs
+        # needs a reviewed binding; ALK must not silently discard a failed proof.
+        requires_mapping_review = any(
+            key not in measurable and any(route.tools <= reached for route in routes)
+            for key, _name, routes in scenarios
         )
-    }
-    # Missing tools can leave cases unscorable. A paired route with missing inputs
-    # needs a reviewed binding; ALK must not silently discard a failed proof.
-    requires_mapping_review = any(
-        key not in measurable and any(route.tools <= reached for route in routes)
-        for key, _name, routes in scenarios
-    )
     from simulate.models import HarnessReleaseLock
 
     published = HarnessReleaseLock._base_manager.filter(suite=suite).first()

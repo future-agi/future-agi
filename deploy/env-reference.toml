@@ -596,6 +596,25 @@ which Standalone's app image leaves out; see
     text = "Starts the singleton Temporal billing consumer workflow when the default worker boots so Redis usage events are processed automatically. Set to `false` to disable automatic startup; on OSS or deployments without EE usage billing it is a no-op."
 
   [[part.section]]
+  heading = "Omega EE (optional)"
+  body = """
+Internal connectivity between Future AGI and an accompanying Omega EE deployment
+for verifying workspace deployment ownership before linking Observe monitors.
+"""
+
+    [[part.section.row]]
+    keys = ["OMEGA_EE_INTERNAL_URL"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Internal HTTP(S) base URL of Omega EE used to verify deployment ownership (`/workspace/deployments/<id>`). Helm: `config.omegaEeInternalUrl`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_EE_INTERNAL_TOKEN"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Shared bearer/service token authenticating internal deployment-ownership checks and service-to-service ensure requests with Omega EE. Helm: `secrets.omegaEeInternalToken` (or `secrets.extra.OMEGA_EE_INTERNAL_TOKEN`)."
+
+  [[part.section]]
   heading = "Agent simulations in hosted sandboxes"
   body = '''
 Agent simulations can build and run the agent under test in a remote sandbox
@@ -1310,9 +1329,9 @@ Distributed's `backend` read them too.
   heading = "Deployment telemetry"
   body = '''
 Deployment telemetry is **off** by default (opt-in via `FUTURE_AGI_ANALYTICS=true`).
-When enabled, it sends only version and usage counts, never traces, prompts,
-completions, datasets or any other content, and org/workspace identifiers are
-pseudonymized. What it sends and how to control it:
+When enabled, it never sends traces, prompts, completions, datasets or any
+other content, and organization and workspace ids are pseudonymized. What it
+sends and when (nothing when it is off), and how to see what your install sent:
 [Telemetry and outbound connections](/docs/self-hosting/configuration/telemetry).
 '''
 
@@ -1320,7 +1339,7 @@ pseudonymized. What it sends and how to control it:
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a minimal registration ping. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`.'
+    text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a registration, so no email addresses, heartbeats or journey events, and buffered telemetry is deleted. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`.'
     tag = "telemetry"
 
     [[part.section.row]]
@@ -2193,6 +2212,100 @@ use the install's `.env` for Standalone's `app`, a Compose override for the
     text = "How long the trace collector waits from the start of shutdown for ClickHouse to store pending spans before it sends the remainder to its dead-letter file. Requests in progress get the first half of the timeout. Use a positive Go duration such as `5s`; the collector logs and ignores invalid nonempty values. After any preStop sleep, leave at least 5 seconds of stop grace beyond the timeout for dead-letter writes, or 15 seconds with Error Feed on. Distributed enables Error Feed: set `fi-collector`'s `stop_grace_period` to at least `20s` for the default `5s` timeout. Standalone's supervisor gives the collector 10 seconds to stop; to raise the timeout, also raise the collector's `stopwaitsecs` and make sure the container grace period covers shutdown. In Helm, omit the key to keep the derived timeout; an empty override uses the collector's own timeout (`5s` by default)."
 
   [[part.section]]
+  heading = "Trajectory store"
+  body = '''
+The trajectory store keeps each message and tool definition of a multi-turn
+trace once and has later spans point at it. This release ships it off: the
+trace collector refuses to start with dedup on, and every key below at its
+default renders and behaves as before. The enable steps are in
+[the CH25 migration guide](repo:futureagi/docs/CH25_MIGRATION.md#trajectory-store-rollout).
+'''
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_DEDUP_MODE"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "Trajectory store deduplication: `off`, `canary` (only the projects in `FI_TRAJECTORY_DEDUP_PROJECTS`) or `on`. Any value but `off` makes this release's collector refuse to start. With dedup on, a collector writes pointer rows only while the gate key is set (`SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py trajectory_store_gate --open`, a one-shot operator process). Helm: `fiCollector.trajectory.dedupMode`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_DEDUP_PROJECTS"]
+    default = "empty"
+    setups = ["H"]
+    text = "Comma-separated project UUIDs deduplicated with `FI_TRAJECTORY_DEDUP_MODE=canary`; replaces the collector config's list. Helm: `fiCollector.trajectory.canaryProjects`."
+
+    [[part.section.row]]
+    keys = ["FI_BILL_DEDUPED_BYTES"]
+    default = "unset"
+    setups = ["H"]
+    text = "Storage billing of deduplicated requests. Unset bills the bytes stored after dedup whenever dedup runs; `false` is the billing kill switch (bill raw bytes while dedup keeps storing). Events-billed organisations are unaffected. Helm: `fiCollector.trajectory.billDedupedBytes`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_MAX_REUSE_AGE"]
+    default = "`24h`"
+    setups = ["H"]
+    text = "Longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. The reference audit (`trajectory_audit`) reports reuse past this bound. Helm: `fiCollector.trajectory.maxReuseAge`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS"]
+    default = { S = "`off`", "D H" = "`on`" }
+    setups = ["S", "D", "H"]
+    text = "Where the collector remembers which items are stored: `on` shares it across collector pods through Redis, `off` keeps it in the collector's memory (Standalone runs one collector and keeps it out of its small Redis). Read only while dedup is on."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS_MAX_MB"]
+    default = "`0`"
+    setups = ["H"]
+    text = "Absolute cap, in MiB, on the Redis reservations of the shared seen store (`FI_TRAJECTORY_SEEN_REDIS=on`). `0` sets no absolute cap: the store may then use 70% of Redis `maxmemory`, and when both apply the smaller wins. With Redis `maxmemory` at 0 and this at `0`, the collector keeps shared dedup off. New seen entries over the cap are skipped (no cross-pod reuse for them, spans are still written) and counted in the collector's `budget_skips`. A negative or non-integer value stops the collector at startup. Helm: `fiCollector.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_SEEN_REDIS_STOP_PERCENT"]
+    default = "`0` (90)"
+    setups = ["H"]
+    text = "Whole-instance memory stop for the shared seen store (`FI_TRAJECTORY_SEEN_REDIS=on`), as a whole percent of Redis `maxmemory`, `1` to `99`; `0` uses 90. While Redis `used_memory` is above it, the store refuses its own writes: new items are not shared across collector pods (spans are still written and billed), entries shared earlier are still reused, and an entry due for a refresh is re-written (credited, not billed) on every request until it ages out. Usage and metering writes are never blocked. Refusals count in the collector's `instance_mem_stops` and `budget_skips`. No effect while Redis `maxmemory` is 0. A value outside 0 to 99 stops the collector at startup. Helm: `fiCollector.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["FI_REDIS_TLS"]
+    default = "`false`"
+    setups = ["H"]
+    text = "Connect the trace collector to Redis over TLS (also implied by a `rediss://` address). Helm sets it, with the Redis address, when dedup is on and `redis.external.tls` is true; with dedup off a TLS Redis stays unconfigured for the collector, as before."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_STORE_READ_ENABLED"]
+    default = "unset (readers off)"
+    setups = ["H"]
+    text = "Unset (the default) or any unrecognised value keeps readers off, as before the store existed. `auto` hydrates deduplicated spans once the 040 schema is on every probed replica; `true` probes the same way and logs when it refuses; `false` is honoured only while trajectory_items is empty. Helm: `backend.trajectoryStore.readMode` (empty by default, so not rendered), rendered on the API, the workers and the bootstrap job when set."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_READ_PROBE_CLUSTER"]
+    default = "empty"
+    setups = ["H"]
+    text = "ClickHouse cluster whose every replica must have the 040 columns before readers turn on; the gate command and the canary report read the same replicas. Helm: `backend.trajectoryStore.probeCluster`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_CANARY_PROJECTS"]
+    default = "empty (report off)"
+    setups = ["H"]
+    text = "Projects of the hourly trajectory canary report. Empty turns the scheduled report off; it then makes no database, Redis or HTTP call. Helm: `backend.trajectoryStore.canaryReportProjects`, else `fiCollector.trajectory.canaryProjects` while dedup is `canary`."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_COLLECTOR_HEALTHZ"]
+    default = "empty"
+    setups = ["H"]
+    text = "Comma-separated `host:port` of the collectors' admin listener; each host resolves to every pod, ready or not, whose /healthz the canary report reads. Helm sets it to a headless Service while dedup is on."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_COLLECTOR_MIN_PODS"]
+    default = "empty"
+    setups = ["H"]
+    text = "Fewest collector pods `FI_TRAJECTORY_COLLECTOR_HEALTHZ` must resolve to; fewer raises a canary report alert. Empty or 0: not checked. Helm sets it while dedup is on, to `fiCollector.replicas` (or `fiCollector.autoscaling.minReplicas` with autoscaling)."
+
+    [[part.section.row]]
+    keys = ["FI_TRAJECTORY_CANARY_ALERT_WEBHOOK"]
+    default = "empty"
+    setups = ["H"]
+    text = "Slack webhook for the canary report's alerts. Empty posts them to the internal alerts channel (`ERROR_LOGS_WEBHOOK`) when that is set. It is a secret: in Helm put it in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`."
+
+  [[part.section]]
   heading = "Databases and storage"
   body = '''
 The Postgres and ClickHouse hosts are set by the compose files. To use a managed
@@ -2253,6 +2366,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "every query type"
     setups = ["S", "D", "H"]
     text = "Query types served only from the v2 schema. Do not change."
+
+    [[part.section.row]]
+    keys = ["TRACE_RETENTION_DAYS"]
+    default = "`0`: keep every trace"
+    setups = ["S", "D", "H"]
+    text = "Days of ClickHouse trace data to keep, 1 to 3650. Nothing is deleted automatically: `python manage.py ch_trace_retention` prints what would go, and only `--apply` drops whole partitions older than this window plus `TRACE_RETENTION_GRACE_DAYS`. Deleted data cannot be recovered, so back ClickHouse up first. Helm: `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["TRACE_RETENTION_GRACE_DAYS"]
+    default = "`90`"
+    setups = ["S", "D", "H"]
+    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365, so a plan change or a mistaken window can still be undone. With the defaults, data with a 30-day window goes after 120 days."
+
+    [[part.section.row]]
+    keys = ["TRACE_RETENTION_CH_CLUSTER"]
+    default = "empty: single node"
+    setups = ["D", "H"]
+    text = "ClickHouse cluster whose replicas `ch_trace_retention` checks for pending mutations and free disk before each delete; the name `ch25_apply_schema --cluster` uses. Leave empty on a single node."
 
     [[part.section.row]]
     keys = ["MINIO_ROOT_USER"]
@@ -2333,7 +2464,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["FI_API_SECRET_PEPPER"]
     default = { "S D" = "`local-dev-only-api-secret-pepper-replace-me`", H = "`secrets.apiSecretPepper` when set, else `FI_API_SECRET_PEPPER` in `secrets.existingSecret`, else generated" }
     setups = ["S", "D", "H"]
-    text = "Server-side pepper (at least 32 characters) used to compute and verify HMAC-SHA256 digests (`hmac-sha256$<pepper_id>$<hex>`) of sealed `OrgApiKey` secrets in both Django and `fi-collector`. `docker-compose.yml` and `docker-compose.distributed.yml` ship a public local default (operators should set their own generated pepper in `.env`), and `deploy/docker-compose.production.yml` overrides it to empty. Set the same value on the backend, workers, bootstrap jobs, and `fi-collector`; leaving it empty refuses `manage.py seal_org_api_keys` and leaves newly created keys unsealed until configured."
+    text = "Server-side pepper (at least 32 characters) used to compute and verify HMAC-SHA256 digests (`hmac-sha256$<pepper_id>$<hex>`) of sealed `OrgApiKey` secrets in both Django and `fi-collector`. `docker-compose.yml` and `docker-compose.distributed.yml` ship a public local default, and `deploy/docker-compose.production.yml` overrides it to empty. `bin/install` and `deploy/setup.sh` generate a fresh 64-hex value on new installs; on upgrades `bin/install`, `deploy/setup.sh`, `bin/update apply`, and unattended automatic updates replace an unset, empty, published-default, or `CHANGEME-` value and keep the previous value in `FI_API_SECRET_PEPPERS_RETIRED` while leaving custom operator values untouched (automatic updates refuse with `required_env_missing` only if either pepper variable is exported in the shell or cannot be safely decoded from `.env`). Set the same value on the backend, workers, bootstrap jobs, and `fi-collector`; leaving it empty refuses `manage.py seal_org_api_keys` and leaves newly created keys unsealed until configured."
 
     [[part.section.row]]
     keys = ["FI_API_SECRET_PEPPERS_RETIRED"]
@@ -2370,6 +2501,13 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`stdout`"
     setups = ["S", "D", "H"]
     text = "`stderr` sends the application's logs to stderr, for a one-off `manage.py` command whose output you redirect (`sqlmigrate`, `dumpdata`); `./bin/dev manage` sets it. Leave it unset for the services: some log collectors (GKE, for one) mark every stderr line as an error."
+
+    [[part.section.row]]
+    keys = ["FI_ATTACHMENTS_ENABLED"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Trace attachments (audio, images, files): the upload, binding and playback routes, their schedules, and fi-collector's mapping of an untyped LiveKit call root to a Voice conversation. Set it where the app reads it; fi-collector follows it (Distributed reads the same `.env`, Helm copies the backend's value). Off, nothing of it runs."
+    audience = "internal"
 
     [[part.section.row]]
     keys = ["ALLOWED_HOSTS"]
@@ -2438,10 +2576,16 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: no proxy is listed, so X-Forwarded-For is ignored and every request is keyed on the address of its connection; behind a reverse proxy that is the proxy's own address, so set this whenever the API runs behind one. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
+    keys = ["FI_ADMIN_ENV_DIR"]
+    default = "unset"
+    setups = ["D"]
+    text = "Private directory of per-command credential files created by the production Compose helper. Use the production command in deploy/README.md; do not set this in the installation file."
+
+    [[part.section.row]]
     keys = ["AGENTCC_ADMIN_TOKEN_PREVIOUS"]
     default = "empty"
-    setups = ["S", "D"]
-    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
+    setups = ["S", "D", "H"]
+    text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. With the production overlay, set both tokens in the `--env-file` (`deploy/.env.production`); the production Compose helper in deploy/README.md passes both from that file to the backend and gateway. Helm: set it only in the app Secret (`secrets.existingSecret`, or `secrets.extra` when the chart manages the Secret), not in `extraEnv` or `extraEnvFrom`. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
     keys = ["AGENTCC_ADMIN_LISTEN_ADDR"]
@@ -2547,9 +2691,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_HTTP_PORT"]
-    default = "`80`; Helm: `8080` when native HTTPS is enabled"
+    default = "`8080`"
     setups = ["D", "H"]
-    text = "Dashboard HTTP port in the container. Helm's unprivileged nginx configuration listens on 8080."
+    text = "Dashboard HTTP port in the container. nginx runs as uid 101, so pick a port above 1023 where the runtime does not let unprivileged users bind lower ones."
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_ENABLED"]
@@ -2559,7 +2703,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_PORT"]
-    default = "`443`; Helm: `frontend.tls.port` (8443 by default)"
+    default = "`8443`; Helm: `frontend.tls.port` (8443 by default)"
     setups = ["D", "H"]
     text = "Dashboard HTTPS container port. Helm exposes it on `frontend.tls.servicePort` (443 by default)."
 
@@ -2815,7 +2959,8 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 Jev evals run on every edition, always on the organization's own TypeSafe key.
 Instant eval and Insights need an Enterprise license that lists `instant_eval`
 and `insights`; Future AGI Cloud plans include them. The API and the workers
-read these keys, except `VITE_INSIGHTS_HUB`, which the frontend reads at
+read these keys, except `VITE_INSIGHTS_HUB`, `VITE_TOPICS_TAB`,
+`VITE_TOPICS_EXPLORE` and `VITE_WHY_EXPLAINER`, which the frontend reads at
 container start (or when its image is built).
 '''
 
@@ -2892,6 +3037,30 @@ container start (or when its image is built).
     text = "Models Insights uses: the fast one reads every trace or session, the thinking one names the categories and writes the report. The Turing defaults run on Future AGI's keys, which a licensed self-hosted install reaches through Future AGI's managed service; any other model goes through your gateway on your own provider key."
 
     [[part.section.row]]
+    keys = ["TOPICS_LIVE", "VITE_TOPICS_LIVE"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "Enable continuous Topics on the backend and Temporal workers with TOPICS_LIVE, and on the frontend with VITE_TOPICS_LIVE. Requires the Insights entitlement, Topics tab, and explore views. Each project must opt in separately. Turning off the flags does not delete stored topics."
+
+    [[part.section.row]]
+    keys = ["TOPICS_MAX_UNITS_PER_DAY"]
+    default = "`20000`"
+    setups = ["S", "D", "H"]
+    text = "Daily live processing limit per project. Set from 0 to 1000000 on API and workers. The initial backfill has its own limit."
+
+    [[part.section.row]]
+    keys = ["TOPICS_LOCAL_MODEL_DIR", "TOPICS_EMBED_MODEL"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = "Use a verified, read-only local MiniLM directory for topic embeddings. The optional embedding provider model applies only where model use is enabled. See scripts/prepare-topics-minilm.md."
+
+    [[part.section.row]]
+    keys = ["TOPICS_MAP"]
+    default = "`on` when live Topics is enabled"
+    setups = ["S", "D", "H"]
+    text = "Set to off on API and workers to disable live projection and map reads."
+
+    [[part.section.row]]
     keys = ["TOPICS_EXPLORE"]
     default = "`off`"
     setups = ["S", "D", "H"]
@@ -2902,6 +3071,36 @@ container start (or when its image is built).
     default = "`off`"
     setups = ["S", "D", "H"]
     text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_INSIGHTS_HUB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the hub disabled unless an initialized PostHog client turns on the `insightsHub` flag for the organization; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
+
+    [[part.section.row]]
+    keys = ["VITE_TOPICS_TAB"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on`, `true` or `1` (any case) turns on the Insights hub's Topics tab and its pages, but only while the hub is on as well (see `VITE_INSIGHTS_HUB`). Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_TOPICS_TAB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the Topics tab hidden unless an initialized PostHog client turns on the `topicsTab` flag for the organization. The Topics pages keep the Insights capability check, and the API still authorizes every read."
+
+    [[part.section.row]]
+    keys = ["VITE_TOPICS_EXPLORE"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on`, `true` or `1` (any case) turns on the explore views on the Topics pages, but only while the hub and its Topics tab are on as well (see `VITE_INSIGHTS_HUB` and `VITE_TOPICS_TAB`). Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_TOPICS_EXPLORE` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the explore views hidden unless an initialized PostHog client turns on the `topicsExplore` flag for the organization. Self-hosted installs that turn this on must set `TOPICS_EXPLORE` to `on` as well, or the explore reads answer 404."
+
+    [[part.section.row]]
+    keys = ["VITE_WHY_EXPLAINER"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on`, `true` or `1` (any case) turns on the change explainer page under the Insights hub's Reports tab, but only while the hub is on as well (see `VITE_INSIGHTS_HUB`). Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_WHY_EXPLAINER` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the change explainer hidden unless an initialized PostHog client turns on the `whyExplainer` flag for the organization. Self-hosted installs that turn this on must set `WHY_EXPLAINER` to `on` as well, or recording release markers and saving explanations answer 404. The page keeps the Insights capability check, and the API still authorizes every read."
+
+    [[part.section.row]]
+    keys = ["INSIGHTS_HUB"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) turns on the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Off, they answer 404. Self-hosted installs that turn on `VITE_INSIGHTS_HUB` for the web app must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+
+    [[part.section.row]]
+    keys = ["WHY_EXPLAINER"]
+    default = "`off`"
+    setups = ["S", "D", "H"]
+    text = "`on` (or `true`, `1`) turns on the change explainer's write APIs: recording release markers and saving explanations. Off, they answer 404 and tool spans are not read for changes; reading a project's other changes stays open. Self-hosted installs that turn on `VITE_WHY_EXPLAINER` must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["INSIGHTS_AGENT_URL", "INSIGHTS_AGENT_SECRET"]
