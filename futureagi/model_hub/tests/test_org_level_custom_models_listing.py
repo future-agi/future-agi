@@ -738,3 +738,27 @@ def test_no_workspace_member_still_lists_zero_models_even_with_org_models(
     assert str(env.non_default_ws_model.id) in admin_ids
     admin_org_row = _row_by_id(admin_full.data["results"], env.org_openai_model.id)
     assert admin_org_row["read_only"] is False
+
+
+def test_the_credential_check_ignores_digits_that_ids_contain_by_chance():
+    # Ids are random hex, so a run of digits like a key's last four characters
+    # turns up in them now and then; that is not a leak.
+    ids = [
+        "00009876-0000-0000-0000-000000004321",
+        "00005678-0000-0000-0000-000000006543",
+    ]
+    _assert_no_org_credentials_in_payload({"results": [{"id": i} for i in ids]})
+
+
+@pytest.mark.parametrize(
+    "leaked",
+    [
+        ORG_OPENAI_CRED[-8:],
+        ORG_PROVIDER_KEY[-8:],
+        WS_PROVIDER_KEY[-8:],
+        "token-4321",
+    ],
+)
+def test_the_credential_check_still_sees_the_end_of_a_key(leaked):
+    with pytest.raises(AssertionError):
+        _assert_no_org_credentials_in_payload({"api_key": f"****{leaked}"})
