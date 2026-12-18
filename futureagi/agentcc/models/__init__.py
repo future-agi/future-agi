@@ -35,6 +35,7 @@ from agentcc.models.mcp_oauth import (
     AgentccMCPOAuthSigningKey,
     AgentccMCPRegistrationHost,
 )
+from agentcc.models.managed_tool_price_rate import ManagedToolPriceRate
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
 from agentcc.models.mcp_tool_call import AgentccToolCall
 from agentcc.models.mcp_tool_revision import AgentccMCPToolRevision
@@ -76,6 +77,7 @@ __all__ = [
     "AgentccMCPRegistrationHost",
     "AgentccMCPUpstreamClient",
     "AgentccMCPUpstreamTokenAudit",
+    "ManagedToolPriceRate",
     "AgentccMCPRegistryEntry",
     "AgentccMCPOAuthClient",
     "AgentccMCPOAuthConsent",

@@ -32,6 +32,11 @@ from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
 from agentcc.views.guardrail_feedback import AgentccGuardrailFeedbackViewSet
 from agentcc.views.guardrail_policy import AgentccGuardrailPolicyViewSet
 from agentcc.views.managed_tool_pricing import ManagedToolPriceCardsInternalView
+from agentcc.views.managed_tool_usage import (
+    ManagedToolSettingsView,
+    ManagedToolUsageView,
+)
+from agentcc.views.mcp_internal_tool_prices import ManagedToolPriceRatesInternalView
 from agentcc.views.org_config import AgentccOrgConfigViewSet
 from agentcc.views.org_config_bulk import OrgConfigBulkView
 from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
@@ -136,6 +141,21 @@ urlpatterns = [
         "internal/mcp/tool-price-cards/",
         ManagedToolPriceCardsInternalView.as_view(),
         name="agentcc-internal-mcp-tool-price-cards",
+    ),
+    path(
+        "internal/mcp/tool-price-rates/",
+        ManagedToolPriceRatesInternalView.as_view(),
+        name="agentcc-internal-mcp-tool-price-rates",
+    ),
+    path(
+        "managed-tools/usage/",
+        ManagedToolUsageView.as_view(),
+        name="agentcc-managed-tools-usage",
+    ),
+    path(
+        "managed-tools/settings/",
+        ManagedToolSettingsView.as_view(),
+        name="agentcc-managed-tools-settings",
     ),
     *mcp_analytics_urlpatterns,
     *mcp_approvals_urlpatterns,
