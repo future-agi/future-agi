@@ -46,7 +46,7 @@ import { useHiddenDatasetNames } from "./seenDatasets";
 import LeaderboardRunDrawer from "./LeaderboardRunDrawer";
 import LeaderboardProvenance from "./LeaderboardProvenance";
 import { downloadLeaderboardCsv } from "./leaderboardExport";
-import { compareRunsHref } from "./runHref";
+import { canCompareRuns, compareRunsHref } from "./runHref";
 import { shareLinkOf } from "src/sections/experiment-detail/results/shareLink";
 import { metricTitle } from "./metricDisplay";
 import {
@@ -237,9 +237,20 @@ export default function LeaderboardBoard({ id }) {
         return cleaned.filter((rid) => rid !== runId);
       }
       if (cleaned.length >= 2) return cleaned;
+      if (cleaned.length === 1) {
+        const first = eligibleRows.find((r) => r.run_id === cleaned[0]);
+        const candidate = eligibleRows.find((r) => r.run_id === runId);
+        if (!canCompareRuns(first, candidate)) return cleaned;
+      }
       return [...cleaned, runId];
     });
   };
+  const firstSelectedRun = selectedRuns.length === 1 ? selectedRuns[0] : null;
+  const hasCompatiblePeers = firstSelectedRun
+    ? eligibleRows.some((r) => canCompareRuns(firstSelectedRun, r))
+    : true;
+  const isMultiDatasetBoard =
+    new Set(eligibleRows.map((r) => r.dataset_id).filter(Boolean)).size > 1;
   const currentView = viewFromParams(board.columns, params);
   const activeMetricKey = currentView?.column ?? def.sort?.column;
   const openRun = openRunId
@@ -605,25 +616,31 @@ export default function LeaderboardBoard({ id }) {
           <Typography typography="s1" color="text.primary">
             {selectedRuns.length === 2
               ? `Comparing ${selectedRuns[0].name || selectedRuns[0].label} vs ${selectedRuns[1].name || selectedRuns[1].label}`
-              : `${selectedRuns[0].name || selectedRuns[0].label} selected — select 1 more eligible run to compare`}
+              : !hasCompatiblePeers
+                ? `${selectedRuns[0].name || selectedRuns[0].label} selected — no other runs on this board share the same dataset to compare`
+                : isMultiDatasetBoard
+                  ? `${selectedRuns[0].name || selectedRuns[0].label} selected — select 1 more eligible run from the same dataset to compare`
+                  : `${selectedRuns[0].name || selectedRuns[0].label} selected — select 1 more eligible run to compare`}
           </Typography>
           <Stack direction="row" gap={1} alignItems="center">
-            {selectedRuns.length === 2 && (
-              <Button
-                component={RouterLink}
-                to={
-                  compareRunsHref(selectedRuns[0], selectedRuns[1], {
+            {selectedRuns.length === 2 &&
+              compareRunsHref(selectedRuns[0], selectedRuns[1], {
+                metric: activeMetricKey,
+                from: `${pathname}${search}`,
+              }) && (
+                <Button
+                  component={RouterLink}
+                  to={compareRunsHref(selectedRuns[0], selectedRuns[1], {
                     metric: activeMetricKey,
                     from: `${pathname}${search}`,
-                  }) || "#"
-                }
-                size="small"
-                variant="contained"
-                data-testid="leaderboard-compare-launch"
-              >
-                Compare 2 runs
-              </Button>
-            )}
+                  })}
+                  size="small"
+                  variant="contained"
+                  data-testid="leaderboard-compare-launch"
+                >
+                  Compare 2 runs
+                </Button>
+              )}
             <Button
               size="small"
               variant="outlined"

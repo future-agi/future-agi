@@ -34,12 +34,32 @@ export function runTip(r) {
 }
 
 /**
- * Build a side-by-side comparison link for two leaderboard runs, preserving
- * both run identities, the selected metric context, and the `from` return path.
- * Supports both experiment-scoped and dataset-scoped leaderboard variants.
+ * Whether two leaderboard runs share a comparison destination: either the same
+ * experiment or the same dataset (`/dashboard/develop/:dataset/compare/data`).
+ * Cross-dataset pairs cannot both load on a single `:dataset` compare route.
+ */
+export function canCompareRuns(runA, runB) {
+  if (!runA?.run_id || !runB?.run_id) return false;
+  if (String(runA.run_id) === String(runB.run_id)) return false;
+  const sameExperiment =
+    Boolean(runA.experiment_id) &&
+    Boolean(runB.experiment_id) &&
+    String(runA.experiment_id) === String(runB.experiment_id);
+  if (sameExperiment) return true;
+  return (
+    Boolean(runA.dataset_id) &&
+    Boolean(runB.dataset_id) &&
+    String(runA.dataset_id) === String(runB.dataset_id)
+  );
+}
+
+/**
+ * Build a side-by-side comparison link for two comparable leaderboard runs,
+ * preserving both run identities, the selected metric context, and `from`.
+ * Returns null when the two runs do not share an experiment or dataset.
  */
 export function compareRunsHref(runA, runB, { metric, from } = {}) {
-  if (!runA?.run_id || !runB?.run_id) return null;
+  if (!canCompareRuns(runA, runB)) return null;
   const runIds = [String(runA.run_id), String(runB.run_id)];
   const params = new URLSearchParams();
   params.set("runs", runIds.join(","));
@@ -48,22 +68,15 @@ export function compareRunsHref(runA, runB, { metric, from } = {}) {
     params.set("from", from);
   }
   const sameExperiment =
-    Boolean(runA.experiment_id) && runA.experiment_id === runB.experiment_id;
+    Boolean(runA.experiment_id) &&
+    Boolean(runB.experiment_id) &&
+    String(runA.experiment_id) === String(runB.experiment_id);
   if (sameExperiment) {
     return `/dashboard/develop/experiment/${encodeURIComponent(
       runA.experiment_id,
     )}/data?${params.toString()}`;
   }
-  const datasetId = runA.dataset_id || runB.dataset_id;
-  if (datasetId) {
-    return `/dashboard/develop/${encodeURIComponent(
-      datasetId,
-    )}/compare/data?${params.toString()}`;
-  }
-  if (runA.experiment_id) {
-    return `/dashboard/develop/experiment/${encodeURIComponent(
-      runA.experiment_id,
-    )}/data?${params.toString()}`;
-  }
-  return null;
+  return `/dashboard/develop/${encodeURIComponent(
+    runA.dataset_id,
+  )}/compare/data?${params.toString()}`;
 }

@@ -21,7 +21,12 @@ import { fmtTimeAbsolute } from "src/sections/common/format/fmt";
 import TagChips from "src/sections/common/Tags/TagChips";
 import { isSystemMetric, NoDataChip, RankBadge, ScoreBar } from "./BoardParts";
 import { columnStats, rankOnMetric } from "./boardStats";
-import { compareRunsHref, experimentHref, isModifiedClick } from "./runHref";
+import {
+  canCompareRuns,
+  compareRunsHref,
+  experimentHref,
+  isModifiedClick,
+} from "./runHref";
 import LeaderboardProvenance from "./LeaderboardProvenance";
 import useIsPhone from "./useIsPhone";
 import {
@@ -128,9 +133,14 @@ export default function LeaderboardRunDrawer({
   // Open full results removes the drawer at once, before the next page
   // loads, so it is not left over that page's loading state.
   const [leaving, setLeaving] = useState(false);
-  const peerRuns = (board?.rows ?? []).filter(
-    (candidate) => candidate.run_id && candidate.run_id !== run?.run_id,
+  const peerRuns = (board?.rows ?? []).filter((candidate) =>
+    canCompareRuns(run, candidate),
   );
+  const hasOtherDatasetRuns =
+    peerRuns.length === 0 &&
+    (board?.rows ?? []).some(
+      (candidate) => candidate.run_id && candidate.run_id !== run?.run_id,
+    );
   const [comparePeerId, setComparePeerId] = useState("");
   useEffect(() => {
     setLeaving(false);
@@ -350,6 +360,15 @@ export default function LeaderboardRunDrawer({
                 Compare runs
               </Button>
             </Stack>
+          )}
+          {hasOtherDatasetRuns && (
+            <Typography
+              typography="s3"
+              color="text.secondary"
+              data-testid="leaderboard-drawer-compare-unavailable"
+            >
+              Only runs on the same dataset can be compared side-by-side.
+            </Typography>
           )}
           <Button
             component={RouterLink}

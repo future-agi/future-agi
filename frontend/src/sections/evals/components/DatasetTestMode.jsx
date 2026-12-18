@@ -684,6 +684,7 @@ const DatasetTestMode = React.forwardRef(
       onTestResult,
       onColumnsLoaded,
       initialDatasetId = "",
+      onDatasetSelect,
       onReadyChange,
       onClearResult,
       contextOptions = ["variables_only"],
@@ -1435,8 +1436,14 @@ const DatasetTestMode = React.forwardRef(
         get mapping() {
           return mapping;
         },
+        get selectedDatasetId() {
+          return selectedDatasetId;
+        },
+        get selectedDatasetName() {
+          return selectedDataset?.name || "";
+        },
       }),
-      [handleRunTest, selectedDatasetId, allMapped, mapping],
+      [handleRunTest, selectedDatasetId, selectedDataset, allMapped, mapping],
     );
 
     return (
@@ -1466,10 +1473,15 @@ const DatasetTestMode = React.forwardRef(
               onClose={() => setDatasetOpen(false)}
               value={selectedDataset}
               onChange={(_, newValue) => {
+                const nextId = newValue?.id || "";
+                const nextName = newValue?.name || "";
                 setSelectedDataset(newValue);
-                setSelectedDatasetId(newValue?.id || "");
+                setSelectedDatasetId(nextId);
                 setMapping({});
                 setColumns([]);
+                onDatasetSelect?.(
+                  nextId ? { id: nextId, name: nextName } : null,
+                );
               }}
               onInputChange={(_, newInput, reason) => {
                 if (reason === "input") setDatasetSearch(newInput);

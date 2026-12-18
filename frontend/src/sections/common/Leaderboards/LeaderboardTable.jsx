@@ -35,7 +35,13 @@ import {
 import TagChips from "src/sections/common/Tags/TagChips";
 import LeaderboardCards from "./LeaderboardCards";
 import useIsPhone from "./useIsPhone";
-import { compareRunsHref, experimentHref, runLinkClick, runTip } from "./runHref";
+import {
+  canCompareRuns,
+  compareRunsHref,
+  experimentHref,
+  runLinkClick,
+  runTip,
+} from "./runHref";
 import {
   isCustomView,
   orderRowsByView,
@@ -115,6 +121,7 @@ function BoardRow({
   muted = false,
   selected = false,
   selectionFull = false,
+  incompatible = false,
   onToggleSelectRun,
   otherRuns,
   compareMetric,
@@ -140,17 +147,31 @@ function BoardRow({
       <TableCell>
         <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap">
           {!muted && onToggleSelectRun && (
-            <Checkbox
-              size="small"
-              checked={Boolean(selected)}
-              disabled={!selected && Boolean(selectionFull)}
-              onChange={() => onToggleSelectRun(r.run_id)}
-              inputProps={{
-                "aria-label": `Select ${model || r.name} for comparison`,
-              }}
-              data-testid={`leaderboard-select-${r.run_id}`}
-              sx={{ p: 0.25 }}
-            />
+            <Tooltip
+              title={
+                incompatible
+                  ? "Only runs from the same dataset can be compared side-by-side"
+                  : ""
+              }
+              disableHoverListener={!incompatible}
+            >
+              <span>
+                <Checkbox
+                  size="small"
+                  checked={Boolean(selected)}
+                  disabled={
+                    !selected && (Boolean(selectionFull) || Boolean(incompatible))
+                  }
+                  onChange={() => onToggleSelectRun(r.run_id)}
+                  inputProps={{
+                    "aria-label": `Select ${model || r.name} for comparison`,
+                  }}
+                  data-testid={`leaderboard-select-${r.run_id}`}
+                  data-incompatible={incompatible ? "true" : undefined}
+                  sx={{ p: 0.25 }}
+                />
+              </span>
+            </Tooltip>
           )}
           <Tooltip title={runTip(r)} describeChild>
             <Link
@@ -250,6 +271,7 @@ BoardRow.propTypes = {
   muted: PropTypes.bool,
   selected: PropTypes.bool,
   selectionFull: PropTypes.bool,
+  incompatible: PropTypes.bool,
   onToggleSelectRun: PropTypes.func,
   otherRuns: PropTypes.array,
   compareMetric: PropTypes.string,
@@ -449,8 +471,16 @@ export default function LeaderboardTable({
                 showDataset={showDataset}
                 selected={selectedRunIds.includes(r.run_id)}
                 selectionFull={selectedRunIds.length >= 2}
+                incompatible={
+                  selectedRunIds.length === 1 &&
+                  !selectedRunIds.includes(r.run_id) &&
+                  !canCompareRuns(
+                    shownRows.find((o) => o.run_id === selectedRunIds[0]),
+                    r,
+                  )
+                }
                 onToggleSelectRun={onToggleSelectRun}
-                otherRuns={shownRows.filter((o) => o.run_id !== r.run_id)}
+                otherRuns={shownRows.filter((o) => canCompareRuns(r, o))}
                 compareMetric={sort?.column}
                 compareFrom={compareFrom}
               />

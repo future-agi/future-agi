@@ -776,14 +776,58 @@ const TestPlayground = React.forwardRef(
       }
     }, [previewParamsKey, templateId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    const handleDatasetSelect = useCallback(
+      (selection) => {
+        const nextId = (selection?.id || "").trim();
+        const nextName = (selection?.name || "").trim();
+        setUrlDatasetId(nextId);
+        setUrlDatasetName(nextName);
+        if (nextId) {
+          const snap = loadDatasetPreviewSnapshot(templateId, nextId);
+          setRestoredDatasetResult(snap?.result ?? null);
+          if (snap?.datasetName && !nextName) {
+            setUrlDatasetName(snap.datasetName);
+          }
+          setDatasetResultLive(false);
+        } else {
+          setRestoredDatasetResult(null);
+          setDatasetResultLive(false);
+        }
+        setSearchParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set(PREVIEW_SOURCE_PARAM, "dataset");
+            if (nextId) {
+              next.set(PREVIEW_DATASET_ID_PARAM, nextId);
+              if (nextName) {
+                next.set(PREVIEW_DATASET_NAME_PARAM, nextName);
+              } else {
+                next.delete(PREVIEW_DATASET_NAME_PARAM);
+              }
+            } else {
+              next.delete(PREVIEW_DATASET_ID_PARAM);
+              next.delete(PREVIEW_DATASET_NAME_PARAM);
+            }
+            return next;
+          },
+          { replace: true },
+        );
+      },
+      [templateId, setSearchParams],
+    );
+
     const handleDatasetTestResult = useCallback(
       (success, nextResult) => {
         if (success && nextResult && typeof nextResult === "object") {
           setDatasetResultLive(true);
           setRestoredDatasetResult(nextResult);
-          if (urlDatasetId) {
-            saveDatasetPreviewSnapshot(templateId, urlDatasetId, {
-              datasetName: urlDatasetName,
+          const activeDatasetId =
+            urlDatasetId || datasetTestRef.current?.selectedDatasetId || "";
+          const activeDatasetName =
+            urlDatasetName || datasetTestRef.current?.selectedDatasetName || "";
+          if (activeDatasetId) {
+            saveDatasetPreviewSnapshot(templateId, activeDatasetId, {
+              datasetName: activeDatasetName,
               result: nextResult,
             });
           }
@@ -1385,6 +1429,10 @@ const TestPlayground = React.forwardRef(
                       if (val === "Dataset") {
                         next.set(PREVIEW_SOURCE_PARAM, "dataset");
                       } else {
+                        setUrlDatasetId("");
+                        setUrlDatasetName("");
+                        setRestoredDatasetResult(null);
+                        setDatasetResultLive(false);
                         next.delete(PREVIEW_SOURCE_PARAM);
                         next.delete(PREVIEW_DATASET_ID_PARAM);
                         next.delete(PREVIEW_DATASET_NAME_PARAM);
@@ -1628,6 +1676,7 @@ const TestPlayground = React.forwardRef(
                     ref={datasetTestRef}
                     templateId={templateId}
                     initialDatasetId={urlDatasetId || undefined}
+                    onDatasetSelect={handleDatasetSelect}
                     model={evalType === "code" ? "" : model}
                     variables={variables}
                     codeParams={codeParams}

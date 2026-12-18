@@ -18,7 +18,7 @@ import {
   escapeCsvCell,
   leaderboardCsvFilename,
 } from "../leaderboardExport";
-import { compareRunsHref } from "../runHref";
+import { canCompareRuns, compareRunsHref } from "../runHref";
 import { LEADERBOARD_DOCS_URL } from "../LeaderboardProvenance";
 
 describe("Leaderboard score provenance, CSV export, and 2-run comparison", () => {
@@ -156,5 +156,121 @@ describe("Leaderboard score provenance, CSV export, and 2-run comparison", () =>
     expect(drawerCompareLink.getAttribute("href")).toContain(
       "metric=eval%3Aacc",
     );
+  });
+
+  it("prevents mixed-dataset comparison selection, row compare targets, and drawer compare links", async () => {
+    const runD1A = { run_id: "r1", experiment_id: "exp-1", dataset_id: "ds-1" };
+    const runD2 = { run_id: "r2", experiment_id: "exp-2", dataset_id: "ds-2" };
+    const runD1B = { run_id: "r3", experiment_id: null, dataset_id: "ds-1" };
+
+    expect(canCompareRuns(runD1A, runD2)).toBe(false);
+    expect(
+      compareRunsHref(runD1A, runD2, {
+        metric: "eval:acc",
+        from: "/dashboard/develop/leaderboards/lb-1",
+      }),
+    ).toBeNull();
+    expect(canCompareRuns(runD1A, runD1B)).toBe(true);
+    expect(
+      compareRunsHref(runD1A, runD1B, { metric: "eval:acc" }),
+    ).toBe("/dashboard/develop/ds-1/compare/data?runs=r1%2Cr3&metric=eval%3Aacc");
+
+    const mixedBoard = {
+      ...baseBoard,
+      count: 3,
+      matched: 3,
+      definition: {
+        ...baseBoard.definition,
+        dataset_ids: ["d1", "d2"],
+      },
+      datasets: [
+        { id: "d1", name: "Alpha" },
+        { id: "d2", name: "Beta" },
+      ],
+      rows: [
+        {
+          ...baseBoard.rows[0],
+          run_id: "r1",
+          name: "gpt-4o · alpha-v1",
+          experiment_id: "e1",
+          dataset_id: "d1",
+          dataset: "Alpha",
+          rank: 1,
+        },
+        {
+          ...baseBoard.rows[1],
+          run_id: "r2",
+          name: "claude · beta-v1",
+          experiment_id: "e2",
+          dataset_id: "d2",
+          dataset: "Beta",
+          rank: 2,
+        },
+        {
+          ...baseBoard.rows[1],
+          run_id: "r3",
+          label: "#3",
+          name: "gemini · alpha-v2",
+          experiment_id: null,
+          dataset_id: "d1",
+          dataset: "Alpha",
+          rank: 3,
+        },
+      ],
+    };
+
+    renderBoard(mixedBoard);
+
+    const cb1 = within(
+      await screen.findByTestId("leaderboard-select-r1"),
+    ).getByRole("checkbox");
+    const cb2 = within(screen.getByTestId("leaderboard-select-r2")).getByRole(
+      "checkbox",
+    );
+    const cb3 = within(screen.getByTestId("leaderboard-select-r3")).getByRole(
+      "checkbox",
+    );
+
+    // Selecting a d1 run disables the d2 run checkbox while keeping the other d1 run enabled.
+    fireEvent.click(cb1);
+    expect(cb2).toBeDisabled();
+    expect(screen.getByTestId("leaderboard-select-r2")).toHaveAttribute(
+      "data-incompatible",
+      "true",
+    );
+    expect(cb3).not.toBeDisabled();
+    expect(screen.getByTestId("leaderboard-compare-bar")).toHaveTextContent(
+      /from the same dataset/i,
+    );
+
+    // Per-row Compare menu for r1 lists only same-dataset peer r3, never d2 run r2.
+    fireEvent.click(screen.getByTestId("leaderboard-compare-row-r1"));
+    expect(
+      await screen.findByTestId("leaderboard-compare-target-r1-r3"),
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("/dashboard/develop/d1/compare/data?runs=r1%2Cr3"),
+    );
+    expect(
+      screen.queryByTestId("leaderboard-compare-target-r1-r2"),
+    ).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    // Selecting the compatible d1 peer launches a valid d1 comparison URL.
+    fireEvent.click(cb3);
+    expect(screen.getByTestId("leaderboard-compare-launch")).toHaveAttribute(
+      "href",
+      expect.stringContaining("/dashboard/develop/d1/compare/data?runs=r1%2Cr3"),
+    );
+
+    // Opening the sole d2 run in the drawer shows the same-dataset notice and no broken compare link.
+    const rows = await screen.findAllByTestId("leaderboard-row");
+    fireEvent.click(within(rows[1]).getByRole("link", { name: /claude/i }));
+    expect(
+      await screen.findByTestId("leaderboard-drawer-compare-unavailable"),
+    ).toHaveTextContent(/same dataset/i);
+    expect(
+      screen.queryByTestId("leaderboard-drawer-compare-link"),
+    ).not.toBeInTheDocument();
   });
 });

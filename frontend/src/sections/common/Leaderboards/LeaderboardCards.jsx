@@ -2,7 +2,18 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
-import { Box, Button, Checkbox, Chip, Link, Menu, MenuItem, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  Checkbox,
+  Chip,
+  Link,
+  Menu,
+  MenuItem,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import TagChips from "src/sections/common/Tags/TagChips";
 import { BestMark, NoDataChip, RankBadge, ScoreBar } from "./BoardParts";
@@ -14,7 +25,12 @@ import {
   orderRowsByView,
   orderWords,
 } from "./leaderboardModel";
-import { compareRunsHref, experimentHref, runLinkClick } from "./runHref";
+import {
+  canCompareRuns,
+  compareRunsHref,
+  experimentHref,
+  runLinkClick,
+} from "./runHref";
 import {
   barFraction,
   bestValue,
@@ -34,6 +50,7 @@ function RunCard({
   muted,
   selected = false,
   selectionFull = false,
+  incompatible = false,
   onToggleSelectRun,
   otherRuns,
   compareFrom,
@@ -54,17 +71,31 @@ function RunCard({
     >
       <Stack direction="row" gap={1.5} alignItems="flex-start">
         {!muted && onToggleSelectRun && (
-          <Checkbox
-            size="small"
-            checked={Boolean(selected)}
-            disabled={!selected && Boolean(selectionFull)}
-            onChange={() => onToggleSelectRun(r.run_id)}
-            inputProps={{
-              "aria-label": `Select ${model || r.name} for comparison`,
-            }}
-            data-testid={`leaderboard-select-${r.run_id}`}
-            sx={{ p: 0.25, mt: 0.25 }}
-          />
+          <Tooltip
+            title={
+              incompatible
+                ? "Only runs from the same dataset can be compared side-by-side"
+                : ""
+            }
+            disableHoverListener={!incompatible}
+          >
+            <span>
+              <Checkbox
+                size="small"
+                checked={Boolean(selected)}
+                disabled={
+                  !selected && (Boolean(selectionFull) || Boolean(incompatible))
+                }
+                onChange={() => onToggleSelectRun(r.run_id)}
+                inputProps={{
+                  "aria-label": `Select ${model || r.name} for comparison`,
+                }}
+                data-testid={`leaderboard-select-${r.run_id}`}
+                data-incompatible={incompatible ? "true" : undefined}
+                sx={{ p: 0.25, mt: 0.25 }}
+              />
+            </span>
+          </Tooltip>
         )}
         <Box sx={{ minWidth: 28, pt: 0.25 }}>
           <RankBadge rank={r.rank} hash />
@@ -203,6 +234,7 @@ RunCard.propTypes = {
   muted: PropTypes.bool,
   selected: PropTypes.bool,
   selectionFull: PropTypes.bool,
+  incompatible: PropTypes.bool,
   onToggleSelectRun: PropTypes.func,
   otherRuns: PropTypes.array,
   compareFrom: PropTypes.string,
@@ -297,8 +329,16 @@ export default function LeaderboardCards({
           tagsByName={tagsByName}
           selected={selectedRunIds.includes(r.run_id)}
           selectionFull={selectedRunIds.length >= 2}
+          incompatible={
+            selectedRunIds.length === 1 &&
+            !selectedRunIds.includes(r.run_id) &&
+            !canCompareRuns(
+              shownRows.find((o) => o.run_id === selectedRunIds[0]),
+              r,
+            )
+          }
           onToggleSelectRun={onToggleSelectRun}
-          otherRuns={shownRows.filter((o) => o.run_id !== r.run_id)}
+          otherRuns={shownRows.filter((o) => canCompareRuns(r, o))}
           compareFrom={compareFrom}
         />
       ))}
