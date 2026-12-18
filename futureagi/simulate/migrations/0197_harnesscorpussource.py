@@ -2,7 +2,7 @@
 
 Update safety:
 - CreateModel only; no existing row is read or rewritten.
-- Strictly linear child of 0187_rlevaluation_harnesses (no merge migration).
+- Strictly linear child of 0196_rlevaluation_harnesses (no merge migration).
 - Old code ignores the new table; reversible while empty.
 """
 
@@ -17,7 +17,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0001_initial"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
-        ("simulate", "0187_rlevaluation_harnesses"),
+        ("simulate", "0196_rlevaluation_harnesses"),
     ]
 
     operations = [

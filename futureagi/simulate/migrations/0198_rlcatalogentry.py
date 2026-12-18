@@ -2,7 +2,7 @@
 
 Update safety:
 - CreateModel only; no existing row is read or rewritten.
-- Strictly linear child of 0188_harnesscorpussource (no merge migration).
+- Strictly linear child of 0197_harnesscorpussource (no merge migration).
 - Old code ignores the new table; reversible while empty; not CDC-mirrored.
 """
 
@@ -14,7 +14,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0188_harnesscorpussource"),
+        ("simulate", "0197_harnesscorpussource"),
     ]
 
     operations = [

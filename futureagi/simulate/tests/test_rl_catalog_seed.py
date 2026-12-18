@@ -384,15 +384,15 @@ def test_seed_rl_catalog_idempotency_and_per_entry_failure_isolation(
 # --- Migration 0189 linear single-leaf check ------------------------------------------------
 
 
-def test_migration_0189_is_create_model_only_and_single_simulate_leaf() -> None:
-    """Verify simulate/migrations has a single leaf at 0189_rlcatalogentry."""
+def test_migration_0198_is_create_model_only_and_single_simulate_leaf() -> None:
+    """Verify simulate/migrations has a single leaf at 0198_rlcatalogentry."""
     migration_files = sorted(
         p for p in MIGRATIONS_DIR.glob("*.py") if p.name != "__init__.py"
     )
     all_names = {p.stem for p in migration_files}
     depended_on: set[str] = set()
-    deps_of_0189: list[tuple[str, str]] = []
-    ops_of_0189: list[str] = []
+    deps_of_0198: list[tuple[str, str]] = []
+    ops_of_0198: list[str] = []
 
     for path in migration_files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -413,10 +413,10 @@ def test_migration_0189_is_create_model_only_and_single_simulate_leaf() -> None:
                                             mig_name = str(elt.elts[1].value)
                                             if app_label == "simulate":
                                                 depended_on.add(mig_name)
-                                            if path.stem == "0189_rlcatalogentry":
-                                                deps_of_0189.append((app_label, mig_name))
+                                            if path.stem == "0198_rlcatalogentry":
+                                                deps_of_0198.append((app_label, mig_name))
                             if (
-                                path.stem == "0189_rlcatalogentry"
+                                path.stem == "0198_rlcatalogentry"
                                 and isinstance(target, ast.Name)
                                 and target.id == "operations"
                                 and isinstance(stmt.value, (ast.List, ast.Tuple))
@@ -425,12 +425,12 @@ def test_migration_0189_is_create_model_only_and_single_simulate_leaf() -> None:
                                     if isinstance(op, ast.Call) and isinstance(
                                         op.func, ast.Attribute
                                     ):
-                                        ops_of_0189.append(op.func.attr)
+                                        ops_of_0198.append(op.func.attr)
 
     leaves = all_names - depended_on
-    assert leaves == {"0189_rlcatalogentry"}, f"Expected single leaf 0189, got {leaves}"
-    assert deps_of_0189 == [("simulate", "0188_harnesscorpussource")]
-    assert ops_of_0189 == ["CreateModel"]
+    assert leaves == {"0198_rlcatalogentry"}, f"Expected single leaf 0198, got {leaves}"
+    assert deps_of_0198 == [("simulate", "0197_harnesscorpussource")]
+    assert ops_of_0198 == ["CreateModel"]
 
 
 def test_lookup_catalog_metadata_reads_manifest_without_recomputing_counts() -> None:
