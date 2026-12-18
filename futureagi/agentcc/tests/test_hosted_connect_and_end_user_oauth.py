@@ -441,3 +441,67 @@ def test_end_user_oauth_complete_tokens_and_accounts_revoke(hosted_org):
         pk=cred_id, status=AgentccMCPCredential.Status.REVOKED
     ).exists()
     assert not AgentccMCPConnectState.objects.filter(pk=state_row.pk).exists()
+
+
+def test_hosted_mode_vendor_server_error_sets_end_user_retry(hosted_org):
+    """Hosted end-user callback errors still attach end_user_retry when link is open."""
+    from django.urls import reverse
+
+    org, _owner, _api_key = hosted_org
+    end_user = AgentccEndUser.objects.create(
+        organization=org, external_user_id="eu-err"
+    )
+    now = timezone.now()
+    link_cookie = "hosted-link-browser-cookie"
+    link = AgentccEndUserConnectLink.objects.create(
+        organization=org,
+        end_user=end_user,
+        server_id="linear",
+        return_url="https://app.acme.test/return",
+        expires_at=now + timedelta(minutes=10),
+        used_at=now,
+        confirmed_at=now,
+        browser_hash=hosted_connect._hash(link_cookie),
+    )
+
+    state_val = "end-user-err-state"
+    cookie_val = "end-user-err-cookie"
+    AgentccMCPConnectState.objects.create(
+        organization=org,
+        user=None,
+        end_user=end_user,
+        link=link,
+        server_id="linear",
+        state_hash=connect._hash(state_val),
+        cookie_hash=connect._hash(cookie_val),
+        individual_authenticated=False,
+        cancellation_generation=0,
+        encrypted_verifier=encrypt_token("pkce-verifier"),
+        issuer="https://auth.linear.test",
+        token_endpoint="https://auth.linear.test/token",
+        redirect_uri=connect.hosted_callback_url(),
+        resource="https://mcp.linear.test/mcp",
+        origin=connect.origin_of("https://mcp.linear.test/mcp"),
+        client_id="client-1",
+        client_kind=AgentccMCPConnectState.ClientKind.CIMD,
+        client_auth="none",
+        mode=AgentccMCPConnectState.Mode.END_USER,
+        scopes=["read"],
+        expires_at=now + timedelta(minutes=5),
+    )
+
+    result = connect.complete(
+        {"state": state_val, "error": "server_error"},
+        {
+            connect.cookie_name(state_val): cookie_val,
+            hosted_connect.cookie_name(link): link_cookie,
+        },
+    )
+
+    expected_retry = reverse(
+        "agentcc-hosted-connect-continue",
+        kwargs={"org_id": str(org.pk), "link_id": str(link.pk)},
+    )
+    assert result.ok is False
+    assert result.reason == "denied"
+    assert result.end_user_retry == expected_retry

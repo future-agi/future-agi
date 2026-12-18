@@ -1899,7 +1899,9 @@ def _complete_consumed(row, params, cookies, name):
     if not hosted and params.get("error") == "access_denied":
         return done(False, "access_denied")
     if params.get("error"):
-        return done(False, "denied", end_user_retry=_end_user_retry(row, cookies))
+        if hosted:
+            return done(False, "denied", end_user_retry=_end_user_retry(row, cookies))
+        return done(False, "denied")
     iss = params.get("iss")
     if (row.iss_required and not iss) or (
         iss and iss.rstrip("/") != row.issuer.rstrip("/")
