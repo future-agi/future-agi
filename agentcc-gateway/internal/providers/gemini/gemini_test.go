@@ -1470,7 +1470,7 @@ func TestIntegration_EmptyContentAndRawFinishReason_ChatAndStream(t *testing.T) 
 			},
 			wantBodySubstring: `"parts":[{"text":"."}]`,
 			rawFinishReason:   "OTHER",
-			wantFinishReason:  "other",
+			wantFinishReason:  "stop",
 		},
 		{
 			name: "empty assistant at contents[4]",
@@ -1484,7 +1484,7 @@ func TestIntegration_EmptyContentAndRawFinishReason_ChatAndStream(t *testing.T) 
 			},
 			wantBodySubstring: `"parts":[{"text":"u2"},{"text":"u3"},{"text":"u5"}]`,
 			rawFinishReason:   "MALFORMED_FUNCTION_CALL",
-			wantFinishReason:  "other",
+			wantFinishReason:  "stop",
 		},
 	}
 

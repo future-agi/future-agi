@@ -218,7 +218,7 @@ func TestStreamCaptureToolArgumentsSurviveInterruptedStreams(t *testing.T) {
 
 func TestStreamCapturePreservesNativeFinishReason(t *testing.T) {
 	capture := newStreamCapture(true)
-	finish := "other"
+	finish := "stop"
 	native := "OTHER"
 	capture.observe(models.StreamChunk{
 		Choices: []models.StreamChoice{{

@@ -11,7 +11,7 @@ import (
 
 func TestGeminiStreamEmptyMalformedFunctionCall(t *testing.T) {
 	const (
-		expectedFinishReason       = "other"
+		expectedFinishReason       = "stop"
 		expectedNativeFinishReason = "MALFORMED_FUNCTION_CALL"
 		upstreamFrame              = `{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":"` + expectedNativeFinishReason + `"}],"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}`
 		requestBody                = `{"model":"gemini-3.7-flash","messages":[{"role":"user","content":"call tool"}],"stream":true}`
@@ -64,5 +64,29 @@ func TestGeminiStreamEmptyMalformedFunctionCall(t *testing.T) {
 	}
 	if !foundFinishChunk {
 		t.Fatalf("expected SSE chunk with finish_reason %q and native_finish_reason %q; body = %s", expectedFinishReason, expectedNativeFinishReason, body)
+	}
+}
+
+func TestGeminiMessagesFinishReason(t *testing.T) {
+	const frame = `{"candidates":[{"content":{"role":"model","parts":[{"text":"partial"}]},"finishReason":"OTHER"}]}`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "streamGenerateContent") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(w, "data: %s\n\n", frame)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, frame)
+	}))
+	defer upstream.Close()
+
+	gateway := streamingGateway(t, upstream.URL)
+	for _, stream := range []bool{false, true} {
+		route := streamRoute{path: "/v1/messages", body: fmt.Sprintf(
+			`{"model":"gemini-3.7-flash","max_tokens":32,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, stream)}
+		resp, body := postStream(t, gateway, route, nil)
+		if stream != strings.Contains(body, "event: message_delta") || resp.StatusCode != http.StatusOK || !strings.Contains(body, `"stop_reason":"end_turn"`) {
+			t.Errorf("stream=%t: expected end_turn, got HTTP %d: %s", stream, resp.StatusCode, body)
+		}
 	}
 }

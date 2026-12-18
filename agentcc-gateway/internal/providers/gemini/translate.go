@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -517,11 +518,13 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		appendOrMergeContent(gr, gc, msg.Role == "tool")
 	}
 
-	if len(gr.Contents) == 0 {
-		gr.Contents = []geminiContent{{
+	// Preserve a final user prompt so Gemini doesn't continue its own reply.
+	lastWasUser := len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == "user"
+	if len(gr.Contents) == 0 || (lastWasUser && gr.Contents[len(gr.Contents)-1].Role == "model") {
+		gr.Contents = append(gr.Contents, geminiContent{
 			Role:  "user",
 			Parts: []geminiPart{{Text: emptyContentsFallbackText}},
-		}}
+		})
 	}
 
 	if len(systemParts) > 0 {
@@ -1272,26 +1275,22 @@ const (
 	finishReasonLength        = "length"
 	finishReasonToolCalls     = "tool_calls"
 	finishReasonContentFilter = "content_filter"
-	finishReasonOther         = "other"
-	finishReasonUnknown       = "unknown"
 	emptyContentsFallbackText = "."
 
-	geminiFinishReasonStop                  = "STOP"
-	geminiFinishReasonMaxTokens             = "MAX_TOKENS"
-	geminiFinishReasonSafety                = "SAFETY"
-	geminiFinishReasonRecitation            = "RECITATION"
-	geminiFinishReasonBlocklist             = "BLOCKLIST"
-	geminiFinishReasonProhibitedContent     = "PROHIBITED_CONTENT"
-	geminiFinishReasonSPII                  = "SPII"
-	geminiFinishReasonImageSafety           = "IMAGE_SAFETY"
-	geminiFinishReasonMalformedFunctionCall = "MALFORMED_FUNCTION_CALL"
-	geminiFinishReasonOther                 = "OTHER"
+	geminiFinishReasonStop                   = "STOP"
+	geminiFinishReasonMaxTokens              = "MAX_TOKENS"
+	geminiFinishReasonSafety                 = "SAFETY"
+	geminiFinishReasonRecitation             = "RECITATION"
+	geminiFinishReasonBlocklist              = "BLOCKLIST"
+	geminiFinishReasonProhibitedContent      = "PROHIBITED_CONTENT"
+	geminiFinishReasonSPII                   = "SPII"
+	geminiFinishReasonImageSafety            = "IMAGE_SAFETY"
+	geminiFinishReasonImageProhibitedContent = "IMAGE_PROHIBITED_CONTENT"
+	geminiFinishReasonImageRecitation        = "IMAGE_RECITATION"
 )
 
 func mapGeminiFinishReason(reason string) string {
 	switch reason {
-	case geminiFinishReasonStop:
-		return finishReasonStop
 	case geminiFinishReasonMaxTokens:
 		return finishReasonLength
 	case geminiFinishReasonSafety,
@@ -1299,14 +1298,13 @@ func mapGeminiFinishReason(reason string) string {
 		geminiFinishReasonBlocklist,
 		geminiFinishReasonProhibitedContent,
 		geminiFinishReasonSPII,
-		geminiFinishReasonImageSafety:
+		geminiFinishReasonImageSafety,
+		geminiFinishReasonImageProhibitedContent,
+		geminiFinishReasonImageRecitation:
 		return finishReasonContentFilter
-	// Avoid "error": the stream starter treats an empty "error" finish as a failed start (502) and drops the chunk.
-	case geminiFinishReasonMalformedFunctionCall,
-		geminiFinishReasonOther:
-		return finishReasonOther
 	default:
-		return finishReasonUnknown
+		// Keep provider-specific reasons in native_finish_reason for strict OpenAI clients.
+		return finishReasonStop
 	}
 }
 
@@ -1322,47 +1320,21 @@ func hasZeroOutputTokens(usage *models.Usage) bool {
 }
 
 func logCandidateFinish(model, rawReason, mappedReason string, emptyCandidate, stream bool) {
-	if emptyCandidate {
-		slog.Warn("gemini: candidate returned empty content",
-			"model", model,
-			"finish_reason", mappedReason,
-			"native_finish_reason", rawReason,
-			"stream", stream,
-		)
-		return
+	level, message := slog.LevelInfo, "gemini: candidate finished with non-stop reason"
+	switch {
+	case emptyCandidate:
+		level, message = slog.LevelWarn, "gemini: candidate returned empty content"
+	case mappedReason == finishReasonStop && rawReason != geminiFinishReasonStop:
+		level, message = slog.LevelWarn, "gemini: candidate finished with unmapped or error reason"
+	case rawReason == geminiFinishReasonStop || rawReason == "":
+		level, message = slog.LevelDebug, "gemini: candidate finished"
 	}
-	switch mappedReason {
-	case finishReasonOther, finishReasonUnknown:
-		slog.Warn("gemini: candidate finished with unmapped or error reason",
-			"model", model,
-			"finish_reason", mappedReason,
-			"native_finish_reason", rawReason,
-			"stream", stream,
-		)
-	case finishReasonStop, finishReasonToolCalls:
-		if rawReason != "" && rawReason != geminiFinishReasonStop {
-			slog.Info("gemini: candidate finished with non-stop reason",
-				"model", model,
-				"finish_reason", mappedReason,
-				"native_finish_reason", rawReason,
-				"stream", stream,
-			)
-			return
-		}
-		slog.Debug("gemini: candidate finished",
-			"model", model,
-			"finish_reason", mappedReason,
-			"native_finish_reason", rawReason,
-			"stream", stream,
-		)
-	default:
-		slog.Info("gemini: candidate finished with non-stop reason",
-			"model", model,
-			"finish_reason", mappedReason,
-			"native_finish_reason", rawReason,
-			"stream", stream,
-		)
-	}
+	slog.Log(context.Background(), level, message,
+		"model", model,
+		"finish_reason", mappedReason,
+		"native_finish_reason", rawReason,
+		"stream", stream,
+	)
 }
 
 func logPromptBlocked(model, blockReason string, stream bool) {

@@ -781,6 +781,33 @@ func TestTranslateRequest_ModelNameWithPrefix(t *testing.T) {
 	}
 }
 
+func TestTranslateRequest_BlankUserTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		messages []models.Message
+		want     string
+	}{
+		{"trailing", []models.Message{
+			{Role: "user", Content: mustJSON("hi")},
+			{Role: "assistant", Content: mustJSON("hello")},
+			{Role: "user", Content: mustJSON("")},
+		}, `[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[{"text":"hello"}]},{"role":"user","parts":[{"text":"."}]}]`},
+		{"after system", []models.Message{
+			{Role: "system", Content: mustJSON("Be helpful")},
+			{Role: "user", Content: mustJSON("")},
+			{Role: "assistant", Content: mustJSON("Hi, how can I help?")},
+			{Role: "user", Content: mustJSON("Help me")},
+		}, `[{"role":"model","parts":[{"text":"Hi, how can I help?"}]},{"role":"user","parts":[{"text":"Help me"}]}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gr, _ := translateRequest(&models.ChatCompletionRequest{Messages: tc.messages})
+			if got := string(mustJSON(gr.Contents)); got != tc.want {
+				t.Errorf("contents = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTranslateRequest_EmptyMessages(t *testing.T) {
 	req := &models.ChatCompletionRequest{
 		Model:    "gemini-1.5-pro",
@@ -2075,11 +2102,13 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 		{"PROHIBITED_CONTENT", "content_filter"},
 		{"SPII", "content_filter"},
 		{"IMAGE_SAFETY", "content_filter"},
-		{"MALFORMED_FUNCTION_CALL", "other"},
-		{"OTHER", "other"},
-		{"FINISH_REASON_UNSPECIFIED", "unknown"},
-		{"UNKNOWN_VALUE", "unknown"},
-		{"", "unknown"},
+		{"IMAGE_PROHIBITED_CONTENT", "content_filter"},
+		{"IMAGE_RECITATION", "content_filter"},
+		{"MALFORMED_FUNCTION_CALL", "stop"},
+		{"OTHER", "stop"},
+		{"FINISH_REASON_UNSPECIFIED", "stop"},
+		{"UNKNOWN_VALUE", "stop"},
+		{"", "stop"},
 	}
 
 	for _, testCase := range tests {
@@ -2119,10 +2148,12 @@ func TestParseStreamData_FinishReasonMapping(t *testing.T) {
 		{"PROHIBITED_CONTENT", "content_filter"},
 		{"SPII", "content_filter"},
 		{"IMAGE_SAFETY", "content_filter"},
-		{"MALFORMED_FUNCTION_CALL", "other"},
-		{"OTHER", "other"},
-		{"FINISH_REASON_UNSPECIFIED", "unknown"},
-		{"UNKNOWN_VALUE", "unknown"},
+		{"IMAGE_PROHIBITED_CONTENT", "content_filter"},
+		{"IMAGE_RECITATION", "content_filter"},
+		{"MALFORMED_FUNCTION_CALL", "stop"},
+		{"OTHER", "stop"},
+		{"FINISH_REASON_UNSPECIFIED", "stop"},
+		{"UNKNOWN_VALUE", "stop"},
 	}
 
 	for _, testCase := range tests {
@@ -2265,7 +2296,7 @@ func TestGemini_EmptyCandidateAndFinishReasonLogging(t *testing.T) {
 		}
 		translateResponse(resp, "gemini-3-flash-preview")
 		records := logs()
-		if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["finish_reason"] != "other" || records[0]["native_finish_reason"] != "MALFORMED_FUNCTION_CALL" {
+		if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["finish_reason"] != "stop" || records[0]["native_finish_reason"] != "MALFORMED_FUNCTION_CALL" {
 			t.Errorf("unexpected log records: %+v", records)
 		}
 	})
@@ -2281,7 +2312,7 @@ func TestGemini_EmptyCandidateAndFinishReasonLogging(t *testing.T) {
 			t.Fatalf("log records = %d, want 1 (%+v)", len(records), records)
 		}
 		record := records[0]
-		if record["level"] != "WARN" || record["model"] != "gemini-3-flash-preview" || record["finish_reason"] != "other" || record["native_finish_reason"] != "OTHER" || record["stream"] != true {
+		if record["level"] != "WARN" || record["model"] != "gemini-3-flash-preview" || record["finish_reason"] != "stop" || record["native_finish_reason"] != "OTHER" || record["stream"] != true {
 			t.Errorf("unexpected log record: %+v", record)
 		}
 	})
