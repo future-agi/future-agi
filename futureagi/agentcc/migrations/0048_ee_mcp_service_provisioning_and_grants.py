@@ -12,7 +12,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0050_merge_r13_accounts"),
-        ("prism", "0046_merge_r14_prism"),
+        ("prism", "0047_hosted_connect_end_user_oauth"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
