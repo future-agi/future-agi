@@ -52,7 +52,6 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
-from simulate.services.connected_agent_config import is_chat_endpoint
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
@@ -1924,9 +1923,11 @@ def connected_agent_connection(
     organization, agent_version: AgentVersion
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """How a run reaches the hosted agent of a version connected on the Agents page: an
-    adaptation's `agent` (the provider and its agent id from the definition), and the provider
-    key from the version's stored credentials, stored as a secret only once a job is made.
-    Only Retell and Vapi agents are adapted (contract §7.5)."""
+    adaptation's `agent`, and the key from the version's stored credentials, stored as a
+    secret only once a job is made. A version that pins an HTTP chat connector is reached at
+    its pinned URL and model, each falling back to the definition's; an "others" text agent
+    without one at the definition's URL; Retell and Vapi agents by the definition's provider
+    agent id (contract §7.5)."""
     from simulate.services.harness_agent_versions import (
         _own_provider_row,
         _row_values,
@@ -1936,21 +1937,24 @@ def connected_agent_connection(
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
     agent_type = str(definition.agent_type or "").strip().lower()
-    if is_chat_endpoint(provider, agent_type, definition.websocket_url):
-        runtime = (
-            HarnessAgentVersionRuntime.no_workspace_objects.filter(
-                agent_version=agent_version
-            )
-            .only("agent_payload")
-            .first()
+    runtime = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=agent_version
         )
-        payload = (runtime.agent_payload or {}) if runtime is not None else {}
-        pinned = (
-            payload.get("config") or {}
-            if payload.get("connector") in HTTP_CHAT_CONNECTORS
-            else {}
-        )
+        .only("agent_payload")
+        .first()
+    )
+    payload = (runtime.agent_payload or {}) if runtime is not None else {}
+    pins_endpoint = payload.get("connector") in HTTP_CHAT_CONNECTORS
+    if pins_endpoint or (provider == "others" and agent_type == "text"):
+        pinned = (payload.get("config") or {}) if pins_endpoint else {}
         endpoint_url = str(pinned.get("url") or definition.websocket_url or "").strip()
+        if not endpoint_url.lower().startswith(("http://", "https://")):
+            raise _error(
+                "adaptation_agent_unsupported",
+                "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
+                409,
+            )
         config: dict[str, Any] = {"url": endpoint_url}
         model_name = str(
             pinned.get("model") or getattr(definition, "model", "") or ""

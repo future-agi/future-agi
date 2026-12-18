@@ -1065,6 +1065,67 @@ def test_editing_a_connected_chat_endpoint_makes_a_version_that_reaches_it(
     assert job.payload["agent"]["config"]["url"] == new_url
 
 
+UNREACHABLE_URLS = pytest.mark.parametrize(
+    "url", ["", "wss://agent.acme.test/chat"], ids=["cleared", "not_http"]
+)
+
+
+@UNREACHABLE_URLS
+def test_a_chat_endpoint_version_is_reached_at_its_pinned_url_after_the_agent_moves(
+    auth_client, url
+):
+    definition = _made_with_nothing_to_connect(
+        auth_client,
+        **CHAT_FIELDS,
+        authentication_method="api_key",
+        api_key="sk-chat-test",
+    )
+    AgentDefinition.objects.filter(id=definition.id).update(websocket_url=url, model="")
+    version = AgentVersion.objects.get(agent_definition=definition)
+
+    agent, secrets = connected_agent_connection(definition.organization, version)
+
+    assert agent == {
+        "connector": "http",
+        "mode": "connect_only",
+        "config": {
+            "url": CHAT_URL,
+            "model": "gpt-4o-mini",
+            "target_system_prompt": "Answer billing questions briefly.",
+        },
+    }
+    assert secrets == {"ALK_RUNNER_TARGET_API_KEY": "sk-chat-test"}
+
+
+@UNREACHABLE_URLS
+def test_a_chat_endpoint_without_an_http_url_is_told_to_reconnect_it(
+    user, workspace, url
+):
+    definition = AgentDefinition.objects.create(
+        agent_name="no-endpoint",
+        provider="others",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        websocket_url=url,
+        description="Answer billing questions briefly.",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    version = definition.create_version(
+        description="", commit_message="before versions", status="active"
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        connected_agent_connection(user.organization, version)
+
+    assert refused.value.code == "adaptation_agent_unsupported"
+    assert refused.value.status_code == 409
+    assert refused.value.message == (
+        "the chat endpoint agent needs an http:// or https:// endpoint URL; "
+        "reconnect it on the Agents page"
+    )
+
+
 @pytest.mark.parametrize(
     ("fields", "connector", "config", "names"),
     [

@@ -96,7 +96,11 @@ class TestHttpChatEndpointConnections:
                 "simulate.services.harness_agent_versions._own_provider_row",
                 return_value=None,
             ),
+            patch(
+                "simulate.services.harness_releases.HarnessAgentVersionRuntime"
+            ) as runtimes,
         ):
+            runtimes.no_workspace_objects.filter.return_value.only.return_value.first.return_value = None
             agent, secrets = connected_agent_connection(org, version)
 
         assert agent["connector"] == "http"
