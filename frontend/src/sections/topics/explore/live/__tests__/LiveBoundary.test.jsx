@@ -215,14 +215,15 @@ describe("Topics first visit", () => {
   it("previews live Topics' own empty, loading and error states", async () => {
     state.config = { ...state.config, status: "live" };
     const view = setup("/?state=empty", "empty");
-    // The setup page as this admin would see it, with its one action.
-    expect(
-      await screen.findByRole("button", { name: "Set up Topics" }),
-    ).toBeVisible();
+    // The setup page, read-only even for an admin: nothing in a preview
+    // reads a sample or changes the project's Topics.
+    expect(await screen.findByText(/Ask an admin/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Set up Topics" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
     expect(screen.queryByText("Saved report data")).toBeNull();
     expect(screen.queryByText("Run report")).toBeNull();
-    // A preview reads no sample and turns nothing on by itself.
     expect(state.post).not.toHaveBeenCalled();
+    expect(state.put).not.toHaveBeenCalled();
     view.unmount();
     setup("/?state=loading", "loading");
     expect(screen.getByLabelText("Loading live Topics")).toBeInTheDocument();

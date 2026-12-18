@@ -39,8 +39,8 @@ const pending = (
 //
 // `preview` (?state=loading|error|empty) shows live Topics' own states: its
 // loading placeholder, its error, or the setup page a project without Topics
-// opens on, as the person would see it, without reading the sample it would
-// start on its own.
+// opens on, read-only: a preview reads no sample and offers nothing that
+// would change the project's Topics.
 export default function LiveBoundary({ projectId, children, preview = null }) {
   const [settings, setSettings] = useState(false);
   // Settings' "+ Add grouping" opens the New grouping drawer on the page.
@@ -96,8 +96,7 @@ export default function LiveBoundary({ projectId, children, preview = null }) {
       <SetupTopics
         projectId={projectId}
         config={item?.project_id === projectId ? item : {}}
-        canWrite={canWrite}
-        autoStart={false}
+        canWrite={false}
       />
     );
   // A live selection never falls through to report data on its own.

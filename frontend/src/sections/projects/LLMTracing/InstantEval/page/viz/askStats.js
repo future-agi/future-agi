@@ -942,7 +942,14 @@ export function findPatterns({
   const farFromAll = (t) => Math.abs(t.rate - overallOf(t)) >= SHOWN_GAP;
   const fewFloor = Math.max(FEW_MIN_ROWS, Math.round(total * FEW_MIN_SHARE));
   const sure = (t) => !floor || (farFromAll(t) && t.n >= SURE_ROWS);
-  let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t) && sure(t));
+  // A single user rarely holds 30 rows: users that stand out the same way
+  // are merged below first, and the floor is held to the merged group.
+  let passing = tests.filter(
+    (t) =>
+      t.q < Q_MAX &&
+      passesEffect(t) &&
+      (t.group.dimension === "user" || sure(t)),
+  );
   // The groups compared, whatever the answers (a run where every row gave
   // the same answer still has them; a partition split in two is one
   // comparison).
@@ -1141,7 +1148,10 @@ export function findPatterns({
       });
     }),
   );
-  passing = [...passing.filter((t) => t.group.dimension !== "user"), ...merged];
+  passing = [
+    ...passing.filter((t) => t.group.dimension !== "user"),
+    ...merged.filter(sure),
+  ];
 
   // Strongest evidence first. A time group gives way to an explanation
   // (a model, users, errors, turns, another answer) of comparable strength,
