@@ -18,6 +18,7 @@ import Iconify from "src/components/iconify";
 import TagChips from "src/sections/common/Tags/TagChips";
 import { BestMark, NoDataChip, RankBadge, ScoreBar } from "./BoardParts";
 import LeaderboardSortSheet from "./LeaderboardSortSheet";
+import { emptyBoardSentence } from "./emptyReason";
 import { columnStats } from "./boardStats";
 import {
   PHONE_FAB_CLEAR,
@@ -372,9 +373,13 @@ export default function LeaderboardCards({
         />
       ))}
       {!rows.length && !unranked.length && (
-        <Typography typography="s1" color="text.secondary" sx={{ py: 2 }}>
-          No finished run on these datasets matches yet. A run that matches
-          shows up here the next time the board is read.
+        <Typography
+          typography="s1"
+          color="text.secondary"
+          sx={{ py: 2 }}
+          data-testid="leaderboard-empty"
+        >
+          {emptyBoardSentence(board.empty_reason)}
         </Typography>
       )}
       <LeaderboardSortSheet

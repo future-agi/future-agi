@@ -6,6 +6,7 @@ import re
 
 from django.core.serializers.json import DjangoJSONEncoder
 
+from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.workspace_tags import ExperimentTag
 from model_hub.services.leaderboard_fields import SYSTEM, enrich, filter_fields, metric
 from model_hub.services.leaderboard_filter import compile_filter
@@ -314,7 +315,32 @@ def read_board(board, sources, query):
         **info,
         "unavailable_dataset_count": unavailable,
         "snapshot": snapshot,
+        "empty_reason": empty_reason(datasets, runs, rows, unranked),
     }
+
+
+EMPTY_REASONS = ("no_runs", "legacy_only", "filter_mismatch")
+
+
+def empty_reason(datasets, runs, rows, unranked):
+    """Why a board lists no run at all; None when it lists any.
+
+    ``legacy_only``: the sources have experiments, but all of them predate
+    tracked runs (no ExperimentRun), so nothing can be ranked until one is
+    re-run. ``no_runs``: the sources have no runs and no experiments.
+    ``filter_mismatch``: runs exist, but none is finished and matches the
+    board's filter.
+    """
+    if rows or unranked:
+        return None
+    if runs:
+        return "filter_mismatch"
+    legacy = ExperimentsTable.no_workspace_objects.filter(
+        dataset_id__in=[d["id"] for d in datasets],
+        deleted=False,
+        runs__isnull=True,
+    ).exists()
+    return "legacy_only" if legacy else "no_runs"
 
 
 def revision(value, query):
