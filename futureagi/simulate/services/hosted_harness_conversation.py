@@ -7,7 +7,7 @@ import logging
 import secrets
 import tarfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
@@ -45,6 +45,8 @@ from simulate.services.run_outcome import (
     receipt_outcome_expressions,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
+from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+from simulate.utils.processing_outcomes import is_harness_verdict_withheld
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
@@ -574,6 +576,19 @@ def _abandon_outstanding(conversation_id) -> int:
                 and lease.heartbeat_at > oldest.created_at
             )
         )
+        if (
+            lease is not None
+            and lease.attempt_id is None
+            and lease.state
+            in (
+                HostedHarnessConversationLease.State.ACTIVE,
+                HostedHarnessConversationLease.State.STARTING,
+            )
+            and lease.provider_ref
+            and not lease.provider_ref.startswith("pending:")
+        ):
+            # Its process stopped answering; the sandbox is not left to idle.
+            stop_chat_sandbox_after_commit(conversation.id, lease.provider_ref)
         return _fail_outstanding(
             conversation,
             state=HostedHarnessConversation.State.DEGRADED,
@@ -586,6 +601,45 @@ def _abandon_outstanding(conversation_id) -> int:
                 "delivered. Send it again to retry."
             ),
         )
+
+
+def stop_chat_sandbox_after_commit(conversation_id: Any, provider_ref: str) -> None:
+    """Delete a chat's own sandbox once this transaction commits; at once in autocommit.
+    A failure to schedule retains a durable pending-stop marker and never fails the caller."""
+    stop_chat_sandboxes_after_commit([(conversation_id, provider_ref)])
+
+
+def stop_chat_sandboxes_after_commit(stops: Iterable[tuple[Any, str]]) -> None:
+    """Delete several chat sandboxes once this transaction commits, in one hook.
+
+    The first schedule that fails ends dispatch so a slow or down Temporal frontend
+    never holds the request for repeated deadlines. The failed stop and every
+    remaining stop are retained as durable pending-stop markers for the sweep, and
+    the failure is logged once with how many were skipped.
+    """
+    pending = [(str(conversation_id), str(ref)) for conversation_id, ref in stops]
+    if not pending:
+        return
+
+    def stop_chat_sandboxes() -> None:
+        from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
+        from simulate.tasks import harness_nudges as nudge_tasks
+
+        for index, (conversation_id, provider_ref) in enumerate(pending):
+            try:
+                nudge_tasks.schedule_sandbox_stop(conversation_id, provider_ref)
+            except Exception:  # noqa: BLE001 - durable markers cover remaining stops
+                remaining = pending[index:]
+                logger.exception(
+                    "stop_chat_sandboxes_failed conversation=%s skipped=%d",
+                    conversation_id,
+                    len(remaining) - 1,
+                )
+                for rem_conversation_id, rem_provider_ref in remaining:
+                    retain_pending_sandbox_stop(rem_conversation_id, rem_provider_ref)
+                return
+
+    transaction.on_commit(stop_chat_sandboxes, robust=True)
 
 
 @transaction.atomic
@@ -2821,23 +2875,52 @@ def conversation_runs(
     # replacement receipts and soft-deleted calls are historical, not results.
     # Each row also carries the graded outcome the run tallies count it as; the
     # raw receipt status stays for clients that already read it.
+    from simulate.services.hosted_harness_ingestion import withheld_receipt
+
     call_outcome, outcome = receipt_outcome_expressions()
     receipts = (
         HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(run))
         .exclude(receipt_of_deleted_call)
         .annotate(call_outcome=call_outcome, outcome=outcome)
-        .select_related("scenario", "execution")
+        .select_related(
+            "scenario",
+            "execution",
+            "execution__call_execution",
+            "scenario__call_execution",
+        )
     )
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
-        body = receipt.body if isinstance(receipt.body, dict) else {}
+        call_exec = (
+            receipt.execution.call_execution
+            if receipt.execution is not None
+            else (
+                receipt.scenario.call_execution
+                if receipt.scenario is not None
+                else None
+            )
+        )
+        withheld = is_harness_verdict_withheld(
+            call_exec.call_metadata if call_exec is not None else None
+        )
+        raw_body = receipt.body if isinstance(receipt.body, dict) else {}
+        body = (
+            withheld_receipt({**raw_body, "status": receipt.status})
+            if withheld
+            else raw_body
+        )
+        shown_status = (
+            "inconclusive"
+            if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+            else receipt.status
+        )
         call = body.get("call") or {}
         shown_body = _sanitize_customer_receipt(body) if customer_view else body
         calls.append(
             {
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
-                "status": receipt.status,
+                "status": shown_status,
                 "outcome": receipt.outcome,
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": body.get("scenario_attempt"),

@@ -148,6 +148,23 @@ class ProviderTests(unittest.TestCase):
         )
         self.assertEqual(self.request("/approve", {"scenario": "absent"}).status, 400)
 
+    def test_responses_declare_connection_close(self):
+        for path, data in (
+            ("/health", None),
+            ("/events", None),
+            ("/certs", None),
+            (
+                "/scenario",
+                {"email": "e2e-provider-selftest@futureagi.com", "mode": "valid"},
+            ),
+        ):
+            response = self.request(path, data)
+            self.assertEqual(
+                (response.headers.get("Connection") or "").lower(),
+                "close",
+                f"expected Connection: close on {path}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

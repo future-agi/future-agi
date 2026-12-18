@@ -66,6 +66,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks",
     "tracer.tasks.trace_scanner",
     "tracer.tasks.eval_task_sweeper",
+    "tracer.tasks.eval_block_alerts",
     # Attachment recording imports/derivatives/sweeps (no-op when disabled)
     "tracer.tasks.attachment_recordings",
     "tracer.services.feed_escalation",
@@ -113,6 +114,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
     # org retention enforcement (gateway logs, eval results, simulation recordings)
+    "tfc.temporal.schedules.agentcc_mcp_approvals",
     "tfc.temporal.schedules.agentcc_retention",
     "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat
