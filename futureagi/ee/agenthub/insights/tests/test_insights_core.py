@@ -1120,6 +1120,32 @@ class TestModelCalls:
         llm.check_setup()
         assert asked == []
 
+    def test_setup_check_names_the_managed_service_refusal(self, monkeypatch):
+        """A keyless install: the service refuses with NO_ENTERPRISE_LICENSE,
+        which a run reports with its fix and the LICENSE code, not as a run
+        that 'could not be completed'."""
+        from ee.licensing import activation_client
+
+        def refuse():
+            raise activation_client.ManagedServiceError(
+                "NO_ENTERPRISE_LICENSE", "Managed AI requires an Enterprise license"
+            )
+
+        monkeypatch.setattr(activation_client, "get_service_token", refuse)
+        monkeypatch.setattr(llm, "_managed", lambda model: True)
+        with pytest.raises(llm.InsightModelSetupError) as caught:
+            llm.check_setup()
+        assert caught.value.code == llm.LICENSE
+        assert "need an Enterprise license" in str(caught.value)
+        assert "Managed AI requires" not in str(caught.value)
+
+        def unknown():
+            raise activation_client.ManagedServiceError("SOMETHING_NEW", "x")
+
+        monkeypatch.setattr(activation_client, "get_service_token", unknown)
+        with pytest.raises(activation_client.ManagedServiceError):
+            llm.check_setup()
+
     def test_a_transient_failure_still_says_try_again(self, monkeypatch):
         class Busy(Exception):
             status_code = 503

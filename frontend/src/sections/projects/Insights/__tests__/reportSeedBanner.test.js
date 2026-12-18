@@ -21,9 +21,10 @@ const explanation = (extra = {}) => ({
 });
 
 describe("the hub's New report banner", () => {
-  it("names the explanation, what its report compares and the way back", () => {
+  // The report reads one population: the banner promises no comparison.
+  it("names the explanation and the way back, and no comparison", () => {
     expect(seedBanner(explanation(), "p1")).toEqual({
-      text: "From Why did Refund status drop? · compares Prompt v2.4 with other versions",
+      text: "From Why did Refund status drop?",
       label: "Back to the explanation",
       href: "/dashboard/insights/p1/reports/why/e1",
     });

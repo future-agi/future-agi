@@ -57,6 +57,15 @@ export const MIN_DELTA_RARE = 0.05;
 export const MIN_DELTA_TABLE = 0.05;
 export const MIN_ROWS = 3;
 export const MAX_PATTERNS = 5;
+// The hub's floor for What stands out, as the design draws it: a group is
+// listed only when its share is at least SHOWN_GAP from the whole run's and
+// it holds at least SURE_ROWS rows. One as far off on fewer rows could be
+// chance ("too few to tell"), and a group under the larger of FEW_MIN_ROWS
+// and FEW_MIN_SHARE of the run is not counted at all.
+export const SHOWN_GAP = 0.15;
+export const SURE_ROWS = 30;
+const FEW_MIN_ROWS = 4;
+const FEW_MIN_SHARE = 0.03;
 const WINDOW_HOURS = 3;
 // A model's change needs this many days on each side of the day it starts.
 const MIN_SPLIT_DAYS = 3;
@@ -759,6 +768,8 @@ export function findPatterns({
   max = MAX_PATTERNS,
   // Whether to look at Topics' groups (a topic, an attribute): the hub does.
   topics = false,
+  // Whether to hold callouts to the hub's floor (SHOWN_GAP, SURE_ROWS).
+  floor = false,
 }) {
   const summary =
     given ||
@@ -924,7 +935,14 @@ export function findPatterns({
   testable.forEach((t, i) => {
     t.q = qs[i];
   });
-  let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t));
+  // With the hub's floor, a callout's gap is measured from the whole run's
+  // share, as its delta chip shows it, and it needs SURE_ROWS rows; a group
+  // as far off on fewer rows (but not a tiny one) is too few to tell.
+  const overallOf = (t) => (run.byLabel.get(t.label) || 0) / total;
+  const farFromAll = (t) => Math.abs(t.rate - overallOf(t)) >= SHOWN_GAP;
+  const fewFloor = Math.max(FEW_MIN_ROWS, Math.round(total * FEW_MIN_SHARE));
+  const sure = (t) => !floor || (farFromAll(t) && t.n >= SURE_ROWS);
+  let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t) && sure(t));
   // The groups compared, whatever the answers (a run where every row gave
   // the same answer still has them; a partition split in two is one
   // comparison).
@@ -953,11 +971,14 @@ export function findPatterns({
   const namedGroup = (g) =>
     (g.dimension === "window" && dayByCells.get(g.cells)) || g;
   const chanceSeen = new Set();
+  const unsure = (t) =>
+    floor
+      ? farFromAll(t) && t.n >= fewFloor && (t.q >= Q_MAX || t.n < SURE_ROWS)
+      : t.q >= Q_MAX && passesEffect(t);
   const chance = tests
     .filter(
       (t) =>
-        t.q >= Q_MAX &&
-        passesEffect(t) &&
+        unsure(t) &&
         !significant.has(t.group.key) &&
         CHANCE_DIMENSIONS.has(namedGroup(t.group).dimension),
     )

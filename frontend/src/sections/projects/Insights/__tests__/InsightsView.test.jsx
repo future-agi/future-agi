@@ -2669,7 +2669,8 @@ describe("InsightsView", () => {
       expect(screen.queryByText(/From Topics: Refund delayed/)).toBeNull();
     });
 
-    it("names an explanation and what its report compares, with the way back", async () => {
+    // A report reads one population, so the banner promises no comparison.
+    it("names an explanation, with the way back", async () => {
       sessionStorage.setItem(
         "observe-handoff:seedwhy1",
         JSON.stringify({
@@ -2684,10 +2685,9 @@ describe("InsightsView", () => {
       renderAt("?new=1&seed=seedwhy1", { hub: true });
       await opened();
       const banner = screen
-        .getByText(
-          "From Why did Refund status drop? · compares Prompt v2.4 with other versions",
-        )
+        .getByText("From Why did Refund status drop?", { exact: true })
         .closest('[role="alert"]');
+      expect(banner).not.toHaveTextContent(/compares/);
       expect(
         within(banner).getByRole("link", { name: "Back to the explanation" }),
       ).toHaveAttribute(

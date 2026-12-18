@@ -16,6 +16,8 @@ import {
 } from "../askPivot";
 import { matchesFilter, summarizeRecords, tally } from "../askSummary";
 import {
+  SHOWN_GAP,
+  SURE_ROWS,
   benjaminiHochberg,
   buildGroups,
   findPatterns,
@@ -466,6 +468,68 @@ describe("findPatterns", () => {
     const attr = all.find((p) => p.dimension === "attr");
     expect(attr.where).toBe("where channel is voice");
     expect(attr.filter).toEqual({ group: "attr:channel|voice" });
+  });
+
+  // The design lists a group only when its share is 15 points or more from
+  // the whole run's on 30 rows or more; one as far off on fewer rows is too
+  // few to tell, and a smaller gap is no finding.
+  it("holds the hub's callouts to the design's floor", () => {
+    const summary = summarizeRecords({
+      records: run.records,
+      questions: QUESTIONS,
+    });
+    const entry = (key, label, n, k) => ({
+      key,
+      label,
+      n,
+      errors: 0,
+      failed: 0,
+      pending: 0,
+      counts: { [RESOLVED]: { No: k, Yes: n - k } },
+    });
+    const withTopics = {
+      ...summary,
+      groups: {
+        ...summary.groups,
+        topic: [
+          // Far off and large: listed.
+          entry("topic-big", "Refund status", 60, 58),
+          // Far off but small: too few to tell.
+          entry("topic-small", "Gift cards", 12, 12),
+        ],
+      },
+    };
+    const found = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+      topics: true,
+      floor: true,
+    });
+    const listed = [...found.patterns, ...found.more];
+    expect(listed.length).toBeGreaterThan(0);
+    listed.forEach((pattern) => {
+      expect(pattern.n).toBeGreaterThanOrEqual(SURE_ROWS);
+      expect(
+        Math.abs(pattern.rate - pattern.overallRate),
+      ).toBeGreaterThanOrEqual(SHOWN_GAP);
+    });
+    expect(listed.some((p) => p.where.includes("Refund status"))).toBe(true);
+    expect(listed.some((p) => p.where.includes("Gift cards"))).toBe(false);
+    expect(found.chance.some((c) => c.where.includes("Gift cards"))).toBe(
+      true,
+    );
+    expect(found.unclear).toBe(found.chance.length);
+    // Without the floor, the small group can stand out on its own.
+    const loose = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+      topics: true,
+    });
+    expect(
+      [...loose.patterns, ...loose.more].some((p) => p.n < SURE_ROWS),
+    ).toBe(true);
   });
 
   it("finds the customer who never gets an answer", () => {

@@ -1375,7 +1375,7 @@ describe("the Ask page", () => {
       await screen.findByRole("textbox", { name: "Question 1" }),
     ).toBeInTheDocument();
     // The rail lists no past question.
-    const show = screen.queryByRole("button", { name: "Show past questions" });
+    const show = screen.queryByRole("button", { name: "Show questions" });
     if (show) fireEvent.click(show);
     expect(screen.getByText("No questions yet")).toBeInTheDocument();
     expect(
@@ -4111,9 +4111,7 @@ describe("the run's menu in the Insights hub", () => {
         `/dashboard/observe/${PROJECT}/ask?run=${OPENED}&unit=sessions&tab=sessions`,
         { hub: true, client },
       );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Show past questions" }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: "Show questions" }));
       const card = { name: `Open the run: ${DELETED_QUESTION}` };
       expect(screen.getByRole("link", card)).toBeInTheDocument();
       openMenu();

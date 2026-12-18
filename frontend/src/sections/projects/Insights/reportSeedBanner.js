@@ -6,7 +6,7 @@ import { paths } from "src/routes/paths";
 //   From Topics: <grouping> · <topic>                    Back to topic
 //   From Ask: <question>                                 Back to the answers
 //   From this report: <category>                         Back to the report
-//   From <explanation> · compares <A> with <B>           Back to the explanation
+//   From <explanation>                          Back to the explanation
 // Each hand-off says it in its `back` ({label, href, from}); an explanation's
 // is built here from what its seed carries (its question, the split or the
 // days it compares, and its id).
@@ -72,14 +72,17 @@ export function comparesText(seed) {
 export function seedBanner(seed, projectId) {
   if (!seed) return null;
   if (seed.source === EXPLANATION_SOURCE) {
-    const compares = comparesText(seed);
+    // The design adds "· compares <A> with <B>", for a report that reads
+    // the two sides as groups. Reports read one population for now, so the
+    // banner names the explanation alone rather than promise a comparison
+    // the report does not make (comparesText stays for that report).
     const own = inApp(seed.back?.href) ? seed.back.href : "";
     const saved =
       seed.explanationId && projectId
         ? paths.dashboard.insightsHub.why(projectId, seed.explanationId)
         : "";
     return {
-      text: `From ${seed.title || "the explanation"}${compares ? ` · compares ${compares}` : ""}`,
+      text: `From ${seed.title || "the explanation"}`,
       label: "Back to the explanation",
       href: own || saved,
     };
