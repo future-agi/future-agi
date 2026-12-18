@@ -791,6 +791,18 @@ def _reapply_seal_migration(before, migration):
     MigrationExecutor(connection).apply_migration(before, migration)
 
 
+def _unapplied_migrations():
+    """What is still to apply to reach every app's latest migration. The tests
+    that run next on this database need it empty."""
+    executor = MigrationExecutor(connection)
+    return [
+        (migration.app_label, migration.name)
+        for migration, _backwards in executor.migration_plan(
+            executor.loader.graph.leaf_nodes()
+        )
+    ]
+
+
 @pytest.mark.django_db(transaction=True)
 def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
     monkeypatch, user, organization, workspace
@@ -810,6 +822,7 @@ def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
 
     monkeypatch.setenv("FI_UPGRADE_RECONCILE_PHASE", "all")
     monkeypatch.setenv("FI_SKIP_CH25_MIGRATION", "1")
+    assert _unapplied_migrations() == []
     before, migration = _unapply_seal_migration()
     try:
         assert not seal_columns_present()
@@ -829,3 +842,4 @@ def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
         _reapply_seal_migration(before, migration)
         key.delete()
         assert seal_columns_present()
+        assert _unapplied_migrations() == []
