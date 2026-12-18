@@ -411,7 +411,9 @@ class UpdaterCase(unittest.TestCase):
 
     def render_env(self, values):
         lines = ["# Future AGI configuration written by bin/install", f"SECRET_KEY={SECRET}",
-                 f"PG_PASSWORD='{PG_SECRET}'", PEPPER_LINE.rstrip("\n")]
+                 f"PG_PASSWORD='{PG_SECRET}'", PEPPER_LINE.rstrip("\n"),
+                 f"AGENTCC_MCP_STATE_KEYS={'synthetic-mcp-state-' + 'x' * 32}",
+                 f"FI_COLLECTOR_MEDIA_SECRET={'synthetic-media-' + 'y' * 32}"]
         if self.mode == "distributed":
             lines.append("COMPOSE_FILE=docker-compose.distributed.yml")
         lines.append("")
@@ -667,7 +669,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
     def test_old_unicode_tables_do_not_rewrite_inside_unrelated_multiline_values(self):
         for char in ("ࡰ", "\U0001e030", "\U00031350"):
             with self.subTest(char=char):
-                text = PEPPER_LINE + f'FUTURE_AGI_VERSION=v1.0.0\n{char}="first\nFUTURE_AGI_VERSION=v0.0.1\nlast"\n'
+                text = PEPPER_LINE + 'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\n' + f'FUTURE_AGI_VERSION=v1.0.0\n{char}="first\nFUTURE_AGI_VERSION=v0.0.1\nlast"\n'
                 self.build(env_text=text)
                 with mock.patch.object(envfile_module, "unicodedata", unicodedata.ucd_3_2_0):
                     self.interrupt_apply()
@@ -677,7 +679,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
                 self.assertEqual(self.env_bytes(), text.encode())
 
     def test_killed_apply_restores_duplicate_definitions_and_intervening_interpolation(self):
-        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\n'
+        self.build(env_text=(f'﻿SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\r\n'
                              'export FUTURE_AGI_VERSION : "v0.9.0"  # first\r\n'
                              'MIDDLE=${FUTURE_AGI_VERSION}\r\n'
                              '  FUTURE_AGI_VERSION= v1.0.0 # last'))
@@ -716,7 +718,7 @@ class CrashRecoveryPreservationTests(UpdaterCase):
 
         for char in ("ࡰ", "\U0001e030", "\U00031350"):
             with self.subTest(key=char), mock.patch.object(envfile_module, "unicodedata", unicodedata.ucd_3_2_0):
-                text = PEPPER_LINE + f'FUTURE_AGI_VERSION=v1.0.0\n{char}="\nFUTURE_AGI_VERSION=v0.0.1\n"\n'
+                text = PEPPER_LINE + 'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\n' + f'FUTURE_AGI_VERSION=v1.0.0\n{char}="\nFUTURE_AGI_VERSION=v0.0.1\n"\n'
                 self.build(env_text=text)
                 self.apply()
                 expected = text.replace("FUTURE_AGI_VERSION=v1.0.0", "FUTURE_AGI_VERSION=v1.1.0")
@@ -800,7 +802,7 @@ class RecoveryTransactionInvariantTests(UpdaterCase):
                 self.assertEqual(self.receipts(), [])
 
     def test_killed_recovery_after_env_rename_is_idempotent_and_durable_on_retry(self):
-        self.build(env_text=PEPPER_LINE + 'FUTURE_AGI_VERSION=v0.9.0\nMIDDLE=${FUTURE_AGI_VERSION}\n'
+        self.build(env_text=PEPPER_LINE + 'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\nFUTURE_AGI_VERSION=v0.9.0\nMIDDLE=${FUTURE_AGI_VERSION}\n'
                             'FUTURE_AGI_VERSION=v1.0.0')
         self.interrupt_apply()
         journal = self.state.journal_path.read_bytes()
@@ -1188,20 +1190,20 @@ class ApplyModeTests(UpdaterCase):
 
 class EnvFileFidelityTests(UpdaterCase):
     def test_crlf_line_endings_are_kept(self):
-        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.apply()
         self.assertEqual(self.env_bytes(), text.replace("v1.0.0", "v1.1.0").encode())
 
     def test_crlf_restored_byte_for_byte_after_failure(self):
-        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
+        text = f"SECRET_KEY={SECRET}\r\nFI_API_SECRET_PEPPER={OPERATOR_PEPPER}\r\nAGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\r\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\r\nFUTURE_AGI_VERSION=v1.0.0\r\nOTHER=x\r\n"
         self.build(env_text=text)
         self.inst.failures["pull"] = InstallError("pull failed")
         self.assertRaisesExactly(FailedBeforeRollout, self.apply)
         self.assertEqual(self.env_bytes(), text.encode())
 
     def test_export_prefix_is_kept(self):
-        text = f"export FUTURE_AGI_VERSION=v1.0.0\nexport SECRET_KEY={SECRET}\n{PEPPER_LINE}"
+        text = f"export FUTURE_AGI_VERSION=v1.0.0\nexport SECRET_KEY={SECRET}\n{PEPPER_LINE}AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\n"
         self.build(env_text=text)
         self.apply()
         self.assertEqual(self.env_bytes(), text.replace("v1.0.0", "v1.1.0").encode())
@@ -1230,7 +1232,7 @@ class EnvFileFidelityTests(UpdaterCase):
 
     def test_commented_version_line_restored_byte_for_byte_after_failure(self):
         # "Nothing was changed": a failed update must not eat the operator's note.
-        text = (f"SECRET_KEY={SECRET}\n{PEPPER_LINE}FUTURE_AGI_VERSION=v1.0.0  # pinned until QA signs off v1.1\nOTHER=x\n")
+        text = (f"SECRET_KEY={SECRET}\n{PEPPER_LINE}AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\nFUTURE_AGI_VERSION=v1.0.0  # pinned until QA signs off v1.1\nOTHER=x\n")
         self.build(env_text=text)
         self.inst.failures["pull"] = InstallError("pull failed")
         self.assertRaisesExactly(FailedBeforeRollout, self.apply)
@@ -4291,6 +4293,9 @@ class InterpolatedVersionValueTests(UpdaterCase):
         self.inst.env = read_env(self.env_path)
 
     def test_failure_before_the_restart_restores_the_reference(self):
+        self.env_path.write_bytes(self.original + b'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\n')
+        self.original = self.env_bytes()
+        self.inst.reload_env()
         self.inst.failures["pull"] = InstallError("`docker compose pull` failed: network unreachable")
         exc = self.assertRaisesExactly(FailedBeforeRollout, self.apply)
         self.assertIn("Nothing was changed", str(exc))
@@ -4301,6 +4306,9 @@ class InterpolatedVersionValueTests(UpdaterCase):
         self.assertIn("recovery", self.env_write_kwargs[-1])
 
     def test_a_killed_run_is_recovered_and_the_next_apply_proceeds(self):
+        self.env_path.write_bytes(self.original + b'AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\n')
+        self.original = self.env_bytes()
+        self.inst.reload_env()
         self.inst.failures["pull"] = SystemExit(137)
         with self.assertRaises(SystemExit):
             self.apply()
@@ -4352,7 +4360,7 @@ class UnwritableFoundValueTests(UpdaterCase):
     def test_failure_before_the_restart_puts_back_the_original_bytes(self):
         # Compose reads "\n" in a double-quoted value as a line break: no write can put that value back,
         # but the original bytes can.
-        text = f'SECRET_KEY={SECRET}\n{PEPPER_LINE}FUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n'
+        text = f'SECRET_KEY={SECRET}\n{PEPPER_LINE}AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\nFUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n'
         self.build(env_text=text)
         self.assertEqual(self.inst.env["FUTURE_AGI_VERSION"], "v1.0.0\nnote")
         self.inst.failures["pull"] = InstallError("`docker compose pull` failed: network unreachable")
@@ -4363,7 +4371,7 @@ class UnwritableFoundValueTests(UpdaterCase):
         self.assertNotIn("unrestored_values", self.last_receipt())
 
     def test_when_the_file_was_edited_meanwhile_it_says_what_to_fix_and_keeps_the_journal(self):
-        text = f'SECRET_KEY={SECRET}\n{PEPPER_LINE}FUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n'
+        text = f'SECRET_KEY={SECRET}\n{PEPPER_LINE}AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key\nFI_COLLECTOR_MEDIA_SECRET=synthetic-configured-media-secret-0123456789\nFUTURE_AGI_VERSION="v1.0.0\\nnote"\nOTHER=x\n'
         self.build(env_text=text)
 
         def edit_then_fail(*args):

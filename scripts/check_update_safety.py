@@ -682,6 +682,17 @@ def operation_risks(operation, app, state, registry, fresh=None):
     pg = registry_tables(registry, "postgres")
     kind = type(operation).__name__
     module = type(operation).__module__
+    bridge = sys.modules.get("tfc.migration_bridge")
+    if bridge is not None and type(operation) is getattr(bridge, "SkipDatabaseIfLegacyApplied", None):
+        # The renamed-migration bridge runs exactly its wrapped operations on every
+        # database without the legacy row, so their risks are its risks. Exact type
+        # only: a subclass can change behavior and stays unclassified below.
+        risks = []
+        nested_state = state.clone()
+        for op in operation.operations:
+            risks += operation_risks(op, app, nested_state, registry, fresh)
+            op.state_forwards(app, nested_state)
+        return risks
     require(isinstance(operation, (migrations.RunPython, migrations.RunSQL)) or
             module.startswith(("django.db.migrations.operations.", "django.contrib.postgres.operations")),
             f"unclassified custom migration operation {module}.{kind}", "the migration and scripts/check_update_safety.py (explicit classifier)")
