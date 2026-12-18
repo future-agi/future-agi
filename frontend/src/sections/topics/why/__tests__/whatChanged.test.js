@@ -929,6 +929,32 @@ describe("sparkModel", () => {
     expect(model.from).toBe(1);
   });
 
+  it("starts an hourly stretch after the onset when data is missing before it", () => {
+    // Read hourly, with nothing for days before the onset: the change is
+    // coloured from the first hour after it, never back across the gap.
+    const hour = (day, h, value) => ({
+      t: `2026-12-${day}T${String(h).padStart(2, "0")}:00:00Z`,
+      value,
+    });
+    const model = sparkModel({
+      series: {
+        points: [
+          hour(10, 1, 2900),
+          hour(10, 2, 2950),
+          hour(16, 3, 3800),
+          hour(16, 4, 3850),
+        ],
+      },
+      change: {
+        onset: { t: "2026-12-16T02:00:00Z", delta: 880 },
+        segments: [{ mean: 2960 }],
+        is_noise: false,
+      },
+    });
+    expect(model.from).toBe(2);
+    expect(model.points[model.from].x).toBeGreaterThanOrEqual(model.onsetX);
+  });
+
   it("keeps the hours of an hourly series with a point a day", () => {
     // A quiet topic read by the hour: one hour a day had sessions. Its
     // points do not start their days, so they are not taken for days.

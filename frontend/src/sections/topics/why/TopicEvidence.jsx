@@ -6,7 +6,7 @@ import { enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "../explore/live/liveCohort";
 import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { formatValue, unitOf } from "./whyApi";
+import { changeOf, formatValue, unitOf } from "./whyApi";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { saveCsv } from "../explore/topicsCsv";
 import { topicEvidenceCsv } from "./topicEvidenceCsv";
@@ -39,7 +39,9 @@ export default function TopicEvidence({ explanation }) {
   // a topic first (whypage.js:848-852). This page's Scope is fixed for a
   // project's number, so the topic is picked in Topics.
   if (metric?.type !== "topic_measure") {
-    if (!canRun) return null;
+    // Normal ups and downs, or no number read, has nothing to fix: the
+    // design gives noise no action but its alert.
+    if (!canRun || !changeOf(explanation.result)) return null;
     const pickTopic = () =>
       enqueueSnackbar(PICK_TOPIC, {
         variant: "info",

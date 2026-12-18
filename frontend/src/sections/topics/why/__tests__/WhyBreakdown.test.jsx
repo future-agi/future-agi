@@ -1387,8 +1387,8 @@ describe("Ask about this change", () => {
     const chips = within(suggestions).getAllByRole("button");
     expect(chips.map((chip) => chip.textContent)).toEqual([
       "Did replies change after Prompt v2.4?",
+      "Which Prompt v2.4 traces went wrong?",
       "What went wrong in checkout?",
-      "What changed around Nov 24?",
     ]);
     // A chip cut short by its width still names its whole question.
     expect(chips[0]).toHaveAttribute(
@@ -1397,7 +1397,7 @@ describe("Ask about this change", () => {
     );
     fireEvent.click(chips[2]);
     expect(landing().seed.questions).toEqual([
-      { question: "What changed around Nov 24?" },
+      { question: "What went wrong in checkout?" },
     ]);
   });
 
@@ -1421,14 +1421,14 @@ describe("Ask about this change", () => {
     fireEvent.focus(input());
     const suggestions = screen.getByTestId("why-ask-suggestions");
     const chip = within(suggestions).getByRole("button", {
-      name: "What changed around Nov 24?",
+      name: "What went wrong in checkout?",
     });
     fireEvent.blur(input(), { relatedTarget: chip });
     fireEvent.focus(chip);
     expect(screen.getByTestId("why-ask-suggestions")).toContainElement(chip);
     fireEvent.keyDown(chip, { key: "Enter" });
     expect(landing().seed.questions[0].question).toBe(
-      "What changed around Nov 24?",
+      "What went wrong in checkout?",
     );
   });
 
@@ -1522,7 +1522,7 @@ describe("Ask about this change", () => {
       back: {
         label: "Back",
         href: "/dashboard/insights/p1/reports/why/e1",
-        from: "From the explanation: Why did Refund status drop?",
+        from: "From the explanation: Why did Refund status drop? · split by prompt version",
       },
     });
   });

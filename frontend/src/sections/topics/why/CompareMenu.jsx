@@ -124,9 +124,31 @@ export function compareValue(explanation) {
   const custom = customSplitDay(explanation);
   if (custom) return `${CUSTOM_LABEL}: ${custom}`;
   const windows = changeDayWindows(explanation);
-  if (windows) return `${WHEN_IT_STARTED}: ${windows.after.split("–")[0]}`;
+  if (windows) return `${WHEN_IT_STARTED}: ${startedDay(explanation, windows)}`;
   if (readNormalRange(explanation)) return NORMAL_RANGE;
   return windowDays(explanation) || "The whole window";
+}
+
+// From this UTC hour on, a change counts from the next day, as the design
+// names it.
+const LATE_HOUR = 18;
+const DAY_MS = 24 * 3600 * 1000;
+
+/**
+ * The day the change started, as "When it started" names it. A daily chart
+ * steps on the first of the after days, so that day is named. An hourly
+ * one names the onset's own day ("Dec 16" for a change at Dec 16, 04:00
+ * UTC, as the tooltip says), or the next day for one late in the evening
+ * ("Nov 25" for Nov 24, 22:00), as the design's onsetDay does.
+ */
+function startedDay(explanation, windows) {
+  const afterFirst = windows.after.split("–")[0];
+  if (explanation?.request?.window?.bucket === "day") return afterFirst;
+  const onset = timeOf(explanation?.result?.change?.onset?.t);
+  if (onset === null) return afterFirst;
+  const late = new Date(onset).getUTCHours() >= LATE_HOUR;
+  const day = formatWhen(new Date(onset + (late ? DAY_MS : 0)).toISOString());
+  return day ? day.split(",")[0] : afterFirst;
 }
 
 // What a run that found no break compared the last point with.

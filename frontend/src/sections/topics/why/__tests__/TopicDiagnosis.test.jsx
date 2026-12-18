@@ -213,13 +213,21 @@ it("preserves the topic, metric and time window in the simulation handoff", () =
   });
 });
 
+// A whole project's number that moved: 92 down to 61.
+const MOVED = {
+  change: {
+    onset: { t: "2026-12-11T00:00:00Z", delta: -31 },
+    segments: [{ mean: 92 }, { mean: 61 }],
+  },
+};
+
 it("asks for a topic before a number over every topic opens a fix plan", async () => {
   const { enqueueSnackbar } = await import("notistack");
   const explanation = {
     id: "e2",
     project_id: "p1",
     request: { metric: { type: "measure", id: "resolution_rate" } },
-    result: {},
+    result: MOVED,
   };
   mount(<TopicEvidence explanation={explanation} />);
   expect(screen.queryByRole("region", { name: "Topic evidence" })).toBeNull();
@@ -245,7 +253,34 @@ it("offers no fix plan on a number over every topic to a viewer", () => {
         id: "e3",
         project_id: "p1",
         request: { metric: { type: "measure", id: "resolution_rate" } },
-        result: {},
+        result: MOVED,
+      }}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Open fix plan" })).toBeNull();
+});
+
+it.each([
+  [
+    "normal ups and downs",
+    {
+      family: "noise",
+      change: {
+        is_noise: true,
+        onset: null,
+        segments: [{ mean: 2 }],
+      },
+    },
+  ],
+  ["no number read", { family: null, change: null }],
+])("offers no fix plan for %s over every topic", (_label, result) => {
+  mount(
+    <TopicEvidence
+      explanation={{
+        id: "e4",
+        project_id: "p1",
+        request: { metric: { type: "system_metric", id: "span_count" } },
+        result,
       }}
     />,
   );

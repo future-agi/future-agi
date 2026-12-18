@@ -727,6 +727,10 @@ function NothingToExplain() {
   );
 }
 
+// The not-found panel's second line, as the design words it.
+const NOT_IN_PROJECT_LINE =
+  "It may belong to another project, or the sample data no longer has it.";
+
 // An explanation the read could not find here, with the way to the
 // project's Reports.
 function NotInProject({ observeId, projectName }) {
@@ -744,6 +748,7 @@ function NotInProject({ observeId, projectName }) {
         variant="no-results"
         icon="solar:document-text-linear"
         title={`This explanation is not in ${projectName || "this project"}`}
+        description={NOT_IN_PROJECT_LINE}
         action={
           <Button
             component={RouterLink}
@@ -752,7 +757,7 @@ function NotInProject({ observeId, projectName }) {
             color="inherit"
             size="small"
           >
-            Open changes
+            See what changed this week
           </Button>
         }
       />

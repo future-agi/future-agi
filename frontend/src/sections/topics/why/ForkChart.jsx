@@ -21,6 +21,7 @@ import {
   formatWhen,
   heldRange,
   leadEventId,
+  rangeText,
   rolloutFor,
   rolloutText,
   timeOf,
@@ -748,9 +749,8 @@ export function readoutAt(model, t, unit) {
   const held =
     !isNumber(at) || (point.x <= at && (at - point.x) % WEEK_MS === 0);
   if (model.band && held) {
-    const lo = formatValue(model.band.lo, unit);
-    const hi = formatValue(model.band.hi, unit);
-    rows.push({ key: "normal", label: "Normal range", text: `${lo}–${hi}` });
+    const text = rangeText(model.band.lo, model.band.hi, unit);
+    rows.push({ key: "normal", label: "Normal range", text });
   }
   // An hourly chart reads the ramp's hour; a daily one the day's traces.
   let share = shareAt(model.ramp ?? [], point.x);

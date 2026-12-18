@@ -94,6 +94,50 @@ def test_why_refs_never_invent_a_topic_or_unavailable_change(
     assert response.json()["result"]["changes"] == 0
 
 
+def test_changes_summary_counts_the_numbers_that_moved_this_week(
+    editor, observe_project, monkeypatch
+):
+    """The pill's "M moved your numbers" is What changed this week's "Moved
+    your numbers" group: the week's completed explanations of a number that
+    moved, not normal ups and downs and not one that read no number."""
+    now = timezone.now()
+    monkeypatch.setattr(
+        events, "collect", lambda *_: {"events": [], "sources": lanes.source_states({})}
+    )
+
+    def saved(family, change, status=COMPLETED):
+        return WhyExplanation.no_workspace_objects.create(
+            project=observe_project,
+            organization_id=observe_project.organization_id,
+            workspace_id=observe_project.workspace_id,
+            status=status,
+            request={"window": {"end": now.isoformat()}},
+            result={"family": family, "change": change},
+        )
+
+    onset = {"t": (now - timedelta(days=2)).isoformat(), "delta": -31.0}
+    moved = {"onset": onset, "segments": [{"mean": 92.0}, {"mean": 61.0}]}
+    earlier = {**moved, "onset": {**onset, "t": (now - timedelta(days=9)).isoformat()}}
+    saved("agent", moved)
+    # Not sure yet: no cause, but the number moved.
+    saved(None, moved)
+    saved("noise", {**moved, "is_noise": True})
+    # A topic with no readings in its filters.
+    saved(None, None)
+    # Moved before this week: saved history.
+    saved("agent", earlier)
+    saved("agent", moved, status="failed")
+    window = {"start": (now - timedelta(days=14)).isoformat(), "end": now.isoformat()}
+    response = editor.get(
+        "/tracer/why/changes-summary/",
+        {"project_id": str(observe_project.pk), **window},
+    )
+    assert response.status_code == 200, response.content
+    result = response.json()["result"]
+    assert result["moved"] == 2
+    assert result["tooltip"] == "0 changes detected · 2 moved your numbers"
+
+
 @pytest.mark.parametrize(
     "route,options",
     [

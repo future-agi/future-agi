@@ -96,6 +96,9 @@ export function useWhyExplanation(explanationId, { enabled = true } = {}) {
     refetchInterval: pollInterval,
     refetchOnWindowFocus: false,
     retry: shouldRetry,
+    // The page says what went wrong itself ("This explanation is not in
+    // …", or an error with a retry): no toast on top of it.
+    meta: { errorHandled: true },
   });
 }
 
@@ -573,6 +576,15 @@ export function heldRange(lo, hi, unit) {
     lo: isNumber(lo) ? Math.max(0, lo) : lo,
     hi: isNumber(hi) && unit === "%" ? Math.min(100, hi) : hi,
   };
+}
+
+/**
+ * A range in the unit: "85%–87%", or "−4 to 5" when it starts below zero,
+ * so a minus sign beside a dash never reads as one range.
+ */
+export function rangeText(lo, hi, unit) {
+  const joint = isNumber(lo) && lo < 0 ? " to " : "–";
+  return `${formatValue(lo, unit)}${joint}${formatValue(hi, unit)}`;
 }
 
 /**
@@ -1470,7 +1482,7 @@ export function oddsTiles(result) {
     const { lo, hi } = heldRange(odds.lo, odds.hi, unit);
     tiles.push({
       key: "range",
-      value: `${formatValue(lo, unit)}–${formatValue(hi, unit)}`,
+      value: rangeText(lo, hi, unit),
       label: "Normal range",
       tooltip: BAND_TIP[method] ?? BAND_TIP_ANY,
     });
@@ -3131,18 +3143,24 @@ export function scopeText(explanation) {
     .join(" · ");
 }
 
+// What a hand-over's answers are split by, as Ask's banner says it.
+const SPLIT_WORD = { prompt: "prompt version", model: "model" };
+
 // The banner Ask shows over a question handed over from an explanation:
-// where it came from, and the way back to it. Null without the ids that
-// make the link.
+// where it came from, what the answers are split by ("· split by prompt
+// version"), and the way back to it. Null without the ids that make the
+// link.
 function explanationBack(explanation) {
   const id = explanation?.id;
   const key = id === undefined || id === null ? "" : String(id);
   const projectId = explanation?.project_id;
   if (!isText(key) || !isText(projectId)) return null;
+  const by = SPLIT_WORD[versionSplit(explanation?.result)?.lane];
+  const split = by ? ` · split by ${by}` : "";
   return {
     label: "Back",
     href: paths.dashboard.insightsHub.why(projectId, key),
-    from: `From the explanation: ${shortQuestionOf(explanation)}`,
+    from: `From the explanation: ${shortQuestionOf(explanation)}${split}`,
   };
 }
 
@@ -3245,16 +3263,34 @@ function whereQuestion(explanation) {
   };
 }
 
+// The units with the change that leads that went wrong, as the design's
+// second chip asks ("Which v2.4 replies escalated?"): only for a change to
+// the agent that made the number worse.
+function failuresQuestion(explanation) {
+  const result = explanation?.result;
+  const family = result?.family ?? explanation?.family;
+  if (family && family !== "agent") return null;
+  const event = eventById(result, leadEventId(result));
+  const name = isText(event?.label) ? event.label.trim() : "";
+  const worse =
+    changeIsWorse(explanation?.request, changeOf(result)?.delta) === true;
+  if (!name || !worse) return null;
+  const unit = explainedTopic(explanation) ? "sessions" : "traces";
+  return { key: "failures", question: `Which ${name} ${unit} went wrong?` };
+}
+
 /**
  * Suggested questions, `{ key, question }`, up to three, written only from
  * what the snapshot saved: the family's question (or the change that
- * leads), the value where it moved most, and what changed around the day
- * the number started to move.
+ * leads), the units with that change that went wrong, the value where it
+ * moved most, and what changed around the day the number started to move,
+ * the first three that apply.
  */
 export function askQuestions(explanation) {
   const day = onsetDay(explanation?.result);
   return [
     familyQuestion(explanation),
+    failuresQuestion(explanation),
     whereQuestion(explanation),
     day ? { key: "day", question: `What changed around ${day}?` } : null,
   ]
@@ -3262,13 +3298,16 @@ export function askQuestions(explanation) {
     .slice(0, ASK_CHIPS);
 }
 
-/** The question a report from this change starts with. */
-export function reportQuestion(explanation) {
+/**
+ * The question a report from this change starts with, in the units the
+ * report reads (`unit`: "sessions" for a topic's sessions, else "traces").
+ */
+export function reportQuestion(explanation, unit = "traces") {
   const result = explanation?.result;
   const split = versionSplit(result);
   if (split) {
     const other = OTHER_SIDE[split.lane];
-    return `What do traces with ${split.label} do differently from ${other}?`;
+    return `What do ${unit} with ${split.label} do differently from ${other}?`;
   }
   const day = onsetDay(result);
   if (day) return `What changed around ${day}?`;
@@ -3317,7 +3356,7 @@ export function reportSeed(explanation, options = {}) {
       : seed.filters,
     ...(after ? { dateOption: "Custom", window: after } : {}),
     label: [scope, days].filter(Boolean).join(" · "),
-    question: reportQuestion(explanation),
+    question: reportQuestion(explanation, seed.unit),
   };
 }
 

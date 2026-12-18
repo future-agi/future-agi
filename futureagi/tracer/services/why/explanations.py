@@ -1072,7 +1072,39 @@ def decide(explanation_id: str) -> None:
             found["verdict"].update(headline=headline, sentence=message)
             if found["checks"]:
                 found["checks"][0]["text"] = message
+    elif not points and not zero_when_empty:
+        # Nothing was measured: a number with no value is not normal ups
+        # and downs.
+        found.update(_no_data(found))
     _keep(explanation, EXPLAIN, **found)
+
+
+NO_DATA_HEADLINE = "No data in this window"
+
+
+def _no_data(found: dict) -> dict:
+    """With no point read in the whole window, there is no number to explain:
+    the answer says so, not that the number stayed within its normal ups and
+    downs."""
+    sentence = (
+        "Nothing was measured for this number in this window, so there is "
+        "nothing to explain."
+    )
+    checks = [dict(check) for check in found.get("checks") or []]
+    if checks:
+        checks[0].update(state=explain.NOT_APPLICABLE, text=sentence)
+    return {
+        "family": None,
+        "odds": None,
+        "confidence": None,
+        "confidence_capped_by": [],
+        "verdict": {
+            **found["verdict"],
+            "headline": NO_DATA_HEADLINE,
+            "sentence": sentence,
+        },
+        "checks": checks,
+    }
 
 
 def _no_topic_readings(explanation: WhyExplanation, kept: dict, bucket: str):

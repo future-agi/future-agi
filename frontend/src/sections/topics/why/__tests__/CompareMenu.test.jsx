@@ -44,6 +44,7 @@ import ScopeMenus from "../ScopeMenus";
 import { compareTip, compareValue } from "../CompareMenu";
 import {
   baselineWord,
+  changeDayWindows,
   comparedMarkerId,
   explanationRequest,
   filterText,
@@ -683,6 +684,23 @@ describe("What Compare names", () => {
     expect(compareValue(explanation())).toBe("When it started: Nov 25");
     expect(compareTip(explanation())).toBe(
       "Changed Nov 24, 22:00 UTC · Before Nov 18–24 · After Nov 25–Dec 1",
+    );
+  });
+
+  it("names the onset's own day for an hourly change early in a day", () => {
+    // The tooltip says Changed Nov 24, 04:00 UTC: the chip says Nov 24,
+    // not the first whole day after it.
+    const early = explanation();
+    early.result.change.onset = {
+      ...early.result.change.onset,
+      t: "2026-11-24T04:00:00+00:00",
+    };
+    expect(compareValue(early)).toBe("When it started: Nov 24");
+    expect(compareTip(early)).toMatch(/^Changed Nov 24, 04:00 UTC · /);
+    // A daily chart steps on the first after day, and names it.
+    early.request.window = { ...early.request.window, bucket: "day" };
+    expect(compareValue(early)).toBe(
+      `When it started: ${changeDayWindows(early).after.split("–")[0]}`,
     );
   });
 

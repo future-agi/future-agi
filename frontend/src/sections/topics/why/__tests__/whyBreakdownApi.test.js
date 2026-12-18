@@ -1510,11 +1510,12 @@ describe("the hand-off seeds", () => {
       explanationId: "e1",
       windows: { before: BEFORE, after: AFTER },
       split: SPLIT,
-      // Ask's banner names the explanation and leads back to it.
+      // Ask's banner names the explanation and what the answers are split
+      // by, and leads back to it.
       back: {
         label: "Back",
         href: "/dashboard/insights/p1/reports/why/e1",
-        from: "From the explanation: Why did Task completion drop?",
+        from: "From the explanation: Why did Task completion drop? · split by prompt version",
       },
       questions: [{ question: "Which replies escalated?" }],
     });
@@ -1608,14 +1609,53 @@ describe("the hand-off seeds", () => {
     expect(reportSeed(noLead).filters).toEqual([]);
   });
 
-  it("suggests the cause and the day for an agent change, and nothing made up", () => {
+  it("asks a report in the units it reads", () => {
+    expect(reportQuestion(explanation(), "sessions")).toBe(
+      "What do sessions with Prompt v2.4 do differently from other versions?",
+    );
+    // A topic's report reads the topic's sessions.
+    const topic = explanation({
+      request: {
+        ...explanation().request,
+        metric: {
+          type: "topic_measure",
+          id: "resolution_rate",
+          topic_id: "t1",
+          lens: "want",
+          name: "Refund status",
+        },
+      },
+    });
+    expect(reportSeed(topic, { unit: "sessions" }).question).toMatch(
+      /^What do sessions with /,
+    );
+    expect(askQuestions(topic).map((item) => item.question)).toContain(
+      "Which Prompt v2.4 sessions went wrong?",
+    );
+  });
+
+  it("suggests the cause, its failures and the day for an agent change, and nothing made up", () => {
     expect(askQuestions(explanation())).toEqual([
       {
         key: "cause",
         question: "Did replies change after Prompt v2.4?",
         bad: "Yes",
       },
+      { key: "failures", question: "Which Prompt v2.4 traces went wrong?" },
       { key: "day", question: "What changed around Nov 24?" },
+    ]);
+    // A change for the better has no failures to ask about.
+    const rose = explanation({
+      result: {
+        change: {
+          ...explanation().result.change,
+          onset: { ...explanation().result.change.onset, delta: 31 },
+        },
+      },
+    });
+    expect(askQuestions(rose).map((item) => item.key)).toEqual([
+      "cause",
+      "day",
     ]);
     const nothing = explanation({
       result: { change: null, cause_event_id: null },
@@ -1630,8 +1670,8 @@ describe("the hand-off seeds", () => {
         question: "Did replies change after Prompt v2.4?",
         bad: "Yes",
       },
+      { key: "failures", question: "Which Prompt v2.4 traces went wrong?" },
       { key: "where", question: "What went wrong in checkout?" },
-      { key: "day", question: "What changed around Nov 24?" },
     ]);
   });
 

@@ -2983,11 +2983,16 @@ describe("States", () => {
         within(panel).getByText("This explanation is not in Acme support"),
       ).toBeInTheDocument();
       expect(
-        within(panel).getByRole("link", { name: "Open changes" }),
+        within(panel).getByRole("link", { name: "See what changed this week" }),
       ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-      // A title and a button, no caption.
-      expect(wordsIn(panel)).toBeLessThanOrEqual(10);
+      // The design's title, its one line, and its button (whypage.js
+      // 2309-2318).
+      expect(
+        within(panel).getByText(
+          "It may belong to another project, or the sample data no longer has it.",
+        ),
+      ).toBeInTheDocument();
       // Not one of the generic error states.
       expect(
         screen.queryByText(/doesn't exist or you don't have access/),

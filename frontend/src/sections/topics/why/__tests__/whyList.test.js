@@ -7,6 +7,7 @@ import {
   familyWord,
   groupExplanations,
   listPollInterval,
+  readMove,
   rowChip,
   rowLine,
   runBadge,
@@ -168,16 +169,18 @@ describe("rowLine", () => {
     expect(rowLine(row({ headline: `${words} · 31` }))).toBe(words);
   });
 
-  it("leaves out 'Not a real change' only under the noise group's title", () => {
+  it("says what a grey card found under the noise group's title", () => {
     const noise = row({ family: "noise", headline: "Not a real change" });
-    expect(rowLine(noise, GROUP.NOISE)).toBe("");
+    // The group says "Not a real change"; the grey card's line says why, as
+    // the design's feed card does.
+    expect(rowLine(noise, GROUP.NOISE)).toBe("Inside the normal range");
     // In saved history no title says it: the card does.
     expect(rowLine(noise, GROUP.HISTORY)).toBe("Not a real change");
     expect(rowLine(noise)).toBe("Not a real change");
     expect(
       rowLine(
         row({ family: "noise", headline: "Not a lasting change" }),
-        GROUP.NOISE,
+        GROUP.HISTORY,
       ),
     ).toBe("Not a lasting change");
   });
@@ -198,6 +201,65 @@ describe("familyWord", () => {
     expect(familyWord(row({ family: "noise" }))).toBe("Normal ups and downs");
     expect(familyWord(row({ family: "other" }))).toBe("");
     expect(familyWord(null)).toBe("");
+  });
+
+  it("says Not sure yet for a run that found no cause, once its snapshot is read", () => {
+    const unsure = row({ family: null, headline: "Not sure yet" });
+    const read = (kind) => ({ result: { verdict: { kind } } });
+    expect(familyWord(unsure)).toBe("");
+    expect(familyWord(unsure, read("unknown"))).toBe("Not sure yet");
+    expect(familyWord(unsure, read("timing"))).toBe("Not sure yet");
+    expect(familyWord(unsure, read("cause"))).toBe("");
+    // A family the row has wins.
+    expect(familyWord(row(), read("unknown"))).toBe("Your agent changed");
+  });
+});
+
+describe("readMove and the moved group", () => {
+  const moving = {
+    result: {
+      change: {
+        onset: { t: "2026-12-01T00:00:00Z", delta: -31 },
+        segments: [{ mean: 92 }, { mean: 61 }],
+      },
+    },
+  };
+  // A topic explanation started under a filter that matched nothing.
+  const unread = {
+    result: {
+      family: null,
+      change: null,
+      series: { points: [] },
+      verdict: { kind: "unknown", headline: "No topic readings" },
+    },
+  };
+
+  it("reads a move only from a change with a size and a level before it", () => {
+    const noise = { ...moving.result.change, is_noise: true };
+    const noLevel = { onset: { delta: 2 } };
+    expect(readMove(moving)).toBe(true);
+    expect(readMove(unread)).toBe(false);
+    expect(readMove({ result: { change: noise } })).toBe(false);
+    expect(readMove({ result: { change: noLevel } })).toBe(false);
+    expect(readMove(null)).toBe(false);
+  });
+
+  it("keeps a completed run with no number read out of Moved your numbers", () => {
+    const groups = groupExplanations(
+      [
+        row({ id: "moved", family: "agent" }),
+        row({ id: "empty", family: null, headline: "No topic readings" }),
+        row({ id: "unread-yet", family: null }),
+      ],
+      null,
+      new Map([
+        ["moved", moving],
+        ["empty", unread],
+      ]),
+    );
+    // Not read yet: it stays with the moves until its snapshot says.
+    expect(ids(groups[GROUP.MOVED])).toEqual(["moved", "unread-yet"]);
+    expect(ids(groups[GROUP.UNFINISHED])).toEqual(["empty"]);
   });
 });
 
