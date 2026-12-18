@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   FAILING_CAP,
   PASSING_CAP,
+  datasetError,
   datasetName,
   defaultPassesWhen,
   evalQuestion,
@@ -27,6 +28,35 @@ describe("Close the loop's words and numbers", () => {
       "watch",
     ]);
     expect(stepOrder({ route: { model: "m" } })[0]).toBe("route");
+    // No environment to replay the cases: no Simulate fix.
+    expect(stepOrder({ route: null, simulate: false })).toEqual([
+      "eval",
+      "dataset",
+      "watch",
+    ]);
+  });
+
+  it("says why a dataset was refused in the server's words, never permissions", () => {
+    const missing = {
+      response: {
+        data: {
+          message:
+            "Error creating the dataset observe Some selected sessions could not be found.",
+        },
+      },
+    };
+    expect(datasetError(missing)).toBe(
+      "Some of these sessions are no longer stored, so the dataset could not be built. Nothing was created.",
+    );
+    expect(
+      datasetError({ message: "The selection is too large to add at once" }),
+    ).toBe(
+      "The dataset could not be built: The selection is too large to add at once.",
+    );
+    expect(datasetError({})).toBe(
+      "The dataset could not be built. Nothing was created; try again.",
+    );
+    expect(datasetError(missing, "runs")).toMatch(/^Some of these runs/);
   });
 
   it("reads the goal line from a rate, a count a day or a route", () => {

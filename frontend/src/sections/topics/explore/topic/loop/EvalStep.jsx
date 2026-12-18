@@ -15,6 +15,7 @@ import {
   estimateAsk,
   startAskRun,
 } from "src/sections/projects/LLMTracing/InstantEval/useInstantEval";
+import { useJevAvailability } from "src/sections/projects/LLMTracing/InstantEval/useJevAvailability";
 import {
   CUSTOM,
   datePresetOf,
@@ -142,6 +143,10 @@ export default function EvalStep({
     meta: { errorHandled: true },
   });
   const plan = evalPlan(estimate.data);
+  // The eval answers on Jev, which runs on the organization's own key: as
+  // the Ask composer does, say so before Create eval rather than after.
+  const jev = useJevAvailability();
+  const keyMissing = !jev.isLoading && !jev.available;
   const examples = useTopicSessions(projectId, topic.id, {
     ...window,
     kind: "examples",
@@ -317,13 +322,28 @@ export default function EvalStep({
             estimate.isError ? "The count and credits couldn't be read." : null
           }
           onRetry={() => estimate.refetch()}
-          notice={started ? null : liveNotice(plan)}
+          notice={keyMissing ? jev.reason : started ? null : liveNotice(plan)}
           error={error}
           busy={busy}
           confirmLabel="Create eval"
           confirmTip={`It sits in Evals as “${topic.name}” and answers every new ${units.one}.`}
           confirmDisabled={
-            !plan || (!started && !plan.allowed) || !passesWhen.trim()
+            keyMissing ||
+            !plan ||
+            (!started && !plan.allowed) ||
+            !passesWhen.trim()
+          }
+          extraAction={
+            keyMissing && jev.settingsPath ? (
+              <Button
+                size="small"
+                color="inherit"
+                sx={{ mr: "auto" }}
+                onClick={() => navigate(jev.settingsPath)}
+              >
+                Open AI Providers
+              </Button>
+            ) : null
           }
           onConfirm={confirm}
           footNote={

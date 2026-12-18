@@ -6,7 +6,7 @@ import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useTopicSessions } from "../../api/topicSessionsApi";
 import { metric } from "../../exploreModel";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
-import { SIMULATE_CAP, failingIds } from "./loopModel";
+import { SIMULATE_CAP, failingIds, takesCases } from "./loopModel";
 import { LoopStep } from "./LoopParts";
 import { GoalBullet } from "./LoopVisuals";
 
@@ -18,11 +18,6 @@ import { GoalBullet } from "./LoopVisuals";
 const ObserveHandoff = lazy(
   () => import("src/sections/simulate/environments/evidence/ObserveHandoff"),
 );
-
-// An environment takes the cases as the Simulate hand-off reads it: built,
-// or with no status. One still building or stopped does not.
-const READY_ENVIRONMENT = new Set(["completed", "ready"]);
-const takesCases = (env) => !env.status || READY_ENVIRONMENT.has(env.status);
 
 export default function SimulateStep({
   n,
@@ -71,6 +66,8 @@ export default function SimulateStep({
       ? [{ label: "Now", value: `${metric(now, "pct")} resolved` }]
       : []),
     { label: "Lands in", value: "Simulate › Runs, next to its scenarios" },
+    // Handing the cases over reads no model; the run is Simulate's.
+    { label: "Credits", value: "None here; Simulate charges the run" },
   ];
 
   return (
