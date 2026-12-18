@@ -1057,3 +1057,19 @@ export function apiCallSnippets(body) {
   const { sample: _sample, ...sent } = body ?? {};
   return requestSnippets(fiRequest(IMPORTS_PATH, { ...sent, op: "commit" }));
 }
+
+const TEXT_ENVELOPE_KEYS = new Set(["input", "question", "prompt", "text", "query"]);
+
+/**
+ * Unwrap a recognised single-key text envelope such as `{"input": "..."}` into
+ * plain text for text columns while preserving genuinely structured objects.
+ */
+export function unwrapTextEnvelope(value) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const keys = Object.keys(value);
+    if (keys.length === 1 && TEXT_ENVELOPE_KEYS.has(keys[0]) && typeof value[keys[0]] === "string") {
+      return value[keys[0]];
+    }
+  }
+  return value;
+}

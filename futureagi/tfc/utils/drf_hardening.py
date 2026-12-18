@@ -20,6 +20,7 @@ from django.conf import settings
 from rest_framework.exceptions import NotAcceptable, ParseError
 from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.parsers import JSONParser
+from rest_framework.utils import json as drf_json
 
 ALLOWED_JSON_CHARSETS = frozenset({"utf-8", "utf8", "utf_8", "utf-8-sig", "ascii"})
 DEFAULT_MAX_JSON_BODY_BYTES = 10 * 1024 * 1024  # 10 MiB
@@ -51,35 +52,60 @@ def _max_json_body_bytes() -> int:
     return int(configured)
 
 
+def parse_safe_json_stream(
+    stream: Any,
+    *,
+    media_type: str | None = None,
+    max_bytes: int | None = None,
+    strict: bool = True,
+) -> Any:
+    """Decode a JSON byte stream with UTF-8/ASCII charset restriction and size cap."""
+    params: dict[str, Any] = {}
+    if media_type and ";" in media_type:
+        for part in media_type.split(";")[1:]:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                params[k.strip().lower()] = v.strip().strip('"').strip("'")
+    encoding = _normalized_charset(params)
+    limit = (
+        int(max_bytes)
+        if max_bytes is not None and max_bytes > 0
+        else _max_json_body_bytes()
+    )
+
+    raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ParseError(f"Request body exceeds maximum allowed size ({limit} bytes).")
+    if not raw:
+        return {}
+    try:
+        text = raw.decode(encoding)
+    except UnicodeDecodeError as exc:
+        raise ParseError("Request body is not valid UTF-8.") from exc
+    try:
+        parse_constant = drf_json.strict_constant if strict else None
+        return json.loads(text, parse_constant=parse_constant)
+    except ValueError as exc:
+        raise ParseError(f"JSON parse error - {exc}") from exc
+
+
 class SafeJSONParser(JSONParser):
     """JSONParser that blocks byte-transform charsets and enforces bounded reads."""
 
-    def parse(self, stream, media_type=None, parser_context=None):
-        parser_context = parser_context or {}
-        params: dict[str, Any] = {}
-        if media_type and ";" in media_type:
-            for part in media_type.split(";")[1:]:
-                if "=" in part:
-                    k, v = part.split("=", 1)
-                    params[k.strip().lower()] = v.strip().strip('"').strip("'")
-        encoding = _normalized_charset(params)
-        max_bytes = _max_json_body_bytes()
+    max_body_bytes: int | None = None
 
-        raw = stream.read(max_bytes + 1)
-        if len(raw) > max_bytes:
-            raise ParseError(
-                f"Request body exceeds maximum allowed size ({max_bytes} bytes)."
-            )
-        if not raw:
-            return {}
-        try:
-            text = raw.decode(encoding)
-        except UnicodeDecodeError as exc:
-            raise ParseError("Request body is not valid UTF-8.") from exc
-        try:
-            return json.loads(text)
-        except ValueError as exc:
-            raise ParseError(f"JSON parse error - {exc}") from exc
+    def get_max_body_bytes(self) -> int:
+        if self.max_body_bytes is not None and self.max_body_bytes > 0:
+            return int(self.max_body_bytes)
+        return _max_json_body_bytes()
+
+    def parse(self, stream, media_type=None, parser_context=None):
+        return parse_safe_json_stream(
+            stream,
+            media_type=media_type,
+            max_bytes=self.get_max_body_bytes(),
+            strict=bool(self.strict),
+        )
 
 
 class BoundedContentNegotiation(DefaultContentNegotiation):
