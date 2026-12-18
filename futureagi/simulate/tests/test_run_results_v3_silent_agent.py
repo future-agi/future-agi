@@ -1263,7 +1263,15 @@ class TestRerunAndDownstreamReaders:
             ("errored", None),
             ("skipped", None),
             ("failed", None),
-            ("errored", {"turns": 0, "stop_reason": "target_agent_stalled"}),
+            (
+                "errored",
+                {
+                    "started_at": "2026-08-27T10:00:00Z",
+                    "ended_at": "2026-08-27T10:00:10Z",
+                    "turns": 0,
+                    "stop_reason": "target_agent_stalled",
+                },
+            ),
         ],
     )
     def test_hosted_errored_skipped_and_no_call_failed_receipts_skip_silent_stamp(

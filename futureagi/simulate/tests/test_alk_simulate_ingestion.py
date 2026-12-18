@@ -13156,12 +13156,14 @@ class TestSilentTextRerunAndErroredAlkIngestion:
         )
         from simulate.views.run_test import TestExecutionRerunView
 
-        # Attempt 1: agent answered, so ChatMessageModel holds an assistant row.
+        # Attempt 1: agent answered, so ChatMessageModel holds all 3 turns.
         call = _ingest_with_harness_evals(
             auth_client, text_run_test, _answered_transcript()
         )
         assert call_outcome(call, {}) == "passed"
-        assert ChatMessageModel.objects.filter(call_execution=call).count() == 2
+        assert ChatMessageModel.objects.filter(call_execution=call).count() == len(
+            _answered_transcript()
+        )
 
         if rerun_mode == "single":
             clear_call_for_rerun(call, clear_metadata=False)
@@ -13204,10 +13206,10 @@ class TestSilentTextRerunAndErroredAlkIngestion:
         assert call_outcome(call, {}) == "inconclusive"
 
     @pytest.mark.parametrize(
-        ("payload_status", "extra_meta"),
+        ("payload_status", "seeded_meta"),
         [
-            ("failed", {"harness_outcome_status": "errored"}),
-            ("cancelled", {"harness_outcome_status": "skipped"}),
+            ("failed", {}),
+            ("cancelled", {}),
             (
                 "completed",
                 {
@@ -13221,7 +13223,7 @@ class TestSilentTextRerunAndErroredAlkIngestion:
         ],
     )
     def test_alk_errored_skipped_and_lost_transcript_calls_skip_silent_stamp(
-        self, auth_client, text_run_test, payload_status, extra_meta
+        self, auth_client, text_run_test, payload_status, seeded_meta
     ):
         from simulate.utils.processing_outcomes import (
             HARNESS_VERDICT_WITHHELD_KEY,
@@ -13229,12 +13231,15 @@ class TestSilentTextRerunAndErroredAlkIngestion:
         )
 
         _, call_ids = _start_and_batch(auth_client, text_run_test)
+        if seeded_meta:
+            call = CallExecution.objects.get(id=call_ids[0])
+            call.call_metadata = {**(call.call_metadata or {}), **seeded_meta}
+            call.save(update_fields=["call_metadata"])
         resp = auth_client.patch(
             f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
             {
                 "status": payload_status,
                 "transcript": [],
-                "call_metadata": extra_meta,
             },
             format="json",
         )
