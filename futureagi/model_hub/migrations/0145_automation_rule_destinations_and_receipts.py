@@ -10,7 +10,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0050_merge_r13_accounts"),
-        ("model_hub", "0143_evaltemplate_multi_choice_blank"),
+        ("model_hub", "0144_datasets_experiments_v2_triggers"),
         ("tracer", "0168_savedviewtaborder_revision_db_default"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
