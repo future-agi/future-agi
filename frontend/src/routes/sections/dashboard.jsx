@@ -101,9 +101,6 @@ const DeveloperSettingsPage = lazyWithRetry(
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
 );
-const FalconAIConnectorsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
-);
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
 );
@@ -632,6 +629,17 @@ const MCP_SLUG_TO_HUB = {
   calls: { hub: "calls", sub: "" },
 };
 
+function LegacyConnectorsRedirect() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      to={{ pathname: paths.dashboard.gateway.connectors, search, hash }}
+      state={state}
+      replace
+    />
+  );
+}
+
 function McpUnifiedHubRedirect() {
   const { tab: pathTab } = useParams();
   const { search, hash, state } = useLocation();
@@ -1035,10 +1043,22 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
+    // Legacy settings connector paths redirect to AI Gateway Connectors.
     {
       path: "falcon-ai-connectors",
-      element: <Navigate to="/dashboard/settings/connectors" replace />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <LegacyConnectorsRedirect />
+        </RoleProtection>
+      ),
     },
     {
       path: "connectors",
@@ -1052,7 +1072,7 @@ export const dashboardRoutes = (
             "workspace_member",
           ]}
         >
-          <FalconAIConnectorsPage />
+          <LegacyConnectorsRedirect />
         </RoleProtection>
       ),
     },

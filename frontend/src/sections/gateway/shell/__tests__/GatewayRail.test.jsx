@@ -370,7 +370,7 @@ describe.each([false, true])(
       });
       expect(trigger).toHaveAttribute(
         "aria-keyshortcuts",
-        "Meta+Shift+P Control+Shift+P",
+        "Meta+Shift+P Control+Shift+P Meta+Shift+K Control+Shift+K",
       );
       fireEvent.mouseOver(trigger);
       expect((await screen.findByRole("tooltip")).textContent).toBe(

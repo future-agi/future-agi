@@ -4,7 +4,7 @@ import hashlib
 import secrets
 import traceback
 from typing import TYPE_CHECKING
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import jwt
 import requests
@@ -262,7 +262,18 @@ def _issue_sso_handoff_redirect(
         {"access": str(access_token), "refresh": None},
         binder=binder,
     )
-    redirect_url = f"{target_url}?{urlencode({'sso_code': code, **params})}"
+    parts = urlsplit(target_url)
+    fragment_params = dict(parse_qsl(parts.fragment, keep_blank_values=True))
+    fragment_params.update({"sso_code": code, **params})
+    redirect_url = urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            parts.query,
+            urlencode(fragment_params),
+        )
+    )
     response = HttpResponseRedirect(redirect_url)
     if new_org is not None:
         response["new_org"] = new_org
