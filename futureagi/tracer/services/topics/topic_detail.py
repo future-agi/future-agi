@@ -1179,27 +1179,36 @@ def _bad_count(point: dict) -> int | None:
     return round(float(share) * int(point.get("sessions") or 0))
 
 
+def _daily_points(ctx, measure_id: str) -> list[dict]:
+    """The topic's 14 days to the window's end on ``measure_id``; kept under
+    the lens's data stamp when it has one, so a read ahead serves it."""
+    analytics = _optional("analytics")
+    if analytics is None:
+        return []
+    end = ctx.window[1]
+    stamp = {"_stamp": ctx.stamp} if ctx.stamp is not None else {}
+    found = analytics.daily(
+        ctx.project,
+        ctx.lens,
+        [ctx.tid],
+        window=(end - timedelta(days=SERIES_DAYS), end),
+        measure_id=measure_id,
+        unit_ids=ctx.unit_ids,
+        **stamp,
+    )
+    return (found or {}).get(ctx.tid) or []
+
+
 def _series(ctx) -> list[dict]:
     """The 14 days to the window's end: units, the measure, and how many
     units ended badly that day (the transcript's "Ended badly · N this week"
     card), read from the same daily aggregate on Ended badly, so a second
     read only when the page's measure is another one."""
-    analytics = _optional("analytics")
-    if analytics is None:
+    if _optional("analytics") is None:
         return []
-    end = ctx.window[1]
-    span = (end - timedelta(days=SERIES_DAYS), end)
 
     def daily(measure_id):
-        found = analytics.daily(
-            ctx.project,
-            ctx.lens,
-            [ctx.tid],
-            window=span,
-            measure_id=measure_id,
-            unit_ids=ctx.unit_ids,
-        )
-        return (found or {}).get(ctx.tid) or []
+        return _daily_points(ctx, measure_id)
 
     # The topic's row read the same 14 days with the measure (same topic,
     # units and end); a hidden topic has no row, so its days are read here.
@@ -2355,19 +2364,21 @@ def _detail_body(ctx) -> dict:
             "scope": lambda: ctx.summary_scope,
         }
     )
-    parts = _at_once(
-        {
-            "row": lambda: _topic_row(ctx),
-            "signals": lambda: _safe("signals", {}, _signals, ctx),
-            "goal": lambda: _safe("goal", {}, _goal, ctx),
-            "errors": lambda: _safe("errors", None, _errors, ctx),
-            "subtopics": lambda: _safe("subtopics", [], _subtopics, ctx),
-            "cross_lens": lambda: _safe("cross_lens", [], _cross_lens, ctx),
-            "concentration": lambda: _safe(
-                "concentration", [], _auto_concentration, ctx
-            ),
-        }
-    )
+    reads = {
+        "row": lambda: _topic_row(ctx),
+        "signals": lambda: _safe("signals", {}, _signals, ctx),
+        "goal": lambda: _safe("goal", {}, _goal, ctx),
+        "errors": lambda: _safe("errors", None, _errors, ctx),
+        "subtopics": lambda: _safe("subtopics", [], _subtopics, ctx),
+        "cross_lens": lambda: _safe("cross_lens", [], _cross_lens, ctx),
+        "concentration": lambda: _safe("concentration", [], _auto_concentration, ctx),
+    }
+    if ctx.measure_id != ENDED_BADLY and ctx.stamp is not None:
+        # The series' Ended badly a day, read ahead into its copy.
+        reads["ended_badly"] = lambda: _safe(
+            "series_ended_badly", [], _daily_points, ctx, ENDED_BADLY
+        )
+    parts = _at_once(reads)
     row = parts["row"]
     signals = parts["signals"]
     # These read the row, or what its read left (``ctx.row_context``).
