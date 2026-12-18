@@ -5,6 +5,7 @@ Tests for Phase 5: Eval Template Versioning.
 import pytest
 
 from model_hub.models.choices import OwnerChoices
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
 
@@ -1049,6 +1050,127 @@ class TestVersionListAcrossLifecycle:
         ]
         assert version_numbers == [2, 1]
 
+    def test_version_list_reads_choices_column_and_falls_back_to_config_snapshot(
+        self, auth_client, user_template, user, organization, workspace
+    ):
+        # V1: column values populated, empty config_snapshot -> column wins.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V1",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=["Alpha", "Beta"],
+            multi_choice=False,
+            pass_threshold=0.4,
+        )
+        # V2: NULL/empty columns + populated config_snapshot (including raw "small" model).
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={
+                "output": "choices",
+                "choices": ["Yes", "No"],
+                "multi_choice": False,
+                "pass_threshold": 0.7,
+                "choice_scores": {"Yes": 1.0, "No": 0.0},
+                "error_localizer_enabled": True,
+                "model": "small",
+            },
+            criteria="V2",
+            model="",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            pass_threshold=None,
+            choice_scores=None,
+            error_localizer_enabled=None,
+        )
+        # V3: NULL columns + empty config_snapshot -> nullable fields return None.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V3",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            pass_threshold=None,
+            choice_scores=None,
+            error_localizer_enabled=None,
+        )
+        # V4: legacy dict choices column + empty config_snapshot.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={},
+            criteria="V4",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices={"Yes": "confirmed", "No": "denied"},
+            multi_choice=False,
+        )
+        # V5: pre-snapshot Pass/Fail (NULL columns, config_snapshot output="Pass/Fail").
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={"output": "Pass/Fail"},
+            criteria="V5",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+            choice_scores=None,
+        )
+        # V6: DeterministicEvaluator with Pass/Fail and no explicit multi_choice key -> None.
+        EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            config_snapshot={
+                "eval_type_id": "DeterministicEvaluator",
+                "output": "Pass/Fail",
+            },
+            criteria="V6",
+            model="turing_large",
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            choices=None,
+            multi_choice=None,
+        )
+
+        response = auth_client.get(_versions_url(user_template.id))
+        assert response.status_code == 200, response.data
+        by_num = {v["version_number"]: v for v in response.data["result"]["versions"]}
+
+        assert by_num[1]["choices"] == ["Alpha", "Beta"]
+        assert by_num[1]["multi_choice"] is False
+        assert by_num[1]["pass_threshold"] == 0.4
+
+        assert by_num[2]["choices"] == ["Yes", "No"]
+        assert by_num[2]["multi_choice"] is False
+        assert by_num[2]["pass_threshold"] == 0.7
+        assert by_num[2]["choice_scores"] == {"Yes": 1.0, "No": 0.0}
+        assert by_num[2]["error_localizer_enabled"] is True
+        assert by_num[2]["model"] == "turing_small"
+
+        assert by_num[3]["choices"] is None
+        assert by_num[3]["multi_choice"] is None
+        assert by_num[3]["error_localizer_enabled"] is None
+
+        assert by_num[4]["choices"] == {"Yes": "confirmed", "No": "denied"}
+
+        assert by_num[5]["multi_choice"] is False
+        assert by_num[5]["choice_scores"] is None
+
+        assert by_num[6]["multi_choice"] is None
+
 
 @pytest.mark.integration
 @pytest.mark.django_db
@@ -1236,9 +1358,19 @@ class TestAgentFieldsRoundTrip:
     """Agent evals: agent_mode, tools (internet, connectors), knowledge_bases,
     data_injection, summary."""
 
-    def _publish_agent(self, auth_client):
+    def _publish_agent(self, auth_client, organization, workspace):
         tools_v1 = {"internet": True, "connectors": ["slack", "github"]}
-        kbs_v1 = ["kb-id-1", "kb-id-2"]
+        kb_1 = KnowledgeBaseFile.objects.create(
+            name="Agent roundtrip KB 1",
+            organization=organization,
+            workspace=workspace,
+        )
+        kb_2 = KnowledgeBaseFile.objects.create(
+            name="Agent roundtrip KB 2",
+            organization=organization,
+            workspace=workspace,
+        )
+        kbs_v1 = [str(kb_1.id), str(kb_2.id)]
         data_injection_v1 = {"variables_only": False, "full_row": True}
         summary_v1 = {"type": "long"}
         response = auth_client.post(
@@ -1263,14 +1395,16 @@ class TestAgentFieldsRoundTrip:
             summary_v1,
         )
 
-    def test_v1_snapshot_captures_agent_fields(self, auth_client):
+    def test_v1_snapshot_captures_agent_fields(
+        self, auth_client, organization, workspace
+    ):
         (
             template_id,
             tools_v1,
             kbs_v1,
             data_injection_v1,
             summary_v1,
-        ) = self._publish_agent(auth_client)
+        ) = self._publish_agent(auth_client, organization, workspace)
         v1 = EvalTemplateVersion.objects.get(eval_template_id=template_id)
         snap = v1.config_snapshot
         assert snap["agent_mode"] == "agent"
@@ -1281,14 +1415,14 @@ class TestAgentFieldsRoundTrip:
         assert snap["summary"] == summary_v1
         assert snap["eval_type_id"] == "AgentEvaluator"
 
-    def test_restore_recovers_agent_fields(self, auth_client):
+    def test_restore_recovers_agent_fields(self, auth_client, organization, workspace):
         (
             template_id,
             tools_v1,
             kbs_v1,
             data_injection_v1,
             summary_v1,
-        ) = self._publish_agent(auth_client)
+        ) = self._publish_agent(auth_client, organization, workspace)
         # Mutate every agent-specific field
         auth_client.put(
             _update_url(template_id),
@@ -1980,3 +2114,76 @@ class TestMaybePinNewVersion:
         assert mapped["order_json"] == '{"order_id": 10}'
         assert mapped["required_keys"] == ["json", "order_json"]
         assert mapped["optional_keys"] == ["json", "order_json"]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestVersionListSnapshotNullability:
+    def test_list_preserves_null_error_localizer_enabled(
+        self, auth_client, user_template, user, organization
+    ):
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V1 legacy",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=None,
+        )
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V2 enabled",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=True,
+        )
+        v3 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V3 disabled",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=False,
+        )
+        response = auth_client.get(
+            f"/model-hub/eval-templates/{user_template.id}/versions/"
+        )
+        assert response.status_code == 200
+        by_id = {v["id"]: v for v in response.data["result"]["versions"]}
+        assert by_id[str(v1.id)]["error_localizer_enabled"] is None
+        assert by_id[str(v2.id)]["error_localizer_enabled"] is True
+        assert by_id[str(v3.id)]["error_localizer_enabled"] is False
+
+    def test_list_preserves_null_multi_choice(
+        self, auth_client, user_template, user, organization
+    ):
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V1 legacy",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=None,
+        )
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V2 multi",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=True,
+        )
+        v3 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V3 single",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=False,
+        )
+        response = auth_client.get(
+            f"/model-hub/eval-templates/{user_template.id}/versions/"
+        )
+        assert response.status_code == 200
+        by_id = {v["id"]: v for v in response.data["result"]["versions"]}
+        assert by_id[str(v1.id)]["multi_choice"] is None
+        assert by_id[str(v2.id)]["multi_choice"] is True
+        assert by_id[str(v3.id)]["multi_choice"] is False

@@ -36,6 +36,7 @@ export const paths = {
     },
     settings: {
       root: `${ROOTS.DASHBOARD}/settings/profile-settings`,
+      aiProviders: `${ROOTS.DASHBOARD}/settings/ai-providers`,
       manageteam: `${ROOTS.DASHBOARD}/settings/user-management`,
       integrations: `${ROOTS.DASHBOARD}/settings/integrations`,
       integrationDetail: (id) =>
@@ -44,7 +45,12 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      webhookEndpoint: (id) =>
+        `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
+      workspaceWebhookEndpoint: (workspaceId, id) =>
+        `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/webhooks/${id}`,
       apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
+      keys: `${ROOTS.DASHBOARD}/settings/keys`,
       developer: `${ROOTS.DASHBOARD}/settings/developer`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
@@ -70,6 +76,7 @@ export const paths = {
     docs: `${ROOTS.DASHBOARD}/docs`,
     sync: `${ROOTS.DASHBOARD}/sync`,
     develop: `${ROOTS.DASHBOARD}/develop`,
+    leaderboards: `${ROOTS.DASHBOARD}/develop/leaderboards`,
     prompt: `${ROOTS.DASHBOARD}/prompt`,
     skills: {
       root: `${ROOTS.DASHBOARD}/skills`,
@@ -121,6 +128,8 @@ export const paths = {
           `${ROOTS.DASHBOARD}/simulate/environments/design/${draftId}`,
         workspaceTab: (envId, tab) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}?tab=${tab}`,
+        adaptation: (jobId) =>
+          `${ROOTS.DASHBOARD}/simulate/environments/${jobId}?view=adaptation`,
         execution: (envId, testId, executionId) =>
           `${ROOTS.DASHBOARD}/simulate/environments/${envId}/runs/${testId}/${executionId}`,
         improvement: (envId, fixId) =>
@@ -131,15 +140,19 @@ export const paths = {
       },
       // Every Epoch across the workspace's environments.
       epochs: `${ROOTS.DASHBOARD}/simulate/improvements`,
+      // Every RL training run across the workspace's environments.
+      rlTraining: `${ROOTS.DASHBOARD}/simulate/rl-training`,
     },
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {
       root: `${ROOTS.DASHBOARD}/error-feed`,
+      alerts: `${ROOTS.DASHBOARD}/error-feed/alerts`,
       detail: (id) => `${ROOTS.DASHBOARD}/error-feed/${id}`,
     },
     // The Insights hub (behind the insightsHub flag). Not the Observe
     // project's Insights tab, which stays at observe/:observeId/insights.
     insightsHub: {
+      overview: (id) => `${ROOTS.DASHBOARD}/insights/${id}/topics`,
       root: `${ROOTS.DASHBOARD}/insights`,
       // A tab of one project, or the tab's "pick a project" page without one.
       tab: (id, t) =>
@@ -148,6 +161,12 @@ export const paths = {
           : `${ROOTS.DASHBOARD}/insights/${t}`,
       topic: (id, lens, topicId) =>
         `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
+      // A project's saved change explanations, under Reports (whyExplainer
+      // flag).
+      whyList: (id) => `${ROOTS.DASHBOARD}/insights/${id}/reports/why`,
+      // One saved change explanation, under Reports (whyExplainer flag).
+      why: (id, explanationId) =>
+        `${ROOTS.DASHBOARD}/insights/${id}/reports/why/${explanationId}`,
     },
     derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {
@@ -161,6 +180,12 @@ export const paths = {
       overview: `${ROOTS.DASHBOARD}/gateway`,
       keys: `${ROOTS.DASHBOARD}/gateway/keys`,
       providers: `${ROOTS.DASHBOARD}/gateway/providers`,
+      accounts: `${ROOTS.DASHBOARD}/gateway/accounts`,
+      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
+      integrations: `${ROOTS.DASHBOARD}/gateway/connectors`,
+      models: `${ROOTS.DASHBOARD}/gateway/models`,
+      playground: `${ROOTS.DASHBOARD}/gateway/playground`,
+      capabilities: `${ROOTS.DASHBOARD}/gateway/capabilities`,
       guardrails: {
         root: `${ROOTS.DASHBOARD}/gateway/guardrails`,
         overview: `${ROOTS.DASHBOARD}/gateway/guardrails`,
@@ -172,18 +197,66 @@ export const paths = {
         logs: `${ROOTS.DASHBOARD}/gateway/guardrails/logs`,
       },
       budgets: `${ROOTS.DASHBOARD}/gateway/budgets`,
+      billing: {
+        root: `${ROOTS.DASHBOARD}/gateway/billing`,
+        credits: `${ROOTS.DASHBOARD}/gateway/billing/credits`,
+        history: `${ROOTS.DASHBOARD}/gateway/billing/history`,
+        usage: `${ROOTS.DASHBOARD}/gateway/billing/usage`,
+      },
       monitoring: `${ROOTS.DASHBOARD}/gateway/monitoring`,
       logs: `${ROOTS.DASHBOARD}/gateway/logs`,
       analytics: `${ROOTS.DASHBOARD}/gateway/analytics`,
       webhooks: `${ROOTS.DASHBOARD}/gateway/webhooks`,
       sessions: `${ROOTS.DASHBOARD}/gateway/sessions`,
+      runs: `${ROOTS.DASHBOARD}/gateway/runs`,
+      runDetail: (runId) =>
+        `${ROOTS.DASHBOARD}/gateway/runs/${encodeURIComponent(runId)}`,
       customProperties: `${ROOTS.DASHBOARD}/gateway/custom-properties`,
       fallbacks: `${ROOTS.DASHBOARD}/gateway/fallbacks`,
+      policies: {
+        root: `${ROOTS.DASHBOARD}/gateway/policies`,
+        access: `${ROOTS.DASHBOARD}/gateway/policies/access`,
+        data: `${ROOTS.DASHBOARD}/gateway/policies/data`,
+        presets: `${ROOTS.DASHBOARD}/gateway/policies/presets`,
+        versions: `${ROOTS.DASHBOARD}/gateway/policies/versions`,
+        rollout: `${ROOTS.DASHBOARD}/gateway/policies/rollout`,
+      },
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,
     },
     agents: `${ROOTS.DASHBOARD}/agents`,
     falconAI: `${ROOTS.DASHBOARD}/falcon-ai`,
+    // Agent workspace & infrastructure routes (registered when VITE_OMEGA_CONSOLE=1).
+    studio: `${ROOTS.DASHBOARD}/studio`,
+    deployments: {
+      root: `${ROOTS.DASHBOARD}/deployments`,
+      new: `${ROOTS.DASHBOARD}/deployments/new`,
+      detail: (id, tab) =>
+        `${ROOTS.DASHBOARD}/deployments/${encodeURIComponent(id)}${
+          tab ? `/${encodeURIComponent(tab)}` : ""
+        }`,
+      agents: {
+        root: `${ROOTS.DASHBOARD}/deployments/agents`,
+        detail: (source, id) =>
+          `${ROOTS.DASHBOARD}/deployments/agents/${encodeURIComponent(
+            source,
+          )}/${encodeURIComponent(id)}`,
+      },
+    },
+    sandboxes: {
+      root: `${ROOTS.DASHBOARD}/sandboxes`,
+      detail: (id, tab) =>
+        `${ROOTS.DASHBOARD}/sandboxes/${encodeURIComponent(id)}${
+          tab ? `/${encodeURIComponent(tab)}` : ""
+        }`,
+    },
+    console: {
+      root: `${ROOTS.DASHBOARD}/console`,
+    },
+    omegaLanding: `${ROOTS.DASHBOARD}/home`,
+    hub: {
+      root: `${ROOTS.DASHBOARD}/hub`,
+    },
   },
 };

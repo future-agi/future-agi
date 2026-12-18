@@ -6,11 +6,14 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from structlog.testing import capture_logs
 
 import tracer.services.eval_tasks.reconciler as reconciler_module
+import tracer.services.eval_tasks.run_entry as run_entry_module
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
 from tracer.models.observation_span import (
+    EndUser,
     EvalEntryStatus,
     EvalLogger,
     ObservationSpan,
@@ -18,7 +21,7 @@ from tracer.models.observation_span import (
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.selectors.eval_tasks.row_resolver import ResolvedRowSet
-from tracer.services.eval_tasks.entries import soft_delete_live
+from tracer.services.eval_tasks.entries import claim_pending_batch, soft_delete_live
 from tracer.services.eval_tasks.reconciler import (
     _CONTINUOUS_CURSOR_OVERLAP,
     _advance_continuous_cursor,
@@ -29,7 +32,7 @@ from tracer.services.eval_tasks.reconciler import (
     _task_revision,
     reconcile,
 )
-from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests._ch_seed import seed_ch_spans, seed_ch_trace_sessions
 
 
 def _config(project, eval_template, name):
@@ -118,6 +121,7 @@ def _make_span_with_gap(
     created_at,
     observation_type="llm",
     session=None,
+    end_user=None,
     prefix="gap",
 ):
     """Seed ONE root span with an explicit ``start_time`` != ``created_at`` gap
@@ -132,6 +136,7 @@ def _make_span_with_gap(
         observation_type=observation_type,
         parent_span_id=None,
         start_time=start_time,
+        end_user=end_user,
     )
     ObservationSpan.objects.filter(id=span.id).update(created_at=created_at)
     span.refresh_from_db()
@@ -145,6 +150,129 @@ def _live(task, **f):
 
 def _mark(task, status, **f):
     return _live(task, **f).update(status=status)
+
+
+def _target_type(usage_event):
+    return (getattr(usage_event, "properties", None) or {}).get("target_type")
+
+
+_END_USER_COLUMNS = [
+    "project_id",
+    "end_user_id",
+    "organization_id",
+    "user_id",
+    "user_id_type",
+    "first_seen",
+    "version",
+    "is_deleted",
+]
+
+
+def _seed_ch_end_users(project, users, *, version):
+    """The curated user rows a User ID filter is resolved against, written as
+    ingestion writes them: ``users`` maps each label to its ``EndUser``."""
+    from tracer.tests._ch_seed import _get_ch_client
+
+    client = _get_ch_client()
+    try:
+        client.insert(
+            "end_users",
+            [
+                (
+                    project.id,
+                    user.id,
+                    project.organization_id,
+                    label,
+                    "email",
+                    version - timedelta(days=1),
+                    version,
+                    0,
+                )
+                for label, user in users.items()
+            ],
+            column_names=_END_USER_COLUMNS,
+        )
+    finally:
+        client.close()
+
+
+def _user_filter(op, value=None):
+    config = {"col_type": "SYSTEM_METRIC", "filter_type": "text", "filter_op": op}
+    if value is not None:
+        config["filter_value"] = value
+    return {"column_id": "user_id", "filter_config": config}
+
+
+def _users(project, *labels):
+    return {
+        label: EndUser.objects.create(
+            organization=project.organization,
+            workspace=project.workspace,
+            project=project,
+            user_id=label,
+            user_id_type="email",
+        )
+        for label in labels
+    }
+
+
+def _user_session_task(project, config, filters, *, cursor):
+    task = _task(
+        project,
+        evals=[config],
+        run_type=RunType.CONTINUOUS,
+        row_type=RowType.SESSIONS,
+        filters={"filters": filters},
+    )
+    EvalTask.objects.filter(id=task.id).update(
+        start_time=cursor - timedelta(minutes=50), continuous_cursor=cursor
+    )
+    task.refresh_from_db()
+    return task
+
+
+def _user_session(project, user, name, now):
+    """A session of ``user`` whose one turn arrived eight minutes before ``now``."""
+    session = TraceSession.objects.create(project=project, name=name)
+    _make_span_with_gap(
+        project,
+        start_time=now - timedelta(minutes=9),
+        created_at=now - timedelta(minutes=8),
+        session=session,
+        end_user=user,
+        prefix=f"user-{name}",
+    )
+    return session
+
+
+def _live_sessions(task, **f):
+    ids = _live(task, **f).values_list("trace_session_id", flat=True)
+    return {str(value) for value in ids}
+
+
+def _watch_user_lookups(monkeypatch):
+    """Every curated user read a pass makes, and every one-label lookup."""
+    from tracer.services.clickhouse.v2 import end_user_dict_reader
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+
+    reads, per_label = [], []
+    execute = V2AnalyticsQueryService.execute_ch_query
+    one_label = end_user_dict_reader.resolve_end_user_ids_by_user_id
+
+    def watched_execute(self, query, *args, **kwargs):
+        if "FROM end_users FINAL" in query:
+            reads.append(query)
+        return execute(self, query, *args, **kwargs)
+
+    def watched_one_label(*args, **kwargs):
+        per_label.append(args)
+        return one_label(*args, **kwargs)
+
+    monkeypatch.setattr(V2AnalyticsQueryService, "execute_ch_query", watched_execute)
+    monkeypatch.setattr(
+        end_user_dict_reader, "resolve_end_user_ids_by_user_id", watched_one_label
+    )
+    return reads, per_label
 
 
 @pytest.mark.unit
@@ -546,14 +674,12 @@ class TestContinuousReclassification:
     table: legacy NULL hashes and out-of-scope completed rows carrying an old
     hash can never be re-stamped and used to latch the trigger permanently."""
 
-    def _continuous_with_entries(self, project, custom_eval_config):
-        _make_spans(project, 3)
-        task = _task(project, evals=[custom_eval_config])
-        reconcile(task)
-        _mark(task, EvalEntryStatus.COMPLETED)
-        EvalTask.objects.filter(id=task.id).update(
-            run_type=RunType.CONTINUOUS, continuous_cursor=timezone.now()
-        )
+    def _continuous_task(self, project, custom_eval_config, *, stamped=False):
+        task = _task(project, evals=[custom_eval_config], run_type=RunType.CONTINUOUS)
+        fields = {"continuous_cursor": task.created_at}
+        if stamped:
+            fields["reclassified_evals_revision"] = _evals_revision(task)
+        EvalTask.objects.filter(id=task.id).update(**fields)
         task.refresh_from_db()
         return task
 
@@ -563,7 +689,7 @@ class TestContinuousReclassification:
         # Rollout / first-cursor case: nothing is known to have changed, so no
         # surprise full pass (which would re-admit pre-cursor history); the
         # current eval set becomes the baseline the next edit is compared to.
-        task = self._continuous_with_entries(project, custom_eval_config)
+        task = self._continuous_task(project, custom_eval_config)
         assert task.reclassified_evals_revision is None
         assert _continuous_requires_full_reclassification(task) is False
         task.refresh_from_db()
@@ -572,35 +698,34 @@ class TestContinuousReclassification:
     def test_stamped_revision_suppresses_full_pass_despite_stale_rows(
         self, project, custom_eval_config
     ):
-        task = self._continuous_with_entries(project, custom_eval_config)
-        # Legacy NULL hashes and an out-of-scope stale hash both present.
-        first = _live(task).order_by("id").first()
-        _live(task, id=first.id).update(config_hash=None)
-        _live(task).exclude(id=first.id).update(config_hash="stale-hash")
-        EvalTask.objects.filter(id=task.id).update(
-            reclassified_evals_revision=_evals_revision(task)
-        )
-        task.refresh_from_db()
+        task = self._continuous_task(project, custom_eval_config, stamped=True)
+        for config_hash in (None, "stale-hash"):
+            EvalLogger.objects.create(
+                eval_task_id=str(task.id),
+                custom_eval_config=custom_eval_config,
+                observation_span_id=uuid.uuid4().hex,
+                trace_id=uuid.uuid4(),
+                status=EvalEntryStatus.COMPLETED,
+                config_hash=config_hash,
+            )
         assert _continuous_requires_full_reclassification(task) is False
 
     def test_eval_config_edit_changes_revision_and_forces_full_pass(
         self, project, custom_eval_config
     ):
-        task = self._continuous_with_entries(project, custom_eval_config)
-        EvalTask.objects.filter(id=task.id).update(
-            reclassified_evals_revision=_evals_revision(task)
-        )
-        task.refresh_from_db()
+        task = self._continuous_task(project, custom_eval_config, stamped=True)
+        assert not _live(task).exists()
+        assert _continuous_requires_full_reclassification(task) is False
         CustomEvalConfig.objects.filter(id=custom_eval_config.id).update(
             config={"threshold": 0.9}
         )
-        task = EvalTask.objects.get(id=task.id)
+        task.refresh_from_db()
         assert _continuous_requires_full_reclassification(task) is True
 
     def test_full_state_pass_stamps_revision_but_delta_does_not(
         self, project, custom_eval_config
     ):
-        task = self._continuous_with_entries(project, custom_eval_config)
+        task = self._continuous_task(project, custom_eval_config)
         now = timezone.now()
         _apply_resolved(task, resolved=ResolvedRowSet((), (), False), now=now)
         task.refresh_from_db()
@@ -971,6 +1096,411 @@ class TestLifecycleFlows:
         assert str(hit_session.id) in materialized
         assert str(miss_session.id) not in materialized
 
+    @pytest.mark.requires_ee
+    def test_continuous_session_is_answered_and_billed_once_as_it_grows(
+        self,
+        monkeypatch,
+        project,
+        eval_template,
+        custom_eval_config,
+        stub_run_eval,
+        stub_cost_log,
+    ):
+        # A live sessions task answers a session once per eval. The dispatch,
+        # the answer it persists and its charge are real; only the evaluator
+        # is stubbed. A turn that reaches the session after its answers landed
+        # and after the cursor moved past them makes the session a candidate
+        # again, and its answers are kept, not re-run or charged again.
+        base = timezone.now() - timedelta(minutes=20)
+        clock = [base]
+        # Every timezone.now() reads this clock: the reconcile ceilings, the
+        # claim and the answer stamps. It stays behind the real time, so no
+        # ClickHouse read sees a row from its own future.
+        monkeypatch.setattr(timezone, "now", lambda: clock[0])
+
+        second = _config(project, eval_template, "eval-2")
+        task = _task(
+            project,
+            evals=[custom_eval_config, second],
+            run_type=RunType.CONTINUOUS,
+            row_type=RowType.SESSIONS,
+        )
+        EvalTask.objects.filter(id=task.id).update(
+            start_time=base - timedelta(minutes=60),
+            continuous_cursor=base - timedelta(minutes=10),
+        )
+        task.refresh_from_db()
+        session = TraceSession.objects.create(project=project, name="sess-grows")
+        _make_span_with_gap(
+            project,
+            start_time=base - timedelta(minutes=10),
+            created_at=base - timedelta(minutes=9),
+            session=session,
+            prefix="grow-turn-1",
+        )
+        # The session dispatcher reads the curated session.
+        seed_ch_trace_sessions([session])
+
+        # The evaluator's inputs are fixed: this test counts how often it runs.
+        monkeypatch.setattr(
+            "tracer.utils.eval.resolve_session_mapping_lean_first",
+            lambda *_args, **_kwargs: {"input": "hello", "output": "world"},
+        )
+        charges = []
+
+        def charge(**kwargs):
+            config = kwargs["config"]
+            charges.append((config["session_id"], config["custom_eval_config_id"]))
+            return stub_cost_log(**kwargs)
+
+        monkeypatch.setattr(
+            "tracer.utils.eval.log_and_deduct_cost_for_api_request", charge
+        )
+        # The usage events the billing dual-write emits, captured where they
+        # leave for the meter; everything before that runs for real.
+        emitted = []
+        monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+        def session_usage():
+            return [event for event in emitted if _target_type(event) == "session"]
+
+        monkeypatch.setattr(
+            run_entry_module, "_reseed_eval_clustering", lambda *_args: None
+        )
+        configs = (custom_eval_config, second)
+        pairs = sorted((str(session.id), str(config.id)) for config in configs)
+
+        # First turn: one entry, one answer and one charge per eval.
+        assert reconcile(task).created == 2
+        targets = _live(task).values_list("trace_session_id", flat=True)
+        assert {str(x) for x in targets} == {str(session.id)}
+        answered_at = base + timedelta(minutes=1)
+        clock[0] = answered_at
+        for claimed in claim_pending_batch(task, 10):
+            assert run_entry_module.run_entry(claimed) == EvalEntryStatus.COMPLETED
+        assert len(stub_run_eval.requests) == 2
+        assert sorted(charges) == pairs
+        # One emitted usage event per answer, each for its own charge.
+        first_usage = session_usage()
+        assert len(first_usage) == 2
+        assert {event.org_id for event in first_usage} == {str(project.organization_id)}
+        assert len({event.properties["log_id"] for event in first_usage}) == 2
+        answers = _live(task, status=EvalEntryStatus.COMPLETED, error=False)
+        assert answers.count() == 2
+        explanations = set(answers.values_list("eval_explanation", flat=True))
+        assert explanations == {"stubbed pass"}
+        assert set(answers.values_list("updated_at", flat=True)) == {answered_at}
+
+        # A quiet pass moves the cursor past the answers.
+        clock[0] = base + timedelta(minutes=8)
+        result = reconcile(task)
+        assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
+        task.refresh_from_db()
+        assert task.continuous_cursor > answered_at
+
+        # The session gains a turn that arrives after both.
+        turn_2 = _make_span_with_gap(
+            project,
+            start_time=base + timedelta(minutes=8),
+            created_at=base + timedelta(minutes=9),
+            session=session,
+            prefix="grow-turn-2",
+        )
+        assert answered_at < task.continuous_cursor < turn_2.created_at
+        resolved_sets = []
+        resolve = reconciler_module.resolve_desired_rows
+
+        def watched_resolve(task_, *, ceiling):
+            resolved = resolve(task_, ceiling=ceiling)
+            resolved_sets.append(resolved)
+            return resolved
+
+        monkeypatch.setattr(reconciler_module, "resolve_desired_rows", watched_resolve)
+        clock[0] = base + timedelta(minutes=12)
+
+        result = reconcile(task)
+
+        # The growth was seen: the session is in this pass's window and matches.
+        assert str(session.id) in {str(x) for x in resolved_sets[-1].candidate_ids}
+        assert str(session.id) in {str(x) for x in resolved_sets[-1].matched_ids}
+        assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
+        assert claim_pending_batch(task, 10) == []
+        assert len(stub_run_eval.requests) == 2
+        assert sorted(charges) == pairs
+        assert session_usage() == first_usage
+        assert _live(task).count() == 2
+        assert answers.count() == 2
+        assert set(answers.values_list("updated_at", flat=True)) == {answered_at}
+
+    def test_continuous_session_user_filter_answers_that_users_sessions(
+        self,
+        monkeypatch,
+        project,
+        custom_eval_config,
+        stub_run_eval,
+        stub_cost_log,
+    ):
+        # A live sessions task saved from the Sessions view's User ID filter
+        # keeps the users' labels. A pass resolves them against the curated
+        # user rows in one read, so the selected user's session is answered
+        # and another user's is not. Only the evaluator and its inputs are
+        # stubbed; the curated session is loaded for real.
+        t = timezone.now()
+        users = _users(project, "alice@example.com", "bob@example.com", "c@x.io")
+        _seed_ch_end_users(project, users, version=t - timedelta(hours=2))
+        reads, per_label = _watch_user_lookups(monkeypatch)
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("in", ["alice@example.com", "c@x.io"])],
+            cursor=t - timedelta(minutes=10),
+        )
+        hers = _user_session(project, users["alice@example.com"], "sess-alice", t)
+        his = _user_session(project, users["bob@example.com"], "sess-bob", t)
+
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(hers.id)}
+        # Every label in one read; none looked up on its own.
+        assert len(reads) == 1
+        assert per_label == []
+
+        seed_ch_trace_sessions([hers, his])
+        monkeypatch.setattr(
+            "tracer.utils.eval.resolve_session_mapping_lean_first",
+            lambda *_args, **_kwargs: {"input": "hello", "output": "world"},
+        )
+        monkeypatch.setattr(
+            run_entry_module, "_reseed_eval_clustering", lambda *_args: None
+        )
+        for claimed in claim_pending_batch(task, 10):
+            assert run_entry_module.run_entry(claimed) == EvalEntryStatus.COMPLETED
+        answered = _live_sessions(task, status=EvalEntryStatus.COMPLETED, error=False)
+        assert answered == {str(hers.id)}
+        answers = _live(task, status=EvalEntryStatus.COMPLETED, error=False)
+        explanations = set(answers.values_list("eval_explanation", flat=True))
+        assert explanations == {"stubbed pass"}
+        assert len(stub_run_eval.requests) == 1
+
+    def test_continuous_session_user_lookup_waits_for_a_changed_session(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        # A pass with no changed session reads no users: labels are resolved
+        # only once a session has to be classified.
+        t = timezone.now()
+        reads, per_label = _watch_user_lookups(monkeypatch)
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("equals", "alice@example.com")],
+            cursor=t - timedelta(minutes=10),
+        )
+
+        result = reconcile(task)
+
+        assert (result.created, result.requeued, result.dropped) == (0, 0, 0)
+        assert reads == []
+        assert per_label == []
+
+    def test_continuous_session_user_presence_keeps_the_exact_user(
+        self, project, custom_eval_config
+    ):
+        # "User ID is set" beside "User ID equals alice" still means alice: a
+        # session of another user is not answered.
+        t = timezone.now()
+        users = _users(project, "alice@example.com", "bob@example.com")
+        _seed_ch_end_users(project, users, version=t - timedelta(hours=2))
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [
+                _user_filter("is_not_null"),
+                _user_filter("equals", "alice@example.com"),
+            ],
+            cursor=t - timedelta(minutes=10),
+        )
+        hers = _user_session(project, users["alice@example.com"], "sess-alice", t)
+        _user_session(project, users["bob@example.com"], "sess-bob", t)
+
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(hers.id)}
+
+    def test_continuous_session_user_filter_naming_no_user_is_refused(
+        self, project, custom_eval_config
+    ):
+        # A saved User ID filter that must match a user but names none would
+        # match every session once read. The pass refuses it and answers none.
+        from tracer.selectors.eval_tasks.row_resolver import (
+            EvalTaskSelectionRejected,
+        )
+
+        t = timezone.now()
+        users = _users(project, "alice@example.com")
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("in", [""])],
+            cursor=t - timedelta(minutes=10),
+        )
+        _user_session(project, users["alice@example.com"], "sess-any", t)
+
+        with pytest.raises(EvalTaskSelectionRejected):
+            reconcile(task)
+
+        assert not _live(task).exists()
+
+    def test_continuous_session_of_a_relabelled_excluded_user_is_answered(
+        self, project, custom_eval_config
+    ):
+        # "User ID is not bob": once bob's user is relabelled, their session
+        # qualifies on the next pass though it gained no turn. The pass finds
+        # it from the user change, which it reads because the saved filter
+        # names a user.
+        t = timezone.now()
+        users = _users(project, "bob@example.com")
+        bob = users["bob@example.com"]
+        _seed_ch_end_users(project, users, version=t - timedelta(hours=2))
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("not_in", ["bob@example.com"])],
+            cursor=t - timedelta(minutes=10),
+        )
+        his = _user_session(project, bob, "sess-bob", t)
+
+        reconcile(task)
+
+        assert not _live(task).exists()
+        task.refresh_from_db()
+        # The next pass no longer reads the session's own turn.
+        assert task.continuous_cursor > t - timedelta(minutes=8)
+
+        _seed_ch_end_users(
+            project,
+            {"robert@example.com": bob},
+            version=timezone.now() - timedelta(seconds=30),
+        )
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(his.id)}
+
+    def test_continuous_session_user_labels_stay_out_of_driver_logs(
+        self, monkeypatch, caplog, capsys, project, custom_eval_config
+    ):
+        # User labels are external identifiers. The lookup runs with the
+        # driver's statement logging and the query span suppressed, and a
+        # failed lookup keeps only its error class.
+        import logging
+
+        from tfc.telemetry import instrumentation
+        from tracer.selectors.eval_tasks.row_resolver import _read_session_user_ids
+        from tracer.services.clickhouse import client as ch_client_module
+        from tracer.services.clickhouse.v2.query_service import (
+            V2AnalyticsQueryService,
+        )
+
+        label = f"synthetic-{uuid.uuid4().hex}@example.invalid"
+        quiet = []
+        execute = V2AnalyticsQueryService.execute_ch_query
+
+        def watched(self, query, *args, **kwargs):
+            if "FROM end_users FINAL" in query:
+                quiet.append(
+                    (
+                        ch_client_module._quiet_retained_read.get(),
+                        instrumentation._suppress_clickhouse_query_span.get(),
+                    )
+                )
+            return execute(self, query, *args, **kwargs)
+
+        monkeypatch.setattr(V2AnalyticsQueryService, "execute_ch_query", watched)
+        t = timezone.now()
+        users = _users(project, label)
+        _seed_ch_end_users(project, users, version=t - timedelta(hours=2))
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("equals", label)],
+            cursor=t - timedelta(minutes=10),
+        )
+        mine = _user_session(project, users[label], "sess-synthetic", t)
+        caplog.set_level(logging.DEBUG, logger="clickhouse_driver")
+
+        def driver_lines():
+            return [
+                record.getMessage()
+                for record in caplog.records
+                if record.name.startswith("clickhouse_driver")
+            ]
+
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(mine.id)}
+        assert quiet == [(True, True)]
+        assert not any(label in line for line in driver_lines())
+
+        # A lookup that fails in ClickHouse: the project id can't be read.
+        caplog.clear()
+        capsys.readouterr()
+        with pytest.raises(RuntimeError) as raised:
+            _read_session_user_ids(
+                V2AnalyticsQueryService(), "not-a-project-id", (label,), cap_ms=5_000
+            )
+
+        assert label not in str(raised.value)
+        assert not any(label in line for line in driver_lines())
+        assert not any(label in record.getMessage() for record in caplog.records)
+        printed = capsys.readouterr()
+        assert label not in printed.out + printed.err
+
+    def test_continuous_session_user_lookup_outage_is_retried_not_failed(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        # A brief ClickHouse outage while a User ID label is looked up is the
+        # same transient read failure as one during discovery: the pass is
+        # retried later from the same cursor, and the task is not failed.
+        from clickhouse_driver.errors import NetworkError
+
+        from tracer.selectors.eval_tasks.row_resolver import (
+            EvalTaskReadBudgetExceeded,
+            EvalTaskSelectionRejected,
+        )
+        from tracer.services.clickhouse.v2.query_service import (
+            V2AnalyticsQueryService,
+        )
+
+        execute = V2AnalyticsQueryService.execute_ch_query
+
+        def users_unreachable(self, query, *args, **kwargs):
+            # Only the user lookup fails; discovery reads as usual.
+            if "FROM end_users FINAL" in query:
+                raise NetworkError("Connection refused")
+            return execute(self, query, *args, **kwargs)
+
+        monkeypatch.setattr(
+            V2AnalyticsQueryService, "execute_ch_query", users_unreachable
+        )
+        t = timezone.now()
+        users = _users(project, "alice@example.com")
+        cursor = t - timedelta(minutes=10)
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("equals", "alice@example.com")],
+            cursor=cursor,
+        )
+        _user_session(project, users["alice@example.com"], "sess-alice", t)
+
+        with pytest.raises(EvalTaskReadBudgetExceeded) as raised:
+            reconcile(task)
+
+        # Only a rejection is final; this one is retried.
+        assert not isinstance(raised.value, EvalTaskSelectionRejected)
+        task.refresh_from_db()
+        assert task.continuous_cursor == cursor
+        assert not _live(task).exists()
+
     def test_continuous_evaluates_late_arrival_started_long_ago(
         self, project, custom_eval_config
     ):
@@ -1255,3 +1785,195 @@ class TestLifecycleFlows:
         reconcile(task)
         assert _live(task, status=EvalEntryStatus.COMPLETED).count() == 5
         assert _live(task).count() == 5  # no duplicates
+
+
+# Every field of the per-pass line. Counts and window bounds only: a new field
+# carrying row ids or row content fails these tests.
+_PASS_FIELDS = {
+    "event",
+    "log_level",
+    "task_id",
+    "sampled",
+    "candidates",
+    "matched",
+    "created",
+    "skipped",
+    "requeued",
+    "dropped",
+    "window_floor",
+    "covered_through",
+    "duration_ms",
+}
+
+
+def _pass_lines(logs):
+    return [line for line in logs if line["event"] == "eval_task_continuous_pass"]
+
+
+def _continuous_pass_task(project, evals=()):
+    task = _task(project, evals=evals, run_type=RunType.CONTINUOUS)
+    EvalTask.objects.filter(id=task.id).update(
+        start_time=timezone.now() - timedelta(hours=1)
+    )
+    task.refresh_from_db()
+    return task
+
+
+def _no_materialize(*_args, **_kwargs):
+    return 0
+
+
+def _resolve_to(monkeypatch, resolved):
+    monkeypatch.setattr(
+        reconciler_module,
+        "resolve_desired_rows",
+        lambda _task, *, ceiling: resolved,
+    )
+
+
+def _assert_one_pass_line(logs, task, **counts):
+    (line,) = _pass_lines(logs)
+    assert set(line) == _PASS_FIELDS
+    assert line["log_level"] == "info"
+    assert line["task_id"] == str(task.id)
+    assert line["sampled"] is False
+    assert isinstance(line["duration_ms"], int)
+    assert line["duration_ms"] >= 0
+    for name, value in counts.items():
+        assert line[name] == value, name
+    return line
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestContinuousPassLog:
+    """One summary line per continuous pass, with the pass's own counts."""
+
+    def test_no_candidates(self, monkeypatch, project, custom_eval_config):
+        task = _continuous_pass_task(project, evals=[custom_eval_config])
+        floor = task.start_time
+        proven = timezone.now() - timedelta(minutes=1)
+        monkeypatch.setattr(reconciler_module.timezone, "now", lambda: proven)
+
+        with capture_logs() as logs:
+            reconcile(task)
+
+        _assert_one_pass_line(
+            logs,
+            task,
+            candidates=0,
+            matched=0,
+            created=0,
+            skipped=0,
+            requeued=0,
+            dropped=0,
+            window_floor=floor.isoformat(),
+            covered_through=proven.isoformat(),
+        )
+
+    def test_candidates_without_matches(self, monkeypatch, project, custom_eval_config):
+        from tracer.selectors.eval_tasks import continuous_candidates
+
+        task = _continuous_pass_task(project, evals=[custom_eval_config])
+        now = timezone.now()
+        floor = now - timedelta(minutes=20)
+        midpoint = now - timedelta(minutes=10)
+        EvalTask.objects.filter(pk=task.pk).update(
+            continuous_cursor=floor, filters={"observation_type": ["embedding"]}
+        )
+        _make_spans_at(project, 2, floor + timedelta(minutes=1))
+        _make_spans_at(project, 1, midpoint + timedelta(minutes=1))
+        monkeypatch.setattr(continuous_candidates, "_MAX_PUBLIC_CANDIDATES", 2)
+        monkeypatch.setattr(reconciler_module.timezone, "now", lambda: now)
+
+        with capture_logs() as logs:
+            reconcile(task)
+
+        _assert_one_pass_line(
+            logs,
+            task,
+            candidates=2,
+            matched=0,
+            created=0,
+            skipped=0,
+            window_floor=floor.isoformat(),
+            covered_through=midpoint.isoformat(),
+        )
+        task.refresh_from_db()
+        assert task.continuous_cursor == midpoint - _CONTINUOUS_CURSOR_OVERLAP
+
+    def test_task_without_evals_counts_every_match_as_skipped(
+        self, monkeypatch, project
+    ):
+        task = _continuous_pass_task(project)
+        _resolve_to(
+            monkeypatch,
+            ResolvedRowSet(("row-a", "row-b"), ("row-a", "row-b"), False),
+        )
+
+        with capture_logs() as logs:
+            result = reconcile(task)
+
+        assert result.skipped == 2
+        _assert_one_pass_line(logs, task, candidates=2, matched=2, created=0, skipped=2)
+
+    def test_historical_pass_logs_no_continuous_line(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        task = _task(project, evals=[custom_eval_config])
+        _resolve_to(monkeypatch, ResolvedRowSet((), (), True))
+        monkeypatch.setattr(reconciler_module, "materialize_pending", _no_materialize)
+
+        with capture_logs() as logs:
+            reconcile(task)
+
+        assert _pass_lines(logs) == []
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestContinuousPassLogMaterialized:
+    """Counts that come from real materialization against seeded CH spans."""
+
+    def test_matches_are_created(self, monkeypatch, project, custom_eval_config):
+        spans = _make_spans(project, 2, prefix="pass-created")
+        ids = tuple(span.id for span in spans)
+        task = _continuous_pass_task(project, evals=[custom_eval_config])
+        _resolve_to(
+            monkeypatch,
+            ResolvedRowSet((*ids, "changed-not-matching"), ids, False),
+        )
+
+        with capture_logs() as logs:
+            result = reconcile(task)
+
+        assert result.created == 2
+        _assert_one_pass_line(
+            logs,
+            task,
+            candidates=3,
+            matched=2,
+            created=2,
+            skipped=0,
+            requeued=0,
+            dropped=0,
+        )
+
+    def test_match_without_a_span_is_skipped(
+        self, monkeypatch, project, custom_eval_config
+    ):
+        (span,) = _make_spans(project, 1, prefix="pass-skipped")
+        missing = f"missing-{uuid.uuid4().hex[:8]}"
+        task = _continuous_pass_task(project, evals=[custom_eval_config])
+        _resolve_to(
+            monkeypatch,
+            ResolvedRowSet((span.id, missing), (span.id, missing), False),
+        )
+
+        with capture_logs() as logs:
+            result = reconcile(task)
+
+        assert result.created == 1
+        assert result.skipped == 1
+        _assert_one_pass_line(logs, task, candidates=2, matched=2, created=1, skipped=1)
+        assert _live(task, observation_span_id=missing).count() == 0

@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Stack,
   Typography,
@@ -26,7 +25,7 @@ import { getUniqueEvalRequiredKeys } from "./common";
 import { ShowComponent } from "../../../components/show";
 import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const EvalCard = ({ name, description, onRemove }) => {
   const theme = useTheme();
@@ -401,32 +400,19 @@ export default function CreateEvaluationGroupDrawer({
 
   const isFormLoading = isPending || isUpdatingGroup || isUpdatingGroupEvalList;
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      open={open}
+      onClose={handleConfirmClose}
       PaperProps={{
         sx: {
-          height: "100vh",
-          position: "fixed",
           overflowY: "hidden",
-          zIndex: 1,
-          borderRadius: "0 !important",
-          backgroundColor: "background.paper",
-          width: "640px",
           padding: 2,
           display: "flex",
           flexDirection: "column",
         },
       }}
-      ModalProps={{
-        BackdropProps: {
-          style: { backgroundColor: "transparent" },
-        },
-      }}
-      open={open}
-      sx={coveredDrawerSx(covered)}
-      onClose={handleConfirmClose}
     >
       <Stack
         direction={"column"}
@@ -758,7 +744,7 @@ export default function CreateEvaluationGroupDrawer({
           </ShowComponent>
         </Stack>
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

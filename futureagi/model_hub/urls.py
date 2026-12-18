@@ -8,17 +8,40 @@ from model_hub.views.annotation_queues import (
     AutomationRuleViewSet,
     QueueItemViewSet,
 )
+from model_hub.views.best_of import DatasetBestOfView
 from model_hub.views.custom_model import (
     CustomAIModelCreateView,
     CustomAIModelDetailsView,
     CustomAIModelListView,
+    CustomAIModelPriceHistoryView,
     CustomAIModelView,
     DeleteCustomAIModelView,
     EditCustomModel,
     UpdateBaselineDatasetCustomAIModelView,
     UpdateMetricCustomAIModelView,
 )
+from model_hub.views.dataset_audit import DatasetAuditView
+from model_hub.views.dataset_classification import DatasetClassificationView
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
+from model_hub.views.dataset_results import DatasetResultsView
+from model_hub.views.dataset_runs import DatasetBaselineView
+from model_hub.views.dataset_share import (
+    DatasetAccessView,
+    WorkspaceSharingPolicyView,
+)
+from model_hub.views.dataset_version_changes import DatasetVersionChangesView
+from model_hub.views.dataset_version_table import DatasetVersionTableView
+from model_hub.views.dataset_versions import (
+    DatasetVersionDetailView,
+    DatasetVersionListView,
+    DatasetVersionResolveView,
+)
+from model_hub.views.dataset_splits import (
+    DatasetSplitDetailView,
+    DatasetSplitExportView,
+    DatasetSplitMembershipView,
+    DatasetSplitsView,
+)
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
 from model_hub.views.datasets.add_rows.synthetic import AddSyntheticData
@@ -39,6 +62,7 @@ from model_hub.views.datasets.create.synthetic import (
     GetSyntheticDatasetConfigView,
     UpdateSyntheticDatasetConfigView,
 )
+from model_hub.views.derived_metrics import DatasetDerivedMetricsView
 from model_hub.views.derived_variables import (
     extract_derived_variables,
     get_dataset_derived_variables_view,
@@ -95,12 +119,22 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
+from model_hub.views.experiment_ci_summary import (
+    ExperimentCICommentView,
+    ExperimentCISummaryView,
+)
 from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackCreateV2View,
     ExperimentFeedbackDetailsV2View,
     ExperimentFeedbackGetTemplateV2View,
     ExperimentFeedbackSubmitV2View,
 )
+from model_hub.views.experiment_frozen_results import (
+    ExperimentFrozenResultsDetailView,
+    ExperimentFrozenResultsListView,
+)
+from model_hub.views.experiment_schedules import ExperimentScheduleView
+from model_hub.views.experiment_summary import SummaryBindingView, SummaryScoresView
 from model_hub.views.experiments import (
     AddExperimentEvalView,
     DatasetExperimentsView,
@@ -133,6 +167,10 @@ from model_hub.views.experiments import (
 )
 from model_hub.views.judge_agreement import JudgeAgreementView
 from model_hub.views.kb import KnowledgeBaseViewSet
+from model_hub.views.leaderboards import (
+    LeaderboardDetailView,
+    LeaderboardsView,
+)
 from model_hub.views.metric import (
     AllMetricApiView,
     CreateMetricApiView,
@@ -155,6 +193,12 @@ from model_hub.views.optimize_dataset import (
     TemplateResultsView,
 )
 from model_hub.views.overview import OverviewView
+from model_hub.views.pairwise_judges import (
+    PairwiseJudgeCancelView,
+    PairwiseJudgeCreateView,
+    PairwiseJudgeDetailView,
+)
+from model_hub.views.pairwise_preferences import PairwisePreferenceView
 from model_hub.views.performance import (
     GetPerformanceOptionsView,
     GetPerformanceTagDistributionView,
@@ -182,6 +226,15 @@ from model_hub.views.prompt_template import (  # UserResponseSchemaView,
     UploadFileView,
     UserResponseSchemaViewSet,
 )
+from model_hub.views.result_columns import ResultColumnsView, ResultColumnValuesView
+from model_hub.views.results_analysis import ResultsAnalysisView
+from model_hub.views.results_runs import ResultsRunsView
+from model_hub.views.results_to_dataset import (
+    NewResultsToDatasetView,
+    ResultsToDatasetView,
+)
+from model_hub.views.row_activity import RowActivityView
+from model_hub.views.row_runs import DatasetRowRunsView
 from model_hub.views.run_prompt import *  # noqa: F403
 from model_hub.views.run_prompt import (
     ApiKeyViewSet,
@@ -232,8 +285,19 @@ from model_hub.views.separate_evals import (
     TestEvaluationTemplateAPIView,
     UpdateEvalTemplateView,
 )
+from model_hub.views.run_comparison import RunComparisonView
+from model_hub.views.task_comparison import (
+    ResultsMatchView,
+    TaskCompareView,
+    TaskReviewView,
+)
 from model_hub.views.tools import ToolsViewSet
 from model_hub.views.tts_voices import TTSVoiceViewSet
+from model_hub.views.workspace_tags import (
+    ExperimentTagsView,
+    WorkspaceTagDetailView,
+    WorkspaceTagsView,
+)
 
 router = DefaultRouter()
 router.register(r"kb", KnowledgeBaseViewSet, basename="knowledge-base")
@@ -317,6 +381,11 @@ urlpatterns = [
         name="update-custom-model-metric",
     ),
     path("custom_models/edit/", EditCustomModel.as_view(), name="edit-cutom-model"),
+    path(
+        "custom_models/<uuid:id>/prices/",
+        CustomAIModelPriceHistoryView.as_view(),
+        name="custom-model-prices",
+    ),
     path(
         "custom_models/delete/",
         DeleteCustomAIModelView.as_view(),
@@ -619,6 +688,53 @@ urlpatterns = [
         DuplicateDatasetView.as_view(),  # noqa: F405
         name="duplicate-dataset",
     ),
+    # Dataset version identity and source provenance (M1 compatibility API)
+    path(
+        "datasets/<uuid:dataset_id>/versions/",
+        DatasetVersionListView.as_view(),
+        name="dataset-version-list",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/versions/resolve/",
+        DatasetVersionResolveView.as_view(),
+        name="dataset-version-resolve",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/versions/<uuid:version_id>/",
+        DatasetVersionDetailView.as_view(),
+        name="dataset-version-detail",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/versions/<uuid:version_id>/changes/",
+        DatasetVersionChangesView.as_view(),
+        name="dataset-version-changes",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/versions/<uuid:version_id>/table/",
+        DatasetVersionTableView.as_view(),
+        name="dataset-version-table",
+    ),
+    # A dataset's live splits, their row membership and a split's export.
+    path(
+        "datasets/<uuid:dataset_id>/splits/",
+        DatasetSplitsView.as_view(),
+        name="dataset-splits",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/membership/",
+        DatasetSplitMembershipView.as_view(),
+        name="dataset-split-membership",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/export/",
+        DatasetSplitExportView.as_view(),
+        name="dataset-split-export",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/splits/<uuid:split_id>/",
+        DatasetSplitDetailView.as_view(),
+        name="dataset-split-detail",
+    ),
     path(
         "dataset/<str:dataset_id>/run-prompt-stats/",
         DatasetRunPromptStatsView.as_view(),  # noqa: F405
@@ -907,6 +1023,11 @@ urlpatterns = [
         name="get-eval-structure",
     ),
     path(
+        "develops/<uuid:dataset_id>/column-runs/status/",
+        DatasetColumnRunsStatusView.as_view(),  # noqa: F405
+        name="dataset-column-runs-status",
+    ),
+    path(
         "develops/<uuid:dataset_id>/get_evals_list/",
         GetEvalsListView.as_view(),  # noqa: F405
         name="get-evals-list",
@@ -1041,6 +1162,16 @@ urlpatterns = [
         "knowledge-base/files/",
         ExistingKnowledgeBaseView.as_view(),  # noqa: F405
         name="knowledge-base-files",
+    ),
+    path(
+        "knowledge-base/readiness/",
+        KnowledgeBaseReadinessView.as_view(),  # noqa: F405
+        name="knowledge-base-readiness",
+    ),
+    path(
+        "knowledge-base/files/retry/",
+        KnowledgeBaseRetryIndexingView.as_view(),  # noqa: F405
+        name="knowledge-base-files-retry",
     ),
     path("eval-playground/", EvalPlayGroundAPIView.as_view(), name="eval-playground"),
     path("eval-sdk-code/", EvalCodeSnippetAPIView.as_view(), name="eval-playground"),
@@ -1239,6 +1370,107 @@ urlpatterns = [
         get_dataset_derived_variables_view,
         name="get-dataset-derived-variables",
     ),
+    # Results reads: the runs catalog, the results grid, the baseline pin and
+    # one row across runs.
+    path(
+        "datasets/<uuid:dataset_id>/runs/",
+        ResultsRunsView.as_view(),
+        name="dataset-results-runs",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/results/",
+        DatasetResultsView.as_view(),
+        name="dataset-results",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/baseline/",
+        DatasetBaselineView.as_view(),
+        name="dataset-baseline",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/runs/",
+        DatasetRowRunsView.as_view(),
+        name="dataset-row-runs",
+    ),
+    # One task side by side across runs, its per-user review state, and two
+    # runs' rows matched by a key across datasets.
+    path(
+        "datasets/<uuid:dataset_id>/task-compare/",
+        TaskCompareView.as_view(),
+        name="dataset-task-compare",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/task-compare/review/",
+        TaskReviewView.as_view(),
+        name="dataset-task-review",
+    ),
+    path("results/match/", ResultsMatchView.as_view(), name="results-match"),
+    # Selected result copies; the new target is deliberately not a UUID.
+    path(
+        "datasets/new/rows/from-results/",
+        NewResultsToDatasetView.as_view(),
+        name="dataset-new-rows-from-results",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/from-results/",
+        ResultsToDatasetView.as_view(),
+        name="dataset-rows-from-results",
+    ),
+    # Experiment-level summary evaluators and their per-run scores.
+    path(
+        "experiments/v2/<uuid:experiment_id>/summary-evaluators/",
+        SummaryBindingView.as_view(),
+        name="experiment-summary-evaluators",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/runs/<uuid:run_id>/summary-scores/",
+        SummaryScoresView.as_view(),
+        name="experiment-summary-scores",
+    ),
+    # CI verdict of a run against the dataset's pinned baseline, and the same
+    # verdict as a Markdown comment body.
+    path(
+        "experiments/v2/<uuid:experiment_id>/ci-summary/",
+        ExperimentCISummaryView.as_view(),
+        name="experiment-ci-summary",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/ci-summary/comment/",
+        ExperimentCICommentView.as_view(),
+        name="experiment-ci-comment",
+    ),
+    # Datasets V2 results analysis, classification, derived metrics,
+    # best-of and result columns.
+    path(
+        "datasets/<uuid:dataset_id>/results/analysis/",
+        ResultsAnalysisView.as_view(),
+        name="dataset-results-analysis",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/classification/",
+        DatasetClassificationView.as_view(),
+        name="dataset-classification",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/derived-metrics/",
+        DatasetDerivedMetricsView.as_view(),
+        name="dataset-derived-metrics",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/best-of/",
+        DatasetBestOfView.as_view(),
+        name="dataset-best-of",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/result-columns/",
+        ResultColumnsView.as_view(),
+        name="dataset-result-columns",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/result-columns/values/",
+        ResultColumnValuesView.as_view(),
+        name="dataset-result-column-values",
+    ),
     # V2 Experiment APIs
     path(
         "experiments/v2/",
@@ -1335,6 +1567,11 @@ urlpatterns = [
         ExperimentDerivedVariablesView.as_view(),
         name="experiments-v2-derived-variables",
     ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/schedule/",
+        ExperimentScheduleView.as_view(),
+        name="experiment-schedule",
+    ),
     # Experiment V2 Feedback
     path(
         "experiments/v2/<uuid:experiment_id>/feedback/get-template/",
@@ -1355,5 +1592,243 @@ urlpatterns = [
         "experiments/v2/<uuid:experiment_id>/feedback/submit-feedback/",
         ExperimentFeedbackSubmitV2View.as_view(),
         name="experiments-v2-feedback-submit",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/judges/",
+        PairwiseJudgeCreateView.as_view(),
+        name="experiment-pairwise-judge-create",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/judges/<uuid:job_id>/",
+        PairwiseJudgeDetailView.as_view(),
+        name="experiment-pairwise-judge-detail",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/judges/<uuid:job_id>/cancel/",
+        PairwiseJudgeCancelView.as_view(),
+        name="experiment-pairwise-judge-cancel",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/",
+        PairwisePreferenceView.as_view(http_method_names=["post", "options"]),
+        name="experiment-pairwise-preference",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/pairwise/summary/",
+        PairwisePreferenceView.as_view(http_method_names=["get", "head", "options"]),
+        name="experiment-pairwise-summary",
+    ),
+    path(
+        "experiment-runs/compare/",
+        RunComparisonView.as_view(),
+        name="experiment-run-compare",
+    ),
+    # Frozen experiment results snapshots and regression diff comparison.
+    path(
+        "experiments/v2/<uuid:experiment_id>/frozen-results/",
+        ExperimentFrozenResultsListView.as_view(),
+        name="experiment-frozen-results-list",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/frozen-results/<str:snapshot_id>/",
+        ExperimentFrozenResultsDetailView.as_view(),
+        name="experiment-frozen-results-detail",
+    ),
+]
+from model_hub.views.dataset_folders import (  # noqa: E402
+    DatasetFoldersView,
+    DatasetFolderView,
+    MoveDatasetsToFolderView,
+)
+from model_hub.views.dataset_query import DatasetQueryView  # noqa: E402
+from model_hub.views.dataset_stars import DatasetStarView  # noqa: E402
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/star/",
+        DatasetStarView.as_view(),
+        name="dataset-star",
+    ),
+    path("dataset-folders/", DatasetFoldersView.as_view(), name="dataset-folders"),
+    path(
+        "dataset-folders/move-datasets/",
+        MoveDatasetsToFolderView.as_view(),
+        name="dataset-folders-move",
+    ),
+    path(
+        "dataset-folders/<uuid:folder_id>/",
+        DatasetFolderView.as_view(),
+        name="dataset-folder",
+    ),
+    path("datasets/query/", DatasetQueryView.as_view(), name="datasets-query"),
+    # The workspace tag registry and an experiment's tags.
+    path(
+        "experiments/v2/<uuid:experiment_id>/tags/",
+        ExperimentTagsView.as_view(),
+        name="experiment-tags-v2",
+    ),
+    path("tags/", WorkspaceTagsView.as_view(), name="workspace-tags"),
+    path(
+        "tags/<uuid:tag_id>/",
+        WorkspaceTagDetailView.as_view(),
+        name="workspace-tag-detail",
+    ),
+]
+
+# Dataset imports: production traces, generated rows and saved sources.
+from model_hub.views.dataset_imports import (  # noqa: E402
+    DatasetImportJobView,
+    DatasetImportSourceRefreshView,
+    DatasetImportSourcesView,
+    DatasetImportSourceView,
+    DatasetImportsView,
+)
+
+urlpatterns += [
+    path("datasets/imports/", DatasetImportsView.as_view(), name="dataset-imports"),
+    path(
+        "datasets/imports/jobs/<uuid:job_id>/",
+        DatasetImportJobView.as_view(),
+        name="dataset-import-job",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/sources/",
+        DatasetImportSourcesView.as_view(),
+        name="dataset-import-sources",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/sources/<uuid:source_id>/",
+        DatasetImportSourceView.as_view(),
+        name="dataset-import-source",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/sources/<uuid:source_id>/refresh/",
+        DatasetImportSourceRefreshView.as_view(),
+        name="dataset-import-source-refresh",
+    ),
+    # Dataset collaboration reads: audit history and row activity.
+    path("audit/", DatasetAuditView.as_view(), name="dataset-audit"),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/activity/",
+        RowActivityView.as_view(),
+        name="dataset-row-activity",
+    ),
+    # Dataset access and the workspace's public-link policy.
+    path(
+        "datasets/<uuid:dataset_id>/access/",
+        DatasetAccessView.as_view(),
+        name="dataset-access",
+    ),
+    path(
+        "workspaces/<uuid:workspace_id>/sharing-policy/",
+        WorkspaceSharingPolicyView.as_view(),
+        name="workspace-sharing-policy",
+    ),
+    # Leaderboards: saved boards that rank runs across datasets.
+    path("leaderboards/", LeaderboardsView.as_view(), name="leaderboards"),
+    path(
+        "leaderboards/<uuid:leaderboard_id>/",
+        LeaderboardDetailView.as_view(),
+        name="leaderboard-detail",
+    ),
+]
+
+from model_hub.views.runners_connect import (  # noqa: E402
+    RunnerActivityView,
+    RunnerControlView,
+    RunnerMachinesView,
+)
+
+# Connected machines and cooperative stop/resume of local runs.
+urlpatterns += [
+    path("r4/connect/machines/", RunnerMachinesView.as_view(), name="runners-machines"),
+    path(
+        "r4/runs/<uuid:run_id>/activity/",
+        RunnerActivityView.as_view(),
+        name="runners-activity",
+    ),
+    path(
+        "r4/runs/<uuid:run_id>/control/",
+        RunnerControlView.as_view(),
+        name="runners-control",
+    ),
+]
+from model_hub.views.dataset_transfer import DatasetTransferView  # noqa: E402
+
+urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/transfer/",
+        DatasetTransferView.as_view(),
+        name="dataset-transfer",
+    ),
+]
+
+# Decision-tree evals: author, validate, test on a row, run on a dataset, paths.
+from model_hub.views.dag_eval import (  # noqa: E402
+    DagCreateView,
+    DagDetailView,
+    DagExecuteAdhocView,
+    DagPathsView,
+    DagRunView,
+)
+from model_hub.views.dag_inputs import DagInputsView  # noqa: E402
+
+urlpatterns += [
+    path("eval-templates/create-dag/", DagCreateView.as_view(), name="dag-create"),
+    path(
+        "eval-templates/dag/execute-adhoc/",
+        DagExecuteAdhocView.as_view(),
+        name="dag-execute-adhoc",
+    ),
+    path("eval-templates/dag/inputs/", DagInputsView.as_view(), name="dag-inputs"),
+    path(
+        "eval-templates/<uuid:template_id>/dag/",
+        DagDetailView.as_view(),
+        name="dag-detail",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/dag/runs/",
+        DagRunView.as_view(),
+        name="dag-runs",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/dag/paths/",
+        DagPathsView.as_view(),
+        name="dag-paths",
+    ),
+]
+
+# Remote scorers: author, test on one row, score a settled run in the background.
+from model_hub.views.remote_eval import (  # noqa: E402
+    RemoteCreateView,
+    RemoteDetailView,
+    RemoteJobView,
+    RemoteScoreRunView,
+    RemoteTestView,
+)
+
+urlpatterns += [
+    path(
+        "eval-templates/create-remote/",
+        RemoteCreateView.as_view(),
+        name="remote-eval-create",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/remote/",
+        RemoteDetailView.as_view(),
+        name="remote-eval-detail",
+    ),
+    path(
+        "eval-templates/remote/test/", RemoteTestView.as_view(), name="remote-eval-test"
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/remote/score-run/",
+        RemoteScoreRunView.as_view(),
+        name="remote-eval-score-run",
+    ),
+    path(
+        "eval-templates/remote/jobs/<uuid:job_id>/",
+        RemoteJobView.as_view(),
+        name="remote-eval-job",
     ),
 ]

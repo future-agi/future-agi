@@ -295,17 +295,20 @@ def promote_composition_checkpoint(
                 environment.save(update_fields=fields)
                 if changed_suite is not None:
                     suite, personas, suite_dir = changed_suite
+                    documents = scenario_documents(
+                        suite, lambda path: (suite_dir / path).read_bytes()
+                    )
                     index_scenarios(
                         environment,
-                        scenario_documents(
-                            suite, lambda path: (suite_dir / path).read_bytes()
-                        ),
+                        documents,
                         prune=True,
                         strict_keys=True,
                     )
                     # The new suite release as a version, a child of the one it was
                     # sealed from; this save moves the pair a lock reads.
-                    land_release_pair(environment, parent_suite_digest=current)
+                    land_release_pair(
+                        environment, parent_suite_digest=current, documents=documents
+                    )
                     _bind_added_scenarios(
                         environment,
                         personas={

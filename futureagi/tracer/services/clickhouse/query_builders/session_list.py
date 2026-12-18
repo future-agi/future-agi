@@ -461,13 +461,21 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 relational_dates.append(item)
             else:
                 ordinary.append(item)
+        project_scope = self.project_ids or self.project_id
         plans, residual = partition_span_filter_plans(
             ordinary,
             group_attribute_nulls=True,
+            project_ids=project_scope,
         )
         for item in raw_session_keys:
             plans.append(
-                _attribute_plan(item, index=len(plans), scope="span", group_nulls=True)
+                _attribute_plan(
+                    item,
+                    index=len(plans),
+                    scope="span",
+                    group_nulls=True,
+                    project_ids=project_scope,
+                )
             )
         return plans, [*residual, *relational_dates]
 
@@ -1843,7 +1851,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             session_metric_columns.append("uniqExact(trace_id) AS traces_count")
         if needs_messages:
             latest_metric_columns.append(
-                "argMax(tuple(input), _peerdb_version).1 AS latest_input"
+                f"argMax(tuple({self._message_input_sql()}), _peerdb_version).1"
+                " AS latest_input"
             )
             resolved_metric_columns.append("latest_input AS input")
             session_metric_columns.extend(
@@ -3160,6 +3169,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         ("session_attribute_json_list", "span_attributes_raw"),
         ("session_attribute_string_list", "span_attr_str"),
         ("session_attribute_number_list", "span_attr_num"),
+        ("session_resource_mark_list", "has_resource_mark"),
     )
 
     def _page_attribute_fragments(self) -> dict[str, str]:
@@ -3170,27 +3180,44 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         inherits the rest of the statement unchanged.  The projection aliases
         are deliberately schema-neutral: a legacy alias in an emitted SELECT
         list is rewritten by the v2 boundary and would rename the result key.
+
+        Each root also carries one flag: whether any stored row of the root
+        holds, in its resource attributes text, a token of a simulation mark
+        or link key. It is a text pre-filter (it may be set for a row the
+        evidence read then finds unmarked) and never selects the resource
+        values, so the page can start its trace evidence read for a mark held
+        there.
         """
+        from tracer.services.simulation_recordings import (
+            _EXTRA_TOKENS,
+            _sql_array,
+        )
+
+        resource_tokens = _sql_array(_EXTRA_TOKENS)
         return {
-            "latest": """
+            "latest": f"""
                 argMax(tuple(span_attributes_raw), _peerdb_version).1 AS latest_span_attributes_raw,
                 argMax(span_attr_str, _peerdb_version) AS latest_span_attr_str,
                 argMax(span_attr_num, _peerdb_version) AS latest_span_attr_num,
+                max(multiSearchAny(resource_attributes_raw, {resource_tokens})) AS root_resource_mark,
             """.strip(),
             "projection": """
                 latest_span_attributes_raw AS session_attribute_json,
                 latest_span_attr_str AS session_attribute_string,
                 latest_span_attr_num AS session_attribute_number,
+                root_resource_mark AS session_resource_mark,
             """.strip(),
             "present": """
                 (latest_span_attributes_raw != '{}' AND latest_span_attributes_raw != '')
                 OR length(mapKeys(latest_span_attr_str)) > 0
                 OR length(mapKeys(latest_span_attr_num)) > 0
+                OR root_resource_mark != 0
             """.strip(),
             "arrays": """
             groupArrayIf(session_attribute_json, has_span_attributes) AS session_attribute_json_list,
             groupArrayIf(session_attribute_string, has_span_attributes) AS session_attribute_string_list,
-            groupArrayIf(session_attribute_number, has_span_attributes) AS session_attribute_number_list
+            groupArrayIf(session_attribute_number, has_span_attributes) AS session_attribute_number_list,
+            groupArrayIf(session_resource_mark, has_span_attributes) AS session_resource_mark_list
             """.strip(),
         }
 
@@ -3223,6 +3250,87 @@ class SessionListQueryBuilder(BaseQueryBuilder):
     def _page_hydration_source_ctes(self, params, *, roots, members, messages):
         """Source seam; usage, message fallback and zipped attributes stay shared."""
         return roots, members, messages
+
+    def _page_attribute_output_columns(self) -> tuple[str, ...]:
+        """The per-session attribute arrays the page hydration returns."""
+        return tuple(column for column, _key in self.PAGE_ATTRIBUTE_ARRAY_COLUMNS)
+
+    def _page_message_value_sql(self) -> str:
+        """What the page hydration selects as a root's or member's message:
+        the stored ``input``. A subclass may select a value that carries the
+        input (and keep ``_page_message_present_sql`` in step)."""
+        return "input"
+
+    def _page_message_present_sql(self, expression: str) -> str:
+        """Whether a selected page message is non-empty."""
+        return f"{expression} != ''"
+
+    def _candidate_root_identities_cte(
+        self, *, physical_time_scope: str, select: str | None = None
+    ) -> str:
+        """Every physical root version that names a page session, any version.
+
+        A root span version within the discovery time scope whose session is
+        a candidate, or an alias of one in ``ts_survivor_map``. The page
+        hydration projects the physical identity (the default); ``select``
+        projects other columns of the same rows, so a statement outside the
+        hydration derives its keys from the very rows the hydration does.
+        """
+        identity_select = (
+            self._physical_identity_select_sql() if select is None else select
+        )
+        return f"""candidate_root_identities AS (
+            SELECT DISTINCT {identity_select}
+            FROM {self.TABLE}
+            PREWHERE {self.project_filter_sql()}{physical_time_scope}
+              AND (
+                  trace_session_id IN %(candidate_session_ids)s
+                  OR trace_session_id IN (
+                      SELECT any_id
+                      FROM ts_survivor_map
+                      WHERE survivor_id IN %(candidate_session_ids)s
+                  )
+              )
+              AND (parent_span_id IS NULL OR parent_span_id = '')
+        )"""  # noqa: S608 - fragments built in code; values are bound
+
+    def _candidate_member_identities_ctes(
+        self,
+        *,
+        session_source: str,
+        physical_time_scope: str,
+        select: str | None = None,
+    ) -> str:
+        """The scoped sessions and every physical member version naming one.
+
+        Any span version within the discovery time scope whose
+        ``(project_id, session)`` is a scoped pair of ``session_source``, or
+        an alias of one in ``ts_survivor_map``. The hydration projects the
+        physical identity (the default); ``select`` projects other columns
+        of the same rows, as ``_candidate_root_identities_cte`` does.
+        """
+        # PREWHERE, like FINAL, belongs to physical storage, not a resolved CTE.
+        is_resolved_source = self._has_resolved_span_source()
+        source_filter = "WHERE" if is_resolved_source else "PREWHERE"
+        identity_select = (
+            self._physical_identity_select_sql() if select is None else select
+        )
+        return f"""member_session_scope AS (
+            SELECT DISTINCT project_id, session_id FROM {session_source}
+        ),
+        candidate_member_identities AS (
+            SELECT DISTINCT {identity_select}
+            FROM {self.TABLE}
+            {source_filter} {self.project_filter_sql()}{physical_time_scope}
+              AND (project_id, trace_session_id) IN (
+                  SELECT project_id, session_id FROM member_session_scope
+                  UNION ALL
+                  SELECT scope.project_id, remap.any_id
+                  FROM member_session_scope AS scope
+                  INNER JOIN ts_survivor_map AS remap
+                      ON scope.session_id = remap.survivor_id
+              )
+        )"""  # noqa: S608 - fragments built in code; values are bound
 
     def _session_member_ctes(
         self,
@@ -3277,23 +3385,12 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             if include_messages
             else ""
         )
+        member_identities = self._candidate_member_identities_ctes(
+            session_source=session_source,
+            physical_time_scope=physical_time_scope,
+        )
         return f"""
-        member_session_scope AS (
-            SELECT DISTINCT project_id, session_id FROM {session_source}
-        ),
-        candidate_member_identities AS (
-            SELECT DISTINCT {identity_select}
-            FROM {self.TABLE}
-            {source_filter} {self.project_filter_sql()}{physical_time_scope}
-              AND (project_id, trace_session_id) IN (
-                  SELECT project_id, session_id FROM member_session_scope
-                  UNION ALL
-                  SELECT scope.project_id, remap.any_id
-                  FROM member_session_scope AS scope
-                  INNER JOIN ts_survivor_map AS remap
-                      ON scope.session_id = remap.survivor_id
-              )
-        ),
+        {member_identities},
         session_members AS (
             SELECT
                 {resolved_session} AS member_session_id,
@@ -3453,13 +3550,12 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         member_latest_time_scope = self._latest_time_scope_sql(
             params, param_prefix="build_page_hydration_query_member_time"
         )
-        identity_select = self._physical_identity_select_sql()
         identity_names = self._physical_identity_names_sql()
         group_by = self._physical_group_by_sql()
         attributes = self._page_attribute_fragments()
         attribute_columns = ",\n            ".join(
             f"root_page.{array_column} AS {array_column}"
-            for array_column, _key in self.PAGE_ATTRIBUTE_ARRAY_COLUMNS
+            for array_column in self._page_attribute_output_columns()
         )
         # CH25 inlines relational CTEs at every use. Materialize only this
         # finite page's admitted (project, session) pairs, so the member seed
@@ -3470,24 +3566,14 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             latest_time_scope=member_latest_time_scope,
             include_messages=True,
         )
+        root_identities = self._candidate_root_identities_cte(
+            physical_time_scope=physical_time_scope
+        )
         roots, members, messages = self._page_hydration_source_ctes(
             params,
             roots=f"""
         {ts_map_ctes},
-        candidate_root_identities AS (
-            SELECT DISTINCT {identity_select}
-            FROM {self.TABLE}
-            PREWHERE {self.project_filter_sql()}{physical_time_scope}
-              AND (
-                  trace_session_id IN %(candidate_session_ids)s
-                  OR trace_session_id IN (
-                      SELECT any_id
-                      FROM ts_survivor_map
-                      WHERE survivor_id IN %(candidate_session_ids)s
-                  )
-              )
-              AND (parent_span_id IS NULL OR parent_span_id = '')
-        ),
+        {root_identities},
         latest_roots AS (
             SELECT
                 project_id,
@@ -3500,7 +3586,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 argMax(tuple(cost), _peerdb_version).1 AS latest_cost,
                 argMax({self._COST_ATTRIBUTE_MAP}, _peerdb_version) AS latest_cost_attrs,
                 argMax(tuple(total_tokens), _peerdb_version).1 AS latest_total_tokens,
-                argMax(tuple(input), _peerdb_version).1 AS latest_input,
+                argMax(tuple({self._page_message_value_sql()}), _peerdb_version).1 AS latest_input,
                 {attributes["latest"]}
                 argMax(_peerdb_is_deleted, _peerdb_version) AS latest_is_deleted
             FROM {self.TABLE}
@@ -3540,7 +3626,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             FROM (
                 SELECT
                     tuple({group_by}) AS message_key,
-                    argMax(tuple(input), _peerdb_version).1 AS message_input
+                    argMax(tuple({self._page_message_value_sql()}), _peerdb_version).1 AS message_input
                 FROM {self.TABLE}
                 PREWHERE {self.project_filter_sql()}{self._replay_time_scope_sql(physical_time_scope)}
                   AND ({group_by}) IN (
@@ -3626,10 +3712,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             member_rollup.member_source_summary_present AS source_summary_present,
             member_rollup.member_request_count AS observed_request_count,
             root_page.traces_count AS traces_count,
-            if(root_page.root_first_message != '', root_page.root_first_message,
+            if({self._page_message_present_sql("root_page.root_first_message")}, root_page.root_first_message,
                arrayElement(message_input_values,
                    indexOf(message_keys, member_rollup.first_message_key))) AS first_message,
-            if(root_page.root_last_message != '', root_page.root_last_message,
+            if({self._page_message_present_sql("root_page.root_last_message")}, root_page.root_last_message,
                arrayElement(message_input_values,
                    indexOf(message_keys, member_rollup.last_message_key))) AS last_message,
             {attribute_columns}
@@ -3729,6 +3815,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         *,
         created_at_floor: datetime | None = None,
         created_at_ceiling: datetime | None = None,
+        project_eval_config_ids: tuple[str, ...] | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """Filtered session ids only — same grouped, remap-aware scan as build(),
         no pagination/order. Lets the eval resolver select the same sessions this
@@ -3750,6 +3837,8 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             annotation_label_ids=self.annotation_label_ids,
             project_id=self.project_id,
             project_ids=self.project_ids,
+            strict_trace_project_correlation=project_eval_config_ids is not None,
+            trace_project_eval_config_ids=project_eval_config_ids,
         )
         extra_where, extra_params = fb.translate(span_filters)
         self.params.update(extra_params)
@@ -4302,7 +4391,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         resolved_ts = resolved_id_expr("rs.trace_session_id", "ts_remap")
         scan_cols = ["project_id", *self._SESSION_SCAN_COLS]
         if self._needs_message_aggregates():
-            scan_cols.append("input")
+            scan_cols.extend(self._message_scan_columns())
         outer_select = [f"{resolved_ts} AS trace_session_id"] + [
             f"rs.{c} AS {c}" for c in scan_cols if c != "trace_session_id"
         ]
@@ -4533,10 +4622,19 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         """
         return self._has_message_filters() or self._has_message_sort()
 
+    def _message_input_sql(self) -> str:
+        """The span value the first/last-message aggregates read."""
+        return "input"
+
+    def _message_scan_columns(self) -> tuple[str, ...]:
+        """The root columns ``_message_input_sql`` reads."""
+        return ("input",)
+
     def _message_aggregate_select(self) -> str:
         if not self._needs_message_aggregates():
             return ""
+        value = self._message_input_sql()
         return (
-            ",\n            argMin(input, start_time) AS first_message,"
-            "\n            argMax(input, start_time) AS last_message"
+            f",\n            argMin({value}, start_time) AS first_message,"
+            f"\n            argMax({value}, start_time) AS last_message"
         )

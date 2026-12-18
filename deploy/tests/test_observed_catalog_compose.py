@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -52,16 +56,30 @@ def compose(
         from .compose_test_tools import compose_command
     except ImportError:
         from compose_test_tools import compose_command
-    args = [*compose_command(), "--env-file", env_file, "-f", base_file]
-    for overlay in overlays:
-        args.extend(["-f", overlay])
-    result = subprocess.run(
-        [*args, "config", "--format", "json"],
-        cwd=ROOT,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
+    with tempfile.TemporaryDirectory() as directory:
+        command = compose_command()
+        if "deploy/docker-compose.production.yml" in overlays:
+            selected = Path(directory) / "production.env"
+            selected.write_bytes(Path(env_file).read_bytes())
+            # The helper takes only an env file its owner alone can open.
+            selected.chmod(0o600)
+            with selected.open("a") as stream:
+                current = env.pop("AGENTCC_ADMIN_TOKEN", "")
+                stream.write(f"\nAGENTCC_ADMIN_TOKEN={current}\n")
+            env_file = str(selected)
+            command = [
+                sys.executable, "-I", "deploy/update/production_compose.py", *command
+            ]
+        args = [*command, "--env-file", env_file, "-f", base_file]
+        for overlay in overlays:
+            args.extend(["-f", overlay])
+        result = subprocess.run(
+            [*args, "config", "--format", "json"],
+            cwd=ROOT,
+            env=env,
+            text=True,
+            capture_output=True,
+        )
     if result.returncode:
         raise AssertionError(result.stderr)
     return json.loads(result.stdout)
@@ -159,7 +177,7 @@ class ComposeContractTests(unittest.TestCase):
                 services = compose(*overlays, **production_env)["services"]
                 self.assertEqual(
                     {name for name, svc in services.items() if svc.get("read_only")},
-                    {"fi-collector", "fi-property-catalog-consumer"},
+                    {"fi-collector", "fi-property-catalog-consumer", "code-executor"},
                 )
                 collector = services["fi-collector"]
                 self.assertEqual(
@@ -298,6 +316,135 @@ class ComposeContractTests(unittest.TestCase):
                 self.assertIn("property-catalog-kafka-data", config["volumes"])
                 self.assertNotIn("property-catalog-sequencer-data", config["volumes"])
 
+    def test_property_catalog_kafka_uses_standard_broker_image_and_metadata_healthcheck(
+        self,
+    ):
+        def duration_seconds(value):
+            if isinstance(value, (int, float)):
+                return value / 1_000_000_000
+            total = 0.0
+            for amount, unit in re.findall(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)", str(value)):
+                scale = {
+                    "ns": 1e-9,
+                    "us": 1e-6,
+                    "µs": 1e-6,
+                    "ms": 1e-3,
+                    "s": 1.0,
+                    "m": 60.0,
+                    "h": 3600.0,
+                }[unit]
+                total += float(amount) * scale
+            return total
+
+        services = compose()["services"]
+        topic_init_image = services["property-catalog-topic-init"]["image"]
+        self.assertNotIn("kafka-native", topic_init_image)
+        for name in ("property-catalog-kafka-volume-init", "property-catalog-kafka"):
+            with self.subTest(service=name):
+                self.assertEqual(services[name]["image"], topic_init_image)
+        hc = services["property-catalog-kafka"]["healthcheck"]
+        probe = " ".join(hc["test"])
+        # The probe runs inside the broker's own CPU limit, so it must not
+        # start a JVM: a kafka-topics.sh probe timed out on a ready broker
+        # below about 0.22 CPU. A bare port check is not readiness either.
+        self.assertEqual(hc["test"][:3], ["CMD", "bash", "-c"])
+        self.assertNotIn("/opt/kafka/bin/", probe)
+        self.assertNotIn("java", probe)
+        self.assertNotIn("nc -z", probe)
+        self.assertIn("/dev/tcp/127.0.0.1/9092", probe)
+        self.assertGreaterEqual(duration_seconds(hc["timeout"]), 10.0)
+        self.assertGreaterEqual(duration_seconds(hc["start_period"]), 30.0)
+        self.assertGreaterEqual(hc["retries"], 30)
+
+    def test_property_catalog_kafka_healthcheck_needs_a_metadata_reply(self):
+        """Run the rendered probe against a fake broker on a free port."""
+        hc = compose()["services"]["property-catalog-kafka"]["healthcheck"]
+        # 'config' keeps Compose's $$ escape; the container receives a single $.
+        script = hc["test"][3].replace("$$", "$")
+        self.assertIn("timeout 10 ", script)
+        # A short client timeout keeps the silent-listener case fast.
+        script = script.replace("timeout 10 ", "timeout 2 ")
+
+        def metadata_reply(correlation_id: int, brokers: int) -> bytes:
+            body = struct.pack(">ii", correlation_id, 0) + struct.pack(">i", brokers)
+            for node in range(brokers):
+                host = b"property-catalog-kafka"
+                body += struct.pack(">ih", node + 1, len(host)) + host
+                body += struct.pack(">ih", 9092, -1)
+            body += struct.pack(">h", -1) + struct.pack(">ii", 1, 0)
+            return struct.pack(">i", len(body)) + body
+
+        def run_probe(reply=None, *, silent=False, listen=True):
+            requests = []
+            server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", 0))
+            port = server.getsockname()[1]
+            stop = threading.Event()
+
+            def serve():
+                server.settimeout(5)
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn:
+                    conn.settimeout(5)
+                    data = b""
+                    while len(data) < 4 or len(data) < 4 + struct.unpack(">i", data[:4])[0]:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+                    requests.append(data)
+                    if not silent and reply is not None:
+                        conn.sendall(reply)
+                    stop.wait(5)
+
+            if listen:
+                server.listen(1)
+                thread = threading.Thread(target=serve, daemon=True)
+                thread.start()
+            else:
+                server.close()
+            try:
+                result = subprocess.run(
+                    ["bash", "-c", script.replace("127.0.0.1/9092", f"127.0.0.1/{port}")],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+            finally:
+                stop.set()
+                if listen:
+                    thread.join(10)
+                    server.close()
+            return result.returncode, requests
+
+        rc, requests = run_probe(metadata_reply(0x2A, 1))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(requests), 1)
+        size, api_key, api_version, correlation_id = struct.unpack(">ihhi", requests[0][:12])
+        self.assertEqual(size, len(requests[0]) - 4)
+        self.assertEqual((api_key, correlation_id), (3, 0x2A))
+        # Metadata v4 is the oldest version Kafka 4.x still serves (KIP-896)
+        # and is not a flexible version, so the fixed byte layout holds.
+        self.assertEqual(api_version, 4)
+        client_len = struct.unpack(">h", requests[0][12:14])[0]
+        topics, allow_create = struct.unpack(">ib", requests[0][14 + client_len:])
+        self.assertEqual((topics, allow_create), (0, 0))
+
+        for label, kwargs in (
+            ("no live broker", {"reply": metadata_reply(0x2A, 0)}),
+            ("wrong correlation id", {"reply": metadata_reply(7, 1)}),
+            ("short reply", {"reply": metadata_reply(0x2A, 1)[:10]}),
+            ("accepts but never answers", {"reply": None, "silent": True}),
+            ("nothing listening", {"listen": False}),
+        ):
+            with self.subTest(case=label):
+                rc, _ = run_probe(**kwargs)
+                self.assertNotEqual(rc, 0)
+
     def test_old_topic_overrides_do_not_change_observation_namespace(self):
         config = compose(
             PROPERTY_CATALOG_KAFKA_TOPIC="old-ordered",
@@ -323,6 +470,20 @@ class ComposeContractTests(unittest.TestCase):
                     for word in ("EPOCH", "REVISION", "PROJECTION", "LEDGER", "DEV_ACK")
                 )
             )
+
+    def test_consumer_retention_follows_the_topic_retention(self):
+        for override, expected in (
+            ({}, "259200000"),
+            ({"PROPERTY_CATALOG_KAFKA_RETENTION_MS": "86400000"}, "86400000"),
+        ):
+            with self.subTest(override=override):
+                services = compose(**override)["services"]
+                consumer = services["fi-property-catalog-consumer"]["environment"]
+                init = services["property-catalog-topic-init"]["environment"]
+                self.assertEqual(
+                    consumer["FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS"], expected
+                )
+                self.assertEqual(init["PROPERTY_CATALOG_KAFKA_RETENTION_MS"], expected)
 
     def test_explicit_new_topic_and_group_are_wired_without_environment_labels(self):
         config = compose(
@@ -428,6 +589,10 @@ class ComposeContractTests(unittest.TestCase):
                 "peerdb-flow-worker",
                 "peerdb-flow-snapshot-worker",
                 "peerdb-minio",
+                # Attachment playback (OBS-E2E-066): the S3 double and the
+                # https media origin are managed Distributed services too.
+                "attachments-s3",
+                "attachments-origin",
             ],
         )
         self.assertIn(
@@ -627,10 +792,11 @@ class ProductionCatalogContractTests(unittest.TestCase):
                 expected[name] = "futureagi/future-agi:contract-test"
         for name, image in expected.items():
             self.assertEqual(services[name]["image"], image, name)
-        # Requiring production pins must not change root local defaults.
+        # Requiring production pins must not change root local defaults: the release this checkout ships.
+        release = "v" + json.loads((ROOT / ".release-please-manifest.json").read_text())["."]
         root = compose()["services"]
-        self.assertEqual(root["backend"]["image"], "futureagi/future-agi:latest")
-        self.assertEqual(root["frontend"]["image"], "futureagi/frontend:latest")
+        self.assertEqual(root["backend"]["image"], f"futureagi/future-agi:{release}")
+        self.assertEqual(root["frontend"]["image"], f"futureagi/frontend:{release}")
 
     def test_production_requires_explicit_collector_image_and_removes_source_build(self):
         services = compose("deploy/docker-compose.production.yml", **self.env)["services"]
@@ -789,6 +955,80 @@ class ProductionCatalogContractTests(unittest.TestCase):
             ("PROPERTY_CATALOG_CONSUMER_PASSWORD", "oss-observed-writer-local-only"),
         ):
             self.assertTrue(env[name] == value)
+
+
+class ReceiverAdminTokenGuardTests(unittest.TestCase):
+    """Compose itself stops the backend and gateway without the admin token."""
+
+    OVERLAY = ROOT / "deploy/docker-compose.production.yml"
+    GUARD = 'x-admin-token-required: "${AGENTCC_ADMIN_TOKEN:?'
+    MESSAGE = "the backend and gateway need the admin token"
+    WORKER_GUARD = (
+        "        AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}\n"
+    )
+
+    def test_receivers_use_the_required_form_for_the_current_token(self):
+        overlay = self.OVERLAY.read_text()
+        for name in ("backend", "agentcc-gateway"):
+            with self.subTest(service=name):
+                block = overlay.split(f"\n  {name}:\n", 1)[1].split("\n\n", 1)[0]
+                self.assertIn(self.GUARD, block)
+
+    def render(self, token: str) -> subprocess.CompletedProcess:
+        """`config` as bin/update runs it: raw Compose over the projection,
+        without the helper's own checks. In a copy of the overlay the workers'
+        guard is relaxed, so only the receivers' guards can stop the render."""
+        # compose_test_tools puts the checkout on sys.path for deploy.update.
+        try:
+            from .compose_test_tools import compose_command
+        except ImportError:
+            from compose_test_tools import compose_command
+        from deploy.update.admin_tokens import admin_environment
+
+        command = compose_command()
+
+        overlay = self.OVERLAY.read_text()
+        self.assertEqual(overlay.count(self.WORKER_GUARD), 1)
+        relaxed = overlay.replace(
+            self.WORKER_GUARD, "        AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-}\n"
+        )
+        values = {
+            **PRODUCTION_PINS,
+            "SECRET_KEY": "guard-contract-secret",
+            "AGENTCC_INTERNAL_API_KEY": "guard-contract-internal-key",
+            "AGENTCC_ADMIN_TOKEN": token,
+            "PG_PASSWORD": "guard-contract-pg-password",
+            "MINIO_ROOT_PASSWORD": "guard-contract-minio-password",
+            "PROPERTY_CATALOG_API_PASSWORD": "guard-contract-reader",
+            "PROPERTY_CATALOG_CONSUMER_PASSWORD": "guard-contract-writer",
+            "BASE_URL": "https://api.example.com",
+            "FRONTEND_URL": "https://app.example.com",
+            "VITE_HOST_API": "https://api.example.com",
+        }
+        base = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME")}
+        with tempfile.TemporaryDirectory() as directory:
+            selected = Path(directory) / "production.env"
+            selected.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+            selected.chmod(0o600)
+            copy = Path(directory) / "production.yml"
+            copy.write_text(relaxed)
+            with admin_environment(selected, base) as env:
+                return subprocess.run(
+                    [*command, "--env-file", str(selected),
+                     "-f", "docker-compose.distributed.yml", "-f", str(copy),
+                     "config", "--format", "json"],
+                    cwd=ROOT, env=env, text=True, capture_output=True, timeout=60,
+                )
+
+    def test_compose_stops_the_receivers_without_the_current_token(self):
+        result = self.render("")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AGENTCC_ADMIN_TOKEN", result.stderr)
+        self.assertIn(self.MESSAGE, result.stderr)
+
+    def test_compose_renders_the_receivers_with_the_current_token(self):
+        result = self.render("guard-contract-admin-token")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 def service_networks(service: dict) -> set[str]:

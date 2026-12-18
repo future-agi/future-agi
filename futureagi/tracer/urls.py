@@ -1,6 +1,7 @@
-from django.urls import path  # type: ignore
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from tracer.views import attachments
 from tracer.views.alerts import (
     AlertDetailView,
     AlertOptionsView,
@@ -12,16 +13,28 @@ from tracer.views.annotation import (
     GetAnnotationLabelsView,
     TraceAnnotationView,
 )
+from tracer.views.bulk_export import BulkExportCreateView, BulkExportDetailView
 from tracer.views.charts import ChartsView
 from tracer.views.custom_eval_config import CustomEvalConfigView
 from tracer.views.dashboard import DashboardViewSet, DashboardWidgetViewSet
 from tracer.views.dataset import DatasetView
 from tracer.views.derived_metric import DerivedMetricRunViewSet, DerivedMetricViewSet
+from tracer.views.embedding_projection import EmbeddingProjectionView
 from tracer.views.error_analysis import (
     TraceErrorAnalysisView,
     TraceErrorTaskView,
 )
 from tracer.views.eval_task import EvalTaskView
+from tracer.views.eval_task_dataset_source import (
+    EvalTaskDatasetProgressView,
+    EvalTaskDatasetRunView,
+    EvalTaskDatasetSourceCreateView,
+)
+from tracer.views.export_schedule import (
+    ExportScheduleConnectionTestView,
+    ExportScheduleDetailView,
+    ExportScheduleListView,
+)
 from tracer.views.feed import (
     CreateLinearIssueView,
     FeedDeepAnalysisView,
@@ -51,8 +64,9 @@ from tracer.views.insights import (
     InsightRunStopView,
     InsightRunUnitsView,
 )
+from tracer.views.insights_bridge import InsightRunEvalsView, InsightRunSliceView
 from tracer.views.insights_evidence import InsightEvidenceView
-from tracer.views.instant_eval import InstantEvalRunsView
+from tracer.views.instant_eval import InstantEvalRecentView, InstantEvalRunsView
 from tracer.views.instant_eval_scale import (
     InstantEvalControlView,
     InstantEvalEstimateView,
@@ -64,10 +78,27 @@ from tracer.views.instant_eval_scale import (
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
 from tracer.views.observability_provider import ObservabilityProviderViewSet
 from tracer.views.observation_span import ObservationSpanView
+from tracer.views.observe_comment import (
+    ObserveCommentCountsView,
+    ObserveCommentDetailView,
+    ObserveCommentListView,
+)
+from tracer.views.observe_media import ObserveMediaCollectorView, ObserveMediaUrlView
+from tracer.views.omega_deployments import (
+    urlpatterns as omega_deployment_urlpatterns,
+)
 from tracer.views.otlp import OTLPHealthView
+from tracer.views.otlp_forwarding import (
+    ProjectOtlpForwardingTestView,
+    ProjectOtlpForwardingView,
+)
 from tracer.views.project import ProjectView
 from tracer.views.project_version import ProjectVersionView
 from tracer.views.replay_session import ReplaySessionView
+from tracer.views.run_summary import (
+    ProjectRunSummaryBatchView,
+    ProjectRunSummaryView,
+)
 from tracer.views.saved_view import SavedViewViewSet
 from tracer.views.shared_link import (
     SharedIssueSidebarView,
@@ -108,11 +139,22 @@ from tracer.views.trace_severity import (
 )
 from tracer.views.trace_skills import TraceSkillsView
 from tracer.views.why import (
+    WhyBehaviourView,
     WhyChangePointsView,
     WhyCompareView,
+    WhyDecomposeView,
     WhyEventsView,
+    WhyExplanationDetailView,
+    WhyExplanationExpectedView,
+    WhyExplanationSavedView,
+    WhyExplanationsView,
+    WhyMarkerDetailView,
+    WhyMarkersView,
     WhySeriesView,
 )
+from tracer.views.why_actions import WhyGuardView, WhyRevertEvalView
+from tracer.views.why_entry import WhyChangesSummaryView, WhyLookupView
+from tracer.views.why_replay import WhyReplayView
 
 router = DefaultRouter()
 
@@ -148,10 +190,110 @@ router.register(
 )
 
 urlpatterns = [
+    path("", include("tracer.topics_urls")),
+    path("why/lookup/", WhyLookupView.as_view(), name="why-lookup"),
+    path(
+        "why/changes-summary/",
+        WhyChangesSummaryView.as_view(),
+        name="why-changes-summary",
+    ),
+    path("why/replay/", WhyReplayView.as_view(), name="why-replay"),
+    path(
+        "why/actions/revert-eval/",
+        WhyRevertEvalView.as_view(),
+        name="why-actions-revert-eval",
+    ),
+    path("why/actions/guard/", WhyGuardView.as_view(), name="why-actions-guard"),
     path(
         "trace/skill-projection/",
         TraceSkillsView.as_view(),
         name="trace-skill-projection",
+    ),
+    path(
+        "observe-comments/",
+        ObserveCommentListView.as_view(),
+        name="observe-comment-list",
+    ),
+    path(
+        "observe-comments/counts/",
+        ObserveCommentCountsView.as_view(),
+        name="observe-comment-counts",
+    ),
+    path(
+        "observe-comments/<uuid:comment_id>/",
+        ObserveCommentDetailView.as_view(),
+        name="observe-comment-detail",
+    ),
+    path(
+        "observe-media/<uuid:media_id>/url/",
+        ObserveMediaUrlView.as_view(),
+        name="observe-media-url",
+    ),
+    path(
+        "project/<uuid:project_id>/otlp-forwarding/",
+        ProjectOtlpForwardingView.as_view(),
+        name="project-otlp-forwarding",
+    ),
+    path(
+        "project/<uuid:project_id>/otlp-forwarding/test/",
+        ProjectOtlpForwardingTestView.as_view(),
+        name="project-otlp-forwarding-test",
+    ),
+    path(
+        "project/run-summary/",
+        ProjectRunSummaryBatchView.as_view(),
+        name="project-run-summary-batch",
+    ),
+    path(
+        "project/<uuid:project_id>/run-summary/",
+        ProjectRunSummaryView.as_view(),
+        name="project-run-summary",
+    ),
+    path(
+        "internal/observe-media/",
+        ObserveMediaCollectorView.as_view(),
+        name="observe-media-collector",
+    ),
+    path(
+        "export-schedules/",
+        ExportScheduleListView.as_view(),
+        name="export-schedule-list",
+    ),
+    path(
+        "export-schedules/test-connection/",
+        ExportScheduleConnectionTestView.as_view(),
+        name="export-schedule-test-connection",
+    ),
+    path(
+        "export-schedules/<uuid:schedule_id>/",
+        ExportScheduleDetailView.as_view(),
+        name="export-schedule-detail",
+    ),
+    path("bulk-exports/", BulkExportCreateView.as_view(), name="bulk-export-create"),
+    path(
+        "bulk-exports/<uuid:job_id>/",
+        BulkExportDetailView.as_view(),
+        name="bulk-export-detail",
+    ),
+    path(
+        "embedding-projection/",
+        EmbeddingProjectionView.as_view(),
+        name="embedding-projection",
+    ),
+    path(
+        "eval-task/dataset-source/",
+        EvalTaskDatasetSourceCreateView.as_view(),
+        name="eval-task-dataset-source",
+    ),
+    path(
+        "eval-task/<uuid:task_id>/dataset-run/",
+        EvalTaskDatasetRunView.as_view(),
+        name="eval-task-dataset-run",
+    ),
+    path(
+        "eval-task/<uuid:task_id>/dataset-progress/",
+        EvalTaskDatasetProgressView.as_view(),
+        name="eval-task-dataset-progress",
     ),
     path("alerts/", AlertView.as_view(), name="alerts"),
     path("alerts/options/", AlertOptionsView.as_view(), name="alert-options"),
@@ -307,6 +449,16 @@ urlpatterns = [
         name="insight-run-units",
     ),
     path(
+        "insights/runs/<uuid:run_id>/slice/",
+        InsightRunSliceView.as_view(),
+        name="insight-run-slice",
+    ),
+    path(
+        "insights/runs/<uuid:run_id>/evals/",
+        InsightRunEvalsView.as_view(),
+        name="insight-run-evals",
+    ),
+    path(
         "insights/runs/<uuid:run_id>/media/",
         InsightRunMediaView.as_view(),
         name="insight-run-media",
@@ -330,6 +482,11 @@ urlpatterns = [
         "instant-eval/runs/",
         InstantEvalRunsView.as_view(),
         name="instant-eval-runs",
+    ),
+    path(
+        "instant-eval/recent/",
+        InstantEvalRecentView.as_view(),
+        name="instant-eval-recent",
     ),
     path(
         "instant-eval/estimate/",
@@ -371,6 +528,103 @@ urlpatterns = [
     # path("v1/traces", OTLPTraceView.as_view(), name="otlp-traces"),
     # path("v1/traces/", OTLPTraceView.as_view(), name="otlp-traces-slash"),
     path("v1/health", OTLPHealthView.as_view(), name="otlp-health"),
+    # Original-identity source controls; F01/session-v2 payloads are unchanged.
+    path(
+        "v1/projects/<str:project_id>/attachments/provider-recordings",
+        attachments.AttachmentProviderRegistrationView.as_view(),
+        name="attachment-provider-register",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/provider-recordings/<str:registered_output_id>",
+        attachments.AttachmentProviderLookupView.as_view(),
+        name="attachment-provider-lookup",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/source-envelopes",
+        attachments.AttachmentSourceEnvelopeView.as_view(),
+        name="attachment-source-envelope",
+    ),
+    path(
+        "v1/attachments/providers/livekit/events",
+        attachments.AttachmentLiveKitEventView.as_view(),
+        name="attachment-livekit-event",
+    ),
+    # F01 attachment contract (dark unless FI_ATTACHMENTS_ENABLED).
+    path(
+        "v1/attachment-sessions",
+        attachments.AttachmentSessionView.as_view(),
+        name="attachment-sessions",
+    ),
+    path(
+        "v1/attachment-media-sessions",
+        attachments.AttachmentMediaSessionView.as_view(),
+        name="attachment-media-sessions",
+    ),
+    path(
+        "v1/attachment-media/<str:media_session_id>/<str:occurrence_id>/<str:grant_id>",
+        attachments.AttachmentMediaView.as_view(),
+        name="attachment-media",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/uploads",
+        attachments.AttachmentUploadView.as_view(),
+        name="attachment-uploads",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/uploads/<str:upload_id>/content",
+        attachments.AttachmentContentView.as_view(),
+        name="attachment-upload-content",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/uploads/<str:upload_id>/complete",
+        attachments.AttachmentCompleteView.as_view(),
+        name="attachment-upload-complete",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/uploads/<str:upload_id>/abort",
+        attachments.AttachmentAbortView.as_view(),
+        name="attachment-upload-abort",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/uploads/<str:upload_id>/status",
+        attachments.AttachmentUploadStatusView.as_view(),
+        name="attachment-upload-status",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/imports",
+        attachments.AttachmentImportView.as_view(),
+        name="attachment-imports",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/imports/<str:job_id>/status",
+        attachments.AttachmentImportStatusView.as_view(),
+        name="attachment-import-status",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/occurrences",
+        attachments.AttachmentOccurrencesView.as_view(),
+        name="attachment-occurrences",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/occurrences/<str:occurrence_id>",
+        attachments.AttachmentOccurrenceView.as_view(),
+        name="attachment-occurrence",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/occurrences/<str:occurrence_id>/recording-preview",
+        attachments.RecordingPreviewView.as_view(),
+        name="attachment-recording-preview",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/resolve",
+        attachments.AttachmentResolveView.as_view(),
+        name="attachment-resolve",
+    ),
+    path(
+        "v1/projects/<str:project_id>/attachments/recordings/<str:recording_id>/manifest",
+        attachments.AttachmentManifestView.as_view(),
+        name="attachment-recording-manifest",
+    ),
     # Legacy endpoint (deprecated, use v1/traces)
     # path("otlp/v1/traces", OTLPTraceHTTPView.as_view(), name="otel-traces-http-legacy"),
     path("bulk-annotation/", BulkAnnotationView.as_view(), name="bulk-annotations"),
@@ -518,5 +772,32 @@ urlpatterns = [
         name="why-change-points",
     ),
     path("why/compare/", WhyCompareView.as_view(), name="why-compare"),
+    path("why/decompose/", WhyDecomposeView.as_view(), name="why-decompose"),
+    path("why/behaviour/", WhyBehaviourView.as_view(), name="why-behaviour"),
+    path("why/explanations/", WhyExplanationsView.as_view(), name="why-explanations"),
+    path(
+        "why/explanations/<uuid:explanation_id>/",
+        WhyExplanationDetailView.as_view(),
+        name="why-explanation-detail",
+    ),
+    path(
+        "why/explanations/<uuid:explanation_id>/expected/",
+        WhyExplanationExpectedView.as_view(),
+        name="why-explanation-expected",
+    ),
+    path(
+        "why/explanations/<uuid:explanation_id>/saved/",
+        WhyExplanationSavedView.as_view(),
+        name="why-explanation-saved",
+    ),
+    path("why/markers/", WhyMarkersView.as_view(), name="why-markers"),
+    path(
+        "why/markers/<uuid:marker_id>/",
+        WhyMarkerDetailView.as_view(),
+        name="why-marker-detail",
+    ),
+    # Omega deployment Observe link and run-event intake. The view module owns
+    # the paths and the role/ownership checks; mounting them here makes them live.
+    *omega_deployment_urlpatterns,
     *router.urls,
 ]

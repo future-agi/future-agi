@@ -18,8 +18,25 @@ RATE_LIMIT = "toomanyrequests: You have reached your pull rate limit."
 HTTP_429 = "Error response from daemon: unexpected status code 429 Too Many Requests"
 # ghcr.io as Compose reports it: no 429 and no "too many requests".
 GHCR_RATE_LIMIT = "error from registry: retry-after: 32.961µs, allowed: 44000/minute"
+# mirror.gcr.io (Artifact Registry) over its per-minute request quota.
+MIRROR_QUOTA = (
+    "error from registry: Quota exceeded for quota metric 'Requests per project in the US "
+    "multi-region' and limit 'Requests per project in the US multi-region per minute' of "
+    "service 'artifactregistry.googleapis.com'"
+)
 TIMEOUT = "Get https://registry-1.docker.io/v2/: dial tcp: i/o timeout"
 GATEWAY = "received unexpected HTTP status: 502 Bad Gateway"
+# Docker Hub's 502 as containerd reports a digest pull: the URL's digest holds
+# digit runs ("…ded446:") that a status rule must not read as an HTTP status.
+DIGEST_GATEWAY = (
+    "unknown: failed to copy: httpReadSeeker: failed open: unexpected status from GET request to "
+    "https://registry-1.docker.io/v2/library/redis/manifests/"
+    "sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446: 502 Bad Gateway"
+)
+DIGEST_MISSING = (
+    "unexpected status from GET request to https://registry-1.docker.io/v2/library/redis/manifests/"
+    "sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446: 404 Not Found"
+)
 MISSING = "manifest unknown: manifest unknown"
 # The runner DNS failure of 7 Dec 2026 (run 47802408473), as Compose prints it.
 DNS = 'Get "https://ghcr.io/v2/": dial tcp: lookup ghcr.io on 127.0.0.53:53: read udp 127.0.0.1:55872->127.0.0.53:53: i/o timeout'
@@ -78,7 +95,7 @@ class RegistryRetry(unittest.TestCase):
             return run, [int(s) for s in slept], calls
 
     def test_a_rate_limit_backs_off_and_then_succeeds(self):
-        for message in (RATE_LIMIT, HTTP_429, GHCR_RATE_LIMIT):
+        for message in (RATE_LIMIT, HTTP_429, GHCR_RATE_LIMIT, MIRROR_QUOTA):
             with self.subTest(message=message):
                 run, slept, calls = self.run_pull([message, message, message])
                 self.assertEqual(run.returncode, 0, run.stdout)
@@ -98,6 +115,13 @@ class RegistryRetry(unittest.TestCase):
         run, slept, calls = self.run_pull([TIMEOUT, GATEWAY])
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertEqual((slept, calls), ([20, 40], 3))
+
+    def test_a_status_is_read_after_the_url_not_inside_its_digest(self):
+        run, slept, calls = self.run_pull([DIGEST_GATEWAY])
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertEqual((slept, calls), ([20], 2))
+        run, slept, calls = self.run_pull([DIGEST_MISSING])
+        self.assertEqual((run.returncode, slept, calls), (18, [], 1))
 
     def test_a_runner_dns_failure_is_transient_and_gets_the_longer_budget(self):
         run, slept, calls = self.run_pull([DNS, DNS, DNS])

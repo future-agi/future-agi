@@ -2,8 +2,7 @@
 """Regenerate futureagi/accounts/disposable_domains.py from a sorted,
 one-domain-per-line source file.
 
-Used by .github/workflows/refresh-disposable-domains.yml (TH-7620) to build
-the PR diff, and safe to run locally for the same result:
+Example:
 
     python3 scripts/generate_disposable_domains.py \\
         --domains /tmp/upstream_domains.txt \\
@@ -19,15 +18,14 @@ from pathlib import Path
 
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+!-]{0,63}$")
 
-TEMPLATE = '''"""Disposable/throwaway email domains used to reject signups.
+TEMPLATE = '''"""Disposable email domains blocked at signup.
 
-Generated from disposable-email-domains {version}'s source list
-(source_data/disposable_email_blocklist.conf) and refreshed weekly by
-.github/workflows/refresh-disposable-domains.yml (TH-7620), which opens a PR
-for review rather than writing here directly.
+Generated from disposable-email-domains {version}
+(source_data/disposable_email_blocklist.conf). The weekly refresh workflow
+(.github/workflows/refresh-disposable-domains.yml) opens a pull request for review.
 
 Do not hand-edit entries into the middle of this file - the next scheduled
-refresh will overwrite them. Add permanent exceptions in accounts/utils.py
+refresh will overwrite them. Add permanent exceptions in tfc/constants/email.py
 instead.
 """
 

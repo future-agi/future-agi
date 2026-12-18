@@ -18,6 +18,22 @@ const DASHBOARDS = '/tracer/dashboard/', METRICS = `${DASHBOARDS}metrics/`;
 const VALUES = `${DASHBOARDS}filter_values/`, QUERY = `${DASHBOARDS}query/`;
 // README Writing a flow: UI_READY; dashboard.py formats complete UTC-day buckets.
 const UI_READY = 60_000, DAY = 86_400_000;
+const API_CONCURRENCY = 3;
+const PROJECT_POLL = { timeout: POLL.ASYNC_JOB.timeout, intervals: [500, 1000] };
+const SPAN_POLL = { timeout: POLL.SPAN_VISIBLE.timeout, intervals: [300, 500, 1000] };
+const CDC_POLL = { timeout: POLL.CDC_VISIBLE.timeout, intervals: [1000, 2000] };
+async function runPool<T>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<void>) {
+  let cursor = 0, failed = false;
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!failed) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      try { await fn(items[index], index); } catch (err) { failed = true; throw err; }
+    }
+  }));
+  const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (rejected) throw rejected.reason;
+}
 // Assertion-only anchors: not used by producers, readiness, config or matchers.
 const EXPECTED_CATALOG_TEXT_TYPE = 'text'; // Check1 -> 'star', assertion only.
 const EXPECTED_REOPENED_TEXT_COUNT = 1; // Check3 -> 2, fresh reopened A-series only.
@@ -113,63 +129,77 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
   let initialProjects: Project[] = [], initialLabels: Wire[] = [], initialQueues: Wire[] = [], initialLinks: Wire[] = [];
   await test.step('public telemetry and scoped label/default-queue setup', async () => {
     const ingestion = await request.newContext();
+    const sendOne = async (seed: typeof seeds[number]) => {
+      const owner = actors[seed.project];
+      const keys = scopeActors.owners.find(row => row.organizationId === owner.organizationId && row.workspaceId === owner.workspaceId)!;
+      expect(await sendTrace(ingestion, { collectorUrl: E2E.collectorUrl, apiKey: keys.apiKey, secretKey: keys.secretKey,
+        projectName: projectNames[seed.project], traceId: seed.traceId, rootSpanId: seed.spanIds[0], childSpanId: seed.spanIds[1],
+        rootName: `${prefix}-${seed.key}-root`, childName: `${prefix}-${seed.key}-child`,
+        startTimeUnixNano: start, endTimeUnixNano: start + 50_000_000n, resourceAttributes: { project_type: 'observe' },
+        rootAttributes: { 'fi.span.kind': 'chain', 'gen_ai.cost.total': 0 },
+        childAttributes: { 'fi.span.kind': 'llm', 'gen_ai.cost.total': 0 } }))
+        .toEqual({ traceId: seed.traceId, spanIds: seed.spanIds, projectName: projectNames[seed.project] });
+    };
     try {
-      for (const seed of seeds) {
-        const owner = actors[seed.project];
-        const keys = scopeActors.owners.find(row => row.organizationId === owner.organizationId && row.workspaceId === owner.workspaceId)!;
-        expect(await sendTrace(ingestion, { collectorUrl: E2E.collectorUrl, apiKey: keys.apiKey, secretKey: keys.secretKey,
-          projectName: projectNames[seed.project], traceId: seed.traceId, rootSpanId: seed.spanIds[0], childSpanId: seed.spanIds[1],
-          rootName: `${prefix}-${seed.key}-root`, childName: `${prefix}-${seed.key}-child`,
-          startTimeUnixNano: start, endTimeUnixNano: start + 50_000_000n, resourceAttributes: { project_type: 'observe' },
-          rootAttributes: { 'fi.span.kind': 'chain', 'gen_ai.cost.total': 0 },
-          childAttributes: { 'fi.span.kind': 'llm', 'gen_ai.cost.total': 0 } }))
-          .toEqual({ traceId: seed.traceId, spanIds: seed.spanIds, projectName: projectNames[seed.project] });
-      }
+      // Send one trace per distinct project first so auto-provisioning never races,
+      // then send the second trace in the primary project.
+      await Promise.all([seeds[0], seeds[2], seeds[3]].map(sendOne));
+      await sendOne(seeds[1]);
     } finally { await ingestion.dispose(); }
     await expect.poll(async () => {
       initialProjects = await probe.pg<Project>(projectSql, [projectNames, projectIds]);
       return sorted(initialProjects.map(({ id, created_at, updated_at, ...row }) => row));
-    }, POLL.ASYNC_JOB).toEqual(sorted(projectNames.map((name, index) => ({ name, model_type: 'GenerativeLLM', trace_type: 'observe',
+    }, PROJECT_POLL).toEqual(sorted(projectNames.map((name, index) => ({ name, model_type: 'GenerativeLLM', trace_type: 'observe',
       source: 'prototype', organization_id: actors[index].organizationId, workspace_id: actors[index].workspaceId, deleted: false }))));
     projectIds.push(...projectNames.map(name => initialProjects.find(row => row.name === name)!.id));
     expect(new Set(projectIds).size).toBe(3);
     // develop_annotations serializer: omit optional project, do not send null.
-    for (const owner of [actor, foreignActor]) {
+    const createdLabelIds = new Array<string>(2);
+    await Promise.all([actor, foreignActor].map(async (owner, index) => {
       const input = { name: labelName, type: 'text', settings: { placeholder, min_length: 0, max_length: 500 }, allow_notes: false };
       const response = await scopeActors.send<{ result: { id: string } }>(owner, 'POST', LABELS, input);
       publicReceipts.push({ path: LABELS, input, organizationId: owner.organizationId, workspaceId: owner.workspaceId, ...response });
-      await attach('public-definitions', publicReceipts); expect(response.status).toBe(200);
-      expect(response.body.result.id).toMatch(/^[0-9a-f-]{36}$/); labelIds.push(response.body.result.id);
+      expect(response.status).toBe(200);
+      expect(response.body.result.id).toMatch(/^[0-9a-f-]{36}$/);
+      createdLabelIds[index] = response.body.result.id;
       expect(response.body.result).toMatchObject(input);
-    }
+    }));
+    labelIds.push(...createdLabelIds);
     expect(new Set(labelIds).size).toBe(2);
-    for (const [index, project_id] of projectIds.entries()) {
+    const createdQueues = new Array<Queue>(projectIds.length);
+    await Promise.all(projectIds.map(async (project_id, index) => {
       const response = await scopeActors.send<{ result: { queue: Queue } }>(actors[index], 'POST', `${QUEUES}get-or-create-default/`, { project_id });
       publicReceipts.push({ path: `${QUEUES}get-or-create-default/`, input: { project_id }, ...response });
-      await attach('public-definitions', publicReceipts); expect(response.status).toBe(200);
+      expect(response.status).toBe(200);
       const queue = response.body.result.queue; expect(queue.id).toMatch(/^[0-9a-f-]{36}$/);
-      expect(queue.name).toBe(`Default - ${projectNames[index]}`); queues.push(queue);
+      expect(queue.name).toBe(`Default - ${projectNames[index]}`); createdQueues[index] = queue;
       const input = { label_id: labelIds[index === 2 ? 1 : 0] };
       const added = await scopeActors.send<unknown>(actors[index], 'POST', `${QUEUES}${queue.id}/add-label/`, input);
       publicReceipts.push({ path: `${QUEUES}${queue.id}/add-label/`, input, ...added });
-      await attach('public-definitions', publicReceipts); expect(added.status).toBe(200);
-    }
+      expect(added.status).toBe(200);
+    }));
+    queues.push(...createdQueues);
+    await attach('public-definitions', publicReceipts);
     expect(new Set(queues.map(row => row.id)).size).toBe(3);
-    initialLabels = await probe.pg(labelSql, [labelName, labelIds]);
+    let initialQueueItems: Wire[] = [];
+    [initialLabels, initialQueues, initialLinks, initialQueueItems] = await Promise.all([
+      probe.pg(labelSql, [labelName, labelIds]),
+      probe.pg(queueSql, [projectIds, queues.map(row => row.id)]),
+      probe.pg(linkSql, [queues.map(row => row.id)]),
+      probe.pg(itemSql, [queues.map(row => row.id)]),
+    ]);
     await attach('initial-labels-PG', initialLabels);
     expect(sorted(initialLabels.map(({ created_at, updated_at, ...row }) => row))).toEqual(sorted([actor, foreignActor].map((owner, index) => ({
       id: labelIds[index], name: labelName, type: 'text', settings: { placeholder, min_length: 0, max_length: 500 },
       allow_notes: false, project_id: null, organization_id: owner.organizationId, workspace_id: owner.workspaceId, deleted: false }))));
-    initialQueues = await probe.pg(queueSql, [projectIds, queues.map(row => row.id)]);
     await attach('initial-queues-PG', initialQueues);
     expect(sorted(initialQueues)).toEqual(sorted(queues.map((queue, index) => ({ id: queue.id, name: `Default - ${projectNames[index]}`,
       project_id: projectIds[index], organization_id: actors[index].organizationId, workspace_id: actors[index].workspaceId,
       created_by_id: actors[index].userId, is_default: true, status: 'active', deleted: false }))));
-    initialLinks = await probe.pg(linkSql, [queues.map(row => row.id)]);
     await attach('initial-queue-links-PG', initialLinks);
     expect(sorted(initialLinks.map(({ id, ...row }) => row))).toEqual(sorted(queues.map((queue, index) => ({ queue_id: queue.id,
       label_id: labelIds[index === 2 ? 1 : 0], label_order: 1, required: false, deleted: false }))));
-    expect(await probe.pg(itemSql, [queues.map(row => row.id)])).toEqual([]);
+    expect(initialQueueItems).toEqual([]);
   }, { timeout: POLL.ASYNC_JOB.timeout });
   await attach('post-ingestion-projects-labels-queues', { initialProjects, initialLabels, initialQueues, initialLinks, projectIds, labelIds });
   // Source schema002, converter.go + adapter.Split: exact typed maps and native nested JSON.
@@ -189,10 +219,18 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
     latency_ms: 50, status: 'OK', cost: 0, is_deleted: 0, trace_session_id: null, end_user_id: null }))));
   let initialSpans: Span[] = [], initialTraces: Trace[] = [];
   try {
-    await expect.poll(async () => {
-      initialSpans = await probe.ch<Span>(spanSql, params);
-      return sorted(initialSpans.map(({ version, attrs_string, attrs_number, attrs_bool, extra, resource, ...row }) => row));
-    }, POLL.SPAN_VISIBLE).toEqual(expectedSpans);
+    await Promise.all([
+      expect.poll(async () => {
+        initialSpans = await probe.ch<Span>(spanSql, params);
+        return sorted(initialSpans.map(({ version, attrs_string, attrs_number, attrs_bool, extra, resource, ...row }) => row));
+      }, SPAN_POLL).toEqual(expectedSpans),
+      expect.poll(async () => {
+        initialTraces = await probe.ch<Trace>(traceSql, params);
+        // converter.collectTrace copies the root name/start_time; versions remain storage-generated.
+        return sorted(initialTraces.map(({ updated_us, version, ...row }) => row));
+      }, SPAN_POLL).toEqual(sorted(seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project],
+        name: `${prefix}-${seed.key}-root`, created_us: String(start / 1000n), is_deleted: 0 })))),
+    ]);
     for (const seed of seeds) for (const [child, id] of seed.spanIds.entries()) {
       const row = initialSpans.find(span => span.id === id)!;
       expect(BigInt(row.version)).toBeGreaterThan(0n);
@@ -201,12 +239,6 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
       expect(JSON.parse(row.resource)).toEqual({ project_type: 'observe', project_name: projectNames[seed.project],
         service: { name: projectNames[seed.project] }, fi: { org_id: actors[seed.project].organizationId, project_id: projectIds[seed.project] } });
     }
-    await expect.poll(async () => {
-      initialTraces = await probe.ch<Trace>(traceSql, params);
-      // converter.collectTrace copies the root name/start_time; versions remain storage-generated.
-      return sorted(initialTraces.map(({ updated_us, version, ...row }) => row));
-    }, POLL.SPAN_VISIBLE).toEqual(sorted(seeds.map(seed => ({ id: seed.traceId, project_id: projectIds[seed.project],
-      name: `${prefix}-${seed.key}-root`, created_us: String(start / 1000n), is_deleted: 0 }))));
     for (const row of initialTraces) expect(BigInt(row.version)).toBeGreaterThan(0n);
   } finally { await attach('initial-source-facts', { expectedSpans, initialSpans, initialTraces }); }
   // Score model/serializer + CH schema.py: timestamp text avoids pg Date microsecond loss.
@@ -445,27 +477,29 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
     };
     const verifySaved = async () => {
       const widget = savedWidget!;
-      const rows = await probe.pg('SELECT id,name,dashboard_id,created_by_id,query_config,chart_config,deleted FROM tracer_dashboardwidget WHERE dashboard_id=$1 ORDER BY id', [dashboardId]);
+      // Dashboard has no organization column: models/dashboard.py + migrations/0058.
+      const [rows, dashboards, detail] = await Promise.all([
+        probe.pg('SELECT id,name,dashboard_id,created_by_id,query_config,chart_config,deleted FROM tracer_dashboardwidget WHERE dashboard_id=$1 ORDER BY id', [dashboardId]),
+        probe.pg(`SELECT d.id,d.name,d.workspace_id,d.created_by_id,d.deleted,
+          w.organization_id,w.deleted AS workspace_deleted FROM tracer_dashboard d
+          JOIN accounts_workspace w ON w.id=d.workspace_id WHERE d.id=$1`, [dashboardId]),
+        actor.api.get<{ result: { id: string; name: string; workspace: string; widgets: Widget[] } }>(`${DASHBOARDS}${dashboardId}/`),
+      ]);
       await attach('saved-widget-PG', rows);
       expect(rows).toEqual([{ id: widget.id, name: widgetName, dashboard_id: dashboardId, created_by_id: actor.userId, query_config: canonical, chart_config: originalChart, deleted: false }]);
-      // Dashboard has no organization column: models/dashboard.py + migrations/0058.
-      const dashboards = await probe.pg(`SELECT d.id,d.name,d.workspace_id,d.created_by_id,d.deleted,
-        w.organization_id,w.deleted AS workspace_deleted FROM tracer_dashboard d
-        JOIN accounts_workspace w ON w.id=d.workspace_id WHERE d.id=$1`, [dashboardId]);
       await attach('saved-dashboard-PG', dashboards);
       expect(dashboards).toEqual([{ id: dashboardId, name: dashboardName, workspace_id: actor.workspaceId,
         created_by_id: actor.userId, deleted: false, organization_id: actor.organizationId, workspace_deleted: false }]);
-      const detail = await actor.api.get<{ result: { id: string; name: string; workspace: string; widgets: Widget[] } }>(`${DASHBOARDS}${dashboardId}/`);
       await attach('saved-dashboard-GET', detail);
       expect(detail.result).toMatchObject({ id: dashboardId, name: dashboardName, workspace: actor.workspaceId });
       expect(detail.result.widgets.map(({ id, name, query_config, chart_config }) => ({ id, name, query_config, chart_config })))
         .toEqual([{ id: widget.id, name: widgetName, query_config: canonical, chart_config: originalChart }]);
-      for (const owner of [actor, foreignActor, emptyActor]) {
+      await Promise.all([actor, foreignActor, emptyActor].map(async owner => {
         const path = `${DASHBOARDS}${dashboardId}/widgets/${widget.id}/`, response = await scopeActors.send<Widget>(owner, 'GET', path);
         scopeReceipts.push({ path, scope: scopeOf(owner), ...response }); expect(response.status).toBe(owner === actor ? 200 : 404);
         if (owner === actor) { expect(response.body).toMatchObject({ id: widget.id, name: widgetName });
           expect(response.body.query_config).toEqual(canonical); expect(response.body.chart_config).toEqual(originalChart); }
-      }
+      }));
       await attach('saved-PG-GET', { rows, dashboards, detail, widget });
     };
     const conserveSource = async (name: string) => {
@@ -476,9 +510,10 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
     };
     try {
       await test.step('1 submit three native text trace Scores', async () => {
-        // One seed is a page load plus an annotation drawer, ~25 s on the CI runner; three
-        // under one UI_READY were cut at 60.0 s (run 34917707974). One UI_READY step per seed.
-        for (const seed of [seeds[0], seeds[2], seeds[3]]) await test.step(`seed ${seed.key}`, async () => {
+        // One seed is a page load plus an annotation drawer, ~25 s on the CI runner.
+        // Run actor's two projects (seeds[0], seeds[2]) on `page` concurrently with
+        // foreignActor's independent org/context (seeds[3]) on `foreignPage` (2 pages max).
+        const submitSeed = async (seed: typeof seeds[number], slotIndex: number) => test.step(`seed ${seed.key}`, async () => {
           const owner = actors[seed.project], surface = seed.project === 2 ? foreignPage : page, queue = queues[seed.project];
           const labelId = labelIds[seed.project === 2 ? 1 : 0], projectId = projectIds[seed.project];
           const expected = seeds.filter(row => row.project === seed.project), since = Date.now();
@@ -581,8 +616,19 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
             label_type: 'text', label_settings: { placeholder, min_length: 0, max_length: 500 }, label_allow_notes: false,
             value: { text: mintedA }, value_history: [], score_source: 'human', notes: '', annotator: owner.userId, queue_id: queue.id });
           expect(score.value).toEqual({ text: mintedA }); expect(score.label_settings).toEqual({ placeholder, min_length: 0, max_length: 500 });
-          submissions.push({ seed, receipt }); await attach('native-submissions', submissions);
+          submissions[slotIndex] = { seed, receipt };
         }, { timeout: UI_READY });
+        submissions.length = 3;
+        const settled = await Promise.allSettled([
+          (async () => {
+            await submitSeed(seeds[0], 0);
+            await submitSeed(seeds[2], 1);
+          })(),
+          submitSeed(seeds[3], 2),
+        ]);
+        await attach('native-submissions', submissions.filter(Boolean));
+        const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (rejected) throw rejected.reason;
       });
 
       await test.step('combined PG definitions and latest PG-to-CH Score barrier', async () => {
@@ -611,10 +657,15 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
         try {
           await waitForScoreOutbox(probe, submissions.map(({ receipt }) => receipt.body!.result.scores[0].id), attach);
           await expect.poll(async () => {
-            initialCHScores = await readCH();
-            return { scores: initialCHScores.map(semanticScore), labels: await probe.pg(labelSql, [labelName, labelIds]),
-              queues: await probe.pg(queueSql, [projectIds, queues.map(row => row.id)]), links: await probe.pg(linkSql, [queues.map(row => row.id)]) };
-          }, POLL.CDC_VISIBLE).toEqual({ scores: initialScores, labels: initialLabels, queues: initialQueues, links: initialLinks });
+            const [chScores, labels, qRows, links] = await Promise.all([
+              readCH(),
+              probe.pg(labelSql, [labelName, labelIds]),
+              probe.pg(queueSql, [projectIds, queues.map(row => row.id)]),
+              probe.pg(linkSql, [queues.map(row => row.id)]),
+            ]);
+            initialCHScores = chScores;
+            return { scores: initialCHScores.map(semanticScore), labels, queues: qRows, links };
+          }, CDC_POLL).toEqual({ scores: initialScores, labels: initialLabels, queues: initialQueues, links: initialLinks });
           for (const row of initialCHScores) expect(BigInt(row.version)).toBeGreaterThan(0n);
           expect(initialScores.find(row => row.trace_id === seeds[0].traceId)!.value.text).toBe(EXPECTED_STORED_PRIMARY_TEXT);
           expect(semanticScore(initialCHScores.find(row => row.trace_id === seeds[0].traceId)!).value.text).toBe(EXPECTED_STORED_PRIMARY_TEXT);
@@ -662,7 +713,7 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
           await page.locator(`p[title="${property.display_name}"]`).locator('../..').locator('.MuiChip-clickable').click();
           await page.getByText(index ? 'Distinct Count' : 'Count', { exact: true }).last().click();
         }
-        for (const owner of [actor, foreignActor, emptyActor]) {
+        await Promise.all([actor, foreignActor, emptyActor].map(async owner => {
           const input = { cursor_mode: true, category: 'annotation_metric', search: labelName, role: 'metric', page_size: 25 };
           const response = await scopeActors.send<CatalogBody>(owner, 'POST', METRICS, input);
           scopeReceipts.push({ path: METRICS, input, scope: scopeOf(owner), ...response });
@@ -673,23 +724,23 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
             const row = response.body.result.metrics[index]; expect(row).toMatchObject(property);
             expect(row).not.toHaveProperty('choices'); expect(row).not.toHaveProperty('choice_options');
           }
-        }
+        }));
       }, { timeout: UI_READY });
 
       await test.step('4 select primary Project and prove positive and empty scopes', async () => {
         await queryAfter('primary-unfiltered', configFor(), { ...positive, traces: 2, grouped: false }, selectProject);
-        for (const control of [
+        await Promise.all([
           { owner: actor, project: projectIds[1], label: labelIds[0], value: 1, traces: 1, day: scoreDay(seeds[2].traceId), name: 'sibling' },
           { owner: foreignActor, project: projectIds[2], label: labelIds[1], value: 1, traces: 1, day: scoreDay(seeds[3].traceId), name: 'foreign' },
           { owner: emptyActor, project: null, label: labelIds[0], value: null, traces: null, day: positive.scoreDay, name: 'empty' },
-        ]) {
+        ].map(async control => {
           const input = configFor(undefined, false, control.project, control.label), startedAt = Date.now();
           const response = await scopeActors.send<QueryBody>(control.owner, 'POST', QUERY, input);
           const receipt: Receipt<QueryBody> = { ...response, path: QUERY, method: 'POST', input, scope: scopeOf(control.owner), authorized: true,
             startedAt, endedAt: Date.now(), settled: true };
           scopeReceipts.push(receipt); await attach(`scope-${control.name}-query`, receipt);
           assertResult(receipt, input, { value: control.value, traces: control.traces, scoreDay: control.day, grouped: false });
-        }
+        }));
       }, { timeout: UI_READY });
 
       await test.step('5 Specify exact A, prove disjoint B and substring C empty, and restore grouped A', async () => {
@@ -710,18 +761,19 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
         expect([...verifiedTextSearches].sort()).toEqual([mintedA, mintedB, mintedC].sort());
         // Text has no configured choices. Empty VALUES alone is not positive isolation
         // evidence; catalog identities, typed Scores and scoped query controls supply it.
-        for (const control of [
+        const valueControls = [
           { owner: actor, project: '', label: labelIds[0] }, { owner: actor, project: projectIds[0], label: labelIds[0] },
           { owner: actor, project: projectIds[1], label: labelIds[0] }, { owner: foreignActor, project: projectIds[2], label: labelIds[1] },
           { owner: emptyActor, project: '', label: labelIds[0] }, { owner: actor, project: '', label: labelIds[1] },
           { owner: foreignActor, project: '', label: labelIds[0] },
-        ]) {
+        ];
+        await runPool(valueControls, API_CONCURRENCY, async control => {
           const input = { property_id: `annotation:${control.label}`, metric_name: control.label, metric_type: 'annotation_metric',
             source: 'traces', project_ids: control.project, page_size: 10 };
           const response = await scopeActors.send<ValueBody>(control.owner, 'POST', VALUES, input);
           scopeReceipts.push({ path: VALUES, input, scope: scopeOf(control.owner), ...response }); expect(response.status).toBe(200);
           expect(response.body.result).toEqual(emptyTextValues);
-        }
+        });
       }, { timeout: UI_READY });
 
       await test.step('6 save canonical binding and verify persisted Table and ownership', async () => {
@@ -740,9 +792,16 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
       await test.step('8 reopen exact controls and values and conserve all versions', async () => {
         await queryAfter('reopen', canonical, positive, () => page.locator(`[data-widget-id="${savedWidget!.id}"]`).getByText(widgetName, { exact: true }).click(), false, true);
         await assertControls(); await verifySaved(); await conserveSource('final-source-conservation');
-        const finalScores = await readPG(), finalCHScores = await readCH(), finalLabels = await probe.pg(labelSql, [labelName, labelIds]);
-        const finalQueues = await probe.pg(queueSql, [projectIds, queues.map(row => row.id)]), finalLinks = await probe.pg(linkSql, [queues.map(row => row.id)]);
-        const finalItems = await probe.pg(itemSql, [queues.map(row => row.id)]);
+        const [finalScores, finalCHScores, finalLabels] = await Promise.all([
+          readPG(),
+          readCH(),
+          probe.pg(labelSql, [labelName, labelIds]),
+        ]);
+        const [finalQueues, finalLinks, finalItems] = await Promise.all([
+          probe.pg(queueSql, [projectIds, queues.map(row => row.id)]),
+          probe.pg(linkSql, [queues.map(row => row.id)]),
+          probe.pg(itemSql, [queues.map(row => row.id)]),
+        ]);
         await attach('final-definition-score-version-conservation', { initialScores, finalScores, initialCHScores, finalCHScores,
           initialLabels, finalLabels, initialQueues, finalQueues, initialLinks, finalLinks, initialItems, finalItems });
         expect(finalScores).toEqual(initialScores); expect(finalCHScores).toEqual(initialCHScores); expect(finalCHScores.map(semanticScore)).toEqual(initialScores);
@@ -754,5 +813,5 @@ test('DASH-E2E-012: a saved trace annotation widget retains exact text membershi
       await attach('native-request-states', receipts.map(({ body, ...head }) => head));
       await attach('native-reads-writes-scope', { receipts, scopeReceipts });
     }
-  } finally { await context.close(); await foreignContext.close(); }
+  } finally { await Promise.allSettled([context.close(), foreignContext.close()]); }
 });

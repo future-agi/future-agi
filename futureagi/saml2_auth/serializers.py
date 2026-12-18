@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from saml2_auth.models import SAMLMetadataModel
+from tfc.utils.email_fields import IDNAEmailField
 
 
 class SAMLSerializer(serializers.ModelSerializer):
@@ -65,15 +66,20 @@ class SAMLIDPUploadDetailResponseSerializer(serializers.Serializer):
 
 
 class SAMLIDPLoginQuerySerializer(serializers.Serializer):
-    email = serializers.EmailField()
+    email = IDNAEmailField()
     next = serializers.CharField(required=False, allow_blank=True)
 
 
 class SAMLAuthLoginQuerySerializer(serializers.Serializer):
     provider = serializers.ChoiceField(choices=("google", "github", "microsoft"))
     onboarding_token = serializers.CharField(required=False, allow_blank=True)
+    select_account = serializers.BooleanField(required=False, default=False)
 
 
 class SAMLOAuthCallbackQuerySerializer(serializers.Serializer):
     code = serializers.CharField(required=False, allow_blank=True)
     state = serializers.CharField(required=False, allow_blank=True)
+
+
+class GoogleOAuthCallbackQuerySerializer(SAMLOAuthCallbackQuerySerializer):
+    error = serializers.CharField(required=False, allow_blank=True)

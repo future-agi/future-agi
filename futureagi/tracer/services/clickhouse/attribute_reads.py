@@ -22,7 +22,7 @@ import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -597,6 +597,20 @@ def validate_attribute_key(value: Any) -> str:
         raise InvalidAttributeKey(str(exc)) from exc
 
 
+def _refuse_promoted_attribute(key: str, *, surface: str, project_ids: Any) -> None:
+    """A value read of a promoted content key or a compaction sentinel.
+
+    On items_v1 rows the promoted key's value lives in trajectory items and
+    the sentinels are not span data, so the stored ``attributes_extra`` JSON
+    cannot answer it. While the store is readable this raises the typed 503
+    instead of returning values that miss compacted spans."""
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    refuse_promoted_attribute_sql(key, surface=surface, project_ids=project_ids)
+
+
 def validate_attribute_search(value: Any) -> str:
     """Validate a literal UTF-8 contains-search term."""
 
@@ -813,7 +827,7 @@ _CANDIDATE_SQL = """
         toString(id) AS id,
         start_time
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -836,7 +850,7 @@ _STRATIFIED_CANDIDATE_SQL = """
         start_time,
         toUInt64(1) AS sample_size
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -862,7 +876,7 @@ _ORDERED_CANDIDATE_SQL = """
         toString(id) AS id,
         start_time
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -884,7 +898,7 @@ _ORDERED_STRATIFIED_CANDIDATE_SQL = """
         start_time,
         toUInt64(1) AS sample_size
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -911,7 +925,7 @@ _TYPED_VALUE_CANDIDATE_SQL = """
         start_time,
         toUInt64(_version) AS candidate_version
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -934,7 +948,7 @@ _ORDERED_TYPED_VALUE_CANDIDATE_SQL = """
         start_time,
         toUInt64(_version) AS candidate_version
     FROM spans AS attribute_source
-    PREWHERE project_id IN %(project_ids)s
+    PREWHERE attribute_source.project_id IN %(project_ids)s
       AND start_time >= fromUnixTimestamp64Micro(%(segment_start_us)s)
       AND start_time < fromUnixTimestamp64Micro(%(segment_end_us)s)
     WHERE is_deleted = 0
@@ -1018,7 +1032,8 @@ _LATEST_TARGET_SQL = """
         tupleElement(latest_state, 12) AS legacy_present,
         tupleElement(latest_state, 13) AS legacy_value_raw,
         lower(hex(SHA256(tupleElement(latest_state, 13))))
-            AS legacy_value_fingerprint
+            AS legacy_value_fingerprint{trajectory_select},
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1038,10 +1053,11 @@ _LATEST_TARGET_SQL = """
                     mapContains(attrs_bool, %(attribute_key)s),
                     attrs_bool[%(attribute_key)s],
                     JSONHas(attributes_extra, %(attribute_key)s),
-                    JSONExtractRaw(attributes_extra, %(attribute_key)s)
+                    JSONExtractRaw(attributes_extra, %(attribute_key)s){trajectory_tuple}
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
@@ -1061,7 +1077,8 @@ _LATEST_TYPED_TARGET_SQL = """
         tupleElement(latest_state, 4) AS number_present,
         tupleElement(latest_state, 5) AS number_value,
         tupleElement(latest_state, 6) AS boolean_present,
-        tupleElement(latest_state, 7) AS boolean_value
+        tupleElement(latest_state, 7) AS boolean_value,
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1080,7 +1097,8 @@ _LATEST_TYPED_TARGET_SQL = """
                     attrs_bool[%(attribute_key)s]
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
@@ -1098,7 +1116,8 @@ _LATEST_JSON_TARGET_SQL = """
         tupleElement(latest_state, 2) AS legacy_present,
         tupleElement(latest_state, 3) AS legacy_value_raw,
         lower(hex(SHA256(tupleElement(latest_state, 3))))
-            AS legacy_value_fingerprint
+            AS legacy_value_fingerprint,
+        has_resource_mark
     FROM
     (
         SELECT
@@ -1113,13 +1132,28 @@ _LATEST_JSON_TARGET_SQL = """
                     JSONExtractRaw(attributes_extra, %(attribute_key)s)
                 ),
                 _version
-            ) AS latest_state
+            ) AS latest_state,
+            max({resource_mark}) AS has_resource_mark
         FROM spans AS attribute_source
         PREWHERE project_id IN %(project_ids)s
           AND ({candidate_predicate})
         GROUP BY project_id, trace_id, id, start_time
     )
 """
+
+# The latest-state replays that hydrate an attribute's values. A value read
+# (``read_values``, ``read_value_cursor_page``) passes the rows of each through
+# the recording gate before any count or cursor reads them.
+_VALUE_TARGET_SQLS = (
+    _LATEST_TARGET_SQL,
+    _LATEST_TYPED_TARGET_SQL,
+    _LATEST_JSON_TARGET_SQL,
+)
+# The text lanes of a replayed row: whether it holds the value, and the value.
+_TEXT_VALUE_LANES = (
+    ("string_present", "string_value"),
+    ("legacy_present", "legacy_value_raw"),
+)
 
 # Certify candidate versions and tombstones without reading any Map subcolumn.
 # The candidate query already proved that its raw row had the requested key;
@@ -1162,7 +1196,7 @@ _LATEST_BROWSE_SQL = """
         tupleElement(latest_state, 6) AS string_keys,
         tupleElement(latest_state, 7) AS number_keys,
         tupleElement(latest_state, 8) AS boolean_keys,
-        tupleElement(latest_state, 9) AS attributes_extra
+        tupleElement(latest_state, 9) AS attributes_extra{trajectory_select}
     FROM
     (
         SELECT
@@ -1178,7 +1212,7 @@ _LATEST_BROWSE_SQL = """
                     attrs_string.keys,
                     attrs_number.keys,
                     attrs_bool.keys,
-                    attributes_extra
+                    attributes_extra{trajectory_tuple}
                 ),
                 _version
             ) AS latest_state
@@ -1188,6 +1222,125 @@ _LATEST_BROWSE_SQL = """
         GROUP BY project_id, trace_id, id, start_time
     )
 """
+
+# Stands in for a promoted string value whose type alone is needed.
+_PROMOTED_STRING_VALUE = "promoted"
+
+
+def _sentinel_keys() -> tuple[str, ...]:
+    from tracer.services.clickhouse.v2.trajectory_sql import SENTINEL_KEYS
+
+    return SENTINEL_KEYS
+
+
+# The tuple width before ``{trajectory_tuple}`` in each JSON-lane replay.
+_TRAJECTORY_TUPLE_BASE = {"target": 13, "browse": 9}
+
+
+def _trajectory_key_fields() -> tuple[tuple[str, str], ...]:
+    """Latest-state fields that say, for an items_v1 row, which attribute
+    each promoted-key sentinel stands for and what JSON family its value is.
+
+    ``promoted_*_head`` is the start of the side template's first literal
+    gap, read only when the JSON sentinel is set: the collector extracts a
+    side only when its payload is a JSON array or object and every slot lies
+    inside it, so that gap starts with the payload's ``[`` or ``{``.
+    """
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ENCODING_ITEMS_V1,
+        SENTINEL_PROMOTED_INPUT_JSON,
+        SENTINEL_PROMOTED_INPUT_KEY,
+        SENTINEL_PROMOTED_OUTPUT_JSON,
+        SENTINEL_PROMOTED_OUTPUT_KEY,
+    )
+
+    items_v1 = f"payload_encoding = '{ENCODING_ITEMS_V1}'"
+    fields: list[tuple[str, str]] = [("payload_encoding", "payload_encoding")]
+    for side, key_sentinel, json_sentinel, envelope_side in (
+        ("input", SENTINEL_PROMOTED_INPUT_KEY, SENTINEL_PROMOTED_INPUT_JSON, "in"),
+        ("output", SENTINEL_PROMOTED_OUTPUT_KEY, SENTINEL_PROMOTED_OUTPUT_JSON, "out"),
+    ):
+        is_json = f"JSONExtractBool(attributes_extra, '{json_sentinel}')"
+        fields += [
+            (
+                f"if({items_v1}, "
+                f"JSONExtractString(attributes_extra, '{key_sentinel}'), '')",
+                f"promoted_{side}_key",
+            ),
+            (f"if({items_v1}, {is_json}, 0)", f"promoted_{side}_json"),
+            (
+                f"if({items_v1} AND {is_json}, leftUTF8(JSONExtractString("
+                f"payload_envelope, '{envelope_side}', 'g', 1), 64), '')",
+                f"promoted_{side}_head",
+            ),
+        ]
+    return tuple(fields)
+
+
+def _trajectory_columns_readable() -> bool:
+    """Whether the spans table has the trajectory columns (READY or KILLED;
+    key discovery needs no item, so KILLED reads like READY). An unknown
+    read state keeps the dev statement, as the voice list does, rather than
+    failing key discovery."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        trajectory_read_state,
+    )
+
+    try:
+        return trajectory_read_state().projects_pointers
+    except TrajectoryHydrationUnavailable as exc:
+        logger.warning("attribute_key_trajectory_state_unknown", error_code=exc.code)
+        return False
+
+
+def _promoted_key_candidate_sql(exact_key: str) -> str:
+    """An exact-key candidate clause for an items_v1 row whose sentinel names
+    ``exact_key`` (the stored JSON no longer has it). Empty for a key the
+    collector never promotes, or while the trajectory columns do not exist."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        ENCODING_ITEMS_V1,
+        SENTINEL_PROMOTED_INPUT_KEY,
+        SENTINEL_PROMOTED_OUTPUT_KEY,
+    )
+    from tracer.services.clickhouse.v2.trajectory_sql import PROMOTED_KEYS
+
+    if exact_key not in PROMOTED_KEYS or not _trajectory_columns_readable():
+        return ""
+    return (
+        f"(payload_encoding = '{ENCODING_ITEMS_V1}' AND ("
+        f"JSONExtractString(attributes_extra, '{SENTINEL_PROMOTED_INPUT_KEY}') "
+        "= %(attribute_key)s OR "
+        f"JSONExtractString(attributes_extra, '{SENTINEL_PROMOTED_OUTPUT_KEY}') "
+        "= %(attribute_key)s))"
+    )
+
+
+def _trajectory_key_projection(template: str) -> dict[str, str]:
+    """Format arguments for a JSON-lane latest-state replay.
+
+    Empty (the dev statement) unless the trajectory columns exist; an
+    unknown read state also keeps the dev statement, as the voice list does,
+    rather than failing key discovery.
+    """
+    if template not in (_LATEST_TARGET_SQL, _LATEST_BROWSE_SQL):
+        return {"trajectory_tuple": "", "trajectory_select": ""}
+    if not _trajectory_columns_readable():
+        return {"trajectory_tuple": "", "trajectory_select": ""}
+    base = _TRAJECTORY_TUPLE_BASE[
+        "target" if template == _LATEST_TARGET_SQL else "browse"
+    ]
+    fields = _trajectory_key_fields()
+    return {
+        "trajectory_tuple": "".join(
+            f",\n                    {expr}" for expr, _ in fields
+        ),
+        "trajectory_select": "".join(
+            f",\n        tupleElement(latest_state, {base + index}) AS {alias}"
+            for index, (_expr, alias) in enumerate(fields, start=1)
+        ),
+    }
+
 
 _LATEST_TYPED_BROWSE_SQL = """
     SELECT
@@ -1265,6 +1418,33 @@ class AttributeReadSelector:
     the wall governs admission between public statements, not statement aborts.
     Standalone diagnostics and benchmarks can explicitly opt out of application
     policy; an injected executor retains its own execution policy.
+
+    A value read serves a value that holds a URL only where the recording
+    verdict of the value's trace keeps it, read in ``organization`` (unknown
+    where none is given): see ``_withhold_recording_values``.
+
+    That check is its own read, and by default it runs inside what is left of
+    the operation's wall. A caller that owns a longer wall of its own passes it
+    as ``recording_check_deadline``: the check then gets what is left of that
+    wall less ``recording_check_reserve_ms`` (kept for what the caller does
+    after the value read), and the operation's wall is moved forward by the
+    time the check took, so the statements after it are not charged for it.
+    The attribute statements keep the operation's wall.
+
+    The lookups and evidence of that check are kept in a memo of the selector,
+    or in the one the caller passes as ``recording_memo`` to share them with
+    the selectors of the same request (one organization): an entry is a fact
+    that was read, or a trace served in strict mode (withheld); a read that
+    fails stores nothing, so it is asked again.
+
+    A caller that grounds several fields in one request may ask one evidence
+    read for all of them (``recording_keys_sink``): a selector given a set
+    reads its values as usual, but where its recording check would read
+    evidence it adds the trace keys it would ask to the set and reads none; it
+    reaches no verdict and every value that holds a URL is left out, so what
+    it returns is for the caller to discard. The caller then reads the
+    evidence of the collected keys once, into the shared memo, and reads the
+    values again with selectors that were not given a set.
     """
 
     def __init__(
@@ -1275,9 +1455,14 @@ class AttributeReadSelector:
         wall_timeout_ms: int = ATTRIBUTE_READ_WALL_TIMEOUT_MS,
         clock: Callable[[], float] = time.monotonic,
         typed_only: bool = False,
+        organization: Any = None,
         json_attribute_mode: JsonAttributeMode | None = None,
         application_read: bool = True,
         retained_lookup_deadline: ReadDeadline | None = None,
+        recording_check_deadline: ReadDeadline | None = None,
+        recording_check_reserve_ms: int = 0,
+        recording_memo: dict[Any, Any] | None = None,
+        recording_keys_sink: set[tuple[str, str]] | None = None,
     ):
         if not isinstance(application_read, bool):
             raise TypeError("Application read mode must be bool")
@@ -1285,6 +1470,11 @@ class AttributeReadSelector:
             application_read=application_read
         )
         self._retained_lookup_deadline = retained_lookup_deadline
+        # The caller's own wall for the recording check of a value read, and
+        # what it keeps back for its work after the read; unset, the check
+        # runs inside this selector's operation wall.
+        self._recording_check_deadline = recording_check_deadline
+        self._recording_check_reserve_ms = max(int(recording_check_reserve_ms), 0)
         self._clock = clock
         self._wall_timeout_seconds = max(int(wall_timeout_ms), 1) / 1000
         self._deadline: float | None = None
@@ -1293,6 +1483,25 @@ class AttributeReadSelector:
         self._last_query_time_ms: float | None = None
         self._last_query_read_rows: int | None = None
         self._last_query_read_bytes: int | None = None
+        # The request's organization, for the recording verdict of a trace
+        # whose values hold a URL, and the lookups and evidence asked for it,
+        # kept for every operation of this selector. A caller that reads for
+        # several selectors in one request, all in the one organization, passes
+        # one memo for them (``recording_memo``), so a trace one of them read is
+        # not read again by the next. Every lookup of an organization carries
+        # its id in its key. Not given, the selector's own.
+        self._organization = organization
+        self._recording_memo: dict[Any, Any] = (
+            {} if recording_memo is None else recording_memo
+        )
+        # Where given, the recording check of a value read only collects the
+        # trace keys it would read evidence for (see the class docstring);
+        # unset, it reads them.
+        self._recording_keys_sink = recording_keys_sink
+        # Set by a value read for its own operation: whether replayed values
+        # pass the recording gate, and whether a verdict was not reached.
+        self._gates_values = False
+        self._values_unverified = False
         # ``typed_only`` remains the compatibility switch for callers that
         # must never touch the JSON overflow.  Filter pickers opt into
         # ``structured`` explicitly: bounded predicates support JSON array and
@@ -1317,6 +1526,10 @@ class AttributeReadSelector:
     @property
     def executor(self) -> V2AttributeQueryExecutor:
         return self._executor
+
+    @property
+    def recording_keys_sink(self) -> set[tuple[str, str]] | None:
+        return self._recording_keys_sink
 
     @property
     def query_count(self) -> int:
@@ -1414,6 +1627,187 @@ class AttributeReadSelector:
         self._last_query_time_ms = None
         self._last_query_read_rows = None
         self._last_query_read_bytes = None
+        self._gates_values = False
+        self._values_unverified = False
+
+    def _begin_value_operation(self, *, continue_operation: bool = False) -> None:
+        """Start a value read's operation (or continue the current one), with
+        its replayed values passed through the recording gate."""
+
+        if not continue_operation or self._deadline is None:
+            self._begin_operation()
+        self._gates_values = True
+        self._values_unverified = False
+
+    def _with_recording_verdicts(
+        self, metadata: AttributeReadMetadata
+    ) -> AttributeReadMetadata:
+        """``metadata`` of a value read, incomplete where the recording verdict
+        of a value's trace was not reached and its value was left out."""
+
+        if not self._values_unverified:
+            return metadata
+        return replace(
+            metadata,
+            query_complete=False,
+            query_status="degraded",
+            query_error_code="query_failed",
+        )
+
+    def _withhold_recording_values(
+        self, rows: list[dict[str, Any]], attribute_key: str
+    ) -> None:
+        """Leave out, in place, every value that holds a URL of a row whose
+        trace is withheld, before any count or cursor reads the rows.
+
+        A value holds a URL where strict mode would change it
+        (``strict_mode_value``). Its trace is decided by every physical row
+        of it (``read_trace_evidence``), with its own executor
+        (``evidence_execute``), statements and settings, under what is left
+        of this operation's wall or, where the caller gave
+        ``recording_check_deadline``, what is left of that wall less the
+        reserve (see the class docstring); none of its statements counts toward
+        ``query_count``. The read runs only where the organization has any
+        simulation call or is unknown, or such a value names a call or a
+        simulation mark (``spans_may_link_a_call``), or a row's span has a
+        resource path that is a simulation mark or link key; elsewhere every
+        value is served. A value left out reads as empty: its row is consumed, and no
+        other lane of it is read in its place. Where no verdict is reached
+        (a read or lookup that fails), every such value is left out and the
+        operation is reported incomplete (``_with_recording_verdicts``).
+        """
+
+        held: list[tuple[dict[str, Any], tuple[str, ...]]] = []
+        for row in rows:
+            if int(row.get("is_deleted") or 0):
+                continue
+            lanes = tuple(
+                lane
+                for present, lane in _TEXT_VALUE_LANES
+                if row.get(present) and _value_holds_a_url(row.get(lane))
+            )
+            if lanes:
+                held.append((row, lanes))
+        if not held:
+            return
+        keys = [_row_trace_key(row) for row, _ in held]
+        withheld = self._withheld_trace_keys(
+            [{attribute_key: row.get(lanes[0])} for row, lanes in held],
+            keys,
+            resource_marked=any(row.get("has_resource_mark") for row, _ in held),
+        )
+        for (row, lanes), key in zip(held, keys, strict=True):
+            if withheld is not None and key not in withheld:
+                continue
+            for lane in lanes:
+                if lane == "string_value":
+                    # Still present, so the row is consumed as holding the key.
+                    row["string_value"] = ""
+                else:
+                    row["legacy_present"] = 0
+                    row["legacy_value_raw"] = ""
+
+    def _withheld_trace_keys(
+        self,
+        values: list[dict[str, Any]],
+        keys: list[tuple[str, str] | None],
+        *,
+        resource_marked: bool = False,
+    ) -> set[tuple[str, str] | None] | None:
+        """Which of ``keys`` (each row's trace) the recording gate withholds,
+        given ``values`` (each row's value under its key); ``None`` where no
+        verdict is reached. Where the read runs, a row with no trace key
+        cannot be checked and is withheld; where it does not, none is.
+        ``resource_marked`` says a row's span has a resource path that is a
+        simulation mark or link key: the read then runs whatever the
+        organization holds, and its evidence decides.
+
+        A selector given ``recording_keys_sink`` reads no evidence where the
+        read would run: it adds ``trace_keys`` to the sink and withholds every
+        row, with no verdict, so that the rows it hands back hold no URL. Its
+        wall and ``_values_unverified`` are left as they are."""
+
+        from tracer.services import simulation_recordings as recordings
+
+        trace_keys = list(dict.fromkeys(key for key in keys if key is not None))
+        withheld: set[tuple[str, str] | None] = {None} if None in keys else set()
+        try:
+            if not resource_marked and not recordings.spans_may_link_a_call(
+                self._organization,
+                [(value, None) for value in values],
+                self._recording_memo,
+            ):
+                return set()
+            if not trace_keys:
+                return withheld
+            if self._recording_keys_sink is not None:
+                self._recording_keys_sink.update(trace_keys)
+                withheld.update(trace_keys)
+                return withheld
+            assert self._deadline is not None
+            check_deadline = self._recording_check_deadline
+            if check_deadline is None:
+                remaining_ms = int((self._deadline - self._clock()) * 1000)
+            else:
+                # The caller's wall, less what it keeps back: raises where
+                # less than the floor of it is left.
+                remaining_ms = (
+                    check_deadline.remaining_ms() - self._recording_check_reserve_ms
+                )
+            if remaining_ms < 25:
+                raise ReadDeadlineExceeded("Attribute read deadline exceeded")
+            check_started = self._clock()
+            try:
+                evidence = recordings.read_trace_evidence(
+                    trace_keys,
+                    execute=recordings.evidence_execute,
+                    deadline=ReadDeadline.start(remaining_ms),
+                    memo=self._recording_memo,
+                )
+            finally:
+                if check_deadline is not None:
+                    self._credit_recording_check(check_started, check_deadline)
+            gate = recordings.TracePageRecordingGate(
+                self._organization,
+                values,
+                keys,
+                evidence=evidence,
+                memo=self._recording_memo,
+            )
+            withheld.update(key for key in trace_keys if gate.withholds_trace(key))
+            return withheld
+        except (
+            ReadDeadlineExceeded,
+            recordings.TraceEvidenceUnavailable,
+            recordings.RecordingLookupUnavailable,
+        ) as exc:
+            logger.warning(
+                "attribute_value_recording_verdict_unavailable",
+                error_type=type(exc).__name__,
+                traces=len(trace_keys),
+            )
+            self._values_unverified = True
+            return None
+
+    def _credit_recording_check(
+        self, check_started: float, check_deadline: ReadDeadline
+    ) -> None:
+        """Move this operation's wall forward by the time the recording check
+        took (read on this selector's clock from ``check_started``), so the
+        statements after it are not charged for it. Never past what is left of
+        ``check_deadline`` less the reserve, and never back."""
+
+        if self._deadline is None:
+            return
+        now = self._clock()
+        took = max(now - check_started, 0.0)
+        left_ms = (
+            check_deadline.total_ms
+            - check_deadline.elapsed_ms()
+            - self._recording_check_reserve_ms
+        )
+        ceiling = now + left_ms / 1000
+        self._deadline = max(self._deadline, min(self._deadline + took, ceiling))
 
     def _execute(
         self,
@@ -1634,6 +2028,9 @@ class AttributeReadSelector:
             return sql
         params["scope_project_id"] = project_ids[0]
         return sql.replace(
+            "attribute_source.project_id IN %(project_ids)s",
+            "attribute_source.project_id = toUUID(%(scope_project_id)s)",
+        ).replace(
             "project_id IN %(project_ids)s",
             "attribute_source.project_id = toUUID(%(scope_project_id)s)",
         )
@@ -1993,8 +2390,14 @@ class AttributeReadSelector:
         }
         if attribute_key is not None:
             params["attribute_key"] = attribute_key
+        from tracer.services import simulation_recordings as recordings
+
         replay_sql = self._single_project_scope_sql(
-            sql.format(candidate_predicate=candidate_predicate),
+            sql.format(
+                candidate_predicate=candidate_predicate,
+                resource_mark=recordings.recording_resource_path_sql(),
+                **_trajectory_key_projection(sql),
+            ),
             project_ids,
             params,
         )
@@ -2009,6 +2412,16 @@ class AttributeReadSelector:
             raise IncompleteLatestStateReplay(
                 "Attribute candidate latest-state replay was incomplete"
             )
+        if (
+            self._gates_values
+            and attribute_key is not None
+            and sql in _VALUE_TARGET_SQLS
+        ):
+            # After the latest-state replay, before any count or cursor.
+            self._withhold_recording_values(rows, attribute_key)
+        for row in rows:
+            # The flag only starts the evidence read; no row serves it.
+            row.pop("has_resource_mark", None)
         return rows
 
     def _verify_latest_typed_values(
@@ -2556,6 +2969,12 @@ class AttributeReadSelector:
         raw_extra = (
             row.get("attributes_extra") if json_attribute_mode != "none" else None
         )
+        promoted = (
+            cls._items_v1_promoted(row, json_attribute_mode=json_attribute_mode)
+            if json_attribute_mode != "none"
+            else None
+        )
+        stored_keys: set[str] = set()
         if raw_extra not in (None, "", "{}"):
             try:
                 extra = (
@@ -2564,9 +2983,14 @@ class AttributeReadSelector:
             except (TypeError, ValueError, json.JSONDecodeError):
                 extra = {}
             if isinstance(extra, dict):
+                stored_keys = {str(raw_key) for raw_key in extra}
                 for raw_key, raw_value in extra.items():
                     key = str(raw_key)
                     if not key or key in keys:
+                        continue
+                    if promoted is not None and key in _sentinel_keys():
+                        # An items_v1 row's compaction sentinel is not an
+                        # attribute of the span.
                         continue
                     decoded = cls._decode_json_attribute(
                         raw_value,
@@ -2577,7 +3001,115 @@ class AttributeReadSelector:
                         keys[key] = decoded[0]
                     elif json_attribute_mode == "scalars":
                         unsupported_value_seen = True
+        for key, promoted_type, unsupported in promoted or ():
+            # The attribute an items_v1 row's sentinel stands for, typed as
+            # the hydrated span would type it.
+            if key in keys or key in stored_keys:
+                continue
+            if promoted_type is not None:
+                keys[key] = promoted_type
+            elif unsupported:
+                unsupported_value_seen = True
         return keys, unsupported_value_seen
+
+    @classmethod
+    def _items_v1_promoted(
+        cls,
+        row: dict[str, Any],
+        *,
+        json_attribute_mode: JsonAttributeMode,
+    ) -> list[tuple[str, AttributeType | None, bool]] | None:
+        """The attributes an items_v1 row's promoted-key sentinels stand for.
+
+        ``None`` for any other row, and for a row replayed without the
+        trajectory fields (the store is not readable): its keys are exactly
+        the stored ones. Otherwise one ``(key, type, unsupported)`` per named
+        attribute. ``type`` is what the JSON contract gives the hydrated
+        value (``None`` when this mode does not list it); ``unsupported`` is
+        the legacy scalar-mode degraded signal, and is also set when the
+        value's JSON family is not provable (an unreadable template).
+
+        The value itself is never needed: without the JSON sentinel it was a
+        string (the side's text); with it, the side's JSON, which the
+        collector only extracts from an array or object.
+        """
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            ENCODING_ITEMS_V1,
+        )
+
+        if row.get("payload_encoding") != ENCODING_ITEMS_V1:
+            return None
+        promoted: list[tuple[str, AttributeType | None, bool]] = []
+        for side in ("input", "output"):
+            key = row.get(f"promoted_{side}_key")
+            if not isinstance(key, str) or not key:
+                continue
+            value: Any
+            if bool(row.get(f"promoted_{side}_json")):
+                head = str(row.get(f"promoted_{side}_head") or "").lstrip()[:1]
+                if head not in ("{", "["):
+                    promoted.append((key, None, True))
+                    continue
+                value = {} if head == "{" else []
+            else:
+                value = _PROMOTED_STRING_VALUE
+            decoded = cls._decode_json_attribute(
+                value, mode=json_attribute_mode, json_encoded=False
+            )
+            promoted.append(
+                (
+                    key,
+                    None if decoded is None else decoded[0],
+                    decoded is None and json_attribute_mode == "scalars",
+                )
+            )
+        return promoted
+
+    @classmethod
+    def _decode_target_key(
+        cls,
+        row: dict[str, Any],
+        exact_key: str,
+        *,
+        json_attribute_mode: JsonAttributeMode,
+    ) -> tuple[tuple[AttributeType, Any] | None, bool]:
+        """An exact-key latest-state row's ``(decoded, unsupported)`` for key
+        discovery, where only the decoded type is used.
+
+        A row that is not items_v1 decodes exactly as ``_decode_target_value``
+        (value readers keep using that). On an items_v1 row a typed Map still
+        wins, a sentinel key is not an attribute, and a promoted key the
+        stored JSON lacks is present when a sentinel names it.
+        """
+        promoted = (
+            cls._items_v1_promoted(row, json_attribute_mode=json_attribute_mode)
+            if json_attribute_mode != "none"
+            else None
+        )
+        typed = any(
+            bool(row.get(field))
+            for field in ("string_present", "number_present", "boolean_present")
+        )
+        if (
+            promoted is None
+            or typed
+            or (bool(row.get("legacy_present")) and exact_key not in _sentinel_keys())
+        ):
+            decoded = cls._decode_target_value(
+                row, json_attribute_mode=json_attribute_mode
+            )
+            unsupported = (
+                json_attribute_mode != "none"
+                and decoded is None
+                and cls._target_value_is_unsupported(
+                    row, json_attribute_mode=json_attribute_mode
+                )
+            )
+            return decoded, unsupported
+        for key, attr_type, unsupported in promoted:
+            if key == exact_key:
+                return (None if attr_type is None else (attr_type, None)), unsupported
+        return None, False
 
     @classmethod
     def _target_value_is_unsupported(
@@ -2743,18 +3275,12 @@ class AttributeReadSelector:
                     latest_keys.pop(identity, None)
                     continue
                 if exact_key is not None:
-                    decoded = self._decode_target_value(
+                    decoded, unsupported = self._decode_target_key(
                         row,
+                        exact_key,
                         json_attribute_mode=json_mode,
                     )
-                    if (
-                        json_mode != "none"
-                        and decoded is None
-                        and self._target_value_is_unsupported(
-                            row,
-                            json_attribute_mode=json_mode,
-                        )
-                    ):
+                    if unsupported:
                         truncated = True
                     if decoded is None:
                         latest_keys.setdefault(identity, {})
@@ -3132,9 +3658,12 @@ class AttributeReadSelector:
         window_start: datetime | None = None,
         window_end: datetime | None = None,
     ) -> AttributeValueRead:
-        self._begin_operation()
+        self._begin_value_operation()
         projects = self._project_ids(project_ids)
         key = validate_attribute_key(key)
+        _refuse_promoted_attribute(
+            key, surface="attribute_values", project_ids=projects
+        )
         normalized_search = validate_attribute_search(search or "")
         max_values = min(max(int(max_values), 1), ATTRIBUTE_READ_MAX_VALUES)
         explicit_window = window_start is not None
@@ -3695,23 +4224,25 @@ class AttributeReadSelector:
                 )
                 for identity in ordered
             ),
-            self._metadata(
-                complete=not effective_truncated and not effective_budget_exceeded,
-                error_code=(
-                    "read_budget_exceeded"
-                    if effective_budget_exceeded
-                    else "sample_limit"
-                    if effective_truncated
-                    else None
-                ),
-                sampled=(
-                    effective_truncated
-                    and not effective_budget_exceeded
-                    and (bool(ordered) or deadline_sampled)
-                ),
-                window_start=covered_start,
-                window_end=overall_end,
-                query_count=self._query_count,
+            self._with_recording_verdicts(
+                self._metadata(
+                    complete=not effective_truncated and not effective_budget_exceeded,
+                    error_code=(
+                        "read_budget_exceeded"
+                        if effective_budget_exceeded
+                        else "sample_limit"
+                        if effective_truncated
+                        else None
+                    ),
+                    sampled=(
+                        effective_truncated
+                        and not effective_budget_exceeded
+                        and (bool(ordered) or deadline_sampled)
+                    ),
+                    window_start=covered_start,
+                    window_end=overall_end,
+                    query_count=self._query_count,
+                )
             ),
         )
 
@@ -4053,8 +4584,9 @@ class AttributeReadSelector:
                     "legacy_present",
                 )
             ):
-                decoded = self._decode_target_value(
+                decoded, _unsupported = self._decode_target_key(
                     row,
+                    exact_key,
                     json_attribute_mode=self._json_attribute_mode,
                 )
                 return () if decoded is None else ((exact_key, decoded[0]),)
@@ -4178,6 +4710,15 @@ class AttributeReadSelector:
                 f"({exact_fallback_predicate}) "
                 "OR JSONHas(attributes_extra, %(attribute_key)s)"
             )
+            promoted_candidate = (
+                _promoted_key_candidate_sql(exact_key) if exact_key is not None else ""
+            )
+            if promoted_candidate:
+                # A compacted span stores no copy of its promoted key; its
+                # sentinel names it instead.
+                exact_fallback_predicate = (
+                    f"({exact_fallback_predicate}) OR {promoted_candidate}"
+                )
 
         while (
             current_segment_end > start
@@ -4822,10 +5363,12 @@ class AttributeReadSelector:
         partial cursor.
         """
 
-        if not continue_operation or self._deadline is None:
-            self._begin_operation()
+        self._begin_value_operation(continue_operation=continue_operation)
         projects = self._project_ids(project_ids)
         key = validate_attribute_key(key)
+        _refuse_promoted_attribute(
+            key, surface="attribute_value_cursor", project_ids=projects
+        )
         normalized_search = validate_attribute_search(search or "")
         if attribute_type is not None and attribute_type not in _TYPE_PRIORITY:
             raise ValueError("invalid filter-value attribute type")
@@ -6204,12 +6747,16 @@ class AttributeReadSelector:
         # A list page is exact even while a later continuation exists.  This is
         # not an aggregate coverage claim: every emitted option was verified
         # against latest state and the cursor can exhaust the remaining window.
-        metadata = self._metadata(
-            complete=True,
-            error_code=None,
-            window_start=start,
-            window_end=end,
-            query_count=self._query_count,
+        # A value whose recording verdict was not reached was left out, and
+        # the page then says so.
+        metadata = self._with_recording_verdicts(
+            self._metadata(
+                complete=True,
+                error_code=None,
+                window_start=start,
+                window_end=end,
+                query_count=self._query_count,
+            )
         )
         next_segment_start = (
             max(start, current_segment_end - empty_segment_width) if has_more else None
@@ -6585,6 +7132,35 @@ def _typed_string_is_suggestible(value: Any) -> bool:
         return len(value.encode("utf-8")) <= TYPED_STRING_SUGGESTION_MAX_UTF8_BYTES
     except UnicodeEncodeError:
         return False
+
+
+def _value_holds_a_url(value: Any) -> bool:
+    """Whether a replayed value (text) holds a URL: whether strict mode, the
+    one rule a withheld trace is served by, would change it.
+
+    Text with no ``://``, no ``%`` and no backslash holds no URL in any
+    spelling strict mode reads, so it is not decoded."""
+
+    from tracer.services.simulation_recordings import strict_mode_value
+
+    if not isinstance(value, str) or not any(
+        token in value for token in ("://", "%", "\\")
+    ):
+        return False
+    return bool(strict_mode_value(value) != value)
+
+
+def _row_trace_key(row: dict[str, Any]) -> tuple[str, str] | None:
+    """A replayed row's trace, as ``trace_evidence_key`` reads it; ``None``
+    where the row names no project or no trace."""
+
+    from tracer.services.simulation_recordings import trace_evidence_key
+
+    project_id = str(row.get("project_id") or "")
+    trace_id = str(row.get("trace_id") or "")
+    if not project_id or not trace_id:
+        return None
+    return trace_evidence_key(project_id, trace_id)
 
 
 def merge_read_metadata(

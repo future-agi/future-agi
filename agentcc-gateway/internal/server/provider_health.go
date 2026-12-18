@@ -24,7 +24,7 @@ func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers
 	if h.healthMonitor == nil || h.registry == nil || errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 		return
 	}
-	if routing.IsGatewayToolRefusal(err) {
+	if routing.IsGatewayToolRefusal(err) || routing.IsModelOrPolicyRefusal(err) {
 		return
 	}
 	base, ok := h.registry.GetProvider(provider.ID())
@@ -33,7 +33,7 @@ func (h *Handlers) recordProviderOutcome(ctx context.Context, provider providers
 	}
 	if err != nil {
 		h.healthMonitor.RecordFailureLatency(provider.ID(), elapsed)
-		h.healthMonitor.RecordError(provider.ID(), err)
+		h.healthMonitor.RecordErrorWithSecrets(provider.ID(), err, models.LogSecretsFromContext(ctx)...)
 		return
 	}
 	h.healthMonitor.RecordLatency(provider.ID(), elapsed)

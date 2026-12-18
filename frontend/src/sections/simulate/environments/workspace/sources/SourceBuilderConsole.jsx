@@ -21,7 +21,13 @@ import ShimmerText from "../../components/ShimmerText";
 import useSourceAcceptedToast from "./useSourceAcceptedToast";
 import { PROPOSALS_COPY as COPY } from "./proposals";
 import SourceReviewPanel from "./SourceReviewPanel";
-import { overUploadLimit, uploadOff } from "./sources.constants";
+import {
+  isKbFileMissing,
+  KB_FILE_MISSING_COPY,
+  overUploadLimit,
+  uploadOff,
+} from "./sources.constants";
+import { BUILD_FILES_ACCEPT } from "../../buildDrawer/forms/shared/buildFiles";
 
 export default function SourceBuilderConsole({
   envId,
@@ -42,6 +48,7 @@ export default function SourceBuilderConsole({
   const client = useQueryClient();
   const pending = useRef(null);
   const chat = useRef(null);
+  const openKnowledge = useRef(null);
   // The review just sent from here, brought into view once its card has drawn.
   const showOnRead = useRef(null);
   const showCard = (id) => {
@@ -71,6 +78,9 @@ export default function SourceBuilderConsole({
             expected_draft: batch.basis.draft,
           },
           document_ids: batch.ids,
+          ...(batch.knowledge.length > 0 && {
+            knowledge_base: batch.knowledge.map((item) => item.selection),
+          }),
           document_purposes: Object.fromEntries(
             batch.files.flatMap((file, index) =>
               file.name.toLowerCase().endsWith(".pdf")
@@ -102,19 +112,26 @@ export default function SourceBuilderConsole({
     } catch (err) {
       batch.running = false;
       setState({
-        error: err.detail || err.message || "Could not prepare these files.",
+        error: isKbFileMissing(err)
+          ? KB_FILE_MISSING_COPY.message(batch.knowledge, err)
+          : err.detail || err.message || "Could not prepare these files.",
+        kbFileMissing: isKbFileMissing(err),
         names: batch.names,
       });
     }
   };
 
-  const send = (text, files = [], policyFiles = []) => {
-    if (!files.length) return onSend(text);
+  const send = (text, files = [], policyFiles = [], knowledge = []) => {
+    if (!files.length && !knowledge.length) return onSend(text);
     if (pending.current || reviewId || !capabilities.data || off) return;
     pending.current = {
       text,
       files,
-      names: files.map((f) => f.name),
+      knowledge,
+      names: [
+        ...files.map((f) => f.name),
+        ...knowledge.map((item) => item.label),
+      ],
       ids: [],
       policyFiles,
       key: harnessIdempotencyKey(),
@@ -167,23 +184,37 @@ export default function SourceBuilderConsole({
       {state.busy ? (
         <ChatFileRows names={state.names} reading />
       ) : (
-        <Alert
-          severity="error"
-          action={
-            <Stack direction="row">
-              <Button onClick={prepare}>Retry</Button>
+        // Buttons under the text: beside it they squeeze the message in a
+        // narrow chat column.
+        <Alert severity="error">
+          {state.error}
+          <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, ml: -1 }}>
+            {state.kbFileMissing ? (
               <Button
+                size="small"
                 onClick={() => {
                   pending.current = null;
                   setState(null);
+                  openKnowledge.current?.();
                 }}
               >
-                Dismiss
+                {KB_FILE_MISSING_COPY.chooseAnother}
               </Button>
-            </Stack>
-          }
-        >
-          {state.error}
+            ) : (
+              <Button size="small" onClick={prepare}>
+                Retry
+              </Button>
+            )}
+            <Button
+              size="small"
+              onClick={() => {
+                pending.current = null;
+                setState(null);
+              }}
+            >
+              {KB_FILE_MISSING_COPY.dismiss}
+            </Button>
+          </Stack>
         </Alert>
       )}
     </Stack>
@@ -249,6 +280,17 @@ export default function SourceBuilderConsole({
     <BuilderConsole
       {...props}
       canChooseFilePurpose
+      sourceMenu={
+        capabilities.data && {
+          envId,
+          limits: capabilities.data.upload && {
+            ...capabilities.data.upload,
+            formats: BUILD_FILES_ACCEPT.split(",").map((ext) => ext.slice(1)),
+          },
+          knowledgeBase: Boolean(capabilities.data.knowledge_base?.enabled),
+          openRef: openKnowledge,
+        }
+      }
       canAttach={Boolean(capabilities.data && !reviewId && !state && !off)}
       attachHold={off || undefined}
       scrollRef={chat}

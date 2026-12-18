@@ -22,6 +22,9 @@ from model_hub.models.choices import DatasetSourceChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
+    AgentDefinition,
+    AgentFixRun,
+    AgentVersion,
     CallExecution,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -386,6 +389,7 @@ def _grade(calls: list[CallExecution], outcome: str) -> None:
                 ),
             }
             for eval_id, output in call.eval_outputs.items()
+            if outcome != "inconclusive"
         }
         call.save(update_fields=["status", "call_metadata", "eval_outputs"])
     cache.clear()
@@ -677,6 +681,98 @@ class TestContract:
         assert response.json()["error"] == code
         assert response.json()["execution_id"] == str(runs[1].id)
 
+    def _mark_check_run(
+        self,
+        environment: HostedHarnessJob,
+        source: TestExecution,
+        check: TestExecution,
+        *,
+        label: str = "c2-target",
+    ) -> AgentFixRun:
+        agent = AgentDefinition.no_workspace_objects.create(
+            agent_name=f"agent-{uuid.uuid4().hex[:6]}",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=environment.organization,
+            workspace=environment.workspace,
+        )
+        version = AgentVersion.no_workspace_objects.create(
+            agent_definition=agent,
+            organization=environment.organization,
+            workspace=environment.workspace,
+            version_number=1,
+            description="base",
+            commit_message="base",
+        )
+        source_job = HostedHarnessJob.no_workspace_objects.get(test_execution=source)
+        fix_run = AgentFixRun.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            source_run=source_job,
+            base_agent_version=version,
+            request={},
+        )
+        HostedHarnessJob.no_workspace_objects.filter(test_execution=check).update(
+            fix_run=fix_run,
+            fix_label=label,
+        )
+        return fix_run
+
+    def test_compare_accepts_a_check_run_of_this_environment(
+        self, auth_client, environment
+    ):
+        runs = _runs(environment)
+        fix_run = self._mark_check_run(environment, runs[0], runs[1], label="c2-target")
+
+        body = _ok(_compare(auth_client, environment, runs))
+        _assert_declared(body)
+
+        user_first, check_run, user_third = body["runs"]
+        assert user_first["execution"]["ordinal"] == 1
+        assert user_first["execution"]["fix_run"] is None
+        assert check_run["execution"]["ordinal"] is None
+        assert check_run["execution"]["fix_run"] == {
+            "id": str(fix_run.id),
+            "label": "c2-target",
+            "source_execution_id": str(runs[0].id),
+        }
+        # User run numbering still excludes the check run.
+        assert user_third["execution"]["ordinal"] == 2
+
+        # A check run may also be the baseline.
+        as_baseline = _ok(_compare(auth_client, environment, [runs[1], runs[0]]))
+        _assert_declared(as_baseline)
+        assert as_baseline["runs"][0]["is_baseline"] is True
+        assert as_baseline["runs"][0]["execution"]["ordinal"] is None
+        assert as_baseline["runs"][0]["execution"]["fix_run"]["label"] == "c2-target"
+
+    def test_compare_rejects_a_check_run_of_another_environment(
+        self, auth_client, environment, workspace
+    ):
+        other = build_environment(
+            workspace, runs=2, scenarios=1, trials=1, prefix="t-other-chk", edited=()
+        )
+        other_runs = _runs(other)
+        self._mark_check_run(other, other_runs[0], other_runs[1], label="other-check")
+
+        response = _compare(
+            auth_client, environment, [_runs(environment)[0], other_runs[1]]
+        )
+
+        assert response.status_code == 404
+
+    def test_compare_still_rejects_a_verify_run(self, auth_client, environment):
+        runs = _runs(environment)
+        source_job = HostedHarnessJob.no_workspace_objects.get(test_execution=runs[0])
+        HostedHarnessJob.no_workspace_objects.filter(test_execution=runs[1]).update(
+            verify_of=source_job
+        )
+
+        response = _compare(auth_client, environment, [runs[0], runs[1]])
+
+        assert response.status_code == 404
+
 
 @pytest.mark.integration
 @pytest.mark.django_db
@@ -907,6 +1003,67 @@ class TestSemantics:
         assert after["changed_count"] == before["changed_count"] + 1
         # Regressions lead the default order.
         assert after["rows"][0]["movement"] == "regressed"
+
+    def test_undecided_trials_can_overturn_movement_in_either_direction(
+        self, auth_client, workspace
+    ):
+        environment = build_environment(workspace, runs=2, scenarios=1, trials=12)
+        runs = _runs(environment)
+        for run, decided in zip(runs, ("passed", "failed"), strict=True):
+            calls = _key_calls(run, "t-cmp-0000")
+            _grade(calls[:4], decided)
+            _grade(calls[4:], "inconclusive")
+
+        for order in (runs, runs[::-1]):
+            whole = _ok(_compare(auth_client, environment, order))
+            assert whole["baseline_execution_id"] == str(order[0].id)
+            for run in whole["runs"]:
+                counts = run["status_counts"]
+                is_pass_run = run["execution"]["id"] == str(runs[0].id)
+                assert counts["passed" if is_pass_run else "failed"] == 4
+                assert counts["inconclusive"] == 8
+            assert len(whole["rows"]) == 1
+            (scenario_row,) = whole["rows"]
+            assert scenario_row["movement"] == "inconclusive"
+            assert len(scenario_row["trials"]) == 12
+
+            # Requesting a single-row page still computes the scenario's
+            # full-trial movement verdict across all 12 trials.
+            paged = _ok(_compare(auth_client, environment, order, page_size=1, page=1))
+            (row,) = paged["rows"]
+            assert row["movement"] == "inconclusive"
+            assert len(row["trials"]) == 12
+
+    @pytest.mark.parametrize(
+        "failure,movement",
+        [
+            ({"domain": "simulator", "code": "judge_undecided"}, "inconclusive"),
+            (None, "regressed"),
+        ],
+    )
+    def test_only_sealed_errors_can_overturn_a_regression(
+        self, auth_client, workspace, failure, movement
+    ):
+        environment = build_environment(workspace, runs=2, scenarios=1, trials=10)
+        runs = _runs(environment)
+        key = "t-cmp-0000"
+        _grade(_key_calls(runs[0], key), "passed")
+        candidate = _key_calls(runs[1], key)
+        _grade(candidate[:2], "failed")
+        for call in candidate[2:]:
+            receipt = call.call_metadata["hosted_harness_receipt"]
+            receipt["status"] = "errored"
+            call.call_metadata["harness_outcome_status"] = "errored"
+            if failure is not None:
+                receipt["failure"] = failure
+            call.save(update_fields=["call_metadata"])
+
+        body = _ok(_compare(auth_client, environment, runs))
+
+        before, after = (run["status_counts"] for run in body["runs"])
+        assert before["passed"] == 10
+        assert (after["failed"], after["error"]) == (2, 8)
+        assert _row(body, key)["movement"] == movement
 
     def test_a_trial_flipped_to_an_outcome_already_in_the_row_is_changed(
         self, auth_client, environment
@@ -1308,19 +1465,40 @@ def test_a_use_case_alone_tells_scenario_versions_apart(columns, same):
 
 
 @pytest.mark.parametrize(
+    "outcome,domain,counts",
+    [
+        ("passed", None, (1, 1, 0)),
+        ("failed", "agent", (0, 1, 0)),
+        ("no_score", None, (0, 0, 1)),
+        ("inconclusive", None, (0, 0, 1)),
+        ("error", "infrastructure", (0, 0, 1)),
+        ("error", None, (0, 0, 0)),
+        ("queued", None, (0, 0, 0)),
+        ("in_progress", None, (0, 0, 0)),
+        ("cancelled", None, (0, 0, 0)),
+    ],
+)
+def test_movement_counts_sealed_errors_but_not_unrun_calls(outcome, domain, counts):
+    from simulate.services.run_compare_page import _counts
+
+    row = {"result_outcome": outcome, "result_failure_domain": domain}
+    assert _counts([row]) == counts
+
+
+@pytest.mark.parametrize(
     "baseline,candidates,movement",
     [
-        ((1, 1), [(0, 1)], "inconclusive"),
-        ((0, 1), [(1, 1)], "inconclusive"),
-        ((1, 2), [(0, 2), (2, 2)], "inconclusive"),
-        ((1, 2), [(1, 2)], "same"),
-        ((5, 10), [(10, 20)], "same"),
-        ((10, 10), [(0, 10)], "regressed"),
-        ((0, 10), [(10, 10)], "improved"),
-        ((5, 10), [(0, 10), (10, 10)], "mixed"),
-        ((10, 10), [(0, 10), (9, 10)], "regressed"),
-        ((5, 10), [(0, 0)], "same"),
-        ((0, 0), [(10, 10)], "same"),
+        ((1, 1, 0), [(0, 1, 0)], "inconclusive"),
+        ((0, 1, 0), [(1, 1, 0)], "inconclusive"),
+        ((1, 2, 0), [(0, 2, 0), (2, 2, 0)], "inconclusive"),
+        ((1, 2, 0), [(1, 2, 0)], "same"),
+        ((5, 10, 0), [(10, 20, 0)], "same"),
+        ((10, 10, 0), [(0, 10, 0)], "regressed"),
+        ((0, 10, 0), [(10, 10, 0)], "improved"),
+        ((5, 10, 0), [(0, 10, 0), (10, 10, 0)], "mixed"),
+        ((10, 10, 0), [(0, 10, 0), (9, 10, 0)], "regressed"),
+        ((5, 10, 0), [(0, 0, 0)], "same"),
+        ((0, 0, 0), [(10, 10, 0)], "same"),
     ],
 )
 def test_movement_is_the_verdict_against_the_baseline(baseline, candidates, movement):

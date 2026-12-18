@@ -8,6 +8,14 @@ import { interpolateColorBasedOnScore } from "src/utils/utils";
 import { TestRunExecutionStatus } from "src/sections/test-detail/common";
 
 import { SCORING_STATUS } from "../../runs.constants";
+import SubGoalTooltip from "./SubGoalTooltip";
+import {
+  FOCUS_RING_SX,
+  SUB_GOAL_TOOLTIP_COPY,
+  SUB_GOAL_VERDICT,
+  resolveSubGoalVerdict,
+  subGoalTooltipAccessibleLabel,
+} from "./subGoalTooltip.constants";
 import { isBad } from "./traceTable.constants";
 
 // MUI's wave shimmer: one 2s cycle, counted from when each bar mounts.
@@ -41,12 +49,23 @@ export function CellSkeleton() {
 // pick up a warning glyph, so the eye lands on them without the column shifting.
 // While the call is still running an empty value shows the loading skeleton,
 // matching the eval cells, rather than a dash.
-export function MetricValue({ metric, value, suffix = "", loading = false }) {
+export function MetricValue({
+  metric,
+  value,
+  suffix = "",
+  loading = false,
+  chatRun = false,
+  isBenchmark = false,
+}) {
   if (value == null && loading) return <CellSkeleton />;
   if (value == null) {
     return <Typography component="span" sx={{ typography: "s2", color: "text.disabled" }}>-</Typography>;
   }
-  const bad = isBad(metric, typeof value === "number" ? value : Number(value));
+  const bad = isBad(
+    metric,
+    typeof value === "number" ? value : Number(value),
+    { chatRun, isBenchmark },
+  );
   return (
     <Stack direction="row" alignItems="center" spacing={0.625}>
       {bad && (
@@ -70,38 +89,118 @@ MetricValue.propTypes = {
   value: PropTypes.any,
   suffix: PropTypes.string,
   loading: PropTypes.bool,
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
 
 // A single eval cell — a score heat-tint with the reason on hover. Choice evals
 // carry no numeric score, so they render their label plainly instead.
 // `adornment` (the compare table's change arrow) sits after the score.
-export function Score({ result, adornment = null }) {
+export function Score({ result, adornment = null, isSubGoal = false }) {
+  const subGoalCell = isSubGoal || result?.kind === "sub_goal";
+  const unscoredResult = result?.unscoredResult ?? result?.result ?? null;
+  const citedTurn = result?.citedTurn ?? result?.cited_turn ?? null;
+  const subGoalVerdict = subGoalCell
+    ? resolveSubGoalVerdict({
+        verdict: result?.verdict,
+        passed: result?.passed,
+        status: result?.status,
+      })
+    : null;
+  const subGoalAccessibleLabel = subGoalCell
+    ? subGoalTooltipAccessibleLabel({
+        name: result?.name,
+        verdict: subGoalVerdict,
+        unscoredResult,
+        reason: result?.reason,
+        evidence: result?.evidence,
+        citedTurn,
+      })
+    : undefined;
+
   if (result?.score == null) {
-    return (
-      <Box sx={{ p: 2, typography: "s2", color: "text.secondary" }}>
+    const labelCell = (
+      <Box
+        tabIndex={subGoalCell ? 0 : undefined}
+        aria-label={subGoalAccessibleLabel}
+        sx={{
+          p: 2,
+          typography: "s2",
+          color: "text.secondary",
+          ...(subGoalCell ? FOCUS_RING_SX : {}),
+        }}
+      >
         {result?.label || "-"}
       </Box>
     );
+    if (!subGoalCell) return labelCell;
+    return (
+      <SubGoalTooltip
+        name={result?.name}
+        verdict={subGoalVerdict}
+        unscoredResult={unscoredResult}
+        reason={result?.reason}
+        evidence={result?.evidence}
+        citedTurn={citedTurn}
+      >
+        {labelCell}
+      </SubGoalTooltip>
+    );
   }
   const bgcolor = interpolateColorBasedOnScore(result.score, 1);
-  return (
-    <CustomTooltip show={!!result.reason} arrow title={result.reason || ""}>
-      <Box
+  const scoredBox = (
+    <Box
+      tabIndex={subGoalCell || result.reason ? 0 : undefined}
+      aria-label={subGoalAccessibleLabel}
+      sx={{
+        position: "absolute",
+        inset: 0,
+        display: "flex",
+        alignItems: "center",
+        px: 2,
+        py: 1.5,
+        bgcolor,
+        color: "text.primary",
+        ...(subGoalCell || result.reason ? FOCUS_RING_SX : {}),
+      }}
+    >
+      <Typography
         sx={{
-          position: "absolute", inset: 0,
-          display: "flex", alignItems: "center",
-          px: 2, py: 1.5, bgcolor, color: "text.primary",
+          typography: "s2",
+          fontWeight: "fontWeightSemiBold",
+          fontVariantNumeric: "tabular-nums",
         }}
       >
-        <Typography sx={{ typography: "s2", fontWeight: "fontWeightSemiBold", fontVariantNumeric: "tabular-nums" }}>
-          {Math.round(result.score * 100)}%
-        </Typography>
-        {adornment && <Box sx={{ ml: 0.75, display: "flex" }}>{adornment}</Box>}
-      </Box>
+        {Math.round(result.score * 100)}%
+      </Typography>
+      {adornment && <Box sx={{ ml: 0.75, display: "flex" }}>{adornment}</Box>}
+    </Box>
+  );
+  if (subGoalCell) {
+    return (
+      <SubGoalTooltip
+        name={result.name}
+        verdict={subGoalVerdict}
+        unscoredResult={unscoredResult}
+        reason={result.reason}
+        evidence={result.evidence}
+        citedTurn={citedTurn}
+      >
+        {scoredBox}
+      </SubGoalTooltip>
+    );
+  }
+  return (
+    <CustomTooltip show={!!result.reason} arrow title={result.reason || ""}>
+      {scoredBox}
     </CustomTooltip>
   );
 }
-Score.propTypes = { result: PropTypes.object, adornment: PropTypes.node };
+Score.propTypes = {
+  result: PropTypes.object,
+  adornment: PropTypes.node,
+  isSubGoal: PropTypes.bool,
+};
 
 // How a scoring state that ended without a value reads in a cell, and the tip
 // to fall back on when the server sent no reason.
@@ -157,17 +256,119 @@ CsatValue.propTypes = {
 // eval says so, with the reason on hover. A cancelled or failed call that was
 // never scored, or an eval with no entry on a finished call (it doesn't apply
 // to this scenario), shows a dash with why.
-export function UnscoredEval({ result, callLive, callStatus }) {
-  if ((!result && callLive) || result?.status === SCORING_STATUS.PENDING) {
+export function UnscoredEval({
+  result,
+  callLive,
+  callStatus,
+  isSubGoal = false,
+  columnName = null,
+}) {
+  const subGoalCell = isSubGoal || result?.kind === "sub_goal";
+  const subGoalName = result?.name || columnName || "Sub-goal";
+  const isPending =
+    (!result && callLive) ||
+    result?.status === SCORING_STATUS.PENDING ||
+    result?.verdict === SUB_GOAL_VERDICT.PENDING;
+  if (isPending) {
     // The metric cells' top padding, so the row's loading bars line up.
-    return (
-      <Box sx={{ px: 2, py: 1.5 }}>
+    const skeletonBox = (
+      <Box
+        tabIndex={0}
+        aria-label={
+          subGoalCell
+            ? subGoalTooltipAccessibleLabel({
+                name: subGoalName,
+                verdict: SUB_GOAL_VERDICT.PENDING,
+              })
+            : SUB_GOAL_TOOLTIP_COPY.grading
+        }
+        sx={{ px: 2, py: 1.5, ...FOCUS_RING_SX }}
+      >
         <CellSkeleton />
       </Box>
+    );
+    if (subGoalCell) {
+      return (
+        <SubGoalTooltip name={subGoalName} verdict={SUB_GOAL_VERDICT.PENDING}>
+          {skeletonBox}
+        </SubGoalTooltip>
+      );
+    }
+    return (
+      <CustomTooltip
+        show
+        arrow
+        size="small"
+        title={SUB_GOAL_TOOLTIP_COPY.grading}
+      >
+        {skeletonBox}
+      </CustomTooltip>
     );
   }
   const status = result?.status;
   const reason = result?.reason;
+  if (subGoalCell) {
+    const unscoredResult = result?.unscoredResult ?? result?.result ?? null;
+    const subGoalVerdict = resolveSubGoalVerdict({
+      verdict: result?.verdict,
+      passed: result?.passed,
+      status,
+    });
+    const endedState =
+      subGoalVerdict === SUB_GOAL_VERDICT.SCORING_FAILED
+        ? SCORING_STATUS.FAILED
+        : subGoalVerdict === SUB_GOAL_VERDICT.TIMED_OUT
+          ? SCORING_STATUS.TIMED_OUT
+          : subGoalVerdict === SUB_GOAL_VERDICT.SKIPPED &&
+              status === SCORING_STATUS.SKIPPED
+            ? SCORING_STATUS.SKIPPED
+            : null;
+    const { text, color } = endedState
+      ? ENDED_UNSCORED[endedState]
+      : { text: "-", color: "text.disabled" };
+    let subGoalReason = reason || "";
+    if (!subGoalReason && !result) {
+      if (callStatus === TestRunExecutionStatus.CANCELLED) {
+        subGoalReason = "Not evaluated: the call was cancelled";
+      } else if (callStatus === TestRunExecutionStatus.FAILED) {
+        subGoalReason = "Not evaluated: the call failed";
+      } else {
+        subGoalReason = "Not applicable to this scenario";
+      }
+    }
+    const citedTurn = result?.citedTurn ?? result?.cited_turn ?? null;
+    return (
+      <SubGoalTooltip
+        name={subGoalName}
+        verdict={subGoalVerdict}
+        unscoredResult={unscoredResult}
+        reason={subGoalReason}
+        evidence={result?.evidence}
+        citedTurn={citedTurn}
+      >
+        <Box
+          tabIndex={0}
+          aria-label={subGoalTooltipAccessibleLabel({
+            name: subGoalName,
+            verdict: subGoalVerdict,
+            unscoredResult,
+            reason: subGoalReason,
+            evidence: result?.evidence,
+            citedTurn,
+          })}
+          sx={{
+            display: "block",
+            p: 2,
+            typography: "s2",
+            color,
+            ...FOCUS_RING_SX,
+          }}
+        >
+          {text}
+        </Box>
+      </SubGoalTooltip>
+    );
+  }
   if (status === SCORING_STATUS.FAILED || status === SCORING_STATUS.ERROR) {
     const tip = reason
       ? /^evaluation failed\b/i.test(reason)
@@ -205,6 +406,8 @@ UnscoredEval.propTypes = {
   callLive: PropTypes.bool,
   // The call's execution_status — a cancelled or failed call was never scored.
   callStatus: PropTypes.string,
+  isSubGoal: PropTypes.bool,
+  columnName: PropTypes.string,
 };
 
 // A labelled attribute chip used inside the persona cell.

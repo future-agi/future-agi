@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path("deploy/update")
@@ -117,8 +118,15 @@ def layout_projection(model):
     require(not any(model.get(key) for key in ("configs", "secrets", "include")),
             "docker-compose.yml: unqualified config/secret/include mounts", DATA / "automatic-layout.json and backup coverage together")
     for name, service in model.get("services", {}).items():
-        require(not any(service.get(k) for k in ("volumes_from", "tmpfs", "configs", "secrets")),
+        require(not any(service.get(k) for k in ("volumes_from", "configs", "secrets")),
                 f"docker-compose.yml {name}: unqualified indirect/temporary mount", DATA / "automatic-layout.json and backup coverage together")
+        tmpfs = service.get("tmpfs") or []
+        tmpfs = [tmpfs] if isinstance(tmpfs, str) else tmpfs
+        require(isinstance(tmpfs, list) and all(isinstance(t, str) and t.startswith("/") for t in tmpfs),
+                f"docker-compose.yml {name}: unsupported tmpfs entry", DATA / "automatic-layout.json and backup coverage together")
+        tmpfs_targets = sorted(t.split(":", 1)[0] for t in tmpfs)
+        require(len(set(tmpfs_targets)) == len(tmpfs_targets),
+                f"docker-compose.yml {name}: duplicate tmpfs target", DATA / "automatic-layout.json and backup coverage together")
         require(not service.get("deploy", {}).get("restart_policy"),
                 f"docker-compose.yml {name}: deploy.restart_policy is unsupported", "docker-compose.yml (restart: unless-stopped or 'no')")
         restart = service.get("restart", "no")
@@ -141,6 +149,8 @@ def layout_projection(model):
                     f"docker-compose.yml {name}: unsupported volume options", DATA / "automatic-layout.json and backup coverage together")
         result["services"][name] = {"profiles": sorted(service.get("profiles", [])), "restart": restart,
                                      "mounts": sorted(mounts, key=lambda m: m["target"])}
+        if tmpfs_targets:
+            result["services"][name]["tmpfs"] = tmpfs_targets
     for name, volume in model.get("volumes", {}).items():
         # Compose synthesizes the default physical name; an explicit nondefault
         # name, external volume, driver or options must change the contract.
@@ -156,8 +166,20 @@ def check_layout(model, contract):
     for key in ("services", "volumes"):
         require(actual[key] == contract.get(key), f"docker-compose.yml: {key} differ from reviewed automatic layout", update)
     require(contract.get("automatic_profiles") == [], "only base Standalone is qualified", update)
+    # Known services and volumes that automatic updates do not cover yet, each by name with
+    # a reason. The updater refuses an install that runs one; everything else stays covered.
+    unsupported = contract.get("automatic_unsupported")
+    require(isinstance(unsupported, dict) and set(unsupported) == {"services", "volumes"},
+            "automatic_unsupported must list services and volumes by name", update)
+    for kind in ("services", "volumes"):
+        rows = unsupported[kind]
+        require(isinstance(rows, dict) and all(isinstance(r, str) and r.strip() for r in rows.values()),
+                f"automatic_unsupported {kind}: every entry needs a reason", update)
+        require(set(rows) <= set(actual[kind]), f"automatic_unsupported {kind}: names one that Compose does not define", update)
+    unsupported_volumes = set(unsupported["volumes"])
     coverage = contract.get("backup_coverage", {})
-    require(set(coverage) == set(actual["volumes"]), "named volume missing/extraneous backup coverage", update)
+    require(set(coverage) == set(actual["volumes"]) - unsupported_volumes,
+            "named volume missing/extraneous backup coverage", update)
     covered = set()
     for name, row in coverage.items():
         require(row.get("method") == "cold_archive" and row.get("domains") and
@@ -172,6 +194,8 @@ def check_layout(model, contract):
         require(set(storage[name].get("volumes", [])) == volumes and
                 storage[name].get("ephemeral") is (not bool(volumes)) and storage[name].get("reason"),
                 f"service {name}: storage coverage disagrees with Compose", update)
+        require(not set(entry.get("tmpfs", [])) & {m["target"] for m in entry["mounts"]},
+                f"service {name}: a tmpfs target is also a mount target", update)
     binds = {f"{service}:{m['target']}" for service, entry in actual["services"].items()
              for m in entry["mounts"] if m["type"] == "bind"}
     require(set(contract.get("bind_coverage", {})) == binds, "bind backup coverage does not match Compose", update)
@@ -180,7 +204,12 @@ def check_layout(model, contract):
                 f"bind {name}: missing coverage reason/method", update)
     for name, entry in actual["services"].items():
         for mount in entry["mounts"]:
-            if mount["type"] == "volume":
+            if mount["type"] != "volume":
+                continue
+            if mount["source"] in unsupported_volumes:
+                require(name in unsupported["services"],
+                        f"service {name}: mounts {mount['source']}, which automatic updates do not cover", update)
+            else:
                 require(mount["source"] in coverage, f"service {name}: unknown named volume {mount['source']}", update)
 
 
@@ -440,7 +469,7 @@ def check_env(compose_text, reference_text, generators):
                     "docker-compose.yml or deploy/update/env-generators.json, and deploy/env-reference.toml")
 
 
-def check_migration_layout(apps, loader, settings, mapping):
+def check_migration_layout(apps, loader, settings, mapping, inventory="oss"):
     update = "deploy/update/migration-apps.json and the fixed host observer together"
     require(mapping.get("schema_version") == 1, "unsupported migration app mapping", update)
     require(not getattr(settings, "MIGRATION_MODULES", {}), "custom MIGRATION_MODULES is unsupported", "tfc/settings/settings.py; use default app migrations")
@@ -451,7 +480,7 @@ def check_migration_layout(apps, loader, settings, mapping):
         require(label in expected and expected[label]["module"] == config.name,
                 f"INSTALLED_APPS: unknown label/module {label} ({config.name})", update)
         row = expected[label]
-        require(row["condition"] != "unsupported_ee", f"{label}: not a supported OSS app", "tfc/settings/settings.py and deploy/update/migration-apps.json")
+        require(row["condition"] != "unsupported_ee" or inventory == "ee", f"{label}: not a supported OSS app", "tfc/settings/settings.py and deploy/update/migration-apps.json")
         require(Path(config.path).as_posix().endswith("/" + row["source_root"]),
                 f"{label}: source root differs from mapping", update)
         require((label in loader.migrated_apps) == row["migrations"], f"{label}: migration package presence changed", update)
@@ -466,6 +495,12 @@ def check_migration_layout(apps, loader, settings, mapping):
             # Repo-shipped conditional apps must not silently disappear.
             root = backend_root / row["source_root"]
             require((label in actual) == root.is_dir(), f"conditional app {label}: presence differs from registry", update)
+        elif row["condition"] == "unsupported_ee" and inventory == "ee":
+            # An EE pass that silently fell back to OSS settings would lint nothing.
+            require((label in actual) == (backend_root / row["source_root"]).is_dir(),
+                    f"EE pass: {label} presence differs from source", "scripts/check_update_safety.py gate_env and tfc/settings/settings.py")
+    require(inventory != "ee" or getattr(settings, "EE_LICENSE_KEY", ""), "EE pass: settings carry no EE license key",
+            "scripts/check_update_safety.py gate_env")
     for (label, name), migration in loader.disk_migrations.items():
         require(label in actual and label in expected, f"MigrationLoader: unknown active label {label}", update)
         require(not migration.replaces, f"{label}.{name}: squashed/replaces migrations are unsupported", "that migration; retain the unsquashed migration chain")
@@ -562,8 +597,11 @@ def validate_declaration(value, risks, registry, path):
     tables = sorted({r["table"] for r in risks if "table" in r})
     classes = sorted({r["risk_class"] for r in risks})
     update = f"{path} UPDATE_SAFETY (see deploy/update/UPDATE_SAFETY.md)"
+    # Name the parent-table locks so the mitigation can plan for them.
+    locks = sorted({f"{r['table']} {r['lock']} (FK from {r['via']})" for r in risks if "lock" in r})
+    locks = f"; locks taken: {locks}" if locks else ""
     if value is None:
-        require(not risks, f"{path}: reviewed declaration required for {classes} on {tables}; safe patterns: {SAFE_PATTERNS}", update)
+        require(not risks, f"{path}: reviewed declaration required for {classes} on {tables}; safe patterns: {SAFE_PATTERNS}{locks}", update)
         return
     fields = {"schema_version", "risk_classes", "tables", "mitigation", "review", "reviewer", "large_volume_rehearsal"}
     closed(value, fields, update)
@@ -578,7 +616,7 @@ def validate_declaration(value, risks, registry, path):
     require(all(re.fullmatch(r"(?:postgres|clickhouse):[A-Za-z_][A-Za-z_0-9]*", table)
                 for table in value["tables"]), f"{path}: invalid tables", update)
     require(set(classes) <= set(value["risk_classes"]) and set(tables) <= set(value["tables"]),
-            f"{path}: declaration does not cover detected tables/classes {tables}/{classes}; safe patterns: {SAFE_PATTERNS}", update)
+            f"{path}: declaration does not cover detected tables/classes {tables}/{classes}; safe patterns: {SAFE_PATTERNS}{locks}", update)
     require(isinstance(value["mitigation"], str) and 30 <= len(value["mitigation"].strip()) <= 2000 and
             isinstance(value["review"], str) and
             re.fullmatch(r"https://github\.com/future-agi/future-agi/pull/[1-9][0-9]*#discussion_r[1-9][0-9]*", value["review"]) and
@@ -599,6 +637,43 @@ def model_table(state, app, model):
     return state.models[key].options.get("db_table", f"{app}_{model.lower()}")
 
 
+# PostgreSQL takes this on the referenced table to add an FK and holds it until
+# the (atomic) migration commits; a new or empty child table does not shorten it.
+FK_PARENT_LOCK = "SHARE ROW EXCLUSIVE"
+
+
+def fk_parents(state, app, model, table, name, field):
+    """(parent table, constraint table) pairs for the FK constraints a new field adds.
+
+    Reads the unrendered ModelState: rendering per CreateModel would slow calibration.
+    """
+    from django.db import connection
+    from django.db.backends.utils import strip_quotes, truncate_name
+    from django.db.migrations.utils import resolve_relation
+    remote = getattr(field, "remote_field", None)
+    if remote is None:
+        return []
+
+    def target(reference):
+        to_app, to_model = resolve_relation(reference, app, model)
+        found = model_table(state, to_app, to_model)  # unresolvable targets fail closed
+        # model_table would name the proxy's own (nonexistent) table, not its concrete one.
+        require(not state.models[(to_app, to_model.lower())].options.get("proxy", False),
+                f"{app}.{model}.{name}: foreign key to proxy model {to_app}.{to_model}",
+                "the migration (target the concrete model) or scripts/check_update_safety.py")
+        return found
+    if getattr(field, "many_to_many", False):
+        # M2M keeps db_constraint on remote_field. An explicit through model's own
+        # CreateModel reports its FKs; an auto-created one references both ends.
+        if remote.through is not None or not getattr(remote, "db_constraint", True):
+            return []
+        through = field.db_table or truncate_name(f"{strip_quotes(table)}_{name}", connection.ops.max_name_length())
+        return [(table, through), (target(remote.model), through)]
+    if not getattr(field, "db_constraint", False):
+        return []
+    return [(target(remote.model), table)]
+
+
 def operation_risks(operation, app, state, registry, fresh=None):
     """Use real Django operation objects + historical ProjectState table options."""
     from django.db import migrations
@@ -612,9 +687,9 @@ def operation_risks(operation, app, state, registry, fresh=None):
             f"unclassified custom migration operation {module}.{kind}", "the migration and scripts/check_update_safety.py (explicit classifier)")
     risks = []
 
-    def add(table, risk):
-        row = {"table": "postgres:" + table, "risk_class": risk, "operation": kind}
-        if table in pg and table not in fresh and row not in risks:
+    def add(table, risk, *, any_table=False, **detail):
+        row = {"table": "postgres:" + table, "risk_class": risk, "operation": kind, **detail}
+        if (any_table or table in pg) and table not in fresh and row not in risks:
             risks.append(row)
 
     if isinstance(operation, migrations.SeparateDatabaseAndState):
@@ -633,7 +708,17 @@ def operation_risks(operation, app, state, registry, fresh=None):
         if (operation.options.get("managed", True) and not operation.options.get("proxy", False)
                 and table not in historical):
             fresh.add(table)
-        return []
+        if operation.options.get("managed", True) and not operation.options.get("proxy", False):
+            # Shallow state plus the new model resolves self/forward references
+            # without cloning (and re-rendering) the historical apps.
+            from django.db.migrations.state import ProjectState
+            after = ProjectState(dict(state.models), state.real_apps)
+            operation.state_forwards(app, after)
+            for name, field in operation.fields:
+                for parent, via in fk_parents(after, app, operation.name, table, name, field):
+                    # A self-FK or a parent created earlier in this migration is fresh; add() skips it.
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
+        return risks
     if isinstance(operation, (migrations.RunPython, migrations.RunSQL)):
         # Both directions must be positively identified as Django's own no-op.
         # Subclasses can override behavior/equality, so are not exempt.
@@ -703,15 +788,38 @@ def operation_risks(operation, app, state, registry, fresh=None):
         if (getattr(old, "many_to_many", False) or getattr(new, "many_to_many", False)) and old.deconstruct() != new.deconstruct():
             add(table, "table_rewrite")
         if old.null and not new.null:
-            add(table, "not_null")
+            add(table, "not_null", any_table=True)
+        if (
+            not new.null
+            and getattr(old, "db_default", NOT_PROVIDED) is not NOT_PROVIDED
+            and getattr(new, "db_default", NOT_PROVIDED) is NOT_PROVIDED
+        ):
+            add(table, "not_null", any_table=True)
         if (new.db_index and not old.db_index) or (new.unique and not old.unique):
             add(table, "index")
         if ((getattr(new, "db_constraint", False) and not getattr(old, "db_constraint", False)) or
+                (getattr(old, "db_constraint", False) and not getattr(new, "db_constraint", False)) or
                 (new.primary_key and not old.primary_key) or
                 getattr(new.remote_field, "model", None) != getattr(old.remote_field, "model", None) or
                 getattr(new, "to_fields", None) != getattr(old, "to_fields", None) or
                 getattr(new, "from_fields", None) != getattr(old, "from_fields", None)):
             add(table, "constraint")
+        owner = after.models[(app, model.lower())].options
+        if owner.get("managed", True) and not owner.get("proxy", False):
+            old_parents = fk_parents(state, app, model, table, operation.name, old)
+            new_parents = fk_parents(after, app, model, table, operation.name, new)
+            old_set = set(old_parents)
+            new_set = set(new_parents)
+            retargeted_fields = (
+                getattr(new, "to_fields", None) != getattr(old, "to_fields", None)
+                or getattr(new, "from_fields", None) != getattr(old, "from_fields", None)
+            )
+            for parent, via in new_parents:
+                if (parent, via) not in old_set or retargeted_fields:
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
+            for parent, via in old_parents:
+                if (parent, via) not in new_set:
+                    add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
         if getattr(new, "generated", False) and old.deconstruct() != new.deconstruct():
             add(table, "table_rewrite")
     elif isinstance(operation, migrations.AddField):
@@ -735,10 +843,16 @@ def operation_risks(operation, app, state, registry, fresh=None):
                             "update the migration/field implementation and scripts/check_update_safety.py") from exc
         if check or getattr(field, "db_constraint", False) or field.primary_key:
             add(table, "constraint")
+        # Outside the try above, so a proxy target keeps its own message. An
+        # unmanaged or proxy model gets no DDL, so its new FK takes no lock.
+        owner = after.models[(app, model.lower())].options
+        if owner.get("managed", True) and not owner.get("proxy", False):
+            for parent, via in fk_parents(after, app, model, table, operation.name, field):
+                add(parent, "constraint", lock=FK_PARENT_LOCK, via="postgres:" + via)
         if getattr(field, "generated", False):
             add(table, "table_rewrite")
         if not field.null and getattr(field, "db_default", NOT_PROVIDED) is NOT_PROVIDED:
-            add(table, "not_null")
+            add(table, "not_null", any_table=True)
     elif kind in ("AddIndex", "AddIndexConcurrently", "RemoveIndex", "RemoveIndexConcurrently", "RenameIndex"):
         add(table, "index")
     elif kind in ("AlterIndexTogether", "AlterUniqueTogether"):
@@ -755,28 +869,57 @@ def operation_risks(operation, app, state, registry, fresh=None):
     return risks
 
 
-def lint_migrations(loader, paths, root, registry, mapping=None):
+def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="oss", deferred=None,
+                    replay_cache=None):
+    """`deferred` collects EE-only paths the OSS loader cannot see, for the EE pass.
+
+    Without a list they fail here rather than go unlinted.
+
+    `replay_cache` is an optional dict shared across calls on the same loader
+    (the loader child lints one path per call) so ProjectState replay stays
+    bounded across the whole run; states are cloned on read and on store.
+    """
     result = []
     by_path = {Path(inspect.getfile(type(m))).resolve(): (key, m) for key, m in loader.disk_migrations.items()}
+    if replay_cache is None:
+        replay_cache = {}
+    state_cache = replay_cache.setdefault("state_cache", {})
+    post_states = replay_cache.setdefault("post_states", {})
     for relative in paths:
         path = (root / relative).resolve()
         if path not in by_path and mapping:
-            inactive = [r for r in mapping["apps"] if r["condition"] in ("unsupported_ee", "if_present") and
-                        Path(relative).parent == Path("futureagi") / r["source_root"] / "migrations"]
-            if inactive:
-                # This source is not part of an OSS image's active inventory.
-                # Never infer migration labels from path basenames.
+            # Never infer migration labels from path basenames.
+            conditions = {r["condition"] for r in mapping["apps"]
+                          if Path(relative).parent == Path("futureagi") / r["source_root"] / "migrations"}
+            if "if_present" in conditions:
+                continue  # Not part of this image's active inventory.
+            if "unsupported_ee" in conditions and inventory == "oss" and deferred is not None:
+                deferred.append(relative)
                 continue
-        require(path in by_path, f"{relative}: added migration is not in the active OSS MigrationLoader", "that migration or deploy/update/migration-apps.json (unsupported apps stay notify-only)")
+        require(path in by_path, f"{relative}: added migration is not in the active {inventory.upper()} MigrationLoader",
+                "that migration or deploy/update/migration-apps.json (EE-only apps are linted by the separate EE loader pass)")
         (app, name), migration = by_path[path]
         parents = [node.key for node in loader.graph.node_map[(app, name)].parents]
-        state = loader.project_state(parents) if parents else __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState()
+        if not parents:
+            # Same real_apps as loader.project_state: a child reusing this post-state
+            # must still see the unmigrated apps its foreign keys may point at.
+            state = __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState(
+                real_apps=set(loader.unmigrated_apps))
+        elif len(parents) == 1 and parents[0] in post_states:
+            state = post_states[parents[0]].clone()
+        else:
+            cache_key = tuple(parents)
+            if cache_key not in state_cache:
+                state_cache[cache_key] = loader.project_state(parents)
+            state = state_cache[cache_key].clone()
         risks, fresh = [], set()
         for operation in migration.operations:
             risks += operation_risks(operation, app, state, registry, fresh)
             operation.state_forwards(app, state)
         value = declaration(path.read_text(), relative)
         validate_declaration(value, risks, registry, relative)
+        # Only after the path passed: a GateError above leaves no post-state behind.
+        post_states[(app, name)] = state.clone()
         if value:
             result.append({"path": relative, "tables": value["tables"], "risk_classes": value["risk_classes"], "large_volume_rehearsal": True})
     return result
@@ -1102,22 +1245,136 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
     return required
 
 
-def check_registry_models(apps, registry, mapping):
+def check_registry_models(apps, registry, mapping, inventory="oss"):
+    # EE-only apps are absent from the OSS inventory; the EE pass checks their rows.
+    optional = ("if_present", "unsupported_ee") if inventory == "oss" else ("if_present",)
     for row in registry["tables"]:
         if row["database"] != "postgres" or "model" not in row:
             continue
         try:
             model = apps.get_model(row["app_label"], row["model"])
         except LookupError as exc:
-            # Absent optional EE apps are not in the active OSS inventory.
+            # Absent optional EE apps are not in the active inventory.
             if row["app_label"] not in {a.label for a in apps.get_app_configs()} and any(
-                    app["label"] == row["app_label"] and app["condition"] == "if_present" for app in mapping["apps"]):
+                    app["label"] == row["app_label"] and app["condition"] in optional for app in mapping["apps"]):
                 continue
             raise GateError(f"{row['source']}: registered model {row['model']} no longer exists; "
                             "update deploy/update/high-volume-tables.json, retaining historical table coverage") from exc
         require(model._meta.db_table == row["table"],
                 f"{row['source']}: {row['app_label']}.{row['model']} table differs from registry",
                 "deploy/update/high-volume-tables.json, retaining historical table coverage")
+
+
+# Production OSS settings for loader children (tfc.settings.test deliberately enables EE).
+# License, telemetry, cloud-gateway and gateway URLs point at a closed loopback
+# port, so none of them can be reached from a child.
+GATE_ENV = {"DJANGO_SETTINGS_MODULE": "tfc.settings.settings", "EE_LICENSE_KEY": "", "ENV_TYPE": "local",
+            "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_CH25_MIGRATION": "1",
+            "FUTURE_AGI_TELEMETRY_DISABLED": "true", "FUTURE_AGI_LICENSE_URL": "http://127.0.0.1:9",
+            "FUTURE_AGI_TELEMETRY_URL": "http://127.0.0.1:9", "FUTUREAGI_CLOUD_GATEWAY_URL": "http://127.0.0.1:9",
+            "AGENTCC_GATEWAY_INTERNAL_URL": "http://127.0.0.1:9", "AGENTCC_INTERNAL_URL": "http://127.0.0.1:9",
+            "AGENTCC_GATEWAY_URL": "http://127.0.0.1:9"}
+# A fixed literal that only switches EE apps on (ee_loader.ee_feature_enabled). It is
+# never read from the environment or a secret, and validates as no license.
+EE_GATE_LICENSE = "update-safety-gate-not-a-license"
+# Parent license, cloud, activation and gateway (AGENTCC_*) settings, URLs and
+# keys alike, never reach a child, in either inventory.
+LICENSE_OR_CLOUD = re.compile(r"LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_", re.I)
+CHILD_KEYS = {"real_django_loader", "installed", "linted", "migrations", "requirements", "deferred_ee"}
+EE_CALIBRATION_BUDGET = 180  # seconds, all tags together: the EE report must fit the 15-minute job.
+
+
+def gate_env(inventory):
+    require(inventory in ("oss", "ee"), f"unknown loader inventory {inventory!r}", "scripts/check_update_safety.py")
+    env = {key: value for key, value in os.environ.items() if not LICENSE_OR_CLOUD.search(key)}
+    env.update(GATE_ENV)
+    if inventory == "ee":
+        env["EE_LICENSE_KEY"] = EE_GATE_LICENSE
+    return env
+
+
+# argv: script source_root inputs inventory mode. "strict" (the PR gate) refuses on
+# the first GateError; "report" (calibration) records per-path findings instead.
+LOADER_CHILD = '''import contextlib, importlib.util, inspect, json, sys
+from pathlib import Path
+script, source_root, inputs_path = map(Path, sys.argv[1:4])
+inventory, mode = sys.argv[4:6]
+spec = importlib.util.spec_from_file_location("gate", script)
+gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
+data = gate.document(inputs_path)
+try:
+    with contextlib.redirect_stdout(sys.stderr):
+        sys.path.insert(0, str(source_root / "futureagi"))
+        import django; django.setup()
+        from django.apps import apps
+        from django.conf import settings
+        from django.db.migrations.loader import MigrationLoader
+        loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
+        gate.check_migration_layout(apps, loader, settings, data["mapping"], inventory=inventory)
+        if mode == "strict":
+            # Today's registry matches today's models only, never a historical tag's.
+            gate.check_registry_models(apps, data["registry"], data["mapping"], inventory=inventory)
+        findings, requirements, deferred = [], [], []
+        replay_cache = {}  # One replay memo for every path, not one per lint_migrations call.
+        for path in data["paths"]:
+            skipped = []
+            try:
+                required = gate.lint_migrations(loader, [path], source_root, data["registry"], data["mapping"],
+                                                inventory=inventory, deferred=skipped, replay_cache=replay_cache)
+            except gate.GateError as exc:
+                if mode == "strict":
+                    raise
+                findings.append({"path": path, "status": "flagged", "message": str(exc)})
+                continue
+            deferred += skipped
+            requirements += required
+            findings.append({"path": path, "status": "deferred_ee" if skipped else "declared" if required else "passed",
+                             "requirements": required})
+        loaded = {Path(inspect.getfile(type(m))).resolve() for m in loader.disk_migrations.values()}
+        linted = [path for path in data["paths"] if (source_root / path).resolve() in loaded]
+except gate.GateError as exc:
+    if mode != "strict":
+        raise
+    print(json.dumps({"error": str(exc)}))
+    sys.exit(1)
+print(json.dumps({"real_django_loader": True, "installed": sorted(a.label for a in apps.get_app_configs()),
+                  "linted": linted, "migrations": findings, "requirements": requirements, "deferred_ee": deferred}))
+'''
+
+
+def loader_child(source_root, inventory, paths, mapping, registry, *, strict, timeout=180):
+    """One inventory's real loader in a fresh interpreter, so EE settings never enter the OSS process.
+
+    strict: a crash, nonzero exit, timeout or unreadable result is a GateError.
+    Otherwise it is returned as a not-loaded result and nothing is raised.
+    """
+    timed_out = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="update-safety-gate-loader-") as temporary:
+            inputs = Path(temporary) / "inputs.json"
+            inputs.write_text(json.dumps({"mapping": mapping, "registry": registry, "paths": list(paths)}))
+            process = subprocess.run([sys.executable, "-I", "-B", "-c", LOADER_CHILD, str(Path(__file__).resolve()),
+                                      str(source_root), str(inputs), inventory, "strict" if strict else "report"],
+                                     env=gate_env(inventory), text=True, capture_output=True, timeout=timeout)
+        result = json.loads(process.stdout or "null")
+        if (not process.returncode and isinstance(result, dict) and result.get("real_django_loader") is True and
+                CHILD_KEYS <= set(result)):
+            return result
+        error = result.get("error") if isinstance(result, dict) else None
+        message = error or (process.stderr or "")[-4000:] or f"exit {process.returncode} without a result"
+    except subprocess.TimeoutExpired:
+        # Not str(exc): that repeats the whole child source.
+        timed_out = True
+        message = f"timed out after {timeout} s"
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        message = f"{type(exc).__name__}: {exc}"[-4000:]
+    message = f"{inventory.upper()} loader child: {message}"
+    if strict:
+        raise GateError(f"{message}; update the affected migration/settings (deploy/update/UPDATE_SAFETY.md)")
+    failure = {"real_django_loader": False, "loader_error": message}
+    if timed_out:
+        failure["timed_out"] = True
+    return failure
 
 
 def django_gate(root, paths, mapping, registry):
@@ -1131,7 +1388,15 @@ def django_gate(root, paths, mapping, registry):
     loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
     check_migration_layout(apps, loader, settings, mapping)
     check_registry_models(apps, registry, mapping)
-    return lint_migrations(loader, paths, root, registry, mapping)
+    deferred = []
+    result = lint_migrations(loader, paths, root, registry, mapping, deferred=deferred)
+    if deferred:
+        # EE-only apps (falcon_ai) load only in EE mode, which must not mix into this process.
+        ee = loader_child(root, "ee", deferred, mapping, registry, strict=True, timeout=180)
+        require(sorted(ee["linted"]) == sorted(deferred),
+                f"EE loader pass linted {sorted(ee['linted'])}, not the deferred {sorted(deferred)}", "scripts/check_update_safety.py")
+        result += ee["requirements"]
+    return result
 
 
 def calibrate_releases(root):
@@ -1140,33 +1405,12 @@ def calibrate_releases(root):
     This is a developer calibration report, never product qualification. Source
     is isolated in a new empty directory; no checkout/reset/worktree mutation.
     No historical code is used as the driver or installed into the interpreter.
+    EE-only paths are recorded as deferred_ee; their EE loader result is report-only.
     """
-    child = '''import contextlib, importlib.util, json, sys
-from pathlib import Path
-script, source_root, inputs_path = map(Path, sys.argv[1:])
-spec = importlib.util.spec_from_file_location("gate", script)
-gate = importlib.util.module_from_spec(spec); spec.loader.exec_module(gate)
-data = gate.document(inputs_path)
-with contextlib.redirect_stdout(sys.stderr):
-    sys.path.insert(0, str(source_root / "futureagi"))
-    import django; django.setup()
-    from django.apps import apps
-    from django.conf import settings
-    from django.db.migrations.loader import MigrationLoader
-    loader = MigrationLoader(None, ignore_no_migrations=True, replace_migrations=False)
-    gate.check_migration_layout(apps, loader, settings, data["mapping"])
-    findings = []
-    for path in data["paths"]:
-        try:
-            required = gate.lint_migrations(loader, [path], source_root, data["registry"], data["mapping"])
-            findings.append({"path": path, "status": "declared" if required else "passed", "requirements": required})
-        except gate.GateError as exc:
-            findings.append({"path": path, "status": "flagged", "message": str(exc)})
-print(json.dumps({"real_django_loader": True, "migrations": findings}))
-'''
     mapping = document(root / DATA / "migration-apps.json")
+    registry = document(root / DATA / "high-volume-tables.json")
     sources = source_registry(document(root / DATA / "clickhouse-sources.json"))
-    reports, previous = [], "v1.47.1"
+    reports, previous, ee_spent = [], "v1.47.1", 0.0
     for minor in range(48, 56):
         tag = f"v1.{minor}.0"
         paths = [p for status, p in changed_paths(root, previous, tag) if status == "A" and migration_path(p)]
@@ -1188,14 +1432,21 @@ print(json.dumps({"real_django_loader": True, "migrations": findings}))
                         target.parent.mkdir(parents=True, exist_ok=True)
                         with target.open("xb") as output, stream.extractfile(member) as content:
                             shutil.copyfileobj(content, output, length=1024 * 1024)
-            inputs = directory / "inputs.json"
-            inputs.write_text(json.dumps({"mapping": mapping,
-                                          "registry": document(root / DATA / "high-volume-tables.json"), "paths": paths}))
-            env = {**os.environ, "DJANGO_SETTINGS_MODULE": "tfc.settings.settings", "EE_LICENSE_KEY": "", "ENV_TYPE": "local",
-                   "LITELLM_MODE": "PRODUCTION", "NO_STARTUP_DB_MUTATIONS": "true", "FI_SKIP_CH25_MIGRATION": "1",
-                   "FUTURE_AGI_TELEMETRY_DISABLED": "true"}
-            process = subprocess.run([sys.executable, "-I", "-B", "-c", child, str(Path(__file__).resolve()), str(source), str(inputs)],
-                                     env=env, text=True, capture_output=True, timeout=180)
+            oss_timeout = 180
+            oss_started = time.perf_counter()
+            oss = loader_child(source, "oss", paths, mapping, registry, strict=False, timeout=oss_timeout)
+            oss_elapsed = round(max(0.0, time.perf_counter() - oss_started), 3)
+            deferred = oss.get("deferred_ee", [])
+            ee = None
+            if deferred:
+                # Report-only: no old tag was qualified in EE mode, so this never sets status.
+                remaining = EE_CALIBRATION_BUDGET - ee_spent
+                if remaining <= 0:
+                    ee = {"skipped": "budget"}
+                else:
+                    started = time.monotonic()
+                    ee = loader_child(source, "ee", deferred, mapping, registry, strict=False, timeout=min(90, remaining))
+                    ee_spent += time.monotonic() - started
             literal_requirements = []
             for relative in paths:
                 tree = ast.parse((source / relative).read_text())
@@ -1212,10 +1463,12 @@ print(json.dumps({"real_django_loader": True, "migrations": findings}))
                       "clickhouse_source_changes_requiring_review": [row["path"] for row in candidates],
                       "clickhouse_statement_reviews": candidates,
                       "data_operation_source_inventory": literal_requirements}
-            if process.returncode:
-                report.update(real_django_loader=False, loader_error=process.stderr[-4000:])
-            else:
-                report.update(json.loads(process.stdout))
+            report["calibration_seconds"] = oss_elapsed
+            report["calibration_timeout_seconds"] = oss_timeout
+            report["calibration_margin_seconds"] = round(max(0.0, oss_timeout - oss_elapsed), 3)
+            report.update({key: oss[key] for key in ("real_django_loader", "loader_error", "timed_out", "migrations", "deferred_ee") if key in oss})
+            if ee is not None:
+                report["ee"] = ee
             findings = report.get("migrations", [])
             declarations = [row["path"] for row in findings if row["status"] == "declared" or
                             (row["status"] == "flagged" and "reviewed declaration required" in row.get("message", ""))]
@@ -1230,9 +1483,13 @@ print(json.dumps({"real_django_loader": True, "migrations": findings}))
                         "source inventory alone is not a schema-risk count."}
             reports.append(report)
         previous = tag
-    return {"status": "calibrated" if all(r["real_django_loader"] and
-            r["developer_cost"]["exact_migration_cost_verified"] for r in reports) else "blocked",
-            "qualification": False, "releases": reports}
+    if any(r.get("timed_out") for r in reports):
+        status = "timeout"
+    elif all(r["real_django_loader"] and r["developer_cost"]["exact_migration_cost_verified"] for r in reports):
+        status = "calibrated"
+    else:
+        status = "blocked"
+    return {"status": status, "qualification": False, "releases": reports}
 
 
 def main(argv=None):

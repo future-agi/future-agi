@@ -14,18 +14,18 @@ from django.utils import timezone
 from rest_framework import status
 
 from model_hub.models.annotation_queues import (
+    FULL_ACCESS_QUEUE_ROLES,
     AnnotationQueue,
     AnnotationQueueAnnotator,
     AnnotationQueueLabel,
     AutomationRule,
-    FULL_ACCESS_QUEUE_ROLES,
     QueueItem,
 )
 from model_hub.models.choices import (
     AnnotationQueueStatusChoices,
     AnnotatorRole,
-    DataTypeChoices,
     DatasetSourceChoices,
+    DataTypeChoices,
     QueueItemStatus,
     SourceChoices,
     StatusType,
@@ -43,6 +43,8 @@ from simulate.models.scenarios import Scenarios
 from simulate.models.test_execution import (
     CallExecution,
     CallTranscript,
+)
+from simulate.models.test_execution import (
     TestExecution as SimulateTestExecution,
 )
 from tracer.models.observability_provider import ProviderChoices
@@ -50,7 +52,6 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
-
 
 QUEUE_ITEMS_URL = "/model-hub/annotation-queues/{queue_id}/items/"
 
@@ -385,9 +386,8 @@ def annotation_render_seed(db, organization, workspace, user):
         auto_assign=True,
         organization=organization,
         workspace=workspace,
-        project=project,
-        dataset=dataset,
-        agent_definition=agent_definition,
+        # F3 + W1F-RENDER: _create_rule supplies exactly one source-family
+        # binding; the API cannot create the old multi-family fixture.
         created_by=user,
     )
     label = _create_label(organization=organization, workspace=workspace)
@@ -418,6 +418,19 @@ def annotation_render_seed(db, organization, workspace, user):
 
 
 def _create_rule(seed, *, source_type, name, conditions):
+    # F3 + W1F-RENDER ruling: normalize setup, never weaken the binding gate or
+    # the existing count/payload assertions. Each test gets its own queue.
+    binding = {
+        "dataset_row": "dataset",
+        "trace": "project",
+        "observation_span": "project",
+        "trace_session": "project",
+        "call_execution": "agent_definition",
+    }[source_type]
+    queue = seed["queue"]
+    for field in ("project", "dataset", "agent_definition"):
+        setattr(queue, field, seed[field] if field == binding else None)
+    queue.save(update_fields=["project", "dataset", "agent_definition"])
     return AutomationRule.objects.create(
         name=f"{name} {uuid.uuid4().hex[:8]}",
         queue=seed["queue"],
@@ -600,6 +613,33 @@ def test_trace_session_rule_creates_pending_item_with_session_preview(
     content = detail["item"]["source_content"]
     assert content["session_id"] == str(seed["session"].id)
     assert content["name"] == seed["session"].name
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("seconds", ["1e14", "inf", "nan"])
+def test_a_saved_duration_too_long_to_compare_refuses_the_preview(
+    annotation_render_seed, seconds
+):
+    seed = annotation_render_seed
+    rule = _create_rule(
+        seed,
+        source_type="call_execution",
+        name="unusable duration",
+        conditions={
+            "rules": [
+                {"field": "duration_seconds", "op": "gt", "value": seconds},
+                {"field": "status", "op": "eq", "value": "completed"},
+            ]
+        },
+    )
+
+    # The unusable condition is not applied, so the rule refuses to run rather
+    # than matching more broadly; before, the conversion raised instead.
+    result = evaluate_rule(rule, dry_run=True, user=rule.created_by)
+
+    assert result["matched"] == 0
+    assert "1 of 2 rule conditions could not be applied" in result["error"]
+    assert not QueueItem.objects.filter(queue=seed["queue"]).exists()
 
 
 @pytest.mark.django_db

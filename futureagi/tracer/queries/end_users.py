@@ -8,6 +8,7 @@ from typing import Any
 from django.db import models
 from django.utils import timezone
 
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.observation_span import EndUser, ObservationSpan
 from tracer.models.project import Project
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
@@ -130,11 +131,12 @@ def build_users_aggregate_graph_pg(
         lambda: {"users": set(), "traces": set()}
     )
     for row in spans.values("end_user_id", "trace_id", "start_time", "created_at"):
+        end_user_id = row.get("end_user_id")
         ts = row.get("start_time") or row.get("created_at")
-        if not ts:
+        if not ts or not end_user_id:
             continue
         bucket = _bucket(ts, interval)
-        buckets[bucket]["users"].add(str(row["end_user_id"]))
+        buckets[bucket]["users"].add(str(end_user_id))
         if row.get("trace_id"):
             buckets[bucket]["traces"].add(str(row["trace_id"]))
 
@@ -266,6 +268,9 @@ def _end_user_queryset(
         organization_id=organization_id,
         deleted=False,
     )
+    if not workspace and withholds_workspace_rows():
+        # A request that reads no workspace rows reads no end user.
+        return qs.none()
     if workspace:
         qs = qs.filter(_workspace_q(workspace))
     if project_id:
@@ -288,6 +293,9 @@ def _span_queryset(
         project__organization_id=organization_id,
         end_user__isnull=False,
     ).filter(_span_time_q(start_date, end_date))
+    if not workspace and withholds_workspace_rows():
+        # A request that reads no workspace rows reads no span.
+        return qs.none()
     if workspace:
         qs = qs.filter(
             project__in=_project_ids_for_workspace(organization_id, workspace)
@@ -363,7 +371,10 @@ def _aggregate_span_metrics(spans) -> dict[str, dict[str, Any]]:
         "prompt_tokens",
         "completion_tokens",
     ):
-        user_metrics = metrics[str(row["end_user_id"])]
+        end_user_id = row.get("end_user_id")
+        if not end_user_id:
+            continue
+        user_metrics = metrics[str(end_user_id)]
         user_metrics["total_cost"] += float(row.get("cost") or 0)
         user_metrics["total_tokens"] += int(row.get("total_tokens") or 0)
         user_metrics["input_tokens"] += int(row.get("prompt_tokens") or 0)

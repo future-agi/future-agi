@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from typing import Any
 from uuid import UUID
 
+import structlog
 from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
 
@@ -47,8 +48,11 @@ from simulate.services.harness_scenarios import call_actor_entries
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.hosted_harness import HostedHarnessError
 from tracer.models.project import Project
+from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import SourceKind, observe_evidence
 from tracer.utils.pii_scrubber import REDACTION_TOKENS
+
+logger = structlog.get_logger(__name__)
 
 # The turns a peek shows; the rest are counted.
 PEEK_TURNS = 6
@@ -114,6 +118,21 @@ def in_flight_case_ids(evidence_import: EvidenceImport) -> set[str]:
     return {str(one) for one in (payload or {}).get("_case_ids") or []}
 
 
+def _source_issue_map(issue_ids: set[UUID]) -> dict[UUID, dict[str, Any]]:
+    if not issue_ids:
+        return {}
+    return {
+        row["id"]: {
+            "cluster_id": row["cluster_id"],
+            "project_id": row["project_id"],
+            "title": row["title"],
+        }
+        for row in TraceErrorGroup.all_objects.filter(id__in=issue_ids).values(
+            "id", "cluster_id", "project_id", "title"
+        )
+    }
+
+
 def import_review(
     evidence_import: EvidenceImport,
     *,
@@ -137,6 +156,9 @@ def import_review(
     )
     cases = readable_import_cases(evidence_import, every, readable, traces=traces)
     left_out = {case.id for case in every} - {case.id for case in cases}
+    source_issues = _source_issue_map(
+        {c.source_issue_id for c in cases if c.source_issue_id}
+    )
     flying = in_flight_case_ids(evidence_import)
     counts = Counter(case.status for case in cases)
     drafting = sum(
@@ -156,6 +178,19 @@ def import_review(
         .order_by("-created_at", "-id")
         .first()
     )
+    repro_counts: Counter[str] = Counter()
+    for case in cases:
+        repro = case.reproduction
+        if isinstance(repro, dict) and repro.get("status"):
+            repro_counts[str(repro["status"])] += 1
+    repro_pending = repro_counts["pending"] + repro_counts["running"]
+    repro_done = (
+        repro_counts["reproduced"]
+        + repro_counts["not_reproduced"]
+        + repro_counts["inconclusive"]
+        + repro_counts["failed"]
+    )
+    repro_total = repro_pending + repro_done
     return {
         "id": evidence_import.id,
         "source_kind": evidence_import.source_kind,
@@ -166,6 +201,16 @@ def import_review(
         "production": is_production(evidence_import),
         "simulated": is_simulated(evidence_import),
         "drafting": evidence_import.drafting_job_id is not None or queued > 0,
+        "reproducing": repro_pending > 0,
+        "reproduce_trials": evidence_import.reproduce_trials,
+        "reproduce_progress": {
+            "total": repro_total,
+            "done": repro_done,
+            "reproduced": repro_counts["reproduced"],
+            "not_reproduced": repro_counts["not_reproduced"],
+            "inconclusive": repro_counts["inconclusive"],
+            "failed": repro_counts["failed"],
+        },
         "goal": evidence_import.goal,
         "starting_data": evidence_import.starting_data,
         "suite": evidence_import.suite,
@@ -199,6 +244,15 @@ def import_review(
                 "id": case.id,
                 "source_id": case.source_id,
                 "source_ref": case.source_ref,
+                "source_unit": case.source_unit,
+                "source_issue": (
+                    source_issues.get(case.source_issue_id)
+                    if case.source_issue_id
+                    else None
+                ),
+                "source_run_id": case.source_run_id,
+                "source_scenario_key": case.source_scenario_key,
+                "reproduction": case.reproduction,
                 "name": names.get(case.id, ""),
                 "status": case.status,
                 "reason_code": case.reason_code,
@@ -233,12 +287,31 @@ def batches(cases: int) -> int:
 def _names(
     evidence_import: EvidenceImport, cases: list[EvidenceImportCase]
 ) -> dict[UUID, str]:
-    """What each case is called: a transcript's name, a dataset row's dataset."""
+    """What each case is called: a transcript's name, a dataset row's dataset,
+    an Error Feed issue tag + short source id, or a failing case's parent key."""
     if is_dataset(evidence_import):
         name = _row_name(evidence_import, cases[0]) if cases else ""
         return {case.id: name for case in cases}
+    if evidence_import.source_kind == EvidenceImport.SourceKind.FAILING_CASE:
+        return {
+            case.id: (
+                f"{case.source_scenario_key} · variation {case.variant}"
+                if case.variant
+                else case.source_scenario_key
+            )
+            for case in cases
+        }
+    if evidence_import.source_kind == EvidenceImport.SourceKind.ERROR_FEED:
+        return {
+            case.id: (
+                f"{case.source_ref} · {case.source_id[:8]}"
+                if case.source_ref
+                else case.source_id[:8]
+            )
+            for case in cases
+        }
     if not is_transcript(evidence_import):
-        return {}
+        return {case.id: case.source_id[:8] for case in cases}
     return dict(
         EvidenceImportCase.no_workspace_objects.filter(evidence_import=evidence_import)
         .annotate(given=KeyTextTransform("name", "transcript"))
@@ -253,6 +326,8 @@ def _source_name(
     transcript's name. ``cases`` are in review order."""
     if source := evidence_import.project or evidence_import.dataset:
         return source.name
+    if evidence_import.source_kind == EvidenceImport.SourceKind.FAILING_CASE:
+        return "Failing cases"
     if not cases:
         return None
     return (
@@ -304,6 +379,15 @@ def case_detail(
     return {
         **bundle.__dict__,
         "source_ref": case.source_ref,
+        "source_unit": case.source_unit,
+        "source_issue": (
+            _source_issue_map({case.source_issue_id}).get(case.source_issue_id)
+            if case.source_issue_id
+            else None
+        ),
+        "source_run_id": case.source_run_id,
+        "source_scenario_key": case.source_scenario_key,
+        "reproduction": case.reproduction,
         "reason_code": case.reason_code,
         "reason": case.reason
         if case.status == EvidenceImportCase.Status.REJECTED
@@ -472,13 +556,26 @@ def _tools(evidence, world: dict[str, Any]) -> list[dict[str, Any]]:
 def peek(project: Project, kind: SourceKind, source_id: str) -> dict[str, Any] | None:
     """One Observe source at a glance: its first turns and its tool calls,
     redacted. None when the project holds no such source."""
-    evidence = observe_evidence(project, kind, [source_id]).get(source_id)
+    try:
+        evidence = observe_evidence(project, kind, [source_id]).get(source_id)
+    except Exception as exc:  # noqa: BLE001 - Observe lookup errors map to 503
+        logger.warning(
+            "evidence_peek_source_unreadable",
+            project_id=str(project.id),
+            source_kind=str(kind),
+            error_type=type(exc).__name__,
+        )
+        raise HostedHarnessError(
+            "evidence_sources_unreadable",
+            "Could not read the source from Observe; try again",
+            status_code=503,
+        ) from exc
     if evidence is None:
         return None
-    turns = evidence.turns[:PEEK_TURNS]
+    turns = (evidence.turns or ())[:PEEK_TURNS]
     calls = evidence.tool_calls or ()
     texts = redacted_texts(
-        [turn.text for turn in turns] + [call.name for call in calls]
+        [turn.text or "" for turn in turns] + [call.name or "" for call in calls]
     )
     failed = any(call.failed for call in calls)
     return {
@@ -486,9 +583,11 @@ def peek(project: Project, kind: SourceKind, source_id: str) -> dict[str, Any] |
             {"role": turn.role, "text": text}
             for turn, text in zip(turns, texts[: len(turns)], strict=True)
         ],
-        "turns_more": len(evidence.turns) - len(turns) + evidence.turns_omitted,
+        "turns_more": max(
+            0, len(evidence.turns or ()) - len(turns) + (evidence.turns_omitted or 0)
+        ),
         "tool_calls": [
-            {"name": name, "failed": call.failed}
+            {"name": name, "failed": bool(call.failed)}
             for call, name in zip(calls, texts[len(turns) :], strict=True)
         ],
         # Observe never records the starting state.

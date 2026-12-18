@@ -3,7 +3,6 @@ import { Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import IconifyJs from "src/components/iconify";
 import StatusBadgeJs from "src/components/status-badge";
-import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   currentLockedVersion as currentLockedVersionJs,
   useEnvironmentVersions,
@@ -17,6 +16,10 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ViewerLock from "../../components/ViewerLock";
 import { LOCK_COPY, lockPair, versionLine } from "./overview.constants";
 import UnlockConfirm from "./UnlockConfirm";
+import LockConfirm, { type LockTarget, type VersionPair } from "./LockConfirm";
+import RlTrainingRow from "../rl/RlTrainingRow";
+
+export type { VersionPair };
 
 /*
   An environment's locked version, after Vel's design: the default environment and
@@ -59,12 +62,6 @@ interface VersionRow {
   label: string | null;
 }
 
-// The default pair a lock names.
-export interface VersionPair {
-  environmentVersionId: string | null;
-  suiteVersionId: string | null;
-}
-
 // Whether the default pair can be locked (versions.js::lockFromApi).
 interface LockPreview extends VersionPair {
   proved: boolean;
@@ -79,15 +76,15 @@ interface LockPreview extends VersionPair {
 
 // What the open confirmation acts on: the pair it opened with, and its name, or a
 // locked version.
-type Confirm =
-  | { lock: VersionPair; pair: string }
-  | { unlock: LockedVersion }
-  | null;
+type Confirm = LockTarget | { unlock: LockedVersion } | null;
 
 interface LockedVersionCardProps {
   envId: string;
   // Jumps to a workspace tab, for the refusals the author fixes there.
   onGo?: (tab: string) => void;
+  // Shows the RL training row; a ready-made release has its own on BenchmarkReleaseCard.
+  rlRow?: boolean;
+  rlBlockedReason?: string | null;
 }
 
 interface UnlockButtonProps {
@@ -139,6 +136,8 @@ const shortDate = (at: string) =>
 export default function LockedVersionCard({
   envId,
   onGo,
+  rlRow = false,
+  rlBlockedReason = null,
 }: LockedVersionCardProps) {
   const { data } = useEnvironmentVersions(envId);
   const { data: lock } = useLockPreview(envId);
@@ -407,6 +406,10 @@ export default function LockedVersionCard({
         )}
       </Stack>
 
+      {rlRow && (
+        <RlTrainingRow envId={envId} disabledReason={rlBlockedReason} />
+      )}
+
       {earlier.length > 0 && (
         <Box sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}>
           <Typography
@@ -441,32 +444,16 @@ export default function LockedVersionCard({
         </Box>
       )}
 
-      {confirmLock && (
-        <ConfirmDialog
-          open
-          onClose={() => setConfirm(null)}
-          PaperProps={{ sx: { maxWidth: 480 } }}
-          title={LOCK_COPY.lockTitle(confirmLock.pair)}
-          content={LOCK_COPY.lockBody}
-          action={
-            <Button
-              size="small"
-              variant="contained"
-              color="primary"
-              onClick={() => onLock(confirmLock.lock)}
-            >
-              {LOCK_COPY.lockAction}
-            </Button>
-          }
-        />
-      )}
-      {confirmUnlock && (
-        <UnlockConfirm
-          target={confirmUnlock}
-          onClose={() => setConfirm(null)}
-          onConfirm={() => onUnlock(confirmUnlock)}
-        />
-      )}
+      <LockConfirm
+        target={confirmLock}
+        onClose={() => setConfirm(null)}
+        onConfirm={onLock}
+      />
+      <UnlockConfirm
+        target={confirmUnlock}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => confirmUnlock && onUnlock(confirmUnlock)}
+      />
     </SectionCard>
   );
 }

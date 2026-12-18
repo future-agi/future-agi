@@ -21,8 +21,8 @@ Run with:
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    DEFAULT_FALLBACK_PRICING,
     DEFAULT_IMAGE_COST_PER_IMAGE,
+    DEFAULT_TTS_FALLBACK_PRICING,
     calculate_total_cost,
 )
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
@@ -58,8 +58,8 @@ class TestTokenBasedPricing:
         assert pricing is not None
         assert "input_per_1M_tokens" in pricing
         assert "output_per_1M_tokens" in pricing
-        assert pricing["input_per_1M_tokens"] == 5
-        assert pricing["output_per_1M_tokens"] == 15
+        assert pricing["input_per_1M_tokens"] == 2.5
+        assert pricing["output_per_1M_tokens"] == 10.0
 
     def test_gpt4o_mini_pricing_lookup(self):
         """Test that gpt-4o-mini pricing is found correctly."""
@@ -68,8 +68,8 @@ class TestTokenBasedPricing:
         assert pricing is not None
         assert "input_per_1M_tokens" in pricing
         assert "output_per_1M_tokens" in pricing
-        assert pricing["input_per_1M_tokens"] == 2
-        assert pricing["output_per_1M_tokens"] == 4
+        assert pricing["input_per_1M_tokens"] == 0.15
+        assert pricing["output_per_1M_tokens"] == 0.6
 
     def test_calculate_cost_llm_model(self):
         """Test cost calculation for LLM model with token usage."""
@@ -85,11 +85,11 @@ class TestTokenBasedPricing:
         assert "completion_cost" in result
         assert "pricing_source" in result
 
-        # gpt-4o: $5/1M input, $15/1M output
-        # prompt_cost = 1000/1M * 5 = 0.005
-        # completion_cost = 500/1M * 15 = 0.0075
-        expected_prompt = round((1000 / 1_000_000) * 5, 6)
-        expected_completion = round((500 / 1_000_000) * 15, 6)
+        # gpt-4o: $2.50/1M input, $10.00/1M output
+        # prompt_cost = 1000/1M * 2.5 = 0.0025
+        # completion_cost = 500/1M * 10 = 0.005
+        expected_prompt = round((1000 / 1_000_000) * 2.5, 6)
+        expected_completion = round((500 / 1_000_000) * 10.0, 6)
 
         assert result["prompt_cost"] == expected_prompt
         assert result["completion_cost"] == expected_completion
@@ -242,6 +242,151 @@ class TestCharacterBasedPricing:
 
 
 # =============================================================================
+# Unit Tests - Per-1k-Character Pricing (Gemini chat/embedding models)
+# =============================================================================
+
+# A catalog chat row priced per 1k characters. Rates are read from the catalog,
+# so a later catalog rate edit does not invalidate the calculator tests.
+PER_1K_CHARACTER_MODEL = "gemini/gemini-2.5-pro"
+PER_1K_CHARACTER_KEYS = {"input_per_1k_characters", "output_per_1k_characters"}
+
+
+def _is_rate(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+PER_1K_CHARACTER_ROWS = sorted(
+    {
+        model["model_name"]
+        for model in AVAILABLE_MODELS
+        if isinstance(model.get("pricing"), dict)
+        and set(model["pricing"]) == PER_1K_CHARACTER_KEYS
+        and all(_is_rate(rate) for rate in model["pricing"].values())
+    }
+)
+
+
+def _per_1k_cost(characters, rate):
+    return round((characters / 1_000) * rate, 6)
+
+
+@pytest.mark.unit
+class TestPer1kCharacterPricing:
+    """Test per-1k-character pricing.
+
+    Several Gemini catalog rows are priced with ``input_per_1k_characters`` /
+    ``output_per_1k_characters``. Before the fix ``calculate_total_cost`` only
+    handled the per-1M-character (TTS) branch, so every per-1k-character model
+    fell through to the "unknown pricing" path and returned a hard $0.
+
+    Character pricing requires a measured count on every priced side.
+    Token-only usage stays $0. It does not apply a token rate or a character
+    count derived from tokens.
+    """
+
+    def test_per_1k_char_pricing_lookup(self):
+        """The catalog row is priced per 1k characters, not per 1M tokens."""
+        pricing = get_model_pricing(PER_1K_CHARACTER_MODEL)
+
+        assert pricing is not None
+        assert PER_1K_CHARACTER_KEYS <= set(pricing)
+        assert "input_per_1M_tokens" not in pricing
+        assert pricing["input_per_1k_characters"] > 0
+        assert pricing["output_per_1k_characters"] > 0
+
+    def test_calculate_cost_per_1k_char_with_explicit_characters_is_non_zero(self):
+        """Regression: with real character counts a per-1k-char chat model must
+        no longer cost a hard $0."""
+        pricing = get_model_pricing(PER_1K_CHARACTER_MODEL)
+        token_usage = {"input_characters": 50000, "output_characters": 10000}
+
+        result = calculate_total_cost(PER_1K_CHARACTER_MODEL, token_usage)
+
+        expected_prompt_cost = _per_1k_cost(50000, pricing["input_per_1k_characters"])
+        expected_completion_cost = _per_1k_cost(
+            10000, pricing["output_per_1k_characters"]
+        )
+        assert result["pricing_source"] == "available_models"
+        assert result["total_cost"] > 0.0  # the core regression assertion
+        assert result["prompt_cost"] == expected_prompt_cost
+        assert result["completion_cost"] == expected_completion_cost
+        assert result["total_cost"] == round(
+            expected_prompt_cost + expected_completion_cost, 6
+        )
+
+    def test_calculate_cost_per_1k_char_uses_only_real_characters(self):
+        """Token counts present alongside character counts are ignored."""
+        pricing = get_model_pricing(PER_1K_CHARACTER_MODEL)
+        token_usage = {
+            "input_characters": 50000,
+            "output_characters": 10000,
+            # Token counts are present but MUST NOT influence the char cost.
+            "prompt_tokens": 999999,
+            "completion_tokens": 999999,
+        }
+
+        result = calculate_total_cost(PER_1K_CHARACTER_MODEL, token_usage)
+
+        assert result["prompt_cost"] == _per_1k_cost(
+            50000, pricing["input_per_1k_characters"]
+        )
+        assert result["completion_cost"] == _per_1k_cost(
+            10000, pricing["output_per_1k_characters"]
+        )
+
+    def test_calculate_cost_per_1k_char_tokens_only_does_not_fabricate(self):
+        """Token-only usage stays $0. Do not apply the token rate as characters."""
+        token_usage = {"prompt_tokens": 10000, "completion_tokens": 2000}
+
+        result = calculate_total_cost(PER_1K_CHARACTER_MODEL, token_usage)
+
+        assert result["pricing_source"] == "available_models"
+        assert result["prompt_cost"] == 0.0
+        assert result["completion_cost"] == 0.0
+        assert result["total_cost"] == 0.0
+
+    def test_calculate_cost_per_1k_char_handles_na_placeholder_price(self, monkeypatch):
+        """A non-numeric per-1k placeholder reports unknown pricing instead of verified $0."""
+        token_usage = {"input_characters": 1000, "output_characters": 0}
+        warnings = []
+        monkeypatch.setattr(
+            "agentic_eval.core_evals.fi_utils.token_count_helper.logger.warning",
+            lambda *args, **kwargs: warnings.append(args[0] if args else ""),
+        )
+
+        result = calculate_total_cost("text-multilingual-embedding-002", token_usage)
+
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+        assert result["prompt_cost"] is None
+        assert result["completion_cost"] is None
+        assert any("unknown_model_pricing" in str(message) for message in warnings)
+
+
+@pytest.mark.unit
+def test_catalog_has_per_1k_character_rows():
+    assert PER_1K_CHARACTER_MODEL in PER_1K_CHARACTER_ROWS
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", PER_1K_CHARACTER_ROWS)
+@pytest.mark.parametrize("side", ["input", "output"])
+def test_per_1k_character_catalog_rows_bill_each_side(model, side):
+    """Every numeric per-1k-character catalog row bills each side at its own rate.
+
+    Assert each side separately; no inferred tokens-to-characters ratio.
+    """
+    pricing = get_model_pricing(model)
+    assert set(pricing) == PER_1K_CHARACTER_KEYS
+    rate = pricing[f"{side}_per_1k_characters"]
+    usage = {"input_characters": 0, "output_characters": 0}
+    usage[f"{side}_characters"] = 1_000_000
+    cost = calculate_total_cost(model, usage)
+    assert cost["pricing_source"] == "available_models"
+    assert cost["total_cost"] == round(1000 * rate, 6)
+
+
+# =============================================================================
 # Unit Tests - Minute-Based Pricing (STT Models)
 # =============================================================================
 
@@ -281,6 +426,49 @@ class TestMinuteBasedPricing:
         assert result["prompt_cost"] == expected_cost
         assert result["completion_cost"] == 0.0
         assert result["total_cost"] == expected_cost
+
+    def test_azure_whisper_pricing_uses_per_minute_audio_alias(self):
+        """azure/whisper-1 is priced with the `per_minute_audio` alias key."""
+        pricing = get_model_pricing("azure/whisper-1")
+
+        assert pricing is not None
+        assert "per_minute_audio" in pricing
+        assert pricing["per_minute_audio"] == 0.006
+
+    def test_calculate_cost_azure_whisper_equals_openai_whisper(self):
+        """Regression: azure/whisper-1 must cost the same as openai whisper-1.
+
+        Both are $0.006/min, but azure/whisper-1 uses the `per_minute_audio`
+        alias. Before the fix the STT branch only handled `input_per_minute`,
+        so azure/whisper-1 fell through to Unknown -> $0.
+
+        Fails without the alias (azure -> $0.0 != whisper-1 -> $0.06);
+        passes with it.
+        """
+        token_usage = {"audio_seconds": 600.0}  # 10 minutes
+
+        azure_result = calculate_total_cost("azure/whisper-1", token_usage)
+        openai_result = calculate_total_cost("whisper-1", token_usage)
+
+        # 10 min * $0.006 = $0.06
+        expected_cost = round((600.0 / 60.0) * 0.006, 6)
+
+        assert azure_result["total_cost"] > 0.0  # the core regression assertion
+        assert azure_result["prompt_cost"] == expected_cost
+        assert azure_result["completion_cost"] == 0.0
+        assert azure_result["total_cost"] == openai_result["total_cost"]
+
+    def test_per_minute_audio_without_duration_stays_zero(self):
+        """per_minute_audio bills only from audio duration, never from tokens."""
+        result = calculate_total_cost(
+            "azure/whisper-1",
+            {"prompt_tokens": 10000, "completion_tokens": 2000},
+        )
+
+        assert result["pricing_source"] == "available_models"
+        assert result["prompt_cost"] == 0.0
+        assert result["completion_cost"] == 0.0
+        assert result["total_cost"] == 0.0
 
 
 # =============================================================================
@@ -707,7 +895,7 @@ class TestFallbackPricing:
     """Test fallback pricing behavior for unknown models."""
 
     def test_unknown_model_uses_default_fallback(self):
-        """Test that unknown model uses default fallback pricing."""
+        """Test that unknown token models report unknown pricing with no fabricated cost."""
         token_usage = {
             "prompt_tokens": 1000,
             "completion_tokens": 500,
@@ -715,17 +903,10 @@ class TestFallbackPricing:
 
         result = calculate_total_cost("unknown-model-xyz", token_usage)
 
-        # Should use DEFAULT_FALLBACK_PRICING
-        expected_prompt = round(
-            (1000 / 1_000_000) * DEFAULT_FALLBACK_PRICING["input_per_1M_tokens"], 6
-        )
-        expected_completion = round(
-            (500 / 1_000_000) * DEFAULT_FALLBACK_PRICING["output_per_1M_tokens"], 6
-        )
-
-        assert result["pricing_source"] == "default"
-        assert result["prompt_cost"] == expected_prompt
-        assert result["completion_cost"] == expected_completion
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+        assert result["prompt_cost"] is None
+        assert result["completion_cost"] is None
 
     def test_custom_fallback_pricing(self):
         """Test that custom fallback pricing is used when provided."""
@@ -748,6 +929,177 @@ class TestFallbackPricing:
         assert result["pricing_source"] == "fallback"
         assert result["prompt_cost"] == expected_prompt
         assert result["completion_cost"] == expected_completion
+
+    def test_unknown_chat_model_with_character_counts_is_not_billed_as_tts(self):
+        """Chat usage that reports both character counts must not switch to TTS
+        pricing. It keeps the unknown-model contract (no invented cost)."""
+        token_usage = {
+            "prompt_tokens": 1000,
+            "completion_tokens": 1000,
+            "input_characters": 4000,
+            "output_characters": 1000,
+        }
+
+        result = calculate_total_cost("unknown-model-xyz", token_usage)
+
+        assert result["pricing_source"] == "unknown"
+        assert result["total_cost"] is None
+
+    def test_unknown_tts_model_with_token_estimates_uses_tts_fallback(self):
+        """TTS callers send input characters plus token estimates; the character
+        fallback still applies to an unknown TTS model."""
+        token_usage = {
+            "prompt_tokens": 12,
+            "completion_tokens": 320,
+            "input_characters": 4000,
+        }
+
+        result = calculate_total_cost("unknown-tts-xyz", token_usage)
+
+        assert result["pricing_source"] == "default"
+        assert result["prompt_cost"] == round(
+            (4000 / 1_000_000)
+            * DEFAULT_TTS_FALLBACK_PRICING["input_per_1M_characters"],
+            6,
+        )
+        assert result["completion_cost"] == 0.0
+
+    def test_unknown_tts_model_without_tokens_uses_tts_fallback(self):
+        """TTS usage carries zero tokens, so the character fallback still applies."""
+        token_usage = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "input_characters": 4000,
+        }
+
+        result = calculate_total_cost("unknown-tts-xyz", token_usage)
+
+        assert result["pricing_source"] == "default"
+        assert result["prompt_cost"] == round(
+            (4000 / 1_000_000)
+            * DEFAULT_TTS_FALLBACK_PRICING["input_per_1M_characters"],
+            6,
+        )
+        assert result["completion_cost"] == 0.0
+
+
+# =============================================================================
+# Unit Tests - Unknown Units Stay $0 With The Existing Warning
+# =============================================================================
+
+
+@pytest.mark.unit
+class TestUnknownPricingUnitsStayZero:
+    """Unknown or placeholder catalog units stay $0 and keep the existing warning.
+
+    They must not be replaced with a token-rate estimate. A genuine $0 from a
+    recognized unit still reports source ``available_models``.
+    """
+
+    UNRECOGNIZED_PRICING_MOD = (
+        "agentic_eval.core_evals.run_prompt.model_pricing.get_model_pricing"
+    )
+
+    def _capture_warnings(self, monkeypatch):
+        warnings = []
+        monkeypatch.setattr(
+            "agentic_eval.core_evals.fi_utils.token_count_helper.logger.warning",
+            lambda *args, **kwargs: warnings.append(args[0] if args else ""),
+        )
+        return warnings
+
+    def test_unrecognized_pricing_stays_zero_with_warning(self, monkeypatch):
+        """A numeric dict with no known unit spelling stays $0 plus the warning."""
+        unrecognized = {"per_1000_requests": 5.0}
+        monkeypatch.setattr(self.UNRECOGNIZED_PRICING_MOD, lambda name: unrecognized)
+        warnings = self._capture_warnings(monkeypatch)
+
+        result = calculate_total_cost(
+            "some-model-with-weird-pricing",
+            {"prompt_tokens": 1000, "completion_tokens": 500},
+        )
+
+        assert result["pricing_source"] == "available_models"
+        assert result["prompt_cost"] == 0.0
+        assert result["completion_cost"] == 0.0
+        assert result["total_cost"] == 0.0
+        assert any("Unknown pricing structure" in str(message) for message in warnings)
+
+    def test_unrecognized_pricing_ignores_custom_token_fallback(self, monkeypatch):
+        """Unknown units do not apply a caller-supplied token rate."""
+        monkeypatch.setattr(
+            self.UNRECOGNIZED_PRICING_MOD, lambda name: {"per_1000_pairs": 2.0}
+        )
+        warnings = self._capture_warnings(monkeypatch)
+        custom_fallback = {"input_per_1M_tokens": 1.0, "output_per_1M_tokens": 2.0}
+
+        result = calculate_total_cost(
+            "reranker-weird",
+            {"prompt_tokens": 1000, "completion_tokens": 500},
+            fallback_pricing=custom_fallback,
+        )
+
+        assert result["pricing_source"] == "available_models"
+        assert result["total_cost"] == 0.0
+        assert any("Unknown pricing structure" in str(message) for message in warnings)
+
+    def test_genuine_zero_pricing_stays_available_models(self, monkeypatch):
+        """A real $0 from a recognized unit stays source 'available_models'."""
+        monkeypatch.setattr(
+            self.UNRECOGNIZED_PRICING_MOD,
+            lambda name: {"input_per_1M_tokens": 0.0, "output_per_1M_tokens": 0.0},
+        )
+        token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
+        result = calculate_total_cost("free-model", token_usage)
+
+        assert result["pricing_source"] == "available_models"
+        assert result["total_cost"] == 0.0
+
+    def test_placeholder_catalog_entries_report_unknown_not_zero(self, monkeypatch):
+        """Placeholder-only catalog dicts stay readable via get_model_pricing for
+        catalog history, but calculate_total_cost treats them as unpriced instead
+        of claiming verified available_models $0."""
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            _has_numeric_pricing,
+        )
+
+        azure_pricing = get_model_pricing("azure_ai/mistral-large")
+        together_pricing = get_model_pricing("together-ai-8.1b-21b")
+        assert azure_pricing is not None
+        assert not _has_numeric_pricing(azure_pricing)
+        assert together_pricing == {"per_1M_tokens": "pay-per-token"}
+        assert not _has_numeric_pricing(together_pricing)
+
+        warnings = self._capture_warnings(monkeypatch)
+        token_usage = {"prompt_tokens": 1000, "completion_tokens": 500}
+        for model_name in ("azure_ai/mistral-large", "together-ai-8.1b-21b"):
+            result = calculate_total_cost(model_name, token_usage)
+            assert result["pricing_source"] == "unknown"
+            assert result["total_cost"] is None
+
+        assert any("unknown_model_pricing" in str(message) for message in warnings)
+
+        custom_fallback = {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 4.0}
+        fb = calculate_total_cost(
+            "azure_ai/mistral-large", token_usage, fallback_pricing=custom_fallback
+        )
+        assert fb["pricing_source"] == "fallback"
+        assert fb["total_cost"] == pytest.approx(0.004)
+
+    def test_real_pricing_unchanged(self):
+        """Sanity: a normally-priced model is unaffected by the fix."""
+        pricing = get_model_pricing("gpt-4o")
+        assert set(pricing) == {"input_per_1M_tokens", "output_per_1M_tokens"}
+        result = calculate_total_cost(
+            "gpt-4o", {"prompt_tokens": 1000, "completion_tokens": 500}
+        )
+        assert result["pricing_source"] == "available_models"
+        assert result["total_cost"] > 0.0
+        assert result["total_cost"] == round(
+            round((1000 / 1_000_000) * pricing["input_per_1M_tokens"], 6)
+            + round((500 / 1_000_000) * pricing["output_per_1M_tokens"], 6),
+            6,
+        )
 
 
 # =============================================================================
@@ -1061,3 +1413,93 @@ class TestEdgeCases:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "-m", "unit"])
+
+
+class TestGatewayLitellmPricingParity:
+    """Ensure core flagship model list prices stay within 1% of gateway litellm.json."""
+
+    def test_flagship_models_match_gateway_litellm_within_one_percent(self):
+        import json
+        from pathlib import Path
+
+        litellm_path = (
+            Path(__file__).resolve().parents[5]
+            / "agentcc-gateway"
+            / "internal"
+            / "modeldb"
+            / "litellm.json"
+        )
+        assert litellm_path.exists(), (
+            "agentcc-gateway/internal/modeldb/litellm.json must be present in checkout"
+        )
+
+        gw = json.loads(litellm_path.read_text())
+        for model_name in ("gpt-4o-mini", "gpt-4o", "o3"):
+            gw_entry = gw.get(model_name)
+            assert gw_entry is not None, f"{model_name} missing from litellm.json"
+            fa_pricing = get_model_pricing(model_name)
+            assert fa_pricing is not None, f"{model_name} missing from AVAILABLE_MODELS"
+            gw_in = float(gw_entry["input_cost_per_token"]) * 1_000_000
+            gw_out = float(gw_entry["output_cost_per_token"]) * 1_000_000
+            fa_in = float(fa_pricing["input_per_1M_tokens"])
+            fa_out = float(fa_pricing["output_per_1M_tokens"])
+            assert abs(fa_in - gw_in) / max(gw_in, 1e-9) <= 0.01, (
+                f"{model_name} input drift: FA={fa_in} vs gateway={gw_in}"
+            )
+            assert abs(fa_out - gw_out) / max(gw_out, 1e-9) <= 0.01, (
+                f"{model_name} output drift: FA={fa_out} vs gateway={gw_out}"
+            )
+
+
+def test_all_shared_available_models_match_litellm_gateway_within_1pct():
+    """OME-1597: Every exact-name shared row between AVAILABLE_MODELS and the
+    gateway litellm.json must match within 1%; never skip when litellm.json is missing."""
+    import json
+    from pathlib import Path
+
+    from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+
+    repo_root = Path(__file__).resolve().parents[5]
+    litellm_path = (
+        repo_root / "agentcc-gateway" / "internal" / "modeldb" / "litellm.json"
+    )
+    assert litellm_path.is_file(), f"litellm.json missing at {litellm_path}"
+    litellm = json.loads(litellm_path.read_text())
+
+    def _drifts(fa_val: float, gw_val: float) -> bool:
+        if fa_val == 0 and gw_val == 0:
+            return False
+        return abs(fa_val - gw_val) / max(abs(fa_val), abs(gw_val), 1e-12) > 0.01
+
+    shared = 0
+    mismatches = []
+    for item in AVAILABLE_MODELS:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("model_name")
+        row = litellm.get(name) if name else None
+        if not isinstance(row, dict):
+            continue
+        pricing = item.get("pricing") or {}
+        fa_in = pricing.get("input_per_1M_tokens")
+        fa_out = pricing.get("output_per_1M_tokens")
+        gw_in = row.get("input_cost_per_token")
+        gw_out = row.get("output_cost_per_token")
+        if fa_in is None and fa_out is None:
+            continue
+        shared += 1
+        if (
+            fa_in is not None
+            and gw_in is not None
+            and _drifts(float(fa_in), float(gw_in) * 1e6)
+        ):
+            mismatches.append((name, "input", fa_in, round(float(gw_in) * 1e6, 6)))
+        if (
+            fa_out is not None
+            and gw_out is not None
+            and _drifts(float(fa_out), float(gw_out) * 1e6)
+        ):
+            mismatches.append((name, "output", fa_out, round(float(gw_out) * 1e6, 6)))
+
+    assert shared >= 200, f"expected >=200 shared models, saw {shared}"
+    assert not mismatches, f"FA/gateway model price drift (>1%): {mismatches}"

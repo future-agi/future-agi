@@ -4,7 +4,9 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+from django.db import OperationalError
 from django.urls import reverse
+from psycopg.errors import DeadlockDetected, QueryCanceled
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -1165,6 +1167,57 @@ class TestDeleteNodeAPI:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    @pytest.mark.parametrize(
+        "driver_error,expected_status",
+        [
+            (DeadlockDetected("deadlock detected"), status.HTTP_409_CONFLICT),
+            (
+                QueryCanceled("statement timeout"),
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+            ),
+        ],
+        ids=["deadlock", "other-database-error"],
+    )
+    def test_delete_aborted_by_database_rolls_back(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        node,
+        output_port,
+        second_node_input_port,
+        edge,
+        driver_error,
+        expected_status,
+    ):
+        """A deadlock is a retryable 409, other database errors a 503; never
+        a 500, and the aborted cascade deletes nothing."""
+        from agent_playground.services.node_crud import cascade_soft_delete_node
+
+        def aborted_cascade(target):
+            # PostgreSQL aborts the cascade after its writes were issued.
+            cascade_soft_delete_node(target)
+            raise OperationalError(str(driver_error)) from driver_error
+
+        url = _node_detail_url(graph, graph_version, node.id)
+        with (
+            patch(
+                "agent_playground.views.node.cascade_soft_delete_node",
+                aborted_cascade,
+            ),
+            patch(SYNC_MOCK_PATH) as mock_sync,
+        ):
+            response = authenticated_client.delete(url)
+
+        assert response.status_code == expected_status
+        if expected_status == status.HTTP_409_CONFLICT:
+            assert response.data["code"] == "conflict"
+            assert "retry" in response.data["message"].lower()
+        mock_sync.assert_not_called()
+        for row in (node, output_port, edge):
+            row.refresh_from_db()
+            assert row.deleted is False
+
 
 # =====================================================================
 # SYNC DATASET COLUMNS SIDE-EFFECT TESTS
@@ -1294,7 +1347,7 @@ class TestSubgraphReferenceScopeAPI:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         assert not Node.no_workspace_objects.filter(id=node_id).exists()
 
     def test_patch_rejects_other_workspace_ref_version(
@@ -1331,7 +1384,7 @@ class TestSubgraphReferenceScopeAPI:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         node = Node.no_workspace_objects.get(id=node_id)
         assert node.ref_graph_version_id is None
 
@@ -1379,7 +1432,7 @@ class TestSubgraphReferenceScopeAPI:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_create_rejects_draft_ref_version(
         self, authenticated_client, graph, graph_version, referenced_graph_version

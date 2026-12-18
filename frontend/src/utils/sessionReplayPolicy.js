@@ -1,6 +1,14 @@
 // Do not record authentication pages, even when the dashboard policy is replaced.
 // Sign-in pages and shared links (whose path carries an access token).
-const MANDATORY_BLOCKED_PATH_PREFIXES = ["/auth", "/shared"];
+const MANDATORY_BLOCKED_PATH_PREFIXES = [
+  "/auth",
+  "/shared",
+  "/mcp/authorize",
+  "/mcp/oauth",
+  "/saml2_auth",
+  "/sos",
+  "/integrations/slack/callback",
+];
 
 const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/observe",
@@ -10,6 +18,7 @@ const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/annotations",
   "/dashboard/error-feed",
   "/dashboard/insights",
+  "/dashboard/topics",
 ];
 
 const runtimeBlockedPrefixes =
@@ -31,10 +40,27 @@ const optionalPrefixes =
         .filter(Boolean)
     : DEFAULT_BLOCKED_PATH_PREFIXES;
 
+const decodePathPercentEncoding = (pathname) => {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname.replace(/%[0-9a-fA-F]{2}/g, (token) => {
+      try {
+        return decodeURIComponent(token);
+      } catch {
+        return token;
+      }
+    });
+  }
+};
+
 const normalizePathname = (pathname) => {
   if (typeof pathname !== "string" || pathname.length === 0) return "/";
   return pathname.split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
 };
+
+const normalizePathForMatch = (pathname) =>
+  normalizePathname(decodePathPercentEncoding(normalizePathname(pathname))).toLowerCase();
 
 export const SESSION_REPLAY_BLOCKED_PATH_PREFIXES = [
   ...new Set([
@@ -42,6 +68,9 @@ export const SESSION_REPLAY_BLOCKED_PATH_PREFIXES = [
     ...MANDATORY_BLOCKED_PATH_PREFIXES,
   ]),
 ];
+
+const NORMALIZED_BLOCKED_PREFIXES =
+  SESSION_REPLAY_BLOCKED_PATH_PREFIXES.map(normalizePathForMatch);
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -65,10 +94,11 @@ export const isMandatoryReplayBlockedPath = (pathname) =>
 
 export const isSessionReplayBlockedPath = (pathname) => {
   const path = normalizePathname(pathname);
+  const decodedPath = normalizePathForMatch(path);
   return (
     isMandatoryReplayBlockedPath(path) ||
-    SESSION_REPLAY_BLOCKED_PATH_PREFIXES.some(
-      (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+    NORMALIZED_BLOCKED_PREFIXES.some(
+      (prefix) => decodedPath === prefix || decodedPath.startsWith(`${prefix}/`),
     )
   );
 };
@@ -85,6 +115,12 @@ export const SESSION_REPLAY_URL_BLOCKLIST =
 // carry this class. It is the PostHog recorder's default text-mask class, so
 // replay masks text inside them wherever they render.
 export const AUTH_REPLAY_MASK_CLASS = "ph-mask";
+
+// Elements with this class are left out of replay altogether, text and
+// attributes both, and autocapture skips them. It is the PostHog recorder's
+// default block class (posthog-js 1.360.2 recorder: blockClass
+// 'ph-no-capture').
+export const REPLAY_BLOCK_CLASS = "ph-no-capture";
 
 // The recorder calls maskInputFn only for the input types listed here. These
 // are the types its maskAllInputs option covers, except select, so the
