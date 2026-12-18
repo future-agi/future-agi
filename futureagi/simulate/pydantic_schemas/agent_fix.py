@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 
 from simulate.pydantic_schemas.evidence_import import ImportKind
 
@@ -362,8 +362,8 @@ class FixRequest(BaseModel):
     # None on runs created before this field existed (readers fall back to the live proof).
     excused_sub_goals: dict[str, list[str]] | None = None
 
-    @model_validator(mode="after")
-    def _reject_overlapping_target_and_protected_keys(self) -> Self:
+    def validate_disjoint_scenario_keys(self) -> Self:
+        """Enforce disjoint target and protected scenario keys on new request intake."""
         if self.target_scenario_keys and self.protected_scenario_keys:
             overlap = sorted(
                 set(self.target_scenario_keys) & set(self.protected_scenario_keys)

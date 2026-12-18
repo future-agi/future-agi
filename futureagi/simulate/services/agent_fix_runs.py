@@ -419,7 +419,7 @@ def launch_fix_run(
         excused_sub_goals=suite_excused_sub_goals(
             source_run, base_agent_version_id=base_version_id, scan=scan
         ),
-    )
+    ).validate_disjoint_scenario_keys()
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))
     if variations:

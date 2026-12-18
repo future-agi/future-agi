@@ -7,7 +7,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from pydantic import ValidationError
 
 from simulate.pydantic_schemas.agent_fix import FixRequest, LaunchScenario, Surface
 from simulate.selectors.agent_fix_verify import compute_verify_split
@@ -157,18 +156,33 @@ def test_mixed_baseline_with_locked_version_keeps_majority_passing_held_back() -
     assert set(split.held_back_keys).isdisjoint(split.protected_keys)
 
 
-def test_fix_request_rejects_overlapping_target_and_protected_scenario_keys() -> None:
-    with pytest.raises(ValidationError, match="must be disjoint"):
-        _fix_request(
-            target_keys=["s-0", "s-1"],
-            protected_keys=["s-1", "s-2"],
-        )
+def test_fix_request_intake_rejects_overlapping_target_and_protected_scenario_keys() -> (
+    None
+):
+    req = _fix_request(
+        target_keys=["s-0", "s-1"],
+        protected_keys=["s-1", "s-2"],
+    )
+    with pytest.raises(ValueError, match="must be disjoint"):
+        req.validate_disjoint_scenario_keys()
 
 
 def test_fix_request_allows_disjoint_target_and_protected_scenario_keys() -> None:
     req = _fix_request(
         target_keys=["s-0", "s-1"],
         protected_keys=["s-2", "s-3"],
-    )
+    ).validate_disjoint_scenario_keys()
     assert req.target_scenario_keys == ["s-0", "s-1"]
     assert req.protected_scenario_keys == ["s-2", "s-3"]
+
+
+def test_fix_request_model_validate_allows_legacy_overlapping_persisted_payload() -> (
+    None
+):
+    legacy = _fix_request(
+        target_keys=["s-0", "s-1"],
+        protected_keys=["s-1", "s-2"],
+    ).model_dump(mode="json")
+    parsed = FixRequest.model_validate(legacy)
+    assert parsed.target_scenario_keys == ["s-0", "s-1"]
+    assert parsed.protected_scenario_keys == ["s-1", "s-2"]
