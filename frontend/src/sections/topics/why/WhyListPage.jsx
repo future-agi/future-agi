@@ -204,7 +204,7 @@ SaveButton.propTypes = {
   label: PropTypes.string,
 };
 
-function Frame({ observeId, line, action, children }) {
+function Frame({ observeId, line, action, titleTip = "", children }) {
   const { state } = useLocation();
   const navigate = useNavigate();
   const { inHub, hasReports } = useInsightsHub();
@@ -261,9 +261,19 @@ function Frame({ observeId, line, action, children }) {
         sx={{ mt: 0.5, mb: 2.5, minWidth: 0 }}
       >
         <Stack gap={0.5} sx={{ minWidth: 0, flex: "1 1 240px" }}>
-          <Typography variant="m1" component="h2" sx={{ fontWeight: 600 }}>
-            {PAGE_TITLE}
-          </Typography>
+          {/* What the page holds, on hover, as the design's title says. */}
+          <Tooltip
+            title={titleTip ? <span>{titleTip}</span> : ""}
+            placement="bottom-start"
+          >
+            <Typography
+              variant="m1"
+              component="h2"
+              sx={{ fontWeight: 600, alignSelf: "flex-start" }}
+            >
+              {PAGE_TITLE}
+            </Typography>
+          </Tooltip>
           {line && (
             <Typography
               variant="s1"
@@ -289,6 +299,8 @@ Frame.propTypes = {
   /** The count line: text, or the count as a button and its days. */
   line: PropTypes.node,
   action: PropTypes.node,
+  /** The title's tooltip: what each card is, the project and its week. */
+  titleTip: PropTypes.string,
   children: PropTypes.node,
 };
 
@@ -1117,8 +1129,19 @@ export default function WhyListPage() {
         workspaceId={currentWorkspaceId ?? undefined}
       />
     );
+  const titleTip = [
+    "Each card explains one number that moved and what led to it.",
+    [projectName, windowText(week)].filter(Boolean).join(" · "),
+  ]
+    .filter(Boolean)
+    .join(" ");
   const frame = (content, { action = null, withLine = true } = {}) => (
-    <Frame observeId={observeId} line={withLine ? line : ""} action={action}>
+    <Frame
+      observeId={observeId}
+      line={withLine ? line : ""}
+      action={action}
+      titleTip={titleTip}
+    >
       {content}
       {dialog}
       {drawer}

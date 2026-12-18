@@ -657,6 +657,16 @@ describe("changeRow", () => {
     });
   });
 
+  it("calls a change the explanations ruled out what its group calls it", () => {
+    const roles = new Map([
+      ["kb:faq", { state: "not_it", word: "Not it", explanationId: "e" }],
+    ]);
+    expect(changeRow(kb, roles, true)).toMatchObject({
+      role: "No effect found",
+      lead: false,
+    });
+  });
+
   it("falls back to the lane's name, with nothing made up", () => {
     expect(
       changeRow({ id: "x", kind: "model" }, new Map(), true),

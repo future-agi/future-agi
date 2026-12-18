@@ -38,6 +38,9 @@ import {
 
 export const ALL_CHANGES_DAYS = 14;
 export const NOT_EXPLAINED = "Not explained";
+// A change the explanations checked and ruled out, as What changed this
+// week groups and names it.
+export const NO_EFFECT_FOUND = "No effect found";
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -522,7 +525,16 @@ export function changeRow(event, roles, settled) {
     day: dayOf(event?.at),
     when: formatWhen(event?.at),
     origin: isText(event?.origin) ? event.origin : "",
-    role: role !== null ? role.word : settled ? NOT_EXPLAINED : "",
+    // A change the explanations ruled out reads as its group on this page
+    // does ("No effect found"); any other keeps its explanation's word.
+    role:
+      role !== null
+        ? role.state === STATE.NOT_IT
+          ? NO_EFFECT_FOUND
+          : role.word
+        : settled
+          ? NOT_EXPLAINED
+          : "",
     lead: role ? [STATE.CAUSE, STATE.PARTLY].includes(role.state) : false,
     explanationId: role ? role.explanationId : null,
   };
