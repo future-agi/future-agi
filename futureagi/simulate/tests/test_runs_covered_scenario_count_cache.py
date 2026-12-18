@@ -166,3 +166,41 @@ def test_covered_scenario_count_returns_zero_for_empty_executions_without_scanni
     assert qs.values_list_calls == 0
     assert fake_cache.get_calls == []
     assert fake_cache.set_calls == []
+
+
+def test_covered_scenario_count_query_count_is_constant_for_one_vs_many_runs() -> None:
+    fake_cache = _InMemoryCache()
+    ts1 = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+    ts5 = datetime(2026, 12, 18, 6, 5, 0, tzinfo=UTC)
+    qs_one = _FakeQuerySet(
+        watermark={
+            "execution_count": 1,
+            "max_id": "exec-1",
+            "max_created_at": ts1,
+            "max_updated_at": ts1,
+        },
+        rows=[(["s1"], ["k1"])],
+    )
+    qs_many = _FakeQuerySet(
+        watermark={
+            "execution_count": 5,
+            "max_id": "exec-5",
+            "max_created_at": ts5,
+            "max_updated_at": ts5,
+        },
+        rows=[(["s1"], [f"k{i}"]) for i in range(1, 6)],
+    )
+    run_test = SimpleNamespace(id="rt-const")
+
+    with patch.object(run_test_views, "cache", fake_cache):
+        with patch.object(run_test_views, "user_executions", return_value=qs_one):
+            assert run_test_views._covered_scenario_count(run_test) == 1
+            assert run_test_views._covered_scenario_count(run_test) == 1
+        with patch.object(run_test_views, "user_executions", return_value=qs_many):
+            assert run_test_views._covered_scenario_count(run_test) == 5
+            assert run_test_views._covered_scenario_count(run_test) == 5
+
+    # Both 1-run and 5-run querysets execute identical constant DB calls:
+    # 2 aggregate calls (cold + warm) and 1 values_list scan (cold only).
+    assert qs_one.aggregate_calls == qs_many.aggregate_calls == 2
+    assert qs_one.values_list_calls == qs_many.values_list_calls == 1
