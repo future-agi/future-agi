@@ -23,7 +23,6 @@ from rest_framework.exceptions import (
     AuthenticationFailed,
     PermissionDenied,
     Throttled,
-    ValidationError,
 )
 from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
@@ -157,12 +156,9 @@ class OmegaSessionExchangeView(APIView):
                     "This purpose requires a browser session.",
                     code="omega_purpose_human_only",
                 )
-            # Keys are minted one per request at the gateway, so a revoked key stops at once;
-            # a batch would outlive the key by up to the assertion lifetime.
-            if data.get("count") is not None:
-                raise ValidationError(
-                    {"count": ["Batch assertions require a browser session."]}
-                )
+            # Bounded single-use batches (count <= MAX_BATCH) let the gateway keep synchronous
+            # session exchanges off high-concurrency API-key hot paths while preserving single-use
+            # jti/nonce replay protection in Omega EE and short gateway pool TTLs.
             key_id = getattr(request, "omega_api_key_id", None)
             if not key_is_current(key_id, request.user, organization):
                 raise refused()

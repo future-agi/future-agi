@@ -433,16 +433,32 @@ class TestApiKey:
         assert response.status_code == 401
         assert code_of(response) == "exchange_refused"
 
-    def test_key_cannot_batch(self, client, user, workspace, signer, rollout):
+    def test_key_can_batch_within_max_batch(
+        self, client, user, workspace, signer, rollout
+    ):
         key = make_key(user, user.organization, workspace)
         response = exchange(
             client,
             user.organization,
             workspace,
-            {"audience": AUDIENCE, "count": 2},
+            {"audience": AUDIENCE, "count": 3},
             **key_headers(key),
         )
-        assert response.status_code == 400
+        assert response.status_code == 200, response.content
+        tokens = response.json()["accessTokens"]
+        assert len(tokens) == 3 and tokens[0] == response.json()["accessToken"]
+        assert len({claims_of(t)["jti"] for t in tokens}) == 3
+        assert len({claims_of(t)["nonce"] for t in tokens}) == 3
+        assert all(claims_of(t)["auth_method"] == "api_key" for t in tokens)
+
+        too_many = exchange(
+            client,
+            user.organization,
+            workspace,
+            {"audience": AUDIENCE, "count": 9},
+            **key_headers(key),
+        )
+        assert too_many.status_code == 400
 
     def test_browser_token_and_key_together_are_refused(
         self, client, user, workspace, signer, rollout

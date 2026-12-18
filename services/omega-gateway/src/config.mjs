@@ -561,6 +561,44 @@ export function loadConfig(env = process.env) {
         100_000,
       ),
     },
+    // Bounded LRU pool of short-lived single-use assertions minted in small batches for
+    // admitted API-key calls. Each assertion is popped once (preserving EE one-use jti/nonce
+    // replay checks), TTL is clamped strictly below exp - refreshSkewMs, and setting
+    // TTL_MS=0 or BATCH_SIZE=1 disables pooling.
+    assertionCache: {
+      maxEntries: Math.floor(
+        boundedNumber(
+          env.OMEGA_GATEWAY_ASSERTION_CACHE_MAX_ENTRIES,
+          4_096,
+          1,
+          100_000,
+        ),
+      ),
+      batchSize: Math.floor(
+        boundedNumber(
+          env.OMEGA_GATEWAY_ASSERTION_CACHE_BATCH_SIZE,
+          8,
+          1,
+          8,
+        ),
+      ),
+      ttlMs: Math.floor(
+        boundedNumber(
+          env.OMEGA_GATEWAY_ASSERTION_CACHE_TTL_MS,
+          15_000,
+          0,
+          45_000,
+        ),
+      ),
+      refreshSkewMs: Math.floor(
+        boundedNumber(
+          env.OMEGA_GATEWAY_ASSERTION_CACHE_REFRESH_SKEW_MS,
+          20_000,
+          0,
+          45_000,
+        ),
+      ),
+    },
     rateLimitStore: rateLimitStore(env, mode, localHosts),
     // Trusted proxy CIDRs (OMEGA_GATEWAY_TRUSTED_PROXIES / TRUSTED_PROXY_CIDRS). When set,
     // X-Forwarded-For is consulted only from matching peers and walked right-to-left.

@@ -205,6 +205,7 @@ export async function startGateway(
     rateLimiter,
     apiKeyPreExchangeLimiter,
     apiKeyIdentityCache,
+    apiKeyAssertionPool,
     log = quiet,
     manifest,
     exportFetch,
@@ -222,6 +223,7 @@ export async function startGateway(
     rateLimiter: rateLimiter ?? createRateLimiter(),
     ...(apiKeyPreExchangeLimiter ? { apiKeyPreExchangeLimiter } : {}),
     ...(apiKeyIdentityCache ? { apiKeyIdentityCache } : {}),
+    ...(apiKeyAssertionPool !== undefined ? { apiKeyAssertionPool } : {}),
     log,
     // The fixture manifest unless the test compiled its own: never fetched from an EE.
     manifest: manifest ?? fixtureManifest((raw) => raw, routePolicy),

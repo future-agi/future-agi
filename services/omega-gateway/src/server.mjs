@@ -31,6 +31,10 @@ import {
   resolveClientIp,
 } from "./client-ip.mjs";
 import {
+  apiKeyAssertionPoolKey,
+  createAssertionPool,
+} from "./assertion-pool.mjs";
+import {
   apiKeyCredential,
   checkPresentedAssertion,
   mintFromCredential,
@@ -297,6 +301,7 @@ export function createGateway({
   rateLimiter,
   apiKeyPreExchangeLimiter,
   apiKeyIdentityCache = new Map(),
+  apiKeyAssertionPool,
   exporter,
   log = defaultLog,
   manifest,
@@ -364,12 +369,22 @@ export function createGateway({
           capacity: config.apiKeyDigestLimit?.capacity,
           perSecond: config.apiKeyDigestLimit?.perSecond,
         });
+  const assertionPool =
+    apiKeyAssertionPool !== undefined
+      ? apiKeyAssertionPool
+      : createAssertionPool({
+          maxEntries: config.assertionCache?.maxEntries,
+          batchSize: config.assertionCache?.batchSize,
+          ttlMs: config.assertionCache?.ttlMs,
+          refreshSkewMs: config.assertionCache?.refreshSkewMs,
+        });
   // One exchange per cold key at a time: concurrent first calls wait for it, then go
   // through the cached pre-limit instead of each paying an exchange.
   const apiKeyIdentityInflight = new Map();
   const deps = {
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
+    apiKeyAssertionPool: assertionPool,
     apiKeyPreExchangeLimiter: preExchangeLimiter,
     config,
     fetchImpl,
@@ -484,6 +499,7 @@ async function handle(
     proxyWarningState,
     apiKeyIdentityCache,
     apiKeyIdentityInflight,
+    apiKeyAssertionPool,
     apiKeyPreExchangeLimiter,
   },
 ) {
@@ -1034,7 +1050,7 @@ async function handle(
     ...context.outboundHeaders(),
     "x-forwarded-for": derivedIp,
   });
-  const mint = async () => {
+  const mint = async ({ count = 1 } = {}) => {
     const enforcePreExchange =
       typeof limiter.hasClass === "function"
         ? limiter.hasClass("exchange-attempt")
@@ -1072,6 +1088,7 @@ async function handle(
         config,
         fetchImpl,
         exchangeHeaders(),
+        { count },
       ),
     );
     if (enforcePreExchange && minted?.token) {
@@ -1093,6 +1110,7 @@ async function handle(
   };
   let apiKeyDigest = null;
   let credentialDigest = null;
+  let assertionPoolKey = null;
   let digestLimitTaken = null;
   let finishColdExchange = null;
   const refundDigestLimit = () => {
@@ -1133,6 +1151,15 @@ async function handle(
       };
     }
     apiKeyDigest = apiKeyCacheKey(presented, request);
+    assertionPoolKey = apiKeyAssertionPoolKey({
+      apiKeyDigest: credentialDigest,
+      request,
+      scoped: decision.scoped,
+      routeTemplate: decision.route.path,
+      routePath,
+      rateClass,
+      issuer: config.assertionIssuer,
+    });
     let cached = getCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest);
     if (!cached && apiKeyIdentityInflight) {
       const pending = apiKeyIdentityInflight.get(apiKeyDigest);
@@ -1192,11 +1219,23 @@ async function handle(
     }
   }
   let credential;
+  let credentialFromPool = false;
   try {
-    credential =
-      presented.kind === "assertion"
-        ? checkPresentedAssertion(presented.token, request, config)
-        : await mint();
+    if (presented.kind === "assertion") {
+      credential = checkPresentedAssertion(presented.token, request, config);
+    } else if (
+      presented.kind === "api-key" &&
+      assertionPoolKey &&
+      apiKeyAssertionPool
+    ) {
+      credential = await apiKeyAssertionPool.acquire(
+        assertionPoolKey,
+        (count) => mint({ count }),
+      );
+      credentialFromPool = Boolean(credential?.fromPool);
+    } else {
+      credential = await mint();
+    }
     if (apiKeyDigest && credential.token) {
       setCachedApiKeyIdentity(apiKeyIdentityCache, apiKeyDigest, credential.claims);
       if (credentialDigest) {
@@ -1211,6 +1250,7 @@ async function handle(
     finishColdExchange?.();
   }
   if (!credential.token) {
+    if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
     if (preLimitedIdentity) refundDigestLimit();
     await refundPreLimit();
     return refuse(credential);
@@ -1218,6 +1258,7 @@ async function handle(
   knownClaims = credential.claims;
   const closed = productWall(credential.claims);
   if (closed) {
+    if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
     refundDigestLimit();
     await refundPreLimit();
     return refuse(closed);
@@ -1230,13 +1271,17 @@ async function handle(
     sessionOnly,
   );
   if (humanOnly) {
+    if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
     refundDigestLimit();
     await refundPreLimit();
     return refuse(humanOnly);
   }
   const refusal = await admit(credential.claims);
   if (refusal) {
-    if (refusal.status === 403) refundDigestLimit();
+    if (refusal.status === 403) {
+      if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+      refundDigestLimit();
+    }
     return refuse(refusal);
   }
   // Proven, admitted to the product and limited like any request; never read or forwarded.
@@ -1261,59 +1306,112 @@ async function handle(
           "The key expired while the upload was read. Retry with a fresh key.",
       });
     }
-    if (
-      presented.kind !== "assertion" &&
-      credential.claims.exp - Math.floor(Date.now() / 1000) < REMINT_BELOW_SECONDS
-    ) {
-      const admitted = credential.claims;
-      credential = await mint();
-      if (!credential.token) return refuse(credential);
-      // The new key must speak for the person, tenant and credential the request was admitted
-      // with: an issuer answer for another workspace (a re-pinned key, a changed default) is
-      // refused, never forwarded (the Future AGI tab's copy for it says to reload). The refusal
-      // line names the tenant the request was admitted for.
-      if (!sameIdentity(admitted, credential.claims))
-        return refuse({
+    const revalidateFreshCredential = (admitted, fresh) => {
+      if (!fresh.token) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return fresh;
+      }
+      if (!sameIdentity(admitted, fresh.claims)) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return {
           status: 403,
           error: "omega_scope_mismatch",
           reason: "scope_mismatch",
           claims: admitted,
-        });
-      knownClaims = credential.claims;
-      const reclosed = productWall(credential.claims);
-      if (reclosed) return refuse(reclosed);
-      const identity = decideIdentity(decision, credential.claims);
-      if (!identity.allowed)
-        return refuse({
+        };
+      }
+      knownClaims = fresh.claims;
+      const reclosed = productWall(fresh.claims);
+      if (reclosed) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return reclosed;
+      }
+      const reHumanOnly = decideSessionOnly(
+        decision.route,
+        fresh.claims,
+        sessionOnly,
+      );
+      if (reHumanOnly) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return reHumanOnly;
+      }
+      const identity = decideIdentity(decision, fresh.claims);
+      if (!identity.allowed) {
+        if (assertionPoolKey) apiKeyAssertionPool?.delete(assertionPoolKey);
+        return {
           status: 403,
           error:
             identity.reason === "role_below_floor"
               ? "omega_role_not_permitted"
               : "omega_scope_mismatch",
           reason: identity.reason,
-        });
+        };
+      }
+      return null;
+    };
+    if (
+      presented.kind !== "assertion" &&
+      credential.claims.exp - Math.floor(Date.now() / 1000) < REMINT_BELOW_SECONDS
+    ) {
+      const admitted = credential.claims;
+      credential = await mint({ count: 1 });
+      credentialFromPool = false;
+      const remintRefusal = revalidateFreshCredential(admitted, credential);
+      if (remintRefusal) return refuse(remintRefusal);
     }
     const body = got.body;
-    const result = await forwardToEe({
-      request,
-      response,
-      config,
-      context,
-      route: decision.route,
-      path: routePath,
-      search: target.search,
-      fetchImpl: mintAwareFetch(fetchImpl, {
-        decision,
-        routePath,
-        manifest,
-        bindings: channels,
-        claims: credential.claims,
-      }),
-      token: credential.token,
-      body,
-      headers: base,
-      trackStream: lifecycle.trackStream,
-    });
+    const sendUpstream = (cred, allowRetry) =>
+      forwardToEe({
+        request,
+        response,
+        config,
+        context,
+        route: decision.route,
+        path: routePath,
+        search: target.search,
+        fetchImpl: mintAwareFetch(fetchImpl, {
+          decision,
+          routePath,
+          manifest,
+          bindings: channels,
+          claims: cred.claims,
+        }),
+        token: cred.token,
+        body,
+        headers: base,
+        trackStream: lifecycle.trackStream,
+        shouldRetry: allowRetry
+          ? (status) => status === 401 || status === 403
+          : undefined,
+      });
+    let result = await sendUpstream(
+      credential,
+      Boolean(assertionPoolKey && credentialFromPool),
+    );
+    if (
+      assertionPoolKey &&
+      (result.status === 401 || result.status === 403)
+    ) {
+      apiKeyAssertionPool?.delete(assertionPoolKey);
+      if (result.status === 401 && apiKeyDigest) {
+        apiKeyIdentityCache?.delete(apiKeyDigest);
+      }
+      if (result.retry) {
+        const admitted = credential.claims;
+        const fresh = await mint({ count: 1 });
+        const retryRefusal = revalidateFreshCredential(admitted, fresh);
+        if (retryRefusal) return refuse(retryRefusal);
+        credential = fresh;
+        credentialFromPool = false;
+        result = await sendUpstream(credential, false);
+        if (result.status === 401 || result.status === 403) {
+          apiKeyAssertionPool?.delete(assertionPoolKey);
+          if (result.status === 401 && apiKeyDigest) {
+            apiKeyIdentityCache?.delete(apiKeyDigest);
+          }
+        }
+      }
+    }
     if (result.error && !response.headersSent)
       respond(result.status, { error: result.error });
   } finally {
