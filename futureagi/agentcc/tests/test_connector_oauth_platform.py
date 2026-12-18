@@ -286,3 +286,71 @@ def test_catalog_api_auth_mode_oauth_excludes_oauth_not_built(monkeypatch):
     for item in data["results"]:
         assert item.get("oauth_readiness") != "oauth_not_built"
         assert item.get("unavailable_reason") != OAUTH_NOT_BUILT_REASON
+
+
+def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
+    monkeypatch,
+):
+    from agentcc.views.gateway import AgentccGatewayViewSet
+
+    for var in (
+        mcp_features.CLIENT_OAUTH,
+        "AGENTCC_DEPLOYMENT_PROFILE",
+        "DEPLOYMENT_PROFILE",
+        "FUTURE_AGI_HOSTED",
+        "FUTUREAGI_CLOUD",
+        "IS_HOSTED",
+        "SELF_HOSTED",
+        "AGENTCC_MCP_APPROVALS_ENABLED",
+        "AGENTCC_MCP_CATALOG_ENABLED",
+        "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED",
+        "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    view = AgentccGatewayViewSet()
+    fake_req = SimpleNamespace(
+        user=SimpleNamespace(organization_id="org-1"),
+        organization=SimpleNamespace(id="org-1"),
+    )
+
+    def _call_features():
+        with (
+            patch.object(view, "_current_org", return_value=fake_req.organization),
+            patch("agentcc.views.gateway.AgentccOrgConfig") as mock_cfg,
+            patch(
+                "agentcc.views.gateway.probe_gateway_runtime_capabilities",
+                return_value={"reason": "gateway_unreachable"},
+            ),
+            patch(
+                "agentcc.views.gateway.virtual_servers_enabled",
+                return_value=True,
+            ),
+        ):
+            mock_cfg.no_workspace_objects.filter.return_value.first.return_value = None
+            resp = view.mcp_status(fake_req, pk="default")
+        assert resp.status_code == 200
+        return resp.data["result"]["features"]
+
+    # Self-hosted default matches the existing 5-key mcp_status features contract.
+    assert _call_features() == {
+        "approvals": True,
+        "virtual_servers": True,
+        "catalog": True,
+        "credential_vault": True,
+        "client_oauth": True,
+    }
+
+    # Hosted profile defaults client_oauth to False while keeping the same 5 keys.
+    monkeypatch.setenv("AGENTCC_DEPLOYMENT_PROFILE", "hosted")
+    assert _call_features() == {
+        "approvals": True,
+        "virtual_servers": True,
+        "catalog": True,
+        "credential_vault": True,
+        "client_oauth": False,
+    }
+
+    # Explicit override re-enables client_oauth on hosted.
+    monkeypatch.setenv(mcp_features.CLIENT_OAUTH, "true")
+    assert _call_features()["client_oauth"] is True

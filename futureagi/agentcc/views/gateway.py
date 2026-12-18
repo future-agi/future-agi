@@ -35,11 +35,7 @@ from agentcc.guardrail_settings import (
     normalize_saved_guardrail_settings,
     without_client_policy_refs,
 )
-from agentcc.mcp_features import (
-    client_oauth_enabled,
-    k2_apps_enabled,
-    upstream_oauth_enabled,
-)
+from agentcc.mcp_features import client_oauth_enabled
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -2951,9 +2947,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 "credential_vault": _env_flag(
                     "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
                 ),
-                "upstream_oauth": upstream_oauth_enabled(),
                 "client_oauth": client_oauth_enabled(),
-                "k2_apps": k2_apps_enabled(),
             },
         }
         caps = probe_gateway_runtime_capabilities()
