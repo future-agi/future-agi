@@ -84,7 +84,11 @@ def _render_results_csv(selection, query, dataset_id):
             prefix = f"run_{rid}" if len(run_ids) > 1 else "run"
             cell = (row.get("results") or {}).get(rid) or {}
             trials = cell.get("trials") or []
-            primary = trials[0] if isinstance(trials, list) and trials and isinstance(trials[0], dict) else {}
+            primary = (
+                trials[0]
+                if isinstance(trials, list) and trials and isinstance(trials[0], dict)
+                else {}
+            )
             record[f"{prefix}_status"] = _csv_cell(
                 cell.get("status", primary.get("status"))
             )

@@ -153,7 +153,9 @@ def prepare(request, dataset_id, to_workspace_id, mode, new_dataset_name=None):
         raise ValidationError("The dataset is already in that workspace.")
     if mode != "copy":
         raise ValidationError(
-            {"mode": "Moving datasets between workspaces is not supported. Copy it instead."}
+            {
+                "mode": "Moving datasets between workspaces is not supported. Copy it instead."
+            }
         )
     return Transfer(
         mode=mode,

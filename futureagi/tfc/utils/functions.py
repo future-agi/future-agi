@@ -761,6 +761,12 @@ def get_eval_stats(
         result = {
             "name": eval_template.name,
             "total_pass_rate": response["total_pass_rate"],
+            "total_fail_rate": response.get("total_fail_rate"),
+            "total_error_rate": response.get("total_error_rate"),
+            "total_unknown_rate": response.get("total_unknown_rate"),
+            "total_error_count": response.get("total_error_count", 0),
+            "total_unknown_count": response.get("total_unknown_count", 0),
+            "status": response.get("status", "unknown"),
             "result": response["result"],
             "output_type": output_type,
             "id": str(eval_template.id),

@@ -32,7 +32,7 @@ from model_hub.services.experiment_run_ingestion import (
     ingest_external_run_results,
 )
 from model_hub.services.experiment_run_writes import RunWriteError, pin_run_plan
-from tfc.utils.functions import get_pass_fail_stats
+from tfc.utils.functions import get_eval_stats, get_pass_fail_stats
 
 
 def _make_dataset(organization, workspace, user, name):
@@ -55,7 +55,9 @@ def _make_dataset(organization, workspace, user, name):
 def test_external_run_upload_accepts_numbered_ten_row_batch_atomically(
     organization, workspace, user
 ):
-    dataset = _make_dataset(organization, workspace, user, f"Numbered Upload {uuid.uuid4()}")
+    dataset = _make_dataset(
+        organization, workspace, user, f"Numbered Upload {uuid.uuid4()}"
+    )
     version = DatasetVersion.objects.create(dataset=dataset)
     items = [
         DatasetVersionItem.objects.create(
@@ -110,7 +112,9 @@ def test_external_run_upload_accepts_numbered_ten_row_batch_atomically(
 def test_external_run_upload_rejects_out_of_range_numbered_id_atomically(
     organization, workspace, user
 ):
-    dataset = _make_dataset(organization, workspace, user, f"Numbered Reject {uuid.uuid4()}")
+    dataset = _make_dataset(
+        organization, workspace, user, f"Numbered Reject {uuid.uuid4()}"
+    )
     version = DatasetVersion.objects.create(dataset=dataset)
     items = [
         DatasetVersionItem.objects.create(
@@ -151,7 +155,9 @@ def test_external_run_upload_rejects_out_of_range_numbered_id_atomically(
         )
 
     assert (
-        ExperimentRunItem.no_workspace_objects.filter(run_id=run.id, deleted=False).count()
+        ExperimentRunItem.no_workspace_objects.filter(
+            run_id=run.id, deleted=False
+        ).count()
         == 0
     )
 
@@ -165,7 +171,9 @@ def test_external_run_upload_rejects_out_of_range_numbered_id_atomically(
 def test_pass_fail_stats_includes_error_and_unknown_counts_and_rates(
     organization, workspace, user
 ):
-    dataset = _make_dataset(organization, workspace, user, f"Summary Stats {uuid.uuid4()}")
+    dataset = _make_dataset(
+        organization, workspace, user, f"Summary Stats {uuid.uuid4()}"
+    )
     template = EvalTemplate.objects.create(
         name=f"pf-template-{uuid.uuid4().hex[:8]}",
         description="Pass fail test",
@@ -190,16 +198,32 @@ def test_pass_fail_stats_includes_error_and_unknown_counts_and_rates(
     )
     rows = [Row.objects.create(dataset=dataset, order=i) for i in range(1, 5)]
     Cell.objects.create(
-        dataset=dataset, row=rows[0], column=col, value="Passed", status=CellStatus.PASS.value
+        dataset=dataset,
+        row=rows[0],
+        column=col,
+        value="Passed",
+        status=CellStatus.PASS.value,
     )
     Cell.objects.create(
-        dataset=dataset, row=rows[1], column=col, value="Failed", status=CellStatus.PASS.value
+        dataset=dataset,
+        row=rows[1],
+        column=col,
+        value="Failed",
+        status=CellStatus.PASS.value,
     )
     Cell.objects.create(
-        dataset=dataset, row=rows[2], column=col, value="", status=CellStatus.ERROR.value
+        dataset=dataset,
+        row=rows[2],
+        column=col,
+        value="",
+        status=CellStatus.ERROR.value,
     )
     Cell.objects.create(
-        dataset=dataset, row=rows[3], column=col, value="N/A", status=CellStatus.PASS.value
+        dataset=dataset,
+        row=rows[3],
+        column=col,
+        value="N/A",
+        status=CellStatus.PASS.value,
     )
 
     stats = get_pass_fail_stats(
@@ -229,7 +253,9 @@ def test_pass_fail_stats_includes_error_and_unknown_counts_and_rates(
 def test_pass_fail_stats_empty_data_reports_explicit_unknown_state(
     organization, workspace, user
 ):
-    dataset = _make_dataset(organization, workspace, user, f"Summary Empty {uuid.uuid4()}")
+    dataset = _make_dataset(
+        organization, workspace, user, f"Summary Empty {uuid.uuid4()}"
+    )
     template = EvalTemplate.objects.create(
         name=f"pf-empty-{uuid.uuid4().hex[:8]}",
         description="Pass fail empty",
@@ -257,6 +283,200 @@ def test_pass_fail_stats_empty_data_reports_explicit_unknown_state(
     assert stats["status"] == "unknown"
 
 
+@pytest.mark.django_db(transaction=True)
+def test_dataset_eval_stats_view_empty_metric_exposes_explicit_unknown_summary(
+    auth_client, organization, workspace, user
+):
+    dataset = _make_dataset(
+        organization, workspace, user, f"Eval Stats API Empty {uuid.uuid4()}"
+    )
+    template = EvalTemplate.objects.create(
+        name=f"pf-api-empty-{uuid.uuid4().hex[:8]}",
+        description="Pass fail API empty",
+        organization=organization,
+        config={"output": "Pass/Fail"},
+    )
+    UserEvalMetric.objects.create(
+        name="Empty Gate",
+        organization=organization,
+        dataset=dataset,
+        template=template,
+        config={"mapping": {}},
+        user=user,
+        workspace=workspace,
+    )
+
+    direct = get_eval_stats(
+        template,
+        str(dataset.id),
+        organization_id=organization.id,
+    )
+    assert direct["status"] == "unknown"
+    assert direct["total_pass_rate"] is None
+    assert direct["total_fail_rate"] is None
+    assert direct["total_error_rate"] is None
+    assert direct["total_unknown_rate"] is None
+    assert direct["total_error_count"] == 0
+    assert direct["total_unknown_count"] == 0
+    assert direct["result"] == []
+
+    response = auth_client.get(f"/model-hub/dataset/{dataset.id}/eval-stats/")
+    assert response.status_code == status.HTTP_200_OK
+    payload = response.json()
+    assert payload["status"] is True
+    assert len(payload["result"]) == 1
+
+    item = payload["result"][0]
+    assert item["id"] == str(template.id)
+    assert item["name"] == template.name
+    assert item["output_type"] == "Pass/Fail"
+    assert item["result"] == []
+    assert item["total_pass_rate"] is None
+    assert item["total_fail_rate"] is None
+    assert item["total_error_rate"] is None
+    assert item["total_unknown_rate"] is None
+    assert item["total_error_count"] == 0
+    assert item["total_unknown_count"] == 0
+    assert item["status"] == "unknown"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dataset_eval_stats_view_incomplete_error_and_unknown_exposes_summary_fields(
+    auth_client, organization, workspace, user
+):
+    dataset = _make_dataset(
+        organization, workspace, user, f"Eval Stats API Incomplete {uuid.uuid4()}"
+    )
+    error_template = EvalTemplate.objects.create(
+        name=f"pf-api-error-{uuid.uuid4().hex[:8]}",
+        description="Pass fail API error+unknown",
+        organization=organization,
+        config={"output": "Pass/Fail"},
+    )
+    error_metric = UserEvalMetric.objects.create(
+        name="Error Gate",
+        organization=organization,
+        dataset=dataset,
+        template=error_template,
+        config={"mapping": {}},
+        user=user,
+        workspace=workspace,
+    )
+    error_col = Column.objects.create(
+        name="Error Gate",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(error_metric.id),
+        dataset=dataset,
+    )
+
+    unknown_template = EvalTemplate.objects.create(
+        name=f"pf-api-unknown-{uuid.uuid4().hex[:8]}",
+        description="Pass fail API unknown-only",
+        organization=organization,
+        config={"output": "Pass/Fail"},
+    )
+    unknown_metric = UserEvalMetric.objects.create(
+        name="Unknown Gate",
+        organization=organization,
+        dataset=dataset,
+        template=unknown_template,
+        config={"mapping": {}},
+        user=user,
+        workspace=workspace,
+    )
+    unknown_col = Column.objects.create(
+        name="Unknown Gate",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(unknown_metric.id),
+        dataset=dataset,
+    )
+
+    rows = [Row.objects.create(dataset=dataset, order=i) for i in range(1, 5)]
+    Cell.objects.create(
+        dataset=dataset,
+        row=rows[0],
+        column=error_col,
+        value="Passed",
+        status=CellStatus.PASS.value,
+    )
+    Cell.objects.create(
+        dataset=dataset,
+        row=rows[1],
+        column=error_col,
+        value="Failed",
+        status=CellStatus.PASS.value,
+    )
+    Cell.objects.create(
+        dataset=dataset,
+        row=rows[2],
+        column=error_col,
+        value="",
+        status=CellStatus.ERROR.value,
+    )
+    Cell.objects.create(
+        dataset=dataset,
+        row=rows[3],
+        column=error_col,
+        value="N/A",
+        status=CellStatus.PASS.value,
+    )
+
+    Cell.objects.create(
+        dataset=dataset,
+        row=rows[0],
+        column=unknown_col,
+        value="Passed",
+        status=CellStatus.PASS.value,
+    )
+    Cell.objects.create(
+        dataset=dataset,
+        row=rows[1],
+        column=unknown_col,
+        value="N/A",
+        status=CellStatus.PASS.value,
+    )
+
+    response = auth_client.get(f"/model-hub/dataset/{dataset.id}/eval-stats/")
+    assert response.status_code == status.HTTP_200_OK
+    payload = response.json()
+    assert payload["status"] is True
+
+    by_id = {entry["id"]: entry for entry in payload["result"]}
+    assert str(error_template.id) in by_id
+    assert str(unknown_template.id) in by_id
+
+    error_item = by_id[str(error_template.id)]
+    assert error_item["status"] == "error"
+    assert float(error_item["total_pass_rate"]) == 25.0
+    assert float(error_item["total_fail_rate"]) == 25.0
+    assert float(error_item["total_error_rate"]) == 25.0
+    assert float(error_item["total_unknown_rate"]) == 25.0
+    assert error_item["total_error_count"] == 1
+    assert error_item["total_unknown_count"] == 1
+    assert len(error_item["result"]) == 1
+    assert error_item["result"][0]["output"]["status"] == "error"
+    assert error_item["result"][0]["output"]["error_count"] == 1
+    assert error_item["result"][0]["output"]["unknown_count"] == 1
+    assert float(error_item["result"][0]["output"]["error"]) == 25.0
+    assert float(error_item["result"][0]["output"]["unknown"]) == 25.0
+
+    unknown_item = by_id[str(unknown_template.id)]
+    assert unknown_item["status"] == "unknown"
+    assert float(unknown_item["total_pass_rate"]) == 50.0
+    assert float(unknown_item["total_fail_rate"]) == 0.0
+    assert float(unknown_item["total_error_rate"]) == 0.0
+    assert float(unknown_item["total_unknown_rate"]) == 50.0
+    assert unknown_item["total_error_count"] == 0
+    assert unknown_item["total_unknown_count"] == 1
+    assert len(unknown_item["result"]) == 1
+    assert unknown_item["result"][0]["output"]["status"] == "unknown"
+    assert unknown_item["result"][0]["output"]["error_count"] == 0
+    assert unknown_item["result"][0]["output"]["unknown_count"] == 1
+    assert float(unknown_item["result"][0]["output"]["unknown"]) == 50.0
+
+
 # ---------------------------------------------------------------------------
 # 3. Uploaded external run without experiment_id: CSV download works
 # ---------------------------------------------------------------------------
@@ -266,7 +486,9 @@ def test_pass_fail_stats_empty_data_reports_explicit_unknown_state(
 def test_uploaded_external_run_without_experiment_id_downloads_csv(
     auth_client, organization, workspace, user
 ):
-    dataset = _make_dataset(organization, workspace, user, f"External CSV {uuid.uuid4()}")
+    dataset = _make_dataset(
+        organization, workspace, user, f"External CSV {uuid.uuid4()}"
+    )
     version = DatasetVersion.objects.create(dataset=dataset)
     item_a = DatasetVersionItem.objects.create(
         dataset_version=version,
@@ -322,7 +544,11 @@ def test_uploaded_external_run_without_experiment_id_downloads_csv(
     assert response.status_code == status.HTTP_200_OK
     assert response["Content-Type"].startswith("text/csv")
     assert "attachment;" in response["Content-Disposition"]
-    body = b"".join(response.streaming_content).decode("utf-8") if getattr(response, "streaming", False) else response.content.decode("utf-8")
+    body = (
+        b"".join(response.streaming_content).decode("utf-8")
+        if getattr(response, "streaming", False)
+        else response.content.decode("utf-8")
+    )
     rows = list(csv.DictReader(io.StringIO(body)))
     assert len(rows) == 2
     assert {row["row_label"] for row in rows} == {"row-1", "row-2"}
@@ -337,7 +563,9 @@ def test_uploaded_external_run_without_experiment_id_downloads_csv(
 def test_add_run_prompt_column_returns_created_column_id(
     auth_client, organization, workspace, user
 ):
-    dataset = _make_dataset(organization, workspace, user, f"RunPrompt ID {uuid.uuid4()}")
+    dataset = _make_dataset(
+        organization, workspace, user, f"RunPrompt ID {uuid.uuid4()}"
+    )
     Column.objects.create(
         name="prompt",
         data_type=DataTypeChoices.TEXT.value,
@@ -400,7 +628,10 @@ def test_step_count_unconfigured_is_skipped_and_does_not_fail():
     )
     assert unconfigured["score"] is None
     assert unconfigured["status"] == "skipped"
-    assert "skip" in unconfigured["reason"].lower() or "n/a" in unconfigured["reason"].lower()
+    assert (
+        "skip" in unconfigured["reason"].lower()
+        or "n/a" in unconfigured["reason"].lower()
+    )
 
     # Partial and valid configurations retain exact validation behavior
     assert evaluate("", ["a", "b"], "", "", min_steps=2)["score"] == 1.0
@@ -415,7 +646,9 @@ def test_step_count_unconfigured_is_skipped_and_does_not_fail():
         "agentic_eval.core_evals.fi_evals.function.functions.CodeExecution.execute",
         return_value={"status": "success", "data": unconfigured},
     ):
-        raw = custom_code_eval(code=definition["config"]["code"], _input_data={"output": ["a", "b"]})
+        raw = custom_code_eval(
+            code=definition["config"]["code"], _input_data={"output": ["a", "b"]}
+        )
     assert raw["result"] is None
     assert raw["status"] == "skipped"
 
@@ -469,7 +702,9 @@ def test_dataset_transfer_removes_move_and_documents_unmigrated_history(
             "organization_membership": org_membership,
         },
     )
-    dataset = _make_dataset(organization, workspace, user, f"Transfer Hist {uuid.uuid4()}")
+    dataset = _make_dataset(
+        organization, workspace, user, f"Transfer Hist {uuid.uuid4()}"
+    )
     version = DatasetVersion.objects.create(dataset=dataset)
     DatasetVersionItem.objects.create(dataset_version=version, input={"text": "hello"})
 
@@ -491,9 +726,12 @@ def test_dataset_transfer_removes_move_and_documents_unmigrated_history(
     assert plan["versions_left_out"] == 1
     assert "dataset_versions" in plan["not_migrated"]
     assert "experiment_runs" in plan["not_migrated"]
-    assert DatasetVersion.no_workspace_objects.filter(
-        dataset=dataset, deleted=False
-    ).count() == 1
+    assert (
+        DatasetVersion.no_workspace_objects.filter(
+            dataset=dataset, deleted=False
+        ).count()
+        == 1
+    )
 
 
 @pytest.mark.django_db

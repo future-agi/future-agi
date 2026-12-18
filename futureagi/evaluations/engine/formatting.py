@@ -65,11 +65,9 @@ def format_eval_value(
                 metadata = json.loads(metadata)
             except ValueError:
                 metadata = None
-        if (
-            isinstance(metadata, dict)
-            and str(metadata.get("status", "")).strip().lower()
-            in {"skipped", "na", "n/a", "not_applicable"}
-        ):
+        if isinstance(metadata, dict) and str(
+            metadata.get("status", "")
+        ).strip().lower() in {"skipped", "na", "n/a", "not_applicable"}:
             return "N/A"
         data = result_data.get("data")
         eval_type_id = eval_template.config.get("eval_type_id", "")
