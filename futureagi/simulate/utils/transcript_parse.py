@@ -31,6 +31,10 @@ _TEXT_COLUMNS = ("text", "content", "message")
 # A speaker label: one word, a colon, then a space or the line's end, so a line
 # that starts with a link (https://…) or a time (10:30) is not one.
 _SPEAKER = re.compile(r"([A-Za-z]{1,20}):(?:[ \t](.*))?$")
+# Numbered speaker labels (e.g. "Caller 2:", "Speaker 1:") matched only when
+# the leading word is a speaker/participant role, so structured labels like
+# "Step 1: ..." or "Option 2: ..." remain mid-turn continuations.
+_NUMBERED_SPEAKER = re.compile(r"(([A-Za-z]{1,20})[ \t]+\d{1,3}):(?:[ \t](.*))?$")
 # Optional leading timestamps before a speaker prefix (e.g. [10:31], [10:31:05],
 # (10:31), 10:31 AM, 10:31:05 PM). Linear-time regex with no nested quantifiers.
 _LEADING_TIMESTAMP = re.compile(
@@ -41,6 +45,194 @@ _LEADING_TIMESTAMP = re.compile(
     r")(?:[ \t]+(?:[-|][ \t]+)?|[ \t]*)"
 )
 _KNOWN_SPEAKERS = _USER | _AGENT | _LEFT_OUT
+_NUMBERED_SPEAKER_BASES = _KNOWN_SPEAKERS | frozenset(
+    {
+        "speaker",
+        "participant",
+        "person",
+        "manager",
+        "supervisor",
+        "boss",
+        "rep",
+        "representative",
+        "operator",
+        "support",
+        "host",
+        "guest",
+        "interviewer",
+        "candidate",
+        "moderator",
+        "reviewer",
+        "admin",
+        "staff",
+        "advisor",
+        "specialist",
+        "doctor",
+        "nurse",
+    }
+)
+# Structured field and annotation prefixes that commonly start a line inside an
+# open turn (e.g. "Note: ...", "Order: 123", "Status: OK", "Time: 10:30",
+# "URL: https://...") rather than introducing an unknown third speaker.
+_CONTINUATION_LABELS = frozenset(
+    {
+        "account",
+        "action",
+        "actions",
+        "actual",
+        "address",
+        "alert",
+        "amount",
+        "background",
+        "balance",
+        "bcc",
+        "body",
+        "card",
+        "case",
+        "category",
+        "cause",
+        "caution",
+        "caveat",
+        "cc",
+        "city",
+        "code",
+        "confirmation",
+        "context",
+        "cost",
+        "count",
+        "country",
+        "created",
+        "currency",
+        "date",
+        "delivery",
+        "description",
+        "detail",
+        "details",
+        "disclaimer",
+        "discount",
+        "due",
+        "duration",
+        "email",
+        "end",
+        "endpoint",
+        "error",
+        "eta",
+        "example",
+        "examples",
+        "expected",
+        "expires",
+        "expiry",
+        "fee",
+        "field",
+        "fix",
+        "format",
+        "from",
+        "fw",
+        "fwd",
+        "fyi",
+        "headers",
+        "hint",
+        "hours",
+        "id",
+        "impact",
+        "important",
+        "info",
+        "input",
+        "invoice",
+        "issue",
+        "item",
+        "items",
+        "key",
+        "label",
+        "level",
+        "limit",
+        "link",
+        "location",
+        "method",
+        "mode",
+        "name",
+        "nb",
+        "next",
+        "note",
+        "notes",
+        "notice",
+        "option",
+        "options",
+        "order",
+        "orders",
+        "otp",
+        "outcome",
+        "output",
+        "path",
+        "payload",
+        "payment",
+        "phone",
+        "pin",
+        "plan",
+        "port",
+        "price",
+        "priority",
+        "product",
+        "ps",
+        "qty",
+        "quantity",
+        "re",
+        "reason",
+        "receipt",
+        "ref",
+        "reference",
+        "refund",
+        "region",
+        "reminder",
+        "result",
+        "results",
+        "schedule",
+        "score",
+        "sent",
+        "severity",
+        "shipment",
+        "shipping",
+        "sku",
+        "solution",
+        "source",
+        "start",
+        "state",
+        "status",
+        "step",
+        "steps",
+        "subject",
+        "subtotal",
+        "summary",
+        "tag",
+        "tags",
+        "target",
+        "tax",
+        "ticket",
+        "tier",
+        "time",
+        "timeout",
+        "timestamp",
+        "tip",
+        "tips",
+        "title",
+        "tldr",
+        "to",
+        "token",
+        "topic",
+        "total",
+        "tracking",
+        "type",
+        "update",
+        "updated",
+        "url",
+        "value",
+        "version",
+        "warning",
+        "website",
+        "workaround",
+        "zip",
+    }
+)
 _JSON_GAP = " \t\r\n,"
 # An unknown speaker is named in the refusal, cut to this: a role cell can hold
 # anything, and the refusal should not repeat a transcript back.
@@ -185,10 +377,31 @@ def _message_lines(text: str, messages: list, *, top_level: bool) -> list[int | 
     return lines
 
 
-def _match_speaker(line: str) -> re.Match[str] | None:
-    """Match a speaker prefix, ignoring an optional leading timestamp."""
-    candidate = _LEADING_TIMESTAMP.sub("", line, count=1)
-    return _SPEAKER.match(candidate)
+def _match_speaker(line: str) -> tuple[str, str, bool] | None:
+    """Match a speaker prefix, ignoring an optional leading timestamp.
+
+    Returns ``(speaker, rest, has_timestamp)`` or ``None``.
+    """
+    candidate, subs = _LEADING_TIMESTAMP.subn("", line, count=1)
+    has_timestamp = subs > 0
+    if found := _SPEAKER.match(candidate):
+        return found.group(1), found.group(2) or "", has_timestamp
+    if (numbered := _NUMBERED_SPEAKER.match(candidate)) and numbered.group(
+        2
+    ).lower() in _NUMBERED_SPEAKER_BASES:
+        return numbered.group(1), numbered.group(3) or "", has_timestamp
+    return None
+
+
+def _is_mid_turn_continuation_label(
+    speaker: str, *, has_timestamp: bool, has_open_turn: bool
+) -> bool:
+    """True when a colon-prefixed line inside an open turn is a structured
+    field or annotation (e.g. ``Note: ...``, ``Order: 123``) rather than an
+    unknown speaker label (e.g. ``Manager: ...``, ``Caller 2: ...``)."""
+    if has_timestamp or not has_open_turn:
+        return False
+    return speaker.strip().lower() in _CONTINUATION_LABELS
 
 
 def _text(text: str) -> tuple[list[ParsedTurn], int]:
@@ -197,20 +410,29 @@ def _text(text: str) -> tuple[list[ParsedTurn], int]:
     # The lines of the turn being read; None inside a message that is left out.
     current: list[str] | None = None
     for number, line in enumerate(text.splitlines(), start=1):
-        found = _match_speaker(line)
-        if found and found.group(1).strip().lower() in _KNOWN_SPEAKERS:
-            role = _role(found.group(1), number)
-            if role is None:
-                left_out += 1
-                current = None
+        matched = _match_speaker(line)
+        if matched is not None:
+            speaker, rest, has_timestamp = matched
+            if speaker.strip().lower() in _KNOWN_SPEAKERS:
+                role = _role(speaker, number)
+                if role is None:
+                    left_out += 1
+                    current = None
+                else:
+                    current = [rest]
+                    turns.append((role, current))
+            elif _is_mid_turn_continuation_label(
+                speaker,
+                has_timestamp=has_timestamp,
+                has_open_turn=bool(turns or left_out),
+            ):
+                if current is not None:
+                    current.append(line)
             else:
-                current = [found.group(2) or ""]
-                turns.append((role, current))
+                _role(speaker, number)
         elif current is not None:
             current.append(line)
         elif line.strip() and not turns and not left_out:
-            if found:
-                _role(found.group(1), number)
             raise TranscriptError(
                 "Expected a speaker, such as 'User:' or 'Agent:', at the start of "
                 "the line.",

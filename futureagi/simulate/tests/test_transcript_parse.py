@@ -145,6 +145,13 @@ class TestText:
             ("agent", "at\n10:30 then"),
         ]
 
+    def test_an_unknown_speaker_names_its_line(self):
+        text = "User: hi\nAgent: hello\nManager: let me see"
+        assert (
+            _fails(text, "text")
+            == "Line 3: Unknown speaker 'Manager': use User or Agent."
+        )
+
     def test_an_unknown_speaker_before_any_turn_names_its_line(self):
         text = "\n\nManager: let me see\nUser: hi"
         assert (
@@ -152,21 +159,63 @@ class TestText:
             == "Line 3: Unknown speaker 'Manager': use User or Agent."
         )
 
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            (
+                "User: e2e-ask-0: where is my refund\nManager: let me check",
+                "Line 2: Unknown speaker 'Manager': use User or Agent.",
+            ),
+            (
+                "User: hi\nSupervisor: I will take over",
+                "Line 2: Unknown speaker 'Supervisor': use User or Agent.",
+            ),
+            (
+                "User: hi\nCaller 2: I also need help",
+                "Line 2: Unknown speaker 'Caller 2': use User or Agent.",
+            ),
+            (
+                "User: hi\n[10:31] Manager: let me check",
+                "Line 2: Unknown speaker 'Manager': use User or Agent.",
+            ),
+            (
+                "System: prompt\nManager: let me check\nUser: hi",
+                "Line 2: Unknown speaker 'Manager': use User or Agent.",
+            ),
+        ],
+    )
+    def test_mid_turn_unknown_speakers_are_still_refused(self, text, expected):
+        assert _fails(text, "text") == expected
+
     def test_mid_turn_word_colon_lines_stay_part_of_open_turn(self):
         text = (
             "User: I want a refund.\n"
             "Order: 123\n"
+            "Time: 10:30\n"
+            "URL: https://help.example.com/orders/123\n"
             "Agent: Sure, I started it.\n"
             "Note: your refund takes 3-5 days\n"
-            "Status: pending\n"
+            "Step 1: check your email\n"
+            "Status: OK\n"
+            '{"refund_id": "rf_1", "status": "pending"}\n'
+            "order_id: 123\n"
         )
         assert _turns(text, "text") == [
-            ("user", "I want a refund.\nOrder: 123"),
+            (
+                "user",
+                "I want a refund.\n"
+                "Order: 123\n"
+                "Time: 10:30\n"
+                "URL: https://help.example.com/orders/123",
+            ),
             (
                 "agent",
                 "Sure, I started it.\n"
                 "Note: your refund takes 3-5 days\n"
-                "Status: pending",
+                "Step 1: check your email\n"
+                "Status: OK\n"
+                '{"refund_id": "rf_1", "status": "pending"}\n'
+                "order_id: 123",
             ),
         ]
 
