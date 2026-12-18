@@ -102,6 +102,7 @@ from simulate.services.harness_credential_probes import (
     AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
     GEMINI_BASE_ALIASES,
+    GOOGLE_GENERATIVE_AI_BASE_ALIASES,
     MODEL_PROVIDER_API_KEYS,
     OPENAI_BASE_ALIASES,
     configured_base,
@@ -2061,69 +2062,27 @@ def _sandbox_model_allowlist(
     ]
 
 
-def _sandbox_actor_user_id(*owners: Any) -> str | None:
-    """Return a creating user id from job or conversation objects when present."""
-    for owner in owners:
-        if owner is None:
-            continue
-        for attr in ("created_by_id", "user_id"):
-            raw = getattr(owner, attr, None)
-            if raw is not None:
-                value = str(raw).strip()
-                if value:
-                    return value
-    return None
-
-
-def _sandbox_ephemeral_key_metadata(
-    *,
-    organization_id: Any = None,
-    user_id: Any = None,
-    extra_metadata: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    """Build gateway key metadata carrying ``org_id`` and ``user_id``.
-
-    A control-plane-synced AgentCC gateway rejects ``POST /-/keys`` requests
-    without both ``org_id`` and ``user_id`` (``person_required``). When a job
-    carries an organization id but no distinct creating user id, ``user_id``
-    falls back to ``org_id`` (matching ``rl_sessions._bind_rl_ephemeral_gateway_key``).
-    """
-    metadata: dict[str, str] = {}
-    if extra_metadata:
-        for k, v in extra_metadata.items():
-            key_str = str(k or "").strip()
-            val_str = str(v or "").strip()
-            if key_str and val_str:
-                metadata[key_str] = val_str
-    org_str = str(organization_id).strip() if organization_id is not None else ""
-    if org_str and not metadata.get("org_id"):
-        metadata["org_id"] = org_str
-    user_str = str(user_id).strip() if user_id is not None else ""
-    resolved_user = user_str or metadata.get("user_id") or metadata.get("org_id") or ""
-    if resolved_user:
-        metadata["user_id"] = resolved_user
-    return metadata
-
-
 def _mint_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
-    extra_metadata: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
         return simulator_env, None
-    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
     models = _sandbox_model_allowlist(simulator_env, extra_models)
-    ephemeral = issue_ephemeral_sandbox_key(
+    ephemeral = issue_platform_sandbox_key(
         run_id=str(run_id),
         models=models,
+        customer_organization_id=organization_id,
+        customer_workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
-        extra_metadata=extra_metadata,
     )
     if ephemeral is None:
         return simulator_env, None
@@ -2139,16 +2098,14 @@ def _require_ephemeral_sandbox_key(
     run_id: str,
     ttl_seconds: int | None,
     organization_id: Any = None,
-    user_id: Any = None,
+    workspace_id: Any = None,
     extra_models: Iterable[str] = (),
-    extra_metadata: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, str], str | None]:
     """Ensure a launch sandbox never receives the shared platform harness gateway key.
 
-    Requires ``_mint_ephemeral_sandbox_key`` to issue a per-run scoped key whenever
-    ``simulator_env`` carries a gateway key, passing ``org_id`` and ``user_id`` in
-    ``extra_metadata`` for control-plane-synced gateways, and fails closed with
-    HTTP 503 if issuance returns ``None``.
+    Requires ``_mint_ephemeral_sandbox_key`` to issue a per-run platform-owned
+    scoped key whenever ``simulator_env`` carries a gateway key, and fails
+    closed with HTTP 503 if issuance returns ``None``.
     """
     has_gateway_key = bool(
         str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
@@ -2156,17 +2113,13 @@ def _require_ephemeral_sandbox_key(
     )
     if not has_gateway_key:
         return simulator_env, None
-    key_metadata = _sandbox_ephemeral_key_metadata(
-        organization_id=organization_id,
-        user_id=user_id,
-        extra_metadata=extra_metadata,
-    )
     updated, minted_key_id = _mint_ephemeral_sandbox_key(
         simulator_env,
         run_id=run_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
-        extra_metadata=key_metadata or None,
     )
     if minted_key_id is not None:
         return updated, minted_key_id
@@ -2184,20 +2137,20 @@ def _require_scoped_model_sandbox_env(
     run_id: str,
     ttl_seconds: int | None,
     organization_id: Any,
-    user_id: Any = None,
+    workspace_id: Any = None,
     extra_models: Iterable[str] = (),
-    extra_metadata: Mapping[str, str] | None = None,
     endpoint_base_url: str | None = None,
 ) -> tuple[dict[str, str], str | None, str | None]:
     """Ensure a reading, authoring, reviewed-build, or chat sandbox never receives
     the shared platform harness gateway key.
 
-    Tries ``_mint_ephemeral_sandbox_key`` first (with ``org_id`` and ``user_id``
-    person metadata for control-plane-synced gateways); if that returns ``None``
-    (for example when gateway admin credentials are absent or key issuance fails),
-    switches the sandbox to a per-run, org-scoped, spend-capped
-    ``reading_model_credentials`` token. If that token cannot be minted either,
-    raises ``HostedHarnessError`` (503) so the shared gateway key is never injected.
+    Tries ``_mint_ephemeral_sandbox_key`` first (issuing a platform-owned
+    per-run key with customer organization/workspace attribution); if that
+    returns ``None`` (for example when gateway admin credentials or the
+    platform org are unavailable or key issuance fails), switches the sandbox
+    to a per-run, org-scoped, spend-capped ``reading_model_credentials`` token.
+    If that token cannot be minted either, raises ``HostedHarnessError`` (503)
+    so the shared gateway key is never injected.
     """
     has_gateway_key = bool(
         str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
@@ -2205,17 +2158,13 @@ def _require_scoped_model_sandbox_env(
     )
     if not has_gateway_key:
         return simulator_env, None, None
-    key_metadata = _sandbox_ephemeral_key_metadata(
-        organization_id=organization_id,
-        user_id=user_id,
-        extra_metadata=extra_metadata,
-    )
     updated, minted_key_id = _mint_ephemeral_sandbox_key(
         simulator_env,
         run_id=run_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
-        extra_metadata=key_metadata or None,
     )
     if minted_key_id is not None:
         return updated, minted_key_id, None
@@ -2265,17 +2214,19 @@ def _with_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
-    extra_metadata: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Replace the shared harness gateway key with a per-run short-lived scoped key."""
     updated, _key_id = _mint_ephemeral_sandbox_key(
         simulator_env,
         run_id=run_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
-        extra_metadata=extra_metadata,
     )
     return updated
 
@@ -2283,9 +2234,10 @@ def _with_ephemeral_sandbox_key(
 def _platform_simulator_material(
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
-    extra_metadata: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Return control-process-only simulator config.
 
@@ -2335,7 +2287,7 @@ def _platform_simulator_material(
     ).strip()
     if run_id:
         from simulate.services.sandbox_ephemeral_key import (
-            issue_ephemeral_sandbox_key,
+            issue_platform_sandbox_key,
         )
 
         fallback_models = [
@@ -2345,7 +2297,7 @@ def _platform_simulator_material(
             )
             if one.strip()
         ]
-        ephemeral = issue_ephemeral_sandbox_key(
+        ephemeral = issue_platform_sandbox_key(
             run_id=str(run_id),
             models=[
                 model,
@@ -2354,8 +2306,9 @@ def _platform_simulator_material(
                 *fallback_models,
                 *extra_models,
             ],
+            customer_organization_id=organization_id,
+            customer_workspace_id=workspace_id,
             ttl_seconds=ttl_seconds,
-            extra_metadata=extra_metadata,
         )
         if ephemeral is not None:
             agentcc_key = ephemeral.api_key
@@ -3204,6 +3157,10 @@ _SDK_CALLS_MAX = 50
 _SDK_DEFINITION_BEFORE = re.compile(r"""\b(?:class|def|function)\s+\Z""")
 _CALL_BRACKETS = re.compile(r"""[()\[\]{}]""")
 _GOOGLE_SDK_KEYS = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY"})
+# Every key one Google SDK or another reads: two of them are one vendor, not a choice.
+# _GOOGLE_SDK_KEYS stays for the Vertex subtraction, since the Vercel AI SDK's Google
+# provider does not switch to Vertex AI.
+_GOOGLE_VENDOR_KEYS = _GOOGLE_SDK_KEYS | {"GOOGLE_GENERATIVE_AI_API_KEY"}
 _PY_SDK_CTOR_KEYS: Mapping[str, str] = {
     "AsyncOpenAI": "OPENAI_API_KEY",
     "OpenAI": "OPENAI_API_KEY",
@@ -3671,7 +3628,7 @@ def _split_py_sdk_implied_keys(
     if (
         len(sdk_required) < 2
         or not (sdk_required <= MODEL_PROVIDER_API_KEYS)
-        or sdk_required <= _GOOGLE_SDK_KEYS
+        or sdk_required <= _GOOGLE_VENDOR_KEYS
     ):
         return set(sdk_required), set()
     try:
@@ -3774,7 +3731,7 @@ def _split_py_sdk_implied_keys(
 
     alternatives = (sdk_required - unconditional_keys) & conditional_keys
     hard = sdk_required - alternatives
-    if len(alternatives) < 2 or alternatives <= _GOOGLE_SDK_KEYS:
+    if len(alternatives) < 2 or alternatives <= _GOOGLE_VENDOR_KEYS:
         return set(sdk_required), set()
     return hard, alternatives
 
@@ -3793,7 +3750,7 @@ def _split_js_sdk_implied_keys(
     if (
         len(sdk_required) < 2
         or not (sdk_required <= MODEL_PROVIDER_API_KEYS)
-        or sdk_required <= _GOOGLE_SDK_KEYS
+        or sdk_required <= _GOOGLE_VENDOR_KEYS
     ):
         return set(sdk_required), set()
 
@@ -3966,7 +3923,7 @@ def _split_js_sdk_implied_keys(
 
     alternatives = (sdk_required - unconditional_keys) & conditional_keys
     hard = sdk_required - alternatives
-    if len(alternatives) < 2 or alternatives <= _GOOGLE_SDK_KEYS:
+    if len(alternatives) < 2 or alternatives <= _GOOGLE_VENDOR_KEYS:
         return set(sdk_required), set()
     return hard, alternatives
 
@@ -4039,7 +3996,7 @@ def detect_source_api_key_reads(
         if (
             len(group) >= 2
             and group <= MODEL_PROVIDER_API_KEYS
-            and not (group <= _GOOGLE_SDK_KEYS)
+            and not (group <= _GOOGLE_VENDOR_KEYS)
         ):
             nullable |= group
         else:
@@ -5322,7 +5279,8 @@ def _mark_is_acceptable(mark: Any) -> bool:
 # agent's model calls go, so the sandbox counts a request there outside a measured SDK call as a
 # model call it did not measure. Other URLs (a database, a tool's API) are not model hosts.
 _MODEL_BASE_URL_ALIAS = re.compile(
-    r"(?:[A-Z0-9]+_)*(?:OPENAI|AZURE_OPENAI|ANTHROPIC|LLM|MODEL|GEMINI|GOOGLE_GENAI|MISTRAL"
+    r"(?:[A-Z0-9]+_)*(?:OPENAI|AZURE_OPENAI|ANTHROPIC|LLM|MODEL|GEMINI|GOOGLE_GENAI"
+    r"|GOOGLE_GENERATIVE_AI|MISTRAL"
     r"|GROQ|COHERE|DEEPSEEK|OPENROUTER|LITELLM|TOGETHER|FIREWORKS|XAI|PERPLEXITY)"
     r"_(?:API_)?(?:BASE_URL|BASE|ENDPOINT|URL|HOST)"
 )
@@ -5344,6 +5302,8 @@ _EXACT_MODEL_SECRET_ALIASES = frozenset(
         "GEMINI_API_KEY",
         "GOOGLE_GENAI_API_KEY",
         "GOOGLE_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        *GOOGLE_GENERATIVE_AI_BASE_ALIASES,
         "VERTEX_API_KEY",
         "VERTEX_PROJECT",
         "VERTEX_LOCATION",
@@ -6151,6 +6111,14 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             _base_url_host(values, GEMINI_BASE_ALIASES)
             or "generativelanguage.googleapis.com"
         )
+    if "GOOGLE_GENERATIVE_AI_API_KEY" in aliases and (
+        not selected_llm_provider
+        or selected_llm_provider in {"gemini", "google", "google-ai"}
+    ):
+        domains.add(
+            _base_url_host(values, GOOGLE_GENERATIVE_AI_BASE_ALIASES)
+            or "generativelanguage.googleapis.com"
+        )
     if "VAPI_API_KEY" in aliases:
         # Live control uses provider-selected regional hosts, not only api.vapi.ai.
         domains.add("*.vapi.ai")
@@ -6210,6 +6178,7 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         *OPENAI_BASE_ALIASES,
         *ANTHROPIC_BASE_ALIASES,
         *GEMINI_BASE_ALIASES,
+        *GOOGLE_GENERATIVE_AI_BASE_ALIASES,
         *AGENTCC_BASE_ALIASES,
         "FI_BASE_URL",
     }
@@ -6912,7 +6881,7 @@ class HostedHarnessGateway:
                 run_id=authoring_key_run_id,
                 ttl_seconds=ttl_seconds,
                 organization_id=getattr(job, "organization_id", None),
-                user_id=_sandbox_actor_user_id(job),
+                workspace_id=getattr(job, "workspace_id", None),
             )
         )
 
@@ -8205,7 +8174,7 @@ class HostedHarnessGateway:
                         run_id=ephemeral_key_run_id,
                         ttl_seconds=ttl_seconds,
                         organization_id=getattr(job, "organization_id", None),
-                        user_id=_sandbox_actor_user_id(job),
+                        workspace_id=getattr(job, "workspace_id", None),
                         extra_models=(hosted_agent_model,)
                         if hosted_agent_model
                         else (),
@@ -8223,7 +8192,7 @@ class HostedHarnessGateway:
                     run_id=ephemeral_key_run_id,
                     ttl_seconds=ttl_seconds,
                     organization_id=getattr(job, "organization_id", None),
-                    user_id=_sandbox_actor_user_id(job),
+                    workspace_id=getattr(job, "workspace_id", None),
                     extra_models=(hosted_agent_model,) if hosted_agent_model else (),
                 )
 
@@ -9626,7 +9595,10 @@ class HostedHarnessGateway:
                     getattr(conversation, "organization_id", None)
                     or getattr(job, "organization_id", None)
                 ),
-                user_id=_sandbox_actor_user_id(conversation, job),
+                workspace_id=(
+                    getattr(conversation, "workspace_id", None)
+                    or getattr(job, "workspace_id", None)
+                ),
                 endpoint_base_url=endpoint_base_url,
             )
         )
@@ -9874,8 +9846,17 @@ class HostedHarnessGateway:
                     ]
                 )
         if live is not None:
-            if attempt is None:
-                self._renew_chat_idle_window(live)
+            if attempt is None and not self._renew_chat_idle_window(live):
+                if claim_again:
+                    # A close, release, or vanished sandbox ended the lease while it was
+                    # renewed: start a fresh sandbox now instead of waiting for recovery.
+                    return self.ensure_conversation_runtime(
+                        job,
+                        conversation=conversation,
+                        endpoint_base_url=endpoint_base_url,
+                        claim_again=False,
+                    )
+                return None
             return live
         if retired_ref:
             try:
@@ -10217,13 +10198,29 @@ class HostedHarnessGateway:
             )
         stop_detached_sandbox(conversation_id, ref)
 
-    def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> None:
-        """Keep a chat sandbox for the idle window after the user's latest message."""
+    @staticmethod
+    def _start_still_holds_lease(
+        lease: HostedHarnessConversationLease, provider_ref: str
+    ) -> bool:
+        """Whether the lease a finished start issued still names its sandbox and is
+        starting or active."""
+        state = HostedHarnessConversationLease.State
+        return HostedHarnessConversationLease.no_workspace_objects.filter(
+            id=lease.id,
+            provider_ref=provider_ref,
+            state__in=(state.STARTING, state.ACTIVE),
+        ).exists()
+
+    def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> bool:
+        """Keep a chat sandbox for the idle window after the user's latest message.
+        Whether the lease is still the one that was renewed: ``False`` when the sandbox
+        is gone or a close, release, or new claim got to the row first."""
         if not getattr(self.client, "supports_lease_renewal", True):
             # The sandbox keeps its creation lifetime, so the lease must not
             # claim more; a later turn moves to a new sandbox on purpose.
-            return
+            return True
         ttl_seconds = _chat_idle_seconds()
+        gone = HostedHarnessConversationLease.State
         try:
             self.client.renew_ttl(
                 self.client.get(
@@ -10231,18 +10228,45 @@ class HostedHarnessGateway:
                 ),
                 ttl_seconds,
             )
+        except SandboxNotFoundError:
+            logger.info(
+                "conversation sandbox vanished before renewal conversation=%s",
+                lease.conversation_id,
+            )
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id, provider_ref=lease.provider_ref
+            ).exclude(state__in=(gone.EXPIRED, gone.RELEASED)).update(
+                state=gone.EXPIRED,
+                updated_at=timezone.now(),
+            )
+            return False
         except Exception:
             # The process still polls; it simply keeps its previous deadline.
             logger.exception(
                 "conversation sandbox renewal failed conversation=%s",
                 lease.conversation_id,
             )
-            return
-        renew_slot_lease(lease.provider_ref, ttl_seconds)
-        HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
-            expires_at=timezone.now() + timedelta(seconds=ttl_seconds),
-            updated_at=timezone.now(),
+            return True
+        renewed = (
+            # The row survives a re-claim, so the claim's own ref fences the renewal too.
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id, provider_ref=lease.provider_ref
+            )
+            .exclude(state__in=(gone.EXPIRED, gone.RELEASED))
+            .update(
+                expires_at=timezone.now() + timedelta(seconds=ttl_seconds),
+                updated_at=timezone.now(),
+            )
         )
+        if renewed:
+            renew_slot_lease(lease.provider_ref, ttl_seconds)
+        else:
+            # A close or a release ended the lease first; it is not revived.
+            logger.info(
+                "conversation sandbox renewal refused conversation=%s",
+                lease.conversation_id,
+            )
+        return bool(renewed)
 
     def _start_chat_sandbox(
         self,
@@ -10258,7 +10282,8 @@ class HostedHarnessGateway:
 
         With ``agent_version`` the sandbox gets that version's agent settings and
         source; secret refs name its credentials only, never a value. ``None`` when
-        ``claim_ref``'s claim was given up meanwhile; the new sandbox is deleted.
+        ``claim_ref``'s claim was given up meanwhile, or the lease was ended before the
+        start finished; the new sandbox is deleted.
         """
         workspace_archive = chat_workspace_for(
             job, conversation, chat_state=load_workspace_archive(conversation)
@@ -10365,7 +10390,10 @@ class HostedHarnessGateway:
                         getattr(conversation, "organization_id", None)
                         or getattr(job, "organization_id", None)
                     ),
-                    user_id=_sandbox_actor_user_id(conversation, job),
+                    workspace_id=(
+                        getattr(conversation, "workspace_id", None)
+                        or getattr(job, "workspace_id", None)
+                    ),
                     endpoint_base_url=endpoint_base_url,
                 )
             )
@@ -10563,6 +10591,9 @@ class HostedHarnessGateway:
                 ),
             )
             sandbox.fs.upload_file(str(command.cmd_id).encode(), _CHAT_COMMAND_ID_FILE)
+            if not self._start_still_holds_lease(capability.lease, str(sandbox.id)):
+                # The lease ended while this start ran; finally discards the sandbox.
+                return None
             record_runtime_started(conversation)
             started = True
             return capability.lease

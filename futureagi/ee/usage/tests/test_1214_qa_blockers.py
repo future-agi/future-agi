@@ -167,7 +167,7 @@ def test_major_cloud_v2_allowed_does_not_fall_through_to_legacy_zero_cap():
     )
     with (
         patch("ee.usage.services.metering.BillingConfig.get", return_value=fake_cfg),
-        patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
+        patch("ee.usage.services.metering.get_cached_plan", return_value="free"),
         patch(
             "ee.usage.services.metering._get_cached_billing_status",
             return_value="active",

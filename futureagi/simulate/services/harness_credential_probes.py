@@ -59,6 +59,8 @@ SCOPE_BODY_BYTES = 4096
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
 GEMINI_BASE_ALIASES = ("GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL")
+# The Vercel AI SDK's Google provider has its own key and takes its base with the version in it.
+GOOGLE_GENERATIVE_AI_BASE_ALIASES = ("GOOGLE_GENERATIVE_AI_BASE_URL",)
 GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 GEMINI_FALLBACK_MODEL = "gemini-3.7-flash"
 _GEMINI_MODEL_ALIASES = ("GOOGLE_GENAI_MODEL", "GEMINI_MODEL", "MODEL")
@@ -112,9 +114,16 @@ class ProviderProbe:
     # Lower-case text in a refusal's body that means the key is valid but lacks a
     # permission or scope this check's endpoint needs, not that the key is wrong.
     scope_limited_markers: tuple[str, ...] = ()
+    # Alternative variable names for a single-key provider; each distinct value supplied
+    # is checked so every name an agent might read is verified.
+    alternate_aliases: tuple[str, ...] = ()
 
     def applies(self, values: Mapping[str, str]) -> bool:
-        return all(str(values.get(alias) or "").strip() for alias in self.aliases)
+        if all(str(values.get(alias) or "").strip() for alias in self.aliases):
+            return True
+        return len(self.aliases) == 1 and any(
+            str(values.get(alias) or "").strip() for alias in self.alternate_aliases
+        )
 
 
 @dataclass(frozen=True)
@@ -261,19 +270,43 @@ def _gemini_fallback_model(values: Mapping[str, str]) -> str:
     return GEMINI_FALLBACK_MODEL
 
 
-def _gemini_compatible_fallback(values: Mapping[str, str]) -> ProbeRequest:
+def _gemini_generate_content(
+    values: Mapping[str, str],
+    key_alias: str,
+    default_base: str,
+    path: str,
+    base_aliases: tuple[str, ...],
+) -> ProbeRequest:
     model = _gemini_fallback_model(values)
     return ProbeRequest(
         "POST",
-        _at_base(
-            GEMINI_DEFAULT_BASE_URL,
-            f"/v1beta/models/{model}:generateContent",
-            GEMINI_BASE_ALIASES,
-        )(values),
+        _at_base(default_base, path.format(model=model), base_aliases)(values),
         {
-            "x-goog-api-key": values["GEMINI_API_KEY"].strip(),
+            "x-goog-api-key": values[key_alias].strip(),
             "Content-Type": "application/json",
         },
+    )
+
+
+def _gemini_compatible_fallback(values: Mapping[str, str]) -> ProbeRequest:
+    return _gemini_generate_content(
+        values,
+        "GEMINI_API_KEY",
+        GEMINI_DEFAULT_BASE_URL,
+        "/v1beta/models/{model}:generateContent",
+        GEMINI_BASE_ALIASES,
+    )
+
+
+def _google_generative_ai_compatible_fallback(
+    values: Mapping[str, str],
+) -> ProbeRequest:
+    return _gemini_generate_content(
+        values,
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        f"{GEMINI_DEFAULT_BASE_URL}/v1beta",
+        "/models/{model}:generateContent",
+        GOOGLE_GENERATIVE_AI_BASE_ALIASES,
     )
 
 
@@ -484,6 +517,22 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         rejected_reasons=frozenset({"API_KEY_INVALID"}),
         compatible_fallback=_gemini_compatible_fallback,
     ),
+    "google_generative_ai": ProviderProbe(
+        "Gemini",
+        ("GOOGLE_GENERATIVE_AI_API_KEY",),
+        _header(
+            _at_base(
+                f"{GEMINI_DEFAULT_BASE_URL}/v1beta",
+                "/models?pageSize=1",
+                GOOGLE_GENERATIVE_AI_BASE_ALIASES,
+            ),
+            "GOOGLE_GENERATIVE_AI_API_KEY",
+            "x-goog-api-key",
+        ),
+        base_aliases=GOOGLE_GENERATIVE_AI_BASE_ALIASES,
+        rejected_reasons=frozenset({"API_KEY_INVALID"}),
+        compatible_fallback=_google_generative_ai_compatible_fallback,
+    ),
     "deepgram": ProviderProbe(
         "Deepgram",
         ("DEEPGRAM_API_KEY",),
@@ -517,6 +566,8 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         rejected_statuses=frozenset({401}),
         # A key limited to some endpoints, without user_read.
         scope_limited_markers=("missing_permissions",),
+        # LiveKit's ElevenLabs plugin reads ELEVEN_API_KEY; check each key supplied.
+        alternate_aliases=("ELEVEN_API_KEY",),
     ),
     "agentcc": ProviderProbe(
         "Agent Command Center",
@@ -545,12 +596,17 @@ _PROBE_PURPOSES = {
     "openai": _LLM_KEY,
     "anthropic": _LLM_KEY,
     "gemini": _LLM_KEY,
+    "google_generative_ai": _LLM_KEY,
     "agentcc": _LLM_KEY,
     "deepgram": ("{} key for speech-to-text", _ADD_IT),
     "cartesia": _TTS_KEY,
     "elevenlabs": _TTS_KEY,
 }
-_ALTERNATE_KEY_NAMES = {"ELEVEN_API_KEY": "elevenlabs"}
+_ALTERNATE_KEY_NAMES = {
+    alternate: name
+    for name, spec in PROVIDER_PROBES.items()
+    for alternate in spec.alternate_aliases
+}
 _KEY_PROBES = {
     **{alias: name for name, spec in PROVIDER_PROBES.items() for alias in spec.aliases},
     **_ALTERNATE_KEY_NAMES,
@@ -617,7 +673,7 @@ VALIDATED_API_KEYS = frozenset(
 LLM_API_KEYS: frozenset[str] = frozenset(
     alias
     for alias, name in _KEY_PROBES.items()
-    if name in ("openai", "anthropic", "gemini", "agentcc")
+    if name in ("openai", "anthropic", "gemini", "google_generative_ai", "agentcc")
 )
 
 MODEL_PROVIDER_API_KEYS: frozenset[str] = LLM_API_KEYS | frozenset(
@@ -785,9 +841,130 @@ def _builds_unset_url(spec: ProviderProbe, values: Mapping[str, str], url: str) 
         return False
 
 
+def _key_groups(
+    spec: ProviderProbe, values: Mapping[str, str]
+) -> list[tuple[tuple[str, ...], str]]:
+    """Group present primary and alternate aliases by stripped key value."""
+    by_value: dict[str, list[str]] = {}
+    for alias in (*spec.aliases, *spec.alternate_aliases):
+        raw = str(values.get(alias) or "").strip()
+        if raw:
+            by_value.setdefault(raw, []).append(alias)
+    return [(tuple(aliases), value) for value, aliases in by_value.items()]
+
+
+def _values_for_primary(
+    spec: ProviderProbe, values: Mapping[str, str], value: str
+) -> dict[str, str]:
+    """Copy ``values`` with one key under ``spec.aliases[0]`` and alternates removed."""
+    scoped = {
+        key: val for key, val in values.items() if key not in spec.alternate_aliases
+    }
+    scoped[spec.aliases[0]] = value
+    return scoped
+
+
+def _relabel_result(
+    result: ProbeResult, spec: ProviderProbe, aliases: tuple[str, ...]
+) -> ProbeResult:
+    if aliases == spec.aliases or len(spec.aliases) != 1:
+        return result
+    primary = spec.aliases[0]
+    if primary not in result.aliases:
+        return result
+    remapped: list[str] = []
+    for alias in result.aliases:
+        if alias == primary:
+            remapped.extend(aliases)
+        else:
+            remapped.append(alias)
+    named = " + ".join(aliases)
+    return replace(
+        result,
+        aliases=tuple(remapped),
+        message=result.message.replace(primary, named),
+    )
+
+
+def _merge_probe_outcomes(
+    provider: str, spec: ProviderProbe, outcomes: Sequence[ProbeResult]
+) -> ProbeResult:
+    if len(outcomes) == 1:
+        return outcomes[0]
+    failed = [result for result in outcomes if not result.ok]
+    if not failed:
+        aliases = tuple(
+            dict.fromkeys(alias for result in outcomes for alias in result.aliases)
+        )
+        if any("lacks permission for this check" in r.message for r in outcomes):
+            message = "; ".join(result.message for result in outcomes)
+        else:
+            message = f"{spec.label} accepted {' and '.join(aliases)}"
+        return ProbeResult(provider, spec.label, aliases, True, message)
+    rejected = any(result.rejected for result in failed)
+    retryable = all(result.retryable for result in failed) and not rejected
+    unverified = all(result.unverified for result in failed) and not rejected
+    source = [result for result in failed if result.rejected] if rejected else failed
+    reason_code = next(
+        (
+            result.reason_code
+            for result in source
+            if not result.retryable and result.reason_code
+        ),
+        next(
+            (
+                result.reason_code
+                for result in failed
+                if not result.retryable and result.reason_code
+            ),
+            next((result.reason_code for result in failed if result.reason_code), ""),
+        ),
+    )
+    aliases = tuple(
+        dict.fromkeys(alias for result in source for alias in result.aliases)
+    )
+    message = "; ".join(dict.fromkeys(result.message for result in failed))
+    return ProbeResult(
+        provider,
+        spec.label,
+        aliases,
+        False,
+        message,
+        retryable=retryable,
+        rejected=rejected,
+        unverified=unverified,
+        reason_code=reason_code,
+    )
+
+
 def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
-    """Exercise one provider's credentials. Callers pass only providers that ``applies``."""
+    """Exercise one provider's credentials (callers pass providers that ``applies``).
+
+    For a provider with alternate key names, each distinct non-empty value is checked
+    once and the outcomes are combined; a shared value sends one request and names every
+    alias that holds it.
+    """
     spec = PROVIDER_PROBES[provider]
+    if spec.alternate_aliases and len(spec.aliases) == 1:
+        groups = _key_groups(spec, values)
+        if groups:
+            outcomes = [
+                _relabel_result(
+                    _probe_single(
+                        provider, spec, _values_for_primary(spec, values, value)
+                    ),
+                    spec,
+                    aliases,
+                )
+                for aliases, value in groups
+            ]
+            return _merge_probe_outcomes(provider, spec, outcomes)
+    return _probe_single(provider, spec, values)
+
+
+def _probe_single(
+    provider: str, spec: ProviderProbe, values: Mapping[str, str]
+) -> ProbeResult:
     named = " + ".join(spec.aliases)
     base_name, _ = configured_base(values, spec.base_aliases)
     at = f" at {base_name}" if base_name else ""
@@ -983,11 +1160,16 @@ def probe(provider: str, values: Mapping[str, str]) -> ProbeResult:
     )
 
 
-def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
+def _probe_timed_out(
+    provider: str,
+    values: Mapping[str, str],
+    *,
+    aliases: tuple[str, ...] | None = None,
+) -> ProbeResult:
     spec = PROVIDER_PROBES[provider]
     base_name, _ = configured_base(values, spec.base_aliases)
     at = f" at {base_name}" if base_name else ""
-    base_fault = (base_name,) if base_name else spec.aliases
+    base_fault = (base_name,) if base_name else (aliases or spec.aliases)
     logger.warning("credential_probe_timed_out", provider=provider)
     if provider == "livekit":
         message = LIVEKIT_CHECK_FAILED_MESSAGE
@@ -998,71 +1180,61 @@ def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
     return ProbeResult(provider, spec.label, base_fault, False, message, retryable=True)
 
 
-def _under_alternate_names(
+def _probe_tasks(
     values: Mapping[str, str],
-) -> tuple[dict[str, str], dict[str, str]]:
-    """The values with a key given only under its alternate name (ELEVEN_API_KEY) set
-    under the name its probe reads, and which names were moved that way."""
-    moved: dict[str, str] = {}
-    values = dict(values)
-    for alternate, name in _ALTERNATE_KEY_NAMES.items():
-        aliases = PROVIDER_PROBES[name].aliases
-        if len(aliases) != 1 or str(values.get(aliases[0]) or "").strip():
-            continue
-        if str(values.get(alternate) or "").strip():
-            values[aliases[0]] = values[alternate]
-            moved[aliases[0]] = alternate
-    return values, moved
-
-
-def _named_as_given(result: ProbeResult, moved: Mapping[str, str]) -> ProbeResult:
-    if not moved.keys() & set(result.aliases):
-        return result
-    message = result.message
-    for name, alternate in moved.items():
-        message = message.replace(name, alternate)
-    return replace(
-        result,
-        aliases=tuple(moved.get(alias, alias) for alias in result.aliases),
-        message=message,
-    )
+) -> tuple[list[str], list[tuple[str, Mapping[str, str], tuple[str, ...]]]]:
+    providers: list[str] = []
+    tasks: list[tuple[str, Mapping[str, str], tuple[str, ...]]] = []
+    for name, spec in PROVIDER_PROBES.items():
+        if spec.alternate_aliases and len(spec.aliases) == 1:
+            groups = _key_groups(spec, values)
+            if not groups:
+                continue
+            providers.append(name)
+            for aliases, value in groups:
+                tasks.append((name, _values_for_primary(spec, values, value), aliases))
+        elif spec.applies(values):
+            providers.append(name)
+            tasks.append((name, values, spec.aliases))
+    return providers, tasks
 
 
 def probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
-    """Probe every provider whose full alias set is present, concurrently within a
+    """Probe every provider whose credentials are present, concurrently within a
     bounded wall-clock budget. Order follows the registry. A key given under an
-    alternate name is probed as its provider's and reported under the name given."""
-    values, moved = _under_alternate_names(values)
-    return [_named_as_given(result, moved) for result in _probe_all(values)]
+    alternate name is probed as its provider's and reported under the name given;
+    distinct values under multiple aliases for the same provider are each probed."""
+    return _probe_all(values)
 
 
 def _probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
-    applicable = [
-        name for name, spec in PROVIDER_PROBES.items() if spec.applies(values)
-    ]
-    if not applicable:
+    providers, tasks = _probe_tasks(values)
+    if not tasks:
         return []
     executor = concurrent.futures.ThreadPoolExecutor(
-        max_workers=min(len(applicable), PROBE_ALL_MAX_WORKERS)
+        max_workers=min(len(tasks), PROBE_ALL_MAX_WORKERS)
     )
-    futures = {name: executor.submit(probe, name, values) for name in applicable}
+    submitted = [
+        (name, task_values, aliases, executor.submit(probe, name, task_values))
+        for name, task_values, aliases in tasks
+    ]
     done: set[concurrent.futures.Future[ProbeResult]] = set()
     all_done = False
     try:
         done, not_done = concurrent.futures.wait(
-            futures.values(), timeout=PROBE_ALL_BUDGET_SECONDS
+            [future for _, _, _, future in submitted],
+            timeout=PROBE_ALL_BUDGET_SECONDS,
         )
         all_done = not not_done
     finally:
         executor.shutdown(wait=all_done, cancel_futures=True)
-    results: list[ProbeResult] = []
-    for name in applicable:
-        future = futures[name]
+    by_provider: dict[str, list[ProbeResult]] = {name: [] for name in providers}
+    for name, task_values, aliases, future in submitted:
+        spec = PROVIDER_PROBES[name]
         if future in done:
             try:
-                results.append(future.result())
+                outcome = _relabel_result(future.result(), spec, aliases)
             except Exception as exc:  # noqa: BLE001 - never 500 preflight
-                spec = PROVIDER_PROBES[name]
                 logger.warning(
                     "credential_probe_could_not_run",
                     provider=name,
@@ -1072,14 +1244,16 @@ def _probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
                 if name != "livekit":
                     message = (
                         f"{spec.label} check could not run ({type(exc).__name__}); "
-                        f"check {' + '.join(spec.aliases)}"
+                        f"check {' + '.join(aliases)}"
                     )
-                results.append(
-                    ProbeResult(name, spec.label, spec.aliases, False, message)
-                )
+                outcome = ProbeResult(name, spec.label, aliases, False, message)
         else:
-            results.append(_probe_timed_out(name, values))
-    return results
+            outcome = _probe_timed_out(name, task_values, aliases=aliases)
+        by_provider[name].append(outcome)
+    return [
+        _merge_probe_outcomes(name, PROVIDER_PROBES[name], by_provider[name])
+        for name in providers
+    ]
 
 
 def _dispatched_identities(livekit_api: Any, listing: dict[str, Any]) -> set[str]:

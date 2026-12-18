@@ -223,20 +223,24 @@ def _ephemeral_sandbox_key_gateway(request, monkeypatch):
 
     Skipped for RL Path A tests (``test_rl_*.py`` outside Path B), where RL
     sessions fall back to the configured simulator key when
-    ``AGENTCC_ADMIN_TOKEN`` is unset.
+    ``AGENTCC_ADMIN_TOKEN`` is unset, and for ``test_sandbox_ephemeral_key.py``
+    which directly tests key issuance without implicit admin/org fixtures.
 
     Tests that exercise missing admin credentials delete ``AGENTCC_ADMIN_TOKEN``
     (causing ``_build_gateway_admin_client`` to return ``None``); tests that
-    exercise issuance failures or custom keys patch ``_build_gateway_admin_client``
-    or ``issue_ephemeral_sandbox_key`` directly.
+    exercise issuance failures or custom keys patch ``_build_gateway_admin_client``,
+    ``issue_platform_sandbox_key``, or ``issue_ephemeral_sandbox_key`` directly.
     """
     module_name = request.path.name
-    if module_name.startswith("test_rl_") and not module_name.startswith(
-        "test_rl_path_b"
+    if module_name == "test_sandbox_ephemeral_key.py" or (
+        module_name.startswith("test_rl_")
+        and not module_name.startswith("test_rl_path_b")
     ):
         return
 
     from simulate.services import sandbox_ephemeral_key
+
+    default_platform_org_id = "00000000-0000-4000-8000-00000000f100"
 
     class _TestEphemeralGatewayAdmin:
         def __init__(self) -> None:
@@ -254,6 +258,7 @@ def _ephemeral_sandbox_key_gateway(request, monkeypatch):
 
     admin = _TestEphemeralGatewayAdmin()
     real_build = sandbox_ephemeral_key._build_gateway_admin_client
+    real_resolve_platform_org_id = sandbox_ephemeral_key._resolve_platform_org_id
 
     def _build():
         token = str(os.environ.get("AGENTCC_ADMIN_TOKEN") or "").strip()
@@ -263,5 +268,17 @@ def _ephemeral_sandbox_key_gateway(request, monkeypatch):
             return admin
         return real_build()
 
+    def _resolve_platform_org_id() -> str:
+        resolved = real_resolve_platform_org_id()
+        if resolved:
+            return resolved
+        token = str(os.environ.get("AGENTCC_ADMIN_TOKEN") or "").strip()
+        if token == "test-sandbox-admin-token":
+            return default_platform_org_id
+        return ""
+
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "test-sandbox-admin-token")
     monkeypatch.setattr(sandbox_ephemeral_key, "_build_gateway_admin_client", _build)
+    monkeypatch.setattr(
+        sandbox_ephemeral_key, "_resolve_platform_org_id", _resolve_platform_org_id
+    )

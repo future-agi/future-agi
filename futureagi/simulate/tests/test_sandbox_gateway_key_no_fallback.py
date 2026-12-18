@@ -146,7 +146,11 @@ def _platform_env(monkeypatch, settings):
     )
 
 
-def _authoring_job(organization_id: uuid.UUID | None) -> SimpleNamespace:
+def _authoring_job(
+    organization_id: uuid.UUID | None,
+    *,
+    workspace_id: uuid.UUID | None = None,
+) -> SimpleNamespace:
     payload = hosted_job_payload()
     payload["source"] = {
         "kind": "remote",
@@ -157,6 +161,7 @@ def _authoring_job(organization_id: uuid.UUID | None) -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),
         organization_id=organization_id,
+        workspace_id=workspace_id,
         run_id=uuid.uuid4(),
         run_test_id=None,
         test_execution_id=None,
@@ -171,7 +176,7 @@ def test_authoring_sandbox_uses_reading_token_and_never_shared_key_when_ephemera
 ):
     settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
     )
     monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
@@ -210,7 +215,7 @@ def test_authoring_sandbox_refuses_launch_with_503_when_no_scoped_credential_can
     settings.HARNESS_PUBLIC_BASE_URL = ""
     monkeypatch.delenv("HARNESS_PUBLIC_BASE_URL", raising=False)
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
     )
     monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
@@ -239,7 +244,7 @@ def test_launch_with_slot_reading_and_reviewed_never_inject_shared_key_when_ephe
     organization, monkeypatch, mode
 ):
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
     )
     monkeypatch.setattr(
@@ -298,7 +303,7 @@ def test_launch_with_slot_reading_refuses_with_503_before_create_when_token_stor
     organization, monkeypatch
 ):
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
     )
     monkeypatch.setattr(
@@ -350,7 +355,7 @@ def test_chat_sandboxes_never_fall_back_to_shared_harness_key_when_ephemeral_ret
     from simulate.services.hosted_harness_conversation import ensure_conversation
 
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
     )
     payload = hosted_job_payload()
@@ -422,7 +427,7 @@ def test_launch_with_slot_normal_build_refuses_with_503_before_create_when_ephem
     organization, monkeypatch, connector
 ):
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
     )
     monkeypatch.setattr(
@@ -468,7 +473,7 @@ def test_launch_with_slot_normal_build_uses_ephemeral_key_and_never_shared_key(
 
     ephemeral_secret = f"sk-ephemeral-run-{connector}"
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: EphemeralSandboxKey(
             run_id="job-test",
             key_id=f"ek-{connector}",
@@ -514,7 +519,7 @@ def test_launch_with_slot_prove_validation_refuses_with_503_before_create_when_e
     organization, monkeypatch
 ):
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
     )
     monkeypatch.setattr(
@@ -662,7 +667,12 @@ def _configure_launch_mode(monkeypatch, mode: str) -> tuple[dict[str, Any], str]
 def test_control_plane_person_required_allows_normal_build_certify_prove_and_release_with_ephemeral_key(
     organization, monkeypatch, mode
 ):
+    platform_org_id = uuid.uuid4()
     admin = _install_control_plane_admin(monkeypatch)
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=platform_org_id),
+    )
     monkeypatch.setattr(
         "simulate.services.harness_capacity.configured_capacity",
         lambda *_a, **_kw: _CAPACITY,
@@ -683,8 +693,12 @@ def test_control_plane_person_required_allows_normal_build_certify_prove_and_rel
     assert attempt.state == HostedHarnessAttempt.State.RUNNING
     assert len(admin.created_calls) == 1
     sent_metadata = admin.created_calls[0]["metadata"]
-    assert sent_metadata["org_id"] == str(organization.id)
-    assert sent_metadata["user_id"] == str(organization.id)
+    assert sent_metadata["org_id"] == str(platform_org_id)
+    assert "workspace_id" not in sent_metadata
+    assert sent_metadata["customer_org_id"] == str(organization.id)
+    assert sent_metadata["user_id"] == f"sandbox:job-{job.id}"
+    assert sent_metadata["auth_platform_speech"] == "true"
+    assert sent_metadata["billing"] == "platform_funded"
     _assert_no_shared_key(sandbox, client.specs)
     [sim_body] = [b for p, b in sandbox.fs.uploads if p == _SIMULATOR_SECRETS_PATH]
     sim_env = json.loads(sim_body)
@@ -693,15 +707,18 @@ def test_control_plane_person_required_allows_normal_build_certify_prove_and_rel
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("attr_name", ["created_by_id", "user_id"])
-def test_control_plane_person_required_prefers_job_actor_user_id_when_present(
-    monkeypatch, attr_name
+def test_control_plane_person_required_binds_platform_org_and_customer_attribution(
+    monkeypatch,
 ):
+    platform_org_id = uuid.uuid4()
     admin = _install_control_plane_admin(monkeypatch)
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=platform_org_id),
+    )
     org_id = uuid.uuid4()
-    actor_id = uuid.uuid4()
-    job_stub = _authoring_job(org_id)
-    setattr(job_stub, attr_name, actor_id)
+    workspace_id = uuid.uuid4()
+    job_stub = _authoring_job(org_id, workspace_id=workspace_id)
 
     # 1. _require_ephemeral_sandbox_key (may_call launch path)
     simulator_env = {
@@ -715,13 +732,19 @@ def test_control_plane_person_required_prefers_job_actor_user_id_when_present(
         run_id=f"job-{job_stub.id}",
         ttl_seconds=600,
         organization_id=job_stub.organization_id,
-        user_id=hosted_harness_gateway._sandbox_actor_user_id(job_stub),
+        workspace_id=job_stub.workspace_id,
     )
     assert key_id == "cp-ek-1"
     assert updated["AGENTCC_API_KEY"] == "sk-ephemeral-cp-1"
     assert updated["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-ephemeral-cp-1"
-    assert admin.created_calls[0]["metadata"]["org_id"] == str(org_id)
-    assert admin.created_calls[0]["metadata"]["user_id"] == str(actor_id)
+    launch_meta = admin.created_calls[0]["metadata"]
+    assert launch_meta["org_id"] == str(platform_org_id)
+    assert "workspace_id" not in launch_meta
+    assert launch_meta["customer_org_id"] == str(org_id)
+    assert launch_meta["customer_workspace_id"] == str(workspace_id)
+    assert launch_meta["user_id"] == f"sandbox:job-{job_stub.id}"
+    assert launch_meta["auth_platform_speech"] == "true"
+    assert launch_meta["billing"] == "platform_funded"
 
     # 2. author() sandbox path (_require_scoped_model_sandbox_env)
     monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
@@ -738,16 +761,26 @@ def test_control_plane_person_required_prefers_job_actor_user_id_when_present(
         _make_gateway(client).author(cast(HostedHarnessJob, job_stub))
 
     assert len(admin.created_calls) == 2
-    assert admin.created_calls[1]["metadata"]["org_id"] == str(org_id)
-    assert admin.created_calls[1]["metadata"]["user_id"] == str(actor_id)
+    author_meta = admin.created_calls[1]["metadata"]
+    assert author_meta["org_id"] == str(platform_org_id)
+    assert "workspace_id" not in author_meta
+    assert author_meta["customer_org_id"] == str(org_id)
+    assert author_meta["customer_workspace_id"] == str(workspace_id)
+    assert author_meta["user_id"] == f"sandbox:author-{job_stub.id}"
+    assert author_meta["auth_platform_speech"] == "true"
+    assert author_meta["billing"] == "platform_funded"
     assert sandbox.process.envs[-1]["AGENTCC_API_KEY"] == "sk-ephemeral-cp-2"
     _assert_no_shared_key(sandbox, client.specs)
 
 
-def test_require_ephemeral_sandbox_key_still_fails_closed_on_person_required_without_org(
+def test_require_ephemeral_sandbox_key_still_fails_closed_when_platform_org_missing(
     monkeypatch,
 ):
-    _install_control_plane_admin(monkeypatch)
+    admin = _install_control_plane_admin(monkeypatch)
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: None,
+    )
     simulator_env = {
         "AGENTCC_BASE_URL": "https://gateway.example.test",
         "AGENTCC_API_KEY": _SHARED_HARNESS_KEY,
@@ -760,10 +793,12 @@ def test_require_ephemeral_sandbox_key_still_fails_closed_on_person_required_wit
             simulator_env,
             run_id="job-missing-org",
             ttl_seconds=600,
+            organization_id=uuid.uuid4(),
         )
 
     assert exc_info.value.status_code == 503
     assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert admin.created_calls == []
 
 
 @pytest.mark.django_db
@@ -775,7 +810,11 @@ def test_release_and_certify_refuse_with_503_before_create_when_issuance_fails(
     from simulate.services import sandbox_ephemeral_key
 
     class _FailingGatewayAdmin:
+        def __init__(self) -> None:
+            self.attempts = 0
+
         def create_key(self, **_kwargs):
+            self.attempts += 1
             raise GatewayClientError(
                 "gateway upstream failure",
                 status_code=502,
@@ -785,11 +824,16 @@ def test_release_and_certify_refuse_with_503_before_create_when_issuance_fails(
         def revoke_key(self, _key_id: str) -> None:
             return None
 
+    failing_admin = _FailingGatewayAdmin()
     monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "failing-admin-token")
     monkeypatch.setattr(
         sandbox_ephemeral_key,
         "_build_gateway_admin_client",
-        lambda: _FailingGatewayAdmin(),
+        lambda: failing_admin,
+    )
+    monkeypatch.setattr(
+        "simulate.services.rl_gateway_metering.platform_org",
+        lambda: SimpleNamespace(id=uuid.uuid4()),
     )
     monkeypatch.setattr(
         "simulate.services.harness_capacity.configured_capacity",
@@ -811,6 +855,7 @@ def test_release_and_certify_refuse_with_503_before_create_when_issuance_fails(
 
     assert exc_info.value.status_code == 503
     assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert failing_admin.attempts == 1
     assert client.create_calls == 0
     _assert_no_shared_key(sandbox, client.specs)
 
@@ -822,7 +867,7 @@ def test_chat_sandboxes_refuse_with_503_when_ephemeral_and_reading_token_both_fa
     from simulate.services.hosted_harness_conversation import ensure_conversation
 
     monkeypatch.setattr(
-        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        "simulate.services.sandbox_ephemeral_key.issue_platform_sandbox_key",
         lambda **_kw: None,
     )
     token_store_error = HostedHarnessError(
