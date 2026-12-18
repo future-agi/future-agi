@@ -1,0 +1,263 @@
+"""The demo seed's scenarios (``_insights_demo_scenarios``): the evals that
+score every unit (Evals vs users and the eval-change line read them), the
+release's rollout ramp, the falls-short topic's sub-topics, the tool the
+release's explanation rules out, and the release topic's sessions spanned
+over the whole week."""
+
+from datetime import UTC, datetime, timedelta
+from io import StringIO
+
+import pytest
+from django.core.cache import cache
+from django.core.management import call_command
+from django.utils import timezone
+
+from tracer.management.commands import _insights_demo_scenarios as scenarios
+from tracer.management.commands import _insights_demo_spans as demo_spans
+from tracer.management.commands import seed_insights_demo as seed
+from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.project import Project
+from tracer.models.topics import Topic, TopicAssignment, TopicSessionFact
+from tracer.models.why import WhyExplanation
+from tracer.services.why import explain
+
+# Large enough for every story topic to clear the readers' 30-unit minimums.
+STORY_SCALE = 0.05
+HOUR = timedelta(hours=1)
+
+
+def _end() -> datetime:
+    """Yesterday at 15:30 UTC, as the main seed tests run it."""
+    yesterday = timezone.now().astimezone(UTC) - timedelta(days=1)
+    return yesterday.replace(hour=15, minute=30, second=0, microsecond=0)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def _run(organization, workspace, end) -> None:
+    call_command(
+        "seed_insights_demo",
+        org_id=str(organization.id),
+        workspace_id=str(workspace.id),
+        scale=STORY_SCALE,
+        end=end,
+        span_units=0,
+        map_units=0,
+        stdout=StringIO(),
+    )
+
+
+def _project(organization, workspace, key="support") -> Project:
+    return Project._base_manager.get(
+        pk=seed.project_id(organization.id, workspace.id, key)
+    )
+
+
+# ── Pure parts ──────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("scale", [1.0, 0.3, STORY_SCALE])
+def test_the_rollout_ramps_up_and_keeps_its_weekly_share(scale):
+    volumes = seed.daily_volumes(seed.SUPPORT, scale)
+    counts = volumes[seed.SUPPORT.release.topic][seed.WEEK :]
+    news = scenarios.ramp_news(counts, seed.SUPPORT.release.share)
+    assert sum(news) == round(sum(counts) * seed.SUPPORT.release.share)
+    assert all(0 <= new <= n for new, n in zip(news, counts, strict=True))
+    shares = [new / n for new, n in zip(news, counts, strict=True)]
+    # Part of the way rolled out at first, nearly all of it by the end.
+    assert shares[0] < 0.6 < shares[1] < shares[2]
+    assert shares[-1] > 0.9
+    # The dose chart needs three shares at least 5 points apart.
+    levels = []
+    for share in sorted(shares):
+        if not levels or share - levels[-1] >= 0.05:
+            levels.append(share)
+    assert len(levels) >= 3
+
+
+def test_the_ramp_never_puts_more_on_a_day_than_it_holds():
+    assert scenarios.ramp_news([1] * 7, 0.85) == [0, 1, 1, 1, 1, 1, 1]
+    assert sum(scenarios.ramp_news([0, 0, 3, 0, 0, 0, 0], 0.85)) == 3
+    assert scenarios.ramp_news([0] * 7, 0.85) == [0] * 7
+
+
+def test_the_refund_split_holds_under_the_ramp():
+    line = seed.Timeline(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
+    writer = seed.ProjectSeed(
+        seed.SUPPORT, None, line, scale=1.0, batch=seed.DEFAULT_BATCH, user=None
+    )
+    refund = next(t for t in seed.SUPPORT.want if t.key == "refund-status")
+    days = writer._week(refund, 1)
+    after = [item for day in days for item in day]
+    on = [item for item in after if item[1]]
+    assert len(on) / len(after) == pytest.approx(0.85, abs=0.002)
+    shares = [sum(flag for _, flag in day) / len(day) for day in days]
+    assert shares[0] < shares[2] < shares[-1]
+
+
+def test_the_falls_short_subtopic_follows_the_request():
+    index = scenarios.short_sub_index
+    assert scenarios.short_subtopics("support", "tool-failed") == (
+        "Refund still pending",
+        "Subscription still active",
+        "Order change not saved",
+    )
+    assert index("support", "tool-failed", "refund-status") == 0
+    assert index("support", "tool-failed", "cancel-sub") == 1
+    assert index("support", "tool-failed", "track-order") == 2
+    assert index("support", "repeated", "refund-status") is None
+    assert index("coding", "tool-failed", "refund-status") is None
+
+
+def test_eval_shares_follow_the_story():
+    line = seed.Timeline(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
+    task, tone = scenarios.EVALS["support"]
+    before = line.day_start(5)
+    share = scenarios.eval_share
+    # The eval passes most of the refunds the release broke.
+    assert share(task, "refund-status", False, True, before, line) == 0.86
+    assert share(task, "refund-status", False, False, before, line) == 0.22
+    assert share(task, "cancel-sub", False, False, before, line) == 0.29
+    # Tone v4 scores the same replies 12 points lower from when it went live.
+    live = scenarios.changed_at(tone, line)
+    assert live == line.day_start(9) + timedelta(hours=10, minutes=30)
+    assert share(tone, "login", True, False, live - HOUR, line) == 0.95
+    assert share(tone, "login", True, False, live, line) == pytest.approx(0.83)
+    assert scenarios.changed_at(task, line) is None
+
+
+def test_a_spread_picker_keeps_the_topic_over_the_week():
+    picker = demo_spans.Picker({"a": 1, "b": 1}, pool=0, spread=("a", 2))
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    for i in range(6):
+        topic = "a" if i < 5 else "b"
+        picker.offer(
+            {"unit_id": f"u{i}", "index": i, "topic": topic, "time": base + i * HOUR}
+        )
+    kept = [entry["unit_id"] for entry in picker.chosen()]
+    # Every second unit of "a", its newest, and the newest of "b".
+    assert kept == ["u0", "u2", "u4", "u5"]
+
+
+# ── Seeded ──────────────────────────────────────────────────────────────────
+@pytest.mark.django_db
+def test_evals_score_every_unit_and_miss_the_refund_drop(
+    organization, workspace, settings
+):
+    from tracer.services.topics.explore import evals as view
+
+    # The eval lane, which names the eval's change, reads only with the
+    # explainer on.
+    settings.WHY_EXPLAINER = True
+    end = _end()
+    _run(organization, workspace, end)
+    project = _project(organization, workspace)
+    configs = {
+        config.name: config
+        for config in CustomEvalConfig.objects.filter(project=project, deleted=False)
+    }
+    assert {"Task completion", "Tone"} <= set(configs)
+    options = {option["label"]: option for option in view.eval_options(project)}
+    assert options["Task completion"]["output"] == "pass_fail"
+    assert options["Tone"]["output"] == "pass_fail"
+    task = str(configs["Task completion"].id)
+    facts = TopicSessionFact.no_workspace_objects.filter(project=project)
+    assert not facts.exclude(evals__has_key=task).exists()
+
+    window = (end - timedelta(days=7), end)
+    out = view.compute(
+        project,
+        lens="want",
+        window=window,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_id=None,
+        params={"eval_id": task},
+        source="live",
+    )
+    chips = {item["name"]: item["chip"] for item in out["items"]}
+    assert chips["Refund status"] == "eval_missed"
+    assert chips["Cancel subscription"] == "both_low"
+    assert chips["Change delivery address"] == "both_low"
+    assert chips["Talk to a human"] == "handoff_expected"
+    assert out["items"][0]["chip"] == "eval_missed"
+    refund = next(item for item in out["items"] if item["name"] == "Refund status")
+    assert refund["eval_rate"] > refund["outcome_rate"] + 0.2
+
+    # Tone's v4 went live in the window: its chart names the change.
+    tone = str(configs["Tone"].id)
+    changed = view.eval_changed_for(project, window[0] - timedelta(days=7), end, tone)
+    assert changed is not None and changed["label"] == "Tone v4"
+    live = scenarios.changed_at(scenarios.EVALS["support"][1], seed.Timeline(end))
+    rates = []
+    for side in (facts.filter(started_at__lt=live), facts.filter(started_at__gte=live)):
+        n = side.count()
+        rates.append(side.filter(**{f"evals__{tone}__passed": True}).count() / n)
+    # 12 points from the rubric, a little more from Cancel subscription, new
+    # this week, which scores low on Tone.
+    assert rates[0] - rates[1] == pytest.approx(0.13, abs=0.04)
+
+
+@pytest.mark.django_db
+def test_coding_scores_diff_quality_and_voice_empathy(organization, workspace):
+    from tracer.services.topics.explore import evals as view
+
+    _run(organization, workspace, _end())
+    coding = _project(organization, workspace, "coding")
+    voice = _project(organization, workspace, "voice")
+    assert [(o["label"], o["output"]) for o in view.eval_options(coding)] == [
+        ("Diff quality", "score")
+    ]
+    assert [(o["label"], o["output"]) for o in view.eval_options(voice)] == [
+        ("Empathy", "pass_fail")
+    ]
+    config = str(scenarios.eval_config_id(coding.id, "diffquality"))
+    fact = TopicSessionFact.no_workspace_objects.filter(project=coding).first()
+    assert 0 <= fact.evals[config]["score"] <= 100
+
+
+@pytest.mark.django_db
+def test_the_falls_short_topic_has_subtopics(organization, workspace):
+    _run(organization, workspace, _end())
+    project = _project(organization, workspace)
+    parent = Topic.no_workspace_objects.get(
+        pk=seed.seed_id(project.id, "topic", "short", "tool-failed")
+    )
+    subs = Topic.no_workspace_objects.filter(parent=parent).order_by("name")
+    assert [sub.name for sub in subs] == sorted(
+        scenarios.short_subtopics("support", "tool-failed")
+    )
+    assigned = TopicAssignment.no_workspace_objects.filter(
+        project_id=project.id, lens="short", topic=parent
+    )
+    assert assigned.exists()
+    assert not assigned.filter(sub_topic__isnull=True).exists()
+    refund = seed.seed_id(project.id, "subtopic", "short", "tool-failed", 0)
+    assert assigned.filter(sub_topic_id=refund).count() > assigned.count() / 2
+
+
+@pytest.mark.django_db
+def test_the_release_explanation_rules_out_the_slower_tool(organization, workspace):
+    _run(organization, workspace, _end())
+    project = _project(organization, workspace)
+    result = WhyExplanation.no_workspace_objects.get(
+        pk=seed.explanation_id(project.id)
+    ).result
+    assert result["verdict"]["kind"] == explain.CAUSE
+    states = {row["source"]: row["state"] for row in result["lanes"]}
+    assert states["tool"] == "connected"
+    tool = next(event for event in result["events"] if event["kind"] == "tool")
+    assert tool["label"] == f"{scenarios.TOOL_NAME} slower"
+    diff = tool["diff"]
+    assert diff["before"]["p95_ms"] < 1500 < 2500 < diff["after"]["p95_ms"]
+    assert diff["series"]
+    row = next(row for row in result["sources"] if row["source"] == "tool")
+    assert row["state"] == explain.NOT_IT
+    # The release reached the traffic over the week's first days.
+    cause = next(e for e in result["events"] if e["id"] == result["cause_event_id"])
+    shares = [point["share"] for point in cause["ramp"]]
+    assert shares[0] < 0.6 < shares[-1]

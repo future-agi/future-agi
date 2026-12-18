@@ -96,6 +96,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tracer.management.commands import _insights_demo_scenarios as scenarios
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
@@ -134,9 +135,15 @@ MAX_SPAN_UNITS = 20_000
 # The seeded Ask runs on support-agent, by key.
 ASK_KEYS = ("resolve", "reason")
 # The seeded Ask runs beyond those two, by project spec key and run key: the
-# check the change explanation asks of the release topic, and coding-agent's
-# question about its traces.
-MORE_ASK_KEYS = (("support", "refund-check"), ("coding", "tests"))
+# check the change explanation asks of the release topic, coding-agent's
+# question about its traces, the release topic's "was it resolved?" asked of
+# every one of its sessions, and the live question that keeps answering.
+MORE_ASK_KEYS = (
+    ("support", "refund-check"),
+    ("coding", "tests"),
+    ("support", "resolve-refund"),
+    ("support", "resolve-live"),
+)
 # Day 13 (today) and day 6 are squeezed into the part of the day already
 # gone, so the run needs a little of today behind it.
 MIN_ELAPSED = timedelta(minutes=1)
@@ -2386,6 +2393,8 @@ class ProjectSeed:
         self.assignments: list = []
         self.topic_ids: dict[tuple[str, str], uuid.UUID] = {}
         self.sub_ids: dict[str, list[uuid.UUID]] = {}
+        # The sub-topics of a falls-short topic, by its key.
+        self.short_sub_ids: dict[str, list[uuid.UUID]] = {}
         self.attr_table = [
             (key, values, tuple(accumulate(weights)))
             for key, values, weights in spec.attrs
@@ -2527,12 +2536,38 @@ class ProjectSeed:
                 subs.append(row)
                 ids.append(row.id)
             self.sub_ids[topic.key] = ids
+        # A falls-short topic split by what was left undone
+        # (``scenarios.SHORT_SUBTOPICS``).
+        for short in self.spec.short:
+            names = scenarios.short_subtopics(self.spec.key, short.key)
+            if not names:
+                continue
+            parent = by_key[("short", self.topic_ids[("short", short.key)])]
+            ids = []
+            for j, name in enumerate(names):
+                row = Topic(
+                    id=seed_id(self.project.id, "subtopic", "short", short.key, j),
+                    project=self.project,
+                    lens="short",
+                    parent=parent,
+                    name=name,
+                    status="active",
+                    origin="discovered",
+                    created_version=TAXONOMY_VERSION,
+                    first_seen_at=parent.first_seen_at,
+                    named_by="model",
+                )
+                subs.append(row)
+                ids.append(row.id)
+            self.short_sub_ids[short.key] = ids
         Topic.no_workspace_objects.bulk_create(subs)
         self.counts["want_topics"] = len(self.spec.want)
         self.counts["short_topics"] = len(self.spec.short)
         self.counts["feel_topics"] = len(FEEL_TOPICS)
         self.counts["did_topics"] = len(self.did.behaviours)
-        self.counts["subtopics"] = len(subs)
+        short_subs = sum(len(ids) for ids in self.short_sub_ids.values())
+        self.counts["subtopics"] = len(subs) - short_subs
+        self.counts["short_subtopics"] = short_subs
 
     def _topic_row(self, lens, key, name, description) -> Topic:
         pk = seed_id(self.project.id, "topic", lens, key)
@@ -2560,7 +2595,9 @@ class ProjectSeed:
         days = range(0, WEEK) if week == 0 else range(WEEK, DAYS)
         counts = [self.volumes[topic.key][k] for k in days]
         after = release is not None and week == 1
-        news = [round(n * release.share) if after else 0 for n in counts]
+        # The release reaches the traffic over the week's first days, and
+        # its share of the week is still ``release.share``.
+        news = scenarios.ramp_news(counts, release.share) if after else [0] * WEEK
         total = sum(counts)
         rates = topic.rates
         if week == 0 and topic.prev_rates is not None:
@@ -2917,6 +2954,10 @@ class ProjectSeed:
         did = self.did.pick(topic.key, short.key if short else "", bucket)
         # Units that fell short the project's story way carry its value.
         attrs = story_attrs(spec.key, i, short.key if short else "", attrs)
+        # Each eval's result on this unit, from a hash of its place.
+        evals = scenarios.unit_evals(
+            self, i, topic.key, bucket, release_failure, started
+        )
         embeddings: dict = {}
         fact_pk = seed_id(pid, "fact", i)
         if self.map_share and map_position(spec.key, i) < self.map_share:
@@ -2964,6 +3005,7 @@ class ProjectSeed:
                 broke_turn=broke_turn,
                 metrics=metrics,
                 attrs=attrs,
+                evals=evals,
                 embeddings=embeddings,
                 embed_model=EMBED_MODEL if embeddings else "",
                 reading_mode="model",
@@ -2988,6 +3030,8 @@ class ProjectSeed:
         )
         self.counts["assignments_want"] += 1
         if short is not None:
+            short_subs = self.short_sub_ids.get(short.key) or []
+            short_sub = scenarios.short_sub_index(spec.key, short.key, topic.key)
             self.assignments.append(
                 TopicAssignment(
                     id=seed_id(pid, "assignment", "short", i),
@@ -2997,6 +3041,11 @@ class ProjectSeed:
                     unit_id=unit_id,
                     started_at=started,
                     topic_id=self.topic_ids[("short", short.key)],
+                    sub_topic_id=(
+                        short_subs[short_sub]
+                        if short_subs and short_sub is not None
+                        else None
+                    ),
                     distance=distance,
                     assigned_by="centroid",
                     taxonomy_version=TAXONOMY_VERSION,
@@ -3062,6 +3111,7 @@ class ProjectSeed:
                 "handoff": topic.handoff,
                 "short_key": short.key if short else "",
                 "no_tool": no_tool,
+                "evals": evals,
             }
             if failed and topic.key not in self.first_failed:
                 if not story or on_release:
@@ -3165,6 +3215,7 @@ class ProjectSeed:
         self.map_share = min(1.0, self.map_units / units) if units else 0.0
         self._config()
         self._topics()
+        self.counts["evals"] = scenarios.seed_evals(self)
         plans = {
             topic.key: self._week(topic, 0) + self._week(topic, 1)
             for topic in self.spec.want
@@ -3389,10 +3440,17 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     # evals, from Evals), read as a live run reads them, so the snapshot
     # names them connected, with every change they found.
     held = postgres_lanes(project, start, end)
+    # The refund tool got slower the morning after the release, as the tool
+    # lane reads it from the tool spans (``scenarios.tool_event``); the
+    # sessions on the version before held, which rules it out.
+    slower, tool_origin = scenarios.tool_event(seed)
+    tools = [slower] if slower is not None else []
     # The release names the prompt version: one change, as the explainer's
     # own events read folds them. The agent lane stays connected.
-    events = why_events.fold_releases([event, *releases, *held["events"]])
+    events = why_events.fold_releases([event, *releases, *tools, *held["events"]])
     claimed = {"prompt": PROMPT_ORIGIN, **held["claimed"]}
+    if tool_origin and tools:
+        claimed["tool"] = tool_origin
     if release_origin:
         claimed["agent"] = release_origin
     sources = lanes.source_states(claimed)
@@ -4101,6 +4159,11 @@ def seeded_ask_ids(projects: list[Project], part: str) -> list[uuid.UUID]:
     return ids
 
 
+def by_spec_key(projects: list[Project]) -> dict[str, Project]:
+    """The seeded projects by their spec's key."""
+    return dict(zip((spec.key for spec in PROJECTS), projects, strict=True))
+
+
 def _seeded_extras(projects: list[Project]) -> dict:
     """The seed's rows outside the Topics tables, by model."""
     support = projects[0]
@@ -4110,6 +4173,9 @@ def _seeded_extras(projects: list[Project]) -> dict:
         for spec, project in zip(PROJECTS, projects, strict=True)
         if spec.release is not None
     ]
+    # The scenarios' evals (``_insights_demo_scenarios``): each config and its
+    # template, whose versions go with it.
+    evals = scenarios.eval_ids(by_spec_key(projects))
     # The Ask runs' task goes first: it takes its run, rows and answers with
     # it, then the question's config and its template (and versions).
     return {
@@ -4121,8 +4187,8 @@ def _seeded_extras(projects: list[Project]) -> dict:
         InsightConfig: [report_config_id(support.id)],
         PromptTemplate: [template],
         EvalTask: seeded_ask_ids(projects, "task"),
-        CustomEvalConfig: seeded_ask_ids(projects, "config"),
-        EvalTemplate: seeded_ask_ids(projects, "template"),
+        CustomEvalConfig: seeded_ask_ids(projects, "config") + evals[CustomEvalConfig],
+        EvalTemplate: seeded_ask_ids(projects, "template") + evals[EvalTemplate],
     }
 
 
@@ -4158,6 +4224,9 @@ def reset(projects: list[Project], batch: int) -> int:
     removed += answers.delete()[0]
     removed += InstantEvalAnswer.objects.filter(task_id__in=tasks).delete()[0]
     removed += InstantEvalRow.objects.filter(task_id__in=tasks).delete()[0]
+    # The scenarios' eval results go the same way, before their configs.
+    evals = scenarios.eval_ids(by_spec_key(projects))
+    removed += scenarios.remove_eval_results(evals[CustomEvalConfig])
     for project in projects:
         pid = project.id
         removed += TopicMapPoint._base_manager.filter(project_id=pid).delete()[0]
@@ -4472,6 +4541,11 @@ class Command(BaseCommand):
         note = align_cause(support.project, prompt)
         if note:
             self.stdout.write(note)
+        # The evals' results on the spanned traces, which the eval filters
+        # and Observe read (``scenarios.write_eval_results``).
+        with transaction.atomic():
+            for line in scenarios.write_eval_results(plans):
+                self.stdout.write(line)
         for line in demo_ask.seed_asks(plans, timeline, user):
             self.stdout.write(line)
         self.stdout.write(demo_ask.KEY_NOTE)
