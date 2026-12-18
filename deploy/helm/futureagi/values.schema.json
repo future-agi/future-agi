@@ -3720,6 +3720,20 @@
             }
           }
         },
+        "internalToken": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "[OMEGA_EE_INTERNAL_TOKEN] Existing Secret with the shared service token authenticating internal ownership verification requests with Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaEeInternalToken` when set."
+            },
+            "secretKey": {
+              "type": "string",
+              "description": "Key of the shared service token in `existingSecret`."
+            }
+          }
+        },
         "internalTls": {
           "type": "object",
           "additionalProperties": false,
