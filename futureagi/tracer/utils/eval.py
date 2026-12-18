@@ -21,6 +21,7 @@ from accounts.models.workspace import Workspace
 # back from this module — a cycle that surfaces under settings where the
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
@@ -3297,7 +3298,10 @@ def _execute_evaluation(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -3306,6 +3310,7 @@ def _execute_evaluation(
             "observation_span": observation_span,
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_model.name,
                 **_denial_metadata(e),
@@ -5710,7 +5715,10 @@ def _execute_evaluation_for_trace(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -5721,6 +5729,7 @@ def _execute_evaluation_for_trace(
             "trace_session": None,
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
                 **_denial_metadata(e),
@@ -5984,7 +5993,10 @@ def _execute_evaluation_for_session(
         deferred = None if _inputs_built else _deferred_input_error(e)
         if deferred is None:
             _report_eval_failure(e)
-        error_message = _run_failure_text(e)
+        sandbox_cause = code_sandbox_cause(e)
+        error_message = (
+            sandbox_cause["reason"] if sandbox_cause else _run_failure_text(e)
+        )
         record_eval_call_error(api_call_log_row, e, error_message)
         if deferred is not None:
             raise deferred from e
@@ -5996,6 +6008,7 @@ def _execute_evaluation_for_session(
             "trace_session_id": str(trace_session.id),
             "output_metadata": {
                 "error": error_message,
+                **({"error_code": sandbox_cause["code"]} if sandbox_cause else {}),
                 "custom_eval_config_name": custom_eval_config.name,
                 "eval_template_name": eval_template.name,
                 **_denial_metadata(e),

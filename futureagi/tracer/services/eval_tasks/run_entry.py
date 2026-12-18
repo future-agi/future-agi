@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from django.utils import timezone
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger, EvalTargetType
@@ -169,8 +170,15 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
                 type(e).__name__,
                 extra={"exception_traceback": sanitized_exception_traceback(e)},
             )
+            sandbox_cause = code_sandbox_cause(e)
             reason = (
-                str(e) if isinstance(e, ObjectDoesNotExist) else _run_failure_text(e)
+                sandbox_cause["reason"]
+                if sandbox_cause
+                else (
+                    str(e)
+                    if isinstance(e, ObjectDoesNotExist)
+                    else _run_failure_text(e)
+                )
             )
             denial = _denial_metadata(e)
             metadata = None
