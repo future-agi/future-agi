@@ -75,6 +75,17 @@ def unit_label_for(project, config) -> dict:
     return {"one": "run", "many": "runs"}
 
 
+def measure_label_for(units: dict | None) -> str:
+    """The resolution rate in the project's own words, as its Topics names
+    it: "Task completed" on runs, "Call resolved" on calls."""
+    try:
+        from tracer.services.topics.measures import UNIT_WORDS
+    except ImportError:
+        return MEASURE_LABEL
+    words = UNIT_WORDS.get(str((units or {}).get("one") or "")) or {}
+    return str((words.get(MEASURE_ID) or {}).get("label") or MEASURE_LABEL)
+
+
 def empty() -> dict:
     return {
         "projects": [],
@@ -357,7 +368,7 @@ def _live_row(
             "outcomes": outcomes,
             "measure": {
                 "id": MEASURE_ID,
-                "label": MEASURE_LABEL,
+                "label": measure_label_for(row["unit_label"]),
                 "value": value,
                 "previous": before,
                 "delta": delta,
@@ -562,7 +573,7 @@ def _mover_candidates(live: list[tuple]) -> list[dict]:
                     "name": str(topic.get("name") or ""),
                     "sessions": int(topic.get("sessions") or 0),
                     "unit_label": row["unit_label"],
-                    "measure_label": MEASURE_LABEL,
+                    "measure_label": measure_label_for(row["unit_label"]),
                     "from": float(before),
                     "to": float(value),
                     "delta": delta,

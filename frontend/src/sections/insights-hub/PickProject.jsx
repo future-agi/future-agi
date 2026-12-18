@@ -8,6 +8,7 @@ import {
 import { Box, Button, ButtonBase, Typography } from "@mui/material";
 import { formatDistanceToNow } from "date-fns";
 import { LoadingScreen } from "src/components/loading-screen";
+import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
@@ -373,12 +374,20 @@ function PickFrame({ tab, topics }) {
   );
   const overview = org.data?.projects?.some((p) => p.topics_live);
   // No first-visit strip here: with no project its links could open
-  // nothing. It waits for the first project screen, where they work.
+  // nothing. It waits for the first project screen, where they work. While
+  // the overview loads the page shows its outline, not the pick cards it
+  // would then swap out.
+  const kinds = new Map(
+    (projects.data ?? []).map((project) => [String(project.id), project.kind]),
+  );
+  let body = null;
+  if (overview)
+    body = <OrgOverview data={org.data} range={range} kinds={kinds} />;
+  else if (org.isLoading)
+    body = <ContentSkeleton variant="page" label="Loading All projects" />;
   return (
     <HubFrame projectId={null} activeTab={tab} tabs={hubTabsFor(null, topics)}>
-      {overview ? (
-        <OrgOverview data={org.data} range={range} />
-      ) : (
+      {body || (
         <Content
           state={state}
           projects={projects}

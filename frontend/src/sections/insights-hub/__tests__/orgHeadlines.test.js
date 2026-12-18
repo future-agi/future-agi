@@ -1,5 +1,29 @@
-import { describe, expect, it } from "vitest";
-import { headlineText, headlineWindow, headlinesFrom } from "../orgHeadlines";
+import { describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({ overview: vi.fn(() => ({ data: undefined })) }));
+vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
+  useOrgOverview: (...args) => h.overview(...args),
+}));
+
+import {
+  headlineText,
+  headlineWindow,
+  headlinesFrom,
+  useOrgHeadlines,
+} from "../orgHeadlines";
+
+describe("the pick cards' read", () => {
+  // Two reads of the same URL at once made a cold All projects page take
+  // 19 s: the cards now select from the overview's own read.
+  it("shares the All projects read rather than making its own", () => {
+    useOrgHeadlines(true);
+    expect(h.overview).toHaveBeenCalledWith(
+      headlineWindow(),
+      true,
+      headlinesFrom,
+    );
+  });
+});
 
 // Rows of the All projects read (E21), as much of each as the cards use.
 const row = (id, value, label = "Resolution rate") => ({

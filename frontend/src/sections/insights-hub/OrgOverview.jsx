@@ -44,23 +44,31 @@ import {
 
 const title = { typography: "m3", fontWeight: 600 };
 
-function DeltaChip({ delta, good, label }) {
+// A change of a point or more; one the data can't tell from noise is drawn
+// muted rather than hidden.
+function DeltaChip({ delta, good, label, muted = false }) {
   if (!Number.isFinite(delta) || Math.round(delta * 100) === 0) return null;
-  return (
+  let color = good ? "status.success.solid" : "status.danger.solid";
+  if (muted) color = "text.secondary";
+  const chip = (
     <Chip
       size="small"
       label={label ?? pointsText(delta)}
-      sx={{
-        color: good ? "status.success.solid" : "status.danger.solid",
-        bgcolor: "action.hover",
-      }}
+      sx={{ color, bgcolor: "action.hover" }}
     />
+  );
+  if (!muted) return chip;
+  return (
+    <Tooltip arrow title="Within this project's normal ups and downs">
+      {chip}
+    </Tooltip>
   );
 }
 DeltaChip.propTypes = {
   delta: PropTypes.number,
   good: PropTypes.bool,
   label: PropTypes.string,
+  muted: PropTypes.bool,
 };
 
 // The measure a day, as a line in the colour of the change.
@@ -93,10 +101,13 @@ Spark.propTypes = {
   tone: PropTypes.string,
 };
 
-export default function OrgOverview({ data, range }) {
+export default function OrgOverview({ data, range, kinds = null }) {
   const navigate = useNavigate();
   const { currentWorkspaceId } = useWorkspace() ?? {};
   const projects = data?.projects ?? [];
+  // Chat, Agent or Voice, as the project picker names each project.
+  const kindOf = (row) =>
+    projectKindLabel(kinds?.get(String(row.project_id)), row.source);
   const total = data?.total?.sessions ?? 0;
   // Every shared topic's part, for the outcome key beside the section.
   const sharedParts = (data?.shared_topics ?? [])
@@ -177,23 +188,40 @@ export default function OrgOverview({ data, range }) {
                     sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
                   >
                     <TableCell>
-                      <Typography variant="s1" sx={{ fontWeight: 600 }}>
+                      <Typography
+                        variant="s1"
+                        component="div"
+                        sx={{ fontWeight: 600 }}
+                      >
                         {row.name}
                       </Typography>
-                      <Typography variant="s3" color="text.tertiary">
-                        {projectKindLabel(null, row.source) ||
-                          row.unit_label?.many}
-                      </Typography>
+                      {kindOf(row) && (
+                        <Typography
+                          variant="s3"
+                          component="div"
+                          color="text.tertiary"
+                        >
+                          {kindOf(row)}
+                        </Typography>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Stack direction="row" alignItems="center" gap={1.25}>
                         <Box>
-                          <Typography variant="m3" sx={{ fontWeight: 600 }}>
+                          <Typography
+                            variant="m3"
+                            component="div"
+                            sx={{ fontWeight: 600 }}
+                          >
                             {row.sessions == null
                               ? "–"
                               : compactCount(row.sessions)}
                           </Typography>
-                          <Typography variant="s3" color="text.tertiary">
+                          <Typography
+                            variant="s3"
+                            component="div"
+                            color="text.tertiary"
+                          >
                             {changeText(row.sessions, row.previous_sessions)}
                           </Typography>
                         </Box>
@@ -228,21 +256,34 @@ export default function OrgOverview({ data, range }) {
                             {measureText(row.measure?.value)}
                           </Typography>
                         </Tooltip>
-                        {row.measure?.significant && (
+                        {row.measure && (
                           <DeltaChip
                             delta={row.measure.delta}
                             good={row.measure.delta > 0}
+                            muted={!row.measure.significant}
                           />
                         )}
                       </Stack>
                     </TableCell>
-                    <TableCell sx={{ maxWidth: 280 }}>
+                    <TableCell sx={{ maxWidth: 320 }}>
                       {row.worth_a_look ? (
-                        <Tooltip arrow title={row.worth_a_look.tooltip || ""}>
-                          <Typography variant="s1" noWrap>
-                            {row.worth_a_look.text}
-                          </Typography>
-                        </Tooltip>
+                        <Stack direction="row" alignItems="center" gap={0.75}>
+                          <Tooltip arrow title={row.worth_a_look.tooltip || ""}>
+                            <Typography
+                              variant="s1"
+                              noWrap
+                              sx={{ minWidth: 0 }}
+                            >
+                              {row.worth_a_look.text}
+                            </Typography>
+                          </Tooltip>
+                          {row.worth_a_look.kind === "regression" && (
+                            <DeltaChip
+                              delta={row.worth_a_look.delta}
+                              good={row.worth_a_look.delta > 0}
+                            />
+                          )}
+                        </Stack>
                       ) : (
                         <Typography variant="s1" color="text.tertiary">
                           {row.matched === false ? "No match" : "Nothing new"}
@@ -450,4 +491,6 @@ OrgOverview.propTypes = {
   data: PropTypes.object,
   // The window that read covers ({start, end}); topic links carry it.
   range: PropTypes.shape({ start: PropTypes.string, end: PropTypes.string }),
+  // Project id -> its kind ("chat", "agent", "voice"), from the project list.
+  kinds: PropTypes.instanceOf(Map),
 };

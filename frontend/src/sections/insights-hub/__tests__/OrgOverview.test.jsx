@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -188,6 +188,49 @@ describe("All projects", () => {
     });
     expect(quiet).toHaveTextContent("Same as last week");
     expect(quiet).toHaveTextContent("Nothing new");
+  });
+
+  it("names each project's kind apart from its name, and draws every change of a point or more", () => {
+    const data = {
+      ...DATA,
+      projects: [
+        {
+          ...DATA.projects[0],
+          // A 4.6-point drop the data can't tell from noise: muted, shown.
+          measure: {
+            ...DATA.projects[0].measure,
+            delta: -0.046,
+            significant: false,
+          },
+          worth_a_look: { ...DATA.projects[0].worth_a_look, delta: -0.31 },
+        },
+        { ...DATA.projects[1], source: "simulator" },
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={data}
+            range={RANGE}
+            kinds={new Map([["p1", "chat"]])}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const row = screen.getByRole("row", {
+      name: "Open Topics for support-agent",
+    });
+    expect(within(row).getByText("support-agent")).toBeVisible();
+    expect(within(row).getByText("Chat")).toBeVisible();
+    expect(within(row).getByText("▼ 5 pts")).toBeVisible();
+    // The regression's own drop beside what is worth a look.
+    expect(within(row).getByText("▼ 31 pts")).toBeVisible();
+    const voice = screen.getByRole("row", {
+      name: "Open Topics for voice-clinic",
+    });
+    expect(within(voice).getByText("Voice")).toBeVisible();
+    expect(voice).not.toHaveTextContent("voice-cliniccalls");
   });
 
   it("opens a project's Topics from its row, and says it switched", () => {

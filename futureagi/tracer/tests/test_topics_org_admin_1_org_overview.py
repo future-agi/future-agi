@@ -664,3 +664,15 @@ def test_another_workspace_member_project_is_hidden(
     live(hidden)
     result = _result(auth_client.get(URL, query()))
     assert str(hidden.id) not in _by_id(result)
+
+
+def test_each_project_names_the_rate_in_its_own_words():
+    """coding-agent's own page calls the rate "Task completed": its row and
+    its movers say so too, not "Resolution rate"."""
+    sessions = {"one": "session", "many": "sessions"}
+    assert org_overview.measure_label_for(sessions) == "Resolution rate"
+    runs = {"one": "run", "many": "runs"}
+    assert org_overview.measure_label_for(runs) == "Task completed"
+    calls = {"one": "call", "many": "calls"}
+    assert org_overview.measure_label_for(calls) == "Call resolved"
+    assert org_overview.measure_label_for(None) == "Resolution rate"
