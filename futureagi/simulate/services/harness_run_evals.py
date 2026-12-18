@@ -25,6 +25,7 @@ dispatch with nothing to do.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Iterable
 from datetime import datetime, timedelta
@@ -78,9 +79,15 @@ EVAL_COMPLETED_KEY = "eval_completed"
 # build a single oversized SQL UPDATE while keeping small runs in one query.
 EVAL_STAMP_BATCH_SIZE = 500
 
-# Above this many stamped calls, hand off per-call broker fan-out to a single
-# background task instead of blocking the HTTP request thread.
+# Above this many stamped calls, hand off per-call broker fan-out to bounded
+# background tasks instead of blocking the HTTP request thread.
 INLINE_DISPATCH_LIMIT = 50
+
+# Maximum calls and serialized JSON byte budget per background fan-out task so
+# every Temporal activity payload stays well below the 2 MiB gRPC limit and
+# finishes comfortably inside the activity timeout.
+DISPATCH_HANDOFF_CHUNK_SIZE = 200
+DISPATCH_HANDOFF_MAX_BYTES = 512 * 1024
 
 # JSON-safe marker representing ``_ABSENT`` across Temporal task payloads.
 _ABSENT_SENTINEL = {"__harness_run_eval_absent__": True}
@@ -586,6 +593,67 @@ def _build_dispatch_batch_activity():
 _dispatch_harness_run_eval_batch_task = _build_dispatch_batch_activity()
 
 
+def _slice_previous_for_chunk(
+    previous: dict[str, dict[str, dict[str, Any]]] | None,
+    chunk: list[tuple[str, list[str]]],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Scope ``previous`` to only the call ids carried by ``chunk``."""
+    if not previous:
+        return {}
+    chunk_call_ids = {cid for cid, _ in chunk}
+    sliced: dict[str, dict[str, dict[str, Any]]] = {}
+    for config_id, calls_map in previous.items():
+        subset = {cid: rec for cid, rec in calls_map.items() if cid in chunk_call_ids}
+        if subset:
+            sliced[config_id] = subset
+    return sliced
+
+
+def _iter_handoff_chunks(
+    batch: list[tuple[str, list[str]]],
+    previous: dict[str, dict[str, dict[str, Any]]] | None,
+) -> list[
+    tuple[int, list[tuple[str, list[str]]], dict[str, dict[str, dict[str, Any]]]]
+]:
+    """Partition ``batch`` into chunks bounded by both call count and JSON bytes."""
+    chunks: list[
+        tuple[int, list[tuple[str, list[str]]], dict[str, dict[str, dict[str, Any]]]]
+    ] = []
+    idx = 0
+    total = len(batch)
+    while idx < total:
+        start = idx
+        chunk: list[tuple[str, list[str]]] = []
+        chunk_prev: dict[str, dict[str, dict[str, Any]]] = {}
+        chunk_bytes = 256  # fixed envelope overhead
+        while idx < total and len(chunk) < DISPATCH_HANDOFF_CHUNK_SIZE:
+            entry = batch[idx]
+            cid, cids = entry
+            entry_prev: dict[str, dict[str, Any]] = {}
+            if previous:
+                for config_id in cids:
+                    rec = (previous.get(config_id) or {}).get(cid)
+                    if rec is not None:
+                        entry_prev[config_id] = {
+                            k: (_ABSENT_SENTINEL if v is _ABSENT else v)
+                            for k, v in rec.items()
+                        }
+            entry_bytes = len(
+                json.dumps(
+                    [[cid, list(cids)], entry_prev], separators=(",", ":")
+                ).encode("utf-8")
+            )
+            if chunk and chunk_bytes + entry_bytes > DISPATCH_HANDOFF_MAX_BYTES:
+                break
+            chunk.append(entry)
+            for config_id, rec in entry_prev.items():
+                chunk_prev.setdefault(config_id, {})[cid] = rec
+            chunk_bytes += entry_bytes
+            idx += 1
+        chunks.append((start, chunk, chunk_prev))
+    return chunks
+
+
 def _handoff_batch_after_commit(
     batch: list[tuple[str, list[str]]],
     test_execution_id: str,
@@ -593,7 +661,7 @@ def _handoff_batch_after_commit(
     run_reopened: bool = False,
     previous_grading_snapshot: Any = _ABSENT,
 ) -> None:
-    """Dispatch small batches inline and hand off large batches in one broker call."""
+    """Dispatch small batches inline and hand off large batches in bounded chunks."""
     if len(batch) <= INLINE_DISPATCH_LIMIT:
         _dispatch_batch_after_commit(
             batch,
@@ -605,34 +673,45 @@ def _handoff_batch_after_commit(
         return
 
     has_snapshot = previous_grading_snapshot is not _ABSENT
-    try:
-        _dispatch_harness_run_eval_batch_task.apply_async(
-            kwargs={
-                "batch": [[cid, list(cids)] for cid, cids in batch],
-                "test_execution_id": test_execution_id,
-                "previous": _serialize_previous(previous),
-                "run_reopened": run_reopened,
-                "has_previous_grading_snapshot": has_snapshot,
-                "previous_grading_snapshot": (
-                    previous_grading_snapshot if has_snapshot else None
-                ),
-            }
-        )
-    except Exception as exc:  # noqa: BLE001 - undo stamps, never crash committed request
-        logger.exception(
-            "harness_run_eval_dispatch_handoff_failed",
-            test_execution_id=test_execution_id,
-            batch_size=len(batch),
-            error=str(exc),
-        )
-        _undo_remaining_batch(
-            batch,
-            test_execution_id,
-            previous,
-            run_reopened,
-            previous_grading_snapshot,
-            nothing_dispatched=True,
-        )
+    chunks = _iter_handoff_chunks(batch, previous)
+    for chunk_idx, (offset, chunk, encoded_chunk_prev) in enumerate(chunks):
+        is_first = chunk_idx == 0
+        try:
+            _dispatch_harness_run_eval_batch_task.apply_async(
+                kwargs={
+                    "batch": [[cid, list(cids)] for cid, cids in chunk],
+                    "test_execution_id": test_execution_id,
+                    "previous": encoded_chunk_prev,
+                    "run_reopened": run_reopened if is_first else False,
+                    "has_previous_grading_snapshot": has_snapshot
+                    if is_first
+                    else False,
+                    "previous_grading_snapshot": (
+                        previous_grading_snapshot
+                        if (has_snapshot and is_first)
+                        else None
+                    ),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - undo unreached stamps, never crash request
+            remaining = batch[offset:]
+            logger.exception(
+                "harness_run_eval_dispatch_handoff_failed",
+                test_execution_id=test_execution_id,
+                batch_size=len(batch),
+                remaining_count=len(remaining),
+                chunk_index=chunk_idx,
+                error=str(exc),
+            )
+            _undo_remaining_batch(
+                remaining,
+                test_execution_id,
+                previous,
+                run_reopened,
+                previous_grading_snapshot,
+                nothing_dispatched=is_first,
+            )
+            return
 
 
 def queue_eval_for_finished_calls(

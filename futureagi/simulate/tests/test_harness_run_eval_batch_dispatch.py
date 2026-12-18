@@ -50,7 +50,9 @@ def _import_module():
             ),
         )
         _mod("django.db.models", Exists=MagicMock(), OuterRef=MagicMock())
-        _mod("django.utils", timezone=SimpleNamespace(now=lambda: "2026-12-18T00:00:00Z"))
+        _mod(
+            "django.utils", timezone=SimpleNamespace(now=lambda: "2026-12-18T00:00:00Z")
+        )
         _mod("django.utils.dateparse", parse_datetime=lambda x: None)
     if "tfc" not in sys.modules:
         _mod("tfc")
@@ -93,12 +95,10 @@ def _import_module():
         )
         _mod(
             "simulate.utils.verdicts",
-            has_stored_verdict=lambda entry: False,
-            pending_placeholder=lambda **kw: {"status": "pending"},
+            has_stored_verdict=lambda *a, **kw: False,
+            pending_placeholder=lambda *a, **kw: {"status": "pending"},
         )
-    hre_file = (
-        Path(__file__).resolve().parents[1] / "services" / "harness_run_evals.py"
-    )
+    hre_file = Path(__file__).resolve().parents[1] / "services" / "harness_run_evals.py"
     spec = importlib.util.spec_from_file_location(
         "simulate.services.harness_run_evals", hre_file
     )
@@ -275,3 +275,212 @@ def test_temporal_registry_registers_harness_run_evals():
         / "registry.py"
     )
     assert '"simulate.services.harness_run_evals"' in reg_path.read_text()
+
+
+def test_large_batch_chunks_temporal_handoff_and_scopes_previous():
+    hre = _import_module()
+    assert 0 < hre.DISPATCH_HANDOFF_CHUNK_SIZE <= 250
+    assert 0 < hre.DISPATCH_HANDOFF_MAX_BYTES <= 512 * 1024
+
+    total = hre.DISPATCH_HANDOFF_CHUNK_SIZE * 2 + 15
+    config_id = str(uuid.uuid4())
+    batch = [(f"call-{i}", [config_id]) for i in range(total)]
+    previous = {
+        config_id: {
+            f"call-{i}": {
+                "stamp": hre._ABSENT,
+                "entry": {"status": "failed", "reason": f"r-{i}"},
+                hre.EVAL_COMPLETED_KEY: True,
+                "eval_started": True,
+            }
+            for i in range(total)
+        }
+    }
+    exec_id = str(uuid.uuid4())
+    snap = {"configs": {config_id: "hash-1"}}
+
+    enqueued = []
+
+    def _capture(**kwargs):
+        enqueued.append(kwargs["kwargs"])
+
+    with patch.object(
+        hre._dispatch_harness_run_eval_batch_task, "apply_async", side_effect=_capture
+    ):
+        hre._handoff_batch_after_commit(
+            batch,
+            exec_id,
+            previous=previous,
+            run_reopened=True,
+            previous_grading_snapshot=snap,
+        )
+
+    assert [len(item["batch"]) for item in enqueued] == [
+        hre.DISPATCH_HANDOFF_CHUNK_SIZE,
+        hre.DISPATCH_HANDOFF_CHUNK_SIZE,
+        15,
+    ]
+    for idx, item in enumerate(enqueued):
+        encoded = json.dumps(item).encode("utf-8")
+        assert len(encoded) <= hre.DISPATCH_HANDOFF_MAX_BYTES + 4096
+        chunk_cids = {cid for cid, _ in item["batch"]}
+        assert set(item["previous"][config_id].keys()) == chunk_cids
+        assert item["run_reopened"] is (idx == 0)
+        assert item["has_previous_grading_snapshot"] is (idx == 0)
+        assert item["previous_grading_snapshot"] == (snap if idx == 0 else None)
+
+
+def test_large_previous_entries_split_on_byte_budget():
+    hre = _import_module()
+    total = hre.INLINE_DISPATCH_LIMIT + 10
+    config_id = str(uuid.uuid4())
+    batch = [(f"call-{i}", [config_id]) for i in range(total)]
+    # 20 KiB per entry -> 60 entries (~1.2 MiB) must split into multiple <=512 KiB chunks.
+    big_reason = "x" * (20 * 1024)
+    previous = {
+        config_id: {
+            f"call-{i}": {
+                "stamp": hre._ABSENT,
+                "entry": {"status": "failed", "reason": big_reason},
+            }
+            for i in range(total)
+        }
+    }
+    enqueued = []
+    with patch.object(
+        hre._dispatch_harness_run_eval_batch_task,
+        "apply_async",
+        side_effect=lambda **kw: enqueued.append(kw["kwargs"]),
+    ):
+        hre._handoff_batch_after_commit(batch, str(uuid.uuid4()), previous=previous)
+
+    assert len(enqueued) >= 3
+    assert sum(len(item["batch"]) for item in enqueued) == total
+    for item in enqueued:
+        assert (
+            len(json.dumps(item).encode("utf-8"))
+            <= hre.DISPATCH_HANDOFF_MAX_BYTES + 4096
+        )
+
+
+def test_mid_loop_chunk_handoff_failure_undoes_only_remaining_with_nothing_dispatched_false():
+    hre = _import_module()
+    total = hre.DISPATCH_HANDOFF_CHUNK_SIZE * 2 + 5
+    config_id = str(uuid.uuid4())
+    batch = [(f"call-{i}", [config_id]) for i in range(total)]
+    previous = {config_id: {f"call-{i}": {"stamp": hre._ABSENT} for i in range(total)}}
+    exec_id = str(uuid.uuid4())
+    snap = {"configs": {config_id: "hash-1"}}
+
+    calls = {"count": 0}
+
+    def _fail_on_second(**kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            raise RuntimeError("broker temporarily unavailable")
+
+    with (
+        patch.object(
+            hre._dispatch_harness_run_eval_batch_task,
+            "apply_async",
+            side_effect=_fail_on_second,
+        ),
+        patch.object(hre, "_undo_remaining_batch") as undo_mock,
+    ):
+        hre._handoff_batch_after_commit(
+            batch,
+            exec_id,
+            previous=previous,
+            run_reopened=True,
+            previous_grading_snapshot=snap,
+        )
+
+    assert calls["count"] == 2
+    undo_mock.assert_called_once()
+    undo_args, undo_kwargs = undo_mock.call_args
+    assert undo_args[0] == batch[hre.DISPATCH_HANDOFF_CHUNK_SIZE :]
+    assert undo_args[1] == exec_id
+    assert undo_kwargs["nothing_dispatched"] is False
+
+
+def test_queue_evals_for_finished_calls_uses_bounded_bulk_update_batch_size():
+    hre = _import_module()
+    run_test_id = uuid.uuid4()
+    exec_id = uuid.uuid4()
+    cfg_id = uuid.uuid4()
+    call_id = uuid.uuid4()
+
+    test_execution = SimpleNamespace(
+        id=exec_id,
+        run_test_id=run_test_id,
+        status=hre.TestExecution.ExecutionStatus.COMPLETED,
+    )
+    eval_config = SimpleNamespace(id=cfg_id, run_test_id=run_test_id)
+    fake_call = SimpleNamespace(
+        id=call_id,
+        call_metadata={hre.EVAL_COMPLETED_KEY: True, "eval_started": True},
+        eval_outputs={},
+        updated_at=None,
+    )
+    locked_exec = SimpleNamespace(id=exec_id, execution_metadata={})
+
+    call_qs = MagicMock()
+    call_qs.filter.return_value = call_qs
+    call_qs.only.return_value = call_qs
+    call_qs.order_by.return_value = [fake_call]
+
+    exec_qs = MagicMock()
+    exec_qs.only.return_value = exec_qs
+    exec_qs.get.return_value = locked_exec
+    exec_qs.filter.return_value = exec_qs
+    exec_qs.update.return_value = 1
+
+    bulk_mock = MagicMock()
+    with (
+        patch.object(hre.transaction, "atomic", return_value=nullcontext()),
+        patch.object(
+            hre.timezone,
+            "now",
+            return_value=__import__("datetime").datetime(
+                2026, 12, 18, tzinfo=__import__("datetime").timezone.utc
+            ),
+        ),
+        patch.object(hre.transaction, "on_commit", side_effect=lambda fn, **kw: None),
+        patch.object(
+            hre.CallExecution,
+            "objects",
+            SimpleNamespace(
+                select_for_update=lambda *a, **kw: call_qs, bulk_update=bulk_mock
+            ),
+        ),
+        patch.object(
+            hre.TestExecution,
+            "objects",
+            SimpleNamespace(select_for_update=lambda: exec_qs, filter=exec_qs.filter),
+        ),
+        patch.dict(
+            sys.modules,
+            {
+                "simulate.services.harness_evals": SimpleNamespace(
+                    regrade_mapping=lambda cfg: {"k": "v"},
+                    live_eval_config_ids=lambda rt_id: {str(cfg_id)},
+                    runnable_eval_config_ids=lambda rt_id: {str(cfg_id)},
+                ),
+                "simulate.services.eval_result_store": SimpleNamespace(
+                    keep_replaced_verdicts=lambda rows: None,
+                    replaced_verdict_rows=lambda *a, **kw: [],
+                ),
+                "simulate.services.scoring_status": SimpleNamespace(
+                    scoring_due=lambda *a, **kw: False,
+                    scoring_input_from_call=lambda call: call,
+                ),
+            },
+        ),
+    ):
+        counts = hre.queue_evals_for_finished_calls(
+            test_execution, [eval_config], keep_replaced=False
+        )
+
+    assert counts[str(cfg_id)]["queued"] == 1
+    bulk_mock.assert_called_once()
+    assert bulk_mock.call_args.kwargs.get("batch_size") == hre.EVAL_STAMP_BATCH_SIZE
