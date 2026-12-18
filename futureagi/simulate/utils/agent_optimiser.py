@@ -1,5 +1,7 @@
+from collections.abc import Iterable
 from contextvars import ContextVar
 from datetime import timedelta
+from typing import Any
 
 import structlog
 from django.db.models import QuerySet
@@ -117,7 +119,7 @@ def _resolve_simulation_type(
 
 
 def _build_chat_aggregate_metrics(
-    call_executions: list,
+    call_executions: Iterable[Any] | QuerySet[Any, Any],
 ) -> dict[str, float]:
     """
     Build chat aggregate metrics from per-call conversation metrics.
