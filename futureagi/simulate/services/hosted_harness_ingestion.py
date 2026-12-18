@@ -989,10 +989,20 @@ def _prefetch_event_batch_context(
 ) -> _EventBatchContext:
     """Prefetch existing event IDs, sequences, and referenced scenarios in O(1) queries."""
     batch_event_ids = list(
-        {event["event_id"] for event in events if event.get("event_id") is not None}
+        {
+            event["event_id"]
+            for event in events
+            if event.get("event_id") is not None
+            and not (isinstance(event["event_id"], str) and "\x00" in event["event_id"])
+        }
     )
     batch_sequences = list(
-        {event["sequence"] for event in events if event.get("sequence") is not None}
+        {
+            event["sequence"]
+            for event in events
+            if isinstance(event.get("sequence"), int)
+            and not isinstance(event.get("sequence"), bool)
+        }
     )
     scenario_keys = list(
         {
@@ -1001,6 +1011,7 @@ def _prefetch_event_batch_context(
             if event.get("type") in ("scenario_started", "call_connected")
             and isinstance(event.get("payload"), dict)
             and isinstance(event["payload"].get("scenario_key"), str)
+            and "\x00" not in event["payload"]["scenario_key"]
         }
     )
     existing_by_id: dict[str, tuple[Any, int, str]] = {}

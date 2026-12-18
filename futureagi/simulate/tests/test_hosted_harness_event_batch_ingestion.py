@@ -77,6 +77,11 @@ def _base_stubs(
             def filter(**kwargs: Any) -> Any:
                 counts["event_filter_queries"] += 1
                 if "event_id__in" in kwargs:
+                    for val in kwargs["event_id__in"]:
+                        if isinstance(val, str) and "\x00" in val:
+                            raise ValueError(
+                                "PostgreSQL text fields cannot contain NUL (0x00) bytes"
+                            )
                     rows = list(existing_ids or [])
                     return SimpleNamespace(values_list=lambda *_f, **_kw: rows)
                 if "sequence__in" in kwargs:
@@ -96,6 +101,11 @@ def _base_stubs(
             def filter(**kwargs: Any) -> Any:
                 counts["exec_filter_queries"] += 1
                 assert "execution_key__in" in kwargs
+                for val in kwargs["execution_key__in"]:
+                    if isinstance(val, str) and "\x00" in val:
+                        raise ValueError(
+                            "PostgreSQL text fields cannot contain NUL (0x00) bytes"
+                        )
                 rows = list(executions or [])
                 return SimpleNamespace(values_list=lambda *_f, **_kw: rows)
 
@@ -105,6 +115,11 @@ def _base_stubs(
             def filter(**kwargs: Any) -> Any:
                 counts["scen_filter_queries"] += 1
                 assert "scenario_key__in" in kwargs
+                for val in kwargs["scenario_key__in"]:
+                    if isinstance(val, str) and "\x00" in val:
+                        raise ValueError(
+                            "PostgreSQL text fields cannot contain NUL (0x00) bytes"
+                        )
                 rows = list(scenarios or [])
                 return SimpleNamespace(values_list=lambda *_f, **_kw: rows)
 
@@ -338,3 +353,51 @@ def test_ingest_event_batch_wires_prefetch_and_flush_without_touching_attempt_lo
     unparsed = ast.unparse(ingest_fn)
     assert "_prefetch_event_batch_context(attempt, events)" in unparsed
     assert "_flush_event_batch_context(attempt, batch_ctx)" in unparsed
+
+
+def test_event_batch_prefetch_skips_nul_bytes_so_unstorable_scenario_key_is_rejected_alone() -> (
+    None
+):
+    def _strip_nul(value: Any) -> Any:
+        if isinstance(value, str):
+            return value.replace("\x00", "")
+        if isinstance(value, dict):
+            return {k: _strip_nul(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [_strip_nul(v) for v in value]
+        return value
+
+    stubs, counts = _base_stubs()
+    stubs["storable_jsonb_strings"] = _strip_nul
+    ns = _load_event_batch_namespace(stubs)
+    attempt, _ = _make_attempt()
+
+    events = [
+        _event(
+            1,
+            "scenario_started",
+            {"scenario_key": "one\x00", "world_index": 0, "scenario_attempt": 1},
+            event_id="ev-1",
+        ),
+        _event(2, "log", {"level": "info", "message": "after"}, event_id="ev-2"),
+    ]
+    batch_ctx = ns["_prefetch_event_batch_context"](attempt, events)
+    rejections = []
+    for ev in events:
+        rej = ns["_validate_event"](attempt, ev, batch_ctx=batch_ctx)
+        if rej:
+            rejections.append((rej["sequence"], rej["code"]))
+        ns["_store_event"](attempt, ev, rej, batch_ctx=batch_ctx)
+    ns["_flush_event_batch_context"](attempt, batch_ctx)
+
+    assert rejections == [(1, "event_payload_invalid")]
+    assert counts["exec_filter_queries"] == 0
+    assert counts["scen_filter_queries"] == 0
+    stored = [
+        (row.sequence, row.accepted, row.payload)
+        for row in counts["event_bulk_created_rows"]
+    ]
+    assert stored == [
+        (1, False, None),
+        (2, True, {"level": "info", "message": "after"}),
+    ]
