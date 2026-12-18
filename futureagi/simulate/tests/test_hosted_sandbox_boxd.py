@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -1016,13 +1017,20 @@ def _wrapper(token: str, body: str = "sleep 30; true") -> str:
 
 
 def _running(*scripts):
-    """Local processes running ``/bin/bash -c <script>``, as the container lists them."""
-    return [subprocess.Popen(["/bin/bash", "-c", script]) for script in scripts]
+    """Local processes running ``/bin/bash -c <script>``, as the container lists them, each
+    in a session of its own so it is stopped with everything it started."""
+    return [
+        subprocess.Popen(["/bin/bash", "-c", script], start_new_session=True)
+        for script in scripts
+    ]
 
 
 def _stop(processes):
     for process in processes:
-        process.kill()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         process.wait()
 
 
@@ -1078,10 +1086,9 @@ def test_boxd_recovers_a_running_entrypoint_by_its_token(boxd, command_dir):
 def test_boxd_recovery_ignores_other_processes_that_carry_the_token(boxd, command_dir):
     token = uuid.uuid4().hex
     wrapper = _wrapper(token)
-    # The launch still starting the wrapper, and another worker's status probe.
+    # The launch about to start the wrapper, and another worker's status probe.
     alive = _running(
-        f"setsid nohup /bin/bash -c {shlex.quote(wrapper)} > /dev/null & sleep 0; "
-        "kill $!; sleep 30",
+        f"sleep 30; setsid nohup /bin/bash -c {shlex.quote(wrapper)} > /dev/null &",
         f"[ -f {command_dir}/{token}.exit ] || sleep 30",
         f"sleep 30; echo {wrapper}",
     )
@@ -1164,15 +1171,32 @@ def test_boxd_recovers_a_finished_entrypoint_submitted_without_a_token(
 
 
 def test_boxd_recovery_listing_is_capped(boxd, command_dir):
-    # The guest names its own files: past the listing's cap, nothing is guessed.
-    for index in range(boxd_module._WRAPPER_LINES + 1):
-        (command_dir / f"{index:032x}.exit").write_text("0")
+    # The guest names its own files. Past the listing's cap nothing is guessed, even
+    # where the whole listing would have left one command.
+    others = [uuid.uuid4().hex for _ in range(boxd_module._WRAPPER_LINES)]
+    legacy = uuid.uuid4().hex
+    for token in (*others, legacy):
+        (command_dir / f"{token}.exit").write_text("0")
+    process = _sandbox(boxd).process
 
-    recovered = _sandbox(boxd).process.recover_command_id(
-        "entry", uuid.uuid4(), request_timeout=5, legacy_others=[]
+    recovered = process.recover_command_id(
+        "entry",
+        uuid.uuid4(),
+        request_timeout=5,
+        legacy_others=[f"41:{token}" for token in others],
     )
 
     assert recovered is None
+    (command_dir / f"{others[0]}.exit").unlink()
+    assert (
+        process.recover_command_id(
+            "entry",
+            uuid.uuid4(),
+            request_timeout=5,
+            legacy_others=[f"41:{token}" for token in others],
+        )
+        == f"0:{legacy}"
+    )
 
 
 def test_boxd_recovery_listing_that_fails_is_a_provider_error(boxd, command_dir):
