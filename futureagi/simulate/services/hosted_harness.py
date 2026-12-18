@@ -6353,7 +6353,12 @@ def begin_scenarios(
                 execution.execution_metadata, HOSTED_HARNESS_RESULT_SINK
             )
             execution.save(
-                update_fields=["scenario_ids", "total_scenarios", "execution_metadata"]
+                update_fields=[
+                    "scenario_ids",
+                    "total_scenarios",
+                    "execution_metadata",
+                    "updated_at",
+                ]
             )
         try:
             batch = create_alk_sim_call_execution_batch(execution, count=len(unlinked))
