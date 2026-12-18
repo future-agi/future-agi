@@ -503,6 +503,13 @@ class AgentDefinitionView(APIView):
             else:
                 agents = agents.order_by("-updated_at", "-created_at", "-id")
 
+            # The order is total (the last use, then creation, then id), so two
+            # requests at the same moment never repeat or drop a row. Paging is
+            # by page number because clients ask for a page by number (the
+            # agents grid sends ?page=N); an agent used between two page
+            # requests moves up to page 1 and can show twice or be skipped on
+            # the next page. That is inherent to a recency order and lasts until
+            # the next load; a cursor would change the contract those clients use.
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(agents, request)
 
