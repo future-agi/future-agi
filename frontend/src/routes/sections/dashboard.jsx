@@ -30,7 +30,6 @@ import { paths } from "src/routes/paths";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import DatasetListPageGate from "./DatasetListPageGate";
-import DatasetTabGate from "./DatasetTabGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -57,23 +56,8 @@ const Develop = lazyWithRetry(
 const DevelopDetail = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/DevelopDetail"),
 );
-const NativeCompareIndexRedirect = lazyWithRetry(
-  () => import("./NativeCompareIndexRedirect"),
-);
 const ExperimentWrapper = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentWrapper"),
-);
-const ExperimentMatrix = lazyWithRetry(
-  () => import("src/pages/dashboard/Develop/ExperimentMatrix"),
-);
-const ExperimentPaths = lazyWithRetry(
-  () => import("src/pages/dashboard/Develop/ExperimentPaths"),
-);
-const DatasetCompare = lazyWithRetry(
-  () => import("src/pages/dashboard/Develop/DatasetCompare"),
-);
-const DatasetReview = lazyWithRetry(
-  () => import("src/pages/dashboard/Develop/DatasetReview"),
 );
 const ExperimentData = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentData"),
@@ -855,14 +839,6 @@ const DashboardRoutes = () => {
   );
 };
 
-function CompareIndexRedirect() {
-  return (
-    <Suspense fallback={<LoadingScreen />}>
-      <NativeCompareIndexRedirect />
-    </Suspense>
-  );
-}
-
 // `whyExplainer`: whether the change explainer routes (the list and one
 // explanation) are registered. The Router passes useWhyExplainerRoute();
 // with it false (the default) their URLs reach the 404, as before the pages
@@ -1621,17 +1597,6 @@ export const dashboardRoutes = (
           path: ":dataset/compare/tasks",
           element: <TaskCompare />,
         },
-        {
-          path: ":dataset/compare",
-          element: <DatasetCompare />,
-          children: [
-            { index: true, element: <CompareIndexRedirect /> },
-            { path: "data", element: null },
-            { path: "matrix", element: null },
-            { path: "paths", element: null },
-            { path: "summary", element: null },
-          ],
-        },
         // Keep the deep-link routes ahead of the dataset wildcard. When the
         // launch surface is off, redirect at the route boundary so the page
         // never mounts and cannot start Leaderboards queries.
@@ -1652,16 +1617,8 @@ export const dashboardRoutes = (
           ),
         },
         {
-          path: ":dataset/review/:queueId",
-          element: <DatasetReview />,
-        },
-        {
           path: ":dataset",
-          element: (
-            <DatasetTabGate>
-              <DevelopDetail />
-            </DatasetTabGate>
-          ),
+          element: <DevelopDetail />,
           children: [
             {
               path: "preview/:id",
@@ -1680,14 +1637,6 @@ export const dashboardRoutes = (
             {
               path: "data",
               element: <ExperimentData />,
-            },
-            {
-              path: "matrix",
-              element: <ExperimentMatrix />,
-            },
-            {
-              path: "paths",
-              element: <ExperimentPaths />,
             },
             {
               path: "summary",
