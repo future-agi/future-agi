@@ -1,0 +1,57 @@
+# Hand-curated REST tool overlay for auth0/futureagi-rest (connector-gen/rest-overlay/v1).
+# Mirrors the reviewed endpoints in tools.generated.json against https://auth0.com/docs/api/management/v2.
+schema: connector-gen/rest-overlay/v1
+server: https://your-tenant.us.auth0.com
+serverSource: https://auth0.com/docs/api/management/v2
+tools:
+  - name: list_users
+    title: "Search Auth0 users"
+    description: "Search Auth0 customer identity users using Lucene query syntax."
+    operation: { method: GET, path: "/api/v2/users" }
+    params:
+      describe:
+        q: "Lucene query string"
+        per_page: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: get_user
+    title: "Get Auth0 user"
+    description: "Retrieve identity profile, app_metadata, and logins_count for an Auth0 user."
+    operation: { method: GET, path: "/api/v2/users/{id}" }
+    params:
+      describe:
+        id: "Auth0 user_id (e.g. auth0|...)"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: create_user
+    title: "Create Auth0 user"
+    description: "Create a new database user in Auth0."
+    operation: { method: POST, path: "/api/v2/users" }
+    body:
+      fields: ["connection", "email", "password", "name"]
+      required: ["connection", "email"]
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask
+
+  - name: list_roles
+    title: "List Auth0 RBAC roles"
+    description: "List RBAC authorization roles defined in Auth0."
+    operation: { method: GET, path: "/api/v2/roles" }
+    params:
+      describe:
+        per_page: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+
+  - name: list_logs
+    title: "Query Auth0 tenant logs"
+    description: "Query authentication and security events from Auth0 tenant logs."
+    operation: { method: GET, path: "/api/v2/logs" }
+    params:
+      describe:
+        q: "Lucene log filter"
+        per_page: "Page size"
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto

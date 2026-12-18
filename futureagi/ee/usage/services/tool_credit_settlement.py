@@ -30,19 +30,20 @@ from accounts.models.organization import Organization
 
 try:
     from agentcc.services.managed_tool_pricing import (
-        ManagedToolPriceCard,
+        ResolvedManagedToolRate,
         resolve_managed_tool_rate,
     )
 except ImportError:
-    ManagedToolPriceCard = Any  # type: ignore[misc, assignment]
+    ResolvedManagedToolRate = Any  # type: ignore[misc, assignment]
 
     def resolve_managed_tool_rate(
         app_id: str,
         tool_name: str = "",
         *,
         at: Any = None,
-    ) -> ManagedToolPriceCard | None:
-        del app_id, tool_name, at
+        now: datetime | None = None,
+    ) -> ResolvedManagedToolRate | None:
+        del app_id, tool_name, at, now
         raise RuntimeError(
             "Managed tool pricing service is unavailable; refusing to settle at $0."
         )

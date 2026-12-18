@@ -115,6 +115,8 @@ services:
       # in .env to serve admin endpoints on the published gateway port instead.
       AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
+      OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-}
+      OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
       # Dedicated non-privileged code-executor container.
       CODE_EXECUTOR_URL: ${CODE_EXECUTOR_URL:-http://code-executor:8060}
       # Never fall back to running eval code inside the API process when the
@@ -228,6 +230,10 @@ services:
       FI_COLLECTOR_GOMEMLIMIT: ${FI_COLLECTOR_GOMEMLIMIT:-512MiB}
       FI_INGEST_BUDGET_MIB: ${FI_INGEST_BUDGET_MIB:-}
       FI_INSERT_CONCURRENCY: ${FI_INSERT_CONCURRENCY:-}
+      # Trajectory store dedup (off, canary, on). Off in this release: the
+      # collector refuses to start otherwise. The one collector here keeps
+      # its seen store in memory (FI_TRAJECTORY_SEEN_REDIS=off, supervisord).
+      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
       # Observed attributes go through a local spool straight into the index,
       # as the index's writer (Distributed publishes them to Kafka instead).
       FI_OBSERVED_CATALOG_MODE: direct

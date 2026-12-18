@@ -406,7 +406,7 @@ fi
 
 # ---------------- telemetry and unsafe settings ----------------
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if (( NO_TELEMETRY == 1 )); then
   # set_env_var says why it refused, naming only the key.
   set_env_var FUTURE_AGI_TELEMETRY_DISABLED true \
@@ -494,7 +494,15 @@ telemetry_notice() {
     say "  When the first account is created, this install registers with ${host}:"
     say "  instance id, version, deployment type, and the emails and domains of owners,"
     say "  admins and staff/superuser accounts. Then it"
-    say "  sends usage counts every ${hours} h; never traces, prompts or other content."
+    say "  sends usage counts every ${hours} h and content-free journey events, such as"
+    say "  sign-ins, API key creation and one per request made with a sign-in, an API"
+    say "  key, or an agent or MCP client header (including route template, method,"
+    say "  status, duration, auth method, a pseudonymous actor id, organization and"
+    say "  workspace ids). Recording an event starts a best-effort send; events not yet"
+    say "  sent are retried every 60 s by default. Never traces, prompts or other content."
+    if [[ -n "${DO_NOT_TRACK:-}${FUTURE_AGI_ANALYTICS:-}" ]]; then
+      say "  The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+    fi
     say "  Opt out: --no-telemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
     say "  With telemetry off, this install sends nothing, no registration included."
   fi
@@ -864,6 +872,15 @@ if compose_state_render "$render_compose_file"; then
     fi
     if [[ "$COMPOSE_STATE" != off ]]; then
       warn "  Possible causes: FUTURE_AGI_TELEMETRY_DISABLED, DO_NOT_TRACK or FUTURE_AGI_ANALYTICS set in your shell, an env file listed in COMPOSE_ENV_FILES, or a compose override that sets one of them."
+      exported_telemetry_vars=()
+      for telemetry_var in FUTURE_AGI_TELEMETRY_DISABLED DO_NOT_TRACK FUTURE_AGI_ANALYTICS; do
+        if _env_exported "$telemetry_var"; then
+          exported_telemetry_vars+=("$telemetry_var")
+        fi
+      done
+      if (( ${#exported_telemetry_vars[@]} > 0 )); then
+        warn "  Exported in your shell: ${exported_telemetry_vars[*]}. Clear with: unset ${exported_telemetry_vars[*]}"
+      fi
     fi
   fi
 elif (( WIPE_VOLS == 1 )); then
@@ -911,6 +928,9 @@ check_host_ports "$DISTRIBUTED" "$project_name" "$NON_INTERACTIVE"
 if [[ "$NO_UP" -eq 1 ]]; then
   record_mode
   telemetry_notice
+  if [[ "$TELEMETRY_RENDER_STATE" != on ]] && compose_state_inventory "$project_name" && [[ -n "$COMPOSE_INVENTORY" ]]; then
+    telemetry_containers_notice "$project_name"
+  fi
   step "Done (--no-up)"
   (( FROM_SOURCE == 1 )) && warn "--from-source builds nothing with --no-up; re-run without --no-up to build."
   say "  .env is ready. Bring up the stack with:"
@@ -1264,6 +1284,15 @@ if (( ${#pull_services[@]} > 0 )); then
       say "$floating_images"
       die "These images are latest or untagged, so the registry decides which release they run. Pin each to a release tag (FUTURE_AGI_VERSION and the other *_VERSION keys in .env, or your compose override), or set FI_ALLOW_FLOATING_IMAGES=1 in the shell or .env to pull them anyway."
     fi
+  fi
+fi
+
+# Enforce gateway-first upgrade order before pulling or starting a distributed stack.
+if (( DISTRIBUTED == 1 )); then
+  effective_backend_ver=$(compose_env_value FUTURE_AGI_VERSION "")
+  effective_gateway_ver=$(compose_env_value AGENTCC_GATEWAY_VERSION "")
+  if ! gw_order_err=$(check_gateway_version_order "$effective_backend_ver" "$effective_gateway_ver" 2>&1); then
+    die "$gw_order_err"
   fi
 fi
 

@@ -11,5 +11,6 @@ from .insights import *  # noqa: F403
 from .optimisation_runner import *  # noqa: F403
 from .pairwise_judges import *  # noqa: F403
 from .prompt_template_optimizer import *  # noqa: F403
+from .remote_eval import score_remote_run  # noqa: F401
 from .run_prompt import *  # noqa: F403
 from .user_evaluation import *  # noqa: F403

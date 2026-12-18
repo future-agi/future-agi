@@ -225,7 +225,7 @@ jobs:
         run: go test -count=1 -p 1 -timeout 5m -run 'TestPrice|TestGRPCLargeMessage|TestScan|TestPool|TestWireGrowers|TestAuthenticated|TestQuotaRefusal' ./pkg/server
       - name: Compile shipped commands
         working-directory: fi-collector
-        run: go build ./cmd/fi-collector ./cmd/fi-property-catalog-consumer ./cmd/fi-observed-catalog-backfill ./cmd/otlpbench
+        run: go build ./cmd/fi-collector ./cmd/fi-property-catalog-consumer ./cmd/fi-observed-catalog-backfill ./cmd/fi-dead-letter-replay ./cmd/otlpbench
 
   integration:
     needs: changes
@@ -324,7 +324,11 @@ jobs:
               TestPostgresPIIRefreshNeverWaitsForTheWritePool \
               TestPostgresPIIRefreshOpensAConnectionOnAnEmptyPool \
               TestPostgresPIIBoundAcrossCommit \
-              TestClickHouseTrajectoryByteExactRoundTrip
+              TestClickHouseTrajectoryByteExactRoundTrip \
+              TestClickHouseTrajectoryRefreshWritesFreshCopy \
+              TestClickHouseTrajectoryAttrsMatchDedupOff \
+              TestClickHouseDeadLetterReplayNeedsNoItems \
+              TestClickHouseTrajectoryBackfillCatalogEqualsDedupOffTwin
       - name: Collect isolated fixture logs
         if: always()
         timeout-minutes: 1

@@ -31,6 +31,7 @@ def _tool_call_event(
     error_code: str = "",
     error_message: str = "",
     session_id: str = "",
+    content_mode: str | None = None,
 ):
     record = {
         "v": 1,
@@ -56,6 +57,8 @@ def _tool_call_event(
     }
     if gateway_id:
         record["gateway_id"] = gateway_id
+    if content_mode is not None:
+        record["content_mode"] = content_mode
     return record
 
 
@@ -201,6 +204,7 @@ class TestMcpToolCallIngestion:
                     session_id=long_id,
                     error_message="x" * 2000,
                     latency_ms=2**40,
+                    content_mode="full",
                 )
             ]
         )
@@ -213,6 +217,51 @@ class TestMcpToolCallIngestion:
         assert AgentccRequestLog.no_workspace_objects.filter(
             organization=organization, request_id=f"mcp_{long_evt}"
         ).exists()
+
+    @pytest.mark.parametrize(
+        ("content_mode", "keeps_message"),
+        [
+            ("full", True),
+            ("metadata", False),
+            ("none", False),
+            (None, False),
+        ],
+    )
+    def test_error_message_text_stored_only_in_full_content_mode(
+        self, organization, content_mode, keeps_message
+    ):
+        canary = "CANARY-ome1874-arg-7f3d"
+        event_id = f"evt_err_text_{content_mode or 'absent'}"
+        record = _tool_call_event(
+            event_id=event_id,
+            org_id=str(organization.id),
+            started_at=timezone.now(),
+            outcome="denied",
+            denied_by="policy",
+            error_code="upstream_error",
+            error_message=f"invalid argument 'query': {canary}",
+            content_mode=content_mode,
+        )
+        record["error_class"] = "upstream"
+        record["error_origin"] = "upstream"
+
+        assert ingest_request_logs([record]) == 1
+
+        row = AgentccToolCall.objects.get(organization=organization, event_id=event_id)
+        log = AgentccRequestLog.no_workspace_objects.get(
+            organization=organization, request_id=f"mcp_{event_id}"
+        )
+        assert row.error_code == "upstream_error"
+        assert row.error_class == "upstream"
+        assert row.error_origin == "upstream"
+        if keeps_message:
+            assert canary in row.error_message
+            assert canary in log.error_message
+        else:
+            assert row.error_message == ""
+            assert log.error_message == "upstream_error"
+            assert canary not in str(log.metadata)
+            assert canary not in str(row.arguments)
 
     def test_webhook_gateway_id_envelope_applies_only_when_unset(
         self, api_client, organization

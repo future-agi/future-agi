@@ -49,12 +49,15 @@ from scripts.update_rehearsal_model_hub_cell_reference import (
     MODEL_HUB_CELL_REFERENCE_MODELS, seed_model_hub_cell_reference,
 )
 from scripts.update_rehearsal_model_hub_reference import (
+    MODEL_HUB_CELL_REFERENCE_CHUNK, MODEL_HUB_CELL_REFERENCE_MODELS,
+    MODEL_HUB_CELL_REFERENCE_PREPARE, MODEL_HUB_CELL_REFERENCE_VERIFY,
     MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK, MODEL_HUB_QUEUEITEM_REFERENCE_MODELS,
     MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE, MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
     MODEL_HUB_REFERENCE_CHUNK_ROWS, MODEL_HUB_ROW_REFERENCE_CHUNK, MODEL_HUB_ROW_REFERENCE_MODELS,
     MODEL_HUB_ROW_REFERENCE_PREPARE, MODEL_HUB_ROW_REFERENCE_VERIFY, MODEL_HUB_SCORE_REFERENCE_CHUNK,
     MODEL_HUB_SCORE_REFERENCE_MODELS, MODEL_HUB_SCORE_REFERENCE_PREPARE, MODEL_HUB_SCORE_REFERENCE_VERIFY,
-    model_hub_queueitem_reference_plan, model_hub_row_reference_plan, model_hub_score_reference_plan,
+    model_hub_cell_reference_plan, model_hub_queueitem_reference_plan,
+    model_hub_row_reference_plan, model_hub_score_reference_plan,
 )
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
@@ -65,7 +68,7 @@ SHIPPING_TRANSACTION_INTEGRATED = False
 PREFIX = 'fagi-upd-e2e-release-'
 
 
-# Opt-out still sends a minimal registration. Never send it off the test stack.
+# An opted-out install sends nothing; the loopback URL keeps any send local anyway.
 REHEARSAL_TELEMETRY = {
     'FUTURE_AGI_TELEMETRY_DISABLED': 'true',
     'FUTURE_AGI_TELEMETRY_URL': 'http://127.0.0.1:9',
@@ -1529,6 +1532,12 @@ class ShippingRehearsal:
                 self.seed_model_hub_row_reference(rows)
                 return self.seed_model_hub_score_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_CELL_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_CELL_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_CELL_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_cell_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
             # Never create a generic all-default row or silently skip a table.
@@ -1767,6 +1776,29 @@ class ShippingRehearsal:
             chunk_program=MODEL_HUB_SCORE_REFERENCE_CHUNK,
             verify_program=MODEL_HUB_SCORE_REFERENCE_VERIFY,
             plan_fn=model_hub_score_reference_plan,
+            require_row_parent=True,
+        )
+
+    def verify_model_hub_cell_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_cell_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_cell_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_cell_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_cell_reference', table_name='model_hub_cell',
+            operation='model_hub_cell_reference_fixture',
+            prepare_program=MODEL_HUB_CELL_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_CELL_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            plan_fn=model_hub_cell_reference_plan,
             require_row_parent=True,
         )
 
