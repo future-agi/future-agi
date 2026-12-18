@@ -557,6 +557,25 @@ def verify_run(
     ).first()
 
 
+def verify_is_undecided(run: HostedHarnessJob) -> bool:
+    """Whether a completed verify decided zero held-back trials (passed + failed == 0).
+
+    A completed verify with no conclusive trial outcome (for example, every trial
+    errored or was left undecided) may be retried against the same frozen held-back
+    cases. Once at least one trial is conclusively passed or failed, the verify is
+    final and cannot be retried.
+    """
+    if run.state != HostedHarnessJob.State.COMPLETED:
+        return False
+    result = verify_result(run)
+    return int(result["passed"]) + int(result["failed"]) == 0
+
+
+def is_verify_retryable(run: HostedHarnessJob) -> bool:
+    """Whether ``run`` may be followed by a replacement verify of the same version."""
+    return run.state in VERIFY_RETRYABLE_STATES or verify_is_undecided(run)
+
+
 def version_verify(
     environment: HostedHarnessJob, agent_version_id: UUID
 ) -> HostedHarnessJob | None:
