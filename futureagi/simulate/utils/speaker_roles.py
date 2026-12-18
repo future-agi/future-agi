@@ -118,9 +118,29 @@ class SpeakerRoleResolver:
     }
     _TWILIO_OUTBOUND: dict[str, str] = _TWILIO_INBOUND
 
+    _NON_LIVEKIT_BUCKETS: tuple[str, ...] = (
+        ProviderChoices.VAPI.value,
+        ProviderChoices.BLAND.value,
+        ProviderChoices.RETELL.value,
+        ProviderChoices.TWILIO.value,
+    )
+
     @staticmethod
+    def _is_livekit_call_metadata(call_metadata: Any) -> bool:
+        if not isinstance(call_metadata, dict):
+            return False
+        return (
+            str(call_metadata.get("call_channel") or "").strip().lower()
+            == ProviderChoices.LIVEKIT.value
+            or str(call_metadata.get("external_runner") or "").strip().lower() == "alk"
+            or "hosted_harness_receipt" in call_metadata
+        )
+
+    @classmethod
     def detect_provider(
+        cls,
         provider_call_data: dict[str, Any] | None,
+        call_metadata: dict[str, Any] | None = None,
     ) -> ProviderChoices:
         """Detect provider from CallExecution.provider_call_data; default VAPI."""
         if not isinstance(provider_call_data, dict):
@@ -129,6 +149,8 @@ class SpeakerRoleResolver:
                     "speaker_role_resolver_invalid_provider_call_data",
                     provider_call_data_type=type(provider_call_data).__name__,
                 )
+            elif cls._is_livekit_call_metadata(call_metadata):
+                return ProviderChoices.LIVEKIT
             return ProviderChoices.VAPI
         if provider_call_data.get(ProviderChoices.LIVEKIT.value):
             return ProviderChoices.LIVEKIT
@@ -144,6 +166,14 @@ class SpeakerRoleResolver:
         # empty; that is still a Twilio call, not an unknown provider.
         if ProviderChoices.TWILIO.value in provider_call_data:
             return ProviderChoices.TWILIO
+        has_non_livekit_bucket = any(
+            bucket in provider_call_data for bucket in cls._NON_LIVEKIT_BUCKETS
+        )
+        if not has_non_livekit_bucket and (
+            ProviderChoices.LIVEKIT.value in provider_call_data
+            or cls._is_livekit_call_metadata(call_metadata)
+        ):
+            return ProviderChoices.LIVEKIT
         logger.error(
             "speaker_role_resolver_unknown_provider",
             provider_call_data_keys=list(provider_call_data.keys()),
