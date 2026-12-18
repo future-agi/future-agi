@@ -43,6 +43,13 @@ from agentcc.models.mcp_upstream_oauth import (
     AgentccMCPUpstreamClient,
     AgentccMCPUpstreamTokenAudit,
 )
+from agentcc.models.mcp_vendor import (
+    AgentccMCPVendorAudit,
+    AgentccMCPVendorBinding,
+    AgentccMCPVendorCleanup,
+    AgentccMCPVendorConnection,
+    AgentccMCPVendorReceipt,
+)
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.project import AgentccProject
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -78,6 +85,11 @@ __all__ = [
     "AgentccMCPOAuthConsent",
     "AgentccMCPOAuthRefreshToken",
     "AgentccMCPOAuthSigningKey",
+    "AgentccMCPVendorAudit",
+    "AgentccMCPVendorBinding",
+    "AgentccMCPVendorCleanup",
+    "AgentccMCPVendorConnection",
+    "AgentccMCPVendorReceipt",
     "AgentccToolCall",
     "AgentccMCPToolRevision",
     "AgentccBlocklist",

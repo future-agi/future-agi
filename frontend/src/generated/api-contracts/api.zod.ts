@@ -192730,3 +192730,201 @@ export const WorkspaceConfigStateListResponse = zod.object({
       .optional(),
   }),
 });
+
+export const agentccMcpVendorBindingsCreateBodyServerIdRegExp = new RegExp(
+  "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+);
+export const agentccMcpVendorBindingsCreateBodyIdentityPolicyDefault = `member`;
+export const agentccMcpVendorBindingsCreateBodyProjectIdDefault = ``;
+export const agentccMcpVendorBindingsCreateBodyProjectIdRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const agentccMcpVendorBindingsCreateBodyEnvironmentDefault = `development`;
+export const agentccMcpVendorBindingsCreateBodyAppSlugDefault = ``;
+export const agentccMcpVendorBindingsCreateBodyAppSlugRegExp = new RegExp(
+  "^[a-z0-9_-]{1,100}$",
+);
+export const agentccMcpVendorBindingsCreateBodyToolkitsItemRegExp = new RegExp(
+  "^[a-z0-9_-]{1,100}$",
+);
+export const agentccMcpVendorBindingsCreateBodyToolkitsDefault = [];
+export const agentccMcpVendorBindingsCreateBodyToolkitsMax = 1;
+export const agentccMcpVendorBindingsCreateBodyToolsItemRegExp = new RegExp(
+  "^[A-Za-z0-9_-]{1,128}$",
+);
+export const agentccMcpVendorBindingsCreateBodyToolsMaxOne = 1000;
+export const agentccMcpVendorBindingsCreateBodyToolsDefault = {};
+export const agentccMcpVendorBindingsCreateBodyEnabledDefault = false;
+export const AgentccMcpVendorBindingsCreateBody = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .regex(agentccMcpVendorBindingsCreateBodyServerIdRegExp),
+  vendor: zod.enum(["pipedream", "composio"]),
+  credential_id: zod.guid(),
+  identity_policy: zod
+    .enum(["member", "member_or_asserted"])
+    .default(agentccMcpVendorBindingsCreateBodyIdentityPolicyDefault),
+  project_id: zod
+    .string()
+    .regex(agentccMcpVendorBindingsCreateBodyProjectIdRegExp)
+    .default(agentccMcpVendorBindingsCreateBodyProjectIdDefault),
+  environment: zod
+    .enum(["development", "production"])
+    .default(agentccMcpVendorBindingsCreateBodyEnvironmentDefault),
+  app_slug: zod
+    .string()
+    .regex(agentccMcpVendorBindingsCreateBodyAppSlugRegExp)
+    .default(agentccMcpVendorBindingsCreateBodyAppSlugDefault),
+  toolkits: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .regex(agentccMcpVendorBindingsCreateBodyToolkitsItemRegExp),
+    )
+    .max(agentccMcpVendorBindingsCreateBodyToolkitsMax)
+    .default(agentccMcpVendorBindingsCreateBodyToolkitsDefault),
+  tools: zod
+    .record(
+      zod.string(),
+      zod
+        .array(
+          zod
+            .string()
+            .min(1)
+            .regex(agentccMcpVendorBindingsCreateBodyToolsItemRegExp),
+        )
+        .min(1)
+        .max(agentccMcpVendorBindingsCreateBodyToolsMaxOne),
+    )
+    .default(agentccMcpVendorBindingsCreateBodyToolsDefault),
+  enabled: zod
+    .boolean()
+    .default(agentccMcpVendorBindingsCreateBodyEnabledDefault),
+});
+
+/**
+ * Disable an MCP partner vendor binding.
+ */
+export const AgentccMcpVendorBindingsPartialUpdateParams = zod.object({
+  binding_id: zod.string(),
+});
+export const AgentccMcpVendorBindingsPartialUpdateBody = zod.object({
+  enabled: zod.literal(false),
+});
+export const AgentccMcpVendorBindingsPartialUpdateResponse = zod.object({
+  id: zod.guid(),
+  enabled: zod.literal(false),
+});
+
+/**
+ * Disable and delete a cleaned-up MCP partner vendor binding.
+ */
+export const AgentccMcpVendorBindingsDeleteParams = zod.object({
+  binding_id: zod.string(),
+});
+
+/**
+ * List partner vendor connections scoped to the caller or org.
+ */
+export const agentccMcpVendorConnectionsListQueryServerIdMax = 64;
+export const AgentccMcpVendorConnectionsListQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpVendorConnectionsListQueryServerIdMax)
+    .optional(),
+  connection_id: zod.guid().optional(),
+  user_id: zod.guid().optional(),
+});
+export const agentccMcpVendorConnectionsListResponseConnectionsItemVendorRevokeOutcomeMax = 16;
+export const AgentccMcpVendorConnectionsListResponse = zod.object({
+  connections: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      server_id: zod.string().min(1),
+      vendor: zod.string().min(1),
+      source: zod.enum(["member", "asserted"]),
+      status: zod
+        .enum(["pending", "active", "revoked", "needs_reauth"])
+        .optional(),
+      gateway_purge_pending: zod.boolean().optional(),
+      vendor_revoke_pending: zod.boolean().optional(),
+      vendor_revoke_outcome: zod
+        .string()
+        .max(
+          agentccMcpVendorConnectionsListResponseConnectionsItemVendorRevokeOutcomeMax,
+        )
+        .optional(),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
+    }),
+  ),
+});
+
+/**
+ * Disconnect matching partner vendor connections.
+ */
+export const agentccMcpVendorConnectionsDeleteQueryServerIdMax = 64;
+export const AgentccMcpVendorConnectionsDeleteQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpVendorConnectionsDeleteQueryServerIdMax)
+    .optional(),
+  connection_id: zod.guid().optional(),
+  user_id: zod.guid().optional(),
+});
+export const agentccMcpVendorConnectionsDeleteResponseConnectionsItemVendorRevokeOutcomeMax = 16;
+export const AgentccMcpVendorConnectionsDeleteResponse = zod.object({
+  connections: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      server_id: zod.string().min(1),
+      vendor: zod.string().min(1),
+      source: zod.enum(["member", "asserted"]),
+      status: zod
+        .enum(["pending", "active", "revoked", "needs_reauth"])
+        .optional(),
+      gateway_purge_pending: zod.boolean().optional(),
+      vendor_revoke_pending: zod.boolean().optional(),
+      vendor_revoke_outcome: zod
+        .string()
+        .max(
+          agentccMcpVendorConnectionsDeleteResponseConnectionsItemVendorRevokeOutcomeMax,
+        )
+        .optional(),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
+    }),
+  ),
+});
+
+/**
+ * Start a partner vendor connect flow for an org server.
+ */
+export const AgentccMcpVendorConnectionsConnectCreateParams = zod.object({
+  server_id: zod.string(),
+});
+export const agentccMcpVendorConnectionsConnectCreateBodyBindingMax = 4096;
+export const agentccMcpVendorConnectionsConnectCreateBodyAssertedIdMax = 128;
+export const AgentccMcpVendorConnectionsConnectCreateBody = zod.object({
+  binding: zod
+    .string()
+    .min(1)
+    .max(agentccMcpVendorConnectionsConnectCreateBodyBindingMax)
+    .optional(),
+  asserted_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpVendorConnectionsConnectCreateBodyAssertedIdMax)
+    .optional(),
+});
+export const AgentccMcpVendorConnectionsConnectCreateResponse = zod.object({
+  connect_url: zod.url().min(1),
+});
+
+/**
+ * Per-org gateway configuration management. Configs are versioned and immutable.
+ */
+export const tracerTraceGetEvalNamesResponseResultsItemNameMax = 2000;
+export const tracerTraceGetEvalNamesResponseResultsItemExternalIdMax = 255;

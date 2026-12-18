@@ -253,6 +253,8 @@ import type {
   AgentccMcpOauthConsentsListParams,
   AgentccMcpRegistryListParams,
   AgentccMcpRevisionsListParams,
+  AgentccMcpVendorConnectionsDeleteParams,
+  AgentccMcpVendorConnectionsListParams,
   AgentccOrgConfigApi,
   AgentccOrgConfigsActive200,
   AgentccOrgConfigsActiveParams,
@@ -2853,6 +2855,14 @@ import type {
   ValidateLiveKitCredentialsRequestApi,
   ValidateLiveKitCredentialsResponseApi,
   VectorDBColumnRequestApi,
+  VendorBindingDisableRequestApi,
+  VendorBindingDisabledResponseApi,
+  VendorBindingRequestApi,
+  VendorBindingResponseApi,
+  VendorConnectRequestApi,
+  VendorConnectResponseApi,
+  VendorConnectionsListResponseApi,
+  VendorErrorResponseApi,
   VerifyApiKeyRequestApi,
   VerifyAssistantIdRequestApi,
   VerifyResponseApi,
@@ -169106,6 +169116,439 @@ export const workspaceConfigStateList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccMcpVendorBindingsCreateResponse201 = {
+  data: VendorBindingResponseApi;
+  status: 201;
+};
+export type agentccMcpVendorBindingsCreateResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+export type agentccMcpVendorBindingsCreateResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+export type agentccMcpVendorBindingsCreateResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+export type agentccMcpVendorBindingsCreateResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+export type agentccMcpVendorBindingsCreateResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+export type agentccMcpVendorBindingsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409 | 503>;
+};
+export type agentccMcpVendorBindingsCreateResponseSuccess =
+  agentccMcpVendorBindingsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorBindingsCreateResponseError = (
+  | agentccMcpVendorBindingsCreateResponse400
+  | agentccMcpVendorBindingsCreateResponse403
+  | agentccMcpVendorBindingsCreateResponse404
+  | agentccMcpVendorBindingsCreateResponse409
+  | agentccMcpVendorBindingsCreateResponse503
+  | agentccMcpVendorBindingsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccMcpVendorBindingsCreateResponse =
+  | agentccMcpVendorBindingsCreateResponseSuccess
+  | agentccMcpVendorBindingsCreateResponseError;
+export const getAgentccMcpVendorBindingsCreateUrl = () => {
+  return `/agentcc/mcp/vendor-bindings/`;
+};
+
+/**
+ * Create an MCP partner vendor binding for an org server.
+ */
+export const agentccMcpVendorBindingsCreate = async (
+  vendorBindingRequestApi: VendorBindingRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpVendorBindingsCreateResponse> => {
+  return apiMutator<agentccMcpVendorBindingsCreateResponse>(
+    getAgentccMcpVendorBindingsCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(vendorBindingRequestApi),
+    },
+  );
+};
+export type agentccMcpVendorBindingsPartialUpdateResponse200 = {
+  data: VendorBindingDisabledResponseApi;
+  status: 200;
+};
+export type agentccMcpVendorBindingsPartialUpdateResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+export type agentccMcpVendorBindingsPartialUpdateResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+export type agentccMcpVendorBindingsPartialUpdateResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+export type agentccMcpVendorBindingsPartialUpdateResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+export type agentccMcpVendorBindingsPartialUpdateResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+export type agentccMcpVendorBindingsPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+export type agentccMcpVendorBindingsPartialUpdateResponseSuccess =
+  agentccMcpVendorBindingsPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorBindingsPartialUpdateResponseError = (
+  | agentccMcpVendorBindingsPartialUpdateResponse400
+  | agentccMcpVendorBindingsPartialUpdateResponse403
+  | agentccMcpVendorBindingsPartialUpdateResponse404
+  | agentccMcpVendorBindingsPartialUpdateResponse409
+  | agentccMcpVendorBindingsPartialUpdateResponse503
+  | agentccMcpVendorBindingsPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccMcpVendorBindingsPartialUpdateResponse =
+  | agentccMcpVendorBindingsPartialUpdateResponseSuccess
+  | agentccMcpVendorBindingsPartialUpdateResponseError;
+export const getAgentccMcpVendorBindingsPartialUpdateUrl = (
+  bindingId: string,
+) => {
+  return `/agentcc/mcp/vendor-bindings/${bindingId}/`;
+};
+
+/**
+ * Disable an MCP partner vendor binding.
+ */
+export const agentccMcpVendorBindingsPartialUpdate = async (
+  bindingId: string,
+  vendorBindingDisableRequestApi: VendorBindingDisableRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpVendorBindingsPartialUpdateResponse> => {
+  return apiMutator<agentccMcpVendorBindingsPartialUpdateResponse>(
+    getAgentccMcpVendorBindingsPartialUpdateUrl(bindingId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(vendorBindingDisableRequestApi),
+    },
+  );
+};
+export type agentccMcpVendorBindingsDeleteResponse204 = {
+  data: AgentccEmptyRequestApi;
+  status: 204;
+};
+export type agentccMcpVendorBindingsDeleteResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+export type agentccMcpVendorBindingsDeleteResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+export type agentccMcpVendorBindingsDeleteResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+export type agentccMcpVendorBindingsDeleteResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+export type agentccMcpVendorBindingsDeleteResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+export type agentccMcpVendorBindingsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204 | 400 | 403 | 404 | 409 | 503>;
+};
+export type agentccMcpVendorBindingsDeleteResponseSuccess =
+  agentccMcpVendorBindingsDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorBindingsDeleteResponseError = (
+  | agentccMcpVendorBindingsDeleteResponse400
+  | agentccMcpVendorBindingsDeleteResponse403
+  | agentccMcpVendorBindingsDeleteResponse404
+  | agentccMcpVendorBindingsDeleteResponse409
+  | agentccMcpVendorBindingsDeleteResponse503
+  | agentccMcpVendorBindingsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccMcpVendorBindingsDeleteResponse =
+  | agentccMcpVendorBindingsDeleteResponseSuccess
+  | agentccMcpVendorBindingsDeleteResponseError;
+export const getAgentccMcpVendorBindingsDeleteUrl = (bindingId: string) => {
+  return `/agentcc/mcp/vendor-bindings/${bindingId}/`;
+};
+
+/**
+ * Disable and delete a cleaned-up MCP partner vendor binding.
+ */
+export const agentccMcpVendorBindingsDelete = async (
+  bindingId: string,
+  options?: RequestInit,
+): Promise<agentccMcpVendorBindingsDeleteResponse> => {
+  return apiMutator<agentccMcpVendorBindingsDeleteResponse>(
+    getAgentccMcpVendorBindingsDeleteUrl(bindingId),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+export type agentccMcpVendorConnectionsListResponse200 = {
+  data: VendorConnectionsListResponseApi;
+  status: 200;
+};
+export type agentccMcpVendorConnectionsListResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+export type agentccMcpVendorConnectionsListResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+export type agentccMcpVendorConnectionsListResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+export type agentccMcpVendorConnectionsListResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+export type agentccMcpVendorConnectionsListResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+export type agentccMcpVendorConnectionsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+export type agentccMcpVendorConnectionsListResponseSuccess =
+  agentccMcpVendorConnectionsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorConnectionsListResponseError = (
+  | agentccMcpVendorConnectionsListResponse400
+  | agentccMcpVendorConnectionsListResponse403
+  | agentccMcpVendorConnectionsListResponse404
+  | agentccMcpVendorConnectionsListResponse409
+  | agentccMcpVendorConnectionsListResponse503
+  | agentccMcpVendorConnectionsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccMcpVendorConnectionsListResponse =
+  | agentccMcpVendorConnectionsListResponseSuccess
+  | agentccMcpVendorConnectionsListResponseError;
+export const getAgentccMcpVendorConnectionsListUrl = (
+  params?: AgentccMcpVendorConnectionsListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/vendor-connections/?${stringifiedParams}`
+    : `/agentcc/mcp/vendor-connections/`;
+};
+
+/**
+ * List partner vendor connections scoped to the caller or org.
+ */
+export const agentccMcpVendorConnectionsList = async (
+  params?: AgentccMcpVendorConnectionsListParams,
+  options?: RequestInit,
+): Promise<agentccMcpVendorConnectionsListResponse> => {
+  return apiMutator<agentccMcpVendorConnectionsListResponse>(
+    getAgentccMcpVendorConnectionsListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+export type agentccMcpVendorConnectionsDeleteResponse200 = {
+  data: VendorConnectionsListResponseApi;
+  status: 200;
+};
+export type agentccMcpVendorConnectionsDeleteResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+export type agentccMcpVendorConnectionsDeleteResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+export type agentccMcpVendorConnectionsDeleteResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+export type agentccMcpVendorConnectionsDeleteResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+export type agentccMcpVendorConnectionsDeleteResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+export type agentccMcpVendorConnectionsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+export type agentccMcpVendorConnectionsDeleteResponseSuccess =
+  agentccMcpVendorConnectionsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorConnectionsDeleteResponseError = (
+  | agentccMcpVendorConnectionsDeleteResponse400
+  | agentccMcpVendorConnectionsDeleteResponse403
+  | agentccMcpVendorConnectionsDeleteResponse404
+  | agentccMcpVendorConnectionsDeleteResponse409
+  | agentccMcpVendorConnectionsDeleteResponse503
+  | agentccMcpVendorConnectionsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccMcpVendorConnectionsDeleteResponse =
+  | agentccMcpVendorConnectionsDeleteResponseSuccess
+  | agentccMcpVendorConnectionsDeleteResponseError;
+export const getAgentccMcpVendorConnectionsDeleteUrl = (
+  params?: AgentccMcpVendorConnectionsDeleteParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/mcp/vendor-connections/?${stringifiedParams}`
+    : `/agentcc/mcp/vendor-connections/`;
+};
+
+/**
+ * Disconnect matching partner vendor connections.
+ */
+export const agentccMcpVendorConnectionsDelete = async (
+  params?: AgentccMcpVendorConnectionsDeleteParams,
+  options?: RequestInit,
+): Promise<agentccMcpVendorConnectionsDeleteResponse> => {
+  return apiMutator<agentccMcpVendorConnectionsDeleteResponse>(
+    getAgentccMcpVendorConnectionsDeleteUrl(params),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+export type agentccMcpVendorConnectionsConnectCreateResponse200 = {
+  data: VendorConnectResponseApi;
+  status: 200;
+};
+export type agentccMcpVendorConnectionsConnectCreateResponse400 = {
+  data: VendorErrorResponseApi;
+  status: 400;
+};
+export type agentccMcpVendorConnectionsConnectCreateResponse403 = {
+  data: VendorErrorResponseApi;
+  status: 403;
+};
+export type agentccMcpVendorConnectionsConnectCreateResponse404 = {
+  data: VendorErrorResponseApi;
+  status: 404;
+};
+export type agentccMcpVendorConnectionsConnectCreateResponse409 = {
+  data: VendorErrorResponseApi;
+  status: 409;
+};
+export type agentccMcpVendorConnectionsConnectCreateResponse503 = {
+  data: VendorErrorResponseApi;
+  status: 503;
+};
+export type agentccMcpVendorConnectionsConnectCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 503>;
+};
+export type agentccMcpVendorConnectionsConnectCreateResponseSuccess =
+  agentccMcpVendorConnectionsConnectCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccMcpVendorConnectionsConnectCreateResponseError = (
+  | agentccMcpVendorConnectionsConnectCreateResponse400
+  | agentccMcpVendorConnectionsConnectCreateResponse403
+  | agentccMcpVendorConnectionsConnectCreateResponse404
+  | agentccMcpVendorConnectionsConnectCreateResponse409
+  | agentccMcpVendorConnectionsConnectCreateResponse503
+  | agentccMcpVendorConnectionsConnectCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+export type agentccMcpVendorConnectionsConnectCreateResponse =
+  | agentccMcpVendorConnectionsConnectCreateResponseSuccess
+  | agentccMcpVendorConnectionsConnectCreateResponseError;
+export const getAgentccMcpVendorConnectionsConnectCreateUrl = (
+  serverId: string,
+) => {
+  return `/agentcc/mcp/vendor-connections/${serverId}/connect/`;
+};
+
+/**
+ * Start a partner vendor connect flow for an org server.
+ */
+export const agentccMcpVendorConnectionsConnectCreate = async (
+  serverId: string,
+  vendorConnectRequestApi: VendorConnectRequestApi,
+  options?: RequestInit,
+): Promise<agentccMcpVendorConnectionsConnectCreateResponse> => {
+  return apiMutator<agentccMcpVendorConnectionsConnectCreateResponse>(
+    getAgentccMcpVendorConnectionsConnectCreateUrl(serverId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(vendorConnectRequestApi),
     },
   );
 };

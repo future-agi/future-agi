@@ -138007,6 +138007,14 @@
                         "schema": {
                             "$ref": "#/definitions/TraceSessionListTopicQuery"
                         }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceSessionListQuery"
+                        }
                     }
                 ],
                 "responses": {
@@ -138653,13 +138661,53 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "description": "A page number within the paginated result set.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Number of results to return per page.",
+                        "required": false,
+                        "type": "integer"
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/TraceEvalNamesResponse"
+                            "$ref": "#/definitions/TraceEvalNamesResponse",
+                            "required": [
+                                "count",
+                                "results"
+                            ],
+                            "type": "object",
+                            "properties": {
+                                "count": {
+                                    "type": "integer"
+                                },
+                                "next": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "previous": {
+                                    "type": "string",
+                                    "format": "uri",
+                                    "x-nullable": true
+                                },
+                                "results": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/definitions/Trace"
+                                    }
+                                }
+                            }
                         }
                     },
                     "400": {
@@ -139210,6 +139258,14 @@
                         "schema": {
                             "$ref": "#/definitions/TraceListTopicQuery"
                         }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceListQuery"
+                        }
                     }
                 ],
                 "responses": {
@@ -139437,6 +139493,14 @@
                         "required": true,
                         "schema": {
                             "$ref": "#/definitions/TraceObserveListTopicQuery"
+                        }
+                    },
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TraceObserveListQuery"
                         }
                     }
                 ],
@@ -156267,6 +156331,428 @@
                 "x-runtime-response-validation": true
             },
             "parameters": []
+        },
+        "/agentcc/mcp/vendor-bindings/": {
+            "post": {
+                "operationId": "agentcc_mcp_vendor-bindings_create",
+                "description": "Create an MCP partner vendor binding for an org server.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/VendorBindingRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorBindingResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/vendor-bindings/{binding_id}/": {
+            "patch": {
+                "operationId": "agentcc_mcp_vendor-bindings_partial_update",
+                "description": "Disable an MCP partner vendor binding.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/VendorBindingDisableRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorBindingDisabledResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "agentcc_mcp_vendor-bindings_delete",
+                "description": "Disable and delete a cleaned-up MCP partner vendor binding.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccEmptyRequest"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "binding_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/mcp/vendor-connections/": {
+            "get": {
+                "operationId": "agentcc_mcp_vendor-connections_list",
+                "description": "List partner vendor connections scoped to the caller or org.",
+                "parameters": [
+                    {
+                        "name": "server_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "connection_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "user_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorConnectionsListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "agentcc_mcp_vendor-connections_delete",
+                "description": "Disconnect matching partner vendor connections.",
+                "parameters": [
+                    {
+                        "name": "server_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "connection_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "user_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorConnectionsListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/agentcc/mcp/vendor-connections/{server_id}/connect/": {
+            "post": {
+                "operationId": "agentcc_mcp_vendor-connections_connect_create",
+                "description": "Start a partner vendor connect flow for an org server.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/VendorConnectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorConnectResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/VendorErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         }
     },
     "definitions": {
@@ -359088,7 +359574,8 @@
         },
         "WhyMetric": {
             "required": [
-                "type"
+                "type",
+                "id"
             ],
             "type": "object",
             "properties": {
@@ -368385,6 +368872,534 @@
                 },
                 "document": {
                     "$ref": "#/definitions/WorkspaceSettingsDocument"
+                }
+            }
+        },
+        "VendorBindingRequest": {
+            "required": [
+                "server_id",
+                "vendor",
+                "credential_id"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                    "minLength": 1
+                },
+                "vendor": {
+                    "title": "Vendor",
+                    "type": "string",
+                    "enum": [
+                        "pipedream",
+                        "composio"
+                    ]
+                },
+                "credential_id": {
+                    "title": "Credential id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "identity_policy": {
+                    "title": "Identity policy",
+                    "type": "string",
+                    "enum": [
+                        "member",
+                        "member_or_asserted"
+                    ],
+                    "default": "member"
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                    "default": ""
+                },
+                "environment": {
+                    "title": "Environment",
+                    "type": "string",
+                    "enum": [
+                        "development",
+                        "production"
+                    ],
+                    "default": "development"
+                },
+                "app_slug": {
+                    "title": "App slug",
+                    "type": "string",
+                    "pattern": "^[a-z0-9_-]{1,100}$",
+                    "default": ""
+                },
+                "toolkits": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9_-]{1,100}$",
+                        "minLength": 1
+                    },
+                    "default": [],
+                    "maxItems": 1
+                },
+                "tools": {
+                    "title": "Tools",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_-]{1,128}$",
+                            "minLength": 1
+                        },
+                        "maxItems": 1000,
+                        "minItems": 1
+                    },
+                    "default": {}
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean",
+                    "default": false
+                }
+            }
+        },
+        "VendorBindingResponse": {
+            "required": [
+                "id",
+                "server_id",
+                "vendor",
+                "enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "vendor": {
+                    "title": "Vendor",
+                    "type": "string",
+                    "enum": [
+                        "pipedream",
+                        "composio"
+                    ]
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean"
+                }
+            }
+        },
+        "VendorErrorResponse": {
+            "required": [
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "VendorBindingDisableRequest": {
+            "required": [
+                "enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean",
+                    "enum": [
+                        false
+                    ]
+                }
+            }
+        },
+        "VendorBindingDisabledResponse": {
+            "required": [
+                "id",
+                "enabled"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "type": "boolean",
+                    "enum": [
+                        false
+                    ]
+                }
+            }
+        },
+        "VendorConnectionResponse": {
+            "required": [
+                "server_id",
+                "vendor",
+                "source"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "vendor": {
+                    "title": "Vendor",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "enum": [
+                        "member",
+                        "asserted"
+                    ]
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "active",
+                        "revoked",
+                        "needs_reauth"
+                    ]
+                },
+                "gateway_purge_pending": {
+                    "title": "Gateway purge pending",
+                    "type": "boolean"
+                },
+                "vendor_revoke_pending": {
+                    "title": "Vendor revoke pending",
+                    "type": "boolean"
+                },
+                "vendor_revoke_outcome": {
+                    "title": "Vendor revoke outcome",
+                    "type": "string",
+                    "maxLength": 16
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                }
+            }
+        },
+        "VendorConnectionsListResponse": {
+            "required": [
+                "connections"
+            ],
+            "type": "object",
+            "properties": {
+                "connections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/VendorConnectionResponse"
+                    }
+                }
+            }
+        },
+        "VendorConnectRequest": {
+            "type": "object",
+            "properties": {
+                "binding": {
+                    "title": "Binding",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "asserted_id": {
+                    "title": "Asserted id",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                }
+            }
+        },
+        "VendorConnectResponse": {
+            "required": [
+                "connect_url"
+            ],
+            "type": "object",
+            "properties": {
+                "connect_url": {
+                    "title": "Connect url",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1
+                }
+            }
+        },
+        "TraceSessionListQuery": {
+            "type": "object",
+            "properties": {
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "user_id": {
+                    "title": "User id",
+                    "type": "string"
+                },
+                "bookmarked": {
+                    "title": "Bookmarked",
+                    "type": "boolean",
+                    "x-nullable": true
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "description": "Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "cursor_mode": {
+                    "title": "Cursor mode",
+                    "type": "boolean",
+                    "default": false
+                },
+                "interval": {
+                    "title": "Interval",
+                    "type": "string"
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "TraceListQuery": {
+            "required": [
+                "project_version_id"
+            ],
+            "type": "object",
+            "properties": {
+                "project_version_id": {
+                    "title": "Project version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "trace_ids": {
+                    "title": "Trace ids",
+                    "type": "string",
+                    "default": ""
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "TraceObserveListQuery": {
+            "type": "object",
+            "properties": {
+                "include_skill_links": {
+                    "title": "Include skill links",
+                    "type": "boolean"
+                },
+                "sort_params": {
+                    "title": "Sort params",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded list of sort params."
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "project_version_id": {
+                    "title": "Project version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "filters": {
+                    "title": "Filters",
+                    "type": "string",
+                    "default": "[]",
+                    "minLength": 1,
+                    "description": "JSON-encoded canonical filter list. On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+                    "x-boundedDatetimeOperators": [
+                        "between",
+                        "equals",
+                        "greater_than",
+                        "greater_than_or_equal",
+                        "is_not_null",
+                        "is_null",
+                        "less_than",
+                        "less_than_or_equal",
+                        "not_between",
+                        "not_equals"
+                    ]
+                },
+                "page_number": {
+                    "title": "Page number",
+                    "description": "Zero-based numbered page. Pages whose required ordered work exceeds the finite read contract return HTTP 422 with code page_depth_exceeded; request an earlier page or narrow the time range.",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer",
+                    "default": 30,
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "cursor": {
+                    "title": "Cursor",
+                    "description": "Opaque continuation token returned by the previous page. When supplied, do not also send the numbered-page parameter.",
+                    "type": "string",
+                    "maxLength": 4096,
+                    "minLength": 1
+                },
+                "cursor_mode": {
+                    "title": "Cursor mode",
+                    "type": "boolean",
+                    "default": false
+                },
+                "attribute_keys": {
+                    "title": "Attribute keys",
+                    "description": "JSON-encoded list of custom attribute keys to hydrate; only requested keys are returned. Each key resolves to its latest live span value by (start_time, span_id). Comma-separated simple keys remain supported.",
+                    "type": "string"
+                },
+                "allow_sampled": {
+                    "title": "Allow sampled",
+                    "description": "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total. Send true to opt in explicitly to lower-bound totals and, on the first page, a clearly labelled bounded partial result when the full ordered prefix cannot be proven inside the read budget.",
+                    "type": "boolean"
+                },
+                "interval": {
+                    "title": "Interval",
+                    "type": "string"
+                },
+                "simulation_filter": {
+                    "title": "Simulation filter",
+                    "description": "Controls visibility of marked simulated traces: 'exclude' (default) hides simulated traces from Tracing, 'only' shows only simulated traces (Simulation view), and 'include' returns both.",
+                    "type": "string",
+                    "enum": [
+                        "exclude",
+                        "include",
+                        "only"
+                    ],
+                    "default": "exclude"
                 }
             }
         }
