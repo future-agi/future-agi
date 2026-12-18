@@ -40,8 +40,12 @@ import ProjectAgentLink from "./ProjectAgentLink";
 import { ObserveIconButton } from "./SharedComponents";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import {
+  canRunPassiveListRefresh,
+  FOCUS_LIST_REFRESH_MIN_GAP_MS,
+  markPassiveListRefresh,
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
+  PASSIVE_LIST_REFRESH_INTERVAL_MS,
 } from "./observeEvents";
 
 const parseUrlFilterArray = (raw) => {
@@ -79,6 +83,7 @@ const ObserveHeader = ({
   const [isAggregationRefreshing, setIsAggregationRefreshing] = useState(false);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const aggregationRefreshSourcesRef = useRef(new Set());
+  const currentPageRef = useRef(1);
   const [autoRefresh, _setAutoRefresh] = useState(
     () => getStorage("autoRefresh") ?? false,
   );
@@ -125,6 +130,28 @@ const ObserveHeader = ({
 
   useEffect(() => {
     let intervalId;
+    const dispatchPassiveRefresh = (reason) => {
+      if (currentPageRef.current > 1) return;
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
+      if (
+        reason !== "interval" &&
+        !canRunPassiveListRefresh(FOCUS_LIST_REFRESH_MIN_GAP_MS)
+      ) {
+        return;
+      }
+      markPassiveListRefresh();
+      window.dispatchEvent(
+        new CustomEvent(OBSERVE_LIST_REFRESH_EVENT, {
+          detail: { observeId, passive: true, reason },
+        }),
+      );
+    };
+
     if (autoRefresh) {
       intervalId = setInterval(() => {
         // Keep the current rows painted while their same-query replacement is
@@ -140,17 +167,43 @@ const ObserveHeader = ({
           }),
         );
       }, 10000);
+      return () => {
+        if (intervalId) {
+          clearInterval(intervalId);
+        }
+      };
     }
+
+    // Even when 10s polling is off, keep page 1 fresh for newly ingested traces
+    // on a lower-frequency passive cadence and when the tab regains focus.
+    intervalId = setInterval(
+      () => dispatchPassiveRefresh("interval"),
+      PASSIVE_LIST_REFRESH_INTERVAL_MS,
+    );
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        dispatchPassiveRefresh("visibility");
+      }
+    };
+    const handleWindowFocus = () => dispatchPassiveRefresh("focus");
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleWindowFocus);
     return () => {
       if (intervalId) {
         clearInterval(intervalId);
       }
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleWindowFocus);
     };
   }, [autoRefresh, observeId]);
 
   useEffect(() => {
     const handlePageChanged = (event) => {
-      if (Number(event?.detail?.page) > 1) setAutoRefresh(false);
+      const nextPage = Number(event?.detail?.page);
+      if (Number.isFinite(nextPage) && nextPage >= 1) {
+        currentPageRef.current = nextPage;
+      }
+      if (nextPage > 1) setAutoRefresh(false);
     };
     window.addEventListener(OBSERVE_PAGE_CHANGED_EVENT, handlePageChanged);
     return () =>
@@ -158,6 +211,7 @@ const ObserveHeader = ({
   }, [setAutoRefresh]);
 
   useEffect(() => {
+    currentPageRef.current = 1;
     setLastUpdated(null);
     aggregationRefreshSourcesRef.current.clear();
     setIsAggregationRefreshing(false);

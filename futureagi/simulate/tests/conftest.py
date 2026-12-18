@@ -214,3 +214,54 @@ def signed_in_client(user, workspace):
     from tfc.tests.sign_in import password_sign_in
 
     return password_sign_in(user, workspace)
+
+
+@pytest.fixture(autouse=True)
+def _ephemeral_sandbox_key_gateway(request, monkeypatch):
+    """Provide a default in-memory ephemeral gateway key issuer for hosted-harness
+    launches in simulate tests.
+
+    Skipped for RL Path A tests (``test_rl_*.py`` outside Path B), where RL
+    sessions fall back to the configured simulator key when
+    ``AGENTCC_ADMIN_TOKEN`` is unset.
+
+    Tests that exercise missing admin credentials delete ``AGENTCC_ADMIN_TOKEN``
+    (causing ``_build_gateway_admin_client`` to return ``None``); tests that
+    exercise issuance failures or custom keys patch ``_build_gateway_admin_client``
+    or ``issue_ephemeral_sandbox_key`` directly.
+    """
+    module_name = request.path.name
+    if module_name.startswith("test_rl_") and not module_name.startswith(
+        "test_rl_path_b"
+    ):
+        return
+
+    from simulate.services import sandbox_ephemeral_key
+
+    class _TestEphemeralGatewayAdmin:
+        def __init__(self) -> None:
+            self._seq = 0
+
+        def create_key(self, **_kwargs):
+            self._seq += 1
+            return {
+                "id": f"test-ek-{self._seq}",
+                "key": f"sk-ephemeral-test-{self._seq}",
+            }
+
+        def revoke_key(self, _key_id: str) -> None:
+            return None
+
+    admin = _TestEphemeralGatewayAdmin()
+    real_build = sandbox_ephemeral_key._build_gateway_admin_client
+
+    def _build():
+        token = str(os.environ.get("AGENTCC_ADMIN_TOKEN") or "").strip()
+        if not token:
+            return None
+        if token == "test-sandbox-admin-token":
+            return admin
+        return real_build()
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "test-sandbox-admin-token")
+    monkeypatch.setattr(sandbox_ephemeral_key, "_build_gateway_admin_client", _build)

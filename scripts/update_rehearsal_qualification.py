@@ -183,11 +183,21 @@ class QualificationRehearsal(RestoreMilestone):
         self.output.mkdir(mode=0o700)
         self.platform = self.row.platform
         self.source_version = self.row.release.version
+        from deploy.update.manifest import parse_image_ref
         source = self.row.release.manifest['components']['standalone']
         target = self.target['components']['standalone']
         self.source_digest, self.target_digest = source['digest'], target['digest']
-        self.source_image = source['image'] + '@' + source['digest']
-        self.target_image = target['image'] + '@' + target['digest']
+
+        def _pin(component):
+            image = component['image']
+            parsed = parse_image_ref(image)
+            if parsed.digest is not None:
+                p.equal(parsed.digest, component['digest'], 'manifest component digest mismatch')
+                return image
+            return image + '@' + component['digest']
+
+        self.source_image = _pin(source)
+        self.target_image = _pin(target)
         self.target_version = self.target['version']
         self.dependencies = tuple(self.row.dependencies)
         self.policy = replace(self.policy, stability_period_seconds=args.budgets.stability_seconds)

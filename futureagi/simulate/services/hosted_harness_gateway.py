@@ -4,6 +4,7 @@ import ast
 import base64
 import bisect
 import copy
+import dataclasses
 import gzip
 import hashlib
 import inspect
@@ -1954,11 +1955,13 @@ def _harness_observability_url() -> str:
 
 
 def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
-    """The sandbox-reachable AgentCC URL and the platform-owned key a sandbox's model calls use.
+    """The sandbox-reachable AgentCC URL and the platform-owned gateway key.
 
-    ``for_sandbox``: the key is handed to a sandbox. Only the separately scoped
-    ``AGENTCC_HARNESS_API_KEY`` is ever handed to a sandbox, never the platform-wide
-    ``AGENTCC_INTERNAL_API_KEY``; without a scoped harness key sandbox runs refuse to start.
+    ``for_sandbox``: requires ``AGENTCC_HARNESS_API_KEY`` to be configured, never
+    falling back to the platform-wide ``AGENTCC_INTERNAL_API_KEY``. Sandbox launches
+    must replace this shared harness key with a per-run scoped ephemeral gateway key
+    (or a per-run ``reading_model_credentials`` token) before injecting credentials
+    into a sandbox, failing closed with HTTP 503 if issuance fails.
     """
     url = str(
         os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL")
@@ -2039,18 +2042,10 @@ ALK_GUEST_SETTINGS = (
 )
 
 
-def _mint_ephemeral_sandbox_key(
-    simulator_env: dict[str, str],
-    *,
-    run_id: str | None = None,
-    ttl_seconds: int | None = None,
+def _sandbox_model_allowlist(
+    simulator_env: Mapping[str, str],
     extra_models: Iterable[str] = (),
-) -> tuple[dict[str, str], str | None]:
-    """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
-    if not run_id:
-        return simulator_env, None
-    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
-
+) -> list[str]:
     fallback_models = [
         one.strip()
         for one in str(simulator_env.get("SIMULATOR_LLM_FALLBACK_MODELS") or "").split(
@@ -2058,17 +2053,78 @@ def _mint_ephemeral_sandbox_key(
         )
         if one.strip()
     ]
-    models = [
+    return [
         str(simulator_env.get("SIMULATOR_LLM_MODEL") or "").strip(),
         str(simulator_env.get("ALK_HARNESS_MODEL") or "").strip(),
         str(os.environ.get("ALK_HOSTED_AGENTCC_MODEL") or "").strip(),
         *fallback_models,
         *extra_models,
     ]
+
+
+def _sandbox_actor_user_id(*owners: Any) -> str | None:
+    """Return a creating user id from job or conversation objects when present."""
+    for owner in owners:
+        if owner is None:
+            continue
+        for attr in ("created_by_id", "user_id"):
+            raw = getattr(owner, attr, None)
+            if raw is not None:
+                value = str(raw).strip()
+                if value:
+                    return value
+    return None
+
+
+def _sandbox_ephemeral_key_metadata(
+    *,
+    organization_id: Any = None,
+    user_id: Any = None,
+    extra_metadata: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build gateway key metadata carrying ``org_id`` and ``user_id``.
+
+    A control-plane-synced AgentCC gateway rejects ``POST /-/keys`` requests
+    without both ``org_id`` and ``user_id`` (``person_required``). When a job
+    carries an organization id but no distinct creating user id, ``user_id``
+    falls back to ``org_id`` (matching ``rl_sessions._bind_rl_ephemeral_gateway_key``).
+    """
+    metadata: dict[str, str] = {}
+    if extra_metadata:
+        for k, v in extra_metadata.items():
+            key_str = str(k or "").strip()
+            val_str = str(v or "").strip()
+            if key_str and val_str:
+                metadata[key_str] = val_str
+    org_str = str(organization_id).strip() if organization_id is not None else ""
+    if org_str and not metadata.get("org_id"):
+        metadata["org_id"] = org_str
+    user_str = str(user_id).strip() if user_id is not None else ""
+    resolved_user = user_str or metadata.get("user_id") or metadata.get("org_id") or ""
+    if resolved_user:
+        metadata["user_id"] = resolved_user
+    return metadata
+
+
+def _mint_ephemeral_sandbox_key(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str | None = None,
+    ttl_seconds: int | None = None,
+    extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str], str | None]:
+    """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
+    if not run_id:
+        return simulator_env, None
+    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+
+    models = _sandbox_model_allowlist(simulator_env, extra_models)
     ephemeral = issue_ephemeral_sandbox_key(
         run_id=str(run_id),
         models=models,
         ttl_seconds=ttl_seconds,
+        extra_metadata=extra_metadata,
     )
     if ephemeral is None:
         return simulator_env, None
@@ -2078,12 +2134,141 @@ def _mint_ephemeral_sandbox_key(
     return updated, ephemeral.key_id
 
 
+def _require_ephemeral_sandbox_key(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str,
+    ttl_seconds: int | None,
+    organization_id: Any = None,
+    user_id: Any = None,
+    extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
+) -> tuple[dict[str, str], str | None]:
+    """Ensure a launch sandbox never receives the shared platform harness gateway key.
+
+    Requires ``_mint_ephemeral_sandbox_key`` to issue a per-run scoped key whenever
+    ``simulator_env`` carries a gateway key, passing ``org_id`` and ``user_id`` in
+    ``extra_metadata`` for control-plane-synced gateways, and fails closed with
+    HTTP 503 if issuance returns ``None``.
+    """
+    has_gateway_key = bool(
+        str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
+        or str(simulator_env.get("ALK_CLAUDE_GATEWAY_API_KEY") or "").strip()
+    )
+    if not has_gateway_key:
+        return simulator_env, None
+    key_metadata = _sandbox_ephemeral_key_metadata(
+        organization_id=organization_id,
+        user_id=user_id,
+        extra_metadata=extra_metadata,
+    )
+    updated, minted_key_id = _mint_ephemeral_sandbox_key(
+        simulator_env,
+        run_id=run_id,
+        ttl_seconds=ttl_seconds,
+        extra_models=extra_models,
+        extra_metadata=key_metadata or None,
+    )
+    if minted_key_id is not None:
+        return updated, minted_key_id
+    raise HostedHarnessError(
+        "sandbox_ephemeral_key_unavailable",
+        "sandbox runs require a per-run ephemeral gateway key; refusing to inject the shared harness key",
+        status_code=503,
+        retryable=True,
+    )
+
+
+def _require_scoped_model_sandbox_env(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str,
+    ttl_seconds: int | None,
+    organization_id: Any,
+    user_id: Any = None,
+    extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
+    endpoint_base_url: str | None = None,
+) -> tuple[dict[str, str], str | None, str | None]:
+    """Ensure a reading, authoring, reviewed-build, or chat sandbox never receives
+    the shared platform harness gateway key.
+
+    Tries ``_mint_ephemeral_sandbox_key`` first (with ``org_id`` and ``user_id``
+    person metadata for control-plane-synced gateways); if that returns ``None``
+    (for example when gateway admin credentials are absent or key issuance fails),
+    switches the sandbox to a per-run, org-scoped, spend-capped
+    ``reading_model_credentials`` token. If that token cannot be minted either,
+    raises ``HostedHarnessError`` (503) so the shared gateway key is never injected.
+    """
+    has_gateway_key = bool(
+        str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
+        or str(simulator_env.get("ALK_CLAUDE_GATEWAY_API_KEY") or "").strip()
+    )
+    if not has_gateway_key:
+        return simulator_env, None, None
+    key_metadata = _sandbox_ephemeral_key_metadata(
+        organization_id=organization_id,
+        user_id=user_id,
+        extra_metadata=extra_metadata,
+    )
+    updated, minted_key_id = _mint_ephemeral_sandbox_key(
+        simulator_env,
+        run_id=run_id,
+        ttl_seconds=ttl_seconds,
+        extra_models=extra_models,
+        extra_metadata=key_metadata or None,
+    )
+    if minted_key_id is not None:
+        return updated, minted_key_id, None
+
+    from simulate.services import reading_model_credentials
+
+    run_seconds = int(ttl_seconds or 3600)
+    replaced, reading_token = reading_model_credentials.sandbox_model_material(
+        simulator_env,
+        organization_id=organization_id,
+        run_seconds=run_seconds,
+        label=str(run_id),
+        models=_sandbox_model_allowlist(simulator_env, extra_models),
+        base_url=endpoint_base_url,
+    )
+    reading_model_credentials.remember_run_token(
+        str(run_id), reading_token, run_seconds
+    )
+    return replaced, None, reading_token
+
+
+def _revoke_sandbox_credentials(
+    run_id: str,
+    *,
+    key_id: str | None = None,
+    reading_token: str | None = None,
+) -> None:
+    """Revoke any per-run ephemeral gateway key or reading-model token for ``run_id``."""
+    from simulate.services import reading_model_credentials
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+
+    revoke_ephemeral_sandbox_key(run_id, key_id=key_id)
+    reading_model_credentials.revoke_run_token(run_id, expected_token=reading_token)
+
+
+def _with_allowed_domain(
+    spec: SandboxLaunchSpec, host: str | None
+) -> SandboxLaunchSpec:
+    if not host or host in spec.allowed_domains:
+        return spec
+    return dataclasses.replace(
+        spec, allowed_domains=tuple(sorted({*spec.allowed_domains, host}))
+    )
+
+
 def _with_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Replace the shared harness gateway key with a per-run short-lived scoped key."""
     updated, _key_id = _mint_ephemeral_sandbox_key(
@@ -2091,6 +2276,7 @@ def _with_ephemeral_sandbox_key(
         run_id=run_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
+        extra_metadata=extra_metadata,
     )
     return updated
 
@@ -2100,6 +2286,7 @@ def _platform_simulator_material(
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Return control-process-only simulator config.
 
@@ -2169,6 +2356,7 @@ def _platform_simulator_material(
                 *extra_models,
             ],
             ttl_seconds=ttl_seconds,
+            extra_metadata=extra_metadata,
         )
         if ephemeral is not None:
             agentcc_key = ephemeral.api_key
@@ -2644,6 +2832,7 @@ def _source_texts(
     max_total_bytes: int | None = None,
     truncated_out: list[bool] | None = None,
     skip_name: Callable[[str], bool] | None = None,
+    include_name: Callable[[str], bool] | None = None,
 ) -> Iterator[tuple[str, str]]:
     suffixes = (
         (*_SOURCE_SCAN_SUFFIXES, *extra_suffixes)
@@ -2686,7 +2875,11 @@ def _source_texts(
             if not _in_agent_reach(member.name, subfolder):
                 continue
             name = path.rsplit("/", 1)[-1]
-            if name not in names and not name.endswith(suffixes):
+            if (
+                name not in names
+                and not name.endswith(suffixes)
+                and not (include_name is not None and include_name(name))
+            ):
                 continue
             if skip_name is not None and skip_name(name):
                 continue
@@ -6185,77 +6378,65 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
 _CODE_SOURCE_KINDS = frozenset({"archive", "github"})
 
 
-def _authoring_egress_domains(
-    simulator_env: Mapping[str, str],
-    connector: str,
+_PYTHON_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
+    "pypi.org",
+    "files.pythonhosted.org",
+)
+_NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
+    "registry.npmjs.org",
+    "registry.yarnpkg.com",
+)
+_NODE_RUNTIME_LANGUAGES: frozenset[str] = frozenset(
+    {"node", "nodejs", "javascript", "js", "typescript", "ts"}
+)
+
+
+def _code_agent_runtime_language(payload: Mapping[str, Any] | None) -> str:
+    """Resolve the declared code-agent runtime language from a job payload."""
+    if not isinstance(payload, Mapping):
+        return "python"
+    metadata = payload.get("metadata")
+    candidates: list[Any] = []
+    if isinstance(metadata, Mapping):
+        code_agent = metadata.get("code_agent")
+        if isinstance(code_agent, Mapping):
+            runtime = code_agent.get("runtime")
+            if isinstance(runtime, Mapping):
+                candidates.append(runtime.get("language"))
+        meta_runtime = metadata.get("runtime")
+        if isinstance(meta_runtime, Mapping):
+            candidates.append(meta_runtime.get("language"))
+        candidates.append(metadata.get("runtime_language"))
+        candidates.append(metadata.get("language"))
+    payload_runtime = payload.get("runtime")
+    if isinstance(payload_runtime, Mapping):
+        candidates.append(payload_runtime.get("language"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().lower()
+    return "python"
+
+
+def _default_package_install_egress_domains(language: str | None = None) -> list[str]:
+    """Return minimal package index hosts for the detected runtime language."""
+    hosts = list(_PYTHON_PACKAGE_EGRESS_DOMAINS)
+    normalized = (language or "python").strip().lower()
+    if normalized in _NODE_RUNTIME_LANGUAGES:
+        hosts.extend(_NODE_PACKAGE_EGRESS_DOMAINS)
+    return hosts
+
+
+def _validate_package_egress_entries(
+    configured: Any,
     *,
-    provider_profile: bool,
-    job: Any = None,
+    empty_event: str | None,
+    dropped_event: str,
 ) -> list[str]:
-    """What authoring reaches: the source host, AgentCC and package indexes.
-
-    AgentCC serves every authoring model; real-runtime validation installs packages.
-    Daytona caps the domain allow list at 20 entries, so this stays focused and excludes
-    call-time media domains (LiveKit/Deepgram) that only the execution sandbox needs.
-    """
-    default_authoring_egress = [
-        "github.com",
-        "codeload.github.com",
-        "api.github.com",
-        "objects.githubusercontent.com",
-        "raw.githubusercontent.com",
-        "pypi.org",
-        "files.pythonhosted.org",
-    ]
-    gateway_host = next(
-        iter(
-            _platform_egress_hosts(
-                [_hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))]
-            )
-        ),
-        None,
-    )
-    if gateway_host and gateway_host not in default_authoring_egress:
-        default_authoring_egress.insert(0, gateway_host)
-    allowed_domains = list(
-        dict.fromkeys(
-            getattr(
-                settings,
-                "ALK_HOSTED_AUTHORING_EGRESS_DOMAINS",
-                default_authoring_egress,
-            )
-        )
-    )
-    if provider_profile:
-        provider_domain = {
-            "vapi": "api.vapi.ai",
-            "retell": "api.retellai.com",
-            "retell_chat": "api.retellai.com",
-        }.get(connector)
-        if provider_domain and provider_domain not in allowed_domains:
-            allowed_domains.insert(0, provider_domain)
-    if job is not None and url_gym.is_website_job(job):
-        return url_gym.authoring_egress_domains(job, gateway_host=gateway_host)
-    return allowed_domains
-
-
-def _package_install_egress_domains() -> list[str]:
-    """The Python package index hosts a code agent's build installs from.
-
-    The defaults apply only when the override setting is unset. A configured override
-    is a list or tuple of plain public DNS hostnames. A value of any other type, an
-    entry that is not a plain hostname, and a private or reserved host are not used;
-    with nothing valid left the list is empty, and a run that installs packages fails
-    with agent_install_egress.
-    """
-    defaults = ["pypi.org", "files.pythonhosted.org"]
-    configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
-    if configured is None:
-        return defaults
     if not isinstance(configured, (list, tuple)):
-        structlog_logger.warning(
-            "package_egress_override_empty", dropped=1, reason="invalid_type"
-        )
+        if empty_event:
+            structlog_logger.warning(empty_event, dropped=1, reason="invalid_type")
+        else:
+            structlog_logger.warning(dropped_event, dropped=1, reason="invalid_type")
         return []
     valid: list[str] = []
     dropped = 0
@@ -6271,15 +6452,115 @@ def _package_install_egress_domains() -> list[str]:
             continue
         valid.append(host)
     if not valid:
-        structlog_logger.warning(
-            "package_egress_override_empty", dropped=dropped, reason="no_valid_host"
-        )
+        if empty_event:
+            structlog_logger.warning(
+                empty_event, dropped=dropped, reason="no_valid_host"
+            )
+        elif dropped:
+            structlog_logger.warning(dropped_event, dropped=dropped)
         return []
     if dropped:
-        structlog_logger.warning(
-            "package_egress_override_entries_dropped", dropped=dropped
-        )
+        structlog_logger.warning(dropped_event, dropped=dropped)
     return list(dict.fromkeys(valid))
+
+
+def _extra_package_install_egress_domains() -> list[str]:
+    """Validated operator additive package-index hosts that extend defaults cleanly."""
+    configured = getattr(settings, "ALK_HOSTED_EXTRA_PACKAGE_EGRESS_DOMAINS", None)
+    if configured is None:
+        return []
+    return _validate_package_egress_entries(
+        configured,
+        empty_event=None,
+        dropped_event="package_egress_extra_entries_dropped",
+    )
+
+
+def _authoring_egress_domains(
+    simulator_env: Mapping[str, str],
+    connector: str,
+    *,
+    provider_profile: bool,
+    job: Any = None,
+    language: str | None = None,
+) -> list[str]:
+    """What authoring reaches: the source host, AgentCC and package indexes.
+
+    AgentCC serves every authoring model; real-runtime validation installs packages.
+    Daytona caps the domain allow list at 20 entries, so this stays focused and excludes
+    call-time media domains (LiveKit/Deepgram) that only the execution sandbox needs.
+    """
+    resolved_language = language or (
+        _code_agent_runtime_language(getattr(job, "payload", None))
+        if job is not None
+        else "python"
+    )
+    default_authoring_egress = [
+        "github.com",
+        "codeload.github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+        *_default_package_install_egress_domains(resolved_language),
+    ]
+    gateway_host = next(
+        iter(
+            _platform_egress_hosts(
+                [_hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))]
+            )
+        ),
+        None,
+    )
+    if gateway_host and gateway_host not in default_authoring_egress:
+        default_authoring_egress.insert(0, gateway_host)
+    configured_authoring = getattr(
+        settings,
+        "ALK_HOSTED_AUTHORING_EGRESS_DOMAINS",
+        None,
+    )
+    base_domains = (
+        default_authoring_egress
+        if configured_authoring is None
+        else list(configured_authoring)
+    )
+    allowed_domains = list(
+        dict.fromkeys([*base_domains, *_extra_package_install_egress_domains()])
+    )
+    if provider_profile:
+        provider_domain = {
+            "vapi": "api.vapi.ai",
+            "retell": "api.retellai.com",
+            "retell_chat": "api.retellai.com",
+        }.get(connector)
+        if provider_domain and provider_domain not in allowed_domains:
+            allowed_domains.insert(0, provider_domain)
+    if job is not None and url_gym.is_website_job(job):
+        return url_gym.authoring_egress_domains(job, gateway_host=gateway_host)
+    return allowed_domains
+
+
+def _package_install_egress_domains(*, language: str | None = None) -> list[str]:
+    """The package index hosts a code agent's build installs from.
+
+    Defaults are derived from the detected runtime language (PyPI for Python; PyPI plus
+    npm/yarn registries for Node/JS runtimes). ``ALK_HOSTED_PACKAGE_EGRESS_DOMAINS``
+    acts as an explicit replacement override for private-mirror deployments, while
+    ``ALK_HOSTED_EXTRA_PACKAGE_EGRESS_DOMAINS`` extends the resolved hosts without
+    discarding defaults.
+    """
+    defaults = _default_package_install_egress_domains(language)
+    extra = _extra_package_install_egress_domains()
+    configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
+    if configured is None:
+        return list(dict.fromkeys([*defaults, *extra]))
+    valid = _validate_package_egress_entries(
+        configured,
+        empty_event="package_egress_override_empty",
+        dropped_event="package_egress_override_entries_dropped",
+    )
+    if not valid:
+        return []
+    return list(dict.fromkeys([*valid, *extra]))
 
 
 _DNS_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -6330,10 +6611,13 @@ def _with_certify_egress(
 
 
 def _with_package_install_egress(
-    allowed_domains: Iterable[str], *, max_domains: int | None
+    allowed_domains: Iterable[str],
+    *,
+    max_domains: int | None,
+    language: str | None = None,
 ) -> set[str]:
     """A code agent's build installs its packages, so the run needs the index hosts."""
-    package_hosts = _package_install_egress_domains()
+    package_hosts = _package_install_egress_domains(language=language)
     if not package_hosts:
         # A configured override with no valid host leaves the run no index to install
         # from, so the run fails visibly rather than launching without one.
@@ -6735,10 +7019,14 @@ class HostedHarnessGateway:
         # (LiveKit/Deepgram) media secrets, which belong to the execution sandbox alone.
         authoring_key_run_id = f"author-{job.id}"
         ttl_seconds = _authoring_ttl_seconds(self.client.name)
-        simulator_env = _with_ephemeral_sandbox_key(
-            _platform_simulator_material(),
-            run_id=authoring_key_run_id,
-            ttl_seconds=ttl_seconds,
+        simulator_env, authoring_key_id, authoring_reading_token = (
+            _require_scoped_model_sandbox_env(
+                _platform_simulator_material(),
+                run_id=authoring_key_run_id,
+                ttl_seconds=ttl_seconds,
+                organization_id=getattr(job, "organization_id", None),
+                user_id=_sandbox_actor_user_id(job),
+            )
         )
 
         allowed_domains = _authoring_egress_domains(
@@ -6958,11 +7246,11 @@ class HostedHarnessGateway:
                     sandbox.delete()
                 except Exception:  # noqa: BLE001 - best-effort cleanup of throwaway sandbox
                     pass
-            from simulate.services.sandbox_ephemeral_key import (
-                revoke_ephemeral_sandbox_key,
+            _revoke_sandbox_credentials(
+                authoring_key_run_id,
+                key_id=authoring_key_id,
+                reading_token=authoring_reading_token,
             )
-
-            revoke_ephemeral_sandbox_key(authoring_key_run_id)
 
     def _raise_for_aborted_launch(
         self,
@@ -7228,11 +7516,7 @@ class HostedHarnessGateway:
             and self._should_retry(attempt, "infrastructure")
         )
         if sandbox is None and not unverified_sandbox_id:
-            from simulate.services.sandbox_ephemeral_key import (
-                revoke_ephemeral_sandbox_key,
-            )
-
-            revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}")
+            _revoke_sandbox_credentials(f"job-{attempt.job_id}")
             job = record_cleanup(
                 attempt.id,
                 provider_ref="",
@@ -7587,12 +7871,13 @@ class HostedHarnessGateway:
             validation=validation,
             reviewed=reviewed,
         )
-        if _launch_may_place_calls(
+        may_call = _launch_may_place_calls(
             runs_entrypoint=runs_entrypoint,
             own_command=own_command,
             validation=validation,
             reads_only=reads_only,
-        ):
+        )
+        if may_call:
             # Platform telephony only for a job whose simulated caller uses it, and only
             # when its steps may place a call. Added before the egress list and the job
             # document are derived from these values.
@@ -7653,7 +7938,11 @@ class HostedHarnessGateway:
                 [
                     *allowed_domains,
                     *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False, job=job
+                        simulator_env,
+                        "",
+                        provider_profile=False,
+                        job=job,
+                        language=_code_agent_runtime_language(payload),
                     ),
                 ]
             )
@@ -7757,7 +8046,9 @@ class HostedHarnessGateway:
         if installs_agent_packages and not certify and not unrestricted:
             try:
                 allowed_domains = _with_package_install_egress(
-                    allowed_domains, max_domains=self.client.max_egress_domains
+                    allowed_domains,
+                    max_domains=self.client.max_egress_domains,
+                    language=_code_agent_runtime_language(payload),
                 )
             except HostedHarnessError as exc:
                 install_egress_error = exc
@@ -7797,6 +8088,7 @@ class HostedHarnessGateway:
         )
         ephemeral_key_run_id = f"job-{job.id}"
         minted_key_id: str | None = None
+        minted_reading_token: str | None = None
         key_handed_off = False
         try:
             dispatch_payload = scope_dispatch_to_rerun(prepared_dispatch)
@@ -8025,12 +8317,34 @@ class HostedHarnessGateway:
 
             # Mint after stale-attempt cleanup and slot/stop checks so deferrals do not
             # orphan keys and superseded cleanup cannot revoke this attempt's key.
-            simulator_env, minted_key_id = _mint_ephemeral_sandbox_key(
-                simulator_env,
-                run_id=ephemeral_key_run_id,
-                ttl_seconds=ttl_seconds,
-                extra_models=(hosted_agent_model,) if hosted_agent_model else (),
-            )
+            if not may_call:
+                simulator_env, minted_key_id, minted_reading_token = (
+                    _require_scoped_model_sandbox_env(
+                        simulator_env,
+                        run_id=ephemeral_key_run_id,
+                        ttl_seconds=ttl_seconds,
+                        organization_id=getattr(job, "organization_id", None),
+                        user_id=_sandbox_actor_user_id(job),
+                        extra_models=(hosted_agent_model,)
+                        if hosted_agent_model
+                        else (),
+                        endpoint_base_url=endpoint_base_url,
+                    )
+                )
+                if minted_reading_token is not None:
+                    launch_spec = _with_allowed_domain(
+                        launch_spec,
+                        _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
+                    )
+            else:
+                simulator_env, minted_key_id = _require_ephemeral_sandbox_key(
+                    simulator_env,
+                    run_id=ephemeral_key_run_id,
+                    ttl_seconds=ttl_seconds,
+                    organization_id=getattr(job, "organization_id", None),
+                    user_id=_sandbox_actor_user_id(job),
+                    extra_models=(hosted_agent_model,) if hosted_agent_model else (),
+                )
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
             sandbox = None
@@ -8472,12 +8786,12 @@ class HostedHarnessGateway:
                 _release_remote_browser_semaphore_best_effort(job)
             raise
         finally:
-            if minted_key_id and not key_handed_off:
-                from simulate.services.sandbox_ephemeral_key import (
-                    revoke_ephemeral_sandbox_key,
+            if (minted_key_id or minted_reading_token) and not key_handed_off:
+                _revoke_sandbox_credentials(
+                    ephemeral_key_run_id,
+                    key_id=minted_key_id,
+                    reading_token=minted_reading_token,
                 )
-
-                revoke_ephemeral_sandbox_key(ephemeral_key_run_id, key_id=minted_key_id)
 
         attempt = capability.attempt
         if checkpoint_fallback_from is not None:
@@ -9223,12 +9537,12 @@ class HostedHarnessGateway:
         except _LaunchCancelled:
             # Activity cancelled (e.g. heartbeat timeout): delete any local sandbox
             # handle without mutating job or attempt state so retry attempt #2 stays clean.
-            if minted_key_id:
-                from simulate.services.sandbox_ephemeral_key import (
-                    revoke_ephemeral_sandbox_key,
+            if minted_key_id or minted_reading_token:
+                _revoke_sandbox_credentials(
+                    ephemeral_key_run_id,
+                    key_id=minted_key_id,
+                    reading_token=minted_reading_token,
                 )
-
-                revoke_ephemeral_sandbox_key(ephemeral_key_run_id, key_id=minted_key_id)
             deleted = False
             if sandbox is not None:
                 try:
@@ -9331,11 +9645,7 @@ class HostedHarnessGateway:
         and, if still not confirmed gone, handed to durable detached-sandbox cleanup so
         even a launch raced by a direct fallback cancel cannot leave a sandbox behind.
         """
-        from simulate.services.sandbox_ephemeral_key import (
-            revoke_ephemeral_sandbox_key,
-        )
-
-        revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}", key_id=ephemeral_key_id)
+        _revoke_sandbox_credentials(f"job-{attempt.job_id}", key_id=ephemeral_key_id)
         deleted = self._delete_stopped_sandbox(attempt, sandbox)
         if not deleted:
             deleted = self._delete_stopped_sandbox(attempt, sandbox)
@@ -9424,12 +9734,20 @@ class HostedHarnessGateway:
         """Start the conversation process beside the job's existing harness process."""
         from simulate.services.harness_designs import design_of
 
-        simulator_env = _with_ephemeral_sandbox_key(
-            _platform_simulator_material(),
-            run_id=f"chat-{conversation.id}",
-            ttl_seconds=_execution_ttl_seconds(
-                job.payload["runtime"], self.client.name
-            ),
+        simulator_env, _chat_in_key_id, _chat_in_reading_token = (
+            _require_scoped_model_sandbox_env(
+                _platform_simulator_material(),
+                run_id=f"chat-{conversation.id}",
+                ttl_seconds=_execution_ttl_seconds(
+                    job.payload["runtime"], self.client.name
+                ),
+                organization_id=(
+                    getattr(conversation, "organization_id", None)
+                    or getattr(job, "organization_id", None)
+                ),
+                user_id=_sandbox_actor_user_id(conversation, job),
+                endpoint_base_url=endpoint_base_url,
+            )
         )
         capability = issue_conversation_capability(
             conversation,
@@ -9925,6 +10243,7 @@ class HostedHarnessGateway:
     ) -> bool:
         """True if the provider confirmed deletion or the sandbox was already gone."""
         if revoke_key:
+            from simulate.services import reading_model_credentials
             from simulate.services.sandbox_ephemeral_key import (
                 revoke_ephemeral_sandbox_key_by_ref,
             )
@@ -9933,6 +10252,12 @@ class HostedHarnessGateway:
                 conversation_id,
                 provider_ref,
                 key_id=ephemeral_key_id,
+                has_other_live_lease=lambda: self._has_other_live_chat_lease(
+                    conversation_id, provider_ref
+                ),
+            )
+            reading_model_credentials.revoke_run_token(
+                f"chat-{conversation_id}",
                 has_other_live_lease=lambda: self._has_other_live_chat_lease(
                     conversation_id, provider_ref
                 ),
@@ -9977,6 +10302,7 @@ class HostedHarnessGateway:
         """Dispose of a sandbox that failed setup after taking the start claim."""
         ref = str(sandbox.id)
         if revoke_key:
+            from simulate.services import reading_model_credentials
             from simulate.services.sandbox_ephemeral_key import (
                 revoke_ephemeral_sandbox_key_by_ref,
             )
@@ -9985,6 +10311,12 @@ class HostedHarnessGateway:
                 conversation_id,
                 ref,
                 key_id=ephemeral_key_id,
+                has_other_live_lease=lambda: self._has_other_live_chat_lease(
+                    conversation_id, ref
+                ),
+            )
+            reading_model_credentials.revoke_run_token(
+                f"chat-{conversation_id}",
                 has_other_live_lease=lambda: self._has_other_live_chat_lease(
                     conversation_id, ref
                 ),
@@ -10141,12 +10473,26 @@ class HostedHarnessGateway:
             raise SandboxCapacityDeferred("chat sandbox waiting for platform capacity")
         chat_key_run_id = f"chat-{conversation.id}"
         minted_chat_key_id: str | None = None
+        minted_chat_reading_token: str | None = None
         try:
-            simulator_env, minted_chat_key_id = _mint_ephemeral_sandbox_key(
-                simulator_env,
-                run_id=chat_key_run_id,
-                ttl_seconds=ttl_seconds,
+            simulator_env, minted_chat_key_id, minted_chat_reading_token = (
+                _require_scoped_model_sandbox_env(
+                    simulator_env,
+                    run_id=chat_key_run_id,
+                    ttl_seconds=ttl_seconds,
+                    organization_id=(
+                        getattr(conversation, "organization_id", None)
+                        or getattr(job, "organization_id", None)
+                    ),
+                    user_id=_sandbox_actor_user_id(conversation, job),
+                    endpoint_base_url=endpoint_base_url,
+                )
             )
+            if minted_chat_reading_token is not None:
+                launch_spec = _with_allowed_domain(
+                    launch_spec,
+                    _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
+                )
             with slot_lease_heartbeat(
                 chat_slot.id, acquiring=True, lease_seconds=ACQUIRING_LEASE_SECONDS
             ):
@@ -10155,12 +10501,12 @@ class HostedHarnessGateway:
                     timeout=self.client.create_timeout_seconds,
                 )
         except SandboxCapacityError as exc:
-            if minted_chat_key_id:
-                from simulate.services.sandbox_ephemeral_key import (
-                    revoke_ephemeral_sandbox_key,
+            if minted_chat_key_id or minted_chat_reading_token:
+                _revoke_sandbox_credentials(
+                    chat_key_run_id,
+                    key_id=minted_chat_key_id,
+                    reading_token=minted_chat_reading_token,
                 )
-
-                revoke_ephemeral_sandbox_key(chat_key_run_id, key_id=minted_chat_key_id)
             if exc.unverified_sandbox_id:
                 activate_slot(
                     chat_slot.id,
@@ -10177,12 +10523,12 @@ class HostedHarnessGateway:
                 str(exc), retry_after_seconds=float(exc.retry_after_seconds or 5.0)
             ) from exc
         except BaseException as exc:
-            if minted_chat_key_id:
-                from simulate.services.sandbox_ephemeral_key import (
-                    revoke_ephemeral_sandbox_key,
+            if minted_chat_key_id or minted_chat_reading_token:
+                _revoke_sandbox_credentials(
+                    chat_key_run_id,
+                    key_id=minted_chat_key_id,
+                    reading_token=minted_chat_reading_token,
                 )
-
-                revoke_ephemeral_sandbox_key(chat_key_run_id, key_id=minted_chat_key_id)
             unverified_id = getattr(exc, "unverified_sandbox_id", None)
             if unverified_id:
                 activate_slot(
@@ -10341,6 +10687,12 @@ class HostedHarnessGateway:
             return capability.lease
         finally:
             if not started:
+                if minted_chat_reading_token:
+                    from simulate.services import reading_model_credentials
+
+                    reading_model_credentials.revoke_run_token(
+                        chat_key_run_id, expected_token=minted_chat_reading_token
+                    )
                 if capability is None:
                     self._discard_unclaimed_sandbox(
                         conversation,
@@ -14150,11 +14502,7 @@ class HostedHarnessGateway:
                     absent = True
         if after_provider_cleanup is not None:
             after_provider_cleanup()
-        from simulate.services.sandbox_ephemeral_key import (
-            revoke_ephemeral_sandbox_key,
-        )
-
-        revoke_ephemeral_sandbox_key(f"job-{attempt.job_id}")
+        _revoke_sandbox_credentials(f"job-{attempt.job_id}")
         job = record_cleanup(
             attempt.id,
             provider_ref=str(attempt.provider_ref),

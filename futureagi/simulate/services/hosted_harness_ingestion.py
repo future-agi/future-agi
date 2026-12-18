@@ -493,7 +493,6 @@ def ingest_result_receipt(
                 "scenario_id does not match scenario execution",
                 status_code=403,
             )
-        _assert_receipt_artifacts(attempt.job, body)
         receipt_filter = {"job": attempt.job}
         if execution is not None:
             receipt_filter["execution"] = execution
@@ -505,26 +504,26 @@ def ingest_result_receipt(
             .filter(**receipt_filter)
             .first()
         )
+        if existing and existing.digest == supplied_digest:
+            # Same-digest receipt delivery is a cheap no-op unless repair is
+            # requested, a late authoring output changed the resolved
+            # contract modality after the initial projection was stored, or
+            # offline replay recovered media the call has not linked yet.
+            if (
+                repair_existing
+                or _receipt_needs_modality_repair(allocation, body)
+                or _receipt_needs_recovered_media(allocation, recovered_artifact_ids)
+            ):
+                _assert_receipt_artifacts(attempt.job, body)
+                _apply_receipt_to_call(
+                    allocation, body, recovered_artifact_ids=recovered_artifact_ids
+                )
+                update_execution_counts(attempt.job)
+            if replay_usage:
+                transaction.on_commit(lambda: replay_harness_usage(attempt))
+            return existing, False
+        _assert_receipt_artifacts(attempt.job, body)
         if existing:
-            if existing.digest == supplied_digest:
-                # Same-digest receipt delivery is a cheap no-op unless repair is
-                # requested, a late authoring output changed the resolved
-                # contract modality after the initial projection was stored, or
-                # offline replay recovered media the call has not linked yet.
-                if (
-                    repair_existing
-                    or _receipt_needs_modality_repair(allocation, body)
-                    or _receipt_needs_recovered_media(
-                        allocation, recovered_artifact_ids
-                    )
-                ):
-                    _apply_receipt_to_call(
-                        allocation, body, recovered_artifact_ids=recovered_artifact_ids
-                    )
-                    update_execution_counts(attempt.job)
-                if replay_usage:
-                    transaction.on_commit(lambda: replay_harness_usage(attempt))
-                return existing, False
             if existing.attempt_number >= attempt.attempt_number:
                 raise HostedHarnessError(
                     "receipt_conflict",

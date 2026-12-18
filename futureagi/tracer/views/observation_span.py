@@ -5208,9 +5208,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
         Returns:
             spans/voiceCalls: distinct span_attributes keys
-            traces:           trace fields + spans.<n>.<key>
-            sessions:         session fields + traces.<i>.<trace_field>
-                              + traces.<i>.spans.<j>.<key>
+            traces:           trace fields + spans.<n> + spans.<n>.<key>
+            sessions:         session fields + traces.<i> + traces.<i>.<trace_field>
+                              + traces.<i>.spans.<j> + traces.<i>.spans.<j>.<key>
 
         Indexed positions are sized to the project's observed maxes;
         ordering of ``traces.<i>`` / ``spans.<n>`` slots is decided at
@@ -5483,12 +5483,14 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         *,
         max_spans: int | None = None,
     ) -> list:
-        """Trace-level paths: trace fields + ``spans.<n>.<key>`` for each
-        index up to the observed max spans-per-trace."""
+        """Trace-level paths: trace fields + ``spans.<n>`` and
+        ``spans.<n>.<key>`` for each index up to the observed max
+        spans-per-trace."""
         paths = list(self._TRACE_PUBLIC_FIELDS)
         if max_spans is None:
             max_spans = self._max_spans_per_trace(project_id)
         for i in range(max_spans):
+            paths.append(f"spans.{i}")
             for field in self._SPAN_PUBLIC_FIELDS:
                 paths.append(f"spans.{i}.{field}")
             for key in span_attribute_keys:
@@ -5505,7 +5507,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     ) -> list:
         """Session-level paths: session fields, the whole conversation
         (``transcript``, and ``transcript_full`` with tool calls) +
-        ``traces.<i>.<trace_field>`` + ``traces.<i>.spans.<j>.<key>`` up to
+        ``traces.<i>`` + ``traces.<i>.<trace_field>`` +
+        ``traces.<i>.spans.<j>`` + ``traces.<i>.spans.<j>.<key>`` up to
         the observed max traces-per-session and spans-per-trace."""
         from tracer.utils.eval import (
             SESSION_FULL_TRANSCRIPT_FIELD,
@@ -5522,9 +5525,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         if max_spans is None:
             max_spans = self._max_spans_per_trace(project_id)
         for i in range(max_traces):
+            paths.append(f"traces.{i}")
             for trace_field in self._TRACE_PUBLIC_FIELDS:
                 paths.append(f"traces.{i}.{trace_field}")
             for j in range(max_spans):
+                paths.append(f"traces.{i}.spans.{j}")
                 for field in self._SPAN_PUBLIC_FIELDS:
                     paths.append(f"traces.{i}.spans.{j}.{field}")
                 for key in span_attribute_keys:
