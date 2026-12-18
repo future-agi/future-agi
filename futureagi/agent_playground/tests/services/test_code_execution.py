@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import importlib.util
 import json
+import os
 import re
 import socket
 import sys
@@ -505,6 +506,14 @@ class TestProgramsOnExecutorScript:
         # address space than the fallback allows, so Node could not start.
         monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 4096)
         monkeypatch.setattr(executor, "FALLBACK_NODE_AS_MB", 64 * 1024)
+        # /execute refuses callers without the deployment's bearer token.
+        monkeypatch.setattr(executor, "API_TOKEN", "test-token")
+        # The egress policy needs root and nftables; the script contract does not.
+        monkeypatch.setattr(executor, "_prepare_network", lambda: None)
+        monkeypatch.setattr(executor, "_network_command", lambda argv: argv)
+        # The fallback drops to EVAL_UID; run as the test user instead of root.
+        monkeypatch.setattr(executor, "FALLBACK_ALLOWED", True)
+        monkeypatch.setattr(executor, "EVAL_UID", os.getuid())
 
         def call(
             code: str, input_data: dict[str, Any], language: str, timeout: int
@@ -517,7 +526,10 @@ class TestProgramsOnExecutorScript:
                 "timeout": timeout,
             }
             request = types.SimpleNamespace(
-                bounded_stream=BytesIO(json.dumps(body).encode())
+                bounded_stream=BytesIO(json.dumps(body).encode()),
+                get_header=lambda name: (
+                    "Bearer test-token" if name == "Authorization" else None
+                ),
             )
             response = types.SimpleNamespace(media=None)
             executor.ExecuteResource().on_post(request, response)
