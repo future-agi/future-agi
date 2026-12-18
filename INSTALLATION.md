@@ -1159,9 +1159,19 @@ Image by image (ports, users, health checks, sizes): [Container images](https://
 
 The one-shot jobs (`postgres-schema-bootstrap`, `clickhouse-native-bootstrap`,
 `clickhouse-cdc-bootstrap`, `metrics-schema-bootstrap`, `peerdb-temporal-init`,
-`peerdb-init` and four for the catalog) set up the schema, the mirrors and the
-catalog, then exit. `metrics-schema-bootstrap` changes nothing unless
-`METRICS_ENABLED=1` is set in `.env`.
+`peerdb-init`, `post-rollout-reconcile` and four for the catalog) set up the
+schema, the mirrors and the catalog, then exit. `metrics-schema-bootstrap`
+changes nothing unless `METRICS_ENABLED=1` is set in `.env`.
+
+`post-rollout-reconcile` runs after the backend, the workers and fi-collector
+have started. It encrypts at rest credentials that earlier releases stored in
+plaintext (API key secrets, monitor delivery URLs, and Model Hub provider
+credentials with `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true`). The UI starts
+once it has finished, and on a fresh install or a restart it finds nothing to
+do. If fi-collector is built from the checkout, start the stack with
+`docker compose up -d --build` (as `./bin/install` does) so that it runs this
+release too; if a fi-collector runs outside this Compose project, update it to
+this release before `docker compose up`.
 
 ---
 

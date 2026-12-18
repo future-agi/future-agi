@@ -841,6 +841,36 @@ $COMPOSE pull
 # database migrations needs step 1, and step 6 is a no-op unless
 # METRICS_ENABLED=1); `run --rm` starts nothing else
 $COMPOSE up -d --no-build --wait --wait-timeout 1200
+# once every backend, worker and fi-collector (including any outside this
+# Compose project) runs the release: the post-rollout step
+$COMPOSE run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python post-rollout-reconcile manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+The overlay's `post-rollout-reconcile` job only reports the seal status of API
+key secrets. The post-rollout step above encrypts at rest the credentials
+earlier releases kept in plaintext (API key secrets and monitor delivery URLs),
+and earlier releases cannot read the result. It prints one JSON summary and is
+idempotent, so running it again changes nothing. Before a later rollback, see
+[update/README.md](update/README.md#roll-back).
+
+The step leaves Model Hub provider credentials in their current format, which
+this release reads either way. It encrypts them only when
+`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` reaches it, and production
+containers do not take that setting from `deploy/.env.production`. To include
+them, add `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` to the post-rollout
+command above. Before a later rollback to an earlier release, convert them back
+to the format earlier releases read:
+
+```bash
+$COMPOSE run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python post-rollout-reconcile manage.py encrypt_provider_credentials --reverse
 ```
 
 Do not run `up` (or `deploy/setup.sh`) between the pin and the initialization:
@@ -882,7 +912,10 @@ git fetch --tags && git checkout vX.Y.Z
 # the release's initialization jobs, run with the Compose command apply --stage
 # prints (this install's env file and compose files), as above
 ./bin/update --production apply
+# then the post-rollout step of "Upgrading a production install" above
 ```
+
+After `apply`, run the post-rollout step above with the same Compose command.
 
 A plain `--production apply` with nothing staged is refused before the backup.
 `apply --stage` prints the Compose command to run the jobs with; use it rather
