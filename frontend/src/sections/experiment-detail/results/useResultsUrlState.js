@@ -21,7 +21,6 @@ import {
 //             (`and(...)` of `op(field, value)`); ANDed with the movement
 //             pills' expression in the read
 //   sort      §3.10.6 sort string
-//   metric    originating/focused metric key (e.g. from leaderboard compare links)
 //   row, run, dtab, trial   the result drawer
 // R2 (read through readR2Params; the keys above keep their meaning):
 //   vs        the drawer's right-hand trace: `<runId>`, `<runId>@<trial>`,
@@ -117,7 +116,6 @@ export function readResultsState(searchParams) {
     pills: parsePills(get("filters")),
     filter: (get("filter") ?? "").trim(),
     sort: offeredSort(get("sort") || "order"),
-    metric: (get("metric") ?? "").trim() || null,
     row: get("row") || null,
     run: get("run") || null,
     dtab: get("dtab") || "compare",
