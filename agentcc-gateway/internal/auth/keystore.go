@@ -45,7 +45,7 @@ type APIKey struct {
 	Owner               string            `json:"owner"`
 	Status              string            `json:"status"`   // active, revoked, expired
 	KeyType             string            `json:"key_type"` // "byok" or "managed"
-	Source              string            `json:"source"`   // "config", "sync" (control plane), or "delegated" (in-process only)
+	Source              string            `json:"source"`   // "config", "sync" (control plane), "ephemeral", or "delegated" (in-process only)
 	AllowedModels       []string          `json:"allowed_models,omitempty"`
 	AllowedProviders    []string          `json:"allowed_providers,omitempty"`
 	AllowedIPs          []string          `json:"allowed_ips,omitempty"`
@@ -1458,7 +1458,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 		return 0, 0, false
 	}
 	ks.appliedPullSeq = p.seq
-	removed, kept = ks.clearCompleteEmptyLocked(p)
+	removed, kept = ks.clearCompleteEmptyLocked(p, ks.now())
 	return removed, kept, true
 }
 
@@ -1483,11 +1483,12 @@ func (ks *KeyStore) applyCompleteEmptyPull(p KeySyncPull, fetchedAt time.Time, s
 	if ks.controlPlane && ks.latched733 {
 		ks.dropUnownedSyncedLocked()
 	}
-	removed, kept = ks.clearCompleteEmptyLocked(p)
+	removed, kept = ks.clearCompleteEmptyLocked(p, fetchedAt)
 	return removed, kept, true
 }
 
-func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) {
+func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull, now time.Time) (removed, kept int) {
+	ks.pruneExpiredEphemeralLocked(now)
 	for hash, key := range ks.byHash {
 		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
 			delete(ks.byHash, hash)

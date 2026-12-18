@@ -106,3 +106,86 @@ func TestEphemeralSandboxKeyFromDjangoMetadataOnControlPlane(t *testing.T) {
 		t.Fatal("RL sandbox key was dropped by a key sync that does not list it")
 	}
 }
+
+func TestEphemeralKeySurvivesControlPlaneSyncPastGraceAndPrunesOnEmptyPull(t *testing.T) {
+	now := time.Now().UTC()
+	ks := NewKeyStore(config.AuthConfig{Enabled: true}, true)
+	ks.SetClock(func() time.Time { return now })
+
+	liveExpiry := now.Add(2 * time.Hour)
+	liveKey, liveRaw := ks.CreateExpiring(
+		"sandbox-job-1",
+		"simulate-sandbox",
+		[]string{"vertex_ai/gemini-3.7-flash"},
+		nil,
+		map[string]string{
+			"ephemeral":    "true",
+			"org_id":       "org-a",
+			"workspace_id": "ws-a",
+			"user_id":      "sandbox:job-1",
+		},
+		"off",
+		&liveExpiry,
+	)
+	if liveKey == nil || liveKey.Source != "ephemeral" {
+		t.Fatalf("expected ephemeral live key, got %+v", liveKey)
+	}
+	unlistedSynced, _ := ks.Create("unlisted-sync", "person", nil, nil, map[string]string{
+		"org_id":  "org-a",
+		"user_id": "user-1",
+	})
+	if unlistedSynced == nil {
+		t.Fatal("expected control-plane store to create unlisted sync key")
+	}
+
+	now = now.Add(config.DefaultKeySyncGrace + time.Minute)
+	pull733(t, ks, map[string]interface{}{
+		"status": true,
+		"result": []map[string]interface{}{{
+			"id":       "listed-1",
+			"key_hash": HashKey("sk-listed-1"),
+			"metadata": map[string]string{"org_id": "org-a", "user_id": "user-1"},
+		}},
+		"config_conflicts": []string{},
+		"snapshot":         map[string]interface{}{"complete": true, "issued_ever": 1},
+	})
+	if ks.Get(liveKey.ID) == nil || ks.Authenticate(liveRaw) == nil {
+		t.Fatal("live ephemeral key was dropped by control-plane sync past grace window")
+	}
+	if ks.Get(unlistedSynced.ID) != nil {
+		t.Fatal("unlisted non-ephemeral sync key was not dropped past grace window")
+	}
+
+	shortExpiry := now.Add(time.Minute)
+	expiredKey, expiredRaw := ks.CreateExpiring(
+		"sandbox-expired",
+		"simulate-sandbox",
+		nil,
+		nil,
+		map[string]string{
+			"ephemeral": "true",
+			"org_id":    "org-a",
+			"user_id":   "sandbox:expired",
+		},
+		"off",
+		&shortExpiry,
+	)
+	if expiredKey == nil {
+		t.Fatal("expected short-lived ephemeral key to be created")
+	}
+
+	now = now.Add(2 * time.Minute)
+	pull733(t, ks, map[string]interface{}{
+		"status":           true,
+		"result":           []interface{}{},
+		"complete":         true,
+		"config_conflicts": []string{},
+		"snapshot":         map[string]interface{}{"complete": true, "issued_ever": 1},
+	})
+	if ks.Get(liveKey.ID) == nil || ks.Authenticate(liveRaw) == nil {
+		t.Fatal("live ephemeral key was dropped by complete empty control-plane sync")
+	}
+	if ks.Get(expiredKey.ID) != nil || ks.Lookup(expiredRaw) != nil {
+		t.Fatal("expired ephemeral key was not pruned by complete empty control-plane sync")
+	}
+}
