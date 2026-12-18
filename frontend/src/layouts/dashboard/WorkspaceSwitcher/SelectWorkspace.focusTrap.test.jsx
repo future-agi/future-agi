@@ -13,7 +13,12 @@ const switchCalls = [];
 vi.mock("src/utils/axios", () => ({
   default: {
     post: (url, body, config) => {
-      switchCalls.push({ url, body, signal: config?.signal });
+      switchCalls.push({
+        url,
+        body,
+        headers: config?.headers,
+        signal: config?.signal,
+      });
       return new Promise(() => {});
     },
     defaults: { headers: { common: {} } },
@@ -88,6 +93,8 @@ describe("SelectWorkspace inside the account menu", () => {
       old_workspace_id: "ws-a",
       new_workspace_id: "ws-b",
     });
+    // The destination is the request's workspace (AUTH-E2E-002 requestScope).
+    expect(switchCalls[0].headers).toEqual({ "X-Workspace-Id": "ws-b" });
     expect(switchCalls[0].signal.aborted).toBe(false);
     expect(screen.getByRole("status")).toHaveTextContent(
       "Switching to Workspace B",
