@@ -367,10 +367,14 @@ def _persist_call_record_chunk(
 ) -> None:
     """Atomically bulk-insert a chunk of CallExecution and CreateCallExecution rows."""
     with transaction.atomic():
-        call_execution_model.objects.bulk_create(call_executions, batch_size=batch_size)
-        create_call_execution_model.objects.bulk_create(
-            create_call_executions, batch_size=batch_size
-        )
+        if call_executions:
+            call_execution_model.objects.bulk_create(
+                call_executions, batch_size=batch_size
+            )
+        if create_call_executions:
+            create_call_execution_model.objects.bulk_create(
+                create_call_executions, batch_size=batch_size
+            )
 
 
 def _emit_chunk_heartbeat(processed: int, total: int) -> None:
@@ -454,6 +458,13 @@ async def create_call_execution_records(
             )
             existing_calls_by_key.setdefault(key, str(existing_id))
 
+        existing_create_call_ids: set[str] = set()
+        if existing_calls_by_key:
+            async for existing_ce_id in CreateCallExecution.objects.filter(
+                call_execution__test_execution_id=input.test_execution_id,
+            ).values_list("call_execution_id", flat=True):
+                existing_create_call_ids.add(str(existing_ce_id))
+
         # Prefetch all referenced scenarios in one scoped query.
         scenario_ids = [s["id"] for s in input.scenarios if s.get("id") is not None]
         scenarios_by_id: dict[str, Any] = {}
@@ -483,7 +494,7 @@ async def create_call_execution_records(
 
         async def _flush_pending(heartbeater: Any) -> None:
             nonlocal newly_created
-            if not pending_call_executions:
+            if not pending_call_executions and not pending_create_calls:
                 return
             chunk_calls = pending_call_executions[:]
             chunk_creates = pending_create_calls[:]
@@ -514,6 +525,7 @@ async def create_call_execution_records(
                 scenario_id_str = str(scenario_data["id"])
                 scenario = scenarios_by_id.get(scenario_id_str)
                 if scenario is None:
+                    await _flush_pending(heartbeater)
                     scenario = await Scenarios.objects.select_related(
                         "simulator_agent",
                         "dataset",
@@ -533,7 +545,11 @@ async def create_call_execution_records(
                     r
                     for r in row_ids
                     if r is not None
-                    and (scenario_id_str, str(r)) not in existing_calls_by_key
+                    and (
+                        (scenario_id_str, str(r)) not in existing_calls_by_key
+                        or existing_calls_by_key[(scenario_id_str, str(r))]
+                        not in existing_create_call_ids
+                    )
                     and (scenario_id_str, str(r)) not in seen_keys
                 ]
                 existing_row_ids, row_data_by_id = await _prefetch_row_data(
@@ -548,7 +564,10 @@ async def create_call_execution_records(
                     seen_keys.add(dedup_key)
 
                     existing_call_id = existing_calls_by_key.get(dedup_key)
-                    if existing_call_id is not None:
+                    if (
+                        existing_call_id is not None
+                        and existing_call_id in existing_create_call_ids
+                    ):
                         call_ids.append(existing_call_id)
                         continue
 
@@ -606,15 +625,19 @@ async def create_call_execution_records(
                             call_metadata["row_id"] = row_id
                             call_metadata["row_data"] = row_data
 
-                        call_execution = CallExecution(
-                            id=uuid.uuid4(),
-                            test_execution=test_execution,
-                            scenario=scenario,
-                            phone_number=call_execution_phone_number,
-                            status=CallExecution.CallStatus.PENDING,
-                            row_id=row_id,
-                            call_metadata=call_metadata,
-                            agent_version=agent_version,
+                        call_execution = (
+                            None
+                            if existing_call_id is not None
+                            else CallExecution(
+                                id=uuid.uuid4(),
+                                test_execution=test_execution,
+                                scenario=scenario,
+                                phone_number=call_execution_phone_number,
+                                status=CallExecution.CallStatus.PENDING,
+                                row_id=row_id,
+                                call_metadata=call_metadata,
+                                agent_version=agent_version,
+                            )
                         )
 
                         # Generate system prompt using dynamic prompt builder
@@ -645,18 +668,30 @@ async def create_call_execution_records(
                         #    (test_monitor only processes REGISTERED status)
                         # 2. Stays ONGOING during entire call execution
                         # 3. Updated to COMPLETED/FAILED/CANCELLED by persist_call_result activity
-                        create_call_execution = CreateCallExecution(
-                            call_execution=call_execution,
-                            phone_number_id=phone_number_id,
-                            to_number=call_execution_phone_number,
-                            system_prompt=system_prompt,
-                            metadata=metadata,
-                            voice_settings=voice_settings,
-                            status=CreateCallExecution.CallStatus.ONGOING,
-                        )
-
-                        pending_call_executions.append(call_execution)
-                        pending_create_calls.append(create_call_execution)
+                        if call_execution is not None:
+                            create_call_execution = CreateCallExecution(
+                                call_execution=call_execution,
+                                phone_number_id=phone_number_id,
+                                to_number=call_execution_phone_number,
+                                system_prompt=system_prompt,
+                                metadata=metadata,
+                                voice_settings=voice_settings,
+                                status=CreateCallExecution.CallStatus.ONGOING,
+                            )
+                            pending_call_executions.append(call_execution)
+                            pending_create_calls.append(create_call_execution)
+                        else:
+                            create_call_execution = CreateCallExecution(
+                                call_execution_id=existing_call_id,
+                                phone_number_id=phone_number_id,
+                                to_number=call_execution_phone_number,
+                                system_prompt=system_prompt,
+                                metadata=metadata,
+                                voice_settings=voice_settings,
+                                status=CreateCallExecution.CallStatus.ONGOING,
+                            )
+                            pending_create_calls.append(create_call_execution)
+                            call_ids.append(existing_call_id)
 
                     except Exception as e:
                         activity.logger.error(
@@ -664,7 +699,10 @@ async def create_call_execution_records(
                         )
                         # Continue with other records
 
-                    if len(pending_call_executions) >= _CALL_RECORD_BATCH_SIZE:
+                    if (
+                        max(len(pending_call_executions), len(pending_create_calls))
+                        >= _CALL_RECORD_BATCH_SIZE
+                    ):
                         await _flush_pending(heartbeater)
 
             await _flush_pending(heartbeater)

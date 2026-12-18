@@ -150,6 +150,18 @@ def _build_harness(row_ids, cells_by_row=None, *, fail_on_chunk=None):
                 setattr(self, k, v)
 
     class _CreateCallManager:
+        def filter(self, **kwargs):
+            matched_ids = [
+                getattr(c, "call_execution_id", None)
+                or (c.call_execution.id if getattr(c, "call_execution", None) else None)
+                for c in stored_creates
+            ]
+            return SimpleNamespace(
+                values_list=lambda *fields, **kw: _AsyncIter(
+                    [cid for cid in matched_ids if cid is not None]
+                )
+            )
+
         async def acreate(self, **kwargs):
             raise AssertionError(
                 "CreateCallExecution.objects.acreate must not be called"
@@ -396,3 +408,81 @@ def test_mid_loop_chunk_failure_propagates_and_retry_recovers_all_calls():
     assert len(second.call_ids) == 700
     assert len(state.stored_calls) == 700
     assert len(state.stored_creates) == 700
+
+
+def test_existing_call_without_create_call_execution_backfills_create_record():
+    """An existing CallExecution lacking a CreateCallExecution gets its CreateCallExecution row."""
+    state = _build_harness([])
+    existing_call = SimpleNamespace(
+        id=uuid.uuid4(),
+        test_execution=state.te_obj,
+        scenario_id=state.scenario_id,
+        row_id=None,
+    )
+    state.stored_calls.append(existing_call)
+
+    out = _run_activity(state, [])
+
+    assert out.error is None
+    assert out.call_ids == [str(existing_call.id)]
+    assert len(state.stored_calls) == 1
+    assert len(state.stored_creates) == 1
+    assert str(state.stored_creates[0].call_execution_id) == str(existing_call.id)
+
+
+def test_missing_second_scenario_flushes_earlier_in_scope_scenario_before_error():
+    """Earlier valid scenarios are flushed before an out-of-scope scenario raises."""
+    state = _build_harness([])
+    other_scenario_id = uuid.uuid4()
+
+    orig_mgr = state.modules["simulate.models"].Scenarios.objects
+
+    class _ScopedMgr:
+        def filter(self, *args, **kwargs):
+            return orig_mgr.filter(*args, **kwargs)
+
+        def select_related(self, *args):
+            async def _aget(*_a, **_kw):
+                raise LookupError("Scenarios matching query does not exist.")
+
+            return SimpleNamespace(aget=_aget)
+
+    state.modules["simulate.models"].Scenarios.objects = _ScopedMgr()
+
+    fake_logger = SimpleNamespace(
+        info=lambda *a, **kw: None,
+        debug=lambda *a, **kw: None,
+        warning=lambda msg, *a, **kw: state.warnings.append(str(msg)),
+        error=lambda *a, **kw: None,
+        exception=lambda *a, **kw: None,
+    )
+    inp = SimpleNamespace(
+        test_execution_id=str(state.test_exec_id),
+        scenarios=[
+            {"id": str(state.scenario_id), "row_ids": []},
+            {"id": str(other_scenario_id), "row_ids": []},
+        ],
+    )
+    with (
+        patch.dict(sys.modules, state.modules),
+        patch.object(te_mod, "close_old_connections"),
+        patch.object(
+            te_mod, "transaction", SimpleNamespace(atomic=lambda: nullcontext())
+        ),
+        patch.object(
+            te_mod,
+            "activity",
+            SimpleNamespace(
+                logger=fake_logger,
+                heartbeat=lambda *args: state.heartbeats.append(args),
+                in_activity=lambda: True,
+            ),
+        ),
+    ):
+        out = asyncio.run(te_mod.create_call_execution_records(inp))
+
+    assert out.error is not None
+    assert "does not exist" in out.error
+    assert len(state.stored_calls) == 1
+    assert state.stored_calls[0].scenario_id == state.scenario_id
+    assert len(state.stored_creates) == 1
