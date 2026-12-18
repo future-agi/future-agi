@@ -4,7 +4,7 @@ import { Box, Link, Typography } from "@mui/material";
 import { metricTitle } from "./metricDisplay";
 
 export const LEADERBOARD_DOCS_URL =
-  "https://docs.futureagi.com/docs/leaderboards";
+  "https://docs.futureagi.com/docs/evaluation/guides/leaderboards";
 
 /**
  * Point-of-use explanation of leaderboard run eligibility, score provenance,
