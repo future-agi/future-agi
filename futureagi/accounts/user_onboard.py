@@ -265,6 +265,24 @@ def create_image_dataset(organization_id, user_id):
         raise
 
 
+def _seed_demo_run(experiment, user_id):
+    """Best effort: a failed run seed must not lose the demo dataset itself."""
+    from accounts.demo_experiment_run import seed_demo_experiment_run
+
+    user = User.objects.filter(id=user_id).first()
+    if user is None:
+        logger.warning(
+            "demo_run_seed_skipped_no_user", experiment_id=str(experiment.id)
+        )
+        return None
+    try:
+        with transaction.atomic():
+            return seed_demo_experiment_run(experiment, user)
+    except Exception:
+        logger.exception("demo_run_seed_failed", experiment_id=str(experiment.id))
+        return None
+
+
 def upload_demo_dataset(organization_id, user_id):
     try:
         organization = Organization.objects.get(id=organization_id)
@@ -1054,6 +1072,10 @@ Include a brief note explaining how your answer connects to the context.
                             logger.exception(
                                 f"Error creating experiment cell for row {i}, column {old_exp_col_id}: {exp_cell_exc}"
                             )
+            # --- Record the demo experiment as a tracked run ---
+            # Runs catalogues and leaderboards read ExperimentRun rows only;
+            # the legacy experiment rows above stay for the Experiments tab.
+            _seed_demo_run(experiment, user_id)
             create_image_dataset(organization_id, user_id)
         else:
             logger.error(
