@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.18.0",
-    "sha256": "3ca612a54ec564375a286decbbce8a6ee016f1503117dfdd09e139e08e3e99fd"
+    "version": "2026.12.17.1",
+    "sha256": "b28040debf37de38ddfea4bea900d6b0da485acebbdd33cb57a615c38e878e7f"
   },
   "servers": [
     {
@@ -14686,7 +14686,7 @@
       }
     },
     {
-      "catalogRef": "gmail/futureagi-rest@2.0.0",
+      "catalogRef": "gmail/futureagi-rest@1.1.1",
       "app": "gmail",
       "provider": "futureagi-rest",
       "default": true,
@@ -14705,7 +14705,7 @@
       "server": {
         "url": "https://{connectorsHost}/gmail/mcp",
         "transport": "http",
-        "catalog_ref": "gmail/futureagi-rest@2.0.0"
+        "catalog_ref": "gmail/futureagi-rest@1.1.1"
       }
     },
     {
@@ -18184,7 +18184,7 @@
       }
     },
     {
-      "catalogRef": "jira/futureagi-rest@2.1.0",
+      "catalogRef": "jira/futureagi-rest@2.0.1",
       "app": "jira",
       "provider": "futureagi-rest",
       "default": true,
@@ -18214,7 +18214,7 @@
       "server": {
         "url": "https://{connectorsHost}/jira/mcp",
         "transport": "http",
-        "catalog_ref": "jira/futureagi-rest@2.1.0"
+        "catalog_ref": "jira/futureagi-rest@2.0.1"
       }
     },
     {
@@ -36171,7 +36171,7 @@
       }
     },
     {
-      "catalogRef": "twilio/futureagi-rest@1.1.0",
+      "catalogRef": "twilio/futureagi-rest@1.0.1",
       "app": "twilio",
       "provider": "futureagi-rest",
       "default": true,
@@ -36189,7 +36189,7 @@
       "server": {
         "url": "https://{connectorsHost}/twilio/mcp",
         "transport": "http",
-        "catalog_ref": "twilio/futureagi-rest@1.1.0"
+        "catalog_ref": "twilio/futureagi-rest@1.0.1"
       }
     },
     {
