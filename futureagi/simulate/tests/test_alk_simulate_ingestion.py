@@ -13392,8 +13392,10 @@ class TestSilentTextRerunAndErroredAlkIngestion:
         )
 
     def test_alk_followup_patch_keeps_silent_withhold_with_transcript(
-        self, auth_client, text_run_test
+        self, auth_client, api_client, text_run_test
     ):
+        from django.test import override_settings
+
         from simulate.utils.processing_outcomes import (
             HARNESS_VERDICT_WITHHELD_KEY,
             SILENT_AGENT_SKIP_REASON,
@@ -13430,14 +13432,19 @@ class TestSilentTextRerunAndErroredAlkIngestion:
             call.call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
         )
 
-        followup_resp = auth_client.patch(
-            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
-            {
-                "status": "completed",
-                "transcript": [],
-            },
-            format="json",
-        )
+        # Follow-up patches on finished calls are accepted only from the trusted
+        # internal runner, which must not drop the silent-agent withhold when a
+        # customer-only transcript is already persisted.
+        api_client.credentials(HTTP_AUTHORIZATION="Bearer hosted-runner-secret")
+        with override_settings(INTERNAL_API_SECRET="hosted-runner-secret"):
+            followup_resp = api_client.patch(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+                {
+                    "status": "completed",
+                    "transcript": [],
+                },
+                format="json",
+            )
         assert followup_resp.status_code == 200, followup_resp.content
         call.refresh_from_db()
         assert call.call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY) is True
