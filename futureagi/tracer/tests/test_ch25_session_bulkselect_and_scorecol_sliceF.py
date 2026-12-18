@@ -590,28 +590,42 @@ class TestSessionBulkSelectAndScoreColSliceF:
         from tracer.models.trace_session import TraceSession
 
         with django_db_blocker.unblock():
-            org = Organization.objects.first()
-            if org is None:
-                pytest.skip("no Organization in pg-test for the Site-2 fixture")
-            # Fetch only the id column — pg-test's snapshot predates some
-            # accounts_user columns the baked model declares (e.g.
-            # last_timezone), so a full-row fetch would 500 on UndefinedColumn.
-            user_ids = list(User.objects.values_list("id", flat=True)[:2])
-            if len(user_ids) < 2:
-                pytest.skip("need 2 Users in pg-test for the Site-2 fixture")
-            annot_hist_id, annot_new_id = user_ids[0], user_ids[1]
-
-            project = Project.objects.create(
-                organization=org,
-                name=f"sliceF-scorecol-{uuid.uuid4().hex[:8]}",
-                model_type="GenerativeLLM",
-                trace_type="observe",
-                source=ProjectSourceChoices.PROTOTYPE.value,
-            )
+            created_org = False
+            created_user_ids: list = []
+            org = None
+            project = None
             netnew_session_id = uuid.uuid4()  # NO trace_session row exists for it
             hist_score_id = uuid.uuid4()
             netnew_score_id = uuid.uuid4()
             try:
+                org = Organization.objects.first()
+                if org is None:
+                    org = Organization.objects.create(
+                        name=f"sliceF-scorecol-org-{uuid.uuid4().hex[:8]}"
+                    )
+                    created_org = True
+                # Fetch only the id column — pg-test's snapshot predates some
+                # accounts_user columns the baked model declares (e.g.
+                # last_timezone), so a full-row fetch would 500 on UndefinedColumn.
+                user_ids = list(User.objects.values_list("id", flat=True)[:2])
+                while len(user_ids) < 2:
+                    tag = uuid.uuid4().hex[:8]
+                    user = User.objects.create_user(
+                        email=f"slicef-scorecol-{tag}@example.com",
+                        name=f"sliceF-annotator-{tag}",
+                        organization=org,
+                    )
+                    user_ids.append(user.id)
+                    created_user_ids.append(user.id)
+                annot_hist_id, annot_new_id = user_ids[0], user_ids[1]
+
+                project = Project.objects.create(
+                    organization=org,
+                    name=f"sliceF-scorecol-{uuid.uuid4().hex[:8]}",
+                    model_type="GenerativeLLM",
+                    trace_type="observe",
+                    source=ProjectSourceChoices.PROTOTYPE.value,
+                )
                 label = AnnotationsLabels.objects.create(
                     name=f"sliceF-label-{uuid.uuid4().hex[:8]}",
                     type="thumbs_up_down",
@@ -667,14 +681,19 @@ class TestSessionBulkSelectAndScoreColSliceF:
                 # historical-session score AND the net-new-session score: the
                 # latter's session has no PG row but its label is under the
                 # project, so the label-based score delete catches it).
-                _purge_pg_project(project.id)
-                after = Score.objects.filter(
-                    trace_session_id=netnew_session_id, deleted=False
-                ).count()
-                assert after == 0, (
-                    "pg-test Score baseline not restored "
-                    f"(synthetic net-new score still present: {after})"
-                )
+                if project is not None:
+                    _purge_pg_project(project.id)
+                    after = Score.objects.filter(
+                        trace_session_id=netnew_session_id, deleted=False
+                    ).count()
+                    assert after == 0, (
+                        "pg-test Score baseline not restored "
+                        f"(synthetic net-new score still present: {after})"
+                    )
+                if created_user_ids:
+                    User.objects.filter(id__in=created_user_ids).delete()
+                if created_org and org is not None:
+                    Organization.objects.filter(id=org.id).delete()
 
     def test_scorecol_netnew_post_includes_head_drops(
         self, pg_netnew_score, django_db_blocker
