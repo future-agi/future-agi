@@ -7,7 +7,7 @@ import uuid
 from collections import defaultdict
 from contextvars import Context
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Literal, NamedTuple
 
@@ -836,16 +836,19 @@ def _build_eval_metric_entry(
 
 def _span_start_instant(start, end=None) -> datetime | None:
     """A posted span's start (else its end) as a zoned instant, for pricing it
-    at that time. A time with no offset, or one that isn't a date and time, is
-    skipped; with neither usable the span is priced at the clock. Validation of
-    the fields is left as it is."""
+    at that time. A time with no offset is UTC, as it is stored (TIME_ZONE is
+    UTC); one that isn't a date and time is skipped, and with neither usable
+    the span is priced at the clock. Validation of the fields is left as it
+    is."""
     for value in (start, end):
         if isinstance(value, str):
             try:
                 value = parse_datetime(value)
             except ValueError:
                 continue
-        if isinstance(value, datetime) and value.utcoffset() is not None:
+        if isinstance(value, datetime):
+            if value.utcoffset() is None:
+                return value.replace(tzinfo=UTC)
             return value
     return None
 

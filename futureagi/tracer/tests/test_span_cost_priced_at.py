@@ -162,18 +162,27 @@ class _NoOffset(tzinfo):
     [
         pytest.param("2026-12-31T23:59:59Z", None, LAST_2026, id="start"),
         pytest.param(None, "2026-12-31T23:59:59Z", LAST_2026, id="no-start-uses-end"),
+        # A time with no offset is UTC, as Django stores it (TIME_ZONE is UTC)
+        # and as log ingestion and voice calls read it.
         pytest.param(
             "2026-12-31T23:59:59",
             "2027-01-01T00:00:00Z",
-            FIRST_2027,
-            id="naive-start-uses-end",
+            LAST_2026,
+            id="naive-start-is-utc",
         ),
         pytest.param(
             datetime(2026, 12, 31, 23, 59, 59, tzinfo=_NoOffset()),
             None,
-            None,
-            id="zone-without-offset",
+            LAST_2026,
+            id="zone-without-offset-is-utc",
         ),
+        pytest.param(
+            "2027-01-01T05:29:59+05:30",
+            None,
+            LAST_2026,
+            id="offset-start-in-utc",
+        ),
+        pytest.param("not a time", "2026-12-31T23:59:59", LAST_2026, id="bad-start"),
         pytest.param(None, None, None, id="neither"),
     ],
 )
@@ -221,5 +230,5 @@ def test_bulk_created_span_is_priced_at_its_start(
     )
     assert costs["started 2026"] == pytest.approx(COST_2026)
     assert costs["no start"] == pytest.approx(COST_2027)
-    # A start with no zone can't be placed in time; it is priced at the clock.
-    assert costs["naive start"] == pytest.approx(COST_2027)
+    # A start with no zone is UTC, as it is stored.
+    assert costs["naive start"] == pytest.approx(COST_2026)
