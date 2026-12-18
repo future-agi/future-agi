@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("usage", "0045_epoch_monthly_spend_to_usd_credits"),
+        ("usage", "0046_scoped_credit_numeric_16_6"),
     ]
 
     operations = [
@@ -13,9 +13,9 @@ class Migration(migrations.Migration):
             model_name="ledgerservicecredential",
             name="auto_bind_orgs",
             field=models.BooleanField(
+                db_default=False,
                 default=False,
                 help_text="Automatically bind newly provisioned or funded organizations org-wide (workspace_id=None). Must stay False for ee_daemon and tenant-scoped credentials.",
-                null=True,
             ),
         ),
     ]

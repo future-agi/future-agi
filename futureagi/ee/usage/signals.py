@@ -75,7 +75,8 @@ def _on_organization_created(sender, instance, created: bool = False, **kwargs) 
     )
 
     try:
-        bind_organization_to_auto_bind_credentials(instance)
+        with transaction.atomic():
+            bind_organization_to_auto_bind_credentials(instance)
     except DatabaseError:
         logger.warning(
             "ledger_credential_autobind_on_org_create_failed",

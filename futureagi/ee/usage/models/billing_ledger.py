@@ -116,7 +116,7 @@ class LedgerServiceCredential(models.Model):
     enabled = models.BooleanField(default=True)
     auto_bind_orgs = models.BooleanField(
         default=False,
-        null=True,
+        db_default=False,
         help_text=(
             "Automatically bind newly provisioned or funded organizations "
             "org-wide (workspace_id=None). Must stay False for ee_daemon and "
