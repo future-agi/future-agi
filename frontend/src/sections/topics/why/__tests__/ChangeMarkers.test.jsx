@@ -701,6 +701,20 @@ describe("All changes from the project's two weeks", () => {
     expect(projectChanges(explanation().result, null)).toBeNull();
   });
 
+  it("keeps the run's own changes the two weeks no longer hold", () => {
+    // An older explanation: the last two weeks hold only the FAQ change,
+    // but the run's cause and the change it ruled out stay listed.
+    const rows = projectChanges(
+      explanation().result,
+      RECENT.events.slice(0, 1),
+    );
+    expect(rows.map((row) => [row.label, row.state])).toEqual([
+      ["Shipping FAQ", ""],
+      ["Prompt v2.4", "Cause"],
+      ["claude-haiku-5-5", "Not it"],
+    ]);
+  });
+
   it("counts and lists the two weeks, its days in the title, and opens a row", () => {
     const onOpenRow = vi.fn();
     const row = document.createElement("div");

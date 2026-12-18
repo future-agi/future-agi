@@ -17,6 +17,9 @@ import numpy as np
 ALPHA = 0.01
 MIN_SEGMENT = 3
 BAND_WEEKS = 4
+# A break whose move, with the weekly or daily rhythm set aside, is under
+# this share of the move it showed is that rhythm, not a change.
+RHYTHM_SHARE = 0.5
 NO_BAND = {"lo": None, "hi": None, "method": "none"}
 
 
@@ -88,11 +91,15 @@ def _matched(times, values, lo, k, hi, slot) -> list[float]:
 
 def _only_rhythm(times, values, lo, k, hi, delta, min_effect) -> bool:
     """Whether the move at ``k`` is only the series' own weekly or daily
-    rhythm: the points after it, each against the same weekday and hour
-    before it (else the same hour of the day), move by less than
-    ``min_effect``, not significantly, or the other way. A Sunday that is
-    always slow is not a change. False when too few points after it have an
-    earlier one to stand against: the plain test stands."""
+    rhythm. The points after it, each against the same weekday and hour
+    before it (else the same hour of the day), show what moved once the
+    rhythm is set aside; when that is under RHYTHM_SHARE of the move the
+    plain test saw (or under ``min_effect``), or the other way, the rhythm
+    made the move. A Sunday that is always slow is not a change. False when
+    too few points after it have an earlier one to stand against: the plain
+    test stands. Only that positive evidence vetoes a break, so a real step
+    in the last few buckets is never lost to a test on a handful of
+    points."""
     times = _times(times)
     if times is None:
         return False
@@ -102,15 +109,10 @@ def _only_rhythm(times, values, lo, k, hi, delta, min_effect) -> bool:
             break
     else:
         return False
-    from scipy import stats
-
-    matched = np.array(diffs)
-    shift = float(matched.mean())
-    p = float(stats.ttest_1samp(matched, 0.0).pvalue)
-    if math.isnan(p):  # every point moved by the same amount
-        p = 0.0 if shift != 0 else 1.0
-    real = p < ALPHA and abs(shift) >= min_effect and shift * delta > 0
-    return not real
+    shift = float(np.mean(diffs))
+    if shift * delta <= 0:
+        return True
+    return abs(shift) < max(min_effect, RHYTHM_SHARE * abs(delta))
 
 
 def _test(values, lo, k, hi, min_effect, times=None) -> tuple[float, float, bool]:

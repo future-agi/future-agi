@@ -16,6 +16,8 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 // what the explanation it opens says.
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
+// A saved explanation that named no cause, as its page says it.
+const NOT_SURE = "Not sure yet";
 
 /**
  * Whether a ref leads somewhere: an explanation is saved for the move, or a
@@ -46,8 +48,6 @@ export function refLine(ref) {
   // A saved explanation that named no cause says so, as its page does.
   return isText(ref.explanation_id) ? NOT_SURE : "";
 }
-
-const NOT_SURE = "Not sure yet";
 
 /**
  * A change chip's tooltip once it opens the explainer: "See why this

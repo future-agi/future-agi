@@ -244,6 +244,9 @@ function movedAt(row, snapshot) {
 const isFiniteNumber = (value) =>
   typeof value === "number" && Number.isFinite(value);
 
+// The strip's states that name a change as what moved the number.
+const NAMING_STATES = new Set(["cause", "partly"]);
+
 /**
  * Whether a snapshot read a number moving: a change with a size and the
  * level before it, not normal ups and downs, or a change it named as the
@@ -267,9 +270,6 @@ export function readMove(snapshot) {
     NAMING_STATES.has(row?.state),
   );
 }
-
-// The strip's states that name a change as what moved the number.
-const NAMING_STATES = new Set(["cause", "partly"]);
 
 /**
  * The list's rows by group, each in the list's order (newest first):
@@ -376,9 +376,11 @@ function firstWords(line, most) {
  * "Inside the normal range", as the design's grey card does. "" with none.
  */
 export function rowLine(row, group = null) {
-  if (group === GROUP.NOISE) return NOISE_LINE;
-  if (!isText(row?.headline)) return "";
+  if (!isText(row?.headline)) return group === GROUP.NOISE ? NOISE_LINE : "";
   const headline = oneLine(row.headline);
+  // Only a card whose number stayed inside its range says so; "Not a
+  // lasting change" (its last point outside) keeps its own words.
+  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) return NOISE_LINE;
   return firstWords(headline, LINE_WORDS);
 }
 

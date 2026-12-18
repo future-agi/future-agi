@@ -363,13 +363,9 @@ export function projectChanges(result, events) {
     );
     return same ? same.id : event.id;
   };
-  return events
+  const listed = events
     .map((event) => ({ event, at: timeOf(event?.at) }))
     .filter(({ event, at }) => at !== null && isText(event?.id))
-    .sort(
-      (a, b) =>
-        a.at - b.at || laneIndex(a.event.kind) - laneIndex(b.event.kind),
-    )
     .map(({ event, at }) => {
       const id = savedId(event);
       const when = formatWhen(new Date(at).toISOString());
@@ -384,8 +380,19 @@ export function projectChanges(result, events) {
         when,
         day: when.split(",")[0],
         state: own.get(id)?.state ?? "",
+        at,
       };
     });
+  // The run's own changes the two weeks do not hold (an older or longer
+  // window than theirs) stay listed, so its cause is never missing.
+  const held = new Set(listed.map((row) => row.id));
+  const atOf = (id) => timeOf(saved.find((item) => item?.id === id)?.at);
+  const kept = [...own.values()]
+    .filter((change) => !held.has(change.id))
+    .map((change) => ({ ...change, key: change.id, at: atOf(change.id) }));
+  return [...listed, ...kept]
+    .sort((a, b) => a.at - b.at || laneIndex(a.kind) - laneIndex(b.kind))
+    .map(({ at, ...row }) => row);
 }
 
 const labelWidth = (label) => label.length * CHAR_PX;

@@ -182,6 +182,16 @@ def test_a_daily_rhythm_alone_is_not_a_change():
     assert result["onset"] is None and result["is_noise"] is True
 
 
+def test_a_real_step_in_the_last_days_is_still_found():
+    # Two noisy weeks with a drop on the last three days: three matched days
+    # are too few to test, but they moved as far as the plain test saw.
+    values = [90 + WIGGLE[i % 8] for i in range(11)]
+    values += [70 + WIGGLE[i % 8] for i in range(11, 14)]
+    result = change_points.detect(daily(values), min_effect=5)
+    assert result["onset"]["t"] == T0 + timedelta(days=11)
+    assert result["onset"]["direction"] == "down"
+
+
 def test_a_step_on_top_of_a_weekly_rhythm_is_still_found():
     week = [90, 91, 89, 90, 91, 70, 71]
     values = week * 3 + [v - 20 for v in week * 2]

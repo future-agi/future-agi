@@ -177,10 +177,11 @@ describe("rowLine", () => {
     // In saved history no title says it: the card does.
     expect(rowLine(noise, GROUP.HISTORY)).toBe("Not a real change");
     expect(rowLine(noise)).toBe("Not a real change");
+    // A last point outside its range is not "inside" it: its own words.
     expect(
       rowLine(
         row({ family: "noise", headline: "Not a lasting change" }),
-        GROUP.HISTORY,
+        GROUP.NOISE,
       ),
     ).toBe("Not a lasting change");
   });

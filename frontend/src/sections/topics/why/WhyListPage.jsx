@@ -1129,9 +1129,10 @@ export default function WhyListPage() {
         workspaceId={currentWorkspaceId ?? undefined}
       />
     );
+  // The same days the count line names.
   const titleTip = [
     "Each card explains one number that moved and what led to it.",
-    [projectName, windowText(week)].filter(Boolean).join(" · "),
+    [projectName, windowText(allChangesWindow())].filter(Boolean).join(" · "),
   ]
     .filter(Boolean)
     .join(" ");
