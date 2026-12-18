@@ -405,6 +405,32 @@ def test_overview_counts_other_and_totals(observe_project):
     assert result["outcome_labels"]["escalated"] == "Escalated"
 
 
+def test_a_hidden_topic_counts_under_the_lens_own_other_topic(observe_project):
+    """Hide says "Its N sessions now show under Other": with an Other topic
+    on the list, a hidden topic's sessions and the unsorted ones count in
+    its row (outcomes and daily bars too), not in a figure nobody sees."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    catch_all = topic(observe_project, "Other")
+    stopped = topic(observe_project, "Stopped halfway", status=TopicStatus.HIDDEN)
+    many(observe_project, refunds, 4, 2)
+    many(observe_project, catch_all, 3, 1)
+    many(observe_project, stopped, 5, 0)
+    fact(observe_project, None)
+
+    result = overview(observe_project, compare="none")
+
+    rows = {row["id"]: row for row in result["topics"]}
+    other = rows[str(catch_all.id)]
+    assert other["sessions"] == 9
+    assert other["outcomes"]["unresolved"] == 7
+    assert sum(point["value"] for point in other["sparkline"]) == 9
+    assert rows[str(refunds.id)]["sessions"] == 4
+    assert str(stopped.id) not in rows
+    assert result["other"]["sessions"] == 0
+    assert result["totals"]["sessions"] == 13
+
+
 def test_overview_narrows_to_the_filtered_units(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refunds")
