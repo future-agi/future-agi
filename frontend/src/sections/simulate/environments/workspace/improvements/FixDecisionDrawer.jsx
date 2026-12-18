@@ -66,6 +66,13 @@ CheckRows.propTypes = {
 // "How it was decided", laid out as the design's decision drawer: the evidence
 // for the kept trial, every finalist side by side, and the checks it passed.
 // When no trial was kept, each rejected trial shows the check that rejected it.
+const gapWords = (gap) =>
+  gap > 0
+    ? `No: practised tests did ${gap} pts better`
+    : gap < 0
+      ? `Yes: unseen tests did ${-gap} pts better`
+      : "Yes: both did the same";
+
 export default function FixDecisionDrawer({ fix, open, onClose }) {
   const winner = winnerOf(fix);
   const finalists = (fix.candidates || [])
@@ -80,20 +87,23 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
   const evidence = v
     ? [
         v.held_back_pass_rate && {
-          label: "Held-back scenarios",
+          label: "Tests it never saw",
           value: rate(v.held_back_pass_rate),
           change: gain(v.held_back_pass_rate),
           delta: pts(v.held_back_pass_rate),
         },
         {
-          label: "Target scenarios",
+          label: "Tests it practised on",
           value: rate(v.target_pass_rate),
           change: gain(v.target_pass_rate),
           delta: pts(v.target_pass_rate),
         },
         v.held_back_pass_rate && {
-          label: "Overfit gap",
-          value: `${pct(v.target_pass_rate[1]) - pct(v.held_back_pass_rate[1])} pts`,
+          // Practised minus never saw: which side did better, in words.
+          label: "Works on new cases",
+          value: gapWords(
+            pct(v.target_pass_rate[1]) - pct(v.held_back_pass_rate[1]),
+          ),
           change: "",
           delta: 0,
         },
@@ -134,7 +144,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
               {evidence.map((e, i) => (
                 <Box
                   key={e.label}
-                  sx={{ ...rowSx(i), gridTemplateColumns: "1fr 160px 90px" }}
+                  sx={{ ...rowSx(i), gridTemplateColumns: "1fr 250px 90px" }}
                 >
                   <Typography
                     sx={{ typography: "s1", color: "text.secondary" }}
@@ -169,9 +179,17 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
             <Typography sx={sectionTitle}>Finalists</Typography>
             <Box sx={table}>
               <Box
-                sx={{ ...rowSx(0), gridTemplateColumns: "1fr 90px 90px 80px" }}
+                sx={{
+                  ...rowSx(0),
+                  gridTemplateColumns: "1fr 130px 120px 80px",
+                }}
               >
-                {["Candidate", "Target", "Held back", "Result"].map((h) => (
+                {[
+                  "Candidate",
+                  "Tests it practised on",
+                  "Tests it never saw",
+                  "Result",
+                ].map((h) => (
                   <Typography
                     key={h}
                     sx={{
@@ -190,7 +208,7 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                   data-testid={`finalist-${c.attempt}`}
                   sx={{
                     ...rowSx(1),
-                    gridTemplateColumns: "1fr 90px 90px 80px",
+                    gridTemplateColumns: "1fr 130px 120px 80px",
                   }}
                 >
                   <Typography

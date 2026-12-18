@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { request as playwrightRequest } from "@playwright/test";
@@ -38,9 +39,11 @@ const { ScopeActors } = await import("../lib/scope-actors.ts");
 
 // Shaped like the fixture's own prefix: e2e-h1-<worker>-<base36 time>.
 const PREFIX = "e2e-h1-3-mf3k2p9q";
+// ScopeActors decodes replies from text(), as provisioning.test.mjs fakes it.
 const answer = (status, body) => ({
   status: () => status,
   json: async () => body,
+  text: async () => JSON.stringify(body),
 });
 
 // A backend for ScopeActors.provision(). Owners come from `owner`. An
@@ -82,8 +85,9 @@ function backend() {
       const refusal = passwordRefusal(data.new_password, invite.email);
       if (refusal) return answer(400, { message: refusal });
       accepted.push({ email: invite.email, ...data });
+      // ScopeActors accepts only canonical UUID user ids (scopeId).
       users.set(`access-${uid}`, {
-        id: `user-${uid}`,
+        id: randomUUID(),
         email: invite.email,
         organization: invite.organization,
         org_level: invite.level,
@@ -109,7 +113,7 @@ function backend() {
         api: {},
       };
       users.set(access, {
-        id: `user-${label}`,
+        id: randomUUID(),
         email: actor.email,
         organization: { id: actor.organizationId },
       });

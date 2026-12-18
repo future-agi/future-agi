@@ -45,13 +45,19 @@ from scripts.update_rehearsal_test_execution_reference import (
     TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
     CALL_EXECUTION_REFERENCE_MODELS, seed_call_execution_reference,
 )
+from scripts.update_rehearsal_model_hub_cell_reference import (
+    MODEL_HUB_CELL_REFERENCE_MODELS, seed_model_hub_cell_reference,
+)
 from scripts.update_rehearsal_model_hub_reference import (
+    MODEL_HUB_CELL_REFERENCE_CHUNK, MODEL_HUB_CELL_REFERENCE_MODELS,
+    MODEL_HUB_CELL_REFERENCE_PREPARE, MODEL_HUB_CELL_REFERENCE_VERIFY,
     MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK, MODEL_HUB_QUEUEITEM_REFERENCE_MODELS,
     MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE, MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
     MODEL_HUB_REFERENCE_CHUNK_ROWS, MODEL_HUB_ROW_REFERENCE_CHUNK, MODEL_HUB_ROW_REFERENCE_MODELS,
     MODEL_HUB_ROW_REFERENCE_PREPARE, MODEL_HUB_ROW_REFERENCE_VERIFY, MODEL_HUB_SCORE_REFERENCE_CHUNK,
     MODEL_HUB_SCORE_REFERENCE_MODELS, MODEL_HUB_SCORE_REFERENCE_PREPARE, MODEL_HUB_SCORE_REFERENCE_VERIFY,
-    model_hub_queueitem_reference_plan, model_hub_row_reference_plan, model_hub_score_reference_plan,
+    model_hub_cell_reference_plan, model_hub_queueitem_reference_plan,
+    model_hub_row_reference_plan, model_hub_score_reference_plan,
 )
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
@@ -62,7 +68,7 @@ SHIPPING_TRANSACTION_INTEGRATED = False
 PREFIX = 'fagi-upd-e2e-release-'
 
 
-# Opt-out still sends a minimal registration. Never send it off the test stack.
+# An opted-out install sends nothing; the loopback URL keeps any send local anyway.
 REHEARSAL_TELEMETRY = {
     'FUTURE_AGI_TELEMETRY_DISABLED': 'true',
     'FUTURE_AGI_TELEMETRY_URL': 'http://127.0.0.1:9',
@@ -74,6 +80,21 @@ def require_rehearsal_telemetry(model):
     environment = model['services']['app'].get('environment') or {}
     if any(environment.get(key) != value for key, value in REHEARSAL_TELEMETRY.items()):
         raise ValueError('retained app must disable telemetry and use the loopback URL')
+
+
+# Each product witness signs up its own account, before and after the update.
+# Once the first owner exists, self-hosted OSS closes sign-up (403
+# SIGNUP_CLOSED) unless the operator sets SIGNUP_MODE=open.
+REHEARSAL_SIGNUP = {
+    'SIGNUP_MODE': 'open',
+}
+
+
+def require_rehearsal_signup_open(model):
+    # As for telemetry, a retained Compose definition may drop or override it.
+    environment = model['services']['app'].get('environment') or {}
+    if any(environment.get(key) != value for key, value in REHEARSAL_SIGNUP.items()):
+        raise ValueError('retained app must keep sign-up open for the product witnesses')
 
 
 def producer():
@@ -1261,7 +1282,7 @@ class ShippingRehearsal:
         finally:
             for sock in sockets: sock.close()
         values.update(self.ports,COMPOSE_PROJECT_NAME=self.project,COMPOSE_PROFILES='',GOOGLE_APPLICATION_CREDENTIALS='/dev/null',
-            FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY)
+            FUTURE_AGI_VERSION=self.row.release.manifest['version'], **REHEARSAL_TELEMETRY, **REHEARSAL_SIGNUP)
         values['INTEGRATION_ENCRYPTION_KEY']=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()
         for key in ('SECRET_KEY','REDIS_PASSWORD','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD','AGENTCC_INTERNAL_API_KEY','AGENTCC_ADMIN_TOKEN'):
             values[key]=secrets.token_hex(32)
@@ -1287,6 +1308,7 @@ class ShippingRehearsal:
         model=self.installation.config(refresh=True)
         p.need(set(model['services'])=={'app','postgres','clickhouse'} and set(model['volumes'])==set(p.VOLUME_ROLES),'unsupported rehearsal model')
         require_rehearsal_telemetry(model)
+        require_rehearsal_signup_open(model)
         for service in model['services'].values():
             p.need(not service.get('build') and service.get('restart','no') in ('no','unless-stopped') and not service.get('privileged'),'unsupported rehearsal model')
             for mount in service.get('volumes',[]):
@@ -1504,6 +1526,11 @@ class ShippingRehearsal:
                 self.seed_test_execution_reference(rows)
                 return self.seed_call_execution_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_CELL_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_CELL_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_CELL_REFERENCE_MODELS[key]):
+                return self.seed_model_hub_cell_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if key in MODEL_HUB_ROW_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_ROW_REFERENCE_MODELS.values():
             if (entry.get('database')=='postgres' and key in MODEL_HUB_ROW_REFERENCE_MODELS
                     and entry.get('table')==MODEL_HUB_ROW_REFERENCE_MODELS[key]):
@@ -1520,6 +1547,12 @@ class ShippingRehearsal:
                     and entry.get('table')==MODEL_HUB_SCORE_REFERENCE_MODELS[key]):
                 self.seed_model_hub_row_reference(rows)
                 return self.seed_model_hub_score_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_CELL_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_CELL_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_CELL_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_cell_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
@@ -1547,6 +1580,9 @@ class ShippingRehearsal:
 
     def seed_call_execution_reference(self, rows):
         return seed_call_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_model_hub_cell_reference(self, rows):
+        return seed_model_hub_cell_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_error_feed_reference_family(self, rows):
         """Build the whole graph once; later callbacks can only re-verify it.
@@ -1756,6 +1792,29 @@ class ShippingRehearsal:
             chunk_program=MODEL_HUB_SCORE_REFERENCE_CHUNK,
             verify_program=MODEL_HUB_SCORE_REFERENCE_VERIFY,
             plan_fn=model_hub_score_reference_plan,
+            require_row_parent=True,
+        )
+
+    def verify_model_hub_cell_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_cell_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_cell_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_cell_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_cell_reference', table_name='model_hub_cell',
+            operation='model_hub_cell_reference_fixture',
+            prepare_program=MODEL_HUB_CELL_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_CELL_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            plan_fn=model_hub_cell_reference_plan,
             require_row_parent=True,
         )
 

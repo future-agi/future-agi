@@ -672,6 +672,14 @@ export async function runCatalogResultTypes(
         expect(body.result.data.filter(p => p.value !== null && p.value !== 0)).toEqual([]);
       }
       await expect(targetPage.getByTestId('graph-metric-picker-trigger')).toHaveText(f.name, { timeout: UI_READY });
+      if (!selection.indexes.length) {
+        // A range whose every bucket is empty shows PrimaryGraph's empty state,
+        // not a flat line.
+        await expect(targetPage.getByText('No data available for this time range').first()).toBeVisible({ timeout: UI_READY });
+        await expect(targetPage.locator('.apexcharts-canvas')).toHaveCount(0, { timeout: UI_READY });
+        await testInfo.attach(`graph-ui-${f.key}-${selection.label}`, { body: await targetPage.screenshot(), contentType: 'image/png' });
+        return;
+      }
       await expect(targetPage.locator('.apexcharts-canvas').first()).toBeVisible({ timeout: UI_READY });
       // Real rendered chart/tooltip, not Apex's internal series state. PrimaryGraph
       // tooltip's first series uses toFixed(2); UUID eval metrics have unit="".

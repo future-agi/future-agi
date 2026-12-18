@@ -21,11 +21,14 @@ var googleFinishReasons = map[string]string{
 	"MAX_TOKENS": "length",
 
 	// Safety / content-policy reasons all map to content_filter.
-	"SAFETY":             "content_filter",
-	"RECITATION":         "content_filter",
-	"BLOCKLIST":          "content_filter",
-	"PROHIBITED_CONTENT": "content_filter",
-	"SPII":               "content_filter",
+	"SAFETY":                   "content_filter",
+	"RECITATION":               "content_filter",
+	"BLOCKLIST":                "content_filter",
+	"PROHIBITED_CONTENT":       "content_filter",
+	"SPII":                     "content_filter",
+	"IMAGE_SAFETY":             "content_filter",
+	"IMAGE_PROHIBITED_CONTENT": "content_filter",
+	"IMAGE_RECITATION":         "content_filter",
 
 	// Degenerate / unspecified reasons fall back to "stop".
 	"MALFORMED_FUNCTION_CALL":   "stop",

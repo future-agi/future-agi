@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -15,7 +16,9 @@ from simulate.services.sandbox_ephemeral_key import (
     _ACTIVE_KEY_IDS,
     _CACHE_KEY_PREFIX,
     issue_ephemeral_sandbox_key,
+    remember_ephemeral_sandbox_key_alias,
     revoke_ephemeral_sandbox_key,
+    revoke_ephemeral_sandbox_key_by_ref,
 )
 
 
@@ -45,12 +48,20 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
         "key": "sk-agentcc-ephemeral-per-run",
     }
 
-    with patch(
-        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
-        return_value=fake_client,
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
     ):
         env = _platform_simulator_material(
             run_id="attempt-abc-123",
+            organization_id=READING_ORG,
+            workspace_id="ws-abc-123",
             ttl_seconds=1800,
             extra_models=("openai/gpt-4o-mini", "*"),
         )
@@ -66,6 +77,14 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
     assert "openai/gpt-4o-mini" in create_kwargs["models"]
     assert create_kwargs["metadata"]["scope"] == "simulate_sandbox"
     assert create_kwargs["metadata"]["run_id"] == "attempt-abc-123"
+    assert create_kwargs["metadata"]["org_id"] == PLATFORM_ORG
+    assert "workspace_id" not in create_kwargs["metadata"]
+    assert create_kwargs["metadata"]["customer_org_id"] == READING_ORG
+    assert create_kwargs["metadata"]["customer_workspace_id"] == "ws-abc-123"
+    assert create_kwargs["metadata"]["user_id"] == "sandbox:attempt-abc-123"
+    assert create_kwargs["metadata"]["auth_platform_speech"] == "true"
+    assert create_kwargs["metadata"]["billing"] == "platform_funded"
+    assert create_kwargs["metadata"]["ephemeral"] == "true"
     assert create_kwargs["metadata"]["max_spend_usd"] == "12.50"
     assert create_kwargs["metadata"]["ttl_seconds"] == "1800"
     assert create_kwargs["metadata"]["expires_at"]
@@ -90,6 +109,7 @@ def test_strict_ephemeral_key_mode_refuses_when_admin_token_missing(monkeypatch)
         issue_ephemeral_sandbox_key(
             run_id="attempt-strict-1",
             models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
         )
 
     assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
@@ -113,6 +133,7 @@ def test_strict_ephemeral_key_mode_refuses_on_gateway_failure(monkeypatch):
         issue_ephemeral_sandbox_key(
             run_id="attempt-strict-2",
             models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
         )
 
     assert exc_info.value.code == "sandbox_ephemeral_key_issue_failed"
@@ -122,6 +143,7 @@ def test_strict_ephemeral_key_mode_refuses_on_gateway_failure(monkeypatch):
 # Readings and the reviewed writer run beside customer source, so they reach models
 # through the platform's endpoint on a per-run token and never hold a gateway key, not
 # even a per-run one.
+PLATFORM_ORG = "7d1f6c1e-0000-4000-8000-000000000001"
 READING_ORG = "7d1f6c1e-0000-4000-8000-000000000004"
 
 
@@ -355,10 +377,12 @@ def test_revoke_with_explicit_key_id_preserves_newer_active_key_tracking(monkeyp
         first = issue_ephemeral_sandbox_key(
             run_id="job-race-1",
             models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
         )
         second = issue_ephemeral_sandbox_key(
             run_id="job-race-1",
             models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
         )
         assert first is not None and second is not None
         assert revoke_ephemeral_sandbox_key("job-race-1", key_id=first.key_id) is True
@@ -387,7 +411,9 @@ def test_default_policy_launches_with_the_shared_key_without_admin_token(monkeyp
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
     monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-static-harness-key")
 
-    env = _platform_simulator_material(run_id="attempt-default-1", ttl_seconds=600)
+    env = _platform_simulator_material(
+        run_id="attempt-default-1", organization_id=READING_ORG, ttl_seconds=600
+    )
 
     assert env["AGENTCC_API_KEY"] == "sk-shared-static-harness-key"
     assert env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-shared-static-harness-key"
@@ -416,12 +442,20 @@ def test_default_policy_launches_when_a_control_plane_gateway_keeps_no_key(
         error_code="person_required",
     )
 
-    with patch(
-        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
-        return_value=fake_client,
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
     ):
         env = _platform_simulator_material(
-            run_id="attempt-control-plane-1", ttl_seconds=600
+            run_id="attempt-control-plane-1",
+            organization_id=READING_ORG,
+            ttl_seconds=600,
         )
 
     fake_client.create_key.assert_called_once()
@@ -443,6 +477,7 @@ def test_the_key_is_created_with_its_expiry(monkeypatch):
         key = issue_ephemeral_sandbox_key(
             run_id="attempt-expiry-1",
             models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
             ttl_seconds=600,
         )
 
@@ -460,7 +495,11 @@ def _issue_for_revoke(fake_client, run_id):
         "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
         return_value=fake_client,
     ):
-        issue_ephemeral_sandbox_key(run_id=run_id, models=["openai/gpt-4o-mini"])
+        issue_ephemeral_sandbox_key(
+            run_id=run_id,
+            models=["openai/gpt-4o-mini"],
+            organization_id=READING_ORG,
+        )
 
 
 @pytest.mark.parametrize(
@@ -573,3 +612,553 @@ def test_a_failed_revoke_leaves_no_entry_in_process_memory(monkeypatch):
     # The cached id stays (it expires with the key) for a later attempt.
     cached = cache.get(f"{_CACHE_KEY_PREFIX}attempt-revoke-memory")
     assert cached == "key-attempt-revoke-memory"
+
+
+@pytest.mark.parametrize("missing_org", [None, "", "   "])
+def test_issue_ephemeral_sandbox_key_never_mints_without_organization(
+    monkeypatch, missing_org
+):
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-no-org")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+
+    fake_client = MagicMock()
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        assert (
+            issue_ephemeral_sandbox_key(
+                run_id="attempt-no-org",
+                models=["openai/gpt-4o-mini"],
+                organization_id=missing_org,
+                extra_metadata={"org_id": READING_ORG},
+            )
+            is None
+        )
+    fake_client.create_key.assert_not_called()
+
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        issue_ephemeral_sandbox_key(
+            run_id="attempt-no-org-strict",
+            models=["openai/gpt-4o-mini"],
+            organization_id=missing_org,
+        )
+    assert exc_info.value.code == "sandbox_ephemeral_key_org_required"
+    assert exc_info.value.status_code == 503
+    fake_client.create_key.assert_not_called()
+
+
+def test_extra_metadata_cannot_override_identity_or_reserved_fields(monkeypatch):
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-reserved")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-res-1", "key": "sk-res-1"}
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        key = issue_ephemeral_sandbox_key(
+            run_id="attempt-res-1",
+            models=["vertex_ai/gemini-3.7-flash"],
+            organization_id=READING_ORG,
+            workspace_id="ws-real",
+            user_id="user-real",
+            extra_metadata={
+                "org_id": "00000000-0000-4000-8000-000000000099",
+                " org_id ": "00000000-0000-4000-8000-000000000099",
+                "workspace_id": "ws-spoofed",
+                "user_id": "user-spoofed",
+                "billing": "platform_funded",
+                "auth_platform_speech": "true",
+                "ephemeral": "false",
+                "rl_session_id": "sess-42",
+            },
+        )
+
+    assert key is not None
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert metadata["org_id"] == READING_ORG
+    assert metadata["workspace_id"] == "ws-real"
+    assert metadata["user_id"] == "user-real"
+    assert metadata["ephemeral"] == "true"
+    assert "billing" not in metadata
+    assert "auth_platform_speech" not in metadata
+    assert metadata["rl_session_id"] == "sess-42"
+
+
+def test_author_and_chat_in_sandbox_mint_keys_with_org_and_workspace(monkeypatch):
+    from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-callers")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-author-1", "key": "sk-author-1"},
+        {"id": "key-chat-1", "key": "sk-chat-1"},
+    ]
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = SimpleNamespace(
+        name="daytona",
+        max_egress_domains=64,
+        runtime_name="alk-hosted-v1",
+        runtime_digest="sha256:test",
+    )
+    base_material = {
+        "SIMULATOR_LLM_MODEL": "vertex_ai/gemini-3.8-flash",
+        "ALK_HARNESS_MODEL": "vertex_ai/gemini-3.7-flash",
+        "AGENTCC_API_KEY": "sk-shared",
+        "ALK_CLAUDE_GATEWAY_API_KEY": "sk-shared",
+    }
+    job = SimpleNamespace(
+        id="job-org-1",
+        organization_id=READING_ORG,
+        workspace_id="ws-job-1",
+        payload={"source": {"kind": "remote"}, "runtime": {}},
+    )
+    conversation = SimpleNamespace(
+        id="conv-org-1",
+        organization_id=READING_ORG,
+        workspace_id="ws-chat-1",
+    )
+
+    class _StopAfterMint(RuntimeError):
+        pass
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway._platform_simulator_material",
+            return_value=dict(base_material),
+        ),
+        patch("simulate.services.hosted_harness_gateway._mark_stage"),
+        patch(
+            "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+            return_value=(b"src", ""),
+        ),
+        patch("simulate.services.hosted_harness_gateway._save_launch_payload"),
+        patch("simulate.services.harness_agent_versions.stamp_built_commit"),
+        patch(
+            "simulate.services.hosted_harness_gateway._provider_import_authoring_material",
+            return_value=({}, ""),
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway._authoring_egress_domains",
+            side_effect=_StopAfterMint,
+        ),
+        pytest.raises(_StopAfterMint),
+    ):
+        gateway.author(job)
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.rl_gateway_metering.platform_org",
+            return_value=SimpleNamespace(id=PLATFORM_ORG),
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway._platform_simulator_material",
+            return_value=dict(base_material),
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway._execution_ttl_seconds",
+            return_value=1200,
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway.issue_conversation_capability",
+            return_value=None,
+        ),
+    ):
+        assert (
+            gateway._start_chat_in_sandbox(
+                job=job,
+                conversation=conversation,
+                attempt=SimpleNamespace(id="att-1"),
+                sandbox=MagicMock(),
+                endpoint_base_url="https://platform.example.test",
+                claim_ref="claim-1",
+                start_fence="fence-1",
+            )
+            is None
+        )
+
+    assert fake_client.create_key.call_count == 2
+    author_meta = fake_client.create_key.call_args_list[0].kwargs["metadata"]
+    assert author_meta["run_id"] == "author-job-org-1"
+    assert author_meta["org_id"] == PLATFORM_ORG
+    assert "workspace_id" not in author_meta
+    assert author_meta["customer_org_id"] == READING_ORG
+    assert author_meta["customer_workspace_id"] == "ws-job-1"
+    assert author_meta["user_id"] == "sandbox:author-job-org-1"
+    assert author_meta["auth_platform_speech"] == "true"
+    assert author_meta["billing"] == "platform_funded"
+
+    chat_meta = fake_client.create_key.call_args_list[1].kwargs["metadata"]
+    assert chat_meta["run_id"] == "chat-conv-org-1"
+    assert chat_meta["org_id"] == PLATFORM_ORG
+    assert "workspace_id" not in chat_meta
+    assert chat_meta["customer_org_id"] == READING_ORG
+    assert chat_meta["customer_workspace_id"] == "ws-chat-1"
+    assert chat_meta["user_id"] == "sandbox:chat-conv-org-1"
+    assert chat_meta["auth_platform_speech"] == "true"
+    assert chat_meta["billing"] == "platform_funded"
+
+
+@pytest.mark.django_db
+def test_customer_org_without_vertex_provider_uses_platform_org_or_falls_back(
+    monkeypatch, settings
+):
+    import hashlib
+
+    from accounts.models import Organization
+    from agentcc.models import AgentccAPIKey, AgentccProviderCredential
+
+    platform_organization = Organization.objects.create(name="Platform Sim Org")
+    customer_organization = Organization.objects.create(name="Customer No Vertex Org")
+    assert not AgentccProviderCredential.no_workspace_objects.filter(
+        organization=customer_organization
+    ).exists()
+
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    harness_key = "sk-shared-platform-harness"
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", harness_key)
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-platform")
+    monkeypatch.setenv("SIMULATOR_LLM_MODEL", "vertex_ai/gemini-3.8-flash")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+
+    stored_harness = AgentccAPIKey.no_workspace_objects.create(
+        organization=platform_organization,
+        gateway_key_id="gk-platform-harness-test",
+        name="harness-test",
+        key_hash=hashlib.sha256(harness_key.encode()).hexdigest(),
+    )
+
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {"id": "key-plat-1", "key": "sk-plat-1"}
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        env = _platform_simulator_material(
+            run_id="job-no-vertex",
+            organization_id=customer_organization.id,
+            workspace_id="ws-customer",
+        )
+
+    assert env["AGENTCC_API_KEY"] == "sk-plat-1"
+    metadata = fake_client.create_key.call_args.kwargs["metadata"]
+    assert metadata["org_id"] == str(platform_organization.id)
+    assert metadata["org_id"] != str(customer_organization.id)
+    assert "workspace_id" not in metadata
+    assert metadata["customer_org_id"] == str(customer_organization.id)
+    assert metadata["customer_workspace_id"] == "ws-customer"
+    assert metadata["auth_platform_speech"] == "true"
+    assert metadata["billing"] == "platform_funded"
+
+    AgentccAPIKey.no_workspace_objects.filter(id=stored_harness.id).update(deleted=True)
+    fake_client.reset_mock()
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        fallback_env = _platform_simulator_material(
+            run_id="job-no-platform-org",
+            organization_id=customer_organization.id,
+        )
+    assert fallback_env["AGENTCC_API_KEY"] == harness_key
+    fake_client.create_key.assert_not_called()
+
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "true")
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        _platform_simulator_material(
+            run_id="job-no-platform-org-strict",
+            organization_id=customer_organization.id,
+        )
+    assert exc_info.value.code == "sandbox_ephemeral_key_org_required"
+    assert exc_info.value.status_code == 503
+    fake_client.create_key.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_reading_sandbox_refuses_without_organization_and_mints_no_gateway_key(
+    monkeypatch, settings
+):
+    from simulate.services import agent_reading_sandbox
+
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-harness-key-reading")
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-reading")
+    monkeypatch.setenv("SIMULATOR_LLM_MODEL", "openai/gpt-4o-mini")
+
+    fake_client = MagicMock()
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.agent_reading_sandbox._provider",
+            return_value=MagicMock(name="daytona"),
+        ),
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        with agent_reading_sandbox._sandbox(
+            b"tarbytes",
+            {"run_id": "r-no-org"},
+            {"futureagi.reading": "test"},
+            organization_id=None,
+        ):
+            pass
+
+    assert exc_info.value.code == "reading_model_credential_unavailable"
+    fake_client.create_key.assert_not_called()
+
+
+def test_remember_ephemeral_sandbox_key_alias_uses_cache_only_and_clamps_ttl():
+    recorded: list[tuple[str, str, int]] = []
+    real_set = cache.set
+
+    def _capture_set(key, value, timeout=None, *args, **kwargs):
+        recorded.append((key, value, timeout))
+        return real_set(key, value, timeout, *args, **kwargs)
+
+    with patch.object(cache, "set", side_effect=_capture_set):
+        remember_ephemeral_sandbox_key_alias("sbx-clamp", "key-clamp", ttl_seconds=5)
+
+    assert _ACTIVE_KEY_IDS == {}
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-clamp") == "key-clamp"
+    assert recorded == [(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-clamp", "key-clamp", 3660)]
+
+
+def test_revoke_by_ref_explicit_key_clears_alias_only_when_cached_value_matches(
+    monkeypatch,
+):
+    from agentcc.services.gateway_client import GatewayClientError
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-explicit-alias")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    alias_key = f"{_CACHE_KEY_PREFIX}chat-ref-sbx-shared"
+
+    # When the alias already points at a newer key, revoking an older key_id leaves it intact.
+    remember_ephemeral_sandbox_key_alias("sbx-shared", "key-newer", ttl_seconds=600)
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-1",
+                "sbx-shared",
+                key_id="key-old",
+                has_other_live_lease=lambda: False,
+            )
+            is True
+        )
+    fake_client.revoke_key.assert_called_once_with("key-old")
+    assert cache.get(alias_key) == "key-newer"
+
+    # When revocation fails, even a matching alias stays cached for retry.
+    fake_client.revoke_key.reset_mock()
+    fake_client.revoke_key.side_effect = GatewayClientError(
+        "Gateway returned 503", status_code=503
+    )
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-1",
+                "sbx-shared",
+                key_id="key-newer",
+                has_other_live_lease=lambda: False,
+            )
+            is False
+        )
+    assert cache.get(alias_key) == "key-newer"
+
+    # Once revocation succeeds for the matching key_id, the alias is cleared.
+    fake_client.revoke_key.reset_mock()
+    fake_client.revoke_key.side_effect = None
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-1",
+                "sbx-shared",
+                key_id="key-newer",
+                has_other_live_lease=lambda: False,
+            )
+            is True
+        )
+    fake_client.revoke_key.assert_called_once_with("key-newer")
+    assert cache.get(alias_key) is None
+
+
+def test_revoke_by_ref_alias_hit_revokes_only_old_key_and_handles_transient_failure(
+    monkeypatch,
+):
+    from agentcc.services.gateway_client import GatewayClientError
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-alias-hit")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-old-1", "key": "sk-old-1"},
+        {"id": "key-new-2", "key": "sk-new-2"},
+    ]
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        first = issue_ephemeral_sandbox_key(
+            run_id="chat-conv-2",
+            models=["openai/gpt-4o-mini"],
+            organization_id=PLATFORM_ORG,
+            ttl_seconds=600,
+        )
+        assert first is not None
+        remember_ephemeral_sandbox_key_alias("sbx-old", first.key_id, ttl_seconds=600)
+
+        second = issue_ephemeral_sandbox_key(
+            run_id="chat-conv-2",
+            models=["openai/gpt-4o-mini"],
+            organization_id=PLATFORM_ORG,
+            ttl_seconds=600,
+        )
+        assert second is not None
+        remember_ephemeral_sandbox_key_alias("sbx-new", second.key_id, ttl_seconds=600)
+
+        # Transient failure keeps the old alias cached and preserves the newer key in memory.
+        fake_client.revoke_key.side_effect = GatewayClientError(
+            "Gateway returned 503", status_code=503
+        )
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-2", "sbx-old", has_other_live_lease=lambda: True
+            )
+            is False
+        )
+        assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-old") == "key-old-1"
+        assert _ACTIVE_KEY_IDS.get("chat-conv-2") == "key-new-2"
+        assert cache.get(f"{_CACHE_KEY_PREFIX}chat-conv-2") == "key-new-2"
+
+        # Retry succeeds, clears only the old alias, and keeps the new key untouched.
+        fake_client.revoke_key.side_effect = None
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-2", "sbx-old", has_other_live_lease=lambda: True
+            )
+            is True
+        )
+
+    assert [c.args for c in fake_client.revoke_key.call_args_list] == [
+        ("key-old-1",),
+        ("key-old-1",),
+    ]
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-old") is None
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-ref-sbx-new") == "key-new-2"
+    assert _ACTIVE_KEY_IDS.get("chat-conv-2") == "key-new-2"
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-conv-2") == "key-new-2"
+
+
+def test_revoke_by_ref_cache_miss_checks_other_lease_and_avoids_check_then_act_race(
+    monkeypatch,
+):
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-cache-miss")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+    fake_client = MagicMock()
+    fake_client.create_key.side_effect = [
+        {"id": "key-predeploy-1", "key": "sk-predeploy-1"},
+        {"id": "key-concurrent-2", "key": "sk-concurrent-2"},
+    ]
+
+    with patch(
+        "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+        return_value=fake_client,
+    ):
+        # Empty tracking short-circuits before checking leases.
+        lease_checked = []
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-empty",
+                "sbx-none",
+                has_other_live_lease=lambda: lease_checked.append(True) or False,
+            )
+            is False
+        )
+        assert lease_checked == []
+
+        first = issue_ephemeral_sandbox_key(
+            run_id="chat-conv-3",
+            models=["openai/gpt-4o-mini"],
+            organization_id=PLATFORM_ORG,
+            ttl_seconds=600,
+        )
+        assert first is not None
+
+        # Another live lease skips fallback revocation.
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-3", "sbx-old", has_other_live_lease=lambda: True
+            )
+            is False
+        )
+        fake_client.revoke_key.assert_not_called()
+        assert _ACTIVE_KEY_IDS.get("chat-conv-3") == "key-predeploy-1"
+
+        # If a successor mints a new key while has_other_live_lease() runs, only the
+        # pre-captured fallback_id is revoked and the successor key stays tracked.
+        def _concurrent_mint_then_false() -> bool:
+            issue_ephemeral_sandbox_key(
+                run_id="chat-conv-3",
+                models=["openai/gpt-4o-mini"],
+                organization_id=PLATFORM_ORG,
+                ttl_seconds=600,
+            )
+            return False
+
+        assert (
+            revoke_ephemeral_sandbox_key_by_ref(
+                "conv-3", "sbx-old", has_other_live_lease=_concurrent_mint_then_false
+            )
+            is True
+        )
+
+    fake_client.revoke_key.assert_called_once_with("key-predeploy-1")
+    assert _ACTIVE_KEY_IDS.get("chat-conv-3") == "key-concurrent-2"
+    assert cache.get(f"{_CACHE_KEY_PREFIX}chat-conv-3") == "key-concurrent-2"

@@ -96,6 +96,11 @@ DATASETS_V2_FIELDS = {
 }
 ADDS.update(EVAL_LOGGER_FIELDS)
 ADDS.update(DATASETS_V2_FIELDS)
+DATASET_STATUS_FIELDS = {
+    ("model_hub_dataset", "status"): ("String", "", ""),
+    ("model_hub_dataset", "failure_reason"): ("Nullable(String)", "", ""),
+}
+ADDS.update(DATASET_STATUS_FIELDS)
 MIGRATION_NAMES = (
     "cdc_001_catalog_target_fields.sql",
     "cdc_002_usage_eval_fields.sql",
@@ -103,6 +108,7 @@ MIGRATION_NAMES = (
     "cdc_004_call_execution_fields.sql",
     "cdc_005_eval_logger_retry_fields.sql",
     "cdc_006_datasets_experiments_v2_fields.sql",
+    "cdc_007_dataset_status_and_failure_reason.sql",
 )
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of
 # the packaged views. Keep independent of install()'s physical metadata and of
@@ -584,6 +590,8 @@ def test_exact_create_upgrade_dependent_order_and_postverify_then_noop():
         + [("RECORD", MIGRATION_NAMES[4])]
         + [("ADD", t, c) for t, c in DATASETS_V2_FIELDS]
         + [("RECORD", MIGRATION_NAMES[5])]
+        + [("ADD", t, c) for t, c in DATASET_STATUS_FIELDS]
+        + [("RECORD", MIGRATION_NAMES[6])]
         + [("CREATE", n) for n in DEPENDENT_NAMES]
     )
     first_write = next(i for i, e in enumerate(client.events) if e[0] == "CREATE")
@@ -612,7 +620,7 @@ def test_known_old_columns_only_get_named_upgrade(ledger):
 def test_complete_physical_schema_with_no_record_is_recorded_once():
     client = MemoryClient(complete=True)
     assert run(client).upgrade_applied
-    assert len([w for w in client.writes if w[0] == "RECORD"]) == 6
+    assert len([w for w in client.writes if w[0] == "RECORD"]) == 7
     assert not run(client).upgrade_applied
 
 
@@ -1602,14 +1610,18 @@ def test_existing_known_upgrade_allowance_does_not_change_view_inference_inputs(
     # its dictionary sources. Keep that bounded upgrade behavior, not a wider
     # allowance for missing columns used to obtain a fresh output type oracle.
     for view, prerequisites in VIEW_PREREQUISITES.items():
-        ddl = core.DEPENDENT[view] + "\n".join(
-            core.DEPENDENT[n] for n in prerequisites if n.endswith("_dict")
-        )
+        view_ddl = core.DEPENDENT[view]
+        dict_ddls = [core.DEPENDENT[n] for n in prerequisites if n.endswith("_dict")]
         for table, column in ADDS:
             if table not in prerequisites:
                 continue
-            assert column not in core._tokens(ddl)
-            assert column not in ddl  # dictionary SELECTs are quoted tokens
+            relevant_ddls = [d for d in dict_ddls if table in d]
+            if table in view_ddl:
+                relevant_ddls.append(view_ddl)
+            assert relevant_ddls, f"{table} prerequisite unused in {view}"
+            for ddl in relevant_ddls:
+                assert column not in core._tokens(ddl)
+                assert column not in ddl  # dictionary SELECTs are quoted tokens
 
 
 def test_existing_driver_result_header_retains_wrappers_without_manual_inference():
@@ -1733,7 +1745,9 @@ def test_lost_eval_history_ack_is_reconciled_before_explicit_retry(stored):
         ("ADD", t, c) for t, c in AGENT_FIELDS
     ] + [("ADD", t, c) for t, c in CALL_EXECUTION_FIELDS] + [
         ("ADD", t, c) for t, c in EVAL_LOGGER_FIELDS
-    ] + [("ADD", t, c) for t, c in DATASETS_V2_FIELDS]
+    ] + [("ADD", t, c) for t, c in DATASETS_V2_FIELDS] + [
+        ("ADD", t, c) for t, c in DATASET_STATUS_FIELDS
+    ]
 
 
 def source_client():
@@ -1764,6 +1778,7 @@ def source_client():
                     **CALL_EXECUTION_FIELDS,
                     **EVAL_LOGGER_FIELDS,
                     **DATASETS_V2_FIELDS,
+                    **DATASET_STATUS_FIELDS,
                 }.get((name, column), ("String",))[0],
             )
             fields.append((column, data_type))
@@ -1822,6 +1837,8 @@ def test_source_owned_applies_only_derived_columns_then_dependents_and_repeat_no
         ("RECORD", MIGRATION_NAMES[4]),
         *[("ADD", t, c) for t, c in DATASETS_V2_FIELDS],
         ("RECORD", MIGRATION_NAMES[5]),
+        *[("ADD", t, c) for t, c in DATASET_STATUS_FIELDS],
+        ("RECORD", MIGRATION_NAMES[6]),
         *[("CREATE", name) for name in DEPENDENT_NAMES],
     ]
     assert set(client.versions) == set(MIGRATION_NAMES[1:])

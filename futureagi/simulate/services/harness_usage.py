@@ -24,6 +24,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import (
+    AgentDefinition,
     CallExecution,
     HarnessSourceScenarioGeneration,
     HostedHarnessAttempt,
@@ -32,6 +33,7 @@ from simulate.models import (
     HostedHarnessConversationMessage,
     HostedHarnessJob,
     HostedHarnessReceipt,
+    RunTest,
     SimulationRunPolicy,
     TestExecution,
 )
@@ -1074,6 +1076,52 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
     _require_harness_action(str(job.organization_id), action)
 
 
+def native_call_action(modality: str | None) -> str:
+    """The metered call type for a native call: ``voice_call`` for voice, else
+    ``text_call``, the type the call's usage is recorded as."""
+    return (
+        "voice_call"
+        if modality == AgentDefinition.AgentTypeChoices.VOICE
+        else "text_call"
+    )
+
+
+def native_call_action_for_call(call_id: Any) -> str:
+    """``native_call_action`` for a stored call; ``voice_call`` when it is not found."""
+    call_type = (
+        CallExecution.no_workspace_objects.filter(id=call_id)
+        .values_list("simulation_call_type", flat=True)
+        .first()
+    )
+    return native_call_action(call_type or CallExecution.SimulationCallType.VOICE)
+
+
+def require_native_call_usage(
+    run_test: RunTest,
+    test_execution: TestExecution | None = None,
+    *,
+    job: HostedHarnessJob | None = None,
+    action: str | None = None,
+) -> None:
+    """Refuse a native run or rerun up front when the org's call allowance is used up."""
+    if action is None and job is not None:
+        # A repository-backed run: its saved contract owns the modality.
+        return require_harness_call_usage(job)
+    if action is None:
+        agent_type = None
+        if run_test.agent_definition is not None:
+            from simulate.services.hosted_runner import agent_field_for_run
+
+            agent_type = agent_field_for_run(
+                run_test,
+                "agent_type",
+                run_test.agent_definition.agent_type,
+                test_execution=test_execution,
+            )
+        action = native_call_action(agent_type)
+    _require_harness_action(str(run_test.organization_id), action)
+
+
 def refuse_call_run_over_usage(job: HostedHarnessJob) -> None:
     """``require_harness_call_usage``, refusing as a 402 ``usage_limit`` harness error
     for a rerun or resume path that answers harness errors as they are stated."""
@@ -1497,7 +1545,9 @@ def emit_harness_usage(
         )
 
 
-def _authoring_stage_record(item: dict) -> dict | None:
+def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | None:
+    """Price one authoring stage at ``at``, the start of the attempt or turn it
+    belongs to (the clock when None)."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
     )
@@ -1535,7 +1585,7 @@ def _authoring_stage_record(item: dict) -> dict | None:
         )
 
     model = models[0]
-    pricing = get_model_pricing(model)
+    pricing = get_model_pricing(model, at=at)
     if (
         not isinstance(pricing, dict)
         or not {
@@ -1555,6 +1605,7 @@ def _authoring_stage_record(item: dict) -> dict | None:
             "completion_tokens": counts["tokens_out"],
             "cached_input_tokens": counts["tokens_cached"],
         },
+        at=at,
     )
     if cost["pricing_source"] != "available_models":
         raise HostedHarnessError(
@@ -1578,7 +1629,7 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
     records = [
         record
         for item in spend.get("stages") or []
-        if (record := _authoring_stage_record(item)) is not None
+        if (record := _authoring_stage_record(item, at=attempt.created_at)) is not None
     ]
     if not records:
         if float(spend.get("total_usd") or 0.0) > 0:
@@ -2161,7 +2212,8 @@ def _builder_turn_report(turn: HostedHarnessBuilderTurnUsage) -> dict | None:
                 "tokens_out": usage.get("tokens_out", 0),
                 "tokens_cached": usage.get("tokens_cached", 0),
                 "models": usage.get("models") or [],
-            }
+            },
+            at=turn.created_at,
         )
     except HostedHarnessError as exc:
         # As a build stage that cannot be priced: the usage is kept, nothing is billed.
@@ -2741,7 +2793,7 @@ def harness_consumption(
                     continue
                 spend = authoring_spend.get(str(attempt.attempt_number)) or {}
                 for stage in spend.get("stages") or []:
-                    record = _authoring_stage_record(stage)
+                    record = _authoring_stage_record(stage, at=attempt.created_at)
                     if record is not None:
                         consumption["ai_credits"] += record["credits"]
         except HostedHarnessError:

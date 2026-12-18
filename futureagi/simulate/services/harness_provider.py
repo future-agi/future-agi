@@ -918,6 +918,38 @@ def _usage_limit_response(exc: Exception) -> Response | None:
     return GeneralMethods().usage_limit_response(exc.check_result)
 
 
+def call_usage_response(
+    run_test: RunTest | None = None,
+    test_execution: TestExecution | None = None,
+    *,
+    job: HostedHarnessJob | None = None,
+    job_id: Any = None,
+    action: str | None = None,
+) -> Response | None:
+    """The standard 402 when the org's call allowance is used up for a native run
+    (``run_test``) or a harness job (``job``), else None. A ``job_id`` resolves
+    within the run's organization."""
+    from simulate.services import harness_usage
+
+    if job is None and job_id and run_test is not None:
+        job = HostedHarnessJob.no_workspace_objects.filter(
+            id=job_id, organization_id=run_test.organization_id
+        ).first()
+    try:
+        if run_test is not None:
+            harness_usage.require_native_call_usage(
+                run_test, test_execution, job=job, action=action
+            )
+        elif job is not None:
+            harness_usage.require_harness_call_usage(job)
+    except Exception as exc:
+        response = _usage_limit_response(exc)
+        if response is None:
+            raise
+        return response
+    return None
+
+
 def request_organization(request):
     user = getattr(request, "user", None)
     return getattr(request, "organization", None) or getattr(user, "organization", None)
@@ -1701,9 +1733,9 @@ def serialize_job(
     stage_outputs = _filter_registered_scenario_stage_outputs(job, stage_outputs)
     # Scenarios — bounded to job.scenario_count.
     scenario_regs = list(
-        HostedHarnessScenario.no_workspace_objects.filter(job=job).order_by(
-            "created_at"
-        )[: job.scenario_count]
+        HostedHarnessScenario.no_workspace_objects.filter(job=job)
+        .select_related("call_execution")
+        .order_by("created_at")[: job.scenario_count]
     )
     scenarios = [_scenario_row(reg) for reg in scenario_regs]
     # Receipts — bounded.
@@ -1953,6 +1985,9 @@ def serialize_job(
 
 def _scenario_status(reg: HostedHarnessScenario) -> str | None:
     """Derive a human-readable status for a scenario registration."""
+    from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+    from simulate.utils.processing_outcomes import is_harness_verdict_withheld
+
     if not reg.call_execution_id:
         return "registered"
     receipt = (
@@ -1962,6 +1997,13 @@ def _scenario_status(reg: HostedHarnessScenario) -> str | None:
         .values_list("status", flat=True)
         .first()
     )
+    if (
+        receipt
+        and str(receipt).strip().lower() in HARNESS_PASSED
+        and reg.call_execution is not None
+        and is_harness_verdict_withheld(reg.call_execution.call_metadata)
+    ):
+        return "inconclusive"
     return receipt or "running"
 
 

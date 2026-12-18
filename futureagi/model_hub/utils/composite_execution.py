@@ -26,7 +26,8 @@ from model_hub.utils.composite_aggregation import (
 )
 from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.scoring import determine_pass_fail, score_eval_output
-from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.error_codes import get_error_for_api_status
+from tfc.utils.evaluation_denials import EvaluationDenied, api_call_refusal_status
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +279,18 @@ def _execute_child(
 
         # The judge's text can quote a provider's reply: record the fixed
         # reason and log only the error class.
+        status = api_call_refusal_status(e)
+        if status is not None:
+            logger.warning("Composite child evaluation denied: %s", status)
+            return CompositeChildResult(
+                child_id=str(child_template.id),
+                child_name=child_template.name,
+                order=link.order,
+                status="failed",
+                error=status,
+                reason=str(get_error_for_api_status(status)),
+                weight=weight,
+            )
         logger.warning(
             "Child eval %s failed: %s", child_template.name, type(e).__name__
         )

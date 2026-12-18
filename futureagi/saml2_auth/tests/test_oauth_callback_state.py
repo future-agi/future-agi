@@ -260,7 +260,9 @@ def _callback(client, provider, state):
 
 def _signed_in(response):
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
     assert "denied" not in query
     assert query["sso_code"]
     assert "sso_token" not in query

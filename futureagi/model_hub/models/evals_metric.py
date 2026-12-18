@@ -27,6 +27,10 @@ from tfc.utils.base_model import BaseModel as ModelBaseModel
 
 logger = structlog.get_logger(__name__)
 
+# Evaluator type whose scores the caller (the SDK) computes and uploads as run
+# score_refs. The server never executes it.
+EXTERNAL_EVAL_TYPE = "external"
+
 
 def validate_eval_name(value):
     cleaned_name = value.strip()
@@ -134,7 +138,7 @@ class EvalTemplate(ModelBaseModel):
     eval_id = models.IntegerField(default=0)
     criteria = models.CharField(max_length=100000, blank=True, default="", null=True)
     choices = models.JSONField(default=list, blank=True, null=True)
-    multi_choice = models.BooleanField(default=False, null=True)
+    multi_choice = models.BooleanField(default=False, null=True, blank=True)
     model = models.CharField(max_length=255, null=True, blank=True)
     visible_ui = models.BooleanField(default=True)
     proxy_agi = models.BooleanField(default=True)
@@ -154,7 +158,7 @@ class EvalTemplate(ModelBaseModel):
             ("agent", "Agent"),
             ("llm", "LLM"),
             ("code", "Code"),
-            ("external", "External"),
+            (EXTERNAL_EVAL_TYPE, "External"),
             ("dag", "Decision tree"),
             ("remote", "Remote scorer"),
         ],
@@ -811,12 +815,13 @@ class EvalTemplateVersion(ModelBaseModel):
         related_name="eval_versions",
     )
 
-    # --- Column-level snapshot fields (TH-4787) ---
-    # These mirror the EvalTemplate columns that aren't part of `config`.
-    # Captured at version-creation time so a restore is lossless. All are
-    # nullable: NULL means "this version pre-dates the snapshot fix" — the
-    # restore views skip restoring NULL fields and leave the template's
-    # current value intact in that case.
+    # --- Column-level snapshot fields ---
+    # Mirror EvalTemplate columns outside `config` so restores are lossless.
+    # All are nullable on the version row: while the version-build rollout
+    # switch is off, NULL fields are skipped on restore; when on, NULL on
+    # nullable template columns overwrites the template as the version's own
+    # value, while non-nullable columns (error_localizer_enabled, eval_tags)
+    # still skip NULL.
     output_type_normalized = models.CharField(
         max_length=20,
         choices=EvalTemplate.OutputTypeNormalized.choices,

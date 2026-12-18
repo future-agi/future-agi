@@ -55,6 +55,7 @@ const ObservePage = React.memo(() => {
     createModalOpen,
     editModalView,
     contextMenuAnchor,
+    openEditModal,
     closeCreateModal,
     closeContextMenu,
     startRenaming,
@@ -62,6 +63,7 @@ const ObservePage = React.memo(() => {
     createModalOpen: s.createModalOpen,
     editModalView: s.editModalView,
     contextMenuAnchor: s.contextMenuAnchor,
+    openEditModal: s.openEditModal,
     closeCreateModal: s.closeCreateModal,
     closeContextMenu: s.closeContextMenu,
     startRenaming: s.startRenaming,
@@ -164,13 +166,15 @@ const ObservePage = React.memo(() => {
         params.set("tab", tabKey);
 
         if (isUsersView) {
-          // Users-typed views use a different config schema (config.filters is
-          // an object, not an array) and its own URL-state key pair.
-          if (activeConfig?.filters?.dateFilter) {
-            params.set(
-              "userDateFilter",
-              JSON.stringify(activeConfig.filters.dateFilter),
-            );
+          // Users views keep their date in display.dateFilter (UsersView
+          // getConfig; migration 0078 moved the legacy filters.dateFilter
+          // there). Seed it with the tab so the list does not render, and
+          // query, the default date between the switch and applyConfig.
+          const userDateFilter =
+            activeConfig?.display?.dateFilter ??
+            activeConfig?.filters?.dateFilter;
+          if (userDateFilter) {
+            params.set("userDateFilter", JSON.stringify(userDateFilter));
           }
         } else if (isSessionsView) {
           // Sessions uses sessionFilter / sessionDateFilter URL keys.
@@ -319,9 +323,12 @@ const ObservePage = React.memo(() => {
 
   // The legacy 400 can also mean a transient failure. Keep cached content in
   // that case, but honor a definitive refusal even after a successful load.
-  const projectUnavailableKind = getResourceUnavailableKind(projectDetailError, {
-    acceptLegacy400: !projectDetail,
-  });
+  const projectUnavailableKind = getResourceUnavailableKind(
+    projectDetailError,
+    {
+      acceptLegacy400: !projectDetail,
+    },
+  );
   if (projectUnavailableKind) {
     return (
       <Box sx={containerStyles}>
@@ -360,6 +367,7 @@ const ObservePage = React.memo(() => {
           activeTab={activeTab}
           onTabChange={handleTabChange}
           projectSource={projectDetail?.source}
+          projectName={projectDetail?.name}
           // The Ask page (Instant eval) has no list config to save as a view.
           canSaveView={currentRouteSegment !== "ask"}
         />
@@ -372,10 +380,7 @@ const ObservePage = React.memo(() => {
       />
 
       {/* The old Insights and Ask pages point to their Insights hub tabs. */}
-      <OldPageMovedNotice
-        segment={currentRouteSegment}
-        projectId={observeId}
-      />
+      <OldPageMovedNotice segment={currentRouteSegment} projectId={observeId} />
 
       {/* Content Section */}
       <Box sx={contentStyles}>
@@ -398,6 +403,9 @@ const ObservePage = React.memo(() => {
         projectId={observeId}
         onSuccess={(newView) => {
           if (newView?.id) {
+            if (newView.config !== undefined) {
+              setActiveViewConfig(newView.config);
+            }
             handleTabChange(`view-${newView.id}`);
           }
         }}
@@ -414,6 +422,7 @@ const ObservePage = React.memo(() => {
           }
           projectId={observeId}
           onClose={closeContextMenu}
+          onEdit={openEditModal}
           onRename={startRenaming}
           onTabChange={handleTabChange}
         />
