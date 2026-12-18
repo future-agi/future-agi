@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -129,6 +130,8 @@ from simulate.types import (
     CallActorFacetValue,
 )
 from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
+
+logger = logging.getLogger(__name__)
 
 OUTCOMES = tuple(OUTCOME_LABELS)
 # Outcomes that judge the agent. Errored and inconclusive calls never ran to a verdict,
@@ -1779,15 +1782,26 @@ def run_call_facets(
     rows: Callable[[], list[dict[str, Any]]],
     calls: Callable[[], QuerySet],
     facets_cache_key: str | None = None,
+    *,
+    timeout: int = 60 * 60,
 ) -> dict[str, list[dict[str, Any]]]:
     """Facets of the call-value rows; ``calls`` are the same calls, unannotated."""
-    if facets_cache_key and (cached := cache.get(facets_cache_key)) is not None:
-        return cached
+    if facets_cache_key:
+        try:
+            cached = cache.get(facets_cache_key)
+        except Exception:  # noqa: BLE001 - cache backend failure fails open to DB query
+            logger.warning("Could not read cached run call facets", exc_info=True)
+            cached = None
+        if cached is not None:
+            return cached
     facets = row_facets(rows())
     facets["sub_goal"] = _sub_goal_facet(calls())
     facets["actor"] = cast(list[dict[str, Any]], _call_actor_facet(calls()))
     if facets_cache_key:
-        cache.set(facets_cache_key, facets, timeout=60 * 60)
+        try:
+            cache.set(facets_cache_key, facets, timeout=timeout)
+        except Exception:  # noqa: BLE001 - cache backend failure fails open after facets built
+            logger.warning("Could not cache run call facets", exc_info=True)
     return facets
 
 

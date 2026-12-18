@@ -117,6 +117,7 @@ from simulate.services.run_results_v3_page import (
     ACTOR_GROUP,
     SCENARIO_ORDERINGS,
     SCENARIO_PAGE_SIZE_MAX,
+    facets_cache_spec,
     page_calls,
     page_groups,
     run_calls_page,
@@ -1456,20 +1457,21 @@ class RunCallsV3View(APIView):
             now=now,
         )
         facets_cache_key = None
+        facets_timeout = 60 * 60
         # Facets span the whole run so filter options never vanish, except under
         # a hand-off of specific calls, which scopes the counts too.
         call_ids = (query.get("filters") or {}).get("call_execution_id")
-        if not call_ids and execution.status == TestExecution.ExecutionStatus.COMPLETED:
-            version = execution.completed_at or execution.updated_at
-            # A deleted call moves the run's total and nothing else in this key.
-            facets_cache_key = (
-                f"simulate:v3:facets:outcomes-v6:{execution.id}:{version.timestamp()}"
-                f":{calls_page['execution_summary']['total']}"
+        if not call_ids:
+            facets_cache_key, facets_timeout = facets_cache_spec(
+                execution,
+                total=calls_page["execution_summary"]["total"],
+                watermark=calls_page.get("watermark"),
             )
         facets = run_call_facets(
             lambda: _facet_rows(calls_page, execution, call_ids, live_evals),
             lambda: _facet_calls(execution, call_ids),
             facets_cache_key,
+            timeout=facets_timeout,
         )
         is_coding_agent = coding_agent_key(request) is not None
         regrade_available = (
