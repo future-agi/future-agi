@@ -665,8 +665,10 @@ function ReadyDashboard({
   // Edit topics (the list in edit mode) and the topic list's history.
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
-  // The sort chosen before Edit topics, which reads the list in your order.
+  // The sort and view chosen before Edit topics, which reads the list in
+  // your order, as bars.
   const sortBefore = useRef(null);
+  const viewBefore = useRef(null);
   // The New grouping drawer.
   const [adding, setAdding] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -783,10 +785,13 @@ function ReadyDashboard({
     [...BASELINES, ...releaseChoices],
     params.get("compare"),
   );
-  // Your order (Edit topics' drag) is a sort too.
-  const sort =
-    selected([...LIVE_SORTS, POSITION_SORT], params.get("sort")) ??
-    DEFAULT_SORT;
+  // Your order (Edit topics' drag) is a sort too. With no sort asked for,
+  // the server keeps a saved order (else most sessions first), and the Sort
+  // button names the one it used, so a fresh load keeps your order.
+  const sortParam = params.get("sort");
+  const sort = sortParam
+    ? selected([...LIVE_SORTS, POSITION_SORT], sortParam)
+    : null;
   const options = [
     ...VIEWS.filter((v) => v.id !== "map" || fields(config)).map((v) =>
       basic && v.id === "bars" ? { ...v, label: "Session bars" } : v,
@@ -849,7 +854,7 @@ function ReadyDashboard({
   // Over time keeps its own order: the biggest change first. It also draws
   // each topic's measure a day, which only its read asks for; the other
   // views' trend counts sessions a day alone.
-  const sortId = view === "time" ? "change" : sort.id;
+  const sortId = view === "time" ? "change" : sort?.id;
   const dailyMeasure = view === "time";
   const overviewParams = {
     ...scope,
@@ -967,9 +972,11 @@ function ReadyDashboard({
       unresolved: source?.outcome_labels?.unresolved,
     }),
     topics,
-    sort.id,
+    sort?.id,
   );
-  const sortShown = sorts.find((s) => s.id === sort.id) ?? sorts[0];
+  const placed = topics.some((t) => Number.isFinite(t?.position));
+  const sortUsed = sort ?? (placed ? POSITION_SORT : DEFAULT_SORT);
+  const sortShown = sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
   // The Explore views a control leaves as they are, named in its menu.
   const untouched = (ids) =>
     `Does not change: ${DIAGNOSTICS.filter((d) => ids.includes(d.id))
@@ -1044,6 +1051,7 @@ function ReadyDashboard({
   // re-reads the list under another sort.
   const startEditing = () => {
     sortBefore.current = params.get("sort");
+    viewBefore.current = params.get("view");
     change({ view: null, sort: POSITION_SORT.id });
     setSplit(null);
     setEditing(true);
@@ -1084,8 +1092,12 @@ function ReadyDashboard({
   // Done: whether the list changed and its version, with its history.
   const finishEditing = (summary) => {
     setEditing(false);
-    // The sort before editing comes back, unless a new order was saved.
-    if (!summary.ordered) change({ sort: sortBefore.current });
+    // The view before editing comes back (edit mode drew bars), and the sort
+    // too, unless a new order was saved.
+    change({
+      view: viewBefore.current,
+      ...(summary.ordered ? {} : { sort: sortBefore.current }),
+    });
     enqueueSnackbar(doneText(summary), {
       variant: summary.changed ? "success" : "info",
       action: (key) => (
