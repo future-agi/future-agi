@@ -1400,12 +1400,3 @@ def _a2a_auth_headers(auth, *, target_label="A2A agents"):
     if kind == "bearer":
         return [{"name": "Authorization", "secret_ref": secret, "scheme": "bearer"}]
     return [{"name": str(header or "").strip() or "X-Api-Key", "secret_ref": secret}]
-
-
-class ExperimentCarryOverPreviewSerializer(ExperimentCreateV2Serializer):
-    """The create body without a name: what carrying over would copy, nothing written."""
-
-    name = serializers.CharField(required=False, allow_blank=True, max_length=255)
-    carry_over_from_experiment_id = serializers.UUIDField(
-        help_text="The earlier experiment on this dataset to carry results over from."
-    )

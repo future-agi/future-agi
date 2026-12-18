@@ -494,8 +494,3 @@ class ExperimentCarryOverSerializer(serializers.Serializer):
 
 class ExperimentCarryOverPreviewResultSerializer(serializers.Serializer):
     carry_over = ExperimentCarryOverSerializer()
-
-
-class ExperimentCarryOverPreviewResponseSerializer(serializers.Serializer):
-    status = serializers.BooleanField()
-    result = ExperimentCarryOverPreviewResultSerializer()

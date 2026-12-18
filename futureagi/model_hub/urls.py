@@ -296,7 +296,6 @@ from model_hub.views.separate_evals import (
     EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
 )
 from model_hub.views.experiment_run_traces import ExperimentRunTracesView
-from model_hub.views.run_comparison import RunComparisonView
 from model_hub.views.task_comparison import (
     ResultsMatchView,
     TaskCompareView,
@@ -357,8 +356,6 @@ from model_hub.views.experiment_run_control import (
     ExperimentRunControlView,
 )
 from model_hub.views.experiment_run_trace_source import TraceRunCreateView
-from model_hub.views.experiment_run_traces import ExperimentRunTracesView
-from model_hub.views.experiments import ExperimentsTableV2CarryOverPreviewView
 from model_hub.views.version_evaluations import (
     EndpointOriginView,
     VersionEvaluationCancelView,
@@ -2137,11 +2134,6 @@ urlpatterns += [
         name="experiment-run-items",
     ),
     path(
-        "experiment-runs/<uuid:run_id>/traces/",
-        ExperimentRunTracesView.as_view(),
-        name="experiment-run-traces",
-    ),
-    path(
         "experiments/v2/<uuid:experiment_id>/runs/",
         IterateRunsView.as_view(),
         name="experiments-v2-iterate-runs",
@@ -2155,11 +2147,6 @@ urlpatterns += [
         "experiments/v2/<uuid:experiment_id>/runs/<uuid:run_id>/record/",
         ExperimentRunRecordView.as_view(),
         name="experiments-v2-run-record",
-    ),
-    path(
-        "experiments/v2/carry-over-preview/",
-        ExperimentsTableV2CarryOverPreviewView.as_view(),
-        name="experiments-v2-carry-over-preview",
     ),
     path(
         "experiments/v2/<uuid:experiment_id>/resume/",
