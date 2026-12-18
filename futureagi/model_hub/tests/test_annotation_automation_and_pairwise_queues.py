@@ -374,3 +374,91 @@ class TestAutomationDestinationsActionsAndPairwiseE2E:
         assert overall["total_votes"] == 1
         assert overall["tallies"]["A"] == 1
         assert overall["win_rates"]["A"] == 1.0
+
+    def test_project_automation_rule_entitlement_denied_blocks_create_enable_and_evaluate(
+        self,
+    ):
+        from types import SimpleNamespace
+
+        from model_hub.utils.annotation_queue_helpers import (
+            AUTOMATION_RULE_ENTITLEMENT_ERROR,
+            _evaluate_rule_inner,
+            automation_rule_entitlement_check,
+        )
+
+        org, ws, user, project = _setup_tenant()
+        denied = SimpleNamespace(
+            allowed=False,
+            reason="Plan limit reached for automation rules",
+        )
+
+        # 1. Creating a project automation rule is denied when can_create denies.
+        with patch(
+            "ee.usage.services.entitlements.Entitlements.can_create",
+            return_value=denied,
+        ) as mock_can_create:
+            resp = _api_call(
+                "post",
+                f"/model-hub/projects/{project.pk}/automation-rules/",
+                user=user,
+                org=org,
+                ws=ws,
+                data={
+                    "name": "Over-limit rule",
+                    "destination": "add_tags",
+                    "source_type": "trace",
+                    "action_config": {"tags": ["needs-review"]},
+                    "sampling_rate": 100,
+                    "conditions": {"filter": []},
+                },
+            )
+        assert resp.status_code == 403, resp.data
+        assert "Plan limit reached for automation rules" in str(resp.data)
+        assert (
+            AutomationRule.no_workspace_objects.filter(
+                organization=org, deleted=False
+            ).count()
+            == 0
+        )
+        mock_can_create.assert_called_once_with(str(org.pk), "automation_rules", 0)
+
+        # 2. Enabling an existing disabled rule and scheduler evaluation are both denied.
+        rule = AutomationRule.no_workspace_objects.create(
+            organization=org,
+            project=project,
+            name="Disabled rule",
+            destination="add_tags",
+            source_type="trace",
+            action_config={"tags": ["needs-review"]},
+            conditions={"filter": []},
+            enabled=False,
+            created_by=user,
+        )
+        with patch(
+            "ee.usage.services.entitlements.Entitlements.can_create",
+            return_value=denied,
+        ) as mock_can_create_enable:
+            patch_resp = _api_call(
+                "patch",
+                f"/model-hub/projects/{project.pk}/automation-rules/{rule.pk}/",
+                user=user,
+                org=org,
+                ws=ws,
+                data={"enabled": True},
+            )
+            eval_result = _evaluate_rule_inner(rule, dry_run=True, user=user, cap=10)
+
+        assert patch_resp.status_code == 403, patch_resp.data
+        rule.refresh_from_db()
+        assert rule.enabled is False
+        assert eval_result["error"] == AUTOMATION_RULE_ENTITLEMENT_ERROR
+        assert eval_result["matched"] == 0
+        assert eval_result["added"] == 0
+        assert mock_can_create_enable.call_count == 2
+
+        # 3. OSS fallback: when EE entitlements cannot be imported, check returns None.
+        with patch(
+            "tfc.ee_gates.get_entitlement_service",
+            side_effect=ImportError("no ee"),
+        ):
+            assert automation_rule_entitlement_check(rule) is None

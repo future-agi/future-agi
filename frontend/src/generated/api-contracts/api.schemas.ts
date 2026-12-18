@@ -11941,6 +11941,7 @@ export interface QueuePairApi {
 }
 
 export interface AddPairsApi {
+  /** @maxItems 100 */
   pairs: QueuePairApi[];
 }
 

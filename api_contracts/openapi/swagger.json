@@ -195981,7 +195981,8 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/QueuePair"
-                    }
+                    },
+                    "maxItems": 100
                 }
             }
         },

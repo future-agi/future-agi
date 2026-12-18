@@ -22867,45 +22867,49 @@ export const modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceASourceIdMa
 
 export const modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceBSourceIdMax = 255;
 
+export const modelHubAnnotationQueuesItemsAddPairsBodyPairsMax = 100;
+
 export const ModelHubAnnotationQueuesItemsAddPairsBody = zod.object({
-  pairs: zod.array(
-    zod.object({
-      source_a: zod.object({
-        source_type: zod.enum([
-          "dataset_row",
-          "trace",
-          "observation_span",
-          "prototype_run",
-          "call_execution",
-          "trace_session",
-        ]),
-        source_id: zod
-          .string()
-          .min(1)
-          .max(
-            modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceASourceIdMax,
-          ),
-        project_id: zod.guid().optional(),
+  pairs: zod
+    .array(
+      zod.object({
+        source_a: zod.object({
+          source_type: zod.enum([
+            "dataset_row",
+            "trace",
+            "observation_span",
+            "prototype_run",
+            "call_execution",
+            "trace_session",
+          ]),
+          source_id: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceASourceIdMax,
+            ),
+          project_id: zod.guid().optional(),
+        }),
+        source_b: zod.object({
+          source_type: zod.enum([
+            "dataset_row",
+            "trace",
+            "observation_span",
+            "prototype_run",
+            "call_execution",
+            "trace_session",
+          ]),
+          source_id: zod
+            .string()
+            .min(1)
+            .max(
+              modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceBSourceIdMax,
+            ),
+          project_id: zod.guid().optional(),
+        }),
       }),
-      source_b: zod.object({
-        source_type: zod.enum([
-          "dataset_row",
-          "trace",
-          "observation_span",
-          "prototype_run",
-          "call_execution",
-          "trace_session",
-        ]),
-        source_id: zod
-          .string()
-          .min(1)
-          .max(
-            modelHubAnnotationQueuesItemsAddPairsBodyPairsItemSourceBSourceIdMax,
-          ),
-        project_id: zod.guid().optional(),
-      }),
-    }),
-  ),
+    )
+    .max(modelHubAnnotationQueuesItemsAddPairsBodyPairsMax),
 });
 
 export const modelHubAnnotationQueuesItemsAddPairsResponseStatusDefault = true;
