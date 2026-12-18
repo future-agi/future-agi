@@ -450,6 +450,86 @@ def _dispatch_batch_after_commit(
             return
 
 
+def _assert_run_credit_budget_available(
+    test_execution: TestExecution,
+    locked_exec: TestExecution,
+) -> None:
+    """Refuse queueing post-run evaluations when the run already reached its credit limit.
+
+    Enforced when cloud billing is active and the run carries a per-run ``max_credits``
+    cap (hosted job or native run budget). Raises ``HostedHarnessError`` (409
+    ``run_limit_reached``) before any call is stamped so outer transactions roll back
+    cleanly.
+    """
+    from simulate.models import HostedHarnessJob
+    from simulate.services.credit_cap_migration import job_dollar_cap
+    from simulate.services.harness_usage import (
+        NATIVE_RUN_BUDGET_KEY,
+        is_cloud_billing_active,
+    )
+    from simulate.services.hosted_harness import (
+        HostedHarnessError,
+        _current_run_spent_credits,
+    )
+
+    if not is_cloud_billing_active():
+        return
+
+    run_job = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=test_execution.id
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    if run_job is not None:
+        run_cap = job_dollar_cap(run_job)
+        if run_cap is not None:
+            if run_job.limit_reached_at is not None:
+                raise HostedHarnessError(
+                    "run_limit_reached",
+                    "This run reached its credit limit. Raise the limit to continue.",
+                    status_code=409,
+                )
+            spent_credits = _current_run_spent_credits(run_job)
+            if spent_credits >= run_cap:
+                raise HostedHarnessError(
+                    "run_limit_reached",
+                    "This run reached its credit limit. Raise the limit to continue.",
+                    status_code=409,
+                )
+        return
+
+    raw_budget = (locked_exec.execution_metadata or {}).get(NATIVE_RUN_BUDGET_KEY)
+    if not isinstance(raw_budget, dict):
+        return
+    max_credits = raw_budget.get("max_credits")
+    if max_credits is None:
+        return
+    if raw_budget.get("limit_reached_at"):
+        raise HostedHarnessError(
+            "run_limit_reached",
+            "This run reached its credit limit. Raise the limit to continue.",
+            status_code=409,
+        )
+    from simulate.services.native_run_budget import (
+        _execution_org_id_from_model,
+        _native_spent_credits,
+    )
+
+    spent_credits = _native_spent_credits(
+        locked_exec.id,
+        raw_budget,
+        org_id=_execution_org_id_from_model(test_execution),
+    )
+    if spent_credits >= max_credits:
+        raise HostedHarnessError(
+            "run_limit_reached",
+            "This run reached its credit limit. Raise the limit to continue.",
+            status_code=409,
+        )
+
+
 def queue_eval_for_finished_calls(
     test_execution: TestExecution,
     eval_config: SimulateEvalConfig,
@@ -586,6 +666,7 @@ def queue_evals_for_finished_calls(
             .only("id", "execution_metadata")
             .get(id=test_execution.id)
         )
+        _assert_run_credit_budget_available(test_execution, locked_exec)
         finished_calls = list(
             CallExecution.objects.select_for_update(of=("self",))
             .filter(
