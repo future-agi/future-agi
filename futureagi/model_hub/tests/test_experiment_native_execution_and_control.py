@@ -473,3 +473,88 @@ class TestExperimentViewsAndHelpersSplit:
         assert conds
         with pytest.raises(PublicQueryError):
             experiment_list_conditions('eq(unknown_field, "123")')
+
+    def test_diff_and_update_evals_persists_pinned_config_new_config(self):
+        """Editing an eval with a version pin must persist pinned_config() output onto metric.config."""
+        from unittest.mock import MagicMock
+
+        from model_hub.views import experiments as exp_views
+
+        metric_id = uuid.uuid4()
+        template_id = uuid.uuid4()
+        old_pin = SimpleNamespace(id=uuid.uuid4(), version=1)
+        new_pin = SimpleNamespace(id=uuid.uuid4(), version=2)
+        template = SimpleNamespace(id=template_id, name="Faithfulness", config={})
+
+        saved = {}
+
+        class _FakeMetric:
+            def __init__(self):
+                self.id = metric_id
+                self.name = "Faithfulness"
+                self.template_id = template_id
+                self.template = template
+                self.config = {"mapping": {"output": "col-1"}, "reason_column": True}
+                self.model = "gpt-4o"
+                self.error_localizer = False
+                self.kb_id = None
+                self.pinned_version = old_pin
+                self.pinned_version_id = old_pin.id
+
+            def save(self):
+                saved["config"] = dict(self.config)
+                saved["pinned_version"] = self.pinned_version
+
+        metric = _FakeMetric()
+        qs = MagicMock()
+        qs.all.return_value = [metric]
+        experiment = SimpleNamespace(
+            id=uuid.uuid4(),
+            snapshot_dataset=SimpleNamespace(id=uuid.uuid4()),
+            user_eval_template_ids=qs,
+        )
+        entry = {
+            "id": str(metric_id),
+            "name": "Faithfulness",
+            "template_id": str(template_id),
+            "config": {"mapping": {"output": "col-1"}},
+            "model": "gpt-4o",
+            "version_pin": {"version": 2, "source": "explicit"},
+        }
+
+        def _fake_pinned_config(cfg, pin):
+            return {
+                **cfg,
+                "version_pin": {"version_id": str(pin.id), "version": pin.version},
+            }
+
+        with (
+            patch.object(exp_views, "_require_eval_metric_entries"),
+            patch.object(exp_views, "_validate_eval_metric_mapping"),
+            patch.object(exp_views, "_mark_reference_scores_before_edit"),
+            patch.object(
+                exp_views, "_build_column_mapping_from_snapshot", return_value={}
+            ),
+            patch("model_hub.views.experiment_runner.ExperimentRunner"),
+            patch.object(exp_views, "pinned_config", side_effect=_fake_pinned_config),
+            patch.object(
+                exp_views,
+                "resolve_eval_entries",
+                return_value=[(template, new_pin)],
+            ),
+        ):
+            rerun_ids = exp_views._diff_and_update_evals(
+                experiment=experiment,
+                new_eval_entries=[entry],
+                organization=SimpleNamespace(id=uuid.uuid4()),
+                user=SimpleNamespace(id=uuid.uuid4()),
+                workspace=None,
+                resolved=[(template, new_pin)],
+            )
+
+        assert rerun_ids == [str(metric_id)]
+        assert saved["pinned_version"] is new_pin
+        assert saved["config"]["version_pin"] == {
+            "version_id": str(new_pin.id),
+            "version": 2,
+        }

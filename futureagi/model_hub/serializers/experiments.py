@@ -18,6 +18,17 @@ from model_hub.models.experiments import (
     ExperimentRunItem,
     ExperimentsTable,
 )
+from model_hub.serializers.experiment_http_configs import (
+    HarnessConfigSerializer,
+    HarnessExperimentEntrySerializer,
+    HttpExperimentConfigOutputSerializer,
+    HttpExperimentEntrySerializer,
+    HttpExperimentHeaderSerializer,
+    HttpExperimentSettingsSerializer,
+    _a2a_auth_headers,
+    _a2a_jsonrpc_url,
+    _HttpStrictSerializer,
+)
 from model_hub.serializers.experiment_metadata import (
     ExperimentDescriptionField,
     ExperimentNameField,
@@ -30,6 +41,7 @@ from model_hub.serializers.experiment_run_scope import (
     RunMetadataField,
 )
 from model_hub.serializers.results_runs import CanonicalRunSerializer
+from model_hub.serializers.run_prompt import validate_template_format
 from model_hub.services.experiment_scope_gate import (
     EDITABLE_RUN_SETTINGS,
     SAMPLE_FIXED_MESSAGE,
@@ -236,7 +248,13 @@ class ExperimentsTableSerializer(
         self.fields["user_eval_template_ids"].child_relation.queryset = scoped_metrics  # type: ignore[attr-defined]
 
     def validate_prompt_config(self, value):
-        # Add any specific validation for prompt_config if needed
+        entries = value if isinstance(value, list) else [value]
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            configuration = entry.get("configuration")
+            if isinstance(configuration, dict):
+                validate_template_format(configuration.get("template_format"))
         return value
 
     def to_representation(self, instance):
@@ -667,7 +685,6 @@ class EvalMetricEntrySerializer(serializers.Serializer):
         from model_hub.models.evals_metric import EXTERNAL_EVAL_TYPE, EvalTemplate
         from model_hub.services.eval_group import _accessible_eval_template_filter
         from model_hub.services.external_metrics import EXTERNAL_TEMPLATE_REFUSAL
-
         from tfc.utils.tenant_scope import caller_organization, caller_workspace
 
         request = (self.context or {}).get("request")
@@ -768,7 +785,16 @@ class PromptModelParamsSerializer(_ExtraFieldsMixin, serializers.Serializer):
         # before typed validation: null is unset, but non-null aliases must
         # obey the same integer/float/schema contract as canonical keys.
         if isinstance(data, dict):
-            data = normalize_prompt_params(data)
+            normalized = normalize_prompt_params(data)
+            for key, value in data.items():
+                if (
+                    value is None
+                    and key not in normalized
+                    and key in self.fields
+                    and self.fields[key].allow_null
+                ):
+                    normalized[key] = None
+            data = normalized
         return super().to_internal_value(data)
 
     class Meta:
@@ -792,19 +818,8 @@ class PromptConfigurationSerializer(_ExtraFieldsMixin, serializers.Serializer):
     class Meta:
         swagger_schema_fields = {"additionalProperties": True}
 
-
-from model_hub.serializers.experiment_http_configs import (
-    HarnessConfigSerializer,
-    HarnessExperimentEntrySerializer,
-    HarnessLimitsSerializer,
-    HttpExperimentConfigOutputSerializer,
-    HttpExperimentEntrySerializer,
-    HttpExperimentHeaderSerializer,
-    HttpExperimentSettingsSerializer,
-    _a2a_auth_headers,
-    _a2a_jsonrpc_url,
-    _HttpStrictSerializer,
-)
+    def validate_template_format(self, value):
+        return validate_template_format(value)
 
 
 class A2aExperimentSettingsSerializer(_HttpStrictSerializer):

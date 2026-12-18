@@ -36,8 +36,8 @@ def append_variant_response(view, request, experiment_id, data):
         _build_and_save_v2_column_order,
         _diff_and_update_configs,
         _precreate_eval_columns_for_configs,
-        _scoped_prompt_versions,
         _scoped_experiment_queryset,
+        _scoped_prompt_versions,
     )
 
     experiment = (

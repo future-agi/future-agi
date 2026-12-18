@@ -1,5 +1,6 @@
 """Resolve experiment references before any snapshot, metric or config write."""
 
+import importlib as _importlib
 import uuid as _uuid
 
 from django.db.models import Q
@@ -8,8 +9,6 @@ from django.http import Http404
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.run_prompt import PromptVersion
-
-import importlib as _importlib
 
 _ws_scope_mod = _importlib.import_module("model_hub.utils.workspace_scope")
 _explicit_ws_filter = getattr(_ws_scope_mod, "explicit_workspace_filter", None)

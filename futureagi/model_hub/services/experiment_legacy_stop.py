@@ -37,7 +37,6 @@ def _end_runs_now(experiment_id):
     before.
     """
     from model_hub.services.experiment_submit import state_of
-
     from tfc.temporal.experiments.activities import _cleanup_native_execution_sync
 
     experiment = ExperimentsTable.no_workspace_objects.get(id=experiment_id)

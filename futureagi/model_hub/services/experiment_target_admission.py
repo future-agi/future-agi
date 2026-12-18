@@ -129,7 +129,6 @@ def _execution_context(source, user):
     """
     from accounts.models.workspace import Workspace
     from model_hub.models.develop_dataset import Dataset
-
     from tfc.utils.tenant_scope import scope_to_caller
 
     if not getattr(user, "is_active", False) or getattr(user, "deleted", False):
@@ -165,7 +164,6 @@ def _experiment_context(experiment_id, *, request=None, dataset_id=_NO_DATASET):
     """
     from model_hub.models.experiments import ExperimentsTable
     from model_hub.utils.snapshot_scope import same_workspace_scope
-
     from tfc.utils.tenant_scope import scope_to_caller
 
     query = ExperimentsTable.no_workspace_objects.filter(
@@ -212,7 +210,6 @@ def _experiment_context(experiment_id, *, request=None, dataset_id=_NO_DATASET):
 
 def _graph_versions(context):
     from agent_playground.models import GraphVersion
-
     from tfc.utils.tenant_scope import scope_to_caller
 
     return scope_to_caller(

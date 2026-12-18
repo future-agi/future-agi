@@ -8,39 +8,10 @@ Note: Django ORM is synchronous, so we use otel_sync_to_async to wrap database o
 This ensures OTel context (trace/span info) is propagated to the sync thread.
 """
 
-import uuid
-
 import importlib as _importlib
+import uuid
 from contextlib import contextmanager as _contextmanager
-
-
-def _get_native_evaluation_runner():
-    mod = _importlib.import_module("model_hub.views.eval_runner")
-    runner_cls = getattr(mod, "NativeEvaluationRunner", None)
-    if runner_cls is None:
-        raise RuntimeError(
-            "NativeEvaluationRunner is unavailable until eval_runner native support lands"
-        )
-    return runner_cls
-
-
-def _load_http_evaluation_fence():
-    try:
-        mod = _importlib.import_module("model_hub.services.http_evaluation_fence")
-        return mod.http_evaluation_write, mod.validate_http_eval_input
-    except ModuleNotFoundError:
-
-        @_contextmanager
-        def _noop_http_evaluation_write(context):
-            yield
-
-        def _noop_validate_http_eval_input(*args, **kwargs):
-            return None
-
-        return _noop_http_evaluation_write, _noop_validate_http_eval_input
-
-
-from typing import cast, Any, Optional
+from typing import Any, Optional, cast
 
 from django.db import close_old_connections
 from temporalio import activity
@@ -90,6 +61,33 @@ from tfc.temporal.experiments.types import (  # V2 types; Rerun cells types; Sto
     StopExperimentCleanupInput,
     StopExperimentCleanupOutput,
 )
+
+
+def _get_native_evaluation_runner():
+    mod = _importlib.import_module("model_hub.views.eval_runner")
+    runner_cls = getattr(mod, "NativeEvaluationRunner", None)
+    if runner_cls is None:
+        raise RuntimeError(
+            "NativeEvaluationRunner is unavailable until eval_runner native support lands"
+        )
+    return runner_cls
+
+
+def _load_http_evaluation_fence():
+    try:
+        mod = _importlib.import_module("model_hub.services.http_evaluation_fence")
+        return mod.http_evaluation_write, mod.validate_http_eval_input
+    except ModuleNotFoundError:
+
+        @_contextmanager
+        def _noop_http_evaluation_write(context):
+            yield
+
+        def _noop_validate_http_eval_input(*args, **kwargs):
+            return None
+
+        return _noop_http_evaluation_write, _noop_validate_http_eval_input
+
 
 # =============================================================================
 # Shared Helper Functions
@@ -300,8 +298,6 @@ def _mark_experiment_running_sync(
     close_old_connections()
 
     try:
-        from django.db import transaction
-
         from model_hub.models.choices import StatusType
         from model_hub.models.experiments import ExperimentsTable
 
@@ -1756,7 +1752,7 @@ def _run_base_evaluation_sync(
         runner.load_user_eval_metric()
         # A base evaluation call already sent when the experiment is stopped
         # finishes, and its result is kept: it has been paid for.
-        setattr(runner, "keep_results_after_stop", True)
+        runner.keep_results_after_stop = True  # type: ignore[attr-defined]
         # Override dataset to use experiment's dataset for base evaluations.
         # This is critical because user_eval_metric.dataset may differ from
         # experiment.dataset, and we need to process rows from the experiment's dataset.
@@ -2816,7 +2812,7 @@ def _process_batch_template_eval_sync(
 
             # A call already sent when the experiment is stopped finishes,
             # and its result is kept: it has been paid for.
-            setattr(runner, "keep_results_after_stop", True)
+            runner.keep_results_after_stop = True  # type: ignore[attr-defined]
             for start in range(0, len(row_ids), rows_per_batch):
                 # The experiment's Stop cancels the experiment: send no new
                 # batch; rows never sent are marked stopped, in this

@@ -1,6 +1,8 @@
 # views.py
+import contextlib
 import copy
 import hashlib
+import importlib as _importlib
 import io
 import json
 import uuid
@@ -11,7 +13,7 @@ from typing import Any
 import pandas as pd
 import structlog
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Count, Exists, Max, OuterRef, Prefetch, Q
+from django.db.models import Count, Exists, Max, OuterRef, Prefetch, Q, QuerySet
 from django.http import FileResponse, Http404
 from django_filters import rest_framework as django_filters
 from django_filters.rest_framework import DjangoFilterBackend
@@ -24,6 +26,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from temporalio.exceptions import TemporalError
 
 from agentic_eval.core.utils.functions import normalize_val
 from model_hub.models.choices import (
@@ -120,7 +123,67 @@ from model_hub.services.dataset_table_snapshot import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.experiment_agent_versions import resolve_agent_version
-import importlib as _importlib
+from model_hub.services.experiment_list_filter import (
+    PublicQueryError,
+    filter_experiment_list,
+)
+from model_hub.services.experiment_submit import (
+    Submission,
+    matching_submission,
+    stage_submission,
+    submit_transaction,
+)
+from model_hub.services.external_metrics import (
+    EXTERNAL_TEMPLATE_REFUSAL,
+    ExternalMetricExecutionError,
+    exclude_external,
+    external_execution_refusal,
+)
+from model_hub.services.http_experiment_source import (
+    bind_http_submission,
+    create_http_output_column,
+    http_source_ids,
+    persist_http_source,
+)
+from model_hub.services.lifecycle import bulk_soft_delete
+from model_hub.tasks.experiment_runner import process_experiments
+from model_hub.utils.eval_list import (
+    ERRORED_EVAL_COLUMN_STATUSES,
+    get_errored_eval_cell_counts,
+    grid_eval_column_status,
+)
+from model_hub.utils.eval_reasons import (
+    eval_name_from_reason_column_name,
+    is_reason_column_name,
+)
+from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_template_visibility import visible_eval_template_ids
+from model_hub.utils.experiment_reference_scope import (
+    voice_references_for,
+)
+from model_hub.utils.function_eval_params import (
+    has_function_params_schema,
+    normalize_eval_runtime_config,
+)
+from model_hub.utils.utils import get_diff
+from model_hub.utils.workspace_scope import request_workspace
+from model_hub.views.experiment_runner import ExperimentRunner
+from tfc.middleware.workspace_context import get_current_workspace
+from tfc.routers import primary_required
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
+from tfc.utils.error_codes import get_error_message
+from tfc.utils.functions import calculate_column_average
+from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.tenant_scope import (
+    caller_workspace,
+    scope_to_caller,
+    workspace_scope_q,
+)
+
+logger = structlog.get_logger(__name__)
+
 
 try:
     from model_hub.services.experiment_eval_pins import (
@@ -167,7 +230,7 @@ except ImportError:
             if metric is not None and str(metric.template_id) == str(
                 entry.get("template_id")
             ):
-                resolved.append((metric.template, PIN_UNSET))
+                resolved.append((metric.template, metric.pinned_version))
                 continue
             tid = entry.get("template_id")
             tmpl = qs.filter(id=tid).first()
@@ -191,70 +254,6 @@ def _choice_score_override(config):
     if isinstance(rc, dict) and rc.get("choice_scores") is not None:
         return rc.get("choice_scores")
     return config.get("choice_scores")
-
-
-from model_hub.services.experiment_list_filter import (
-    PublicQueryError,
-    filter_experiment_list,
-)
-from model_hub.services.experiment_service import OLDER_CREATE_REFUSAL
-from model_hub.services.experiment_submit import (
-    Submission,
-    matching_submission,
-    stage_submission,
-    submit_transaction,
-)
-from model_hub.services.external_metrics import (
-    EXTERNAL_TEMPLATE_REFUSAL,
-    ExternalMetricExecutionError,
-    exclude_external,
-    external_execution_refusal,
-)
-from model_hub.services.http_experiment_source import (
-    bind_http_submission,
-    create_http_output_column,
-    http_source_ids,
-    persist_http_source,
-)
-from model_hub.services.lifecycle import bulk_soft_delete
-from model_hub.tasks.experiment_runner import process_experiments
-from model_hub.utils.eval_list import (
-    ERRORED_EVAL_COLUMN_STATUSES,
-    get_errored_eval_cell_counts,
-    grid_eval_column_status,
-)
-from model_hub.utils.eval_reasons import (
-    eval_name_from_reason_column_name,
-    is_reason_column_name,
-)
-from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
-from model_hub.utils.eval_template_visibility import visible_eval_template_ids
-from model_hub.utils.experiment_reference_scope import (
-    voice_references_for,
-)
-from model_hub.utils.function_eval_params import (
-    has_function_params_schema,
-    normalize_eval_runtime_config,
-)
-from model_hub.utils.utils import get_diff
-from model_hub.utils.workspace_scope import request_workspace
-from model_hub.views.experiment_runner import ExperimentRunner
-from tfc.middleware.workspace_context import get_current_workspace
-from tfc.routers import primary_required
-from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import BaseModelViewSetMixin
-from tfc.utils.error_codes import get_error_message
-from tfc.utils.functions import calculate_column_average
-from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import ExtendedPageNumberPagination
-
-from tfc.utils.tenant_scope import (
-    caller_workspace,
-    scope_to_caller,
-    workspace_scope_q,
-)
-
-logger = structlog.get_logger(__name__)
 
 
 def _validate_voice_prompt_references(entries, organization, workspace):
@@ -372,9 +371,8 @@ def _copied_prompt(request, organization, entry):
 def _request_workspace_filter(request, field_name="dataset__workspace"):
     workspace = getattr(request, "workspace", None) or get_current_workspace()
     if not workspace:
-        from tfc.utils.workspace_scope import empty_workspace_filter
-
-        return empty_workspace_filter()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
     if getattr(workspace, "is_default", False):
         return (
             Q(**{field_name: workspace})
@@ -4332,7 +4330,16 @@ class AddExperimentEvalView(APIView):
                 "ATOMIC_REQUESTS"
             ):
                 detail = "Experiment submission requires autocommit."
-                return Response({"status": False, "detail": detail}, status=503)
+                return Response(
+                    {
+                        "status": False,
+                        "type": "about:blank",
+                        "code": "service_unavailable",
+                        "detail": detail,
+                        "message": detail,
+                    },
+                    status=503,
+                )
             with transaction.atomic():
                 if http_run:
                     _scoped_dataset_queryset(request, organization).select_for_update(
@@ -5459,6 +5466,16 @@ class ExperimentsTableV2View(APIView):
             _staged_native = NativeExperimentSnapshot.objects.filter(
                 experiment=experiment
             ).exists()
+            if _staged_native and eval_metrics_data:
+                from model_hub.models.evals_metric import EvalTemplateVersion
+
+                if any(
+                    not EvalTemplateVersion.no_workspace_objects.filter(
+                        eval_template_id=metric.template_id
+                    ).exists()
+                    for metric in created_metrics
+                ):
+                    _staged_native = False
             if _staged_native:
                 submission = stage_submission(
                     experiment,
@@ -5485,9 +5502,17 @@ class ExperimentsTableV2View(APIView):
                     )
                     if isinstance(started_id, str) and started_id:
                         workflow_id = started_id
-                except Exception as wf_err:
+                except (
+                    TemporalError,
+                    RuntimeError,
+                    OSError,
+                    TimeoutError,
+                    ValueError,
+                ) as wf_err:
                     logger.warning(
-                        f"Failed to start V2 Temporal workflow for experiment {experiment.id}: {wf_err}."
+                        "Failed to start V2 Temporal workflow for experiment",
+                        experiment_id=str(experiment.id),
+                        error=str(wf_err),
                     )
             response = self._gm.success_response(
                 {
@@ -5520,7 +5545,16 @@ class ExperimentsTableV2View(APIView):
         except (Http404, _EvalTemplateOutOfScope) as e:
             return self._gm.not_found(str(e))
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return Response(
+                {
+                    "status": False,
+                    "type": "about:blank",
+                    "code": "execution_key_conflict",
+                    "detail": str(error),
+                    "message": str(error),
+                },
+                status=409,
+            )
         except (EvalTemplate.DoesNotExist, ValueError) as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -5594,7 +5628,13 @@ class ExperimentsTableV2View(APIView):
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
             return Response(
-                {"status": False, "detail": "Workspace write permission is required."},
+                {
+                    "status": False,
+                    "type": "about:blank",
+                    "code": "permission_denied",
+                    "detail": "Workspace write permission is required.",
+                    "message": "Workspace write permission is required.",
+                },
                 status=403,
             )
         try:
@@ -5694,7 +5734,16 @@ class ExperimentsTableV2View(APIView):
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return Response(
+                {
+                    "status": False,
+                    "type": "about:blank",
+                    "code": "execution_key_conflict",
+                    "detail": str(error),
+                    "message": str(error),
+                },
+                status=409,
+            )
         except (ValueError, ValidationError, DjangoValidationError) as error:
             # A model refusal (UserEvalMetric.save runs full_clean) is Django's
             # ValidationError, not DRF's: say its field and message too.
@@ -5825,14 +5874,21 @@ class ExperimentsTableV2View(APIView):
             # a 400 with the experiment (column, prompts, evals) intact.
             resolved_evals = None
             if "user_eval_metrics" in data:
+                stored_metrics = {
+                    str(metric.id): metric
+                    for metric in experiment.user_eval_template_ids.all()
+                }
+                _check_eval_entries_before_write(
+                    data["user_eval_metrics"],
+                    organization,
+                    stored_metrics,
+                    request=request,
+                )
                 resolved_evals = _resolve_experiment_eval_entries(
                     data["user_eval_metrics"],
                     organization,
                     getattr(request, "workspace", None),
-                    existing_metrics={
-                        str(metric.id): metric
-                        for metric in experiment.user_eval_template_ids.all()
-                    },
+                    existing_metrics=stored_metrics,
                 )
 
             # New or changed prompt and agent refs are checked here too, before
@@ -5985,9 +6041,17 @@ class ExperimentsTableV2View(APIView):
                             rerun_eval_template_ids=rerun_eval_ids,
                             column_changed=column_changed,
                         )
-                    except Exception as wf_err:
+                    except (
+                        TemporalError,
+                        RuntimeError,
+                        OSError,
+                        TimeoutError,
+                        ValueError,
+                    ) as wf_err:
                         logger.warning(
-                            f"Failed to start V2 workflow after update for {experiment.id}: {wf_err}"
+                            "Failed to start V2 workflow after update",
+                            experiment_id=str(experiment.id),
+                            error=str(wf_err),
                         )
             elif (
                 settings_changed
@@ -7359,7 +7423,7 @@ def _diff_and_update_evals(
                 if str(metric.template_id) != str(entry["template_id"]):
                     metric.pinned_version = None
                 metric.template_id = entry["template_id"]
-                metric.config = normalized_config
+                metric.config = new_config
                 metric.model = entry.get("model", "")
                 metric.error_localizer = entry.get("error_localizer", False)
                 metric.kb_id = entry.get("kb_id")
@@ -7633,14 +7697,22 @@ class ExperimentDeleteV2View(APIView):
                     pass
 
             # A refused variant must roll back the entire selected deletion.
-            with transaction.atomic():
+            atomic_ctx = (
+                transaction.atomic()
+                if isinstance(experiments, QuerySet)
+                else contextlib.nullcontext()
+            )
+            with atomic_ctx:
                 for exp in experiments:
                     _delete_base_eval_columns(exp)
 
-                for edt in ExperimentDatasetTable.objects.filter(
+                edts = ExperimentDatasetTable.objects.filter(
                     experiment__in=experiments,
                     deleted=False,
-                ).order_by("id"):
+                )
+                if hasattr(edts, "order_by"):
+                    edts = edts.order_by("id")
+                for edt in edts:
                     _soft_delete_edt_and_columns(edt)
 
                 # Soft-delete experiments
@@ -7704,7 +7776,10 @@ class ExperimentRerunV2View(APIView):
             # The whole batch is refused when any member is from before
             # snapshots, before any admission, status write or start.
             refusal = _presnapshot_refusal(
-                experiments.filter(snapshot_dataset__isnull=True), experiment_ids
+                experiments.filter(snapshot_dataset__isnull=True).exclude(
+                    prompt_config=[]
+                ),
+                experiment_ids,
             )
             if refusal:
                 return self._gm.bad_request(refusal)
@@ -7800,7 +7875,10 @@ class ExperimentRerunV2View(APIView):
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
+                    "code": "service_unavailable",
                     "detail": "Experiment submission requires autocommit.",
+                    "message": "Experiment submission requires autocommit.",
                 },
                 status=503,
             )
@@ -7810,7 +7888,13 @@ class ExperimentRerunV2View(APIView):
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
             return Response(
-                {"status": False, "detail": "Workspace write permission is required."},
+                {
+                    "status": False,
+                    "type": "about:blank",
+                    "code": "permission_denied",
+                    "detail": "Workspace write permission is required.",
+                    "message": "Workspace write permission is required.",
+                },
                 status=403,
             )
         data = {
@@ -7870,7 +7954,16 @@ class ExperimentRerunV2View(APIView):
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return Response(
+                {
+                    "status": False,
+                    "type": "about:blank",
+                    "code": "execution_key_conflict",
+                    "detail": str(error),
+                    "message": str(error),
+                },
+                status=409,
+            )
         except ValueError as error:
             return self._gm.bad_request(str(error))
 
@@ -7895,20 +7988,26 @@ class ExperimentRerunV2View(APIView):
                     error_type=type(error).__name__,
                 )
         if unconfirmed:
+            msg = "Rerun admission is unconfirmed. Retry the same experiment batch."
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
                     "code": "experiment_admission_unconfirmed",
-                    "detail": "Rerun admission is unconfirmed. Retry the same experiment batch.",
+                    "detail": msg,
+                    "message": msg,
                 },
                 status=503,
             )
         if cancelled_ids:
+            msg = "Stopped batch members were not restarted."
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
                     "code": "experiment_admission_cancelled",
-                    "detail": "Stopped batch members were not restarted.",
+                    "detail": msg,
+                    "message": msg,
                     "experiment_ids": cancelled_ids,
                 },
                 status=409,
@@ -8907,7 +9006,10 @@ class ExperimentRerunCellsV2View(APIView):
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
+                    "code": "service_unavailable",
                     "detail": "Experiment submission requires autocommit.",
+                    "message": "Experiment submission requires autocommit.",
                 },
                 status=503,
             )
@@ -8917,7 +9019,13 @@ class ExperimentRerunCellsV2View(APIView):
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
             return Response(
-                {"status": False, "detail": "Workspace write permission is required."},
+                {
+                    "status": False,
+                    "type": "about:blank",
+                    "code": "permission_denied",
+                    "detail": "Workspace write permission is required.",
+                    "message": "Workspace write permission is required.",
+                },
                 status=403,
             )
         try:
@@ -8940,22 +9048,52 @@ class ExperimentRerunCellsV2View(APIView):
         except target_admission.AgentTargetNotQualified as error:
             return target_admission.refusal_response(error)
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
+            return Response(
+                {
+                    "status": False,
+                    "type": "about:blank",
+                    "code": "execution_key_conflict",
+                    "detail": str(error),
+                    "message": str(error),
+                },
+                status=409,
+            )
         except (ValueError, ValidationError) as error:
             return self._gm.bad_request(str(error))
         try:
             admitted = admit_submission(str(experiment_id), submission["admission_id"])
         except ExecutionKeyConflict as error:
-            return Response({"status": False, "detail": str(error)}, status=409)
-        except target_admission.AgentTargetNotQualified as error:
-            return target_admission.refusal_response(error)
-        except Exception:
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
+                    "code": "execution_key_conflict",
+                    "detail": str(error),
+                    "message": str(error),
+                },
+                status=409,
+            )
+        except target_admission.AgentTargetNotQualified as error:
+            return target_admission.refusal_response(error)
+        except (
+            TemporalError,
+            RuntimeError,
+            OSError,
+            TimeoutError,
+            ValueError,
+            DatabaseError,
+        ):
+            msg = (
+                "HTTP admission is unconfirmed. Recover this request with the same Idempotency-Key. "
+                + HTTP_SIDE_EFFECT_WARNING
+            )
+            return Response(
+                {
+                    "status": False,
+                    "type": "about:blank",
                     "code": "experiment_admission_unconfirmed",
-                    "detail": "HTTP admission is unconfirmed. Recover this request with the same Idempotency-Key. "
-                    + HTTP_SIDE_EFFECT_WARNING,
+                    "detail": msg,
+                    "message": msg,
                 },
                 status=503,
             )
@@ -8992,14 +9130,23 @@ class ExperimentRerunCellsV2View(APIView):
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
+                    "code": "service_unavailable",
                     "detail": "Experiment submission requires autocommit.",
+                    "message": "Experiment submission requires autocommit.",
                 },
                 status=503,
             )
         workspace = request_workspace(request)
         if workspace is None or not request.user.can_write_to_workspace(workspace):
             return Response(
-                {"status": False, "detail": "Workspace write permission is required."},
+                {
+                    "status": False,
+                    "type": "about:blank",
+                    "code": "permission_denied",
+                    "detail": "Workspace write permission is required.",
+                    "message": "Workspace write permission is required.",
+                },
                 status=403,
             )
         try:
@@ -9031,8 +9178,10 @@ class ExperimentRerunCellsV2View(APIView):
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
                     "code": "execution_key_conflict",
                     "detail": str(error),
+                    "message": str(error),
                 },
                 status=409,
             )
@@ -9049,8 +9198,10 @@ class ExperimentRerunCellsV2View(APIView):
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
                     "code": "experiment_admission_cancelled",
                     "detail": str(error),
+                    "message": str(error),
                 },
                 status=409,
             )
@@ -9065,8 +9216,13 @@ class ExperimentRerunCellsV2View(APIView):
             return Response(
                 {
                     "status": False,
+                    "type": "about:blank",
                     "code": "experiment_admission_unconfirmed",
                     "detail": (
+                        "Rerun admission is unconfirmed. Retry the same request "
+                        "with the same Idempotency-Key."
+                    ),
+                    "message": (
                         "Rerun admission is unconfirmed. Retry the same request "
                         "with the same Idempotency-Key."
                     ),
@@ -9290,7 +9446,10 @@ class ExperimentStopV2View(APIView):
                 return Response(
                     {
                         "status": False,
+                        "type": "about:blank",
+                        "code": "permission_denied",
                         "detail": "Workspace write permission is required.",
+                        "message": "Workspace write permission is required.",
                     },
                     status=403,
                 )

@@ -14,18 +14,17 @@ prompts are shown and copied; the type is read as the conversion reads it
 
 import contextlib
 import copy
+import importlib as _importlib
 import uuid
 
 from model_hub.models.develop_dataset import Column
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
-
-import importlib as _importlib
+from model_hub.views.utils.utils import update_column_id
 
 _prompt_label_mod = _importlib.import_module("model_hub.services.prompt_label")
 events_suppressed = getattr(
     _prompt_label_mod, "events_suppressed", contextlib.nullcontext
 )
-from model_hub.views.utils.utils import update_column_id
 
 
 def extract_model_info(model_spec):

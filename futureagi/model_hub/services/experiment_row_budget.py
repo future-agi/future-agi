@@ -50,7 +50,7 @@ def _create_budget(experiment, row_id, variant):
 
 
 def budget_for_prompt(experiment, row_id, column_id):
-    if not experiment.run_policy.get("limits"):
+    if not (getattr(experiment, "run_policy", None) or {}).get("limits"):
         return None
     Column.objects.get(
         id=column_id, dataset_id=experiment.snapshot_dataset_id, deleted=False
@@ -65,7 +65,7 @@ def bind_graph_budget(experiment_id, row_id, config_id, graph_execution_id):
     experiment = ExperimentsTable.objects.select_related(
         "dataset", "snapshot_dataset"
     ).get(id=experiment_id, deleted=False)
-    if not experiment.run_policy.get("limits"):
+    if not (getattr(experiment, "run_policy", None) or {}).get("limits"):
         return None
     config = ExperimentAgentConfig.objects.get(
         id=config_id, experiment_dataset__experiment=experiment, deleted=False

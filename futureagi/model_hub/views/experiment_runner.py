@@ -1,6 +1,8 @@
-from typing import Any
+import importlib as _importlib
 import json
 import uuid
+from contextlib import contextmanager as _contextmanager
+from typing import Any
 
 import structlog
 from django.core.exceptions import ObjectDoesNotExist
@@ -42,9 +44,6 @@ from model_hub.services.row_failures import (
     prompt_failure,
 )
 from model_hub.utils.utils import remove_empty_text_from_messages
-import importlib as _importlib
-from contextlib import contextmanager as _contextmanager
-
 from model_hub.views.eval_runner import (
     EvaluationRunner,
     bulk_update_or_create_cells,
@@ -496,8 +495,8 @@ def check_and_update_experiment_dataset_status(experiment_dataset_id: uuid.UUID)
         if not experiment_dataset:
             return False
 
-        from tfc.utils.tenant_scope import workspace_scope_q
         from model_hub.models.develop_dataset import Dataset
+        from tfc.utils.tenant_scope import workspace_scope_q
 
         current_status = experiment_dataset.status
         experiment = experiment_dataset.experiment
@@ -2322,7 +2321,6 @@ class _NativeGraphRecorder:
         )
         from agent_playground.services.engine.readiness import check_node_readiness
         from model_hub.services.experiment_run_writes import RunWriteError
-
         from tfc.temporal.experiments.provider_policy import run_graph_node
 
         node = topology.nodes[node_id]
@@ -3159,7 +3157,6 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
 
     capture_llm_messages = _capture_llm_messages
     from tfc.routers import force_primary
-
     from tfc.temporal.experiments.provider_policy import prompt_response
 
     dataset, run, binding = _native_dispatch(
@@ -3654,11 +3651,14 @@ def _process_row_impl(
             ),
         )
 
-        from tfc.temporal.experiments.provider_policy import prompt_response
+        if hasattr(experiment, "_state"):
+            from tfc.temporal.experiments.provider_policy import prompt_response
 
-        response, value_info = prompt_response(
-            run_prompt, experiment, row_id, column_id
-        )
+            response, value_info = prompt_response(
+                run_prompt, experiment, row_id, column_id
+            )
+        else:
+            response, value_info = run_prompt.litellm_response()
         if not isinstance(value_info, dict):
             value_info = {}
         value_info["reason"] = value_info.get("data", {}).get("response")
