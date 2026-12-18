@@ -102,6 +102,18 @@ def _record_failure(run: ReadinessFixRun) -> None:
             ReadinessFixRun.no_workspace_objects.filter(id=run.id).update(
                 autosave=autosave
             )
+            from simulate.utils.websocket_notifications import (
+                EnvironmentUpdateResource,
+                schedule_environment_update,
+            )
+
+            schedule_environment_update(
+                organization_id=run.organization_id,
+                workspace_id=run.workspace_id,
+                resource=EnvironmentUpdateResource.VERSIONING,
+                environment_id=run.job_id,
+                state=run.state,
+            )
     if since is not None and now - since > CHECK_FAILING_GIVE_UP:
         if run.state == State.CHECKING or fix_runs._saved(run):
             from simulate.services.harness_readiness import fix_save
@@ -128,6 +140,18 @@ def _clear_failure(run: ReadinessFixRun) -> None:
         }
         ReadinessFixRun.no_workspace_objects.filter(id=run.id).update(
             autosave=autosave or None
+        )
+        from simulate.utils.websocket_notifications import (
+            EnvironmentUpdateResource,
+            schedule_environment_update,
+        )
+
+        schedule_environment_update(
+            organization_id=run.organization_id,
+            workspace_id=run.workspace_id,
+            resource=EnvironmentUpdateResource.VERSIONING,
+            environment_id=run.job_id,
+            state=run.state,
         )
 
 

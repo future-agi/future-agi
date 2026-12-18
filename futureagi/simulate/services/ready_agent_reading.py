@@ -16,6 +16,7 @@ from django.utils.dateparse import parse_datetime
 from simulate.models import AgentVersion, HarnessAgentVersionRuntime
 from simulate.services.harness_code_agents import code_runtime
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.utils.websocket_notifications import schedule_agent_runtime_update
 
 NOTE = "_ready_environment_reading"
 PENDING = "agent_reading_pending"
@@ -35,6 +36,7 @@ def _pending() -> HostedHarnessError:
 def _save(runtime, note):
     runtime.preflight_report = {**(runtime.preflight_report or {}), NOTE: note}
     runtime.save(update_fields=["preflight_report", "updated_at"])
+    schedule_agent_runtime_update(runtime, stage=note.get("state"))
 
 
 def ensure_ready_agent_contract(version: AgentVersion, *, retry: bool = False) -> None:

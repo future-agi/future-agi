@@ -43,6 +43,12 @@ import {
   createHarnessJob,
   harnessIdempotencyKey,
 } from "src/api/harness/harness";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 import { paths } from "src/routes/paths";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { MAX_SCENARIO_COUNT } from "src/pages/dashboard/harness/requestMapper";
@@ -417,10 +423,31 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     Boolean(agentDetailQuery.data) ||
     Boolean(linkedProject);
   const isPhone = resolvedAgent.source === "phone";
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: Boolean(open && agent.id),
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+      (!event.agent_definition_id ||
+        event.agent_definition_id === String(agent.id)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-definition-versions", agent.id],
+      });
+    },
+  });
   // Polls while a version is checked, so one that passes becomes pickable.
   const list = useAgentDefinitionVersions({
     selectedAgentId: agent.id,
-    refetchInterval: pollWhileChecking,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const baseMs = pollWhileChecking(queryState);
+      return fallbackRefetchInterval(queryState, {
+        active: baseMs !== false,
+        baseMs: baseMs || MIN_FALLBACK_POLL_MS,
+      });
+    },
   });
   const allVersions = useMemo(
     () =>

@@ -397,6 +397,10 @@ def initiate_chat(
             organization_id=str(organization.id),
             run_test_id=str(call_execution.test_execution.run_test_id),
             test_execution_id=str(call_execution.test_execution_id),
+            workspace_id=call_execution.test_execution.run_test.workspace_id,
+            call_execution_id=str(call_execution.id),
+            status=str(run.status),
+            publish_environment=True,
         )
 
         return [message]
@@ -1002,6 +1006,10 @@ def send_message_to_chat(
                 organization_id=str(organization.id),
                 run_test_id=str(call_execution.test_execution.run_test_id),
                 test_execution_id=str(call_execution.test_execution_id),
+                workspace_id=call_execution.test_execution.run_test.workspace_id,
+                call_execution_id=str(call_execution.id),
+                status=str(call_execution.status),
+                publish_environment=True,
             )
 
         # Build the full post-turn message history for the SDK.
@@ -1093,6 +1101,10 @@ def finalize_chat_execution(
         organization_id=str(call_execution.test_execution.run_test.organization_id),
         run_test_id=str(call_execution.test_execution.run_test_id),
         test_execution_id=str(call_execution.test_execution_id),
+        workspace_id=call_execution.test_execution.run_test.workspace_id,
+        call_execution_id=str(call_execution.id),
+        status=str(call_execution.status),
+        publish_environment=True,
     )
 
     try:

@@ -317,3 +317,157 @@ class TestEpochWebsocketNotifications:
             organization_id="org-1",
             environment_id="env-1",
         )
+
+
+@pytest.mark.unit
+class TestEnvironmentWebsocketNotifications:
+    """Tests for Channel-layer Environment status notification helpers."""
+
+    @patch("simulate.utils.websocket_notifications.get_channel_layer")
+    def test_notify_environment_update_publishes_to_workspace_group_only(
+        self, mock_get_layer
+    ):
+        import uuid
+        from unittest.mock import AsyncMock
+
+        from simulate.utils.websocket_notifications import (
+            EnvironmentUpdateResource,
+            notify_environment_update,
+        )
+
+        layer = MagicMock()
+        layer.group_send = AsyncMock()
+        mock_get_layer.return_value = layer
+
+        env_id = uuid.uuid4()
+        ws_id = uuid.uuid4()
+
+        notify_environment_update(
+            organization_id="org-1",
+            workspace_id=ws_id,
+            resource=EnvironmentUpdateResource.HARNESS_JOB,
+            environment_id=env_id,
+            job_id=env_id,
+            state="running",
+            stage="authoring",
+        )
+
+        layer.group_send.assert_awaited_once_with(
+            f"env_updates_org-1_{ws_id}",
+            {
+                "type": "environment_update",
+                "payload": {
+                    "type": "environment_update",
+                    "data": {
+                        "resource": "harness_job",
+                        "organization_id": "org-1",
+                        "workspace_id": str(ws_id),
+                        "environment_id": str(env_id),
+                        "job_id": str(env_id),
+                        "state": "running",
+                        "stage": "authoring",
+                    },
+                },
+            },
+        )
+
+    @patch("simulate.utils.websocket_notifications.get_channel_layer")
+    def test_notify_environment_update_null_workspace_publishes_to_org_group_only(
+        self, mock_get_layer
+    ):
+        from unittest.mock import AsyncMock
+
+        from simulate.utils.websocket_notifications import (
+            EnvironmentUpdateResource,
+            notify_environment_update,
+        )
+
+        layer = MagicMock()
+        layer.group_send = AsyncMock()
+        mock_get_layer.return_value = layer
+
+        notify_environment_update(
+            organization_id="org-1",
+            workspace_id=None,
+            resource=EnvironmentUpdateResource.HARNESS_JOB,
+            environment_id="env-1",
+            state="completed",
+        )
+
+        layer.group_send.assert_awaited_once()
+        assert layer.group_send.await_args.args[0] == "env_updates_org-1"
+        payload = layer.group_send.await_args.args[1]["payload"]
+        assert payload["data"]["workspace_id"] is None
+
+    @patch("simulate.utils.websocket_notifications.get_channel_layer")
+    def test_notify_environment_update_fails_open(self, mock_get_layer):
+        from unittest.mock import AsyncMock
+
+        from simulate.utils.websocket_notifications import (
+            EnvironmentUpdateResource,
+            notify_environment_update,
+        )
+
+        layer = MagicMock()
+        layer.group_send = AsyncMock(side_effect=ConnectionError("channels down"))
+        mock_get_layer.return_value = layer
+
+        notify_environment_update(
+            organization_id="org-1",
+            workspace_id="ws-1",
+            resource=EnvironmentUpdateResource.SIMULATION_RUN,
+            test_execution_id="exec-1",
+            state="completed",
+        )
+
+        mock_get_layer.return_value = None
+        notify_environment_update(
+            organization_id="org-1",
+            workspace_id="ws-1",
+            resource=EnvironmentUpdateResource.SIMULATION_RUN,
+            test_execution_id="exec-1",
+            state="completed",
+        )
+
+    @patch("simulate.utils.websocket_notifications.get_channel_layer")
+    @patch("simulate.utils.websocket_notifications._get_redis")
+    def test_notify_simulation_update_publishes_environment_event_when_requested(
+        self, mock_get_redis, mock_get_layer
+    ):
+        from unittest.mock import AsyncMock
+
+        mock_redis = MagicMock()
+        mock_get_redis.return_value = mock_redis
+        layer = MagicMock()
+        layer.group_send = AsyncMock()
+        mock_get_layer.return_value = layer
+
+        notify_simulation_update(
+            organization_id="org-1",
+            run_test_id="rt-1",
+            test_execution_id="exec-1",
+            workspace_id="ws-1",
+            call_execution_id="call-1",
+            status="evaluating",
+            publish_environment=True,
+        )
+
+        mock_redis.publish.assert_called_once()
+        layer.group_send.assert_awaited_once_with(
+            "env_updates_org-1_ws-1",
+            {
+                "type": "environment_update",
+                "payload": {
+                    "type": "environment_update",
+                    "data": {
+                        "resource": "simulation_run",
+                        "organization_id": "org-1",
+                        "workspace_id": "ws-1",
+                        "run_test_id": "rt-1",
+                        "test_execution_id": "exec-1",
+                        "call_execution_id": "call-1",
+                        "state": "evaluating",
+                    },
+                },
+            },
+        )

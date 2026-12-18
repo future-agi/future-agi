@@ -983,9 +983,28 @@ def _next_batch(evidence_import_id: str, *, settled: bool) -> None:
     no other call counts it), and start the next one. Never raises: the sweep
     starts a batch this could not."""
     if settled:
-        EvidenceImport._base_manager.filter(id=evidence_import_id).update(
+        updated = EvidenceImport._base_manager.filter(id=evidence_import_id).update(
             drafting_batches_done=F("drafting_batches_done") + 1
         )
+        if updated:
+            meta = (
+                EvidenceImport._base_manager.filter(id=evidence_import_id)
+                .values("organization_id", "workspace_id", "environment_id")
+                .first()
+            )
+            if meta is not None:
+                from simulate.utils.websocket_notifications import (
+                    EnvironmentUpdateResource,
+                    schedule_environment_update,
+                )
+
+                schedule_environment_update(
+                    organization_id=meta["organization_id"],
+                    workspace_id=meta["workspace_id"],
+                    resource=EnvironmentUpdateResource.EVIDENCE_IMPORT,
+                    environment_id=meta["environment_id"],
+                    import_id=evidence_import_id,
+                )
     try:
         started = start_next_batch(evidence_import_id)
     except Exception:  # noqa: BLE001 - the sweep starts it on its next pass

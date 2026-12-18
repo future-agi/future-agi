@@ -3,6 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { DEBUG_FAILURES_REFUSALS } from "src/sections/test-detail/debugFailuresRule";
 import { runResultsKey } from "./runEvals";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The Debug-failures data source.
@@ -117,6 +122,15 @@ export function withCallContext(analysis, calls = []) {
 export function useDebugAnalysis(executionId) {
   const queryClient = useQueryClient();
   const queryKey = ["debug-analysis", executionId];
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: !!executionId,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.DEBUG_ANALYSIS &&
+      event.test_execution_id === String(executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
   const query = useQuery({
     queryKey,
     queryFn: () =>
@@ -124,12 +138,19 @@ export function useDebugAnalysis(executionId) {
         .get(endpoints.testExecutions.debugAnalysis(executionId))
         .then((res) => res.data),
     enabled: !!executionId,
+    refetchIntervalInBackground: false,
     // Findings arrive with the report; clusters land after grouping, so keep
     // polling until both have settled.
-    refetchInterval: ({ state }) => {
-      const data = state?.data;
-      if (DEBUG_ANALYSIS_WORKING_STATES.includes(data?.status)) return 3000;
-      return groupingIsLive(data?.report) ? 5000 : false;
+    refetchInterval: (queryState) => {
+      const data = queryState?.state?.data;
+      const active =
+        DEBUG_ANALYSIS_WORKING_STATES.includes(data?.status) ||
+        groupingIsLive(data?.report);
+      return fallbackRefetchInterval(queryState, {
+        active,
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: `${data?.status ?? ""}|${data?.report?.grouping_status ?? ""}|${data?.goals?.length ?? 0}`,
+      });
     },
     refetchOnWindowFocus: false,
     // Read-only background tooltip fetch fails open; DiagnosisPane renders loadError inline.

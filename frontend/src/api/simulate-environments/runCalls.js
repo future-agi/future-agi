@@ -15,6 +15,11 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /** Adapt the v3 run-results contract for the trace table. */
 
@@ -603,7 +608,16 @@ export function runCallsQueryOptions(executionId, opts = {}) {
         ...(unit === "scenario" ? { rows: "scenarios" } : {}),
       }),
     staleTime: 1000 * 60,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
   };
+}
+
+function isActiveOrScoring(snapshot) {
+  return (
+    ACTIVE_EXECUTION_STATUSES.has(snapshot?.execution?.status) ||
+    snapshot?.summary?.scoring?.pending > 0
+  );
 }
 
 /**
@@ -621,34 +635,40 @@ export function useRunCalls(executionId, opts = {}) {
   const queryClient = useQueryClient();
   const wholeRun = countsWholeRun(listOpts);
   const queryOptions = runCallsQueryOptions(executionId, listOpts);
+  const isEnabled = !!executionId && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      event.test_execution_id === String(executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", executionId],
+      });
+    },
+  });
   const query = useQuery({
     ...queryOptions,
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
-    enabled: !!executionId && enabled,
+    enabled: isEnabled,
     // A finished run can still have calls scoring (an eval added later, a
     // failed run's late verdicts), so keep polling until none are pending.
-    // If clearing a filter restores a cached unfiltered page that predates a
-    // newer active/scoring header snapshot, keep polling until it catches up.
+    // Clearing filters can restore a page older than the active run header.
     refetchInterval: (q) => {
-      if (
-        ACTIVE_EXECUTION_STATUSES.has(q.state.data?.execution?.status) ||
-        q.state.data?.summary?.scoring?.pending > 0
-      ) {
-        return 3000;
-      }
-      if (wholeRun) {
-        const header = queryClient.getQueryData(runSummaryKey(executionId));
-        if (
-          header?.requestedAt != null &&
-          q.state.data?.requestedAt != null &&
-          header.requestedAt > q.state.data.requestedAt &&
-          (ACTIVE_EXECUTION_STATUSES.has(header?.execution?.status) ||
-            header?.summary?.scoring?.pending > 0)
-        ) {
-          return 3000;
-        }
-      }
-      return false;
+      const page = q.state.data;
+      const header = wholeRun
+        ? queryClient.getQueryData(runSummaryKey(executionId))
+        : undefined;
+      return fallbackRefetchInterval(q, {
+        active:
+          isActiveOrScoring(page) ||
+          (header?.requestedAt != null &&
+            page?.requestedAt != null &&
+            header.requestedAt > page.requestedAt &&
+            isActiveOrScoring(header)),
+        baseMs: MIN_FALLBACK_POLL_MS,
+      });
     },
   });
 
@@ -669,10 +689,8 @@ export function useRunCalls(executionId, opts = {}) {
       if (
         wholeRun &&
         header.requestedAt > data.requestedAt &&
-        (ACTIVE_EXECUTION_STATUSES.has(header.execution?.status) ||
-          header.summary?.scoring?.pending > 0) &&
-        !ACTIVE_EXECUTION_STATUSES.has(data.execution?.status) &&
-        !(data.summary?.scoring?.pending > 0)
+        isActiveOrScoring(header) &&
+        !isActiveOrScoring(data)
       ) {
         queryClient.invalidateQueries({ queryKey: queryOptions.queryKey });
       }

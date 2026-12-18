@@ -17,6 +17,13 @@ import {
   logText,
   triggerTextDownload,
 } from "src/sections/simulate/components/logs/sandboxLogUtils";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  createBackoffTracker,
+  isDocumentHidden,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 export const SANDBOX_LOG_POLL_MS = 5000;
 export const SANDBOX_LOG_ERROR_BACKOFF_MS = [10_000, 15_000];
@@ -395,7 +402,7 @@ export function mergeSandboxLogPages(baseLog, extraPages) {
 function useSandboxLogQuery(
   queryKey,
   resolveUrl,
-  { enabled = true, live = false, params = {} } = {},
+  { enabled = true, live = false, params = {}, matchesSocketEvent } = {},
 ) {
   const queryClient = useContext(QueryClientContext);
   const hasQueryClient = Boolean(queryClient);
@@ -413,13 +420,27 @@ function useSandboxLogQuery(
   const queryKeyRef = useRef(queryKeyStr);
   queryKeyRef.current = queryKeyStr;
   const loadingMoreRef = useRef(false);
+  const backoffRef = useRef(createBackoffTracker());
 
   useEffect(() => {
     setExtraPages([]);
     setLoadMoreError(null);
     setLoadingMore(false);
     loadingMoreRef.current = false;
+    backoffRef.current.reset();
   }, [queryKeyStr]);
+
+  const queryEnabled = Boolean(enabled && resolveUrl && hasQueryClient);
+  const { pageVisible } = useEnvironmentStatusSocket({
+    enabled: queryEnabled && Boolean(matchesSocketEvent),
+    matches: matchesSocketEvent,
+    onInvalidate: () => {
+      backoffRef.current.reset();
+      if (queryClient) {
+        queryClient.invalidateQueries({ queryKey });
+      }
+    },
+  });
 
   const query = useQuery(
     {
@@ -429,14 +450,27 @@ function useSandboxLogQuery(
         const res = await axios.get(url, { params: paramsRef.current });
         return mapSandboxLog(res.data);
       },
-      enabled: Boolean(enabled && resolveUrl && hasQueryClient),
-      refetchInterval: (q) =>
-        shouldPollSandboxLog(
+      enabled: queryEnabled,
+      refetchOnWindowFocus: false,
+      refetchIntervalInBackground: false,
+      refetchInterval: (q) => {
+        const baseMs = shouldPollSandboxLog(
           q.state.data,
           live,
           q.state.status,
           q?.state?.fetchFailureCount || 0,
-        ),
+        );
+        if (baseMs === false) {
+          backoffRef.current.reset();
+          return false;
+        }
+        if (!pageVisible || isDocumentHidden()) return false;
+        const data = q.state.data;
+        return backoffRef.current.nextDelay(q, {
+          baseMs: Math.max(baseMs, MIN_FALLBACK_POLL_MS),
+          signature: `${data?.live ?? ""}|${data?.outcome ?? ""}|${data?.returnedEntries ?? ""}|${data?.totalEntries ?? ""}`,
+        });
+      },
       meta: { errorHandled: true },
     },
     hasQueryClient ? undefined : INERT_QUERY_CLIENT,
@@ -503,7 +537,14 @@ export function useRunSandboxLogs(executionId, options = {}) {
   return useSandboxLogQuery(
     sandboxLogsKeys.run(executionId, params),
     executionId ? () => endpoints.sandboxLogs.run(executionId) : null,
-    { enabled: Boolean(enabled && executionId), live, params },
+    {
+      enabled: Boolean(enabled && executionId),
+      live,
+      params,
+      matchesSocketEvent: (event) =>
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.test_execution_id === String(executionId),
+    },
   );
 }
 
@@ -512,7 +553,14 @@ export function useTrialSandboxLogs(callExecutionId, options = {}) {
   return useSandboxLogQuery(
     sandboxLogsKeys.trial(callExecutionId, params),
     callExecutionId ? () => endpoints.sandboxLogs.trial(callExecutionId) : null,
-    { enabled: Boolean(enabled && callExecutionId), live, params },
+    {
+      enabled: Boolean(enabled && callExecutionId),
+      live,
+      params,
+      matchesSocketEvent: (event) =>
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.call_execution_id === String(callExecutionId),
+    },
   );
 }
 
@@ -521,7 +569,16 @@ export function useEnvironmentBuildLogs(envId, options = {}) {
   return useSandboxLogQuery(
     sandboxLogsKeys.environment(envId, params),
     envId ? () => endpoints.sandboxLogs.environment(envId) : null,
-    { enabled: Boolean(enabled && envId), live, params },
+    {
+      enabled: Boolean(enabled && envId),
+      live,
+      params,
+      matchesSocketEvent: (event) =>
+        (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+          event.resource === ENVIRONMENT_UPDATE_RESOURCE.CONVERSATION) &&
+        (event.job_id === String(envId) ||
+          event.environment_id === String(envId)),
+    },
   );
 }
 
@@ -530,7 +587,14 @@ export function useAgentScanLogs(scanId, options = {}) {
   return useSandboxLogQuery(
     sandboxLogsKeys.scan(scanId, params),
     scanId ? () => endpoints.sandboxLogs.scan(scanId) : null,
-    { enabled: Boolean(enabled && scanId), live, params },
+    {
+      enabled: Boolean(enabled && scanId),
+      live,
+      params,
+      matchesSocketEvent: (event) =>
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        event.job_id === String(scanId),
+    },
   );
 }
 
@@ -545,7 +609,14 @@ export function useAgentVersionPreflightLogs(
     agentId && versionId
       ? () => endpoints.sandboxLogs.agentVersion(agentId, versionId)
       : null,
-    { enabled: Boolean(enabled && agentId && versionId), live, params },
+    {
+      enabled: Boolean(enabled && agentId && versionId),
+      live,
+      params,
+      matchesSocketEvent: (event) =>
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+        event.agent_version_id === String(versionId),
+    },
   );
 }
 
@@ -554,7 +625,14 @@ export function useFixRunSandboxLogs(fixId, options = {}) {
   return useSandboxLogQuery(
     sandboxLogsKeys.fixRun(fixId, params),
     fixId ? () => endpoints.sandboxLogs.fixRun(fixId) : null,
-    { enabled: Boolean(enabled && fixId), live, params },
+    {
+      enabled: Boolean(enabled && fixId),
+      live,
+      params,
+      matchesSocketEvent: (event) =>
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        event.job_id === String(fixId),
+    },
   );
 }
 

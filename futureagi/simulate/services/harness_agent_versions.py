@@ -74,6 +74,7 @@ from simulate.services.voice_binding import (
     workspace_scope_q,
 )
 from simulate.services.voice_binding_writer import plan_write, writer_source
+from simulate.utils.websocket_notifications import schedule_agent_runtime_update
 from tfc.routers import primary_required
 
 if TYPE_CHECKING:
@@ -3250,6 +3251,7 @@ def preflight_agent_version(
     logger.info(
         "harness_agent_version_preflighted version=%s status=%s", version.id, status
     )
+    schedule_agent_runtime_update(runtime, state=status)
     from simulate.services.harness_held_builds import release_on_commit
 
     release_on_commit(version.id)
@@ -3782,9 +3784,11 @@ def _record_activation(version_id: Any, outcomes: Mapping[str, str]) -> None:
             )
             for environment_id, outcome in outcomes.items()
         ]
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
-            preflight_report=report, updated_at=timezone.now()
-        )
+        updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            id=runtime.id
+        ).update(preflight_report=report, updated_at=timezone.now())
+        if updated:
+            schedule_agent_runtime_update(runtime)
 
 
 def _activate(
@@ -6111,6 +6115,7 @@ def _write_preflight_pass(
             runtime.required_variable_choices = finished["required_variable_choices"]
         if "agent_payload" in finished:
             runtime.agent_payload = finished["agent_payload"]
+        schedule_agent_runtime_update(runtime, state=Status.PASSED)
     return bool(updated)
 
 
@@ -6725,9 +6730,11 @@ def ensure_environment_agent(
             finished["required_variable_choices"] = merged_choices(
                 runtime, check.required_variable_choices, required
             )
-    HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
-        **finished
-    )
+    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        id=runtime.id
+    ).update(**finished)
+    if updated and "preflight_status" in finished:
+        schedule_agent_runtime_update(runtime, state=finished["preflight_status"])
     row = _own_provider_row(version.id)
     identifiers = _provider_identifiers(connector, config)
     if (

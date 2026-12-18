@@ -1475,6 +1475,25 @@ def _revert_failed_dispatch(
             HarnessBenchmarkImport.no_workspace_objects.filter(
                 id=import_id, lock_job_id=job_id
             ).update(**restore_fields)
+        meta = (
+            HarnessBenchmarkImport.no_workspace_objects.filter(id=import_id)
+            .values("organization_id", "workspace_id", "environment_job_id")
+            .first()
+        )
+        if meta is not None:
+            from simulate.utils.websocket_notifications import (
+                EnvironmentUpdateResource,
+                schedule_environment_update,
+            )
+
+            schedule_environment_update(
+                organization_id=meta["organization_id"],
+                workspace_id=meta["workspace_id"],
+                resource=EnvironmentUpdateResource.BENCHMARK_IMPORT,
+                environment_id=meta["environment_job_id"],
+                import_id=import_id,
+                state=previous_status,
+            )
 
 
 def run_benchmark_parity_check(

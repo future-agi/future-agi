@@ -653,7 +653,7 @@ describe("useRunCalls", () => {
       .getQueryCache()
       .findAll({ queryKey: ["simulation-run-results-v3", "ex1"] })[0];
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(query.queryKey, {
       ...payload(),
       execution: { status: "completed" },
@@ -701,7 +701,7 @@ describe("useRunCalls", () => {
       .getQueryCache()
       .findAll({ queryKey: ["simulation-run-results-v3", "ex2"] })[0];
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(query.queryKey, scoring(0));
     expect(query.options.refetchInterval(query)).toBe(false);
     unmount();

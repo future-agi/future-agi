@@ -1284,12 +1284,18 @@ class TestApprove:
         job, row, seed_key = _make_approved_with_seed()
         with (
             patch("simulate.services.agent_contracts.remove_contract") as removed,
+            patch(
+                "simulate.utils.websocket_notifications.notify_environment_update"
+            ) as notify,
             django_capture_on_commit_callbacks(execute=True) as callbacks,
         ):
             with transaction.atomic():
                 assert reopen_after_sources_refused(job.id, row.id) is True
                 removed.assert_not_called()
-        assert len(callbacks) == 1
+                notify.assert_not_called()
+        assert len(callbacks) == 2
+        notify.assert_called_once()
+        assert notify.call_args.kwargs["job_id"] == str(job.id)
         removed.assert_called_once_with(seed_key)
 
         # 2. Rollback path: if the enclosing transaction rolls back, remove_contract never runs.

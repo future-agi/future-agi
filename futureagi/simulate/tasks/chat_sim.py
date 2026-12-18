@@ -299,6 +299,10 @@ def store_chat_messages(
             organization_id=organization_id,
             run_test_id=str(call_execution.test_execution.run_test_id),
             test_execution_id=str(call_execution.test_execution_id),
+            workspace_id=call_execution.test_execution.run_test.workspace_id,
+            call_execution_id=str(call_execution.id),
+            status=str(call_execution.status),
+            publish_environment=True,
         )
 
         if chat_ended:
@@ -752,6 +756,9 @@ def monitor_test_execution_for_chat(test_execution_id: str):
                     organization_id=test_execution.run_test.organization_id,
                     run_test_id=str(test_execution.run_test_id),
                     test_execution_id=str(test_execution.id),
+                    workspace_id=test_execution.run_test.workspace_id,
+                    status=str(TestExecution.ExecutionStatus.EVALUATING),
+                    publish_environment=True,
                 )
 
         # All calls reached a terminal state but none completed successfully
@@ -772,6 +779,9 @@ def monitor_test_execution_for_chat(test_execution_id: str):
                     organization_id=test_execution.run_test.organization_id,
                     run_test_id=str(test_execution.run_test_id),
                     test_execution_id=str(test_execution.id),
+                    workspace_id=test_execution.run_test.workspace_id,
+                    status=str(TestExecution.ExecutionStatus.FAILED),
+                    publish_environment=True,
                 )
 
         else:

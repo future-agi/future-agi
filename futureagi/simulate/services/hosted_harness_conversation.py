@@ -3650,6 +3650,20 @@ def store_workspace_archive(
         latest_scenario_count=scenario_count,
         last_activity_at=timezone.now(),
     )
+    from simulate.utils.websocket_notifications import (
+        EnvironmentUpdateResource,
+        schedule_environment_update,
+    )
+
+    schedule_environment_update(
+        organization_id=conversation.organization_id,
+        workspace_id=conversation.workspace_id,
+        resource=EnvironmentUpdateResource.CONVERSATION,
+        environment_id=conversation.job_id,
+        job_id=conversation.job_id,
+        state=conversation.state,
+        stage=conversation.current_stage,
+    )
     return {"digest": actual, "size": size}
 
 

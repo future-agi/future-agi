@@ -1826,6 +1826,14 @@ class TestExecutionCancelView(APIView):
                     status.HTTP_409_CONFLICT, "This run has already finished."
                 )
             test_execution.status = TestExecution.ExecutionStatus.CANCELLING
+            from simulate.utils.websocket_notifications import (
+                schedule_test_execution_update,
+            )
+
+            schedule_test_execution_update(
+                test_execution.id,
+                state=TestExecution.ExecutionStatus.CANCELLING,
+            )
 
             # Check if Temporal test execution is enabled
             if getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):

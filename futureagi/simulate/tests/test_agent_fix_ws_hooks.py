@@ -52,8 +52,17 @@ from simulate.utils.websocket_notifications import schedule_epoch_update
 pytestmark = pytest.mark.django_db
 
 
+_EPOCH_EVENT_TYPES = frozenset(
+    {"epoch_update", "epoch_queue_changed", "issue_epoch_update"}
+)
+
+
 def _captured_events(mock_layer: MagicMock) -> list[dict]:
-    return [call.args[1]["payload"] for call in mock_layer.group_send.call_args_list]
+    return [
+        call.args[1]["payload"]
+        for call in mock_layer.group_send.call_args_list
+        if call.args[1]["payload"].get("type") in _EPOCH_EVENT_TYPES
+    ]
 
 
 class _FakeError(RuntimeError):
