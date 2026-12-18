@@ -1,4 +1,4 @@
-"""Live PostgreSQL tests for migration 0143_datasets_experiments_v2_triggers.
+"""Live PostgreSQL tests for migration 0144_datasets_experiments_v2_triggers.
 
 Verifies all 9 statement-level transition-table triggers, pinned search_path,
 row/cell activity capture (including truncation and purge), deterministic
@@ -112,6 +112,7 @@ def test_row_and_cell_activity_triggers_and_truncation():
     assert cell_create.cell_id == cell.id
     assert cell_create.column_id == column.id
     assert cell_create.column_name == "prompt"
+    assert cell_create.after_value is not None
     assert len(cell_create.after_value) == 2048
     assert cell_create.after_truncated is True
     assert cell_create.before_truncated is False
@@ -119,6 +120,7 @@ def test_row_and_cell_activity_triggers_and_truncation():
     # Cell edit captures before/after values and truncation flags
     Cell.objects.filter(pk=cell.pk).update(value="short")
     cell_edit = RowActivity.objects.get(row=row, subject="cell", action="edit")
+    assert cell_edit.before_value is not None
     assert len(cell_edit.before_value) == 2048
     assert cell_edit.before_truncated is True
     assert cell_edit.after_value == "short"
@@ -258,7 +260,7 @@ def test_experiment_run_audit_triggers_on_insert_and_start_once():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_migration_0143_reverse_and_reapply_is_idempotent_and_preserves_audit():
+def test_migration_0144_reverse_and_reapply_is_idempotent_and_preserves_audit():
     suffix = uuid.uuid4().hex[:8]
     org, _, dataset, _ = _make_dataset(suffix)
     row = Row.objects.create(dataset=dataset, order=0)
@@ -274,9 +276,7 @@ def test_migration_0143_reverse_and_reapply_is_idempotent_and_preserves_audit():
 
     executor = MigrationExecutor(connection)
     try:
-        executor.migrate(
-            [("model_hub", "0142_merge_0135_backfill_api_column_failed_cells_and_0141")]
-        )
+        executor.migrate([("model_hub", "0143_evaltemplate_multi_choice_blank")])
         assert _installed_triggers() == []
         # Retained audit rows survive reverse migration
         assert (
@@ -289,7 +289,7 @@ def test_migration_0143_reverse_and_reapply_is_idempotent_and_preserves_audit():
         )
     finally:
         executor.loader.build_graph()
-        executor.migrate([("model_hub", "0143_datasets_experiments_v2_triggers")])
+        executor.migrate([("model_hub", "0144_datasets_experiments_v2_triggers")])
 
     reapplied = {(name, table) for name, table, _ in _installed_triggers()}
     assert reapplied == EXPECTED_TRIGGERS
