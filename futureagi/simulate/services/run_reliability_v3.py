@@ -131,7 +131,7 @@ def _hosted_infra_error_expr() -> ExpressionWrapper:
 def verdict_outcome_for_row(row: Mapping[str, Any]) -> str:
     """Map a call-value row to its scenario-verdict outcome, keeping hosted
     infrastructure errors as ``HOSTED_INFRA_ERROR_OUTCOME``."""
-    outcome = row["result_outcome"]
+    outcome = str(row["result_outcome"])
     if outcome == "error" and row.get("result_environment_error"):
         return HOSTED_INFRA_ERROR_OUTCOME
     return outcome
