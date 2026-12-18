@@ -790,8 +790,13 @@ describe("the toolbar's menus", () => {
     expect(
       await screen.findByRole("button", { name: "Sort: by change" }),
     ).toBeDisabled();
+    // The measures are read beside the topics.
     expect(
-      screen.getByRole("button", { name: /^Measure: / }),
+      await screen.findByRole(
+        "button",
+        { name: /^Measure: / },
+        { timeout: 8000 },
+      ),
     ).toBeInTheDocument();
     open("Compare: Previous 7 days");
     const compare = within(menu("Compare"));

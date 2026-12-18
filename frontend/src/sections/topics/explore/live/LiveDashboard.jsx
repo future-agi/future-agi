@@ -838,7 +838,8 @@ function ReadyDashboard({
   const choices = useLiveRead(
     "measures",
     { project_id: projectId, lens: lensId },
-    Boolean(lensId) && !map && !volumeView,
+    // Every view but the map keeps the Measure control.
+    Boolean(lensId) && !map,
   );
   const measures = measureChoices(
     choices.isError ? null : choices.data,
