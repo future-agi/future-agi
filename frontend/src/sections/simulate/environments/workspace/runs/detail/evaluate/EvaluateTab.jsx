@@ -292,7 +292,7 @@ export default function EvaluateTab({
 
       {/* ── ask, or read the answers ── */}
       <Box sx={{ minWidth: 0 }}>
-        {isComposing && (
+        {isComposing && !isLoading && (
           <Stack
             direction="row"
             alignItems="center"

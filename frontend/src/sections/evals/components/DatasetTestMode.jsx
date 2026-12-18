@@ -22,6 +22,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -133,6 +134,8 @@ export function JsonValueTree({ value, expanded, onToggle }) {
 
 const TREE_CAPPED_INDENT_DEPTH = 3;
 const TREE_VALUE_LINES = 3;
+const TREE_VALUE_LINE_HEIGHT = 18;
+const TREE_VALUE_CLAMPED_HEIGHT = TREE_VALUE_LINES * TREE_VALUE_LINE_HEIGHT;
 
 function countLabel(value) {
   if (Array.isArray(value))
@@ -269,13 +272,14 @@ function JsonBranchRow({ entryKey, entryValue, depth }) {
 function JsonLeafRow({ entryKey, text, isLast }) {
   const valueRef = useRef(null);
   const [showAll, setShowAll] = useState(false);
-  const [isClamped, setIsClamped] = useState(false);
+  const [clamped, setClamped] = useState(true);
+  const [fullHeight, setFullHeight] = useState(TREE_VALUE_CLAMPED_HEIGHT);
+  const overflows = fullHeight > TREE_VALUE_CLAMPED_HEIGHT + 1;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = valueRef.current;
     if (!node) return undefined;
-    const measure = () =>
-      setIsClamped(node.scrollHeight > node.clientHeight + 1);
+    const measure = () => setFullHeight(node.scrollHeight);
     measure();
     if (typeof ResizeObserver === "undefined") return undefined;
     const observer = new ResizeObserver(measure);
@@ -309,31 +313,38 @@ function JsonLeafRow({ entryKey, text, isLast }) {
       >
         {entryKey}
       </Typography>
-      <Typography
-        ref={valueRef}
-        variant="caption"
-        sx={{
-          fontSize: "12px",
-          lineHeight: "18px",
-          color: "primary.main",
-          overflowWrap: "anywhere",
-          whiteSpace: "pre-wrap",
-          ...(showAll
-            ? {}
-            : {
-                display: "-webkit-box",
-                WebkitLineClamp: TREE_VALUE_LINES,
-                WebkitBoxOrient: "vertical",
-                overflow: "hidden",
-              }),
-        }}
+      <Collapse
+        in={showAll}
+        collapsedSize={Math.min(TREE_VALUE_CLAMPED_HEIGHT, fullHeight)}
+        timeout={150}
+        onExited={() => setClamped(true)}
       >
-        {text}
-      </Typography>
-      {(isClamped || showAll) && (
+        <Typography
+          ref={valueRef}
+          variant="caption"
+          sx={{
+            display: "block",
+            fontSize: "12px",
+            lineHeight: `${TREE_VALUE_LINE_HEIGHT}px`,
+            color: "primary.main",
+            overflowWrap: "anywhere",
+            whiteSpace: "pre-wrap",
+            ...(clamped && {
+              display: "-webkit-box",
+              WebkitLineClamp: TREE_VALUE_LINES,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+            }),
+          }}
+        >
+          {text}
+        </Typography>
+      </Collapse>
+      {overflows && (
         <ButtonBase
           onClick={(e) => {
             e.stopPropagation();
+            setClamped(false);
             setShowAll((value) => !value);
           }}
           sx={{

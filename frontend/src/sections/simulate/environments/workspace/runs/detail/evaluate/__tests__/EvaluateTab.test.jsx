@@ -106,7 +106,19 @@ beforeEach(() => {
 describe("EvaluateTab", () => {
   it("hides New while a blank form is already open, and shows it while a result is open", async () => {
     const user = userEvent.setup();
+    listed.mockReturnValueOnce({
+      ...asksOf([]),
+      data: undefined,
+      isLoading: true,
+    });
+    const loading = renderTab("tab-run-new-loading");
+    expect(screen.queryByRole("tab", { name: "Ask a question" })).toBeNull();
+    loading.unmount();
+
     const { unmount } = renderTab("tab-run-new-empty");
+    expect(
+      screen.getByRole("tab", { name: "Ask a question" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "New" })).toBeNull();
     unmount();
 
