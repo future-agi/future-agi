@@ -39,6 +39,7 @@ import Section from "src/components/section";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
+import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import {
@@ -1669,6 +1670,7 @@ export default function WhyPage() {
         anchorEl={selectedSource ? chip.anchorEl : null}
         source={selectedSource}
         explanation={explanation}
+        voice={workspace?.project?.source === SIMULATOR_SOURCE}
         onClose={(event, reason) => {
           // A double click on the chip: the popover its first click opened
           // takes the second, on its backdrop over the chip.

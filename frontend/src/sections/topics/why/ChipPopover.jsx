@@ -20,7 +20,6 @@ import ToolSpeedProof from "./ToolSpeedProof";
 import { connectPage, openInPage } from "./whyEntry";
 import {
   LANE_ICON,
-  LANE_LABEL,
   STATE,
   STATE_WORD,
   comparisonFor,
@@ -33,6 +32,7 @@ import {
   gridIsWhole,
   gridMeasure,
   interactionGridOf,
+  laneLabelFor,
   lowerIsWorse,
   partDigits,
   releaseNotes,
@@ -595,6 +595,7 @@ export default function ChipPopover({
   onClose,
   onShowRow,
   onAddMarker,
+  voice = false,
 }) {
   const titleId = useId();
   const result = explanation?.result;
@@ -636,7 +637,7 @@ export default function ChipPopover({
   const title = event
     ? [event.label, formatWhen(event.at)].filter(Boolean).join(" · ")
     : source
-      ? `${LANE_LABEL[source.lane]} · ${STATE_WORD[source.state]}`
+      ? `${laneLabelFor(source.lane, voice)} · ${STATE_WORD[source.state]}`
       : "";
   const origin = event?.origin || source?.origin || "";
   const released = releasedAs(event);
@@ -688,7 +689,7 @@ export default function ChipPopover({
             <>
               <PairedBars
                 lane={source.lane}
-                label={event?.label || LANE_LABEL[source.lane]}
+                label={event?.label || laneLabelFor(source.lane, voice)}
                 comparison={comparison}
                 unit={unitOf(result)}
               />
@@ -791,6 +792,8 @@ ChipPopover.propTypes = {
   onClose: PropTypes.func.isRequired,
   /** (source): jump to the change's row under the waterfall. */
   onShowRow: PropTypes.func,
+  /** A voice project: its model lane reads "Models & speech". */
+  voice: PropTypes.bool,
   /** Opens the drawer to mark a release, the agent lane's way to connect. */
   onAddMarker: PropTypes.func,
 };

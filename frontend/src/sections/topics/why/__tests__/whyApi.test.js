@@ -39,6 +39,7 @@ import {
   isCurrentMeasure,
   isFinalError,
   isScopedRequest,
+  laneLabelFor,
   leadEventId,
   markExpected,
   measureRequest,
@@ -2344,5 +2345,14 @@ describe("forkChartModel", () => {
       waterfall: [{ kind: "step", event_id: PROMPT_EVENT, d: -20 }],
     });
     expect(model.forkLines.map((l) => l.value)).toEqual([55, 91]);
+  });
+});
+
+describe("laneLabelFor", () => {
+  it("names a voice project's model lane for its speech models too", () => {
+    expect(laneLabelFor("model", true)).toBe("Models & speech");
+    expect(laneLabelFor("model")).toBe("Model & provider");
+    expect(laneLabelFor("prompt", true)).toBe("Prompts");
+    expect(laneLabelFor("nope")).toBe("");
   });
 });

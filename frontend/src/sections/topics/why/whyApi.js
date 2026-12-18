@@ -141,6 +141,16 @@ export const LANE_LABEL = {
   traffic: "Kinds of requests",
 };
 
+// A voice project's model lane holds its speech models too, and is named
+// for both, as the design names it there.
+export const VOICE_MODEL_LABEL = "Models & speech";
+
+/** A lane's name, for a voice project when `voice`. */
+export function laneLabelFor(lane, voice = false) {
+  if (voice && lane === "model") return VOICE_MODEL_LABEL;
+  return LANE_LABEL[lane] ?? "";
+}
+
 export const LANE_ICON = {
   prompt: "solar:notes-linear",
   model: "solar:cpu-bolt-linear",
