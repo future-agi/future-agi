@@ -3254,6 +3254,23 @@ def _apply_harness_evaluation_outputs(
                 )
             )
 
+        if bool(evaluation.get("grading_error")):
+            outputs[output_id] = {
+                "name": name,
+                "output": None,
+                "output_type": "Pass/Fail",
+                "reason": str(evaluation.get("reason") or "")[:10000],
+                **({"subject": subject} if worker else {}),
+                "status": "failed",
+                "source": "harness",
+                "kind": kind,
+                "platform_template": str(evaluation.get("platform_template") or "")[
+                    :2000
+                ],
+                "grading_error": True,
+            }
+            continue
+
         if evaluation.get("score") is not None:
             try:
                 output = float(evaluation["score"])
