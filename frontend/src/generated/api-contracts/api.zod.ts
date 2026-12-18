@@ -19628,10 +19628,7 @@ export const ModelHubAiEvalWriterCreateBody = zod.object({
     .default(modelHubAiEvalWriterCreateBodyOutputFormatDefault),
   language: zod.enum(["python", "javascript"]).optional(),
   input_variables: zod
-    .record(
-      zod.string(),
-      zod.object({}).passthrough().describe("Any valid JSON value."),
-    )
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .optional(),
   current_code: zod
     .string()
