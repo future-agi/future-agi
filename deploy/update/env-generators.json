@@ -52,6 +52,28 @@
       "entrypoint": "write_secrets",
       "availability": "every_install",
       "reason": "The installer generates FI_API_SECRET_PEPPER on fresh installs, and on upgrades (together with bin/update apply via deploy/update/pepper.py) replaces an unset, empty, published-default, or CHANGEME- pepper while moving the previous value into FI_API_SECRET_PEPPERS_RETIRED; custom operator peppers are preserved."
+    },
+    {
+      "variables": [
+        "AGENTCC_MCP_STATE_KEYS"
+      ],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "prepare_mcp_state_keys",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer and bin/update apply (deploy/update/mcp_state_keys.py) fill an absent or empty state key list with 64 hex characters without rotating configured keys."
+    },
+    {
+      "variables": [
+        "FI_COLLECTOR_MEDIA_SECRET"
+      ],
+      "path": "bin/lib/secrets.sh",
+      "language": "shell",
+      "symbol": "gen_secret",
+      "entrypoint": "write_secrets",
+      "availability": "every_install",
+      "reason": "The installer fills an absent or published starting value on every install, and bin/update apply (deploy/update/media_secret.py) fills an absent, empty, under-32-character, or published starting value with 64 hex characters in its own env commit before backup."
     }
   ]
 }

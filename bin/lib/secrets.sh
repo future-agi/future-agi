@@ -57,6 +57,59 @@ pepper_env_value() { # VAR; returns nonzero rather than guessing on unsafe synta
   printf '%s' "$_ENV_VALUE"
 }
 
+# MCP state keys are raw UTF-8 entries, not encoded secrets to rotate. Return
+# only a new value (empty output means preserve every configured byte).
+prepare_mcp_state_keys() {
+  local current part space before generated count=0
+  local -a entries=()
+  # Go strings.TrimSpace's exact Unicode whitespace, independent of the locale.
+  local -a spaces=($' ' $'\t' $'\n' $'\v' $'\f' $'\r' '\u0085' '\u00a0' '\u1680' '\u2000' '\u2001' '\u2002' '\u2003' '\u2004' '\u2005' '\u2006' '\u2007' '\u2008' '\u2009' '\u200a' '\u2028' '\u2029' '\u202f' '\u205f' '\u3000')
+  if [[ ${AGENTCC_MCP_STATE_KEYS+x} ]]; then
+    warn "Unset AGENTCC_MCP_STATE_KEYS in the shell; it overrides .env. Credentials unchanged"
+    return 1
+  fi
+  if [[ -f .env ]]; then
+    # Refuse invalid UTF-8 or NUL rather than letting a shell silently discard bytes.
+    if ! iconv -f UTF-8 -t UTF-8 .env >/dev/null 2>&1 ||
+       ! LC_ALL=C tr -d '\000' < .env | cmp -s .env -; then
+      warn "Cannot safely read AGENTCC_MCP_STATE_KEYS; credentials unchanged"
+      return 1
+    fi
+  fi
+  current=$(pepper_env_value AGENTCC_MCP_STATE_KEYS) || {
+    warn "Cannot safely read AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1;
+  }
+  if [[ -n "$current" ]]; then
+    IFS=, read -r -a entries < <(printf '%s\n' "$current")
+    for part in "${entries[@]}"; do
+      while :; do
+        before=$part
+        for space in "${spaces[@]}"; do
+          part=${part#"$space"}
+          part=${part%"$space"}
+        done
+        [[ "$part" != "$before" ]] || break
+      done
+      [[ -n "$part" ]] || continue
+      if (( $(printf '%s' "$part" | LC_ALL=C wc -c) < 32 )); then
+        warn "Invalid AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1
+      fi
+      count=$((count + 1))
+    done
+    if (( count == 0 )); then
+      warn "Invalid AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1
+    fi
+    return 0
+  fi
+  generated=$(gen_secret) || {
+    warn "Could not generate AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1;
+  }
+  if [[ ! "$generated" =~ ^[0-9a-f]{64}$ ]]; then
+    warn "Could not generate AGENTCC_MCP_STATE_KEYS; credentials unchanged"; return 1
+  fi
+  printf '%s' "$generated"
+}
+
 pepper_dotenv_error() {
   warn "Cannot safely decode FI_API_SECRET_PEPPER / FI_API_SECRET_PEPPERS_RETIRED from .env; use single-line literal assignments before rotation (no interpolation or escaped quotes). Peppers unchanged"
 }
@@ -174,9 +227,10 @@ clickhouse_running_password() { # project
 # and the app read AGENTCC_WEBHOOK_SECRET, and code-executor and the app
 # CODE_EXECUTOR_API_TOKEN, afresh on every start.
 write_secrets() { # fresh (0|1), distributed (0|1), project
-  local fresh="$1" distributed="$2" project="$3" var minio_pwd
+  local fresh="$1" distributed="$2" project="$3" var minio_pwd mcp_state_key
   local _CLICKHOUSE_RUNNING_PASSWORD _ENV_RESOLVED
   local -a published_defaults=()
+  mcp_state_key=$(prepare_mcp_state_keys) || return 1
   if (( fresh == 1 )); then
     for var in "${INSTALL_SECRETS[@]}"; do
       fill_secret "$var" gen_secret
@@ -228,6 +282,14 @@ write_secrets() { # fresh (0|1), distributed (0|1), project
   fill_secret AGENTCC_WEBHOOK_SECRET gen_secret
   fill_secret CODE_EXECUTOR_API_TOKEN gen_secret
   fill_secret FI_COLLECTOR_ADMIN_TOKEN gen_secret
+  if [[ -n "$mcp_state_key" ]]; then
+    set_env_var AGENTCC_MCP_STATE_KEYS "$mcp_state_key"
+    ok "Generated AGENTCC_MCP_STATE_KEYS"
+  fi
+  if secret_is_unset FI_COLLECTOR_MEDIA_SECRET || [[ "$(env_value FI_COLLECTOR_MEDIA_SECRET "")" == "local-dev-only-collector-media-secret-replace-me" ]]; then
+    set_env_var FI_COLLECTOR_MEDIA_SECRET "$(gen_secret)"
+    ok "Generated FI_COLLECTOR_MEDIA_SECRET"
+  fi
   if (( distributed == 0 )); then fill_secret REDIS_PASSWORD gen_secret; fi
   # SQL Workbench service principal credentials (idempotent: keep existing values).
   if [[ -z "$(env_value SQL_WORKBENCH_CH_USER "")" ]]; then

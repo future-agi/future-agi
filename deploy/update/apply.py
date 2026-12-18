@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile, pepper
+from . import envfile, mcp_state_keys, media_secret, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -1540,6 +1540,109 @@ class Updater:
             f"verifies the release; restarts nothing), run the release's initialization jobs with "
             f"{self._init_jobs()}, then {self._command('apply')}. Nothing was changed")
 
+    def _media_secret_refusal(self) -> None:
+        """Refuse, before the plan is printed, a shell export of the collector media secret the step cannot keep.
+
+        media_secret.decide's rule: a weak export, or one that differs from
+        the env file's value. Production and unattended runs never write it,
+        so they never refuse it either (_set_media_secret says why).
+        """
+
+        if self.installation.production or self.automation_guard is not None:
+            return
+        try:
+            media_secret.decide(self.installation.env, self.installation.environ)
+        except media_secret.MediaSecretRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _media_secret_note(self) -> None:
+        """One line naming the variable when a production or unattended run leaves it missing or weak."""
+
+        environ = self.installation.environ
+        value = environ.get(media_secret.NAME) if media_secret.NAME in environ else \
+            self.installation.env.get(media_secret.NAME)
+        if not media_secret.weak(value):
+            return
+        env_name = self._env_name()
+        if self.installation.production:
+            if env_name == PRODUCTION_ENV and not (value or "").strip():
+                how = (f"run `{cd_prefix(self.installation)}./deploy/setup.sh --skip-up`, the install secrets "
+                       "step, to add one")
+            else:
+                how = (f"set a new one in {env_name} (`openssl rand -hex 32`); deploy/setup.sh, the install "
+                       "secrets step, adds one only when it is missing")
+            self.say(media_secret.unwritten_text("production", how))
+            return
+        self.say(media_secret.unwritten_text(
+            "unattended", f"run `{self._command('apply')}` by hand once; it generates one in {env_name}, as "
+                          "bin/install's secrets step does"))
+
+    def _set_media_secret(self, *, before_backup: bool = True) -> bool:
+        """Give an install without a usable collector media secret one, in an env commit of its own."""
+
+        if self.installation.production or self.automation_guard is not None:
+            self._media_secret_note()
+            return False
+        try:
+            decision = media_secret.decide(self.installation.env, self.installation.environ)
+            if decision == media_secret.SHELL:
+                self.say(media_secret.shell_text(self._env_name()))
+            if decision != media_secret.GENERATE:
+                return False
+            value = media_secret.new_secret()
+        except media_secret.MediaSecretRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {media_secret.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            where = "before the backup" if before_backup else "and nothing else was changed"
+            raise UpdateError(f"{exc}. Setting {media_secret.NAME} stopped {where}") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        if before_backup:
+            self.say(f"Generated {media_secret.NAME} in its own env commit before the backup")
+        else:
+            self.say(f"Generated {media_secret.NAME} in its own env commit; the collector uses it from its "
+                     "next restart")
+        return True
+
+    def _mcp_state_keys_refusal(self) -> None:
+        """Validate manual fills only; unattended paths retain their existing policy."""
+        if self.automation_guard is not None:
+            return
+        try:
+            mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _set_mcp_state_keys(self) -> bool:
+        """One manual env commit before backup, including production; never rotate lists."""
+        if self.automation_guard is not None:
+            return False
+        try:
+            current = mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+            if current:
+                return False
+            value = mcp_state_keys.new_key()
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {mcp_state_keys.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {mcp_state_keys.NAME} stopped before the backup") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the backup")
+        return True
+
     def _pepper_refusal(self, *, stage: bool = False) -> None:
         """Refuse what the API secret pepper step must not do here (Blocked; GuardRefused when unattended).
 
@@ -1660,6 +1763,9 @@ class Updater:
                 else:
                     self._backup_preflight(backup_command, allow_no_backup)
             self._pepper_refusal(stage=stage)
+            if not dry_run:
+                self._mcp_state_keys_refusal()
+                self._media_secret_refusal()
         except Blocked as exc:
             return exc
         return None
@@ -2168,6 +2274,8 @@ class Updater:
             plan = make_plan(self._history())
             self.active_plan = plan
             require(not plan.get('resume') and not plan.get('reasons'), ReasonCode.CONFIGURATION_CHANGED)
+            # Never written here; a missing or weak media secret is named, not silent.
+            self._media_secret_note()
             if plan['decision'] == UP_TO_DATE:
                 return None
             refusal = self._refusal(plan, manifest, None, None, stage=False, dry_run=False,
@@ -2341,11 +2449,17 @@ class Updater:
             if refusal is not None:
                 raise refusal
             if plan["decision"] == UP_TO_DATE:
+                # Offload stays on for an install already on the release: only the media secret step runs.
+                if not dry_run:
+                    self._set_media_secret(before_backup=False)
                 self.say("Nothing to do: this install already runs the release.")
                 return None
             if dry_run:
                 self.say(self._dry_run_text(plan, resumed, stage))
                 return None
+            if not stage:
+                self._set_mcp_state_keys()
+                self._set_media_secret()
             if self.automation_guard is not None and not stage:
                 self._prepare_automatic_pepper()
             self._guard('before_backup')
