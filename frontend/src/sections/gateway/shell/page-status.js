@@ -28,16 +28,24 @@ export const HIDDEN_GATEWAY_PAGES = Object.freeze({
   policies: Object.freeze({ redirectTo: gw.guardrails.root }),
 });
 
-// MCP tabs, by their ?tab= slug. A hidden tab is left out of its tab bar and
+// MCP tabs, by their ?tab= slug. A hidden tab is left out of the tab bar and
 // its URL opens the overview tab. The MCP page is shown: the gateway connects
 // the servers an organization saves (its own pool per organization), serves
 // its virtual servers at /mcp/v/{id}, keeps their keys in the credential vault
 // and records each tool call, and the API serves the tool-call log, the vault,
-// tool revisions and the org's server registry (agentcc/urls_mcp_toolcalls.py,
-// urls_mcp_credentials.py, urls_mcp_revisions.py, urls_mcp_registry.py).
+// approvals, tool revisions and the org's server registry
+// (agentcc/urls_mcp_toolcalls.py, urls_mcp_credentials.py,
+// urls_mcp_approvals.py, urls_mcp_revisions.py, urls_mcp_registry.py).
 export const HIDDEN_MCP_TABS = Object.freeze({
-  // /agentcc/mcp/approvals/ routes are not served by the current API.
-  approvals: true,
+  // None is hidden. Connect has its own deployment switch, client_installs in
+  // the MCP status features (mcp/tabs.js shownMCPTabs). Tool revisions (trust)
+  // is shown: in the default pinning mode (quarantine) the gateway holds a
+  // tool of an organization's own server whose definition changed since an
+  // Admin accepted it, or that the server added afterwards (unless new_tools
+  // is allow), until an Admin accepts it; warn mode serves it with a warning
+  // and off serves everything. Registry is shown: an Owner or Admin adds,
+  // edits and removes the org's entries, and every member reads the approved
+  // ones and those mirrored from the official MCP registry.
 });
 
 // Gateway settings > Org config sections, by section id. A hidden section has

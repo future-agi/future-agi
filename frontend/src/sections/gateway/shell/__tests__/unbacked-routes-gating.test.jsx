@@ -20,7 +20,7 @@ import { useUpdateConnectionScope } from "../../connectors/hooks/useConnectorCat
 import { useMCPServedTools } from "../../mcp/hooks/useMCPServedTools";
 import ServedToolsPanel from "../../mcp/servers/ServedToolsPanel";
 import RequestVolumeStrip from "../../logs/RequestVolumeStrip";
-import { useRequestVolume } from "../../logs/hooks/useRequestLogs";
+import { isVolumeRouteMissing, useRequestVolume } from "../../logs/hooks/useRequestLogs";
 import { useManagedCatalog } from "../../models/hooks/useManagedModels";
 import { resolveMcpAnalyticsUrl } from "../../mcp/calls/mcpAnalyticsData";
 
@@ -85,11 +85,11 @@ beforeEach(() => {
 });
 
 describe("unbacked Gateway UI route gating", () => {
-  it("hides unbacked approvals tab and unbacked controls in page-status", () => {
-    expect(Object.keys(HIDDEN_MCP_TABS)).toEqual(["approvals"]);
-    expect(isMcpTabHidden("approvals")).toBe(true);
-    expect(MCP_TABS.some((tab) => tab.slug === "approvals")).toBe(false);
-    expect(shownMCPTabs().some((tab) => tab.slug === "approvals")).toBe(false);
+  it("keeps served approvals tab visible and hides unbacked controls in page-status", () => {
+    expect(Object.keys(HIDDEN_MCP_TABS)).toEqual([]);
+    expect(isMcpTabHidden("approvals")).toBe(false);
+    expect(MCP_TABS.some((tab) => tab.slug === "approvals")).toBe(true);
+    expect(shownMCPTabs().some((tab) => tab.slug === "approvals")).toBe(true);
 
     expect(Object.keys(HIDDEN_GATEWAY_CONTROLS).sort()).toEqual([
       "connectorConnection",
@@ -132,21 +132,30 @@ describe("unbacked Gateway UI route gating", () => {
     );
   });
 
-  it("does not request request-logs/volume and renders nothing in RequestVolumeStrip", () => {
+  it("does not request request-logs/volume in RequestVolumeStrip when hidden, while preserving direct hook tz forwarding", async () => {
     const wrapper = makeWrapper();
-    const { result } = renderHook(
-      () =>
-        useRequestVolume(
-          {},
-          { start: "2026-10-20T00:00:00Z", end: "2026-10-21T00:00:00Z", granularity: "hour" },
-        ),
-      { wrapper },
-    );
-    expect(result.current.fetchStatus).toBe("idle");
-
     const { container } = render(<RequestVolumeStrip filters={{}} />, { wrapper });
     expect(container.firstChild).toBeNull();
     expect(getMock).not.toHaveBeenCalled();
+
+    expect(isVolumeRouteMissing({ statusCode: 404 })).toBe(true);
+    expect(isVolumeRouteMissing({ response: { status: 501 } })).toBe(true);
+    expect(isVolumeRouteMissing({ statusCode: 500 })).toBe(false);
+
+    getMock.mockResolvedValueOnce({
+      data: { status: true, result: { series: [], time_zone: "UTC" } },
+    });
+    renderHook(
+      () =>
+        useRequestVolume(
+          {},
+          { start: "2026-10-20T00:00:00Z", end: "2026-10-21T00:00:00Z", granularity: "day" },
+        ),
+      { wrapper },
+    );
+    await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+    expect(getMock.mock.calls[0][0]).toBe("/agentcc/request-logs/volume/");
+    expect(getMock.mock.calls[0][1].params.tz).toBeTruthy();
   });
 
   it("degrades managedModelsCatalog cleanly on 404 without throwing", async () => {
