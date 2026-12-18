@@ -8,6 +8,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
@@ -338,6 +339,47 @@ describe("NewReport in the Insights hub", () => {
     });
     await waitFor(() => expect(run).toBeEnabled());
     expect(screen.queryByText("Add a question to run the report")).toBeNull();
+  });
+
+  it("keeps Sessions and Users off on a project without sessions", async () => {
+    mocks.collect.mockImplementation(({ unit, limit }) =>
+      Promise.resolve({
+        items:
+          unit === "sessions"
+            ? []
+            : Array.from({ length: Math.min(limit, 5) }, (_, i) => ({
+                id: `t${i}`,
+              })),
+        total: unit === "sessions" ? 0 : 5,
+        totalIsLowerBound: false,
+        truncated: false,
+      }),
+    );
+    renderForm({ initialLens: "usage" });
+    const group = await screen.findByRole("group", { name: "Analyse each" });
+    await waitFor(() =>
+      expect(
+        within(group).getByRole("button", { name: "Sessions" }),
+      ).toBeDisabled(),
+    );
+    expect(within(group).getByRole("button", { name: "Users" })).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Traces" }),
+    ).not.toBeDisabled();
+  });
+
+  it("reads users only for Personas", async () => {
+    renderForm({ initialLens: "personas" });
+    const group = await screen.findByRole("group", { name: "Analyse each" });
+    expect(
+      within(group).getByRole("button", { name: "Traces" }),
+    ).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Sessions" }),
+    ).toBeDisabled();
+    expect(
+      within(group).getByRole("button", { name: "Users" }),
+    ).not.toBeDisabled();
   });
 
   it("runs a before/after report with the two groups it compares", async () => {

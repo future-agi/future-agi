@@ -337,9 +337,25 @@ export default function NewReport({
   const [startPhase, setStartPhase] = useState("");
   const update = (patch) => setDraft((current) => ({ ...current, ...patch }));
 
-  // Default unit: sessions when the project has them, else traces.
+  // Default unit: sessions when the project has them, else traces. In the
+  // hub the answer also keeps Sessions and Users off where there are none.
   const probing = !touched.unit && !lensFor(draft.lens).unit;
-  const hasSessions = useHasSessions(projectId, probing);
+  const hasSessions = useHasSessions(projectId, probing || (inHub && !fixed));
+  // Why a unit can't be picked, or "": a lens that reads one unit only
+  // (Personas reads users), or a project without sessions or users.
+  const lensUnit = lensFor(draft.lens).unit;
+  const unitLock = (unit) => {
+    if (fixed) return "";
+    if (lensUnit && unit !== lensUnit)
+      return `${lensFor(draft.lens).title} always reads ${UNITS[lensUnit].plural}`;
+    if (
+      inHub &&
+      hasSessions.data === false &&
+      (unit === "sessions" || unit === "users")
+    )
+      return "This project has no sessions or users";
+    return "";
+  };
   const defaultUnit = hasSessions.data === false ? "traces" : "sessions";
   // Until then, and until the effect below has moved the unit, the unit may
   // still change: counting sessions first would cost an estimate that is
@@ -739,11 +755,26 @@ export default function NewReport({
                   aria-label={inHub ? "Analyse each" : "What each item is"}
                   disabled={fixed || busy}
                 >
-                  {UNIT_ORDER.map((unit) => (
-                    <ToggleButton key={unit} value={unit}>
-                      {UNITS[unit].title}
-                    </ToggleButton>
-                  ))}
+                  {UNIT_ORDER.map((unit) => {
+                    const lock = unitLock(unit);
+                    const button = (
+                      <ToggleButton
+                        key={unit}
+                        value={unit}
+                        disabled={Boolean(lock)}
+                      >
+                        {UNITS[unit].title}
+                      </ToggleButton>
+                    );
+                    // A unit that can't be read says why on hover.
+                    return lock ? (
+                      <Tooltip key={unit} title={lock} arrow describeChild>
+                        <span>{button}</span>
+                      </Tooltip>
+                    ) : (
+                      button
+                    );
+                  })}
                 </ToggleButtonGroup>
               </Tooltip>
               <Typography variant="body2" color="text.secondary">

@@ -24,7 +24,7 @@ import { isLiveRun, useInstantEvalHistory } from "../useInstantEval";
 import { answerText } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { formatAgo } from "../instantEvalUnits";
-import { answerColor } from "../results/answerColors";
+import { answerColor, problemAnswerColor } from "../results/answerColors";
 import AskLiveGroup from "./AskLiveGroup";
 import { dayGroup, hubCardMeta } from "./askFormat";
 import { formatShare } from "./viz/askAnswers";
@@ -39,8 +39,10 @@ const NO_HISTORY = { runs: [], isLoading: false, isError: false };
 
 // The first question's answers as a thin bar, with the rows Jev couldn't
 // answer hatched in red at its end.
-function SplitBar({ item, counts }) {
+function SplitBar({ item, counts, hub = false }) {
   const theme = useTheme();
+  // In the hub the answer you want less of reads red and the other grey.
+  const colorOf = hub ? problemAnswerColor : answerColor;
   const { labels, answered, failed } = answeredSplit(item, counts);
   const total = answered + failed;
   if (!total) return null;
@@ -66,7 +68,7 @@ function SplitBar({ item, counts }) {
           key={entry.label}
           sx={{
             width: `${(entry.count / total) * 100}%`,
-            bgcolor: answerColor(item, entry.label, theme),
+            bgcolor: colorOf(item, entry.label, theme),
           }}
         />
       ))}
@@ -86,6 +88,7 @@ function SplitBar({ item, counts }) {
 SplitBar.propTypes = {
   item: PropTypes.object.isRequired,
   counts: PropTypes.object,
+  hub: PropTypes.bool,
 };
 
 // The answer a card leads with: a Yes/No question's Yes count ("25 Yes");
@@ -374,7 +377,11 @@ function RunCard({
       {item && runItem.counts?.[item.configId] && (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <SplitBar item={item} counts={runItem.counts[item.configId]} />
+            <SplitBar
+              item={item}
+              counts={runItem.counts[item.configId]}
+              hub={inHub}
+            />
           </Box>
           <Typography
             variant="caption"
