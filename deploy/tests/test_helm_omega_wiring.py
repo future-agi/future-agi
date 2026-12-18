@@ -360,16 +360,86 @@ class TestHelmOmegaWiring(unittest.TestCase):
                 {"name": "omega-ee-internal-secret", "key": "service-token"},
             )
 
-    def test_console_bundle_image_defaults_to_canonical_published_image(
+    def test_console_bundle_image_is_opt_in_by_default_and_preserves_static_dir(
         self,
     ) -> None:
-        proc = _helm_template(
+        base_args = [
             "-f",
             str(CHART / "examples" / "external.yaml"),
             "-f",
             str(CHART / "examples" / "ingress.yaml"),
             "-f",
             str(CHART / "ci" / "omega.yaml"),
+        ]
+        proc = _helm_template(*base_args)
+        docs = _load_docs(proc.stdout)
+        errors = roc.check_omega(docs) + roc.check_sender_label("omega", docs)
+        self.assertEqual(errors, [], "\n".join(errors))
+
+        gw_dep = next(
+            d
+            for d in docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        pod_spec = gw_dep["spec"]["template"]["spec"]
+        init_containers = {c["name"]: c for c in pod_spec.get("initContainers", [])}
+        self.assertNotIn("copy-omega-console-bundle", init_containers)
+
+        gw_c = next(c for c in pod_spec["containers"] if c["name"] == "omega-gateway")
+        gw_env = _env_map(gw_c)
+        self.assertNotIn("OMEGA_CONSOLE_STATIC_DIR", gw_env)
+        gw_mounts = {m["name"]: m for m in gw_c["volumeMounts"]}
+        self.assertNotIn("omega-console-static", gw_mounts)
+        volumes = {v["name"]: v for v in pod_spec["volumes"]}
+        self.assertNotIn("omega-console-static", volumes)
+
+        # Existing installs using a gateway image with staticDir must not get a
+        # shadowing emptyDir or bundle initContainer on upgrade.
+        static_proc = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.staticDir=/app/console-dist",
+        )
+        static_docs = _load_docs(static_proc.stdout)
+        static_gw_dep = next(
+            d
+            for d in static_docs
+            if d["kind"] == "Deployment"
+            and d["metadata"]["name"] == "futureagi-omega-gateway"
+        )
+        static_pod = static_gw_dep["spec"]["template"]["spec"]
+        static_inits = {c["name"]: c for c in static_pod.get("initContainers", [])}
+        self.assertNotIn("copy-omega-console-bundle", static_inits)
+        static_gw_c = next(
+            c for c in static_pod["containers"] if c["name"] == "omega-gateway"
+        )
+        self.assertEqual(
+            _env_map(static_gw_c)["OMEGA_CONSOLE_STATIC_DIR"]["value"],
+            "/app/console-dist",
+        )
+        self.assertNotIn(
+            "omega-console-static", {m["name"] for m in static_gw_c["volumeMounts"]}
+        )
+        self.assertNotIn(
+            "omega-console-static", {v["name"] for v in static_pod["volumes"]}
+        )
+
+    def test_console_bundle_image_opt_in_wires_init_container_and_digest(
+        self,
+    ) -> None:
+        base_args = [
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "ingress.yaml"),
+            "-f",
+            str(CHART / "ci" / "omega.yaml"),
+        ]
+        proc = _helm_template(
+            *base_args,
+            "--set",
+            "omega.gateway.console.bundleImage.repository=futureagiprimary/omega-ee/omega-console-static",
         )
         docs = _load_docs(proc.stdout)
         errors = roc.check_omega(docs) + roc.check_sender_label("omega", docs)
@@ -413,16 +483,9 @@ class TestHelmOmegaWiring(unittest.TestCase):
         self.assertIn("omega-console-static", volumes)
         self.assertIn("emptyDir", volumes["omega-console-static"])
 
-    def test_console_bundle_image_override_and_opt_out(self) -> None:
-        base_args = [
-            "-f",
-            str(CHART / "examples" / "external.yaml"),
-            "-f",
-            str(CHART / "examples" / "ingress.yaml"),
-            "-f",
-            str(CHART / "ci" / "omega.yaml"),
-        ]
-        proc = _helm_template(
+        # Custom registry/repository/digest pin overrides cleanly.
+        digest = "sha256:" + "a" * 64
+        pinned = _helm_template(
             *base_args,
             "--set",
             "omega.gateway.console.bundleImage.registry=registry.example",
@@ -430,41 +493,24 @@ class TestHelmOmegaWiring(unittest.TestCase):
             "omega.gateway.console.bundleImage.repository=futureagi/omega-console-static",
             "--set",
             "omega.gateway.console.bundleImage.tag=v1.0.0",
+            "--set",
+            f"omega.gateway.console.bundleImage.digest={digest}",
         )
-        docs = _load_docs(proc.stdout)
-        gw_dep = next(
+        pinned_docs = _load_docs(pinned.stdout)
+        pinned_gw = next(
             d
-            for d in docs
+            for d in pinned_docs
             if d["kind"] == "Deployment"
             and d["metadata"]["name"] == "futureagi-omega-gateway"
         )
-        init_containers = {
+        pinned_inits = {
             c["name"]: c
-            for c in gw_dep["spec"]["template"]["spec"].get("initContainers", [])
+            for c in pinned_gw["spec"]["template"]["spec"].get("initContainers", [])
         }
         self.assertEqual(
-            init_containers["copy-omega-console-bundle"]["image"],
-            "registry.example/futureagi/omega-console-static:v1.0.0",
+            pinned_inits["copy-omega-console-bundle"]["image"],
+            f"registry.example/futureagi/omega-console-static:v1.0.0@{digest}",
         )
-
-        # Opting out via empty repository leaves no bundle initContainer.
-        opt_out = _helm_template(
-            *base_args,
-            "--set",
-            "omega.gateway.console.bundleImage.repository=",
-        )
-        opt_out_docs = _load_docs(opt_out.stdout)
-        opt_out_gw = next(
-            d
-            for d in opt_out_docs
-            if d["kind"] == "Deployment"
-            and d["metadata"]["name"] == "futureagi-omega-gateway"
-        )
-        opt_out_inits = {
-            c["name"]: c
-            for c in opt_out_gw["spec"]["template"]["spec"].get("initContainers", [])
-        }
-        self.assertNotIn("copy-omega-console-bundle", opt_out_inits)
 
     def test_console_bundle_image_validation_refusals(self) -> None:
         base_args = [

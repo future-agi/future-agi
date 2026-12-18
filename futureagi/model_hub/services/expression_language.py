@@ -238,7 +238,9 @@ class Expression(Parser):
                             if isinstance(value, dict)
                             else value[int(segment)]
                             if isinstance(value, list)
+                            and segment.isascii()
                             and segment.isdigit()
+                            and len(segment) <= 9
                             and int(segment) < len(value)
                             else None
                         )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from django.utils import timezone
@@ -10,7 +11,7 @@ from django.utils import timezone
 from accounts.models import Organization, Workspace
 from accounts.tests.test_rbac_regressions import _jwt_client, _make_workspace_user
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.services.expression_language import ExpressionError
+from model_hub.services.expression_language import Expression, ExpressionError
 from model_hub.services.expression_rows import validate_expression_filter
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -297,3 +298,35 @@ def test_expression_rows_validate_expression_filter():
         validate_expression_filter(
             {"filter_type": "number", "filter_op": "equals", "filter_value": 1}
         )
+
+
+def test_expression_language_non_ascii_digit_segment_and_adversarial_bounds():
+    cols = [
+        SimpleNamespace(id="c_arr", name="items", data_type="array", source="user"),
+        SimpleNamespace(id="c_txt", name="text", data_type="text", source="user"),
+    ]
+    row = {"c_arr": ["alpha", "beta"], "c_txt": "a" * (600 * 1024)}
+
+    # Non-ASCII digit segments (pass str.isdigit() but fail int()) and oversized
+    # integer segments must resolve safely to None instead of raising ValueError/500.
+    for expr_text in ("items.`²`", "items.`٢`", "items.`99999999999999999999`"):
+        expr = Expression(expr_text, cols)
+        assert expr.evaluate(row) is None
+
+    # Valid ASCII array index still resolves cleanly.
+    assert Expression("items.`1`", cols).evaluate(row) == "beta"
+
+    # Dunder-like column names are rejected as unknown columns.
+    with pytest.raises(ExpressionError):
+        Expression("__class__", cols)
+
+    # Length (> 2,000 chars) and deep nesting (> 32) caps are rejected cleanly.
+    with pytest.raises(ExpressionError):
+        Expression("1" + "+1" * 1005, cols)
+    with pytest.raises(ExpressionError):
+        Expression("(" * 40 + "1" + ")" * 40, cols)
+
+    # Per-value 1 MiB allocation cap is rejected cleanly.
+    oversized = Expression("text + text", cols)
+    with pytest.raises(ExpressionError):
+        oversized.evaluate(row)

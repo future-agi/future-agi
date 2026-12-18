@@ -3972,7 +3972,7 @@
               "properties": {
                 "enabled": {
                   "type": "boolean",
-                  "description": "Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and either `bundleImage` (initContainer unpacking a prebuilt `omega-console-static` bundle into a read-only emptyDir) or a gateway image that holds the Console build (`staticDir`)."
+                  "description": "Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and either a gateway image that holds the Console build (`staticDir`) or an opt-in `bundleImage.repository` (initContainer unpacking an `omega-console-static` bundle into a read-only emptyDir once published)."
                 },
                 "host": {
                   "type": "string",
@@ -3980,7 +3980,7 @@
                 },
                 "staticDir": {
                   "type": "string",
-                  "description": "[OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the gateway container. Defaults to `/srv/omega-console` when `bundleImage.repository` is set; empty with no `bundleImage` serves the Console origin API only."
+                  "description": "[OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the gateway container. Defaults to `/srv/omega-console` when `bundleImage.repository` is set; empty with no `bundleImage.repository` serves the Console origin API only."
                 },
                 "trustedTypes": {
                   "type": "string",
@@ -3992,23 +3992,23 @@
                   "properties": {
                     "registry": {
                       "type": "string",
-                      "description": "Registry of the prebuilt Omega Console static bundle image published by omega-ee (`publish-ee-registry`). Empty: `image.registry`."
+                      "description": "Registry of the opt-in Omega Console static bundle image (once published by omega-ee's `publish-ee-registry` workflow). Empty: `image.registry`."
                     },
                     "repository": {
                       "type": "string",
-                      "description": "Repository of the prebuilt Omega Console static bundle image. When set with `omega.gateway.console.enabled`, an initContainer copies `sourceDir` into an emptyDir mounted read-only at `staticDir` (default `/srv/omega-console`). Set to `\"\"` to disable the initContainer when serving from a gateway image with `staticDir`."
+                      "description": "Opt-in repository of the prebuilt Omega Console static bundle image (empty by default so `omega.gateway.console.enabled=true` never pulls an unpublished image or shadows `staticDir`). Once published, set e.g. `futureagiprimary/omega-ee/omega-console-static` (and pin `digest`) to enable an initContainer that copies `sourceDir` into an emptyDir mounted read-only at `staticDir` (default `/srv/omega-console`)."
                     },
                     "tag": {
                       "type": [
                         "string",
                         "number"
                       ],
-                      "description": "Tag of the Console bundle image (required with `repository`, or set `digest`)."
+                      "description": "Tag of the Console bundle image when `repository` is set (required with `repository` unless `digest` is set)."
                     },
                     "digest": {
                       "type": "string",
                       "pattern": "^(sha256:[a-f0-9]{64})?$",
-                      "description": "Digest of the Console bundle image (`sha256:...`)."
+                      "description": "Digest of the Console bundle image (`sha256:...`; recommended once published)."
                     },
                     "pullPolicy": {
                       "type": "string",

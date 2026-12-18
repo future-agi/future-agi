@@ -30,6 +30,7 @@ OVERLAY_ENV = {
     **REQUIRED_OVERLAY_ENV,
 }
 LOCAL_GATEWAY_IMAGE = "futureagi/omega-gateway:local"
+LOCAL_CONSOLE_BUNDLE_IMAGE = "futureagi/omega-console-static:local"
 OVERLAY_FILES = (
     ["docker-compose.yml", "deploy/docker-compose.omega.standalone.yml"],
     ["docker-compose.distributed.yml", "deploy/docker-compose.omega.distributed.yml"],
@@ -237,6 +238,16 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
     def test_overlays_default_console_to_bundle_volume_without_host_dir(self) -> None:
         bundle_image = "registry.example/omega-console-static:1.2.3"
         for files in OVERLAY_FILES:
+            # Without the opt-in bundle profile, neither bundle service renders.
+            omega_only = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                env=REQUIRED_OVERLAY_ENV,
+            )
+            self.assertNotIn("omega-console-bundle", omega_only["services"], files)
+            self.assertNotIn("omega-console-volume-init", omega_only["services"], files)
+
             default_cfg = _compose_config(
                 files,
                 "--profile",
@@ -247,7 +258,11 @@ class OmegaSelfhostComposeTests(unittest.TestCase):
             )
             self.assertEqual(
                 default_cfg["services"]["omega-console-bundle"]["image"],
+                LOCAL_CONSOLE_BUNDLE_IMAGE,
+            )
+            self.assertNotIn(
                 "us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:1.0.0",
+                json.dumps(default_cfg),
             )
             self.assertNotIn(
                 "futureagi/omega-console-static:latest", json.dumps(default_cfg)

@@ -110,15 +110,17 @@ services:
     restart: "no"
 
   omega-console-bundle:
-    # Optional one-shot init container that unpacks a prebuilt Omega Console
-    # static bundle image (`omega-console-static`) into the `omega_console_static`
-    # volume so operators never need to check out or build Omega EE by hand.
-    # Enable with `--profile omega-console-bundle` (defaults to the canonical
-    # `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:1.0.0` image published by omega-ee's
-    # publish-ee-registry workflow; override with OMEGA_CONSOLE_STATIC_IMAGE or
-    # set OMEGA_CONSOLE_STATIC_DIR to bind-mount a
-    # local build instead).
-    image: ${OMEGA_CONSOLE_STATIC_IMAGE:-us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:1.0.0}
+    # Optional opt-in one-shot init container that unpacks an `omega-console-static`
+    # bundle image into the `omega_console_static` volume.
+    # No `omega-console-static` image is published yet. Enable with
+    # `--profile omega-console-bundle` only after setting
+    # `OMEGA_CONSOLE_STATIC_IMAGE` to a locally built image (default tag
+    # `futureagi/omega-console-static:local`) or — once published by omega-ee's
+    # `publish-ee-registry` workflow — the canonical Artifact Registry image
+    # (`us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>`,
+    # recommended pinned by `@sha256:...` digest). Alternatively set
+    # `OMEGA_CONSOLE_STATIC_DIR` to bind-mount a local build directly.
+    image: ${OMEGA_CONSOLE_STATIC_IMAGE:-futureagi/omega-console-static:local}
     profiles: ["omega-console-bundle"]
     depends_on:
       omega-console-volume-init:
