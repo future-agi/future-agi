@@ -7296,3 +7296,187 @@ def test_tool_evaluation_eval_only_checks_ownership_per_call_and_skips_running_r
     assert eval_calls == 1
     call_execution.refresh_from_db()
     assert call_execution.tool_outputs == {}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fence_mode", ["cancel_event", "owner_lost"])
+def test_standalone_per_eval_failure_fallback_fenced_for_cancelled_or_stale_owner(
+    fence_mode,
+    organization,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    import threading
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+        EVAL_ONLY_STAGED_AT_KEY,
+    )
+    from simulate.temporal.activities import xl
+
+    _create_eval_setup(organization, run_test, call_execution, count=1)
+    rerun_id = "f1100000000000deadbeef"
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.EVALUATING,
+        execution_metadata={
+            EVAL_ONLY_CLAIM_KEY: {
+                "token": "tok-1",
+                "claimed_at": timezone.now().isoformat(),
+                "rerun_id": rerun_id,
+            }
+        },
+    )
+    CallExecution.objects.filter(id=call_execution.id).update(
+        status=CallExecution.CallStatus.ANALYZING,
+        call_metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+            EVAL_ONLY_STAGED_AT_KEY: "2026-12-17T09:00:00+00:00",
+            "eval_completed": False,
+        },
+        eval_outputs={},
+    )
+    call_execution.refresh_from_db()
+
+    cancel_event = threading.Event()
+    owner_lost = threading.Event()
+    close_calls = 0
+
+    def trigger_fence_before_fallback_lock():
+        nonlocal close_calls
+        close_calls += 1
+        if close_calls == 2:
+            if fence_mode == "cancel_event":
+                cancel_event.set()
+            else:
+                expired = (timezone.now() - timedelta(minutes=10)).isoformat()
+                TestExecution.objects.filter(id=test_execution.id).update(
+                    execution_metadata={
+                        EVAL_ONLY_CLAIM_KEY: {
+                            "token": "tok-1",
+                            "claimed_at": expired,
+                            "rerun_id": rerun_id,
+                        }
+                    }
+                )
+
+    with (
+        patch.object(
+            xl, "close_old_connections", side_effect=trigger_fence_before_fallback_lock
+        ),
+        patch.object(
+            xl,
+            "_run_single_evaluation",
+            side_effect=RuntimeError("eval failed before row"),
+        ),
+    ):
+        xl._run_evaluations_standalone(
+            call_execution,
+            child_rerun_id=rerun_id,
+            cancel_event=cancel_event,
+            owner_lost=owner_lost,
+        )
+
+    assert close_calls == 2
+    reloaded = CallExecution.objects.get(id=call_execution.id)
+    assert reloaded.eval_outputs == {}
+    assert reloaded.call_metadata.get("eval_completed") is False
+    if fence_mode == "owner_lost":
+        assert owner_lost.is_set() is True
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "fence_mode",
+    ["cancel_event_before_recovery", "cancel_event_in_lock", "owner_lost_in_lock"],
+)
+def test_standalone_outer_recovery_fenced_for_cancelled_or_stale_owner(
+    fence_mode,
+    organization,
+    run_test,
+    test_execution,
+    call_execution,
+):
+    import threading
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        EVAL_ONLY_PRIOR_STATUS_KEY,
+        EVAL_ONLY_RERUN_ID_KEY,
+        EVAL_ONLY_STAGED_AT_KEY,
+    )
+    from simulate.temporal.activities import xl
+
+    _create_eval_setup(organization, run_test, call_execution, count=1)
+    rerun_id = "f1200000000000deadbeef"
+    TestExecution.objects.filter(id=test_execution.id).update(
+        status=TestExecution.ExecutionStatus.EVALUATING,
+        execution_metadata={
+            EVAL_ONLY_CLAIM_KEY: {
+                "token": "tok-1",
+                "claimed_at": timezone.now().isoformat(),
+                "rerun_id": rerun_id,
+            }
+        },
+    )
+    CallExecution.objects.filter(id=call_execution.id).update(
+        status=CallExecution.CallStatus.ANALYZING,
+        call_metadata={
+            EVAL_ONLY_RERUN_ID_KEY: rerun_id,
+            EVAL_ONLY_PRIOR_STATUS_KEY: CallExecution.CallStatus.COMPLETED,
+            EVAL_ONLY_STAGED_AT_KEY: "2026-12-17T09:00:00+00:00",
+            "eval_completed": False,
+        },
+        eval_outputs={},
+    )
+    call_execution.refresh_from_db()
+
+    cancel_event = threading.Event()
+    owner_lost = threading.Event()
+    close_calls = 0
+
+    def close_hook():
+        nonlocal close_calls
+        close_calls += 1
+        if close_calls == 2 and fence_mode == "cancel_event_in_lock":
+            cancel_event.set()
+
+    def fail_transcript(_call):
+        if fence_mode == "cancel_event_before_recovery":
+            cancel_event.set()
+        elif fence_mode == "owner_lost_in_lock":
+            expired = (timezone.now() - timedelta(minutes=10)).isoformat()
+            TestExecution.objects.filter(id=test_execution.id).update(
+                execution_metadata={
+                    EVAL_ONLY_CLAIM_KEY: {
+                        "token": "tok-1",
+                        "claimed_at": expired,
+                        "rerun_id": rerun_id,
+                    }
+                }
+            )
+        raise RuntimeError("outer grading fault")
+
+    with (
+        patch.object(xl, "close_old_connections", side_effect=close_hook),
+        patch.object(xl, "_build_transcript_data", side_effect=fail_transcript),
+    ):
+        xl._run_evaluations_standalone(
+            call_execution,
+            child_rerun_id=rerun_id,
+            cancel_event=cancel_event,
+            owner_lost=owner_lost,
+        )
+
+    reloaded = CallExecution.objects.get(id=call_execution.id)
+    assert reloaded.eval_outputs == {}
+    assert reloaded.call_metadata.get("eval_completed") is False
+    if fence_mode == "cancel_event_before_recovery":
+        assert close_calls == 1
+    else:
+        assert close_calls == 2
+    if fence_mode == "owner_lost_in_lock":
+        assert owner_lost.is_set() is True
