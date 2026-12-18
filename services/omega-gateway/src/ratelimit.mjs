@@ -104,14 +104,10 @@ function digest(value) {
     .slice(0, 22);
 }
 
-/**
- * The buckets one request draws on. Raw identifiers never become keys; the hash tag
- * (`{...}`) keeps every bucket of one request in one Redis Cluster slot.
- */
 export const API_KEY_DIGEST_LIMIT_DEFAULTS = Object.freeze({
   maxEntries: 10_000,
-  capacity: 200,
-  perSecond: 100,
+  capacity: RATE_CLASSES["sandbox-exec"][0].capacity,
+  perSecond: RATE_CLASSES["sandbox-exec"][0].perSecond,
   plan: "default",
 });
 
@@ -125,76 +121,195 @@ export function hashApiKeyCredential(apiKey, secretKey) {
 
 /**
  * Bounded LRU token-bucket limiter keyed by API-key SHA-256 digest.
- * Runs before cache lookup and session exchange so uncached or flooding keys are bounded in O(1)
- * memory without reaching Django.
+ * Runs before cache lookup and session exchange so uncached, evicted, header-varied, or
+ * flooding keys are bounded in O(1) memory without reaching Django.
+ *
+ * When `capacity` and `perSecond` are omitted, each request aligns to the target route's
+ * active identity rate class & limits (e.g. `sandbox-exec`: 50/s, burst 100). Explicit
+ * `capacity` / `perSecond` options (or env overrides) pin a fixed per-key ceiling instead.
  */
 export function createApiKeyDigestLimiter({
   maxEntries = API_KEY_DIGEST_LIMIT_DEFAULTS.maxEntries,
-  capacity = API_KEY_DIGEST_LIMIT_DEFAULTS.capacity,
-  perSecond = API_KEY_DIGEST_LIMIT_DEFAULTS.perSecond,
+  capacity,
+  perSecond,
   plan = API_KEY_DIGEST_LIMIT_DEFAULTS.plan,
+  classes = RATE_CLASSES,
   now = () => Date.now(),
 } = {}) {
+  const hasExplicitLimit = capacity !== undefined || perSecond !== undefined;
+  const defaultCapacity = capacity ?? API_KEY_DIGEST_LIMIT_DEFAULTS.capacity;
+  const defaultPerSecond = perSecond ?? API_KEY_DIGEST_LIMIT_DEFAULTS.perSecond;
   if (!Number.isInteger(maxEntries) || maxEntries < 1) {
     throw new RangeError("maxEntries must be a positive integer");
   }
-  if (!Number.isFinite(capacity) || capacity < 1) {
+  if (!Number.isFinite(defaultCapacity) || defaultCapacity < 1) {
     throw new RangeError("capacity must be >= 1");
   }
-  if (!Number.isFinite(perSecond) || perSecond <= 0) {
+  if (!Number.isFinite(defaultPerSecond) || defaultPerSecond <= 0) {
     throw new RangeError("perSecond must be > 0");
   }
-  const perMs = perSecond / 1000;
-  const descriptor = Object.freeze({
+  const fixedDescriptor = Object.freeze({
     scope: "api-key",
-    perSecond,
-    burst: capacity,
+    perSecond: defaultPerSecond,
+    burst: defaultCapacity,
   });
   const planName = typeof plan === "string" && plan ? plan : "default";
   const entries = new Map();
+  const plans = new Map();
+
+  const resolveSpec = (rateClass, limitOverride) => {
+    if (hasExplicitLimit || !rateClass) {
+      return {
+        bucketKey: null,
+        rateClass: "api-key-exchange",
+        scope: "api-key",
+        capacity: defaultCapacity,
+        perSecond: defaultPerSecond,
+      };
+    }
+    const primary = Object.hasOwn(classes, rateClass)
+      ? classes[rateClass][0]
+      : null;
+    const cap =
+      Number.isFinite(limitOverride?.burst) && limitOverride.burst >= 1
+        ? limitOverride.burst
+        : (primary?.capacity ?? defaultCapacity);
+    const rate =
+      Number.isFinite(limitOverride?.perSecond) && limitOverride.perSecond > 0
+        ? limitOverride.perSecond
+        : (primary?.perSecond ?? defaultPerSecond);
+    const scope = limitOverride?.scope ?? primary?.scope ?? "user";
+    const bucketKey = primary?.bucket ?? rateClass;
+    return {
+      bucketKey,
+      rateClass,
+      scope,
+      capacity: cap,
+      perSecond: rate,
+    };
+  };
+
+  const parseOptions = (optionsOrTs) => {
+    if (typeof optionsOrTs === "number") {
+      return { ts: optionsOrTs, rateClass: undefined, limit: undefined };
+    }
+    if (optionsOrTs && typeof optionsOrTs === "object") {
+      return {
+        ts: optionsOrTs.ts ?? now(),
+        rateClass: optionsOrTs.rateClass,
+        limit: optionsOrTs.limit,
+      };
+    }
+    return { ts: now(), rateClass: undefined, limit: undefined };
+  };
+
+  const entryKeyFor = (digestKey, spec) =>
+    spec.bucketKey ? `${digestKey}:${spec.bucketKey}` : digestKey;
 
   return {
     maxEntries,
+    aligned: !hasExplicitLimit,
     size: () => entries.size,
-    has: (digestKey) => entries.has(digestKey),
-    descriptor: () => descriptor,
-    take(digestKey, ts = now()) {
-      const existing = entries.get(digestKey);
+    has(digestKey, rateClass) {
+      if (rateClass) {
+        const spec = resolveSpec(rateClass);
+        return entries.has(entryKeyFor(digestKey, spec));
+      }
+      if (entries.has(digestKey)) return true;
+      const prefix = `${digestKey}:`;
+      for (const key of entries.keys()) {
+        if (key.startsWith(prefix)) return true;
+      }
+      return false;
+    },
+    descriptor(rateClass, limitOverride) {
+      if (hasExplicitLimit || !rateClass) return fixedDescriptor;
+      const spec = resolveSpec(rateClass, limitOverride);
+      return Object.freeze({
+        scope: spec.scope,
+        perSecond: spec.perSecond,
+        burst: spec.capacity,
+      });
+    },
+    rememberPlan(digestKey, nextPlan) {
+      if (typeof nextPlan !== "string" || !nextPlan) return;
+      plans.delete(digestKey);
+      if (plans.size >= maxEntries) {
+        const oldest = plans.keys().next().value;
+        if (oldest !== undefined) plans.delete(oldest);
+      }
+      plans.set(digestKey, nextPlan);
+    },
+    take(digestKey, optionsOrTs) {
+      const { ts, rateClass, limit } = parseOptions(optionsOrTs);
+      const spec = resolveSpec(rateClass, limit);
+      const entryKey = entryKeyFor(digestKey, spec);
+      const perMs = spec.perSecond / 1000;
+      const descriptor =
+        hasExplicitLimit || !rateClass
+          ? fixedDescriptor
+          : Object.freeze({
+              scope: spec.scope,
+              perSecond: spec.perSecond,
+              burst: spec.capacity,
+            });
+      const effectivePlan = plans.get(digestKey) || planName;
+      const existing = entries.get(entryKey);
       const nextTs = existing === undefined ? ts : Math.max(ts, existing.ts);
       const tokens =
         existing === undefined
-          ? capacity
+          ? spec.capacity
           : Math.min(
-              capacity,
+              spec.capacity,
               existing.tokens + Math.max(0, ts - existing.ts) * perMs,
             );
       if (tokens < 1) {
         const retryAfterMs = Math.ceil((1 - tokens) / perMs);
         // Keep an actively flooding digest at the MRU end so it is not evicted while throttled.
         if (existing !== undefined) {
-          entries.delete(digestKey);
-          entries.set(digestKey, { tokens, ts: nextTs });
+          entries.delete(entryKey);
+          entries.set(entryKey, { tokens, ts: nextTs });
         }
         return {
           allowed: false,
           retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)),
+          rateClass: spec.rateClass,
           limit: descriptor,
-          plan: planName,
+          plan: effectivePlan,
         };
       }
       if (existing !== undefined) {
-        entries.delete(digestKey);
+        entries.delete(entryKey);
       } else if (entries.size >= maxEntries) {
         const oldest = entries.keys().next().value;
         if (oldest !== undefined) entries.delete(oldest);
       }
-      entries.set(digestKey, { tokens: tokens - 1, ts: nextTs });
+      entries.set(entryKey, { tokens: tokens - 1, ts: nextTs });
       return {
         allowed: true,
         retryAfterSeconds: 0,
+        rateClass: spec.rateClass,
         limit: descriptor,
-        plan: planName,
+        plan: effectivePlan,
       };
+    },
+    refund(digestKey, optionsOrTs) {
+      const { ts, rateClass, limit } = parseOptions(optionsOrTs);
+      const spec = resolveSpec(rateClass, limit);
+      const entryKey = entryKeyFor(digestKey, spec);
+      const existing = entries.get(entryKey);
+      if (existing === undefined) return;
+      const perMs = spec.perSecond / 1000;
+      const nextTs = Math.max(ts, existing.ts);
+      const refilled = Math.min(
+        spec.capacity,
+        existing.tokens + Math.max(0, ts - existing.ts) * perMs + 1,
+      );
+      if (refilled >= spec.capacity) {
+        entries.delete(entryKey);
+      } else {
+        entries.set(entryKey, { tokens: refilled, ts: nextTs });
+      }
     },
   };
 }
@@ -211,6 +326,10 @@ export function rateLimitDescriptor(rateClass, classes = RATE_CLASSES) {
   };
 }
 
+/**
+ * The buckets one request draws on. Raw identifiers never become keys; the hash tag
+ * (`{...}`) keeps every bucket of one request in one Redis Cluster slot.
+ */
 export function bucketsFor(rateClass, identity, classes = RATE_CLASSES) {
   const specs = classes[rateClass];
   if (!specs) throw new Error(`Unknown rate class ${rateClass}`);

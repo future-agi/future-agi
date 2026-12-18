@@ -1849,6 +1849,7 @@ class MemberRemoveAPIView(APIView):
             revoke_user_sessions_in_atomic,
         )
 
+        created_gateway_keys: list[dict[str, str]] = []
         try:
             with transaction.atomic():
                 # Last owner guard: the target's account and the legacy Owner
@@ -1910,6 +1911,17 @@ class MemberRemoveAPIView(APIView):
                             transaction.on_commit(
                                 partial(publish_key_revocation, api_key, secret_key)
                             )
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                        revoke_member_mcp_oauth_grants,
+                    )
+
+                    created_gateway_keys = revoke_member_gateway_keys_in_atomic(
+                        organization, target_account.id
+                    )
+                    revoke_member_mcp_oauth_grants(
+                        target_account.id, organization_id=organization.id
+                    )
                     audit_role = target_account.organization_role or "Member"
                     audit_level: int | None = legacy_target_level
                 else:
@@ -1999,6 +2011,18 @@ class MemberRemoveAPIView(APIView):
                                     partial(publish_key_revocation, api_key, secret_key)
                                 )
 
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                        revoke_member_mcp_oauth_grants,
+                    )
+
+                    created_gateway_keys = revoke_member_gateway_keys_in_atomic(
+                        organization, target_membership.user_id
+                    )
+                    revoke_member_mcp_oauth_grants(
+                        target_membership.user_id, organization_id=organization.id
+                    )
+
                     audit_role = target_membership.role
                     audit_level = target_membership.level
         except SessionCacheUnavailableError:
@@ -2012,12 +2036,6 @@ class MemberRemoveAPIView(APIView):
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-
-        from accounts.services.gateway_key_refs import (
-            list_member_created_gateway_keys,
-        )
-
-        created_gateway_keys = list_member_created_gateway_keys(organization, user_id)
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(
