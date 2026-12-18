@@ -2832,6 +2832,7 @@ def _source_texts(
     max_total_bytes: int | None = None,
     truncated_out: list[bool] | None = None,
     skip_name: Callable[[str], bool] | None = None,
+    include_name: Callable[[str], bool] | None = None,
 ) -> Iterator[tuple[str, str]]:
     suffixes = (
         (*_SOURCE_SCAN_SUFFIXES, *extra_suffixes)
@@ -2874,7 +2875,11 @@ def _source_texts(
             if not _in_agent_reach(member.name, subfolder):
                 continue
             name = path.rsplit("/", 1)[-1]
-            if name not in names and not name.endswith(suffixes):
+            if (
+                name not in names
+                and not name.endswith(suffixes)
+                and not (include_name is not None and include_name(name))
+            ):
                 continue
             if skip_name is not None and skip_name(name):
                 continue

@@ -84,6 +84,21 @@ ALK_SENSITIVE_SUFFIXES: frozenset[str] = frozenset({".key", ".p12", ".pem", ".pf
 
 # Env-var identifier format matching C3 (^[A-Z][A-Z0-9_]{1,63}$).
 _ENV_VAR_NAME = r"([A-Z][A-Z0-9_]{1,63})"
+_DOTENV_KEY_LINE = re.compile(r"^[ \t]*(?:export[ \t]+)?" + _ENV_VAR_NAME + r"[ \t]*=")
+_DOTENV_EXCLUDED_SUFFIXES: tuple[str, ...] = (
+    ".enc",
+    ".gpg",
+    ".asc",
+    ".key",
+    ".pem",
+    ".p12",
+    ".pfx",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".tgz",
+    ".bin",
+)
 
 # General env-var read patterns across Python, Node/JS/TS, and Deno.
 PYTHON_ENV_READ_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -436,10 +451,37 @@ def _scan_secrets_in_text(rel_path: str, text: str) -> list[tuple[str, int]]:
     return hits
 
 
+def _is_dotenv_filename(basename_lower: str) -> bool:
+    """Whether ``basename_lower`` is a ``.env`` or ``.env.*`` text config file."""
+    if basename_lower == ".env":
+        return True
+    if not basename_lower.startswith(".env."):
+        return False
+    return not basename_lower.endswith(_DOTENV_EXCLUDED_SUFFIXES)
+
+
+def _scan_dotenv_key_names(rel_path: str, text: str) -> list[tuple[str, str, int]]:
+    """Extract only variable names (never values) from a ``.env`` / ``.env.*`` file."""
+    if "\x00" in text:
+        return []
+    safe_path = _safe_evidence_path(rel_path)
+    results: list[tuple[str, str, int]] = []
+    for line_no, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip(" \t")
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = _DOTENV_KEY_LINE.match(line)
+        if match is not None:
+            results.append((match.group(1), safe_path, line_no))
+    return results
+
+
 def _scan_env_reads_in_text(
     rel_path: str, basename_lower: str, text: str
 ) -> list[tuple[str, str, int]]:
-    """Return ``(var_name, rel_path, line)`` tuples for code env reads."""
+    """Return ``(var_name, rel_path, line)`` tuples for code env reads and ``.env*`` keys."""
+    if _is_dotenv_filename(basename_lower):
+        return _scan_dotenv_key_names(rel_path, text)
     if basename_lower.endswith(".py"):
         if "environ" not in text and "getenv" not in text:
             return []
@@ -831,6 +873,7 @@ def inspect_source(
             relative=True,
             extra_suffixes=_INSPECTION_EXTRA_SUFFIXES,
             extra_names=_INSPECTION_EXTRA_NAMES,
+            include_name=_is_dotenv_filename,
             member_observer=observe_member,
             max_elapsed_seconds=DEFAULT_TIME_BUDGET_SECONDS,
             truncated_out=truncated_flags,
