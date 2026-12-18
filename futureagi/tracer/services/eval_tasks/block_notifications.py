@@ -207,11 +207,11 @@ def _org_plan_info(org_id: UUID) -> tuple[str | None, str | None]:
     free plan, as billing reads it."""
     try:
         from ee.usage.models.usage import PlanChoices
-        from ee.usage.services.metering import _get_cached_plan
+        from ee.usage.services.metering import get_cached_plan
     except ImportError:
         return None, None
 
-    plan = _get_cached_plan(str(org_id))
+    plan = get_cached_plan(str(org_id))
     try:
         label = PlanChoices(plan).label
     except ValueError:
