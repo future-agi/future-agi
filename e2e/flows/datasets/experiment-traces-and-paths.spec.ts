@@ -105,10 +105,10 @@ args = json.loads(os.environ["CLEANUP_ARGS"])
 PromptTemplate.no_workspace_objects.filter(id=args["promptTemplateId"]).update(deleted=True)
 `;
 
-test('DATA-E2E-013: experiment Traces and Paths routes load the canonical run catalog and render honest empty states', {
+test('DATA-E2E-017: experiment Traces and Paths routes load the canonical run catalog and render honest empty states', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'DATA-E2E-013',
+    id: 'DATA-E2E-017',
     area: 'datasets',
     userGoal: 'A user who opens the Traces and Paths tabs of a V2 experiment sees the experiment run catalog load cleanly, selects the run on Traces with an honest unrecorded-trace empty state, and opens Paths with no catalog-unavailable error.',
     steps: [
