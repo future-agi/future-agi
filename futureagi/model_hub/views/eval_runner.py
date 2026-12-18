@@ -3399,7 +3399,11 @@ class EvaluationRunner:
             )
             #  config['knowledge_base_id'] ='232be065-132e-48b1-b207-c52e518dd196'
         if self.eval_template.owner == OwnerChoices.USER.value:
-            model = self.eval_template.model if self.eval_template else model
+            model = (
+                self.eval_template.model
+                if self.eval_template and self.eval_template.model
+                else model
+            )
         llm_model, provider = self._get_futureagi_model_config(model=model)
         config["model"] = llm_model
         config["provider"] = provider
