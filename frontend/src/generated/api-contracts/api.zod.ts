@@ -9567,6 +9567,66 @@ export const AgentccManagedCreditsSettingsUpdateResponse = zod.object({
 });
 
 /**
+ * POST managed-credits/settled-entries/: one pinned page.
+ */
+
+export const AgentccManagedCreditsSettledEntriesCreateBody = zod.object({
+  subject: zod.object({
+    orgId: zod.string().min(1),
+    faOrgId: zod.string().min(1),
+  }),
+  cursor: zod.string(),
+});
+
+export const AgentccManagedCreditsSettledEntriesCreateResponse = zod.object({
+  kind: zod.enum(["ok", "refused"]),
+  value: zod.record(zod.string(), zod.string()).optional(),
+  refusal: zod.record(zod.string(), zod.string()).optional(),
+});
+
+/**
+ * POST managed-credits/settled-entries/ack/: ACK one whole page.
+ */
+
+export const AgentccManagedCreditsSettledEntriesAckCreateBody = zod.object({
+  subject: zod.object({
+    orgId: zod.string().min(1),
+    faOrgId: zod.string().min(1),
+  }),
+  cursor: zod.string(),
+  pageId: zod.string().min(1),
+});
+
+export const AgentccManagedCreditsSettledEntriesAckCreateResponse = zod.object({
+  kind: zod.enum(["ok", "refused"]),
+  value: zod.record(zod.string(), zod.string()).optional(),
+  refusal: zod.record(zod.string(), zod.string()).optional(),
+});
+
+/**
+ * POST managed-credits/settled-entries/recover/: explicit full replay.
+ */
+
+export const AgentccManagedCreditsSettledEntriesRecoverCreateBody = zod.object({
+  subject: zod.object({
+    orgId: zod.string().min(1),
+    faOrgId: zod.string().min(1),
+  }),
+  recoveryId: zod.string().min(1),
+  reason: zod.object({
+    kind: zod.enum(["cursor_expired", "checkpoint_lost"]),
+    cursor: zod.string().optional(),
+  }),
+});
+
+export const AgentccManagedCreditsSettledEntriesRecoverCreateResponse =
+  zod.object({
+    kind: zod.enum(["ok", "refused"]),
+    value: zod.record(zod.string(), zod.string()).optional(),
+    refusal: zod.record(zod.string(), zod.string()).optional(),
+  });
+
+/**
  * The month's opening balance, credits by kind, spend by model and closing balance, rebuilt from ledger entries only. With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
  */
 export const agentccManagedCreditsStatementListQueryFormatDefault = `json`;
