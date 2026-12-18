@@ -295367,7 +295367,8 @@
                 "scenarios",
                 "trials",
                 "pass_1",
-                "pass_k"
+                "pass_k",
+                "pass_k_excluded"
             ],
             "type": "object",
             "properties": {
@@ -295392,6 +295393,10 @@
                     "title": "Pass k",
                     "type": "number",
                     "x-nullable": true
+                },
+                "pass_k_excluded": {
+                    "title": "Pass k excluded",
+                    "type": "integer"
                 }
             }
         },
