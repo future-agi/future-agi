@@ -260,6 +260,7 @@ from simulate.utils.agent_optimiser import (
     dispatch_optimiser_run,
     get_latest_optimiser_result,
     get_or_create_optimiser_for_test_execution,
+    populate_optimiser_run_input,
 )
 from simulate.utils.baseline import resolve_baseline_id
 from simulate.utils.eval_summary import (
@@ -7499,9 +7500,11 @@ class TestExecutionOptimiserAnalysisRefreshView(APIView):
 
                 optimiser = get_or_create_optimiser_for_test_execution(test_execution)
 
-                run = create_optimiser_run_for_test_execution(test_execution, optimiser)
+                run = create_optimiser_run_for_test_execution(
+                    test_execution, optimiser, prepare_input=False
+                )
 
-            if run:
+            if run and populate_optimiser_run_input(run, test_execution.id):
                 dispatch_optimiser_run(run, test_execution.id)
                 logger.info(
                     f"Created optimiser analysis run {run.id} for test execution {test_execution_id}"
