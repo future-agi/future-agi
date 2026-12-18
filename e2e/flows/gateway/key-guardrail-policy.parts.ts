@@ -61,8 +61,9 @@ export async function openPoliciesPage(page: Page, { refresh = false } = {}): Pr
   const policiesTab = page.getByRole('tab', { name: 'Policies', exact: true });
   if (await policiesTab.isVisible()) {
     if (refresh) {
-      await page.getByRole('tab', { name: 'Rules', exact: true }).click({ timeout: UI_READY });
-      await expect(page).toHaveURL(/\/dashboard\/gateway\/guardrails\/?$/, { timeout: UI_READY });
+      // A policy written outside this page (the API) shows after a reload, as
+      // for a user; switching tabs keeps the cached list.
+      await page.reload();
     }
     await policiesTab.click({ timeout: UI_READY });
   } else {
