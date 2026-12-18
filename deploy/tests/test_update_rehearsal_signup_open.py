@@ -1,0 +1,208 @@
+"""Update rehearsals keep sign-up open for their product witnesses.
+
+Each witness signs up its own account through /accounts/signup/, before and
+after the upgrade. Once the first owner exists, self-hosted OSS answers 403
+SIGNUP_CLOSED unless SIGNUP_MODE=open, so every rehearsal writes that setting
+into the .env it generates and refuses an app that does not receive it.
+
+Renders Compose only; no container is started.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from deploy.tests.test_e2e_telemetry_env import ROOT, render
+
+
+class EnvWritten(Exception):
+    """Stop at host setup, after generating .env but before starting Docker."""
+
+
+class RehearsalSignupOpenTests(unittest.TestCase):
+    def test_generated_env_opens_signup_in_the_app(self):
+        from deploy.tests.update_e2e.real_automatic import ProductHarness
+        from scripts.update_rehearsal_milestone import SnapshotMilestone
+        from scripts.update_rehearsal_shipping import ShippingRehearsal
+
+        tag = "v1.53.0"
+        for prepare in (
+            SnapshotMilestone.install_and_boot,
+            ShippingRehearsal._prepare,
+            ProductHarness.prepare,
+        ):
+            with (
+                self.subTest(harness=prepare.__qualname__),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                # The app after the upgrade runs the current compose file.
+                compose = root / "docker-compose.yml"
+                compose.write_bytes((ROOT / "docker-compose.yml").read_bytes())
+                harness = Mock(
+                    root=root,
+                    project="rehearsal",
+                    source_version=tag,
+                    source_digest="sha256:" + "a" * 64,
+                    source_manifest=None,
+                    ports={},
+                    _secret_values=set(),
+                )
+                harness.budgets = SimpleNamespace(
+                    startup_seconds=600, stability_seconds=5
+                )
+                harness.row.deployment_directory = root
+                harness.row.execution_deployment = {"files": {}}
+                harness.row.release.manifest = {"version": tag}
+                harness.docker.return_value.stdout = b""
+                harness.dc.side_effect = EnvWritten
+                with (
+                    patch(
+                        "deploy.update.processes.ProcessSupervisor",
+                        side_effect=EnvWritten,
+                    ),
+                    self.assertRaises(EnvWritten),
+                ):
+                    if prepare is ProductHarness.prepare:
+                        prepare(harness, harness.source_digest, version=tag)
+                    else:
+                        prepare(harness)
+                environment = render(str(root / ".env"), (str(compose),))["services"][
+                    "app"
+                ]["environment"]
+                self.assertEqual(environment.get("SIGNUP_MODE"), "open")
+
+    def test_rehearsal_refuses_an_app_without_open_signup(self):
+        from scripts.update_rehearsal_shipping import require_rehearsal_signup_open
+
+        for value in (None, "", "closed", "invite_only"):
+            environment = {} if value is None else {"SIGNUP_MODE": value}
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "sign-up open"),
+            ):
+                require_rehearsal_signup_open(
+                    {"services": {"app": {"environment": environment}}}
+                )
+        require_rehearsal_signup_open(
+            {"services": {"app": {"environment": {"SIGNUP_MODE": "open"}}}}
+        )
+
+    def boot_model(self, environment):
+        from deploy.tests.test_update_rehearsal_image_identity import IMAGE
+        from scripts import rehearse_update_compatibility as p
+
+        return {
+            "services": {
+                "app": {"image": IMAGE, "environment": environment},
+                "postgres": {"image": "postgres:16"},
+                "clickhouse": {"image": "clickhouse/clickhouse-server:25.3-alpine"},
+            },
+            "volumes": {role: {} for role in p.VOLUME_ROLES},
+        }
+
+    def test_milestone_boot_refuses_an_app_without_open_signup(self):
+        from deploy.tests.test_update_rehearsal_image_identity import DIGEST, IMAGE
+        from scripts import update_rehearsal_milestone as milestones
+        from scripts.update_rehearsal_shipping import REHEARSAL_TELEMETRY
+
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temporary:
+            driver = object.__new__(milestones.SnapshotMilestone)
+            driver.root = Path(temporary).resolve()
+            driver.project, driver.context, driver.platform = (
+                "unit-signup",
+                "colima-fagi-update",
+                "linux/amd64",
+            )
+            driver.source_version, driver.source_digest, driver.source_image = (
+                "v1.54.0",
+                DIGEST,
+                IMAGE,
+            )
+            driver._secret_values, driver.policy, driver.deadline = set(), object(), 100
+            installation = Mock()
+            installation.config.return_value = self.boot_model(
+                dict(REHEARSAL_TELEMETRY)
+            )
+            driver._docker = Mock(return_value="")
+            inspection = {
+                "Id": "sha256:" + "b" * 64,
+                "Os": "linux",
+                "Architecture": "amd64",
+                "RepoDigests": ["futureagi/standalone@" + DIGEST],
+            }
+            driver._json = lambda *args: (
+                {"ID": "unit-daemon", "OSType": "linux", "Architecture": "amd64"}
+                if args[0] == "info"
+                else [inspection]
+            )
+            driver.record = Mock()
+            with (
+                patch("deploy.update.install.Installation", return_value=installation),
+                patch(
+                    "deploy.update.install.resolve_compose_command",
+                    return_value=["docker", "compose"],
+                ),
+                patch("deploy.update.processes.ProcessSupervisor"),
+                patch.object(milestones.socket, "socket") as socket,
+                self.assertRaisesRegex(ValueError, "sign-up open"),
+            ):
+                socket.return_value.getsockname.return_value = ("127.0.0.1", 12345)
+                driver.install_and_boot()
+
+    def test_shipping_boot_refuses_an_app_without_open_signup(self):
+        from deploy.tests.test_update_rehearsal_image_identity import (
+            DIGEST,
+            IMAGE,
+            LOCK,
+            LockedDependencyBootTests,
+        )
+        from scripts import update_rehearsal_shipping as shipping
+
+        driver = object.__new__(shipping.ShippingRehearsal)
+        driver.project, driver.context, driver.deadline = (
+            "unit-signup",
+            "colima-fagi-update",
+            100,
+        )
+        driver._secret_values = set()
+        driver.budgets = SimpleNamespace(startup_seconds=600, stability_seconds=5)
+        manifest = {
+            "version": "v1.54.0",
+            "components": {
+                "standalone": {"image": IMAGE.split("@")[0], "digest": DIGEST}
+            },
+        }
+        driver.row = SimpleNamespace(
+            platform="linux/amd64", release=SimpleNamespace(manifest=manifest)
+        )
+        driver.dependencies = LOCK
+        installation = Mock()
+        installation.config.return_value = self.boot_model(
+            dict(shipping.REHEARSAL_TELEMETRY)
+        )
+        installation.docker_run.side_effect = LockedDependencyBootTests.daemon(None)
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temporary:
+            driver.root = Path(temporary).resolve()
+            driver.row.deployment_directory = driver.root
+            driver.row.execution_deployment = {"files": {}}
+            with (
+                patch("deploy.update.install.Installation", return_value=installation),
+                patch(
+                    "deploy.update.install.resolve_compose_command",
+                    return_value=["docker", "compose"],
+                ),
+                patch("deploy.update.processes.ProcessSupervisor"),
+                patch.object(shipping.socket, "socket") as socket,
+                self.assertRaisesRegex(ValueError, "sign-up open"),
+            ):
+                socket.return_value.getsockname.return_value = ("127.0.0.1", 12345)
+                driver._prepare()
+
+
+if __name__ == "__main__":
+    unittest.main()
