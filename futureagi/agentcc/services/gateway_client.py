@@ -72,10 +72,13 @@ _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
 class GatewayClientError(Exception):
-    def __init__(self, message, status_code=None, error_code=None):
+    def __init__(
+        self, message, status_code=None, error_code=None, plain_error_code=None
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
+        self.plain_error_code = plain_error_code
 
     @property
     def code(self):
@@ -122,6 +125,7 @@ class GatewayClient:
                 )
             if resp.status_code >= 400:
                 error_code = None
+                plain_error_code = None
                 try:
                     payload = resp.json()
                     if isinstance(payload, dict):
@@ -130,7 +134,9 @@ class GatewayClient:
                             err_obj.get("code"), str
                         ):
                             error_code = err_obj["code"]
-                        elif isinstance(payload.get("code"), str):
+                        elif isinstance(err_obj, str):
+                            plain_error_code = err_obj
+                        if error_code is None and isinstance(payload.get("code"), str):
                             error_code = payload["code"]
                 except (ValueError, TypeError):
                     pass
@@ -138,6 +144,7 @@ class GatewayClient:
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
                     error_code=error_code,
+                    plain_error_code=plain_error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:

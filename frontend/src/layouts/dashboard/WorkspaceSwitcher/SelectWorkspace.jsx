@@ -122,7 +122,11 @@ const SelectWorkspaceChild = React.forwardRef(
       );
       // The row will be disabled. Keep focus inside the flyout so Escape
       // still dismisses it and a successful switch can restore its anchor.
-      if (token) panelRef.current?.focus();
+      // Only when focus is already in it (keyboard): after a mouse press the
+      // parent popover's focus trap holds focus, and pulling it into this
+      // portaled flyout would close it and abort the switch on unmount.
+      if (token && panelRef.current?.contains(document.activeElement))
+        panelRef.current.focus();
     };
 
     // Sync sidebar display name with the authoritative workspace list

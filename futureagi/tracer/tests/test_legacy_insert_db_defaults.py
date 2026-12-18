@@ -2,9 +2,9 @@
 
 Migrations run while pods of the previous release still serve, and a Helm
 rollback never reverts them. Those pods insert rows without the columns that
-simulate 0103, 0106, 0115, 0163 and 0166, tracer 0123 and 0151, and agentcc
-0032 added, so each column needs a database default, not only Django's Python
-one.
+simulate 0103, 0106, 0115, 0163, 0166 and 0188, tracer 0123, 0151, 0162
+and 0168, and agentcc 0032 added, so each column needs a database default,
+not only Django's Python one.
 """
 
 import pytest
@@ -17,6 +17,7 @@ from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenar
 from tracer.models.derived_metric import MetricProjectRefresh
 from tracer.models.feed_alert import ErrorFeedAlertRule
 from tracer.models.monitor import UserAlertMonitor
+from tracer.models.saved_view import SavedView, SavedViewTabOrder
 
 CASES = [
     (AgentVersionSetup, "contract_object_key", ""),
@@ -29,6 +30,8 @@ CASES = [
 
 # Non-text columns: (model, field, the database default PostgreSQL reports).
 NON_TEXT_CASES = [
+    (HostedHarnessJob, "credentials_revoked_through", 0, "0"),
+    (SavedView, "revision", 1, "1"),
     (ErrorFeedAlertRule, "slack_enabled", True, "true"),
     (ErrorFeedAlertRule, "email_enabled", False, "false"),
     (ErrorFeedAlertRule, "email_recipients", [], "'[]'::jsonb"),
@@ -36,6 +39,8 @@ NON_TEXT_CASES = [
     (AgentccAccountPoolRecord, "discovered_models", [], "'[]'::jsonb"),
     (AgentccAccountPoolRecord, "models_verified", False, "false"),
     (HarnessImageWorldInspection, "artifact_sources", {}, "'{}'::jsonb"),
+    # New table in tracer 0168; its revision keeps the same default as SavedView.
+    (SavedViewTabOrder, "revision", 1, "1"),
 ]
 
 

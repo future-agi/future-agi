@@ -183,7 +183,11 @@ export function offlineIconPlugin() {
       // Rollup can merge a side-effect-only glyph shared by lazy consumers into
       // one consumer's application chunk. The other consumer then downloads all
       // of that chunk's dependencies just to register the glyph. Give shared
-      // registrations explicit boundaries; single-owner glyphs stay colocated.
+      // registrations an explicit boundary; single-owner glyphs stay colocated.
+      // One chunk for all of them, not one per glyph: per-glyph chunks made
+      // every page load fetch hundreds of tiny files (about 1,400 requests in
+      // one E2E flow), slowing each navigation by seconds. The glyph data is
+      // small, and the chunk imports nothing but the runtime.
       const shared = [...this.getModuleIds()].filter(
         (id) =>
           id.startsWith(internal(iconPrefix)) &&
@@ -197,17 +201,14 @@ export function offlineIconPlugin() {
           "offline-icon-runtime",
           [path.join(root, "src/components/iconify/registry.js")],
         ],
-        ...shared
-          .sort()
-          .map((id) => [
-            `offline-icon-${id.slice(internal(iconPrefix).length).replace(":", "_")}`,
-            [id],
-          ]),
+        ["offline-icon-glyphs", shared.sort()],
       ]);
       if (typeof options.manualChunks === "function") {
         const original = options.manualChunks;
         const names = new Map(
-          Object.entries(assignments).map(([name, [id]]) => [id, name]),
+          Object.entries(assignments).flatMap(([name, ids]) =>
+            ids.map((id) => [id, name]),
+          ),
         );
         return {
           ...options,
