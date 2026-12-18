@@ -137,7 +137,47 @@ def _vapi_log_key(execution: TestExecution, version: AgentVersion) -> str | None
     return None
 
 
-def _call_log_key(call_execution: CallExecution) -> str | None:
+def _resolve_log_provider(
+    call_execution: CallExecution, provider: str | None = None
+) -> Any:
+    """Resolve ProviderChoices for call-log ingestion (defaults to VAPI)."""
+    from tracer.models.observability_provider import ProviderChoices
+
+    raw = (provider or "").strip().lower()
+    if raw == "retell":
+        return ProviderChoices.RETELL
+    if raw == "vapi":
+        return ProviderChoices.VAPI
+    pcd = call_execution.provider_call_data or {}
+    if isinstance(pcd, dict) and pcd.get("retell") and not pcd.get("vapi"):
+        return ProviderChoices.RETELL
+    return ProviderChoices.VAPI
+
+
+def _persist_call_log_error(
+    call_execution: CallExecution,
+    *,
+    source: str,
+    error_message: str,
+) -> None:
+    """Record a sanitized provider-fetch error on the execution summary."""
+    summary = {
+        "total_entries": 0,
+        "level_counts": {},
+        "category_counts": {},
+        "last_logged_at": None,
+        "error": error_message,
+    }
+    is_customer = source == CallLogEntry.LogSource.CUSTOMER
+    field_name = "customer_logs_summary" if is_customer else "logs_summary"
+    setattr(call_execution, field_name, summary)
+    call_execution.logs_ingested_at = timezone.now()
+    call_execution.save(update_fields=[field_name, "logs_ingested_at"])
+
+
+def _call_log_key(
+    call_execution: CallExecution, *, expected_provider: str = "vapi"
+) -> str | None:
     """Key for the authenticated call-log fetch, resolved once for the run's
     tenant and the execution's exact version."""
     from simulate.services.voice_binding import (
@@ -161,7 +201,7 @@ def _call_log_key(call_execution: CallExecution) -> str | None:
         organization_id=run.organization_id,
         workspace=scope_workspace(run.workspace, run.organization_id),
         definition_id=definition_id,
-        expected_provider="vapi",
+        expected_provider=expected_provider,
         purpose="call_logs",
         selection=version.pk,
     )
@@ -175,6 +215,8 @@ def _call_log_key(call_execution: CallExecution) -> str | None:
         or binding.reason not in {Reason.AMBIGUOUS, Reason.KEY}
     ):
         return None
+    if expected_provider != "vapi":
+        return None
     return _vapi_log_key(execution, version)
 
 
@@ -185,6 +227,7 @@ def _ingest_call_logs(
     source: str = CallLogEntry.LogSource.AGENT,
     verify_ssl: bool = False,
     call_id: str | None = None,
+    provider: str | None = None,
 ) -> bool:
     """Download call logs, persist entries, and derive latency metrics."""
     try:
@@ -209,16 +252,45 @@ def _ingest_call_logs(
         if source not in CallLogEntry.LogSource.values:
             source = CallLogEntry.LogSource.AGENT
 
-        # Without a usable key the fetch uses only the bearer-free legacy URL.
-        api_key = _call_log_key(call_execution) if call_id else None
+        from tracer.utils.vapi_recording import CallLogFetchError
 
-        voice_service_manager = VoiceServiceManager()
-        entries_iter = voice_service_manager.iter_call_logs(
-            url=log_url,
-            verify_ssl=verify_ssl,
-            call_id=call_id,
-            api_key=api_key,
+        resolved_provider = _resolve_log_provider(call_execution, provider)
+        provider_slug = str(
+            getattr(resolved_provider, "value", resolved_provider)
+        ).lower()
+        # Without a usable key the fetch uses only the bearer-free legacy URL.
+        api_key = (
+            _call_log_key(call_execution, expected_provider=provider_slug)
+            if call_id
+            else None
         )
+
+        voice_service_manager = VoiceServiceManager(
+            system_voice_provider=resolved_provider
+        )
+        try:
+            entries_iter = list(
+                voice_service_manager.iter_call_logs(
+                    url=log_url,
+                    verify_ssl=verify_ssl,
+                    call_id=call_id,
+                    api_key=api_key,
+                    raise_on_error=True,
+                )
+            )
+        except CallLogFetchError as fetch_exc:
+            logger.warning(
+                "call_log_provider_fetch_failed",
+                call_execution_id=str(call_execution.id),
+                provider=provider_slug,
+                status_code=fetch_exc.status_code,
+            )
+            _persist_call_log_error(
+                call_execution,
+                source=source,
+                error_message=fetch_exc.user_message,
+            )
+            return False
 
         now = timezone.now()
         total_entries = 0
@@ -332,6 +404,7 @@ def ingest_call_logs_task(
     source: str = CallLogEntry.LogSource.AGENT,
     call_id: str | None = None,
     api_key: str | None = None,
+    provider: str | None = None,
 ):
     """Temporal-activity wrapper around _ingest_call_logs."""
     if api_key:
@@ -343,4 +416,5 @@ def ingest_call_logs_task(
         source=source,
         verify_ssl=verify_ssl,
         call_id=call_id,
+        provider=provider,
     )

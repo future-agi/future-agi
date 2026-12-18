@@ -789,9 +789,119 @@ class RetellService(VoiceServiceBlueprint):
         )
 
     def iter_call_logs(
-        self, url: str, verify_ssl: bool, **kwargs: Any
+        self,
+        url: str,
+        verify_ssl: bool,
+        *,
+        call_id: str | None = None,
+        api_key: str | None = None,
+        timeout: int = 60,
+        raise_on_error: bool = True,
+        **kwargs: Any,
     ) -> Iterable[dict]:
-        raise NotImplementedError(
-            "Retell's public_log_url is a plain text log, not a streamable "
-            "call-log feed."
-        )
+        """Download and parse Retell's per-call public log file into log entries."""
+        import gzip
+        import json
+        from urllib.parse import urlparse
+
+        from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
+        from tfc.utils.ssrf_httpx import refuse_internal_name
+        from tracer.utils.vapi_recording import MAX_AUDIO_FILE_SIZE, CallLogFetchError
+
+        del verify_ssl, api_key, kwargs
+        if not url:
+            if raise_on_error:
+                raise CallLogFetchError(
+                    "No provider log URL is available for this call."
+                )
+            return
+
+        try:
+            refuse_internal_name(urlparse(url).hostname or "")
+            response = safe_fetch(
+                url,
+                method="GET",
+                timeout=timeout,
+                max_bytes=MAX_AUDIO_FILE_SIZE,
+                follow_redirects=True,
+            )
+        except SsrfBlocked as exc:
+            logger.warning("retell_call_logs_blocked", call_id=call_id)
+            if raise_on_error:
+                raise CallLogFetchError(
+                    "Provider log URL was blocked by network safety policy."
+                ) from exc
+            return
+        except Exception as exc:
+            logger.warning(
+                "retell_call_logs_fetch_failed", call_id=call_id, exc_info=True
+            )
+            if raise_on_error:
+                raise CallLogFetchError(
+                    "Could not reach provider to fetch call logs."
+                ) from exc
+            return
+
+        if response.status_code in (401, 403):
+            logger.warning(
+                "retell_call_logs_auth_failed",
+                call_id=call_id,
+                status=response.status_code,
+            )
+            if raise_on_error:
+                raise CallLogFetchError(
+                    f"Provider rejected credentials while fetching call logs (HTTP {response.status_code}).",
+                    status_code=response.status_code,
+                )
+            return
+        if response.status_code >= 400:
+            logger.warning(
+                "retell_call_logs_http_error",
+                call_id=call_id,
+                status=response.status_code,
+            )
+            if raise_on_error:
+                raise CallLogFetchError(
+                    f"Provider returned HTTP {response.status_code} while fetching call logs.",
+                    status_code=response.status_code,
+                )
+            return
+
+        raw_bytes = bytes(response.content)
+        if raw_bytes[:2] == b"\x1f\x8b":
+            try:
+                raw_bytes = gzip.decompress(raw_bytes)
+            except OSError as exc:
+                if raise_on_error:
+                    raise CallLogFetchError(
+                        "Provider returned a malformed compressed call log."
+                    ) from exc
+                return
+
+        text = raw_bytes.decode("utf-8", errors="replace")
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                parsed = json.loads(line)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                yield parsed
+                continue
+            upper = line.upper()
+            if "ERROR" in upper or "EXCEPTION" in upper or "FAIL" in upper:
+                severity, level = "ERROR", 50
+            elif "WARN" in upper:
+                severity, level = "WARN", 40
+            elif "DEBUG" in upper:
+                severity, level = "DEBUG", 20
+            else:
+                severity, level = "INFO", 30
+            yield {
+                "body": line,
+                "severityText": severity,
+                "level": level,
+                "attributes": {"category": "retell"},
+            }

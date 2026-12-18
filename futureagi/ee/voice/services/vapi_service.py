@@ -1464,6 +1464,7 @@ class VapiService(VoiceServiceBlueprint):
         *,
         call_id: str | None = None,
         api_key: str | None = None,
+        raise_on_error: bool = False,
     ) -> Iterable[dict[str, Any]]:
         """Yield parsed log entries from a call's gzipped JSONL log file."""
         from tracer.utils.vapi_recording import VapiRecordingService
@@ -1476,6 +1477,7 @@ class VapiService(VoiceServiceBlueprint):
             legacy_url=url,
             timeout_seconds=timeout,
             verify_ssl=verify_ssl,
+            raise_on_error=raise_on_error,
         )
 
     def download_call_logs(
@@ -2028,6 +2030,7 @@ class VapiService(VoiceServiceBlueprint):
         *,
         call_id: str | None = None,
         api_key: str | None = None,
+        raise_on_error: bool = False,
         **kwargs: Any,
     ) -> Iterable[dict]:
         """Yield parsed log entries from VAPI log URL."""
@@ -2037,6 +2040,7 @@ class VapiService(VoiceServiceBlueprint):
             verify_ssl=verify_ssl,
             call_id=call_id,
             api_key=api_key,
+            raise_on_error=raise_on_error,
         )
 
     # =========================================================================

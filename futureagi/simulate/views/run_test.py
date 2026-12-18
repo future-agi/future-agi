@@ -4690,8 +4690,18 @@ class CallExecutionLogsView(APIView):
             # exist or the task records an empty summary.
             has_stored_logs = base_queryset.exists()
             pcd = call_execution.provider_call_data or {}
-            vapi = pcd.get("vapi") or {}
-            provider_log_url = (vapi.get("artifact") or {}).get("logUrl")
+            vapi = pcd.get("vapi") if isinstance(pcd, dict) else None
+            retell = pcd.get("retell") if isinstance(pcd, dict) else None
+            vapi_log_url = (
+                (vapi.get("artifact") or {}).get("logUrl")
+                if isinstance(vapi, dict)
+                else None
+            )
+            retell_log_url = (
+                retell.get("public_log_url") if isinstance(retell, dict) else None
+            )
+            provider_log_url = vapi_log_url or retell_log_url
+            log_provider = "retell" if (retell_log_url and not vapi_log_url) else "vapi"
             log_url = call_execution.customer_log_url or provider_log_url
             has_ingestion_summary = bool(call_execution.customer_logs_summary)
             should_start_ingestion = (
@@ -4736,7 +4746,9 @@ class CallExecutionLogsView(APIView):
                         # The task resolves the call-log key for the execution's
                         # version itself.
                         provider_call_id = (
-                            vapi.get("id") if isinstance(vapi, dict) else None
+                            retell.get("call_id")
+                            if log_provider == "retell" and isinstance(retell, dict)
+                            else (vapi.get("id") if isinstance(vapi, dict) else None)
                         )
 
                         try:
@@ -4746,6 +4758,7 @@ class CallExecutionLogsView(APIView):
                                     "verify_ssl": False,
                                     "source": CallLogEntry.LogSource.CUSTOMER,
                                     "call_id": provider_call_id,
+                                    "provider": log_provider,
                                 },
                             )
                         except Exception:
@@ -4799,6 +4812,16 @@ class CallExecutionLogsView(APIView):
                 for entry in paginated_entries
             ]
 
+            active_summary = (
+                call_execution.customer_logs_summary
+                if source == CallLogEntry.LogSource.CUSTOMER
+                else call_execution.logs_summary
+            )
+            ingestion_error = (
+                active_summary.get("error")
+                if isinstance(active_summary, dict)
+                else None
+            )
             logs_serializer = CallExecutionLogsResponseSerializer(
                 {
                     "results": results,
@@ -4806,7 +4829,10 @@ class CallExecutionLogsView(APIView):
                     "ingestion_pending": ingestion_pending,
                 }
             )
-            return paginator.get_paginated_response(logs_serializer.data)
+            response_payload = dict(logs_serializer.data)
+            if ingestion_error:
+                response_payload["ingestion_error"] = str(ingestion_error)
+            return paginator.get_paginated_response(response_payload)
 
         except Http404:
             return self.gm.not_found("Call execution not found.")
