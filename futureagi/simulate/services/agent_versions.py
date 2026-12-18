@@ -959,12 +959,14 @@ def credentials_version(
 def endpoint_version(
     definition: AgentDefinition, *, user: Any = None
 ) -> AgentVersion | None:
-    parent = production_version(definition) or latest_version(definition)
-    runtime = _runtime(parent)
-    payload = dict(runtime.agent_payload or {}) if runtime else {}
-    if payload.get("connector") not in HTTP_CHAT_CONNECTORS or not is_chat_endpoint(
+    if not is_chat_endpoint(
         definition.provider, definition.agent_type, definition.websocket_url
     ):
+        return None
+    parent = _parent(definition)
+    runtime = _runtime(parent)
+    payload = dict(runtime.agent_payload or {}) if runtime else {}
+    if payload.get("connector") not in HTTP_CHAT_CONNECTORS:
         return None
     config = {
         **(payload.get("config") or {}),
