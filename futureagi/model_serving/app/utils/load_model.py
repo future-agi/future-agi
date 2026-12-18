@@ -155,7 +155,7 @@ class ModelLoader:
                 logger.error(
                     f"Failed to load model '{instance_key}': {e}", exc_info=True
                 )
-                raise RuntimeError(f"Failed to load model '{instance_key}': {e}") from e
+                raise RuntimeError(f"Failed to load model '{model_name}'") from e
 
     @classmethod
     def get_loaded_models(cls) -> dict[str, object]:
