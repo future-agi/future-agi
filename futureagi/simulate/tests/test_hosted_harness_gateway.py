@@ -15,7 +15,7 @@ import time
 import tracemalloc
 import uuid
 import zlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from datetime import timedelta
 from types import ModuleType, SimpleNamespace
@@ -1813,6 +1813,27 @@ def _source_tarball(files: dict[str, str]) -> bytes:
     return archive.getvalue()
 
 
+def _cpu_seconds(scan: Callable[[], object]) -> float:
+    """Best of three, in CPU time, so other load on the machine does not count."""
+    best = float("inf")
+    for _ in range(3):
+        started = time.process_time()
+        scan()
+        best = min(best, time.process_time() - started)
+    return best
+
+
+def _assert_scan_grows_linearly(
+    small: Callable[[], object], large: Callable[[], object], factor: int = 8
+) -> None:
+    """``large`` scans an input ``factor`` times the size of ``small``'s. A linear
+    scan costs about ``factor`` times as much, a quadratic one about ``factor**2``
+    times; fail at three times linear."""
+    small_seconds = _cpu_seconds(small)
+    large_seconds = _cpu_seconds(large)
+    assert large_seconds < 3 * factor * small_seconds, (small_seconds, large_seconds)
+
+
 def test_source_scan_reads_manifests_and_code_but_not_prose():
     detected, scanned = detect_source_connectors(
         _source_tarball(
@@ -1937,12 +1958,16 @@ def test_source_scan_does_not_detect_a_connector_from_a_lock_file(name, text):
 @pytest.mark.parametrize("token", ["ab-", " -"])
 @pytest.mark.parametrize("name", ["config.yaml", "requirements.txt", "feed.json"])
 def test_source_scan_reads_a_long_token_in_linear_time(name, token):
-    archive = _source_tarball({name: (token * 300_000)[: 512 * 1024]})
+    def archive(size):
+        return _source_tarball({name: (token * size)[:size]})
 
-    started = time.perf_counter()
-    connectors, _required, scanned = detect_source_credentials(archive)
+    small, large = archive(64 * 1024), archive(512 * 1024)
 
-    assert time.perf_counter() - started < 0.5
+    _assert_scan_grows_linearly(
+        lambda: detect_source_credentials(small),
+        lambda: detect_source_credentials(large),
+    )
+    connectors, _required, scanned = detect_source_credentials(large)
     assert (connectors, scanned) == ([], 1)
 
 
@@ -2629,21 +2654,23 @@ def test_source_scan_skips_a_settings_class_whose_env_prefix_is_too_long(
 
 
 def test_source_scan_reads_a_reversed_settings_chain_in_linear_time():
-    depth = 4_000
-    lines = [
-        "from pydantic_settings import BaseSettings",
-        f"class C{depth}(C{depth - 1}):",
-        "    openai_api_key: str",
-        *[f"class C{index}(C{index - 1}): 0" for index in range(depth - 1, 0, -1)],
-        "class C0(BaseSettings): 0",
-    ]
-    archive = _source_tarball({"config.py": "\n".join(lines) + "\n"})
+    def archive(depth):
+        lines = [
+            "from pydantic_settings import BaseSettings",
+            f"class C{depth}(C{depth - 1}):",
+            "    openai_api_key: str",
+            *[f"class C{index}(C{index - 1}): 0" for index in range(depth - 1, 0, -1)],
+            "class C0(BaseSettings): 0",
+        ]
+        return _source_tarball({"config.py": "\n".join(lines) + "\n"})
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    small, large = archive(500), archive(4_000)
 
-    assert time.perf_counter() - started < 1.5
-    assert reads == (["OPENAI_API_KEY"], [], [])
+    _assert_scan_grows_linearly(
+        lambda: detect_source_api_key_reads(small),
+        lambda: detect_source_api_key_reads(large),
+    )
+    assert detect_source_api_key_reads(large) == (["OPENAI_API_KEY"], [], [])
 
 
 @pytest.mark.parametrize(
@@ -2684,16 +2711,23 @@ def test_source_scan_skips_only_the_settings_field_it_cannot_name(field, expecte
 
 
 def test_source_scan_reads_many_js_env_aliases_in_linear_time():
-    binds = "".join(f"a{index}=Bun.env;" for index in range(4_000))
-    tail = "const k = a0.OPENAI_API_KEY;\n"
-    code = binds + "a " * ((512 * 1024 - len(binds) - len(tail)) // 2) + tail
-    archive = _source_tarball({"agent.js": code})
+    def archive(aliases, size):
+        binds = "".join(f"a{index}=Bun.env;" for index in range(aliases))
+        tail = "const k = a0.OPENAI_API_KEY;\n"
+        code = binds + "a " * ((size - len(binds) - len(tail)) // 2) + tail
+        return _source_tarball({"agent.js": code})
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    small, large = archive(500, 64 * 1024), archive(4_000, 512 * 1024)
 
-    assert time.perf_counter() - started < 1.0
-    assert reads == (["OPENAI_API_KEY"], [], ["OPENAI_API_KEY"])
+    _assert_scan_grows_linearly(
+        lambda: detect_source_api_key_reads(small),
+        lambda: detect_source_api_key_reads(large),
+    )
+    assert detect_source_api_key_reads(large) == (
+        ["OPENAI_API_KEY"],
+        [],
+        ["OPENAI_API_KEY"],
+    )
 
 
 def test_source_scan_checks_js_key_guards_without_a_regex_per_name():
@@ -3372,13 +3406,16 @@ def test_sdk_key_scan_reads_only_the_call_arguments():
 
 
 def test_source_scan_reads_many_sdk_calls_in_linear_time():
-    archive = _source_tarball({"agent.py": ("Groq(" * 199 + "api_key=k") * 500})
+    def archive(calls):
+        return _source_tarball({"agent.py": ("Groq(" * 199 + "api_key=k") * calls})
 
-    started = time.perf_counter()
-    reads = detect_source_api_key_reads(archive)
+    small, large = archive(62), archive(500)
 
-    assert time.perf_counter() - started < 0.5
-    assert reads == ([], [], [])
+    _assert_scan_grows_linearly(
+        lambda: detect_source_api_key_reads(small),
+        lambda: detect_source_api_key_reads(large),
+    )
+    assert detect_source_api_key_reads(large) == ([], [], [])
 
 
 def test_a_branch_between_two_google_sdks_is_not_a_model_key_choice():
