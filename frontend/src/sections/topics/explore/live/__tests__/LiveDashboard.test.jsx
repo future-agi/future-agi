@@ -785,6 +785,26 @@ describe("the toolbar's menus", () => {
     );
   });
 
+  it("keeps Measure and Compare on Over time, saying what they leave as they are", async () => {
+    setup({ entry: "/?view=time" });
+    expect(
+      await screen.findByRole("button", { name: "Sort: by change" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /^Measure: / }),
+    ).toBeInTheDocument();
+    open("Compare: Previous 7 days");
+    const compare = within(menu("Compare"));
+    // Previous 7 and 30 days, then None (the releases go between).
+    expect(
+      compare.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Previous 7 days/),
+      expect.stringMatching(/^Previous 30 days/),
+      expect.stringMatching(/^None/),
+    ]);
+  });
+
   it("names the sorts by the measure and the compare, and keeps Over time's order", async () => {
     setup();
     await table();
