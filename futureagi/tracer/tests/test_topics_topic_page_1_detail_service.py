@@ -812,6 +812,18 @@ def test_incidence_flags_a_value_that_hits_this_twice_as_often(observe_project, 
     assert values["v2.4"]["all"] == 250
 
 
+def test_a_key_picked_in_another_case_reads_the_stored_one(observe_project, config):
+    """The picker's "Prompt_Version" (as a catalog search names it) reads
+    the readings' ``prompt_version``, not "No values"."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    seed_versions(observe_project, failed)
+
+    card = incidence(observe_project, failed, prop={**PROMPT, "key": "Prompt_Version"})
+
+    assert card["property"]["key"] == "prompt_version"
+    assert card["answer"] == "v2.4 12% vs 4%"
+
+
 def test_incidence_needs_thirty_units(observe_project, config):
     failed = make_topic(observe_project, "Said done but tool failed", lens="short")
     seed_versions(observe_project, failed, hit_new=29)
@@ -973,6 +985,26 @@ def fake_split(topic_id):
 
     module = types.SimpleNamespace(suggest=suggest, split=split)
     return module, calls
+
+
+def test_with_no_suggestion_the_top_attribute_still_shows(
+    observe_project, config, monkeypatch
+):
+    """Which groups never disappears for want of a clearly worse group: the
+    first system attribute with two values or more is drawn anyway."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.4"})
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.3"})
+    module, calls = fake_split(str(refunds.id))
+    module.suggest = lambda project, **kwargs: []
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, refunds)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == ["prompt_version"]
+    assert [c["prop"]["key"] for c in calls.split] == ["prompt_version"]
 
 
 def test_auto_picks_skip_model_and_provider(observe_project, config, monkeypatch):

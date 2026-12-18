@@ -42,7 +42,9 @@ from django.db.models import (
     Avg,
     Case,
     Count,
+    F,
     FloatField,
+    Func,
     IntegerField,
     Q,
     Sum,
@@ -112,6 +114,8 @@ NUMBER_SAMPLE = 50_000
 INCIDENCE_RATIO = 2.0
 AUTO_SKIP = frozenset({"model", "provider"})
 FALLBACK_KEYS = ("prompt_version", "service_version", "environment", "tool_name")
+# The stored attribute keys read when looking up a key named in another case.
+KEY_SCAN = 500
 FALLBACK_LABELS = {
     "prompt_version": "Prompt version",
     "service_version": "Service version",
@@ -2126,6 +2130,16 @@ def _auto_concentration(ctx) -> list[dict]:
     ]
     measure_cards.sort(key=lambda card: 0 if card["worst"] else 1)
     cards.extend(measure_cards[: MAX_CARDS - len(cards)])
+    if not cards:
+        # No group stands out: the top-ranked attribute still shows, saying
+        # "No clear gap", so a topic can always be broken down by group (the
+        # design's concentrated() keeps its first candidate).
+        fallback = _safe("concentration_fallback", [], _fallback_props, ctx)
+        for prop in fallback:
+            card = _safe("concentration_measure", None, _measure_card, ctx, prop)
+            if card and card["values"]:
+                cards.append(card)
+                break
     return cards[:MAX_CARDS]
 
 
@@ -2290,6 +2304,32 @@ def _detail_key(ctx) -> str | None:
     return f"{DETAIL_CACHE_PREFIX}:{ctx.project.id}:{digest}"
 
 
+def _stored_key(ctx, prop: dict) -> dict:
+    """The attribute as the readings store it. The picker can name a key in
+    another case than the one stored ("Language" for ``language``): with no
+    reading holding the key as named, the stored key that matches it but for
+    case is read instead."""
+    key = str(prop.get("key") or "")
+    if (prop.get("type") or "attribute") in ("eval", "annotation") or not key:
+        return prop
+    try:
+        if ctx.scope_now.filter(attrs__has_key=key).exists():
+            return prop
+        wanted = key.casefold()
+        stored = (
+            ctx.scope_now.annotate(k=Func(F("attrs"), function="jsonb_object_keys"))
+            .order_by()
+            .values_list("k", flat=True)
+            .distinct()[:KEY_SCAN]
+        )
+        for found in stored:
+            if str(found).casefold() == wanted:
+                return {**prop, "key": str(found)}
+    except Exception:  # noqa: BLE001 - the key as named still reads
+        logger.warning("topic_concentration_key_unresolved", exc_info=True)
+    return prop
+
+
 def concentration_card(
     project,
     topic: Topic,
@@ -2314,6 +2354,7 @@ def concentration_card(
         unit_ids=unit_ids,
         filters=filters,
     )
+    prop = _stored_key(ctx, prop)
     if kind == "incidence":
         return _strip(_incidence_card(ctx, prop))
     card = _measure_card(ctx, prop, filters=filters)
