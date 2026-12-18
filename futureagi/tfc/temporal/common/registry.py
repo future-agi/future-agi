@@ -92,6 +92,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.eval_summary_tasks",
     "simulate.tasks.scenario_tasks",
     "simulate.services.test_executor",
+    "simulate.services.harness_run_evals",
     "simulate.tasks.chat_sim",
     "simulate.tasks.alk_sim",
     "simulate.tasks.environment_source_imports",

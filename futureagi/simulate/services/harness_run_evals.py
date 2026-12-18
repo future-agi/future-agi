@@ -74,6 +74,17 @@ EVAL_QUEUED_KEY = "eval_queued"
 # absent, `False`, or otherwise non-`True` value all mean "not finished."
 EVAL_COMPLETED_KEY = "eval_completed"
 
+# Bound each bulk_update statement so large runs (e.g. 5,000 calls) do not
+# build a single oversized SQL UPDATE while keeping small runs in one query.
+EVAL_STAMP_BATCH_SIZE = 500
+
+# Above this many stamped calls, hand off per-call broker fan-out to a single
+# background task instead of blocking the HTTP request thread.
+INLINE_DISPATCH_LIMIT = 50
+
+# JSON-safe marker representing ``_ABSENT`` across Temporal task payloads.
+_ABSENT_SENTINEL = {"__harness_run_eval_absent__": True}
+
 
 def _metadata(call_execution: CallExecution) -> dict[str, Any]:
     """This call's metadata as a dict, whatever the column actually holds.
@@ -302,7 +313,9 @@ def _clear_queued_stamps(
                 to_update.append(call_execution)
             if to_update:
                 CallExecution.objects.bulk_update(
-                    to_update, ["call_metadata", "eval_outputs", "updated_at"]
+                    to_update,
+                    ["call_metadata", "eval_outputs", "updated_at"],
+                    batch_size=EVAL_STAMP_BATCH_SIZE,
                 )
             if reopened_run_id is not None:
                 # Local import: `scoring_status` imports this module.
@@ -343,6 +356,94 @@ def _clear_queued_stamps(
             ),
             run_restore_attempted=reopened_run_id is not None,
         )
+
+
+def _serialize_previous(
+    previous: dict[str, dict[str, dict[str, Any]]] | None,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Encode ``previous`` for JSON transport, preserving ``_ABSENT`` markers."""
+    if not previous:
+        return {}
+    return {
+        config_id: {
+            call_id: {
+                key: (_ABSENT_SENTINEL if value is _ABSENT else value)
+                for key, value in record.items()
+            }
+            for call_id, record in calls_map.items()
+        }
+        for config_id, calls_map in previous.items()
+    }
+
+
+def _deserialize_previous(
+    encoded: dict[str, dict[str, dict[str, Any]]] | None,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Restore ``_ABSENT`` markers decoded from JSON transport."""
+    if not encoded:
+        return {}
+    return {
+        config_id: {
+            call_id: {
+                key: (_ABSENT if value == _ABSENT_SENTINEL else value)
+                for key, value in record.items()
+            }
+            for call_id, record in calls_map.items()
+        }
+        for config_id, calls_map in encoded.items()
+    }
+
+
+def _undo_remaining_batch(
+    remaining: list[tuple[str, list[str]]],
+    test_execution_id: str,
+    previous: dict[str, dict[str, dict[str, Any]]] | None,
+    run_reopened: bool,
+    previous_grading_snapshot: Any,
+    *,
+    nothing_dispatched: bool,
+) -> None:
+    """Undo stamps, placeholders, reopened status, and snapshot for unreached calls."""
+    remaining_by_config: dict[str, list[str]] = {}
+    for rem_call_id, rem_config_ids in remaining:
+        for rem_config_id in rem_config_ids:
+            remaining_by_config.setdefault(rem_config_id, []).append(rem_call_id)
+    prev_by_config = previous or {}
+    config_list = list(remaining_by_config.items())
+    for pos, (rem_config_id, rem_call_ids) in enumerate(config_list):
+        is_last = pos == len(config_list) - 1
+        _clear_queued_stamps(
+            rem_call_ids,
+            rem_config_id,
+            prev_by_config.get(rem_config_id),
+            reopened_run_id=(
+                test_execution_id
+                if run_reopened and nothing_dispatched and is_last
+                else None
+            ),
+            test_execution_id=test_execution_id,
+        )
+    if nothing_dispatched and previous_grading_snapshot is not _ABSENT:
+        try:
+            with transaction.atomic():
+                locked_exec = (
+                    TestExecution.objects.select_for_update()
+                    .only("id", "execution_metadata")
+                    .get(id=test_execution_id)
+                )
+                exec_meta = (
+                    dict(locked_exec.execution_metadata)
+                    if isinstance(locked_exec.execution_metadata, dict)
+                    else {}
+                )
+                exec_meta[GRADING_SNAPSHOT_KEY] = previous_grading_snapshot
+                locked_exec.execution_metadata = exec_meta
+                locked_exec.save(update_fields=["execution_metadata"])
+        except Exception:  # noqa: BLE001 - best-effort snapshot restore
+            logger.exception(
+                "harness_run_eval_snapshot_restore_failed",
+                test_execution_id=test_execution_id,
+            )
 
 
 def _dispatch_batch_after_commit(
@@ -448,6 +549,90 @@ def _dispatch_batch_after_commit(
                         test_execution_id=test_execution_id,
                     )
             return
+
+
+def _build_dispatch_batch_activity():
+    from tfc.temporal.drop_in import temporal_activity
+
+    @temporal_activity(
+        time_limit=600,
+        max_retries=0,
+        retry_delay=60,
+        queue="tasks_xl",
+    )
+    def _dispatch_harness_run_eval_batch_task(
+        batch: list[list[Any]],
+        test_execution_id: str,
+        previous: dict[str, dict[str, dict[str, Any]]] | None = None,
+        run_reopened: bool = False,
+        has_previous_grading_snapshot: bool = False,
+        previous_grading_snapshot: Any = None,
+    ) -> None:
+        """Fan out a large stamped eval batch on a worker off the request thread."""
+        normalized_batch = [(str(cid), list(cids)) for cid, cids in batch]
+        _dispatch_batch_after_commit(
+            normalized_batch,
+            test_execution_id,
+            previous=_deserialize_previous(previous),
+            run_reopened=run_reopened,
+            previous_grading_snapshot=(
+                previous_grading_snapshot if has_previous_grading_snapshot else _ABSENT
+            ),
+        )
+
+    return _dispatch_harness_run_eval_batch_task
+
+
+_dispatch_harness_run_eval_batch_task = _build_dispatch_batch_activity()
+
+
+def _handoff_batch_after_commit(
+    batch: list[tuple[str, list[str]]],
+    test_execution_id: str,
+    previous: dict[str, dict[str, dict[str, Any]]] | None = None,
+    run_reopened: bool = False,
+    previous_grading_snapshot: Any = _ABSENT,
+) -> None:
+    """Dispatch small batches inline and hand off large batches in one broker call."""
+    if len(batch) <= INLINE_DISPATCH_LIMIT:
+        _dispatch_batch_after_commit(
+            batch,
+            test_execution_id,
+            previous=previous,
+            run_reopened=run_reopened,
+            previous_grading_snapshot=previous_grading_snapshot,
+        )
+        return
+
+    has_snapshot = previous_grading_snapshot is not _ABSENT
+    try:
+        _dispatch_harness_run_eval_batch_task.apply_async(
+            kwargs={
+                "batch": [[cid, list(cids)] for cid, cids in batch],
+                "test_execution_id": test_execution_id,
+                "previous": _serialize_previous(previous),
+                "run_reopened": run_reopened,
+                "has_previous_grading_snapshot": has_snapshot,
+                "previous_grading_snapshot": (
+                    previous_grading_snapshot if has_snapshot else None
+                ),
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - undo stamps, never crash committed request
+        logger.exception(
+            "harness_run_eval_dispatch_handoff_failed",
+            test_execution_id=test_execution_id,
+            batch_size=len(batch),
+            error=str(exc),
+        )
+        _undo_remaining_batch(
+            batch,
+            test_execution_id,
+            previous,
+            run_reopened,
+            previous_grading_snapshot,
+            nothing_dispatched=True,
+        )
 
 
 def queue_eval_for_finished_calls(
@@ -719,7 +904,9 @@ def queue_evals_for_finished_calls(
         # is held for this single statement, not N of them.
         if to_stamp:
             CallExecution.objects.bulk_update(
-                to_stamp, ["call_metadata", "eval_outputs", "updated_at"]
+                to_stamp,
+                ["call_metadata", "eval_outputs", "updated_at"],
+                batch_size=EVAL_STAMP_BATCH_SIZE,
             )
             keep_replaced_verdicts(replaced_rows)
 
@@ -775,7 +962,7 @@ def queue_evals_for_finished_calls(
             # `functools.partial`: Django's robust handler formats its log
             # line with `func.__qualname__`, which a partial does not have.
             def _dispatch_this_batch():
-                _dispatch_batch_after_commit(
+                _handoff_batch_after_commit(
                     batch,
                     execution_id,
                     previous,
