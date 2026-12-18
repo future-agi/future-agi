@@ -743,10 +743,14 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
             if limit_hit and job.limit_reached_at is None:
                 job.limit_reached_at = timezone.now()
                 update_fields.append("limit_reached_at")
-        elif "usage_limit" in metadata:
-            metadata.pop("usage_limit")
-            job.payload = {**job.payload, "metadata": metadata}
-            update_fields.append("payload")
+        else:
+            if "usage_limit" in metadata:
+                metadata.pop("usage_limit")
+                job.payload = {**job.payload, "metadata": metadata}
+                update_fields.append("payload")
+            if job.limit_reached_at is not None:
+                job.limit_reached_at = None
+                update_fields.append("limit_reached_at")
         if update_fields:
             update_fields.append("updated_at")
             job.save(update_fields=update_fields)
@@ -936,9 +940,13 @@ def check_native_run_usage(
             if limit_hit and not budget.get("limit_reached_at"):
                 budget["limit_reached_at"] = timezone.now().isoformat()
             changed = True
-        elif "usage_limit" in budget:
-            budget.pop("usage_limit", None)
-            changed = True
+        else:
+            if "usage_limit" in budget:
+                budget.pop("usage_limit", None)
+                changed = True
+            if budget.get("limit_reached_at"):
+                budget["limit_reached_at"] = None
+                changed = True
         if changed:
             metadata[NATIVE_RUN_BUDGET_KEY] = budget
             execution.execution_metadata = metadata
@@ -3086,6 +3094,22 @@ def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bo
             logger.exception("sandbox_tick_cap_check_failed job_id=%s", job.id)
             return False
         if projected_credits < max_credits:
+            tick_update_fields: list[str] = []
+            if job.limit_reached_at is not None:
+                job.limit_reached_at = None
+                tick_update_fields.append("limit_reached_at")
+            tick_metadata = dict((job.payload or {}).get("metadata") or {})
+            usage_limit_entry = tick_metadata.get("usage_limit")
+            if (
+                isinstance(usage_limit_entry, dict)
+                and usage_limit_entry.get("error_code") == "RUN_CREDIT_LIMIT"
+            ):
+                tick_metadata.pop("usage_limit", None)
+                job.payload = {**(job.payload or {}), "metadata": tick_metadata}
+                tick_update_fields.append("payload")
+            if tick_update_fields:
+                tick_update_fields.append("updated_at")
+                job.save(update_fields=tick_update_fields)
             return False
         metadata = dict((job.payload or {}).get("metadata") or {})
         metadata["usage_limit"] = {
