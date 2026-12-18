@@ -2999,11 +2999,11 @@ export const endpoints = {
         app_id: appId,
       }),
     connectorConnection: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/connection/", {
         app_id: appId,
       }),
     connectorAppConnection: (appId) =>
-      uncontractedApiPath("/agentcc/connectors/apps/{app_id}/connection/", {
+      apiPath("/agentcc/connectors/apps/{app_id}/connection/", {
         app_id: appId,
       }),
     mcpAnalytics: (gatewayId) =>

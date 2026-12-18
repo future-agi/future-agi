@@ -6384,6 +6384,31 @@ export const AgentccConnectorsAppsAddDeleteResponse = zod.object({
   }),
 });
 
+/**
+ * PATCH ``/agentcc/connectors/apps/<app_id>/connection/`` — switch a
+connected app between Personal (``per_user``) and Workspace (``shared``) scope.
+ */
+export const AgentccConnectorsAppsConnectionPartialUpdateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const AgentccConnectorsAppsConnectionPartialUpdateBody = zod.object({
+  connection_scope: zod.enum(["personal", "workspace"]),
+});
+
+export const AgentccConnectorsAppsConnectionPartialUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    app: zod.string().min(1),
+    server_id: zod.string().min(1),
+    connection_scope: zod.enum(["personal", "workspace"]),
+    credential_mode: zod.enum(["per_user", "shared"]),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+    gateway_warning: zod.string().min(1).optional(),
+  }),
+});
+
 export const AgentccConnectorsAppsOauthListParams = zod.object({
   app_id: zod.string(),
 });
@@ -6510,6 +6535,38 @@ export const AgentccConnectorsAppsOauthDiscoveryCreateResponse = zod.object({
     pkce_s256: zod.boolean(),
     redirect_uri: zod.string().min(1),
     registration_host: zod.string().min(1).optional(),
+  }),
+});
+
+/**
+ * Replace an added connector's customer-set part values, after one
+successful probe with them. An edit calls the gateway's probe, so it
+spends the probe's budget too.
+ */
+export const AgentccConnectorsAppsPartValuesUpdateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const AgentccConnectorsAppsPartValuesUpdateBody = zod.object({
+  part_values: zod.record(zod.string(), zod.string().min(1)),
+});
+
+export const AgentccConnectorsAppsPartValuesUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    app: zod.string().min(1),
+    provider: zod.string().min(1),
+    catalog_ref: zod.string().min(1),
+    server_id: zod.string().min(1),
+    part_values: zod.record(zod.string(), zod.string().min(1)),
+    credential_detached: zod
+      .boolean()
+      .describe(
+        "True when the edit changed a host selector, so the stored key was detached and must be entered again; false for an edit of organization IDs or slugs, which keeps it.",
+      ),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+    gateway_warning: zod.string().min(1).optional(),
   }),
 });
 

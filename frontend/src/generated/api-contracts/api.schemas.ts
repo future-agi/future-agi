@@ -3354,6 +3354,52 @@ export interface ConnectorRemoveResponseApi {
   result: ConnectorRemoveResultApi;
 }
 
+export type ConnectorConnectionScopeRequestApiConnectionScope =
+  (typeof ConnectorConnectionScopeRequestApiConnectionScope)[keyof typeof ConnectorConnectionScopeRequestApiConnectionScope];
+
+export const ConnectorConnectionScopeRequestApiConnectionScope = {
+  personal: "personal",
+  workspace: "workspace",
+} as const;
+
+export interface ConnectorConnectionScopeRequestApi {
+  connection_scope: ConnectorConnectionScopeRequestApiConnectionScope;
+}
+
+export type ConnectorConnectionScopeResultApiConnectionScope =
+  (typeof ConnectorConnectionScopeResultApiConnectionScope)[keyof typeof ConnectorConnectionScopeResultApiConnectionScope];
+
+export const ConnectorConnectionScopeResultApiConnectionScope = {
+  personal: "personal",
+  workspace: "workspace",
+} as const;
+
+export type ConnectorConnectionScopeResultApiCredentialMode =
+  (typeof ConnectorConnectionScopeResultApiCredentialMode)[keyof typeof ConnectorConnectionScopeResultApiCredentialMode];
+
+export const ConnectorConnectionScopeResultApiCredentialMode = {
+  per_user: "per_user",
+  shared: "shared",
+} as const;
+
+export interface ConnectorConnectionScopeResultApi {
+  /** @minLength 1 */
+  app: string;
+  /** @minLength 1 */
+  server_id: string;
+  connection_scope: ConnectorConnectionScopeResultApiConnectionScope;
+  credential_mode: ConnectorConnectionScopeResultApiCredentialMode;
+  version: number;
+  gateway_synced: boolean;
+  /** @minLength 1 */
+  gateway_warning?: string;
+}
+
+export interface ConnectorConnectionScopeResponseApi {
+  status: boolean;
+  result: ConnectorConnectionScopeResultApi;
+}
+
 export type MCPOAuthConfigurationApiMode =
   (typeof MCPOAuthConfigurationApiMode)[keyof typeof MCPOAuthConfigurationApiMode];
 
@@ -3470,6 +3516,37 @@ export interface MCPOAuthDiscoveryApi {
 export interface MCPOAuthDiscoveryResponseApi {
   status: boolean;
   result: MCPOAuthDiscoveryApi;
+}
+
+export type ConnectorPartValuesRequestApiPartValues = { [key: string]: string };
+
+export interface ConnectorPartValuesRequestApi {
+  part_values: ConnectorPartValuesRequestApiPartValues;
+}
+
+export type ConnectorPartValuesResultApiPartValues = { [key: string]: string };
+
+export interface ConnectorPartValuesResultApi {
+  /** @minLength 1 */
+  app: string;
+  /** @minLength 1 */
+  provider: string;
+  /** @minLength 1 */
+  catalog_ref: string;
+  /** @minLength 1 */
+  server_id: string;
+  part_values: ConnectorPartValuesResultApiPartValues;
+  /** True when the edit changed a host selector, so the stored key was detached and must be entered again; false for an edit of organization IDs or slugs, which keeps it. */
+  credential_detached: boolean;
+  version: number;
+  gateway_synced: boolean;
+  /** @minLength 1 */
+  gateway_warning?: string;
+}
+
+export interface ConnectorPartValuesResponseApi {
+  status: boolean;
+  result: ConnectorPartValuesResultApi;
 }
 
 export type ConnectorCatalogListResponseApiResultsItem = {

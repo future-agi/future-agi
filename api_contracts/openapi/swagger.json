@@ -11761,6 +11761,85 @@
                 }
             ]
         },
+        "/agentcc/connectors/apps/{app_id}/connection/": {
+            "patch": {
+                "operationId": "agentcc_connectors_apps_connection_partial_update",
+                "description": "PATCH ``/agentcc/connectors/apps/<app_id>/connection/`` — switch a\nconnected app between Personal (``per_user``) and Workspace (``shared``) scope.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorConnectionScopeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorConnectionScopeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/connectors/apps/{app_id}/oauth/": {
             "get": {
                 "operationId": "agentcc_connectors_apps_oauth_list",
@@ -11957,6 +12036,85 @@
                         }
                     },
                     "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "app_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/connectors/apps/{app_id}/part-values/": {
+            "put": {
+                "operationId": "agentcc_connectors_apps_part-values_update",
+                "description": "Replace an added connector's customer-set part values, after one\nsuccessful probe with them. An edit calls the gateway's probe, so it\nspends the probe's budget too.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorPartValuesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorPartValuesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/AgentccErrorResponse"
@@ -12458,6 +12616,50 @@
                     "type": "string"
                 }
             ]
+        },
+        "/agentcc/connectors/parity-summary/": {
+            "get": {
+                "operationId": "agentcc_connectors_parity-summary_list",
+                "description": "Return catalog scale and category breakdown across all enterprise connectors.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
+        "/agentcc/connectors/router/": {
+            "get": {
+                "operationId": "agentcc_connectors_router_list",
+                "description": "Dynamic BM25-IDF tool routing over catalog-listed connector tool schemas.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
         },
         "/agentcc/connectors/virtual-bundles/": {
             "get": {
@@ -170846,6 +171048,90 @@
                 }
             }
         },
+        "ConnectorConnectionScopeRequest": {
+            "required": [
+                "connection_scope"
+            ],
+            "type": "object",
+            "properties": {
+                "connection_scope": {
+                    "title": "Connection scope",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "workspace"
+                    ]
+                }
+            }
+        },
+        "ConnectorConnectionScopeResult": {
+            "required": [
+                "app",
+                "server_id",
+                "connection_scope",
+                "credential_mode",
+                "version",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "app": {
+                    "title": "App",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "connection_scope": {
+                    "title": "Connection scope",
+                    "type": "string",
+                    "enum": [
+                        "personal",
+                        "workspace"
+                    ]
+                },
+                "credential_mode": {
+                    "title": "Credential mode",
+                    "type": "string",
+                    "enum": [
+                        "per_user",
+                        "shared"
+                    ]
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConnectorConnectionScopeResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorConnectionScopeResult"
+                }
+            }
+        },
         "MCPOAuthConfiguration": {
             "required": [
                 "configured",
@@ -171077,6 +171363,99 @@
                 },
                 "result": {
                     "$ref": "#/definitions/MCPOAuthDiscovery"
+                }
+            }
+        },
+        "ConnectorPartValuesRequest": {
+            "required": [
+                "part_values"
+            ],
+            "type": "object",
+            "properties": {
+                "part_values": {
+                    "title": "Part values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "ConnectorPartValuesResult": {
+            "required": [
+                "app",
+                "provider",
+                "catalog_ref",
+                "server_id",
+                "part_values",
+                "credential_detached",
+                "version",
+                "gateway_synced"
+            ],
+            "type": "object",
+            "properties": {
+                "app": {
+                    "title": "App",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "catalog_ref": {
+                    "title": "Catalog ref",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "part_values": {
+                    "title": "Part values",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "credential_detached": {
+                    "title": "Credential detached",
+                    "description": "True when the edit changed a host selector, so the stored key was detached and must be entered again; false for an edit of organization IDs or slugs, which keeps it.",
+                    "type": "boolean"
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "gateway_synced": {
+                    "title": "Gateway synced",
+                    "type": "boolean"
+                },
+                "gateway_warning": {
+                    "title": "Gateway warning",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConnectorPartValuesResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorPartValuesResult"
                 }
             }
         },

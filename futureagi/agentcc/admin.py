@@ -23,6 +23,8 @@ from agentcc.models import (
     AgentccEEVirtualServer,
     AgentccGuardrailFeedback,
     AgentccGuardrailPolicy,
+    AgentccMCPCredential,
+    AgentccMCPOAuthClient,
     AgentccOrgConfig,
     AgentccProject,
     AgentccRequestLog,
@@ -30,6 +32,7 @@ from agentcc.models import (
     AgentccSession,
     AgentccWebhook,
     AgentccWebhookEvent,
+    ManagedToolPriceRate,
 )
 from agentcc.serializers.org_config import (
     MissingEvalId,
@@ -37,6 +40,9 @@ from agentcc.serializers.org_config import (
     prepare_key_policy_eval_ids,
 )
 from agentcc.services import auth_bridge
+from agentcc.services.credential_manager import ENCRYPTED_PREFIX, encrypt_token
+
+PLATFORM_OAUTH_CALLBACK_BASE = "https://api.futureagi.com/agentcc/connect/callback"
 
 
 @admin.register(AgentccProject)
@@ -51,7 +57,11 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_display = ("name", "owner", "status", "key_prefix", "created_at")
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
-    readonly_fields = ("created_at", "updated_at")
+    readonly_fields = ("user", "organization", "workspace", "created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        # Keys are issued only through the creating person's session flow.
+        return False
 
     def save_model(self, request, obj, form, change):
         previous_gateway_key_id = None
@@ -461,3 +471,202 @@ class AgentccEEVirtualServerAdmin(admin.ModelAdmin):
     list_filter = ("mode",)
     search_fields = ("vs_id", "slug", "connection_id", "organization__name")
     readonly_fields = ("id", "created_at", "updated_at", "detached_at")
+# --- Platform OAuth Apps & Managed Tool Pricing Admin Console -----------------
+
+
+class _PlatformOAuthCredentialAdminForm(forms.ModelForm):
+    plaintext_secret = forms.CharField(
+        required=False,
+        widget=forms.PasswordInput(render_value=False),
+        help_text=(
+            "Write-only client secret or token. Encrypted via CredentialManager "
+            "before saving and never displayed again."
+        ),
+    )
+
+    class Meta:
+        model = AgentccMCPCredential
+        exclude = ("encrypted_secret", "encrypted_refresh")
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        raw_secret = self.cleaned_data.get("plaintext_secret")
+        if raw_secret:
+            instance.encrypted_secret = encrypt_token(raw_secret)
+        if commit:
+            instance.save()
+        return instance
+
+
+@admin.register(AgentccMCPOAuthClient)
+class AgentccMCPOAuthClientAdmin(admin.ModelAdmin):
+    list_display = (
+        "client_id",
+        "kind",
+        "application_type",
+        "exact_redirect_uri",
+        "registration_status",
+        "created_at",
+    )
+    list_filter = ("kind", "application_type")
+    search_fields = ("client_id",)
+    readonly_fields = (
+        "exact_redirect_uri",
+        "registration_status",
+        "last_fetched_at",
+        "created_at",
+    )
+
+    @admin.display(description="Redirect URI")
+    def exact_redirect_uri(self, obj):
+        uris = obj.redirect_uris or []
+        if isinstance(uris, list) and uris:
+            return uris[0]
+        slug = (obj.client_id or "").strip().split("/")[-1] or "<app>"
+        return f"{PLATFORM_OAUTH_CALLBACK_BASE}/{slug}"
+
+    @admin.display(description="Status")
+    def registration_status(self, obj):
+        has_id = bool(obj.client_id and obj.client_id.strip())
+        has_uri = bool(obj.redirect_uris)
+        return "Configured" if (has_id and has_uri) else "Needs Registration"
+
+
+@admin.register(AgentccMCPCredential)
+class AgentccMCPCredentialAdmin(admin.ModelAdmin):
+    form = _PlatformOAuthCredentialAdminForm
+    list_display = (
+        "server_id",
+        "organization",
+        "kind",
+        "scope",
+        "status",
+        "exact_redirect_uri",
+        "registration_status",
+        "masked_secret",
+        "created_at",
+    )
+    list_filter = ("kind", "scope", "status")
+    search_fields = ("server_id", "oauth_client_id", "label")
+    readonly_fields = (
+        "id",
+        "exact_redirect_uri",
+        "registration_status",
+        "masked_secret",
+        "version",
+        "created_at",
+        "rotated_at",
+        "last_used_at",
+    )
+
+    @admin.display(description="Redirect URI")
+    def exact_redirect_uri(self, obj):
+        app_slug = (obj.server_id or "<app>").strip()
+        return f"{PLATFORM_OAUTH_CALLBACK_BASE}/{app_slug}"
+
+    @admin.display(description="Registration Status")
+    def registration_status(self, obj):
+        has_secret = bool(
+            isinstance(obj.encrypted_secret, str)
+            and obj.encrypted_secret.startswith(ENCRYPTED_PREFIX)
+        )
+        if obj.status == AgentccMCPCredential.Status.ACTIVE and has_secret:
+            if (
+                obj.kind != AgentccMCPCredential.Kind.OAUTH_CLIENT
+                or obj.oauth_client_id
+            ):
+                return "Configured"
+        return "Needs Registration"
+
+    @admin.display(description="Secret")
+    def masked_secret(self, obj):
+        if isinstance(obj.encrypted_secret, str) and obj.encrypted_secret.startswith(
+            ENCRYPTED_PREFIX
+        ):
+            return "•••••••• (encrypted)"
+        return "Not configured"
+
+
+@admin.register(ManagedToolPriceRate)
+class ManagedToolPriceRateAdmin(admin.ModelAdmin):
+    list_display = (
+        "app_id",
+        "tool_name",
+        "unit",
+        "upstream_usd_per_unit",
+        "markup_bps",
+        "billed_usd_per_unit_display",
+        "free_on_failure",
+        "last_verified_at",
+        "is_active",
+        "is_custom_override",
+    )
+    list_filter = ("is_active", "free_on_failure", "is_custom_override", "unit")
+    search_fields = ("app_id", "tool_name", "vendor_pricing_url", "notes")
+    readonly_fields = (
+        "id",
+        "billed_usd_per_unit_display",
+        "created_at",
+        "updated_at",
+    )
+    actions = (
+        "action_mark_verified",
+        "action_set_markup_0_bps",
+        "action_set_markup_1000_bps",
+        "action_set_markup_2000_bps",
+        "action_set_markup_2500_bps",
+    )
+
+    @admin.display(description="Billed USD / Unit")
+    def billed_usd_per_unit_display(self, obj):
+        return f"${obj.billed_usd_per_unit:.6f}"
+
+    def save_model(self, request, obj, form, change):
+        if change and form.changed_data:
+            pricing_fields = {
+                "upstream_usd_per_unit",
+                "markup_bps",
+                "free_on_failure",
+                "max_usd_per_call",
+                "unit",
+            }
+            if pricing_fields.intersection(form.changed_data):
+                obj.is_custom_override = True
+        super().save_model(request, obj, form, change)
+
+    @admin.action(description="Mark selected rates verified now")
+    def action_mark_verified(self, request, queryset):
+        now = timezone.now()
+        updated = queryset.update(last_verified_at=now, updated_at=now)
+        self.message_user(
+            request,
+            f"Marked {updated} managed tool price rate(s) verified.",
+            level=messages.SUCCESS,
+        )
+
+    def _bulk_set_markup(self, request, queryset, bps: int):
+        now = timezone.now()
+        updated = queryset.update(
+            markup_bps=bps, is_custom_override=True, updated_at=now
+        )
+        self.message_user(
+            request,
+            f"Updated markup to {bps} bps ({bps / 100:.2f}%) for {updated} rate(s).",
+            level=messages.SUCCESS,
+        )
+
+    @admin.action(description="Set markup to 0 bps (default, pass-through)")
+    def action_set_markup_0_bps(self, request, queryset):
+        self._bulk_set_markup(request, queryset, 0)
+
+    @admin.action(description="Set markup to 1000 bps (10%)")
+    def action_set_markup_1000_bps(self, request, queryset):
+        self._bulk_set_markup(request, queryset, 1000)
+
+    @admin.action(description="Set markup to 2000 bps (20%)")
+    def action_set_markup_2000_bps(self, request, queryset):
+        self._bulk_set_markup(request, queryset, 2000)
+
+    @admin.action(description="Set markup to 2500 bps (25%)")
+    def action_set_markup_2500_bps(self, request, queryset):
+        self._bulk_set_markup(request, queryset, 2500)

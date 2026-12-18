@@ -487,6 +487,10 @@ import type {
   ConnectorAddResponseApi,
   ConnectorCatalogAppResponseApi,
   ConnectorCatalogListResponseApi,
+  ConnectorConnectionScopeRequestApi,
+  ConnectorConnectionScopeResponseApi,
+  ConnectorPartValuesRequestApi,
+  ConnectorPartValuesResponseApi,
   ConnectorRemoveResponseApi,
   ConnectorVirtualBundleListResponseApi,
   ConnectorVirtualBundleRequestApi,
@@ -16264,6 +16268,92 @@ export const agentccConnectorsAppsAddDelete = async (
   );
 };
 
+export type agentccConnectorsAppsConnectionPartialUpdateResponse200 = {
+  data: ConnectorConnectionScopeResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 502 | 503>;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponseSuccess =
+  agentccConnectorsAppsConnectionPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsConnectionPartialUpdateResponseError = (
+  | agentccConnectorsAppsConnectionPartialUpdateResponse400
+  | agentccConnectorsAppsConnectionPartialUpdateResponse403
+  | agentccConnectorsAppsConnectionPartialUpdateResponse404
+  | agentccConnectorsAppsConnectionPartialUpdateResponse409
+  | agentccConnectorsAppsConnectionPartialUpdateResponse502
+  | agentccConnectorsAppsConnectionPartialUpdateResponse503
+  | agentccConnectorsAppsConnectionPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsConnectionPartialUpdateResponse =
+  | agentccConnectorsAppsConnectionPartialUpdateResponseSuccess
+  | agentccConnectorsAppsConnectionPartialUpdateResponseError;
+
+export const getAgentccConnectorsAppsConnectionPartialUpdateUrl = (
+  appId: string,
+) => {
+  return `/agentcc/connectors/apps/${appId}/connection/`;
+};
+
+/**
+ * PATCH ``/agentcc/connectors/apps/<app_id>/connection/`` — switch a
+connected app between Personal (``per_user``) and Workspace (``shared``) scope.
+ */
+export const agentccConnectorsAppsConnectionPartialUpdate = async (
+  appId: string,
+  connectorConnectionScopeRequestApi: ConnectorConnectionScopeRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsConnectionPartialUpdateResponse> => {
+  return apiMutator<agentccConnectorsAppsConnectionPartialUpdateResponse>(
+    getAgentccConnectorsAppsConnectionPartialUpdateUrl(appId),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorConnectionScopeRequestApi),
+    },
+  );
+};
+
 export type agentccConnectorsAppsOauthListResponse200 = {
   data: MCPOAuthConfigurationResponseApi;
   status: 200;
@@ -16526,6 +16616,91 @@ export const agentccConnectorsAppsOauthDiscoveryCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(mCPOAuthDiscoveryRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse200 = {
+  data: ConnectorPartValuesResponseApi;
+  status: 200;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse409 = {
+  data: AgentccErrorResponseApi;
+  status: 409;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 502 | 503>;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponseSuccess =
+  agentccConnectorsAppsPartValuesUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsAppsPartValuesUpdateResponseError = (
+  | agentccConnectorsAppsPartValuesUpdateResponse400
+  | agentccConnectorsAppsPartValuesUpdateResponse403
+  | agentccConnectorsAppsPartValuesUpdateResponse404
+  | agentccConnectorsAppsPartValuesUpdateResponse409
+  | agentccConnectorsAppsPartValuesUpdateResponse502
+  | agentccConnectorsAppsPartValuesUpdateResponse503
+  | agentccConnectorsAppsPartValuesUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectorsAppsPartValuesUpdateResponse =
+  | agentccConnectorsAppsPartValuesUpdateResponseSuccess
+  | agentccConnectorsAppsPartValuesUpdateResponseError;
+
+export const getAgentccConnectorsAppsPartValuesUpdateUrl = (appId: string) => {
+  return `/agentcc/connectors/apps/${appId}/part-values/`;
+};
+
+/**
+ * Replace an added connector's customer-set part values, after one
+successful probe with them. An edit calls the gateway's probe, so it
+spends the probe's budget too.
+ */
+export const agentccConnectorsAppsPartValuesUpdate = async (
+  appId: string,
+  connectorPartValuesRequestApi: ConnectorPartValuesRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectorsAppsPartValuesUpdateResponse> => {
+  return apiMutator<agentccConnectorsAppsPartValuesUpdateResponse>(
+    getAgentccConnectorsAppsPartValuesUpdateUrl(appId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(connectorPartValuesRequestApi),
     },
   );
 };
@@ -17028,6 +17203,90 @@ export const agentccConnectorsOauthClientsRotateCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(oAuthClientRotateRequestApi),
+    },
+  );
+};
+
+export type agentccConnectorsParitySummaryListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type agentccConnectorsParitySummaryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccConnectorsParitySummaryListResponseSuccess =
+  agentccConnectorsParitySummaryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsParitySummaryListResponseError =
+  agentccConnectorsParitySummaryListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccConnectorsParitySummaryListResponse =
+  | agentccConnectorsParitySummaryListResponseSuccess
+  | agentccConnectorsParitySummaryListResponseError;
+
+export const getAgentccConnectorsParitySummaryListUrl = () => {
+  return `/agentcc/connectors/parity-summary/`;
+};
+
+/**
+ * Return catalog scale and category breakdown across all enterprise connectors.
+ */
+export const agentccConnectorsParitySummaryList = async (
+  options?: RequestInit,
+): Promise<agentccConnectorsParitySummaryListResponse> => {
+  return apiMutator<agentccConnectorsParitySummaryListResponse>(
+    getAgentccConnectorsParitySummaryListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccConnectorsRouterListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type agentccConnectorsRouterListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccConnectorsRouterListResponseSuccess =
+  agentccConnectorsRouterListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectorsRouterListResponseError =
+  agentccConnectorsRouterListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccConnectorsRouterListResponse =
+  | agentccConnectorsRouterListResponseSuccess
+  | agentccConnectorsRouterListResponseError;
+
+export const getAgentccConnectorsRouterListUrl = () => {
+  return `/agentcc/connectors/router/`;
+};
+
+/**
+ * Dynamic BM25-IDF tool routing over catalog-listed connector tool schemas.
+ */
+export const agentccConnectorsRouterList = async (
+  options?: RequestInit,
+): Promise<agentccConnectorsRouterListResponse> => {
+  return apiMutator<agentccConnectorsRouterListResponse>(
+    getAgentccConnectorsRouterListUrl(),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
