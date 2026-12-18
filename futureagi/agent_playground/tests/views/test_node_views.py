@@ -1091,7 +1091,7 @@ class TestSubgraphReferenceScopeAPI:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         assert not Node.no_workspace_objects.filter(id=node_id).exists()
 
     def test_patch_rejects_other_workspace_ref_version(
@@ -1128,7 +1128,7 @@ class TestSubgraphReferenceScopeAPI:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
         node = Node.no_workspace_objects.get(id=node_id)
         assert node.ref_graph_version_id is None
 
@@ -1176,7 +1176,7 @@ class TestSubgraphReferenceScopeAPI:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_create_rejects_draft_ref_version(
         self, authenticated_client, graph, graph_version, referenced_graph_version
