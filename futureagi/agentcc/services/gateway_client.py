@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime
 from urllib.parse import quote
 
@@ -71,10 +72,13 @@ _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
 class GatewayClientError(Exception):
-    def __init__(self, message, status_code=None, error_code=None):
+    def __init__(
+        self, message, status_code=None, error_code=None, plain_error_code=None
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
+        self.plain_error_code = plain_error_code
 
     @property
     def code(self):
@@ -99,11 +103,19 @@ class GatewayClient:
             headers["Authorization"] = f"Bearer {self.admin_token}"
         return headers
 
-    def _request(self, method, path, params=None, json_body=None, extra_headers=None):
+    def _request(
+        self,
+        method,
+        path,
+        params=None,
+        json_body=None,
+        extra_headers=None,
+        timeout=DEFAULT_TIMEOUT,
+    ):
         target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
         url = f"{target_base}{path}"
         try:
-            with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+            with httpx.Client(timeout=timeout) as client:
                 resp = client.request(
                     method,
                     url,
@@ -113,6 +125,7 @@ class GatewayClient:
                 )
             if resp.status_code >= 400:
                 error_code = None
+                plain_error_code = None
                 try:
                     payload = resp.json()
                     if isinstance(payload, dict):
@@ -121,7 +134,9 @@ class GatewayClient:
                             err_obj.get("code"), str
                         ):
                             error_code = err_obj["code"]
-                        elif isinstance(payload.get("code"), str):
+                        elif isinstance(err_obj, str):
+                            plain_error_code = err_obj
+                        if error_code is None and isinstance(payload.get("code"), str):
                             error_code = payload["code"]
                 except (ValueError, TypeError):
                     pass
@@ -129,6 +144,7 @@ class GatewayClient:
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
                     error_code=error_code,
+                    plain_error_code=plain_error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -356,6 +372,32 @@ class GatewayClient:
             json_body={"name": name, "arguments": arguments or {}},
         )
 
+    def mcp_call_tool(
+        self,
+        *,
+        org_id: str,
+        name: str,
+        arguments: Mapping[str, object] | None = None,
+        vs: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, object]:
+        """Execute an org-scoped MCP tool call through the gateway."""
+        normalized_org_id = str(org_id or "").strip()
+        normalized_name = str(name or "").strip()
+        if not normalized_org_id:
+            raise ValueError("org_id is required")
+        if not normalized_name:
+            raise ValueError("tool name is required")
+        body: dict[str, object] = {
+            "org_id": normalized_org_id,
+            "name": normalized_name,
+            "arguments": dict(arguments) if arguments else {},
+        }
+        if vs:
+            body["vs"] = vs
+        result = self._request("POST", "/-/mcp/test", json_body=body, timeout=timeout)
+        return result if isinstance(result, dict) else {}
+
     def mcp_resources(self):
         """Get all registered MCP resources."""
         return self._request("GET", "/-/mcp/resources")
@@ -382,6 +424,30 @@ class GatewayClient:
                 "name": name,
                 "arguments": arguments or {},
             },
+        )
+
+    def get_run_guard(self, org_id: str, run_id: str):
+        """Read run-guard state for ``run_id`` under ``org_id``."""
+        return self._request(
+            "GET",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/guard",
+        )
+
+    def stop_run(self, org_id: str, run_id: str, *, reason: str | None = None):
+        """Stop ``run_id`` under ``org_id`` with an optional operator reason."""
+        body = {"reason": reason} if reason is not None else {}
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/stop",
+            json_body=body,
+        )
+
+    def resume_run(self, org_id: str, run_id: str):
+        """Resume ``run_id`` under ``org_id`` with a fresh tool-call allowance."""
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/resume",
+            json_body={},
         )
 
     # --- Account Pools (Connected Accounts) ---
@@ -452,6 +518,13 @@ class GatewayClient:
     def get_org_credits(self, org_id):
         encoded_org = quote(str(org_id), safe="")
         return self._request("GET", f"/-/orgs/{encoded_org}/credits")
+
+    def get_cap_daily(self, org_id, day):
+        """GET /-/orgs/{org_id}/caps/daily?day=YYYY-MM-DD -- read-only daily cap counters."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request(
+            "GET", f"/-/orgs/{encoded_org}/caps/daily", params={"day": str(day)}
+        )
 
 
 def get_gateway_client():

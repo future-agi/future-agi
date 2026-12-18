@@ -22,14 +22,13 @@ const ctx = () => ({
 });
 
 describe("Go to Leaderboards", () => {
-  it("hides the Leaderboards navigation command when no leaderboards route is mounted", () => {
-    expect(paths.dashboard.leaderboards).toBeUndefined();
+  it("opens the mounted Leaderboards page", () => {
+    expect(paths.dashboard.leaderboards).toBe(
+      "/dashboard/develop/leaderboards",
+    );
     const { result } = renderHook(() => useGlobalCommands(ctx()));
     const leaderboards = result.current.find((c) => c.id === "go.leaderboards");
-    expect(leaderboards).toBeUndefined();
-    expect(
-      result.current.some((c) => c.href === "/dashboard/develop/leaderboards"),
-    ).toBe(false);
+    expect(leaderboards?.href).toBe(paths.dashboard.leaderboards);
   });
 
   it("keeps the mounted Go to commands available", () => {

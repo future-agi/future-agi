@@ -455,6 +455,8 @@ def _is_json_container(text: str) -> bool:
 
 def _serialize_cell_value(value, *, data_type=None, field_name=None):
     """Serialize a value for storage in a Cell's TextField."""
+    from tracer.services.dataset_bulk import unwrap_single_key_text_envelope
+
     if value is None:
         return None
     if data_type == "json":
@@ -467,6 +469,7 @@ def _serialize_cell_value(value, *, data_type=None, field_name=None):
                 return value
             return json.dumps(value)
         return json.dumps(value, default=str)
+    value = unwrap_single_key_text_envelope(value)
     if isinstance(value, (dict, list)):
         return json.dumps(value, default=str)
     return str(value)
