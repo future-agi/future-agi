@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [("tracer", "0163_useralertmonitor_metric_type_choices")]
+    dependencies = [("tracer", "0168_savedviewtaborder_revision_db_default")]
 
     operations = [
         migrations.AddIndex(
