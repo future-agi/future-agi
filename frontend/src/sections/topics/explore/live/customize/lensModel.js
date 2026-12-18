@@ -48,11 +48,15 @@ export function attributePicks(result) {
 // The sample a grouping preview reads (the server's SETUP_SAMPLE_SIZE).
 export const PREVIEW_SAMPLE = 500;
 
-/** A grouping's first-sort progress, 0 to 100, or null when it is done. */
+/**
+ * A grouping's first-sort progress, 0 to 100, or null when it is done. The
+ * server sends `pct` as a share (0.41), as every Topics progress is.
+ */
 export function sortingPct(lens) {
   const sorting = lens?.sorting;
   if (!sorting) return null;
-  if (Number.isFinite(sorting.pct)) return Math.round(sorting.pct);
+  if (Number.isFinite(sorting.pct))
+    return Math.min(100, Math.round(sorting.pct * 100));
   if (sorting.total > 0)
     return Math.min(100, Math.round((100 * sorting.done) / sorting.total));
   return 0;
@@ -106,9 +110,12 @@ export const readyText = (name, topics) =>
     ? `“${name}” is ready: ${formatCount(topics)} topics. Pick it in Group by.`
     : `“${name}” is ready. Pick it in Group by.`;
 
+export const failedText = (name) =>
+  `Sorting “${name}” couldn't finish. Your other groupings are as they were; turn this one off in Settings.`;
+
 /**
- * Says once when a grouping's first sort finishes, with Show it, which
- * calls `onShow(lensId)`. A grouping whose sort failed says nothing here.
+ * Says once when a grouping's first sort finishes: that it is ready, with
+ * Show it (which calls `onShow(lensId)`), or that it failed.
  */
 export function useLensReady(config, onShow) {
   const sorting = useRef(null);
@@ -124,8 +131,12 @@ export function useLensReady(config, onShow) {
     const done = before.filter((id) => !sorting.current.includes(id));
     done.forEach((id) => {
       const lens = lenses.find((l) => l.id === id);
-      if (!lens || lens.failed || lens.enabled === false) return;
+      if (!lens || lens.enabled === false) return;
       const name = lens.name || id;
+      if (lens.failed) {
+        enqueueSnackbar(failedText(name), { variant: "error" });
+        return;
+      }
       enqueueSnackbar(readyText(name, config?.topics_per_lens?.[id]), {
         variant: "success",
         action: (snack) =>

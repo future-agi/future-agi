@@ -29,9 +29,12 @@ vi.mock("../../../api/configApi", async (importOriginal) => ({
 vi.mock("../../liveApi", () => ({ useLiveRead: () => h.pricing }));
 
 import NewGroupingDrawer from "../NewGroupingDrawer";
+import LensSorting from "../LensSorting";
+import { lensOptions } from "../../liveModel";
 import {
   ADD_GROUPING,
   attributePicks,
+  failedText,
   groupByOptions,
   groupingName,
   previewGroups,
@@ -189,8 +192,35 @@ describe("lensModel", () => {
       label: "Add grouping",
     });
     expect(groupByOptions(lenses, false)).toHaveLength(2);
-    expect(sortingPct({ sorting: { done: 3, total: null, pct: 7.4 } })).toBe(7);
+    // The server's pct is a share (config's lens sorting: 0.41 for 41%).
+    expect(sortingPct({ sorting: { done: 3, total: null, pct: 0.074 } })).toBe(
+      7,
+    );
+    expect(sortingPct({ sorting: { done: 41, total: 100, pct: 0.41 } })).toBe(
+      41,
+    );
     expect(sortingPct({ sorting: null })).toBeNull();
+  });
+
+  it("says when a grouping could not sort, in Group by and on the page", () => {
+    const options = lensOptions(
+      [
+        { id: "want", name: "What users want", count: 9 },
+        { id: "language", name: "Language", count: 0 },
+      ],
+      { lenses: [{ id: "want" }, { id: "language", failed: true }] },
+    );
+    expect(options.map((o) => o.count)).toEqual(["9 topics", "Couldn't sort"]);
+    render(
+      <ThemeProvider theme={theme}>
+        <LensSorting
+          lens={{ name: "Language", sorting: null, failed: true }}
+          onSettings={() => {}}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText(failedText("Language"))).toBeVisible();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeVisible();
   });
   it("offers the project's own attributes as picks", () => {
     const picks = attributePicks({

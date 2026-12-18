@@ -282,6 +282,19 @@ export default function SuggestionPanel({
           Sits next to {next.name}
         </Typography>
       )}
+      {/* Review new topics opens scrolled to this suggestion, marked. */}
+      {emerging?.review_id && (
+        <Box>
+          <Button
+            size="small"
+            color="inherit"
+            endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+            onClick={() => onOpenTopic(topic)}
+          >
+            Open in Review
+          </Button>
+        </Box>
+      )}
       {canWrite && (
         <Stack direction="row" flexWrap="wrap" gap={1} sx={{ pt: 0.5 }}>
           <Button

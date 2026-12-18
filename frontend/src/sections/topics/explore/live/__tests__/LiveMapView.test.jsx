@@ -416,6 +416,26 @@ describe("live conversation map", () => {
     );
   });
 
+  it("opens Review new topics on the suggestion from its panel", () => {
+    const onOpenTopic = vi.fn();
+    view({ onOpenTopic });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Price match request, 1,180/ }),
+    );
+    const panel = screen.getByRole("complementary", {
+      name: "Suggested group",
+    });
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Open in Review" }),
+    );
+    // LiveMap opens Review focused on an emerging topic's review item.
+    expect(onOpenTopic).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emerging: expect.objectContaining({ review_id: "r1" }),
+      }),
+    );
+  });
+
   it("ignores a suggestion with an Undo that reopens it", async () => {
     decide.mockReset();
     decide.mockResolvedValue({});

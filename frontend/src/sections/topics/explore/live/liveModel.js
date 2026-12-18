@@ -217,19 +217,24 @@ export function lensOptions(lenses, config) {
   const label = config?.unit_label ?? {};
   const one = label.one ?? "session";
   const many = label.many ?? "sessions";
+  const stored = config?.lenses ?? [];
   const sorting = new Set(
-    (config?.lenses ?? []).filter((l) => l?.sorting != null).map((l) => l.id),
+    stored.filter((l) => l?.sorting != null).map((l) => l.id),
   );
+  const failed = new Set(stored.filter((l) => l?.failed).map((l) => l.id));
+  const countOf = (l) => {
+    if (sorting.has(l.id)) return "Sorting";
+    if (failed.has(l.id)) return "Couldn't sort";
+    return Number.isFinite(l.count)
+      ? `${l.count} ${l.count === 1 ? "topic" : "topics"}`
+      : null;
+  };
   return lenses.map((l) => ({
     ...l,
     detail:
       LENS_DETAIL[l.id]?.(one, many) ??
       `Your grouping: by ${String(l.name ?? l.id).toLowerCase()}`,
-    count: sorting.has(l.id)
-      ? "Sorting"
-      : Number.isFinite(l.count)
-        ? `${l.count} ${l.count === 1 ? "topic" : "topics"}`
-        : null,
+    count: countOf(l),
   }));
 }
 

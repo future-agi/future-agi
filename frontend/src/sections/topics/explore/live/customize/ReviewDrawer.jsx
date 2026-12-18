@@ -17,7 +17,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import { closeSnackbar, enqueueSnackbar } from "notistack";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
@@ -170,7 +170,16 @@ MergeMenu.propTypes = {
   onClose: PropTypes.func.isRequired,
 };
 
-function Suggestion({ item, projectId, canWrite, topics, units, flash, map }) {
+function Suggestion({
+  item,
+  projectId,
+  canWrite,
+  topics,
+  units,
+  flash,
+  map,
+  onIgnored,
+}) {
   const decision = useReviewDecision();
   const [anchor, setAnchor] = useState(null);
   const decide = async (action, into = null) => {
@@ -205,24 +214,11 @@ function Suggestion({ item, projectId, canWrite, topics, units, flash, map }) {
         { variant: "success" },
       );
   };
+  // The drawer is modal, so a toast's Undo would sit behind it, out of
+  // reach of the keyboard and screen readers: the drawer says it, with
+  // Undo, in its own body.
   const ignore = async () => {
-    if (!(await decide("ignore"))) return;
-    const undo = (key) => (
-      <Button
-        color="inherit"
-        size="small"
-        onClick={() => {
-          closeSnackbar(key);
-          decide("reopen");
-        }}
-      >
-        Undo
-      </Button>
-    );
-    enqueueSnackbar(
-      `Ignored “${item.name}”. Its ${units.many} stay under Other, and it will not be suggested again unless it doubles.`,
-      { variant: "info", action: undo },
-    );
+    if (await decide("ignore")) onIgnored(item);
   };
   const daily = item.daily ?? [];
   const first = daily.findIndex((n) => n > 0);
@@ -331,6 +327,60 @@ Suggestion.propTypes = {
   flash: PropTypes.bool,
   // Whether to read and draw its mini-map (the first few cards only).
   map: PropTypes.bool,
+  // Called with the suggestion once it is ignored.
+  onIgnored: PropTypes.func.isRequired,
+};
+
+// "Ignored X" with Undo, in the drawer's body, focused when it appears.
+function IgnoredNote({ item, units, projectId, onDone }) {
+  const decision = useReviewDecision();
+  const undo = useRef(null);
+  useEffect(() => {
+    undo.current?.focus();
+  }, [item.id]);
+  const reopen = async () => {
+    try {
+      await decision.mutateAsync({
+        projectId,
+        itemId: item.id,
+        action: "reopen",
+        into: null,
+        name: null,
+      });
+      onDone();
+    } catch (err) {
+      enqueueSnackbar(errorMessage(err, "Could not undo this."), {
+        variant: "error",
+      });
+    }
+  };
+  return (
+    <Alert
+      severity="info"
+      role="status"
+      sx={{ mb: 1.5 }}
+      action={
+        <Button
+          ref={undo}
+          color="inherit"
+          size="small"
+          disabled={decision.isPending}
+          onClick={reopen}
+        >
+          Undo
+        </Button>
+      }
+    >
+      {`Ignored “${item.name}”. Its ${units.many} stay under Other, and it will not be suggested again unless it doubles.`}
+    </Alert>
+  );
+}
+IgnoredNote.propTypes = {
+  item: PropTypes.shape({ id: PropTypes.string, name: PropTypes.string })
+    .isRequired,
+  units: PropTypes.object.isRequired,
+  projectId: PropTypes.string.isRequired,
+  onDone: PropTypes.func.isRequired,
 };
 
 export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
@@ -346,6 +396,7 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
   const topics = want.data?.topics ?? [];
   const body = useRef(null);
   const [flash, setFlash] = useState(null);
+  const [ignored, setIgnored] = useState(null);
   const ready = items.some((item) => item.id === focusId);
   useEffect(() => {
     if (!focusId || !ready) return undefined;
@@ -362,6 +413,14 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
     };
   }, [focusId, ready]);
   const totals = reviewTotals(items);
+  const note = ignored && (
+    <IgnoredNote
+      item={ignored}
+      units={units}
+      projectId={projectId}
+      onDone={() => setIgnored(null)}
+    />
+  );
   let content;
   if (query.isLoading) content = <Skeleton variant="rounded" height={180} />;
   else if (query.isError)
@@ -375,19 +434,23 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
     );
   else if (!items.length)
     content = (
-      <Stack alignItems="center" gap={1} sx={{ py: 6 }}>
-        <Iconify icon="solar:check-circle-linear" width={24} />
-        <Stack direction="row" alignItems="center" gap={0.75}>
-          <Typography variant="m3" sx={{ fontWeight: 600 }}>
-            All caught up
-          </Typography>
-          <InfoTip title={CAUGHT_UP_HELP} />
+      <Stack>
+        {note}
+        <Stack alignItems="center" gap={1} sx={{ py: 6 }}>
+          <Iconify icon="solar:check-circle-linear" width={24} />
+          <Stack direction="row" alignItems="center" gap={0.75}>
+            <Typography variant="m3" sx={{ fontWeight: 600 }}>
+              All caught up
+            </Typography>
+            <InfoTip title={CAUGHT_UP_HELP} />
+          </Stack>
         </Stack>
       </Stack>
     );
   else
     content = (
       <Stack>
+        {note}
         <Stack direction="row" alignItems="center" gap={0.75} sx={{ mb: 1 }}>
           <Typography variant="s1" sx={{ fontWeight: 500 }}>
             {`${totals.count} new · ${formatCount(totals.sessions)} ${units.many}`}
@@ -406,6 +469,7 @@ export default function ReviewDrawer({ projectId, units, focusId, onClose }) {
             units={units}
             flash={flash === item.id}
             map={i < MAX_MAPS || item.id === focusId}
+            onIgnored={setIgnored}
           />
         ))}
       </Stack>

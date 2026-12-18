@@ -124,6 +124,8 @@ const loading = (
   <Skeleton variant="rounded" height={290} aria-label="Loading topics" />
 );
 const fields = (config) => config.lenses?.some((l) => l.map_only);
+// The groupings the map draws: the built-in ones (tracer map view).
+const MAPPED_LENSES = new Set(["want", "short", "feel"]);
 const selected = (list, id) => list.find((i) => i.id === id) ?? list[0];
 const asNumber = (n) => (Number.isFinite(n) ? formatCount(n) : "–");
 const COMPACT = [0, 1].map(
@@ -908,7 +910,8 @@ function ReadyDashboard({
       end: new Date(tileEnd).toISOString(),
       max_points: 100,
     },
-    enabled && !map && fields(config) && !basic,
+    // A grouping a person added is not on the map (the read answers 400).
+    enabled && !map && fields(config) && !basic && MAPPED_LENSES.has(lensId),
   );
   const mapClusters =
     mapTile.data?.meta?.state === "ok" ? mapTile.data.clusters : null;
@@ -1240,6 +1243,9 @@ function ReadyDashboard({
       }
     />
   );
+  // A grouping still sorting (or whose sort failed) says so above the list,
+  // with skeleton rows: it has no topics yet, rather than none this period.
+  const lensWaits = !query && Boolean(lens?.sorting || lens?.failed);
   let body;
   if (!lens)
     body = <Alert severity="info">There are no active groupings.</Alert>;
@@ -1353,6 +1359,7 @@ function ReadyDashboard({
         />
       </>
     );
+  else if (!shown.length && lensWaits) body = stale || null;
   else if (noSessions || !shown.length)
     body = (
       <>
@@ -1611,7 +1618,11 @@ function ReadyDashboard({
         onSettings={onSettings}
       />
       {lens && !map && (
-        <LensSorting lens={lens} empty={Boolean(source) && !topics.length} />
+        <LensSorting
+          lens={lens}
+          empty={Boolean(source) && !topics.length}
+          onSettings={canWrite ? onSettings : undefined}
+        />
       )}
       {body}
       {(adding || addGrouping) && (
