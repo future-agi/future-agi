@@ -780,9 +780,7 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
             found: dict[int, tuple] = {}
             for held in set(held_by):
                 claimers = [
-                    row
-                    for row in rules.claimers(held)
-                    if str(row.topic_id) not in gone
+                    row for row in rules.claimers(held) if str(row.topic_id) not in gone
                 ]
                 if not claimers:
                     continue
