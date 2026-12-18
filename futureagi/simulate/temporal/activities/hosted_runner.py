@@ -169,8 +169,16 @@ async def _load_runner_job_payload(input: RunHostedJobInput) -> dict[str, Any]:
         from simulate.services.harness_storage import read_private
 
         raw_bytes = await asyncio.to_thread(read_private, input.job_storage_key)
-        return json.loads(raw_bytes.decode("utf-8"))
-    return json.loads(input.job_json)
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    else:
+        parsed = json.loads(input.job_json)
+    if not isinstance(parsed, dict):
+        raise ApplicationError(
+            "hosted runner job payload must be a JSON object",
+            type="hosted_run_invalid_job_payload",
+            non_retryable=True,
+        )
+    return parsed
 
 
 _T = TypeVar("_T")
