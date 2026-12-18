@@ -432,7 +432,8 @@ export function realImportProblem(state) {
   if (sourceKind !== "sessions" && sourceKind !== "traces")
     return "This source can't be imported here yet.";
   if (!projectId) return "Pick a project.";
-  if (!isNew && !datasetId) return "Pick a dataset to add the rows to.";
+  if (!isNew && !datasetId && !realNewTargetOf(state))
+    return "Pick a dataset to add the rows to, or name a new dataset.";
   const ids = realIdsOf(state);
   if (ids === undefined) return `Finding failing ${noun}…`;
   if (ids === null)
@@ -445,13 +446,40 @@ export function realImportProblem(state) {
 }
 
 /**
+ * The New dataset target of the sheet state (`{new: {name, kind}}`), or null
+ * while it has no name. Sessions and traces may create a dataset directly.
+ */
+export function realNewTargetOf({ target } = {}) {
+  const body = targetBody(target);
+  return body.new && body.new.name.trim()
+    ? { new: { ...body.new, name: body.new.name.trim() } }
+    : null;
+}
+
+/** Re-importing a session or trace the dataset already holds skips it. */
+export const realDedupeFor = (sourceKind, dedupe = true) => {
+  if (!dedupe) return "none";
+  return sourceKind === "traces" ? "source_trace_id" : "source_session_id";
+};
+
+/** `Session s-1` / `Trace t-1`: the id a preview item was read from. */
+export function previewSourceLabel(item) {
+  if (item?.trace_id) return `Trace ${item.trace_id}`;
+  if (item?.session_id) return `Session ${item.session_id}`;
+  return null;
+}
+
+/**
  * The served imports body (ImportRequestSerializer, without `op`) for the
  * sheet state, or null when realImportProblem() names a reason. Only
- * declared fields: no filters, window, include or split; dedupe "none".
+ * declared fields: no filters, window, include or split. An existing
+ * dataset wins over a new one; a re-imported session or trace is skipped.
  */
 export function realImportBody(state) {
   if (realImportProblem(state)) return null;
   const { sourceKind, projectId, datasetId, overrides, expected } = state;
+  const target = datasetId ? { dataset_id: datasetId } : realNewTargetOf(state);
+  if (!target) return null;
   const ids = realIdsOf(state);
   const key = sourceKind === "traces" ? "trace_ids" : "session_ids";
   return {
@@ -460,14 +488,14 @@ export function realImportBody(state) {
       project_id: projectId,
       ...(ids.length ? { [key]: [...ids] } : {}),
     },
-    target: { dataset_id: datasetId },
+    target,
     shape: sourceKind === "traces" ? "per_trace" : "row",
     ...(sourceKind === "traces" ? { granularity: "per_trace" } : {}),
     mapping: realMappingBody(overrides, sourceKind),
     // No correction exists on a session or trace, so "human correction, else
     // empty" is empty.
     expected: expected === "production_output" ? "production_output" : "empty",
-    dedupe: "none",
+    dedupe: realDedupeFor(sourceKind, state.dedupe ?? true),
   };
 }
 
@@ -577,7 +605,9 @@ export function normalizeObserveSourcePreview(result, sourceKind) {
   return {
     items,
     total: items.length,
-    matching: Number.isInteger(result?.matching) ? result.matching : items.length,
+    matching: Number.isInteger(result?.matching)
+      ? result.matching
+      : items.length,
     limited: Boolean(result?.limited),
     summary: {
       add: items.length,
@@ -702,6 +732,8 @@ export function importBody({
     body.include = { ...(includes ?? {}) };
     body.dedupe = dedupe ? "source_trace_id" : "none";
   }
+  if (sourceKind === "sessions")
+    body.dedupe = dedupe ? "source_session_id" : "none";
   if (split) body.split = split;
   if (sample) body.sample = sample;
   if (tempIds) body.temp_ids = tempIds;
