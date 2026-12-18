@@ -862,3 +862,174 @@ def test_rebinding_current_facts_rechooses_content_refs():
         assert builder._page_message_refs() is True
         builder.bind_current_facts(None)
         assert "refs" not in session_list._TRAJECTORY_DECISIONS.get(builder, {})
+
+
+OTHER_PROJECT = "7d000000-0000-4000-8000-000000000002"
+THIRD_PROJECT = "7d000000-0000-4000-8000-000000000003"
+
+
+def _make_project_ref(project_id: str, text: str) -> tuple[tuple, dict]:
+    full, cuts = _conversation([{"role": "user", "content": text}])
+    base_ref, base_items = _compact(full, cuts)
+    ref = (base_ref[0], project_id, *base_ref[2:])
+    items = {(project_id, sc, ih): val for (_pid, sc, ih), val in base_items.items()}
+    return ref, items
+
+
+def test_hydrate_refs_blocks_other_project_and_logs_scope_violation(caplog):
+    own_ref, own_items = _make_project_ref(PROJECT, "own-secret")
+    other_ref, other_items = _make_project_ref(OTHER_PROJECT, "other-tenant-secret")
+    items = _Items({**own_items, **other_items})
+    seen_projects: list[str] = []
+
+    def query_fn(sql, params):
+        seen_projects.append(params["traj_project_id"])
+        return items(sql, params)
+
+    with caplog.at_level("ERROR"):
+        out = trajectory_refs.hydrate_refs(
+            [own_ref, other_ref],
+            column="input",
+            query_fn=query_fn,
+            state=TrajectoryReadState.READY,
+            surface="session_list",
+            project_id=PROJECT,
+        )
+
+    assert out[0].state == th.CONTENT_HYDRATED
+    assert "own-secret" in str(out[0].text)
+    assert out[1].state == th.CONTENT_MISSING
+    assert out[1].text == "[preview]"
+    assert seen_projects == [PROJECT]
+    assert any(
+        "trajectory_hydration_scope_violation" in rec.message for rec in caplog.records
+    )
+
+
+def test_hydrate_refs_empty_project_scope_fails_closed():
+    own_ref, own_items = _make_project_ref(PROJECT, "own-secret")
+    items = _Items(own_items)
+
+    out_empty_list = trajectory_refs.hydrate_refs(
+        [own_ref],
+        column="input",
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="session_list",
+        project_ids=[],
+    )
+    out_empty_str = trajectory_refs.hydrate_refs(
+        [own_ref],
+        column="input",
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="session_list",
+        project_id="",
+    )
+    assert items.queries == 0
+    assert out_empty_list[0].state == th.CONTENT_MISSING
+    assert out_empty_str[0].state == th.CONTENT_MISSING
+
+
+def test_hydrate_ref_prefixes_blocks_other_project_and_logs_scope_violation(caplog):
+    own_ref, own_items = _make_project_ref(PROJECT, "own-prefix-text")
+    other_ref, other_items = _make_project_ref(OTHER_PROJECT, "other-prefix-secret")
+    items = _Items({**own_items, **other_items})
+    seen_projects: list[str] = []
+
+    def query_fn(sql, params):
+        seen_projects.append(params["traj_project_id"])
+        return items(sql, params)
+
+    with caplog.at_level("ERROR"):
+        out = trajectory_refs.hydrate_ref_prefixes(
+            [own_ref, other_ref],
+            column="input",
+            limit=64,
+            unit=trajectory_refs.UNIT_CHARS,
+            query_fn=query_fn,
+            state=TrajectoryReadState.READY,
+            surface="span_activity",
+            project_id=PROJECT,
+        )
+
+    assert out[0].state == th.CONTENT_HYDRATED
+    assert "own-prefix-text" in str(out[0].text)
+    assert out[1].state == th.CONTENT_MISSING
+    assert out[1].text == "[preview]"
+    assert seen_projects == [PROJECT]
+    assert any(
+        "trajectory_hydration_scope_violation" in rec.message for rec in caplog.records
+    )
+
+
+def test_hydrate_ref_prefixes_project_ids_intersection_and_empty_scope():
+    own_ref, own_items = _make_project_ref(PROJECT, "allowed-text")
+    other_ref, other_items = _make_project_ref(OTHER_PROJECT, "blocked-text")
+    items = _Items({**own_items, **other_items})
+
+    out_multi = trajectory_refs.hydrate_ref_prefixes(
+        [own_ref, other_ref],
+        column="input",
+        limit=64,
+        unit=trajectory_refs.UNIT_CHARS,
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="span_activity",
+        project_ids=[PROJECT, THIRD_PROJECT],
+    )
+    assert out_multi[0].state == th.CONTENT_HYDRATED
+    assert out_multi[1].state == th.CONTENT_MISSING
+
+    # Disjoint intersection between project_id and project_ids fails closed.
+    out_disjoint = trajectory_refs.hydrate_ref_prefixes(
+        [own_ref],
+        column="input",
+        limit=64,
+        unit=trajectory_refs.UNIT_CHARS,
+        query_fn=items,
+        state=TrajectoryReadState.READY,
+        surface="span_activity",
+        project_id=PROJECT,
+        project_ids=[THIRD_PROJECT],
+    )
+    assert out_disjoint[0].state == th.CONTENT_MISSING
+
+
+def test_hydrate_session_page_rows_enforces_project_scope():
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SESSION_MESSAGES_UNAVAILABLE_KEY,
+        hydrate_session_page_rows,
+    )
+
+    other_ref, other_items = _make_project_ref(OTHER_PROJECT, "other-session-secret")
+    items = _Items(other_items)
+
+    rows = [{"session_id": "s-1", "first_message": other_ref}]
+    hydrate_session_page_rows(
+        rows,
+        items,
+        state=TrajectoryReadState.READY,
+        surface="session_list",
+        project_id=PROJECT,
+    )
+    assert items.queries == 0
+    assert rows[0][SESSION_MESSAGES_UNAVAILABLE_KEY] == ["first_message"]
+
+
+def test_hydrate_excerpt_sources_enforces_project_scope(monkeypatch):
+    from tracer.services import instant_eval_rows
+
+    other_ref, other_items = _make_project_ref(OTHER_PROJECT, "other-eval-secret")
+    items = _Items(other_items)
+
+    monkeypatch.setattr(
+        trajectory_refs, "analytics_items_query", lambda *_a, **_kw: items
+    )
+    rows = [{"rid": "r-1", "raw": other_ref}]
+    instant_eval_rows._hydrate_excerpt_sources(
+        rows, TrajectoryReadState.READY, project_id=PROJECT
+    )
+    assert items.queries == 0
+    assert rows[0]["raw"] == ""
+    assert rows[0]["excerpt_unavailable"] is True
