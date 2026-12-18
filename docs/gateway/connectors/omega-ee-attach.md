@@ -14,11 +14,9 @@ returns a credential or provisions a replacement while unavailable.
 Previously issued service credentials and gateway keys are retired by their
 Enterprise provisioning records, including historical records without an issuer
 or person. Rolling back an image does not restore them. Ordinary explicitly
-created personal keys are preserved. After migration, operators run
-`python manage.py retire_ee_credentials` until `gateway_pending` is zero. This
-command retries every purpose-bound key after missed publication or restart and
-requires gateway readback of revocation or absence; database flags alone are not
-confirmation. Gateway reload payloads omit Enterprise-bound keys while disabled.
+created personal keys are preserved. Gateway reload payloads omit
+Enterprise-bound keys while disabled; verify key revocation or absence directly
+against the gateway rather than relying on database flags alone.
 
 The sections below retain the explicitly enabled compatibility protocol for
 consumer validation. They are not a statement that provisioning is available.

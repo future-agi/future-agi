@@ -30,22 +30,19 @@ credentials (checked with the platform before they are saved). A successful
 Edit makes the connection Active and the next manual action is Sync Now.
 The first successful sync sends the one-minute-overlap window again.
 Owners and Admins get an email once a connection has been in Error for an
-hour. The recovery flow is `INT-E2E-008` (a PostHog stand-in stopped and started again,
-recovered once by Retry and once by the scheduler).
+hour.
 
-| Destination                    | What a sync sends                                                                                                                                                                                                                                                                                                                                                                                                                           | Proof flow                                          |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| PostHog (Cloud or self-hosted) | One `agentcc_request` event per request log to `<host>/batch/`, up to 500 per batch.                                                                                                                                                                                                                                                                                                                                                        | `INT-E2E-001` (self-hosted stand-in)                |
-| Datadog                        | One log per request log to the site's log intake (`/api/v2/logs`, up to 500 per batch), then the window's `agentcc.gateway.*` series (requests, errors, latency, tokens, cost) to `/api/v2/series`. Only the last 18 hours, which the intake keeps: a start date older than that is refused, and a sync whose window reaches further back (after a long Error or pause) reads `partial` and says how many older request logs were not sent. | `INT-E2E-002`                                       |
-| Mixpanel                       | One `agentcc_request` event per request log, with an `$insert_id` derived from its request id: to `/track` with the project token (request logs from the last 5 days; a batch `/track` answers `0` to fails the sync), or, with the project's API secret, to `/import?strict=1` (request logs of any age).                                                                                                                                  | `INT-E2E-003` (`/track`), `INT-E2E-005` (`/import`) |
-| Cloud Storage: Amazon S3       | One gzip JSON Lines object per batch of up to 500 request logs, at `<prefix>/logs/YYYY/MM/DD/hour=HH/batch_<id>.jsonl.gz`.                                                                                                                                                                                                                                                                                                                  | `INT-E2E-004`                                       |
+| Destination                    | What a sync sends |
+| ------------------------------ | ----------------- |
+| PostHog (Cloud or self-hosted) | One `agentcc_request` event per request log to `<host>/batch/`, up to 500 per batch. |
+| Datadog                        | One log per request log to the site's log intake (`/api/v2/logs`, up to 500 per batch), then the window's `agentcc.gateway.*` series (requests, errors, latency, tokens, cost) to `/api/v2/series`. Only the last 18 hours, which the intake keeps: a start date older than that is refused, and a sync whose window reaches further back (after a long Error or pause) reads `partial` and says how many older request logs were not sent. |
+| Mixpanel                       | One `agentcc_request` event per request log, with an `$insert_id` derived from its request id: to `/track` with the project token (request logs from the last 5 days; a batch `/track` answers `0` to fails the sync), or, with the project's API secret, to `/import?strict=1` (request logs of any age). |
+| Cloud Storage: Amazon S3       | One gzip JSON Lines object per batch of up to 500 request logs, at `<prefix>/logs/YYYY/MM/DD/hour=HH/batch_<id>.jsonl.gz`. |
 
 With PostHog Cloud the connection stores `https://us.i.posthog.com` or
 `https://eu.i.posthog.com` (the wizard's US Cloud or EU Cloud) as its host and a
 sync sends the same `/batch/` request there; unit tests cover that stored host
-only. No test delivers to PostHog Cloud: `INT-E2E-001` proves delivery to a
-self-hosted PostHog stand-in, so whether PostHog Cloud accepts the batch is not
-verified here.
+only; live delivery to PostHog Cloud is not exercised by automated tests here.
 
 Each connection's card under Connections and its page header show where it
 delivers: the PostHog address entered, the Datadog site's API host (for
@@ -57,14 +54,8 @@ unique request IDs. Datadog intake and S3 objects do not deduplicate these
 repeats. A failed multi-batch export can also have delivered earlier batches;
 its failed attempt is not added to the successful-delivery counter.
 
-The table names the end-to-end flows in `e2e/flows/integrations/`.
-Their Distributed managed proof remains pending.
-The updated refusal/recovery flows are drafts until their managed browser
-runs and one-sided perturbation proofs pass; static checks are not that proof.
-Each flow connects its destination in the wizard, lets the product run its sync, and checks what
-arrived at a local stand-in for the vendor. The list of the destinations it
-does not offer is `UNLISTED_DESTINATIONS` in
-`frontend/src/sections/settings/integrations/constants.js`; a connection that
+The list of destinations not offered in the wizard is `UNLISTED_DESTINATIONS`
+in `frontend/src/sections/settings/integrations/constants.js`; a connection that
 already exists for one of them stays listed and manageable.
 
 ## Linear
@@ -75,7 +66,7 @@ stores one Linear connection for the workspace; a second key is refused until
 the first is disconnected. On an Error Feed issue, Create issue lists the
 key's teams and creates the issue in the team picked, titled
 `[<cluster id>] <issue title>`, and the issue then links to it. Disconnect
-removes the key; issues already created stay linked. The planned browser proof is `INT-E2E-007`; it is not an acceptance claim.
+removes the key; issues already created stay linked.
 
 ## Endpoint overrides
 

@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOLERANCE_S = 300  # reject signatures older than 5 minutes (replays)
 TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
+SAFE_LOG_HEADERS = frozenset({"content-type", "accept", "user-agent", "traceparent", "tracestate"})
 
 
 def arg(name, default=None):
@@ -79,8 +80,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        # The log shows what was sent: method, path and headers.
-        sent = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "connection")}
+        # The log shows what was sent while redacting secret/custom header values.
+        sent = {
+            k: (v if k.lower() in SAFE_LOG_HEADERS else "[REDACTED]")
+            for k, v in self.headers.items()
+            if k.lower() not in ("host", "content-length", "connection")
+        }
         print(json.dumps({"method": "POST", "path": self.path, "headers": sent}), file=sys.stderr, flush=True)
         tp = self.headers.get("traceparent")
         tp = tp if tp and TRACEPARENT.match(tp.strip()) else None
