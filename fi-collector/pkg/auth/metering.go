@@ -71,9 +71,10 @@ func quotaUnavailable(dimension string) CheckResult {
 
 // Metering enforces pre-check quota limits before ingestion.
 type Metering struct {
-	rdb *redis.Client
-	pg  *pgxpool.Pool
-	log *slog.Logger
+	rdb                *redis.Client
+	pg                 *pgxpool.Pool
+	log                *slog.Logger
+	allowanceOverrides map[string]int64
 }
 
 // NewMetering creates a metering instance. Returns nil if rdb is nil.
@@ -90,7 +91,7 @@ func NewMetering(rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *Met
 		log.Warn("metering lua script load failed, the first quota check loads it", "err", err)
 	}
 
-	return &Metering{rdb: rdb, pg: pgRead, log: log}
+	return &Metering{rdb: rdb, pg: pgRead, log: log, allowanceOverrides: loadEnvAllowanceOverrides()}
 }
 
 // CheckUsage checks if an org can perform a billable action. A nil Metering
@@ -116,9 +117,8 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	}
 
 	if hardCapPlans[plan] {
-		allowance, hasAllowance := freeTierAllowances[dimension]
-		// Honor explicit Cloud EE per-org quota override (including strict 0)
-		// and non-expiring lifetime counter when present (OME-1595).
+		// Honor explicit per-org quota overrides (including strict 0), canonical
+		// PlanEntitlement limits, and non-expiring lifetime counters when present.
 		qMetaCtx, qMetaCancel := context.WithTimeout(ctx, redisRequestTimeout)
 		metaPipe := m.rdb.Pipeline()
 		quotaOverrideCmd := metaPipe.Get(qMetaCtx, fmt.Sprintf("quota:%s:%s", orgID, dimension))
@@ -129,12 +129,13 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 			m.log.Warn("quota metadata read failed, refusing", "err", metaErr, "org", orgID)
 			return quotaUnavailable(dimension)
 		}
-		if overrideRaw, oErr := quotaOverrideCmd.Result(); oErr == nil && overrideRaw != "" {
-			var parsed int64
-			if _, scanErr := fmt.Sscanf(overrideRaw, "%d", &parsed); scanErr == nil {
-				allowance = parsed
-				hasAllowance = true
-			}
+		overrideRaw, oErr := quotaOverrideCmd.Result()
+		allowance, hasAllowance, allowErr := m.resolveHardCapAllowance(
+			ctx, orgID, plan, dimension, overrideRaw, oErr == nil && overrideRaw != "",
+		)
+		if allowErr != nil {
+			m.log.Warn("allowance lookup failed, refusing", "err", allowErr, "org", orgID, "dimension", dimension)
+			return quotaUnavailable(dimension)
 		}
 		if hasAllowance && allowance >= 0 {
 			now := time.Now().UTC()

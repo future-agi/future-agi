@@ -1,6 +1,28 @@
-import { test, expect } from '../../lib/fresh-actor';
+import { request } from '@playwright/test';
+import { test as freshActorTest, expect } from '../../lib/fresh-actor';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
+import { provisionActor } from '../../lib/provisioning';
+
+// The organization audit-log reader is Enterprise-gated (accounts/views/audit_log_views.py,
+// check_ee_feature(AUDIT_LOGS)). A fresh e2e-licensed-* organization has it
+// (e2e/stack/backend E2E_LICENSED_FEATURES, as SET-E2E-013 uses); the rest of lib/fresh-actor
+// (session, probe) follows this actor by name.
+const LICENSED_EMAIL_PREFIX = 'e2e-licensed-';
+const test = freshActorTest.extend({
+  actor: async ({}, use, testInfo) => {
+    const req = await request.newContext({ baseURL: E2E.apiUrl });
+    try {
+      const actor = await provisionActor(req, `licensed-fresh-${testInfo.workerIndex}-${Date.now().toString(36)}`);
+      if (!actor.email.startsWith(LICENSED_EMAIL_PREFIX)) {
+        throw new Error(`SET-E2E-015: ${actor.email} lacks ${LICENSED_EMAIL_PREFIX}`);
+      }
+      await testInfo.attach('fresh-actor', { contentType: 'application/json', body: JSON.stringify({
+        email: actor.email, organizationId: actor.organizationId, workspaceId: actor.workspaceId }) });
+      await use(actor);
+    } finally { await req.dispose(); }
+  },
+});
 
 const UI_READY = 60_000;
 const ui = expect.configure({ timeout: UI_READY });
