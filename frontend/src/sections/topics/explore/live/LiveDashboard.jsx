@@ -96,6 +96,10 @@ import { POSITION_SORT, doneText, sortChoices } from "./customize/editModel";
 import NewGroupingDrawer from "./customize/NewGroupingDrawer";
 import { alertsText } from "./customize/settingsModel";
 import { fetchTopicAlerts } from "../api/alertsApi";
+import { fetchTopicUnits } from "../api/topicApi";
+import { REPORT_HANDOVER, liveReportSeed } from "../topicHandoffs";
+import { insightsReportLink } from "src/sections/projects/observeHandoff";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
 import LensSorting from "./customize/LensSorting";
 import {
   ADD_GROUPING,
@@ -683,6 +687,9 @@ function ReadyDashboard({
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const why = useWhyInTopics();
+  const canRun = useCanStartRuns();
+  // A row's Explain in Reports while it collects the topic's sessions.
+  const [reporting, setReporting] = useState(false);
   const [review, setReview] = useState(false);
   // Edit topics (the list in edit mode) and the topic list's history.
   const [editing, setEditing] = useState(false);
@@ -1168,6 +1175,49 @@ function ReadyDashboard({
       liveTopicPath({ ...scope, basic, cohort }, topic, action, example, more),
     );
   };
+  // Explain in Reports from a row: the topic's newest sessions go straight
+  // to a new report, as its page's New report sends them, without opening
+  // the page first. Someone who may not start runs opens the page.
+  const reportOn = async (topic) => {
+    if (!canRun) {
+      open(topic, "report");
+      return;
+    }
+    if (reporting) return;
+    setReporting(true);
+    try {
+      const selected = await fetchTopicUnits(projectId, topic.id, {
+        start: scope.start,
+        end: scope.end,
+        ...(cohort ? { filters } : {}),
+        limit: REPORT_HANDOVER,
+      });
+      if (!selected.unit_ids?.length) {
+        enqueueSnackbar("No retained sessions to open.", { variant: "info" });
+        return;
+      }
+      navigate(
+        insightsReportLink(
+          projectId,
+          liveReportSeed({
+            unit: config.unit,
+            selected,
+            topic,
+            lens: lensId,
+            lensName: lens?.name,
+            back: { label: "Back to topic", href: topicPath(topic) },
+          }),
+          { target: "hub" },
+        ),
+      );
+    } catch {
+      enqueueSnackbar("Could not load the selected sessions.", {
+        variant: "error",
+      });
+    } finally {
+      setReporting(false);
+    }
+  };
   const whyOn =
     canWrite &&
     why.on &&
@@ -1175,14 +1225,14 @@ function ReadyDashboard({
     measure !== "thumbs_down_rate";
   const handoffs = {
     live: true,
-    busy: false,
+    busy: reporting,
     whyOn,
     // With filters on, the way into why explains the filtered units.
     filtered: narrowed,
     explain: (topic) => open(topic, "why"),
     check: (topic) => open(topic, "fix"),
-    // Explain in Reports: the topic page hands its sessions to a report.
-    report: (topic) => open(topic, "report"),
+    // Explain in Reports: the topic's sessions go to a new report.
+    report: reportOn,
     // Its sessions in Sessions (Trace for traces), filtered to the topic.
     listName: topicListName(config.unit),
     sessions: (topic) =>

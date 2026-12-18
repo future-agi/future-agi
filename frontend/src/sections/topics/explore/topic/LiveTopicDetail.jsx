@@ -78,7 +78,11 @@ import TopicExploreFold from "./TopicExploreFold";
 import TopicAlertView from "./TopicAlertView";
 import { chartPeriod, lineWord, silentTip, storyOrder } from "./topicPageModel";
 import { runTopicEdit, undoTopicChange } from "./topicEdits";
-import { checkQuestion, explainQuestion } from "../topicHandoffs";
+import {
+  REPORT_HANDOVER,
+  checkQuestion,
+  liveReportSeed,
+} from "../topicHandoffs";
 
 const row = {
   direction: "row",
@@ -96,8 +100,6 @@ const DRAWER_CLOSE_MS = 320;
 const nextHour = () => Math.ceil(Date.now() / HOUR) * HOUR;
 // The addresses an Explore view opens this page with.
 const EXPLORE_ACTIONS = ["explore", "evals"];
-// The most sessions a report reads, so the most a topic hands it.
-const REPORT_HANDOVER = 1000;
 
 // What a change chip's tooltip compares against, when the server does not
 // name its compare window.
@@ -941,48 +943,50 @@ function ScopedTopic({
         setError("No retained sessions to open.");
         return;
       }
+      if (!ask) {
+        // The report the overview row's Explain in Reports starts too.
+        navigate(
+          insightsReportLink(
+            projectId,
+            liveReportSeed({
+              unit: data.unit,
+              selected,
+              topic,
+              lens,
+              lensName: data.lens?.name,
+              question,
+              back: backToTopic,
+            }),
+            { target: "hub" },
+          ),
+        );
+        return;
+      }
       const population = selected.unit_ids.map((id) => ({
         id,
         time: "",
         user_id: "",
       }));
-      // When only the newest go, the label says so. Reports already leads
-      // with the count handed over, so its label adds only the topic's
-      // size; Ask names both.
+      // When only the newest go, the label says so, naming both counts.
       const newest = selected.truncated && topic.sessions > population.length;
-      const of = !newest
-        ? ""
-        : ask
-          ? ` · newest ${formatCount(population.length)} of ${formatCount(topic.sessions)}`
-          : ` · newest of ${formatCount(topic.sessions)}`;
-      const base = {
-        unit: data.unit,
-        population,
-        label: `${topic.name}${of}`,
-        source: "Topics",
-        back: backToTopic,
-      };
+      const of = newest
+        ? ` · newest ${formatCount(population.length)} of ${formatCount(topic.sessions)}`
+        : "";
       navigate(
-        ask
-          ? askLink(
-              projectId,
-              { ...base, questions: askQuestions, writtenFrom, problem },
-              { target: "hub" },
-            )
-          : insightsReportLink(
-              projectId,
-              {
-                ...base,
-                // As the design words a report from a topic, and its banner,
-                // unless the report was started with its own question.
-                question: question || explainQuestion(lens, topic.name),
-                back: {
-                  ...backToTopic,
-                  from: `From Topics: ${data.lens?.name || lens} · ${topic.name}`,
-                },
-              },
-              { target: "hub" },
-            ),
+        askLink(
+          projectId,
+          {
+            unit: data.unit,
+            population,
+            label: `${topic.name}${of}`,
+            source: "Topics",
+            back: backToTopic,
+            questions: askQuestions,
+            writtenFrom,
+            problem,
+          },
+          { target: "hub" },
+        ),
       );
     } catch {
       if (!controller.signal.aborted)

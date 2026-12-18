@@ -661,7 +661,15 @@ export default function ReportPage({
   const canRun = useCanStartRuns();
   const configQuery = useInsightsConfig(configId);
   const config = configQuery.data;
-  const effectiveRunId = runId || config?.latest_run?.id;
+  // Until the report itself reads, its latest run as the list of reports
+  // read it: the run is read beside the report, not after it.
+  const listed = config
+    ? null
+    : queryClient
+        .getQueryData(insightsKeys.configs(projectId))
+        ?.find?.((item) => item?.id === configId);
+  const effectiveRunId =
+    runId || (config ? config.latest_run?.id : listed?.latest_run?.id);
   const runQuery = useInsightsRun(effectiveRunId);
   const run = runQuery.data;
   const model = useReportModel(
