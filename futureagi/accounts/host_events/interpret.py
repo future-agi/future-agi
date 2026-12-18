@@ -132,19 +132,25 @@ def interpret_ws_membership(row, lookups):
     old, new = row.old_state or {}, row.new_state
     if row.organization_id is None or not _workspace_access(old):
         return None
+    # Organization owners and admins reach every workspace without a workspace row.
+    org_level = lookups.org_level(row.user_id, row.organization_id)
+    if org_level in (Level.OWNER, Level.ADMIN):
+        return None
+    effective_org = org_level if org_level is not None else Level.MEMBER
+    before = _role(effective_org, _level(old, Level.WORKSPACE_VIEWER))
+    if before is None:
+        return None
     still = (
         new is not None
+        and _active(new)
         and not _moved(old, new, "user_id")
         and not _moved(old, new, "workspace_id")
     )
-    if still and _workspace_access(new):
-        # Workspace admin <-> member are both "member" in Omega.
-        return None
-    # Organization owners and admins reach every workspace without a workspace row.
-    if lookups.org_level(row.user_id, row.organization_id) in (
-        Level.OWNER,
-        Level.ADMIN,
+    after = _role(effective_org, _level(new, Level.WORKSPACE_VIEWER)) if still else None
+    if after is not None and (
+        after == before or (before == "operator" and after == "member")
     ):
+        # Same delegated Omega role (e.g. workspace admin <-> member), or a promotion.
         return None
     return _event(EVENT_MEMBERSHIP_REMOVED, row, workspace=True)
 
