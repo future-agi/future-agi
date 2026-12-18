@@ -15,7 +15,7 @@ import pytest
 
 from ee.voice.services.livekit.pricing import calculate_llm_cost
 from ee.voice.services.livekit.service import PROVIDER_KEY
-from ee.voice.tests.test_livekit_service import (  # noqa: F401
+from ee.voice.tests.test_livekit_service import (
     livekit_service as livekit_service,
 )
 

@@ -15,10 +15,10 @@ import pytest
 
 from simulate.models import HostedHarnessAttempt
 from simulate.services import harness_usage
-from simulate.tests.test_harness_usage import (  # noqa: F401
+from simulate.tests.test_harness_usage import (
     hosted_attempt as hosted_attempt,
 )
-from simulate.tests.test_harness_usage import (  # noqa: F401
+from simulate.tests.test_harness_usage import (
     metered_attempt as metered_attempt,
 )
 
