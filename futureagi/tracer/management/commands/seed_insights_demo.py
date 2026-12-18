@@ -3140,6 +3140,30 @@ def align_cause(project: Project, prompt: dict) -> str:
     return f"Why: the explanation's cause now names the live change {live['id']}."
 
 
+# The lanes the explainer reads from the project's own rows rather than from
+# its spans: what users ask for (Topics) and its evals (Evals).
+HELD_LANES = frozenset({"traffic", "eval"})
+
+
+def postgres_lanes(project: Project, start: datetime, end: datetime) -> dict:
+    """``{claimed, events}``: the held lanes as the explainer's own events
+    read finds them over ``[start, end)``: each lane it found connected, by
+    its origin, and every change it found there (a kind of request first
+    seen in the window, an eval's new version). Nothing from the spans."""
+    from tracer.services.why import events as why_events
+
+    read = why_events.collect(project, start, end, kinds=HELD_LANES)
+    claimed = {
+        row["source"]: row["origin"]
+        for row in read.get("sources") or []
+        if row.get("state") == "connected" and row.get("origin")
+    }
+    events = [
+        event for event in read.get("events") or [] if event.get("kind") in claimed
+    ]
+    return {"claimed": claimed, "events": events}
+
+
 def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     """A saved explanation of the release topic's drop in resolution rate,
     scoped to that topic, built with the explainer's own analysis on the
@@ -3230,10 +3254,14 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
             "share": sides["with"]["items"] / items if items else None,
         }
     release_origin, releases = agent.collect(project, start, end, None)
+    # The lanes the project's own rows hold (kinds of requests, from Topics;
+    # evals, from Evals), read as a live run reads them, so the snapshot
+    # names them connected, with every change they found.
+    held = postgres_lanes(project, start, end)
     # The release names the prompt version: one change, as the explainer's
     # own events read folds them. The agent lane stays connected.
-    events = why_events.fold_releases([event, *releases])
-    claimed = {"prompt": PROMPT_ORIGIN}
+    events = why_events.fold_releases([event, *releases, *held["events"]])
+    claimed = {"prompt": PROMPT_ORIGIN, **held["claimed"]}
     if release_origin:
         claimed["agent"] = release_origin
     sources = lanes.source_states(claimed)
