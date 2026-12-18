@@ -293,6 +293,7 @@ from model_hub.views.separate_evals import (
 from model_hub.views.separate_evals import (
     EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
 )
+from model_hub.views.experiment_run_traces import ExperimentRunTracesView
 from model_hub.views.task_comparison import (
     ResultsMatchView,
     TaskCompareView,
@@ -1669,6 +1670,11 @@ urlpatterns = [
         "experiment-runs/compare/",
         RunComparisonView.as_view(),
         name="experiment-run-compare",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/traces/",
+        ExperimentRunTracesView.as_view(),
+        name="experiment-run-traces",
     ),
     # Frozen experiment results snapshots and regression diff comparison.
     path(

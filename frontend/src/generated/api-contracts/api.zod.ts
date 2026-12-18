@@ -38817,6 +38817,85 @@ export const ExperimentRunsCompareResponse = zod.object({
   }),
 });
 
+/**
+ * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces. A run in another organization or workspace is 404. Performs no writes.
+ */
+export const ExperimentRunTracesListParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const experimentRunTracesListQueryLimitDefault = 50;
+export const experimentRunTracesListQueryLimitMax = 100;
+
+export const experimentRunTracesListQueryOffsetDefault = 0;
+export const experimentRunTracesListQueryOffsetMin = 0;
+export const experimentRunTracesListQueryOffsetMax = 2147483647;
+
+export const ExperimentRunTracesListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .min(1)
+    .max(experimentRunTracesListQueryLimitMax)
+    .default(experimentRunTracesListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(experimentRunTracesListQueryOffsetMin)
+    .max(experimentRunTracesListQueryOffsetMax)
+    .default(experimentRunTracesListQueryOffsetDefault),
+});
+
+export const ExperimentRunTracesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    run_id: zod.guid(),
+    traces: zod.array(
+      zod.object({
+        trace_id: zod.string().min(1),
+        root_span_id: zod.string().min(1),
+        example_id: zod.guid(),
+        trial_number: zod.number(),
+        item_status: zod.string().min(1),
+        trace_run_id: zod
+          .string()
+          .min(1)
+          .describe(
+            "The run id the trace's root span carries (fi.experiment.run_id).",
+          ),
+        project_id: zod.guid(),
+        root_span_name: zod.string().min(1),
+        start_time: zod.string().min(1),
+        span_count: zod.number(),
+        trace_example_id: zod.string().min(1),
+        trace_trial: zod.number(),
+      }),
+    ),
+    not_joined: zod.array(
+      zod.object({
+        trace_id: zod.string().min(1),
+        root_span_id: zod.string().min(1),
+        example_id: zod.guid(),
+        trial_number: zod.number(),
+        item_status: zod.string().min(1),
+        trace_run_id: zod
+          .string()
+          .min(1)
+          .describe(
+            "The run id the trace's root span carries (fi.experiment.run_id).",
+          ),
+        reason: zod
+          .enum(["not_found", "other_run", "no_run_id"])
+          .describe(
+            "not_found: the span store has no such trace in the caller's projects (yet); other_run: its root span names another run; no_run_id: its root span names no run.",
+          ),
+      }),
+    ),
+    items_with_trace: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    has_more: zod.boolean(),
+  }),
+});
+
 export const modelHubExperimentsListResponseResultNameMax = 255;
 
 export const ModelHubExperimentsListResponse = zod.object({

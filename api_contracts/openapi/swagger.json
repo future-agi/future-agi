@@ -49039,6 +49039,89 @@
             },
             "parameters": []
         },
+        "/model-hub/experiment-runs/{run_id}/traces/": {
+            "get": {
+                "operationId": "experiment_run_traces_list",
+                "description": "List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces. A run in another organization or workspace is 404. Performs no writes.",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 50,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "offset",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 2147483647,
+                        "minimum": 0
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentRunTracesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "run_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/experiments/": {
             "get": {
                 "operationId": "model-hub_experiments_list",
@@ -222252,6 +222335,209 @@
                 },
                 "result": {
                     "$ref": "#/definitions/RunComparisonResult"
+                }
+            }
+        },
+        "ExperimentRunTrace": {
+            "required": [
+                "trace_id",
+                "root_span_id",
+                "example_id",
+                "trial_number",
+                "item_status",
+                "trace_run_id",
+                "project_id",
+                "root_span_name",
+                "start_time",
+                "span_count",
+                "trace_example_id",
+                "trace_trial"
+            ],
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "root_span_id": {
+                    "title": "Root span id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "example_id": {
+                    "title": "Example id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "trial_number": {
+                    "title": "Trial number",
+                    "type": "integer"
+                },
+                "item_status": {
+                    "title": "Item status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trace_run_id": {
+                    "title": "Trace run id",
+                    "description": "The run id the trace's root span carries (fi.experiment.run_id).",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "project_id": {
+                    "title": "Project id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "root_span_name": {
+                    "title": "Root span name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "start_time": {
+                    "title": "Start time",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "span_count": {
+                    "title": "Span count",
+                    "type": "integer"
+                },
+                "trace_example_id": {
+                    "title": "Trace example id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "trace_trial": {
+                    "title": "Trace trial",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExperimentRunTraceNotJoined": {
+            "required": [
+                "trace_id",
+                "root_span_id",
+                "example_id",
+                "trial_number",
+                "item_status",
+                "trace_run_id",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "root_span_id": {
+                    "title": "Root span id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "example_id": {
+                    "title": "Example id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "trial_number": {
+                    "title": "Trial number",
+                    "type": "integer"
+                },
+                "item_status": {
+                    "title": "Item status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trace_run_id": {
+                    "title": "Trace run id",
+                    "description": "The run id the trace's root span carries (fi.experiment.run_id).",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "description": "not_found: the span store has no such trace in the caller's projects (yet); other_run: its root span names another run; no_run_id: its root span names no run.",
+                    "type": "string",
+                    "enum": [
+                        "not_found",
+                        "other_run",
+                        "no_run_id"
+                    ]
+                }
+            }
+        },
+        "ExperimentRunTracesResult": {
+            "required": [
+                "run_id",
+                "traces",
+                "not_joined",
+                "items_with_trace",
+                "limit",
+                "offset",
+                "has_more"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "traces": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExperimentRunTrace"
+                    }
+                },
+                "not_joined": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExperimentRunTraceNotJoined"
+                    }
+                },
+                "items_with_trace": {
+                    "title": "Items with trace",
+                    "type": "integer"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "type": "integer"
+                },
+                "offset": {
+                    "title": "Offset",
+                    "type": "integer"
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ExperimentRunTracesResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExperimentRunTracesResult"
                 }
             }
         },
