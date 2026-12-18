@@ -299,3 +299,64 @@ async def test_consumer_run_agent_masks_unhandled_turn_exception():
     assert error_frames, "expected an error websocket frame"
     assert diagnostic_marker not in error_frames[-1]["data"]["error"]
     assert "internal error" in error_frames[-1]["data"]["error"].lower()
+
+
+def test_non_database_tool_error_is_masked_like_a_database_tool_error():
+    """Non-DB tool failures return the same sanitized ToolResult as DB tools."""
+    from django.core.exceptions import ValidationError
+    from django.db import OperationalError
+
+    from ee.falcon_ai import agent as agent_mod
+
+    agent = _make_agent()
+    raw = 'Traceback (most recent call last):\n  File "/srv/futureagi/secret.py"'
+
+    class _BoomDocsTool:
+        name = "search_docs"
+        uses_database = False
+
+        def __init__(self, exc):
+            self._exc = exc
+
+        def run(self, params, context):
+            raise self._exc
+
+    mock_logger = MagicMock()
+    with (
+        patch.object(agent_mod, "authenticated_tool_scope", return_value=nullcontext()),
+        patch.object(agent_mod, "logger", mock_logger),
+    ):
+        result = agent._run_non_db_tool(
+            _BoomDocsTool(RuntimeError(raw)), {}, agent.tool_context
+        )
+
+    assert result.is_error is True
+    assert result.error_code == "TOOL_EXECUTION_ERROR"
+    assert "Traceback" not in result.content
+    assert "/srv/futureagi/secret.py" not in result.content
+    mock_logger.exception.assert_called_once()
+    assert raw in mock_logger.exception.call_args.kwargs["error"]
+    assert mock_logger.exception.call_args.kwargs["error_type"] == "RuntimeError"
+
+    # DatabaseError and ValidationError map through the same sanitizer contract.
+    with (
+        patch.object(agent_mod, "authenticated_tool_scope", return_value=nullcontext()),
+        patch.object(agent_mod, "logger", MagicMock()),
+    ):
+        db_res = agent._run_non_db_tool(
+            _BoomDocsTool(OperationalError('relation "secret_tbl" missing')),
+            {},
+            agent.tool_context,
+        )
+        val_res = agent._run_non_db_tool(
+            _BoomDocsTool(ValidationError("field 'limit' must be positive")),
+            {},
+            agent.tool_context,
+        )
+
+    assert db_res.is_error is True
+    assert db_res.error_code == "DATABASE_ERROR"
+    assert "secret_tbl" not in db_res.content
+    assert val_res.is_error is True
+    assert val_res.error_code == "VALIDATION_ERROR"
+    assert "limit" in val_res.content

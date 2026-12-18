@@ -344,6 +344,7 @@ def process_single_evaluation(user_eval_metric):
         source="dataset_evaluation",
         source_id=user_eval_metric.template.id,
         source_configs=source_configs,
+        actor_user_id=getattr(user_eval_metric, "user_id", None),
     )
     cols_used = runner._get_all_column_ids_being_used()
 
@@ -512,10 +513,12 @@ def process_experiment_evaluation(user_eval_metric):
 
         runner.run_additional_evaluations([user_eval_metric.id])
 
-        # Check if all evaluations for this experiment are completed
+        # Check if all evaluations for this experiment are finished. An eval
+        # whose every cell failed ends FAILED; it is finished too, and each
+        # cell holds its reason.
         experiment = runner.experiment
         all_evals_completed = all(
-            eval.status == StatusType.COMPLETED.value
+            eval.status in (StatusType.COMPLETED.value, StatusType.FAILED.value)
             for eval in experiment.user_eval_template_ids.filter(deleted=False).all()
         )
         if all_evals_completed:
@@ -786,6 +789,8 @@ def process_eval_batch_async_task(column_id, row_ids, runner_params):
         # Pass column parameter only for experiments (matching experiment_runner.py pattern)
         if experiment_dataset:
             runner_kwargs["column"] = column
+        if runner_params.get("actor_user_id") is not None:
+            runner_kwargs["actor_user_id"] = runner_params["actor_user_id"]
 
         runner = EvaluationRunner(**runner_kwargs)
 

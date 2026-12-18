@@ -33,9 +33,12 @@ from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
 from agentic_eval.core.llm.completion_result import (
     EmptyCompletionError,
     ProviderRequestRefusalError,
+    _extract_status_code,
+    _walk_exception_chain,
     extract_provider_refusal,
     is_blank,
     require_choice,
+    sanitize_provider_refusal_message,
 )
 from agentic_eval.core.llm.provider_keys import (
     optional_provider_key,
@@ -959,11 +962,12 @@ class LLM:
                     self.token_usage.get("cache_read_input_tokens", 0) + cache_read
                 )
 
-    def _update_cost(self, response: Any = None) -> None:
+    def _update_cost(self, response: Any = None, model_name: str | None = None) -> None:
         """
         Update cost statistics.
         """
-        catalog = calculate_total_cost(self.model_name, self.token_usage)
+        effective_model = model_name or self.model_name
+        catalog = calculate_total_cost(effective_model, self.token_usage)
 
         if catalog.get("pricing_source") not in ("default", "unknown"):
             self.cost.update(catalog)
@@ -992,6 +996,58 @@ class LLM:
     def _validate_judge_choice(self, response: Any) -> None:
         if self.is_judge:
             require_choice(response)
+
+    _NON_RETRYABLE_STATUS_CODES = frozenset({400, 401, 402, 403, 413, 422})
+    _NON_RETRYABLE_EXCEPTION_NAMES = frozenset(
+        {
+            "BadRequestError",
+            "AuthenticationError",
+            "PermissionDeniedError",
+            "UnprocessableEntityError",
+            "ContextWindowExceededError",
+            "ContentPolicyViolationError",
+        }
+    )
+    _SPEND_CAP_PATTERNS = (
+        "spend cap",
+        "spend_cap",
+        "spending limit",
+        "budget exceeded",
+        "insufficient_quota",
+        "exceeded your current quota",
+        "credit balance is too low",
+        "billing hard limit",
+    )
+
+    @classmethod
+    def _is_non_retryable_client_error(
+        cls, error: BaseException
+    ) -> tuple[bool, int | None]:
+        status_code = _extract_status_code(error)
+        if status_code in cls._NON_RETRYABLE_STATUS_CODES:
+            return True, status_code
+        for node in _walk_exception_chain(error):
+            if type(node).__name__ in cls._NON_RETRYABLE_EXCEPTION_NAMES:
+                return True, status_code
+        lower_msg = str(error).lower()
+        if any(pat in lower_msg for pat in cls._SPEND_CAP_PATTERNS):
+            return True, status_code
+        return False, status_code
+
+    def _raise_if_non_retryable_client_error(self, error: BaseException) -> None:
+        if vertex_sign_in_failed(error):
+            raise ValueError(
+                f"LLM call failed ({self.model_name}): {VERTEX_SIGN_IN_FAILED}"
+            ) from error
+        token_exchange_msg = vertex_token_exchange_error(error)
+        if token_exchange_msg is not None:
+            raise ValueError(
+                f"LLM call failed ({self.model_name}): {token_exchange_msg}"
+            ) from error
+        non_retryable, status_code = self._is_non_retryable_client_error(error)
+        if non_retryable:
+            msg = sanitize_provider_refusal_message(error, status_code=status_code)
+            raise ProviderRequestRefusalError(msg, status_code=status_code) from error
 
     def _set_last_finish_reason_from_response(self, response: Any) -> None:
         self.last_finish_reason = None
@@ -1193,7 +1249,7 @@ class LLM:
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
-            except EmptyCompletionError:
+            except (EmptyCompletionError, ProviderRequestRefusalError):
                 raise
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
@@ -1203,6 +1259,7 @@ class LLM:
                     attempt=attempt,
                     payload={**payload, "messages": "[REDACTED]"},
                 )
+                self._raise_if_non_retryable_client_error(e)
 
                 if self._should_try_alternate_format(
                     e, attempt, tried_alternate_format
@@ -1325,6 +1382,8 @@ class LLM:
 
                 return response
 
+            except ProviderRequestRefusalError:
+                raise
             except Exception as e:
                 if deadline_monotonic is not None and isinstance(e, TimeoutError):
                     raise
@@ -1333,6 +1392,7 @@ class LLM:
                     attempt=attempt,
                     payload={**payload, "messages": "[REDACTED]"},
                 )
+                self._raise_if_non_retryable_client_error(e)
 
                 if attempt == MAX_RETRIES - 1:
                     raise
@@ -1628,7 +1688,7 @@ class LLM:
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
-            except EmptyCompletionError:
+            except (EmptyCompletionError, ProviderRequestRefusalError):
                 raise
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
@@ -1640,6 +1700,7 @@ class LLM:
                     attempt=attempt,
                     payload={**payload, "messages": "[REDACTED]"},
                 )
+                self._raise_if_non_retryable_client_error(e)
 
                 if self._should_try_alternate_format(
                     e, attempt, tried_alternate_format
@@ -1692,7 +1753,7 @@ class LLM:
             )
             self._validate_judge_choice(response)
             self._update_token_usage(response)
-            self._update_cost(response)
+            self._update_cost(response, model_name=vertex_cfg.model_name)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
@@ -1728,7 +1789,7 @@ class LLM:
             )
             self._validate_judge_choice(response)
             self._update_token_usage(response)
-            self._update_cost(response)
+            self._update_cost(response, model_name=openai_cfg.model_name)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
@@ -2181,7 +2242,7 @@ class LLM:
             )
             self._validate_judge_choice(response)
             self._update_token_usage(response)
-            self._update_cost(response)
+            self._update_cost(response, model_name=vertex_cfg.model_name)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
@@ -2217,7 +2278,7 @@ class LLM:
             )
             self._validate_judge_choice(response)
             self._update_token_usage(response)
-            self._update_cost(response)
+            self._update_cost(response, model_name=openai_cfg.model_name)
             if not response.choices:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content

@@ -1,0 +1,583 @@
+"""FI_SAVED_TAGS_ENABLED, the default-off flag of the saved_tags table (041).
+
+Off (the default): no reader queries or joins ``saved_tags`` and both tag
+endpoints run the Postgres-only edit they ran before 041, with the same request
+checks. On: point reads treat a missing table (UNKNOWN_TABLE, code 60) as "no
+saved tags" and raise every other error; JOIN readers leave the join out while a
+cached probe finds no table; a tag edit saves Postgres first, so a failed
+saved-tags write answers 500 and keeps the Postgres edit.
+
+Offline: fakes stand in for ClickHouse. The real-table behaviour is covered by
+the *_saved_tags*_ch25.py files.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from clickhouse_connect.driver.exceptions import DatabaseError
+from clickhouse_driver.errors import ServerException
+
+from tracer.models.observation_span import ObservationSpan
+from tracer.serializers.observation_span import ObservationSpanSerializer
+from tracer.serializers.trace import TraceSerializer
+from tracer.services.clickhouse import filter_value_reads
+from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
+from tracer.services.clickhouse.v2 import physical_span_detail_reads, saved_tags_writer
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    TraceListQueryBuilderV2,
+)
+from tracer.services.clickhouse.v2.saved_tags_flag import (
+    SAVED_TAGS_FLAG,
+    saved_tags_enabled,
+    saved_tags_joinable,
+)
+from tracer.services.clickhouse.v2.saved_tags_guard import clear_saved_tags_table_cache
+from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
+from tracer.services.clickhouse.v2.saved_tags_writer import SavedTagsError
+from tracer.services.clickhouse.v2.span_reader import CHSpan, CHSpanReader, _ReadScope
+from tracer.services.clickhouse.v2.trace_detail_reads import read_saved_tags
+from tracer.views import observation_span as span_views
+from tracer.views import shared_link as shared_link_views
+from tracer.views import trace as trace_views
+
+PROJECT = "11111111-1111-4111-8111-111111111111"
+TRACE = "33333333-3333-4333-8333-333333333333"
+SPAN = "44444444-4444-4444-8444-444444444444"
+START = datetime(2026, 11, 1, 12, tzinfo=UTC)
+SPAN_TAGS_URL = "/tracer/observation-span/update-tags/"
+UNKNOWN_TABLE = (
+    "Code: 60. DB::Exception: Table test_tfc.saved_tags does not exist. (UNKNOWN_TABLE)"
+)
+MEMORY_LIMIT = (
+    "Code: 241. DB::Exception: Memory limit exceeded. (MEMORY_LIMIT_EXCEEDED)"
+)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_probe_cache():
+    clear_saved_tags_table_cache()
+    yield
+    clear_saved_tags_table_cache()
+
+
+@pytest.fixture
+def flag_off(settings):
+    settings.FI_SAVED_TAGS_ENABLED = False
+
+
+@pytest.fixture
+def flag_on(settings):
+    settings.FI_SAVED_TAGS_ENABLED = True
+
+
+class _ProbeClient:
+    """The saved-tags writer's client as the existence probe sees it."""
+
+    database = "test_tfc"
+
+    def __init__(self, exists: bool):
+        self.exists = exists
+        self.probes = 0
+
+    def query(self, sql, parameters=None, settings=None):
+        assert "system.tables" in sql
+        assert parameters == {"db": "test_tfc", "tbl": "saved_tags"}
+        self.probes += 1
+        return SimpleNamespace(result_rows=[(1 if self.exists else 0,)])
+
+
+@pytest.fixture
+def table(monkeypatch):
+    """Point the probe at a fake client; ``table.exists`` sets the answer."""
+    client = _ProbeClient(exists=True)
+    monkeypatch.setattr(saved_tags_writer, "_get_client", lambda: client)
+    monkeypatch.setattr(saved_tags_writer, "_reset_client", lambda: None)
+    return client
+
+
+# ── the flag ──────────────────────────────────────────────────────────────────
+
+
+def test_flag_is_off_unless_set_and_the_setting_wins_over_the_env(
+    settings, monkeypatch
+):
+    settings.FI_SAVED_TAGS_ENABLED = None
+    monkeypatch.delenv(SAVED_TAGS_FLAG, raising=False)
+    assert saved_tags_enabled() is False
+    for value, expected in [("true", True), ("1", True), ("0", False), ("", False)]:
+        monkeypatch.setenv(SAVED_TAGS_FLAG, value)
+        assert saved_tags_enabled() is expected
+    settings.FI_SAVED_TAGS_ENABLED = False
+    monkeypatch.setenv(SAVED_TAGS_FLAG, "true")
+    assert saved_tags_enabled() is False
+    settings.FI_SAVED_TAGS_ENABLED = True
+    monkeypatch.setenv(SAVED_TAGS_FLAG, "false")
+    assert saved_tags_enabled() is True
+
+
+def test_joinable_needs_the_flag_and_the_table_and_caches_the_probe(settings, table):
+    settings.FI_SAVED_TAGS_ENABLED = False
+    assert saved_tags_joinable() is False
+    assert table.probes == 0
+
+    settings.FI_SAVED_TAGS_ENABLED = True
+    table.exists = False
+    assert saved_tags_joinable() is False
+    table.exists = True
+    assert saved_tags_joinable() is False  # cached for 60 s
+    assert table.probes == 1
+    clear_saved_tags_table_cache()
+    assert saved_tags_joinable() is True
+
+
+def test_a_probe_that_cannot_run_keeps_the_ingested_sql(flag_on, monkeypatch):
+    def broken():
+        raise ConnectionRefusedError("clickhouse down")
+
+    monkeypatch.setattr(saved_tags_writer, "_get_client", broken)
+    monkeypatch.setattr(saved_tags_writer, "_reset_client", lambda: None)
+    assert saved_tags_joinable() is False
+
+
+# ── the span reader ───────────────────────────────────────────────────────────
+
+
+class _SpanClient:
+    """Records every query. A ``saved_tags`` query raises ``saved_error`` when
+    set, else answers ``saved_rows``; any other query answers no rows."""
+
+    def __init__(self, saved_rows=(), saved_error=None):
+        self.sql: list[str] = []
+        self.saved_rows = list(saved_rows)
+        self.saved_error = saved_error
+
+    def query(self, sql, parameters=None, settings=None):
+        self.sql.append(sql)
+        if "FROM saved_tags" in sql:
+            if self.saved_error is not None:
+                raise self.saved_error
+            return SimpleNamespace(result_rows=self.saved_rows)
+        return SimpleNamespace(result_rows=[])
+
+
+def _reader(client) -> CHSpanReader:
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = client
+    return reader
+
+
+def _span(tags='["ingested"]') -> CHSpan:
+    return CHSpan(
+        id=SPAN,
+        project_id=PROJECT,
+        trace_id=TRACE,
+        parent_span_id="",
+        name="llm.call",
+        observation_type="llm",
+        operation_name="chat",
+        start_time=START,
+        end_time=START + timedelta(seconds=1),
+        latency_ms=1000,
+        model="gpt",
+        provider="openai",
+        prompt_tokens=1,
+        completion_tokens=1,
+        total_tokens=2,
+        cost=0.0,
+        status="OK",
+        status_message="",
+        org_id=None,
+        project_version_id=None,
+        end_user_id=None,
+        trace_session_id=None,
+        prompt_version_id=None,
+        prompt_label_id=None,
+        custom_eval_config_id=None,
+        input="hi",
+        output="hello",
+        tags=tags,
+        span_events="",
+        metadata="{}",
+        resource_attrs="{}",
+        attributes_extra="{}",
+        trace_name="trace",
+    )
+
+
+def _hydrate(client):
+    return _reader(client)._hydrate_chspans(
+        [_span()], scope=_ReadScope.of(project_id=PROJECT)
+    )
+
+
+def test_flag_off_span_reads_send_no_saved_tags_sql(flag_off):
+    client = _SpanClient(saved_error=AssertionError("saved_tags was read"))
+    assert _hydrate(client)[0].tags == '["ingested"]'
+    reader = _reader(client)
+    reader.export_fields_by_ids([SPAN], {"tags"}, project_id=PROJECT)
+    reader.child_tree_spans_by_trace_ids([TRACE], project_id=PROJECT)
+    assert client.sql, "the export and child-tree reads ran"
+    assert not any("saved_tags" in sql for sql in client.sql)
+
+
+def test_flag_on_span_reads_overlay_the_saved_tags(flag_on):
+    client = _SpanClient(saved_rows=[(SPAN, '["saved"]', 0, PROJECT, START)])
+    assert _hydrate(client)[0].tags == '["saved"]'
+    reader = _reader(client)
+    reader.export_fields_by_ids([SPAN], {"tags"}, project_id=PROJECT)
+    reader.child_tree_spans_by_trace_ids([TRACE], project_id=PROJECT)
+    assert sum("saved_tags_project" in sql for sql in client.sql) == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [DatabaseError(UNKNOWN_TABLE), ServerException("missing table", code=60)],
+    ids=["http-message", "native-code"],
+)
+def test_flag_on_missing_table_reads_the_ingested_tags(flag_on, error):
+    assert _hydrate(_SpanClient(saved_error=error))[0].tags == '["ingested"]'
+
+
+def test_flag_on_other_saved_tags_errors_are_raised(flag_on):
+    with pytest.raises(DatabaseError, match="MEMORY_LIMIT"):
+        _hydrate(_SpanClient(saved_error=DatabaseError(MEMORY_LIMIT)))
+
+
+# ── span detail, trace detail and shared links ───────────────────────────────
+
+
+def _analytics(error=None, rows=()):
+    analytics = MagicMock()
+    if error is not None:
+        analytics.execute_ch_query.side_effect = error
+    else:
+        analytics.execute_ch_query.return_value = SimpleNamespace(data=list(rows))
+    return analytics
+
+
+def test_point_reads_send_nothing_with_the_flag_off(flag_off, monkeypatch):
+    analytics = _analytics(error=AssertionError("saved_tags was read"))
+    row = {"id": SPAN, "project_id": PROJECT, "tags": '["ingested"]'}
+    physical_span_detail_reads._overlay_saved_tags(analytics, row)
+    assert row["tags"] == '["ingested"]'
+    assert (
+        read_saved_tags(
+            analytics=analytics,
+            project_id=PROJECT,
+            entity_type="span",
+            entity_ids=[SPAN],
+        )
+        == {}
+    )
+    analytics.execute_ch_query.assert_not_called()
+
+    from tracer.services.clickhouse.v2 import query_service
+
+    monkeypatch.setattr(
+        query_service,
+        "V2AnalyticsQueryService",
+        MagicMock(side_effect=AssertionError("saved_tags was read")),
+    )
+    spans = [{"id": SPAN, "tags": ["ingested"]}]
+    assert shared_link_views._apply_saved_shared_tags(TRACE, PROJECT, spans) is None
+    assert spans == [{"id": SPAN, "tags": ["ingested"]}]
+
+
+def test_point_reads_treat_a_missing_table_as_no_saved_tags(flag_on, monkeypatch):
+    missing = ServerException("missing table", code=60)
+    row = {"id": SPAN, "project_id": PROJECT, "tags": '["ingested"]'}
+    physical_span_detail_reads._overlay_saved_tags(_analytics(error=missing), row)
+    assert row["tags"] == '["ingested"]'
+    assert (
+        read_saved_tags(
+            analytics=_analytics(error=missing),
+            project_id=PROJECT,
+            entity_type="trace",
+            entity_ids=[TRACE],
+        )
+        == {}
+    )
+
+    from tracer.services.clickhouse.v2 import query_service
+
+    service = MagicMock()
+    service.return_value.execute_ch_query.side_effect = missing
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", service)
+    spans = [{"id": SPAN, "tags": ["ingested"]}]
+    assert shared_link_views._apply_saved_shared_tags(TRACE, PROJECT, spans) is None
+    assert spans == [{"id": SPAN, "tags": ["ingested"]}]
+
+
+def test_point_reads_raise_other_errors_with_the_flag_on(flag_on):
+    row = {"id": SPAN, "project_id": PROJECT, "tags": '["ingested"]'}
+    with pytest.raises(ServerException):
+        physical_span_detail_reads._overlay_saved_tags(
+            _analytics(error=ServerException("memory", code=241)), row
+        )
+
+
+# ── JOIN readers: trace list, trace tag filter, tag suggestions ──────────────
+
+_INGESTED_SELECT = "ifNull(nullIf(latest_trace_tags, ''), '[]') AS trace_tags"
+
+
+def _time_filter():
+    return {
+        "column_id": "created_at",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [
+                (START - timedelta(days=1)).isoformat(),
+                (START + timedelta(days=1)).isoformat(),
+            ],
+        },
+    }
+
+
+def _trace_list_sql():
+    builder = TraceListQueryBuilderV2(project_id=PROJECT, filters=[_time_filter()])
+    return builder._trace_tags_select_sql(), builder._trace_tags_join_sql()
+
+
+def _filter_sql():
+    builder = ClickHouseFilterBuilderV2(project_id=PROJECT)
+    latest = builder._native_trace_tags_latest_sql()
+    condition = builder._build_native_trace_tags_condition("array", "contains", ["a"])
+    return builder, latest, condition
+
+
+_OBJECT_NAME_MATCH = "JSONExtractString(latest_json_item_0, 'name')"
+
+
+def test_flag_off_join_readers_keep_the_ingested_sql(flag_off, table):
+    select, join = _trace_list_sql()
+    assert select == _INGESTED_SELECT
+    assert "saved_tags" not in join
+
+    builder, latest, condition = _filter_sql()
+    assert latest == ClickHouseFilterBuilder._native_trace_tags_latest_sql(builder)
+    assert "saved_tags" not in condition and _OBJECT_NAME_MATCH not in condition
+
+    assert "saved_tags" not in filter_value_reads._latest_span_value_cte("tags")
+    assert filter_value_reads._system_value_expression("tag") == (
+        "arrayJoin(JSONExtract(latest_spans.raw_value, 'Array(String)'))",
+        "",
+    )
+    assert table.probes == 0
+
+
+def test_flag_on_missing_table_leaves_every_join_out(flag_on, table):
+    table.exists = False
+    select, join = _trace_list_sql()
+    assert select == _INGESTED_SELECT
+    assert "saved_tags" not in join
+
+    _, latest, condition = _filter_sql()
+    assert "saved_tags" not in latest and "saved_tags" not in condition
+    assert "saved_tags" not in filter_value_reads._latest_span_value_cte("tags")
+    assert table.probes == 1  # one probe, cached for every reader
+
+
+def test_flag_on_table_present_joins_the_saved_tags(flag_on, table):
+    select, join = _trace_list_sql()
+    assert "saved_trace_tags_id" in select
+    assert "FROM saved_tags" in join
+
+    _, latest, condition = _filter_sql()
+    assert "FROM saved_tags" in latest and _OBJECT_NAME_MATCH in condition
+    assert "FROM saved_tags" in filter_value_reads._latest_span_value_cte("tags")
+    expression, _ = filter_value_reads._system_value_expression("tag")
+    assert "JSONExtractString(tag_item, 'name')" in expression
+
+
+def test_trace_list_select_and_join_agree_when_the_table_appears(flag_on, table):
+    table.exists = False
+    builder = TraceListQueryBuilderV2(project_id=PROJECT, filters=[_time_filter()])
+    select = builder._trace_tags_select_sql()
+    table.exists = True
+    clear_saved_tags_table_cache()
+    # Decided once per builder: the join matches the select built before.
+    assert select == _INGESTED_SELECT
+    assert "saved_tags" not in builder._trace_tags_join_sql()
+
+
+# ── trace list row tags ───────────────────────────────────────────────────────
+
+
+def test_trace_list_row_tags_are_unchanged_with_the_flag_off(flag_off):
+    assert trace_views._trace_list_row_tags({"trace_tags": '["a"]'}) == '["a"]'
+    assert trace_views._trace_list_row_tags({"trace_tags": None}) == []
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            '["a", {"name": "b", "color": "#abc"}]',
+            ["a", {"name": "b", "color": "#abc"}],
+        ),
+        ('["prod", ""]', ["prod", ""]),
+        ('[1, "x"]', [1, "x"]),
+        ('{"a": 1}', []),
+        ("not json", []),
+        (None, []),
+    ],
+    ids=["tag-items", "blank-name", "number", "object", "not-json", "none"],
+)
+def test_flag_on_ingested_tags_are_kept_as_ingested(flag_on, raw, expected):
+    assert parse_ingested_tags(raw) == expected
+    assert trace_views._trace_list_row_tags({"trace_tags": raw}) == expected
+
+
+# ── serializers and the two tag endpoints ─────────────────────────────────────
+
+
+@pytest.fixture
+def pg_span(db, project, trace):
+    """A Postgres span, with no ClickHouse copy (the conftest fixture seeds one)."""
+    return ObservationSpan.objects.create(
+        id="span_saved_tags_flag",
+        project=project,
+        trace=trace,
+        name="Span",
+        observation_type="llm",
+        start_time=START,
+        end_time=START + timedelta(seconds=1),
+        tags=[],
+    )
+
+
+@pytest.fixture
+def writes(monkeypatch):
+    """Record each saved-tags write with the Postgres tags at that moment."""
+    calls: list[dict] = []
+
+    def record(**kwargs):
+        model = (
+            ObservationSpan if kwargs["entity_type"] == "span" else trace_views.Trace
+        )
+        manager = getattr(model, "no_workspace_objects", model.objects)
+        row = manager.filter(id=kwargs["entity_id"]).first()
+        calls.append({**kwargs, "postgres_tags": row.tags if row else None})
+
+    monkeypatch.setattr(span_views, "write_saved_tags", record)
+    monkeypatch.setattr(trace_views, "write_saved_tags", record)
+    return calls
+
+
+@pytest.fixture
+def failing_writes(monkeypatch):
+    def fail(**kwargs):
+        raise SavedTagsError("saved tags could not be written")
+
+    monkeypatch.setattr(span_views, "write_saved_tags", fail)
+    monkeypatch.setattr(trace_views, "write_saved_tags", fail)
+
+
+@pytest.fixture
+def no_clickhouse_lookup(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("a ClickHouse tenancy lookup ran")
+
+    monkeypatch.setattr(span_views, "span_project_in_scope", refuse)
+    monkeypatch.setattr(trace_views, "trace_project_in_scope", refuse)
+
+
+def _tag_span(client, span_id, tags):
+    return client.post(SPAN_TAGS_URL, {"span_id": span_id, "tags": tags}, format="json")
+
+
+def _tag_trace(client, trace_id, tags):
+    return client.patch(
+        f"/tracer/trace/{trace_id}/tags/", {"tags": tags}, format="json"
+    )
+
+
+@pytest.mark.django_db
+def test_flag_off_serializers_keep_tags_writable(flag_off, trace, pg_span):
+    assert TraceSerializer(trace).fields["tags"].read_only is False
+    assert ObservationSpanSerializer(pg_span).fields["tags"].read_only is False
+
+
+@pytest.mark.django_db
+def test_flag_on_serializers_take_tags_on_create_only(flag_on, trace, pg_span):
+    assert TraceSerializer().fields["tags"].read_only is False
+    assert TraceSerializer(trace).fields["tags"].read_only is True
+    assert ObservationSpanSerializer(pg_span).fields["tags"].read_only is True
+
+
+@pytest.mark.django_db
+def test_flag_off_endpoints_are_postgres_only_with_the_old_checks(
+    flag_off, auth_client, trace, pg_span, writes, no_clickhouse_lookup
+):
+    # The span endpoint took any list before 041, objects included.
+    response = _tag_span(auth_client, pg_span.id, [{"name": "a"}, "b"])
+    assert response.status_code == 200, response.content
+    pg_span.refresh_from_db()
+    assert pg_span.tags == [{"name": "a"}, "b"]
+    assert _tag_span(auth_client, pg_span.id, "a").status_code == 400
+    # A span with no Postgres row is not found, with no ClickHouse lookup.
+    assert _tag_span(auth_client, "span_unknown", ["a"]).status_code == 400
+
+    # The trace endpoint took a list of non-blank strings (numbers as text).
+    response = _tag_trace(auth_client, trace.id, [1, "x"])
+    assert response.status_code == 200, response.content
+    trace.refresh_from_db()
+    assert trace.tags == ["1", "x"]
+    assert _tag_trace(auth_client, trace.id, [{"name": "a"}]).status_code == 400
+    assert _tag_trace(auth_client, trace.id, [""]).status_code == 400
+    assert writes == []
+
+
+@pytest.mark.django_db
+def test_flag_on_edits_save_postgres_first_then_the_saved_tags(
+    flag_on, auth_client, trace, pg_span, writes
+):
+    tags = ["a", {"name": "b", "color": "#abc"}]
+    assert _tag_span(auth_client, pg_span.id, tags).status_code == 200
+    assert _tag_trace(auth_client, trace.id, tags).status_code == 200
+
+    span_write, trace_write = writes
+    assert span_write["entity_type"] == "span"
+    assert span_write["entity_id"] == pg_span.id
+    assert span_write["tags"] == span_write["postgres_tags"] == tags
+    assert trace_write["entity_type"] == "trace"
+    assert trace_write["entity_id"] == str(trace.id)
+    assert trace_write["tags"] == trace_write["postgres_tags"] == tags
+
+
+@pytest.mark.django_db
+def test_flag_on_failed_saved_tags_write_is_500_and_keeps_postgres(
+    flag_on, auth_client, trace, pg_span, failing_writes
+):
+    assert _tag_span(auth_client, pg_span.id, ["kept"]).status_code == 500
+    pg_span.refresh_from_db()
+    assert pg_span.tags == ["kept"]
+
+    assert _tag_trace(auth_client, trace.id, ["kept"]).status_code == 500
+    trace.refresh_from_db()
+    assert trace.tags == ["kept"]
+
+
+@pytest.mark.django_db
+def test_flag_on_refused_tags_are_400_and_write_nothing(
+    flag_on, auth_client, trace, pg_span, writes
+):
+    assert _tag_span(auth_client, pg_span.id, [1]).status_code == 400
+    assert (
+        _tag_trace(auth_client, trace.id, [{"name": "a", "size": "s"}]).status_code
+        == 400
+    )
+    pg_span.refresh_from_db()
+    trace.refresh_from_db()
+    assert pg_span.tags == [] and trace.tags == []
+    assert writes == []

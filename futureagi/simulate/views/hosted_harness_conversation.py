@@ -49,6 +49,7 @@ from simulate.services.hosted_harness_conversation import (
 )
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -146,18 +147,32 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
 
     @validated_request(
         request_serializer=HarnessConversationRerunSerializer,
-        responses={202: HarnessConversationRunStatusSerializer},
+        responses={
+            202: HarnessConversationRunStatusSerializer,
+            402: ApiTextErrorResponseSerializer,
+        },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"])
-    @swagger_auto_schema(responses={202: HarnessConversationRunStatusSerializer})
+    @swagger_auto_schema(
+        responses={
+            202: HarnessConversationRunStatusSerializer,
+            402: ApiTextErrorResponseSerializer,
+        }
+    )
     def rerun(self, request, pk=None):
         from simulate.services.evidence_drafts import refuse_for_drafting_job
-        from simulate.services.harness_provider import get_harness_provider
+        from simulate.services.harness_provider import (
+            call_usage_response,
+            get_harness_provider,
+        )
         from simulate.services.harness_versioning.drafts import drafts_apply
 
         job = self._conversation.job
         refuse_for_drafting_job(job)
+        refusal = call_usage_response(job=job)
+        if refusal is not None:
+            return refusal
         try:
             promote_latest_checkpoint(self._conversation)
         except HostedHarnessError as exc:

@@ -145,10 +145,16 @@ const StackBarChart = ({
       >
         {visibleSeries.length > 1 && (
           <Button
-            variant={!notAllSelected ? "contained" : "outlined"}
-            color={!notAllSelected ? "primary" : "secondary"}
+            variant="outlined"
+            color="inherit"
             size="small"
+            aria-pressed={!notAllSelected}
             onClick={() => clickAllLegend(!notAllSelected)}
+            sx={{
+              borderColor: !notAllSelected ? "text.primary" : "divider",
+              bgcolor: !notAllSelected ? "action.selected" : "transparent",
+              color: !notAllSelected ? "text.primary" : "text.secondary",
+            }}
           >
             All
           </Button>

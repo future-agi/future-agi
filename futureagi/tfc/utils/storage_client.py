@@ -22,20 +22,25 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from urllib.parse import SplitResult, unquote, urlparse, urlsplit
 
-import certifi
-import idna
 import structlog
 import urllib3
 from minio import Minio
-from minio.error import S3Error
-from requests.utils import (
-    get_auth_from_url,
-    get_environ_proxies,
-    prepend_scheme_if_needed,
-    select_proxy,
-)
+from minio.error import MinioException, S3Error
 
 from tfc.utils.ssrf_guard import run_before_deadline
+from tfc.utils.storage_config import (
+    _parse_endpoint as _parse_endpoint,
+)
+from tfc.utils.storage_config import (
+    _split_endpoint as _split_endpoint,
+)
+from tfc.utils.storage_config import (
+    resolve_media_credentials,
+    resolve_storage_config,
+)
+from tfc.utils.storage_config import (
+    storage_http_client as _storage_http_client,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -47,68 +52,6 @@ DEFAULT_PRESIGN_EXPIRY = timedelta(minutes=15)
 _MAX_PRESIGN_EXPIRY = timedelta(days=7)
 _client = None
 _presign_clients: dict[str, Minio] = {}
-
-
-_ENDPOINT_ERROR = "Storage endpoint must be a host[:port] or an HTTP(S) URL"
-
-
-def _split_endpoint(raw_endpoint: str):
-    """(urlsplit result, whether a scheme was given) for an endpoint setting.
-
-    Surrounding whitespace is not part of the setting: a value read from a
-    secret file or a YAML block scalar ends in a newline.
-    """
-    endpoint = raw_endpoint.strip() if isinstance(raw_endpoint, str) else ""
-    if not endpoint or any(c.isspace() for c in endpoint):
-        raise ValueError(_ENDPOINT_ERROR)
-    has_scheme = "://" in endpoint
-    return urlsplit(endpoint if has_scheme else "//" + endpoint), has_scheme
-
-
-def _parse_endpoint(raw_endpoint: str) -> tuple[str, bool | None]:
-    """Parse a storage authority, optionally prefixed by HTTP(S).
-
-    A bare host:port is not a URL scheme. Only the authority is used: anything
-    after it (a trailing slash, a path prefix, a query or fragment) is
-    ignored, as it always was. Minio addresses buckets at the endpoint's root,
-    and generated object URLs are path-style at the root of MINIO_URL's
-    authority, a shape own_bucket_path recognises.
-    Reject what cannot name a usable authority (an empty host, credentials,
-    a scheme other than HTTP(S), a bad port) rather than deferring it to the
-    first network request. Never include configuration in the error.
-    """
-    error = _ENDPOINT_ERROR
-    try:
-        parsed, has_scheme = _split_endpoint(raw_endpoint)
-        if (
-            (has_scheme and parsed.scheme not in ("http", "https"))
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-            or parsed.netloc.endswith(":")
-            or parsed.port == 0
-        ):
-            raise ValueError(error)
-        host = parsed.hostname
-        if ":" in host:
-            ipaddress.IPv6Address(host)
-            host = f"[{host}]"
-        else:
-            # Public MinIO hosts may be internationalized even when the SDK
-            # connects to an ASCII internal endpoint. Validate the IDNA form;
-            # the SDK connection and server_reachable_url's host comparison use
-            # it. Generated object URLs keep the configured form instead (see
-            # _configured_authority).
-            if not host.isascii():
-                host = idna.encode(host, uts46=True).decode("ascii")
-            if any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-._" for c in host):
-                raise ValueError(error)
-            if not host.strip("."):
-                raise ValueError(error)
-    except ValueError:
-        raise ValueError(error) from None
-    authority = f"{host}:{parsed.port}" if parsed.port is not None else host
-    return authority, parsed.scheme == "https" if has_scheme else None
 
 
 def _configured_authority(raw_endpoint: str) -> tuple[str, bool | None]:
@@ -138,98 +81,23 @@ def public_base_url(raw_endpoint: str) -> str:
     return f"{parsed.scheme}://{base}" if has_scheme else base
 
 
-def _is_loopback(host: str | None) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
-def _environment_proxy(url: str) -> str | None:
-    """The proxy the environment names for url, or None to connect directly.
-
-    It is picked the way requests picks it: HTTPS_PROXY or HTTP_PROXY by the
-    URL's scheme, then ALL_PROXY, in either case. The request goes direct when
-    NO_PROXY names its host or a domain suffix of it (optionally with its
-    port), its IPv4 address or a CIDR range holding it, or is exactly "*".
-    Unlike requests, loopback is always direct, as in Go's proxy selection:
-    no proxy can reach this machine's loopback, where Standalone runs MinIO.
-    """
-    if _is_loopback(urlparse(url).hostname):
-        return None
-    proxy = select_proxy(url, get_environ_proxies(url))
-    return prepend_scheme_if_needed(proxy, "http") if proxy else None
-
-
-class _EnvironmentProxyPoolManager(urllib3.PoolManager):
-    """Sends each request through the proxy the environment names for its URL.
-
-    Minio's own transport ignores HTTP_PROXY and NO_PROXY. The choice is made
-    per request because Minio does not always connect to the configured
-    endpoint: on AWS it connects to <bucket>.s3.<region>.amazonaws.com, and
-    NO_PROXY has to match that host, as it does for requests.
-    """
-
-    def __init__(self, **connection_pool_kw):
-        super().__init__(**connection_pool_kw)
-        self._through: dict[str, urllib3.ProxyManager] = {}
-
-    def urlopen(self, method, url, redirect=True, **kw):
-        # Storage answers are never followed elsewhere: a redirect comes back
-        # to the SDK as the response it is, whatever the caller asked for.
-        del redirect
-        proxy = _environment_proxy(url)
-        if proxy is None:
-            return super().urlopen(method, url, redirect=False, **kw)
-        return self._proxy_manager(proxy).urlopen(method, url, redirect=False, **kw)
-
-    def _proxy_manager(self, proxy: str) -> urllib3.ProxyManager:
-        if proxy not in self._through:
-            username, password = get_auth_from_url(proxy)
-            auth = f"{username}:{password}" if username else None
-            # setdefault, so threads racing on the first request share one.
-            self._through.setdefault(
-                proxy,
-                urllib3.ProxyManager(
-                    proxy,
-                    proxy_headers=auth and urllib3.make_headers(proxy_basic_auth=auth),
-                    **self.connection_pool_kw,
-                ),
-            )
-        return self._through[proxy]
-
-    def clear(self):
-        super().clear()
-        for manager in self._through.values():
-            manager.clear()
-
-
 def storage_http_client(
     timeout: urllib3.Timeout | None = None,
     retries: urllib3.Retry | None = None,
 ) -> urllib3.PoolManager:
-    # Minio's settings for its own transport (minio.api.Minio.__init__), so the
-    # proxy changes only the route: the same timeouts, retries and trusted CAs.
-    # A caller with its own client may pass shorter timeouts and fewer retries.
-    if timeout is None:
-        timeout = urllib3.Timeout(connect=300, read=300)
-    if retries is None:
-        retries = urllib3.Retry(
-            total=5, backoff_factor=0.2, status_forcelist=[500, 502, 503, 504]
-        )
-    return _EnvironmentProxyPoolManager(
-        timeout=timeout,
-        maxsize=10,
-        cert_reqs="CERT_REQUIRED",
-        ca_certs=os.environ.get("SSL_CERT_FILE") or certifi.where(),
-        retries=retries,
-    )
+    # Preserve ordinary media's existing timeouts, retries and proxy/CA policy.
+    # A caller with its own client may pass shorter timeouts and fewer retries;
+    # they replace the pool defaults before any connection pool exists.
+    http = _storage_http_client(connect_timeout=300, read_timeout=300, retries=5)
+    if timeout is not None:
+        http.connection_pool_kw["timeout"] = timeout
+    if retries is not None:
+        http.connection_pool_kw["retries"] = retries
+    return http
 
 
 def get_storage_client() -> Minio:
-    """Return a Minio client pointing at S3, MinIO, or GCS."""
+    """Return the ordinary-media client; never use it for private attachments."""
     global _client
     if _client is None:
         _client = build_storage_client(storage_http_client())
@@ -240,37 +108,16 @@ def build_storage_client(http_client: urllib3.PoolManager) -> Minio:
     """A new, uncached Minio client for STORAGE_BACKEND over http_client.
 
     Same endpoint, credentials and region as get_storage_client(); only the
-    transport is the caller's.
+    transport is the caller's. Never use it for private attachments.
     """
-    if STORAGE_BACKEND == "gcs":
-        return Minio(
-            "storage.googleapis.com",
-            access_key=os.getenv("GCS_HMAC_ACCESS_KEY", ""),
-            secret_key=os.getenv("GCS_HMAC_SECRET_KEY", ""),
-            region=os.getenv("MINIO_REGION") or "auto",
-            secure=True,
-            http_client=http_client,
-        )
-
-    raw_endpoint = os.getenv("S3_ENDPOINT") or os.getenv(
-        "S3_ENDPOINT_URL", "s3.amazonaws.com"
-    )
-    host, scheme_hint = _parse_endpoint(raw_endpoint)
-
-    secure_env = os.getenv("S3_SECURE")
-    if secure_env is not None:
-        secure = secure_env.lower() == "true"
-    elif scheme_hint is not None:
-        secure = scheme_hint
-    else:
-        secure = STORAGE_BACKEND == "s3"
-
+    config = resolve_storage_config(backend=STORAGE_BACKEND)
+    credentials = resolve_media_credentials(STORAGE_BACKEND)
     return Minio(
-        host,
-        access_key=os.getenv("S3_ACCESS_KEY") or os.getenv("AWS_ACCESS_KEY_ID", ""),
-        secret_key=os.getenv("S3_SECRET_KEY") or os.getenv("AWS_SECRET_ACCESS_KEY", ""),
-        region=os.getenv("S3_REGION") or os.getenv("AWS_DEFAULT_REGION", ""),
-        secure=secure,
+        config.endpoint,
+        access_key=credentials.access_key,
+        secret_key=credentials.secret_key,
+        region=config.region,
+        secure=config.secure,
         http_client=http_client,
     )
 
@@ -280,6 +127,8 @@ def reset_storage_client():
     global _client
     _client = None
     _presign_clients.clear()
+    _verified_buckets.clear()
+    _checked_bucket_policies.clear()
 
 
 def _get_presign_storage_client() -> Minio:
@@ -779,6 +628,7 @@ PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 
 # Buckets whose anonymous policy this process has already checked.
 _checked_bucket_policies: set[str] = set()
+_verified_buckets: set[str] = set()
 
 
 def _anonymous_read_statement(bucket_name: str) -> dict:
@@ -919,32 +769,45 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
     if STORAGE_BACKEND == "gcs":
         # GCS buckets are pre-created via Terraform with IAM — skip
         return
-    if not client.bucket_exists(bucket_name):
-        try:
-            client.make_bucket(bucket_name)
-        except S3Error as exc:
-            # Another worker created it between the check and here. Only this
-            # code means ours: BucketAlreadyExists is someone else's bucket.
-            if exc.code != "BucketAlreadyOwnedByYou":
-                raise
-        policy = {
-            "Version": "2012-10-17",
-            "Statement": [
-                _anonymous_read_statement(bucket_name),
-                _private_objects_statement(bucket_name),
-            ],
-        }
-        try:
-            client.set_bucket_policy(bucket_name, json.dumps(policy))
-        except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
-            logger.warning(
-                "storage_bucket_policy_create_failed",
-                bucket=bucket_name,
-                error=str(exc),
-            )
-            return
-        _checked_bucket_policies.add(bucket_name)
+    if bucket_name in _verified_buckets and (
+        STORAGE_BACKEND != "minio" or bucket_name in _checked_bucket_policies
+    ):
         return
+    if bucket_name not in _verified_buckets:
+        if not client.bucket_exists(bucket_name):
+            try:
+                client.make_bucket(bucket_name)
+            except S3Error as exc:
+                # Another worker created it between the check and here. Only this
+                # code means ours: BucketAlreadyExists is someone else's bucket.
+                if exc.code != "BucketAlreadyOwnedByYou":
+                    raise
+            _verified_buckets.add(bucket_name)
+            policy = {
+                "Version": "2012-10-17",
+                "Statement": [
+                    _anonymous_read_statement(bucket_name),
+                    _private_objects_statement(bucket_name),
+                ],
+            }
+            try:
+                client.set_bucket_policy(bucket_name, json.dumps(policy))
+            except (
+                MinioException,
+                urllib3.exceptions.HTTPError,
+                OSError,
+                RuntimeError,
+                ValueError,
+            ) as exc:
+                logger.warning(
+                    "storage_bucket_policy_create_failed",
+                    bucket=bucket_name,
+                    error=str(exc),
+                )
+                return
+            _checked_bucket_policies.add(bucket_name)
+            return
+        _verified_buckets.add(bucket_name)
     # MinIO only: an operator's own S3 bucket policy is theirs. Once per process,
     # counted only when the policy is known to be as tight as it gets.
     if (
@@ -971,7 +834,13 @@ def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> 
         if _tighten_existing_bucket_policy(client, target_bucket):
             _checked_bucket_policies.add(target_bucket)
             return True
-    except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+    except (
+        MinioException,
+        urllib3.exceptions.HTTPError,
+        OSError,
+        RuntimeError,
+        ValueError,
+    ) as exc:
         logger.warning(
             "storage_bucket_policy_startup_tighten_failed",
             bucket=target_bucket,
