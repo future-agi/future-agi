@@ -35,7 +35,7 @@ from simulate.pydantic_schemas.evidence_import import (
     StoredTurn,
 )
 from simulate.selectors.dataset_evidence import dataset_evidence, text_evidence
-from simulate.utils.transcript_parse import ParsedTranscript
+from simulate.utils.transcript_parse import ParsedTranscript, ParsedTurn
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import (
@@ -48,6 +48,7 @@ from tracer.selectors.observe_evidence import (
     traces_in_sessions,
 )
 from tracer.utils.pii_scrubber import (
+    STRADDLE_CHARS,
     PiiFinding,
     cut_clear,
     find_pii,
@@ -79,6 +80,9 @@ DRAFT_BATCH = 20
 # on each read: about 45 microseconds a character on the shared dev box
 # (8 vCPU, batched), so this keeps a read near 2.6 s.
 MAX_IMPORT_CHARS = 60_000
+# Safety margin kept past each transcript's share of MAX_IMPORT_CHARS before PII
+# analysis so values near the cut boundary stay intact while bounding scanner input.
+PRE_REDACT_MARGIN = STRADDLE_CHARS * 2
 # Findings one bundle lists; the rest are counted.
 MAX_FINDINGS = 1000
 # The longest line of the evidence document a builder reads.
@@ -820,28 +824,35 @@ def current_evidence(
 def stored_transcripts(
     named: list[tuple[str, ParsedTranscript]],
 ) -> tuple[list[StoredTranscript], StoredRedaction]:
-    """Named transcripts as an import stores them: every value redaction finds, in
-    the text and in the name, replaced with its token, then each cut to its equal
-    share of the import's budget. Redacted whole first, so a cut can never leave
-    part of a value (a card number split at one of its spaces) where redaction no
-    longer recognises it. Nothing unredacted is returned."""
+    """Named transcripts as an import stores them: each transcript is pre-trimmed
+    at whitespace boundaries to its share of the import's budget plus a safety
+    margin before PII analysis, every value redaction finds in the text and name
+    is replaced with its token, and each transcript is then finalized to its exact
+    equal share. Nothing unredacted is returned."""
     share = MAX_IMPORT_CHARS // max(1, len(named))
-    texts = [name for name, _ in named] + [
-        turn.text for _, parsed in named for turn in parsed.turns
+    budgeted = [(name, *_pre_cut_transcript(parsed, share)) for name, parsed in named]
+    texts = [name for name, *_ in budgeted] + [
+        turn.text for _, parsed, _, _ in budgeted for turn in parsed.turns
     ]
     found, method, reason = _analysed(texts)
     redacted = iter(
         [redact(text, hits) for text, hits in zip(texts, found, strict=True)]
     )
-    names = [next(redacted) for _ in named]
+    names = [next(redacted) for _ in budgeted]
     clean = [
-        replace(
-            parsed,
-            turns=tuple(replace(turn, text=next(redacted)) for turn in parsed.turns),
+        (
+            replace(
+                parsed,
+                turns=tuple(
+                    replace(turn, text=next(redacted)) for turn in parsed.turns
+                ),
+            ),
+            pre_truncated,
+            pre_omitted,
         )
-        for _, parsed in named
+        for _, parsed, pre_truncated, pre_omitted in budgeted
     ]
-    cut = [_cut_transcript(parsed, share) for parsed in clean]
+    cut = [_cut_transcript(parsed, share) for parsed, _, _ in clean]
     stored = [
         StoredTranscript(
             name=name,
@@ -849,14 +860,77 @@ def stored_transcripts(
                 StoredTurn(role=turn.role, text=turn.text, truncated=turn.truncated)
                 for turn in source.turns
             ],
-            turns_truncated=source.turns_truncated,
-            turns_omitted=source.turns_omitted,
+            turns_truncated=source.turns_truncated or pre_truncated,
+            turns_omitted=source.turns_omitted + pre_omitted,
             left_out=parsed.left_out,
         )
-        for name, source, parsed in zip(names, cut, clean, strict=True)
+        for name, source, (parsed, pre_truncated, pre_omitted) in zip(
+            names, cut, clean, strict=True
+        )
     ]
     total = sum(len(hits) for hits in found)
     return stored, StoredRedaction(method=method, reason=reason, total=total)
+
+
+def _trim_to_whitespace(text: str, limit: int) -> str:
+    """Cut ``text`` to at most ``limit`` characters at a whitespace boundary so
+    no token at the cut point is split before PII redaction."""
+    if len(text) <= limit:
+        return text
+    if limit <= 0:
+        return ""
+    prefix = text[:limit]
+    if text[limit].isspace():
+        return prefix.rstrip()
+    trimmed = _to_whitespace(prefix)
+    return trimmed or prefix
+
+
+def _pre_cut_transcript(
+    parsed: ParsedTranscript, share: int
+) -> tuple[ParsedTranscript, bool, int]:
+    """Trim ``parsed`` to ``share + PRE_REDACT_MARGIN`` characters at whitespace
+    boundaries (preserving head and tail turns like ``_cut_turns``) before PII
+    analysis. Small transcripts within the budget are returned unchanged."""
+    budget = share + PRE_REDACT_MARGIN
+    turns = parsed.turns
+    if sum(len(turn.text) for turn in turns) <= budget:
+        return parsed, False, 0
+    if len(turns) == 1:
+        trimmed = _trim_to_whitespace(turns[0].text, budget)
+        return replace(parsed, turns=(replace(turns[0], text=trimmed),)), True, 0
+    tail_room = budget // 2
+    tail: list[ParsedTurn] = []
+    end = len(turns)
+    while end > 0 and tail_room > 0:
+        turn = turns[end - 1]
+        if len(turn.text) > tail_room:
+            if not tail:
+                tail.append(
+                    replace(turn, text=_trim_to_whitespace(turn.text, tail_room))
+                )
+                tail_room, end = 0, end - 1
+            break
+        tail.append(turn)
+        tail_room -= len(turn.text)
+        end -= 1
+    head_room = budget - budget // 2 + tail_room
+    head: list[ParsedTurn] = []
+    start = 0
+    while start < end and head_room > 0:
+        turn = turns[start]
+        if len(turn.text) > head_room:
+            trimmed = _trim_to_whitespace(turn.text, head_room)
+            if trimmed:
+                head.append(replace(turn, text=trimmed))
+            head_room = 0
+            start += 1
+            break
+        head.append(turn)
+        head_room -= len(turn.text)
+        start += 1
+    omitted = max(0, end - start)
+    return replace(parsed, turns=tuple(head + tail[::-1])), True, omitted
 
 
 def _cut_transcript(parsed: ParsedTranscript, chars: int) -> SourceEvidence:
