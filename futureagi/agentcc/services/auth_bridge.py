@@ -20,6 +20,7 @@ from agentcc.services.key_metadata import (
     platform_key_metadata,
     platform_speech_relay,
 )
+from agentcc.validators import RESERVED_KEY_METADATA
 
 if TYPE_CHECKING:
     from accounts.models import Organization
@@ -1009,3 +1010,21 @@ def _restore_missing_keys(client, org, gateway_key_ids):
         return 0
     logger.info("sync_keys_restored", pushed=len(payload), loaded=loaded)
     return loaded
+
+
+def bound_key_metadata(metadata, organization_id):
+    """Key metadata as the gateway may hold it, bound to ``organization_id``.
+
+    org_id is always the key's own organization, never a stored or supplied
+    value, and the other reserved entries are dropped: the gateway reads them
+    as authority (see ``RESERVED_KEY_METADATA``), so none may come from a
+    tenant, including metadata stored before they were rejected.
+    """
+    bound = {
+        key: value
+        for key, value in (metadata if isinstance(metadata, dict) else {}).items()
+        if key not in RESERVED_KEY_METADATA
+    }
+    if organization_id:
+        bound["org_id"] = str(organization_id)
+    return bound

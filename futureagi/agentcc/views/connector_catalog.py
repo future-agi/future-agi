@@ -1604,3 +1604,227 @@ class ConnectorAddView(_ConnectorCatalogBaseView):
                 "gateway_synced": synced,
             }
         )
+
+
+# --- Connector catalog parity views (part-values, connection-scope, router, parity-summary) ---
+from agentcc.services import connector_catalog as _catalog_service  # noqa: E402
+from agentcc.services import connector_tool_router as _tool_router  # noqa: E402
+from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE  # noqa: E402
+from agentcc.services.routing_key_rules import with_rejection_param  # noqa: E402
+from agentcc.views.mcp_probe import MCPProbeOrgThrottle  # noqa: E402
+
+_PARITY_STATUS = (
+    (_catalog_service.CatalogUnavailable, 503),
+    (_catalog_service.ConnectorNotFound, 404),
+    (_catalog_service.ConnectorInvalid, 400),
+    (_catalog_service.ConnectorForbidden, 403),
+    (_catalog_service.ConnectorConflict, 409),
+    (_catalog_service.ConnectorListingFailed, 502),
+)
+_PARITY_ERRORS = {
+    400: AgentccErrorResponseSerializer,
+    403: AgentccErrorResponseSerializer,
+    404: AgentccErrorResponseSerializer,
+    409: AgentccErrorResponseSerializer,
+    502: AgentccErrorResponseSerializer,
+    503: AgentccErrorResponseSerializer,
+}
+
+
+class _CatalogParityView(APIView):
+    """Reads need a login in the org; writes an org gateway admin."""
+
+    permission_classes = [IsAuthenticated]
+    write_methods = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+    _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = super().get_permissions()
+        if self.request.method in self.write_methods:
+            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
+        return permissions
+
+    def _refused(self, error):
+        if isinstance(error, OrgConfigRejected):
+            return with_rejection_param(self._gm.bad_request(error), error)
+        status_code = next(
+            code for kind, code in _PARITY_STATUS if isinstance(error, kind)
+        )
+        return with_rejection_param(
+            self._gm.custom_error_response(status_code, str(error), code=error.code),
+            error,
+        )
+
+    def _no_org(self):
+        return self._gm.bad_request("Organization context is required")
+
+    def _written(self, result, status=None):
+        if not result["gateway_synced"]:
+            result.setdefault("gateway_warning", GATEWAY_SYNC_FAILED_MESSAGE)
+        if status is None:
+            return self._gm.success_response(result)
+        return self._gm.success_response(result, status=status)
+
+
+class _StrictString(serializers.CharField):
+    """A JSON string as sent: a number or a boolean is refused, not coerced,
+    and spaces are kept, so the catalog's own rules see the value as sent."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("trim_whitespace", False)
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data):
+        if not isinstance(data, str):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
+class ConnectorPartValuesRequestSerializer(serializers.Serializer):
+    """Every customer-set part of the provider, with its value."""
+
+    part_values = serializers.DictField(child=_StrictString())
+
+
+class ConnectorPartValuesResultSerializer(serializers.Serializer):
+    app = serializers.CharField()
+    provider = serializers.CharField()
+    catalog_ref = serializers.CharField()
+    server_id = serializers.CharField()
+    part_values = serializers.DictField(child=serializers.CharField())
+    credential_detached = serializers.BooleanField(
+        help_text="True when the edit changed a host selector, so the stored key "
+        "was detached and must be entered again; false for an edit of "
+        "organization IDs or slugs, which keeps it."
+    )
+    version = serializers.IntegerField()
+    gateway_synced = serializers.BooleanField()
+    gateway_warning = serializers.CharField(required=False)
+
+
+class ConnectorPartValuesResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorPartValuesResultSerializer()
+
+
+class ConnectorConnectionScopeRequestSerializer(serializers.Serializer):
+    connection_scope = serializers.ChoiceField(choices=["personal", "workspace"])
+
+
+class ConnectorConnectionScopeResultSerializer(serializers.Serializer):
+    app = serializers.CharField()
+    server_id = serializers.CharField()
+    connection_scope = serializers.ChoiceField(choices=["personal", "workspace"])
+    credential_mode = serializers.ChoiceField(choices=["per_user", "shared"])
+    version = serializers.IntegerField()
+    gateway_synced = serializers.BooleanField()
+    gateway_warning = serializers.CharField(required=False)
+
+
+class ConnectorConnectionScopeResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ConnectorConnectionScopeResultSerializer()
+
+
+class ConnectorToolRouterQuerySerializer(serializers.Serializer):
+    q = serializers.CharField(max_length=256, required=True)
+    top_k = serializers.IntegerField(
+        min_value=1, max_value=50, required=False, default=8
+    )
+    vertical = serializers.RegexField(r"^[a-z_]{1,32}$", required=False)
+    read_only = serializers.ChoiceField(choices=["true", "false"], required=False)  # type: ignore[assignment]
+
+
+class ConnectorPartValuesView(_CatalogParityView):
+    """Replace an added connector's customer-set part values, after one
+    successful probe with them. An edit calls the gateway's probe, so it
+    spends the probe's budget too."""
+
+    write_methods = frozenset({"PUT"})
+
+    def get_throttles(self):
+        throttles = super().get_throttles()
+        if self.request.method == "PUT":
+            throttles.append(MCPProbeOrgThrottle())
+        return throttles
+
+    @validated_request(
+        request_serializer=ConnectorPartValuesRequestSerializer,
+        responses={200: ConnectorPartValuesResponseSerializer, **_PARITY_ERRORS},
+        request_methods=["PUT"],
+        reject_unknown_fields=True,
+    )
+    def put(self, request, app_id):
+        org = getattr(request, "organization", None)
+        if org is None:
+            return self._no_org()
+        try:
+            result = _catalog_service.edit_part_values(
+                org,
+                app_id,
+                part_values=request.validated_data["part_values"],
+                actor=request.user,
+            )
+        except (_catalog_service.ConnectorCatalogError, OrgConfigRejected) as e:
+            return self._refused(e)
+        return self._written(result)
+
+
+class ConnectorConnectionScopeView(_CatalogParityView):
+    """PATCH ``/agentcc/connectors/apps/<app_id>/connection/`` — switch a
+    connected app between Personal (``per_user``) and Workspace (``shared``) scope.
+    """
+
+    write_methods = frozenset({"PATCH"})
+
+    @validated_request(
+        request_serializer=ConnectorConnectionScopeRequestSerializer,
+        responses={200: ConnectorConnectionScopeResponseSerializer, **_PARITY_ERRORS},
+        request_methods=["PATCH"],
+        reject_unknown_fields=True,
+    )
+    def patch(self, request, app_id):
+        org = getattr(request, "organization", None)
+        if org is None:
+            return self._no_org()
+        try:
+            result = _catalog_service.update_connection_scope(
+                org,
+                app_id,
+                connection_scope=request.validated_data["connection_scope"],
+                actor=request.user,
+            )
+        except (_catalog_service.ConnectorCatalogError, OrgConfigRejected) as e:
+            return self._refused(e)
+        return self._written(result)
+
+
+class ConnectorToolRouterView(_CatalogParityView):
+    """Dynamic BM25-IDF tool routing over catalog-listed connector tool schemas."""
+
+    def get(self, request):
+        serializer = ConnectorToolRouterQuerySerializer(data=request.query_params)
+        if not serializer.is_valid():
+            return self._gm.bad_request(
+                {
+                    "message": "Invalid tool router parameters.",
+                    "errors": serializer.errors,
+                }
+            )
+        params = serializer.validated_data
+        result = _tool_router.get_connector_tool_router().route(
+            params["q"],
+            top_k=params.get("top_k", 8),
+            vertical=params.get("vertical"),
+            read_only_only=params.get("read_only") == "true",
+        )
+        return self._gm.success_response(result)
+
+
+class ConnectorParitySummaryView(_CatalogParityView):
+    """Return catalog scale and category breakdown across all enterprise connectors."""
+
+    def get(self, request):
+        return self._gm.success_response(
+            _tool_router.get_connector_tool_router().parity_summary()
+        )

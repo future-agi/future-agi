@@ -72,7 +72,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
   "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
-  "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,
   "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
