@@ -50,18 +50,17 @@ describe("Redeploy wizard replica cap on the Developer plan", () => {
       }),
     );
 
-    expect(
-      screen.getByText("Exceeds plan cap of 2 replicas."),
-    ).toBeInTheDocument();
+    const maxReplicas = screen.getByTestId("scaling-max-replicas");
+    expect(maxReplicas).toHaveValue(2);
+    expect(screen.queryByText(/Exceeds plan cap/)).toBeNull();
     expect(screen.queryByText(/Grandfathered at/)).toBeNull();
 
-    const maxReplicas = screen.getByTestId("scaling-max-replicas");
-    fireEvent.change(maxReplicas, { target: { value: "2" } });
-    expect(screen.queryByText(/Exceeds plan cap/)).toBeNull();
     fireEvent.change(maxReplicas, { target: { value: "3" } });
     expect(
       screen.getByText("Exceeds plan cap of 2 replicas."),
     ).toBeInTheDocument();
+    fireEvent.change(maxReplicas, { target: { value: "2" } });
+    expect(screen.queryByText(/Exceeds plan cap/)).toBeNull();
   });
 
   it("grandfathers a real saved scale.max above the plan cap", async () => {
@@ -72,19 +71,25 @@ describe("Redeploy wizard replica cap on the Developer plan", () => {
       }),
     );
 
+    expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(8);
     expect(
       screen.getByText(/Grandfathered at 8 replicas \(plan cap: 2\)/),
     ).toBeInTheDocument();
   });
 
-  it("does not grandfather when the detail has no saved scaling at all", async () => {
+  it("clamps to the plan cap and does not grandfather when the detail has no saved scaling at all", async () => {
     await openRedeploySettings(
       detailView({ scaling: undefined, scale: undefined }),
     );
 
+    const maxReplicas = screen.getByTestId("scaling-max-replicas");
+    expect(maxReplicas).toHaveValue(2);
+    expect(screen.queryByText(/Exceeds plan cap/)).toBeNull();
+    expect(screen.queryByText(/Grandfathered at/)).toBeNull();
+
+    fireEvent.change(maxReplicas, { target: { value: "3" } });
     expect(
       screen.getByText("Exceeds plan cap of 2 replicas."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Grandfathered at/)).toBeNull();
   });
 });
