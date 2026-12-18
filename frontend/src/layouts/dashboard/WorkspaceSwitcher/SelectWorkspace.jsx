@@ -177,6 +177,18 @@ const SelectWorkspaceChild = React.forwardRef(
           }
           setOpen(true);
         }}
+        onMouseEnter={() => {
+          // The anchor row arms its close timer on mouseleave, and browsers
+          // fire that compatibility event after this panel's pointerenter.
+          // A pointer that jumps straight from the row into the panel (a
+          // fast mouse, or a test driver) would otherwise leave the timer
+          // armed: the flyout closes 100 ms later and its unmount aborts a
+          // switch already sent.
+          if (popperTimeoutRef.current) {
+            clearTimeout(popperTimeoutRef.current);
+            popperTimeoutRef.current = null;
+          }
+        }}
         onPointerLeave={(event) => {
           if (event.pointerType !== "mouse") return;
           if (event.currentTarget.contains(document.activeElement)) return;
