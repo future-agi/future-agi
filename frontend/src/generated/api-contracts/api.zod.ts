@@ -874,7 +874,13 @@ export const AccountsOrganizationInviteCreateBody = zod.object({
     .min(1)
     .max(accountsOrganizationInviteCreateBodyEmailsMax),
   org_level: zod
-    .union([zod.literal(15), zod.literal(8), zod.literal(3), zod.literal(1)])
+    .union([
+      zod.literal(15),
+      zod.literal(8),
+      zod.literal(3),
+      zod.literal(2),
+      zod.literal(1),
+    ])
     .describe(
       "Integer org level to grant (Owner=15, Admin=8, Member=3, Viewer=1).",
     ),
@@ -884,7 +890,12 @@ export const AccountsOrganizationInviteCreateBody = zod.object({
         .object({
           workspace_id: zod.guid(),
           level: zod
-            .union([zod.literal(8), zod.literal(3), zod.literal(1)])
+            .union([
+              zod.literal(8),
+              zod.literal(3),
+              zod.literal(2),
+              zod.literal(1),
+            ])
             .optional(),
         })
         .describe('List of {"workspace_id": "<uuid>", "level": <int>}.'),
@@ -938,7 +949,13 @@ Resets expiration and resends the invite email.
 export const AccountsOrganizationInviteResendCreateBody = zod.object({
   invite_id: zod.guid(),
   org_level: zod
-    .union([zod.literal(15), zod.literal(8), zod.literal(3), zod.literal(1)])
+    .union([
+      zod.literal(15),
+      zod.literal(8),
+      zod.literal(3),
+      zod.literal(2),
+      zod.literal(1),
+    ])
     .optional(),
 });
 
@@ -1115,10 +1132,16 @@ export const accountsOrganizationMembersRoleCreateBodyWorkspaceAccessDefault =
 export const AccountsOrganizationMembersRoleCreateBody = zod.object({
   user_id: zod.guid(),
   org_level: zod
-    .union([zod.literal(15), zod.literal(8), zod.literal(3), zod.literal(1)])
+    .union([
+      zod.literal(15),
+      zod.literal(8),
+      zod.literal(3),
+      zod.literal(2),
+      zod.literal(1),
+    ])
     .optional(),
   ws_level: zod
-    .union([zod.literal(8), zod.literal(3), zod.literal(1)])
+    .union([zod.literal(8), zod.literal(3), zod.literal(2), zod.literal(1)])
     .optional(),
   workspace_id: zod
     .guid()
@@ -1130,7 +1153,12 @@ export const AccountsOrganizationMembersRoleCreateBody = zod.object({
         .object({
           workspace_id: zod.guid(),
           level: zod
-            .union([zod.literal(8), zod.literal(3), zod.literal(1)])
+            .union([
+              zod.literal(8),
+              zod.literal(3),
+              zod.literal(2),
+              zod.literal(1),
+            ])
             .optional(),
         })
         .describe('List of {"workspace_id": "<uuid>", "level": <int>}.'),
@@ -1819,9 +1847,11 @@ export const AccountsTeamUsersCreateBody = zod.object({
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer",
           ])
           .optional(),
@@ -1957,9 +1987,11 @@ export const AccountsUpdateUserCreateBody = zod.object({
       "Owner",
       "Admin",
       "Member",
+      "Operator",
       "Viewer",
       "workspace_admin",
       "workspace_member",
+      "workspace_operator",
       "workspace_viewer",
     ])
     .optional(),
@@ -2085,9 +2117,11 @@ export const AccountsUserListListQueryParams = zod.object({
         "Owner",
         "Admin",
         "Member",
+        "Operator",
         "Viewer",
         "workspace_admin",
         "workspace_member",
+        "workspace_operator",
         "workspace_viewer",
       ]),
     )
@@ -2141,9 +2175,11 @@ export const AccountsUserRoleUpdateCreateBody = zod.object({
     "Owner",
     "Admin",
     "Member",
+    "Operator",
     "Viewer",
     "workspace_admin",
     "workspace_member",
+    "workspace_operator",
     "workspace_viewer",
   ]),
   workspace_id: zod.guid().optional(),
@@ -2414,7 +2450,12 @@ export const AccountsWorkspaceMembersRoleCreateParams = zod.object({
 
 export const AccountsWorkspaceMembersRoleCreateBody = zod.object({
   user_id: zod.guid(),
-  ws_level: zod.union([zod.literal(8), zod.literal(3), zod.literal(1)]),
+  ws_level: zod.union([
+    zod.literal(8),
+    zod.literal(3),
+    zod.literal(2),
+    zod.literal(1),
+  ]),
 });
 
 export const AccountsWorkspaceMembersRoleCreateResponse = zod.object({
@@ -6416,6 +6457,7 @@ export const AgentccConnectorsCatalogListQueryParams = zod.object({
     .min(1)
     .max(agentccConnectorsCatalogListQueryTierMax)
     .optional(),
+  auth_mode: zod.enum(["oauth", "api_key", "managed", "no_auth"]).optional(),
   connected: zod.enum(["true", "false"]).optional(),
   page: zod
     .number()
@@ -44267,9 +44309,11 @@ export const ModelHubOrganizationsUsersListResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -44297,9 +44341,11 @@ export const ModelHubOrganizationsUsersReadResponse = zod.object({
       "Owner",
       "Admin",
       "Member",
+      "Operator",
       "Viewer",
       "workspace_admin",
       "workspace_member",
+      "workspace_operator",
       "workspace_viewer",
     ])
     .optional(),
@@ -118626,7 +118672,7 @@ export const simulateApiHarnessJobsCancelBodyReasonDefault = `user_canceled`;
 
 export const SimulateApiHarnessJobsCancelBody = zod.object({
   reason: zod
-    .enum(["user_canceled", "ttl_exceeded"])
+    .enum(["user_canceled"])
     .default(simulateApiHarnessJobsCancelBodyReasonDefault),
 });
 
@@ -126913,6 +126959,9 @@ export const simulateApiRlV1RunsCreateBodyParallelismMax = 8;
 export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
 export const simulateApiRlV1RunsCreateBodyPolicyModelMax = 255;
 
+export const simulateApiRlV1RunsCreateBodyMaxCreditsMin = 0.01;
+export const simulateApiRlV1RunsCreateBodyMaxCreditsMax = 2147483647;
+
 export const SimulateApiRlV1RunsCreateBody = zod.object({
   env_name: zod.string().optional(),
   task_specs: zod.array(zod.string().min(1)).optional(),
@@ -126946,6 +126995,14 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
   training_run: zod.string().optional(),
   round: zod.number().optional(),
   checkpoint: zod.string().optional(),
+  max_credits: zod
+    .number()
+    .min(simulateApiRlV1RunsCreateBodyMaxCreditsMin)
+    .max(simulateApiRlV1RunsCreateBodyMaxCreditsMax)
+    .optional()
+    .describe(
+      "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+    ),
 });
 
 export const SimulateApiRlV1RunsCreateResponse = zod.object({
@@ -142280,9 +142337,11 @@ export const TracerDashboardListResponseItem = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -142351,9 +142410,11 @@ export const TracerDashboardListResponseItem = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -143856,9 +143917,11 @@ export const TracerDashboardSimulationAgentsResponseItem = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -143933,9 +143996,11 @@ export const TracerDashboardSimulationAgentsResponseItem = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -145902,9 +145967,11 @@ export const TracerDashboardReadResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -145973,9 +146040,11 @@ export const TracerDashboardReadResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -184410,9 +184479,11 @@ export const TracerUserAlertLogsListResponse = zod.object({
               "Owner",
               "Admin",
               "Member",
+              "Operator",
               "Viewer",
               "workspace_admin",
               "workspace_member",
+              "workspace_operator",
               "workspace_viewer",
             ])
             .optional(),
@@ -184554,9 +184625,11 @@ export const TracerUserAlertLogsListAllResponse = zod.object({
               "Owner",
               "Admin",
               "Member",
+              "Operator",
               "Viewer",
               "workspace_admin",
               "workspace_member",
+              "workspace_operator",
               "workspace_viewer",
             ])
             .optional(),
@@ -184694,9 +184767,11 @@ export const TracerUserAlertLogsReadResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -184816,9 +184891,11 @@ export const TracerUserAlertLogsUpdateResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -184940,9 +185017,11 @@ export const TracerUserAlertLogsPartialUpdateResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -185050,9 +185129,11 @@ export const TracerUserAlertLogsListForAlertResponse = zod.object({
           "Owner",
           "Admin",
           "Member",
+          "Operator",
           "Viewer",
           "workspace_admin",
           "workspace_member",
+          "workspace_operator",
           "workspace_viewer",
         ])
         .optional(),
@@ -190541,6 +190622,343 @@ export const UsageAdminInvoicePreviewCreateResponse = zod.object({
 });
 
 /**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksCreateBodySlugMax = 64;
+
+export const usageAdminPacksCreateBodyNameMax = 128;
+
+export const usageAdminPacksCreateBodyDescriptionDefault = ``;
+export const usageAdminPacksCreateBodyMonthlyPriceUsdDefault = `0.00`;
+export const usageAdminPacksCreateBodyStripePriceIdDefault = ``;
+export const usageAdminPacksCreateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksCreateBodyStripePriceEnvDefault = ``;
+export const usageAdminPacksCreateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksCreateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksCreateBodyEntitlementFlagsDefault = [];
+export const usageAdminPacksCreateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksCreateBodyEnterpriseOnlyFlagsDefault = [];
+export const usageAdminPacksCreateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksCreateBodyEligiblePlansDefault = [];
+export const usageAdminPacksCreateBodyIncludedInPlansItemMax = 32;
+
+export const usageAdminPacksCreateBodyIncludedInPlansDefault = [];
+export const usageAdminPacksCreateBodyMaxQuantityDefault = 1;
+
+export const usageAdminPacksCreateBodyIsActiveDefault = true;
+export const usageAdminPacksCreateBodyMetadataDefault = {};
+
+export const UsageAdminPacksCreateBody = zod.object({
+  slug: zod.string().min(1).max(usageAdminPacksCreateBodySlugMax),
+  name: zod.string().min(1).max(usageAdminPacksCreateBodyNameMax),
+  description: zod
+    .string()
+    .default(usageAdminPacksCreateBodyDescriptionDefault),
+  monthly_price_usd: zod
+    .string()
+    .default(usageAdminPacksCreateBodyMonthlyPriceUsdDefault),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksCreateBodyStripePriceIdMax)
+    .default(usageAdminPacksCreateBodyStripePriceIdDefault),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksCreateBodyStripePriceEnvMax)
+    .default(usageAdminPacksCreateBodyStripePriceEnvDefault),
+  entitlement_flags: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyEntitlementFlagsItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEntitlementFlagsDefault),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksCreateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEnterpriseOnlyFlagsDefault),
+  eligible_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyEligiblePlansItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEligiblePlansDefault),
+  included_in_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyIncludedInPlansItemMax),
+    )
+    .default(usageAdminPacksCreateBodyIncludedInPlansDefault),
+  max_quantity: zod
+    .number()
+    .min(1)
+    .default(usageAdminPacksCreateBodyMaxQuantityDefault),
+  is_active: zod.boolean().default(usageAdminPacksCreateBodyIsActiveDefault),
+  metadata: zod
+    .record(zod.string(), zod.string())
+    .default(usageAdminPacksCreateBodyMetadataDefault),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksReadParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksUpdateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksUpdateBodyNameMax = 128;
+
+export const usageAdminPacksUpdateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksUpdateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksUpdateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksUpdateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksUpdateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksUpdateBodyIncludedInPlansItemMax = 32;
+
+export const UsageAdminPacksUpdateBody = zod.object({
+  name: zod.string().min(1).max(usageAdminPacksUpdateBodyNameMax).optional(),
+  description: zod.string().optional(),
+  monthly_price_usd: zod.string().optional(),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksUpdateBodyStripePriceIdMax)
+    .optional(),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksUpdateBodyStripePriceEnvMax)
+    .optional(),
+  entitlement_flags: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyEntitlementFlagsItemMax),
+    )
+    .optional(),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksUpdateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .optional(),
+  eligible_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyEligiblePlansItemMax),
+    )
+    .optional(),
+  included_in_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyIncludedInPlansItemMax),
+    )
+    .optional(),
+  max_quantity: zod.number().min(1).optional(),
+  is_active: zod.boolean().optional(),
+  metadata: zod.record(zod.string(), zod.string()).optional(),
+});
+
+export const UsageAdminPacksUpdateResponse = zod.object({
+  slug: zod.string().min(1),
+  name: zod.string().min(1),
+  description: zod.string(),
+  monthly_price_usd: zod.number(),
+  stripe_price_id: zod.string(),
+  stripe_price_env: zod.string(),
+  entitlement_flags: zod.array(zod.string().min(1)),
+  enterprise_only_flags: zod.array(zod.string().min(1)),
+  eligible_plans: zod.array(zod.string().min(1)),
+  included_in_plans: zod.array(zod.string().min(1)),
+  max_quantity: zod.number(),
+  is_active: zod.boolean(),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksPartialUpdateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksPartialUpdateBodyNameMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksPartialUpdateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksPartialUpdateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksPartialUpdateBodyIncludedInPlansItemMax = 32;
+
+export const UsageAdminPacksPartialUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(usageAdminPacksPartialUpdateBodyNameMax)
+    .optional(),
+  description: zod.string().optional(),
+  monthly_price_usd: zod.string().optional(),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksPartialUpdateBodyStripePriceIdMax)
+    .optional(),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksPartialUpdateBodyStripePriceEnvMax)
+    .optional(),
+  entitlement_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEntitlementFlagsItemMax),
+    )
+    .optional(),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .optional(),
+  eligible_plans: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEligiblePlansItemMax),
+    )
+    .optional(),
+  included_in_plans: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyIncludedInPlansItemMax),
+    )
+    .optional(),
+  max_quantity: zod.number().min(1).optional(),
+  is_active: zod.boolean().optional(),
+  metadata: zod.record(zod.string(), zod.string()).optional(),
+});
+
+export const UsageAdminPacksPartialUpdateResponse = zod.object({
+  slug: zod.string().min(1),
+  name: zod.string().min(1),
+  description: zod.string(),
+  monthly_price_usd: zod.number(),
+  stripe_price_id: zod.string(),
+  stripe_price_env: zod.string(),
+  entitlement_flags: zod.array(zod.string().min(1)),
+  enterprise_only_flags: zod.array(zod.string().min(1)),
+  eligible_plans: zod.array(zod.string().min(1)),
+  included_in_plans: zod.array(zod.string().min(1)),
+  max_quantity: zod.number(),
+  is_active: zod.boolean(),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const UsageAdminPacksAssignCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksAssignCreateBodyOrganizationIdMax = 64;
+
+export const usageAdminPacksAssignCreateBodyPlanKeyDefault = ``;
+export const usageAdminPacksAssignCreateBodyPlanKeyMax = 32;
+
+export const usageAdminPacksAssignCreateBodyQuantityDefault = 1;
+
+export const usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdDefault = ``;
+export const usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdMax = 128;
+
+export const usageAdminPacksAssignCreateBodyBypassPlanEligibilityDefault = true;
+
+export const UsageAdminPacksAssignCreateBody = zod.object({
+  organization_id: zod
+    .string()
+    .min(1)
+    .max(usageAdminPacksAssignCreateBodyOrganizationIdMax),
+  plan_key: zod
+    .string()
+    .max(usageAdminPacksAssignCreateBodyPlanKeyMax)
+    .default(usageAdminPacksAssignCreateBodyPlanKeyDefault),
+  quantity: zod
+    .number()
+    .min(1)
+    .default(usageAdminPacksAssignCreateBodyQuantityDefault),
+  stripe_subscription_item_id: zod
+    .string()
+    .max(usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdMax)
+    .default(usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdDefault),
+  bypass_plan_eligibility: zod
+    .boolean()
+    .default(usageAdminPacksAssignCreateBodyBypassPlanEligibilityDefault),
+});
+
+export const UsageAdminPacksAssignCreateResponse = zod.object({
+  id: zod.string().min(1),
+  organization_id: zod.string().min(1),
+  pack: zod.object({
+    slug: zod.string().min(1),
+    name: zod.string().min(1),
+    description: zod.string(),
+    monthly_price_usd: zod.number(),
+    stripe_price_id: zod.string(),
+    stripe_price_env: zod.string(),
+    entitlement_flags: zod.array(zod.string().min(1)),
+    enterprise_only_flags: zod.array(zod.string().min(1)),
+    eligible_plans: zod.array(zod.string().min(1)),
+    included_in_plans: zod.array(zod.string().min(1)),
+    max_quantity: zod.number(),
+    is_active: zod.boolean(),
+    metadata: zod.record(zod.string(), zod.string()),
+  }),
+  status: zod.string().min(1),
+  quantity: zod.number(),
+  stripe_subscription_item_id: zod.string(),
+  activated_at: zod.string().min(1),
+  canceled_at: zod.string().min(1),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const UsageAdminPacksAssignDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
  * List custom pricing tiers for an org.
  */
 
@@ -192914,6 +193332,95 @@ export const UsageV2NotificationsListResponse = zod.object({
       }),
     ),
   }),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const UsageV2PacksCreateBody = zod.looseObject({});
+
+export const UsageV2PacksCreateResponse = zod.object({
+  organization_id: zod.string().min(1),
+  slug: zod.string().min(1),
+  status: zod.string().min(1),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.
+ */
+export const UsageV2PacksAttachCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageV2PacksAttachCreateBodyQuantityDefault = 1;
+
+export const UsageV2PacksAttachCreateBody = zod.object({
+  quantity: zod
+    .number()
+    .min(1)
+    .default(usageV2PacksAttachCreateBodyQuantityDefault),
+});
+
+export const UsageV2PacksAttachCreateResponse = zod.object({
+  id: zod.string().min(1),
+  organization_id: zod.string().min(1),
+  pack: zod.object({
+    slug: zod.string().min(1),
+    name: zod.string().min(1),
+    description: zod.string(),
+    monthly_price_usd: zod.number(),
+    stripe_price_id: zod.string(),
+    stripe_price_env: zod.string(),
+    entitlement_flags: zod.array(zod.string().min(1)),
+    enterprise_only_flags: zod.array(zod.string().min(1)),
+    eligible_plans: zod.array(zod.string().min(1)),
+    included_in_plans: zod.array(zod.string().min(1)),
+    max_quantity: zod.number(),
+    is_active: zod.boolean(),
+    metadata: zod.record(zod.string(), zod.string()),
+  }),
+  status: zod.string().min(1),
+  quantity: zod.number(),
+  stripe_subscription_item_id: zod.string(),
+  activated_at: zod.string().min(1),
+  canceled_at: zod.string().min(1),
+  metadata: zod.record(zod.string(), zod.string()),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDetachCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const UsageV2PacksDetachCreateBody = zod.looseObject({});
+
+export const UsageV2PacksDetachCreateResponse = zod.object({
+  organization_id: zod.string().min(1),
+  slug: zod.string().min(1),
+  status: zod.string().min(1),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDetachDeleteParams = zod.object({
+  slug: zod.string(),
 });
 
 /**
