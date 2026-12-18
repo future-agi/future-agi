@@ -442,7 +442,7 @@ class TestUpdateVersionContent:
             },
         ]
 
-        with pytest.raises(ValidationError, match="does not match any exposed port"):
+        with pytest.raises(ValidationError, match="not found"):
             update_version_content(
                 graph=graph,
                 version=graph_version,
