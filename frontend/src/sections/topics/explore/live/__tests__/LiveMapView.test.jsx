@@ -780,15 +780,19 @@ describe("a group's panel and a selection", () => {
   it("offers Open topic, Why different? and the ⋯ actions", () => {
     const onWhy = vi.fn();
     const onNavigate = vi.fn();
-    const { panel } = openRefunds({ onWhy, onNavigate });
+    // The Topics list says the explainer can answer: a saved explanation.
+    const why = { clickable: true, explanation_id: "x1" };
+    const readings = new Map([["Refunds", { why }]]);
+    const { panel } = openRefunds({ onWhy, onNavigate, readings });
     expect(
       within(panel).getByRole("button", { name: "Open topic" }),
     ).toBeVisible();
     fireEvent.click(
       within(panel).getByRole("button", { name: "Why different?" }),
     );
+    // The saved explanation goes with it, so the page opens it.
     expect(onWhy).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "Refunds" }),
+      expect.objectContaining({ id: "Refunds", why }),
     );
     fireEvent.click(
       within(panel).getByRole("button", { name: "More actions" }),
@@ -834,6 +838,14 @@ describe("a group's panel and a selection", () => {
     const { panel } = openRefunds({ readings, onWhy: vi.fn() });
     expect(panel).toHaveTextContent("· Resolution rate 61%");
     expect(panel).toHaveTextContent("↓ 31");
+    expect(
+      within(panel).queryByRole("button", { name: "Why different?" }),
+    ).toBeNull();
+  });
+
+  it("hides Why different? on a topic the list sent no answer for", () => {
+    // A topic that did not move: the Topics list looks up no explanation.
+    const { panel } = openRefunds({ onWhy: vi.fn() });
     expect(
       within(panel).queryByRole("button", { name: "Why different?" }),
     ).toBeNull();

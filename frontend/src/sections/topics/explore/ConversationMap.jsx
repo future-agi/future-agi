@@ -1261,11 +1261,13 @@ export function MapView({
     return { ...found, text: `${found.measure.label} ${value}` };
   };
   // Why different? only where the explainer can answer: the Topics list
-  // says so per topic, and its saved explanation opens when there is one.
+  // says so per topic (a saved explanation, or a change that fits by
+  // timing), and its saved explanation opens when there is one. A topic the
+  // list sent no answer for, one that did not move, offers none.
   const whyFor = (topic) => {
     const why = topic?.topic_id ? readings?.get(topic.topic_id)?.why : null;
-    if (!onWhy || why?.clickable === false) return undefined;
-    return (t) => onWhy({ ...t, why: why ?? null });
+    if (!onWhy || why?.clickable !== true) return undefined;
+    return (t) => onWhy({ ...t, why });
   };
   const readDot = (id) => {
     for (const [groupId, points] of visible) {

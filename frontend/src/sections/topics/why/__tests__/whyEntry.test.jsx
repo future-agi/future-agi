@@ -259,6 +259,23 @@ describe("a release line on the topic chart", () => {
     );
   });
 
+  it("names a recorded release by its day, as the design labels it", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <DetailChart
+          series={series}
+          marker={{
+            cohorts: [
+              { date: "2026-11-23", label: "Before" },
+              { date: "2026-11-25", label: "Prompt v2.4", release: true },
+            ],
+          }}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText(/^Prompt v2.4 · Nov 25$/)).toBeInTheDocument();
+  });
+
   it("stays a label without one", () => {
     render(
       <ThemeProvider theme={theme}>

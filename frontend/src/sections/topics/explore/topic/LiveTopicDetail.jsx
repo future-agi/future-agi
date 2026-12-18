@@ -206,6 +206,9 @@ function releaseMarker(markers, series, opener = () => null) {
     releases.push({
       date: day,
       label: item.name || "Release",
+      // A recorded release: its label names its day, not when a sample
+      // first saw it.
+      release: true,
       ...(onOpen ? { onOpen } : {}),
     });
   });
