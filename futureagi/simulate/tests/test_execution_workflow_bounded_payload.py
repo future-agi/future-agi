@@ -263,7 +263,7 @@ def test_workflow_pages_calls_by_test_execution_id_without_full_id_list_payload(
             )
         )
     )
-    assert result.status == "COMPLETED"
+    assert result.status == tew.TestExecutionModel.ExecutionStatus.COMPLETED
     assert launched == all_ids
     page_calls = [
         arg for name, arg in activity_calls if name == "get_unlaunched_call_ids"
@@ -359,7 +359,7 @@ def test_legacy_input_output_and_state_shapes_remain_backward_compatible(
             )
         )
     )
-    assert result.status == "COMPLETED"
+    assert result.status == tew.TestExecutionModel.ExecutionStatus.COMPLETED
     assert launched == ["c1", "c2"]
     assert not any(name == "get_unlaunched_call_ids" for name, _ in activity_calls)
 
