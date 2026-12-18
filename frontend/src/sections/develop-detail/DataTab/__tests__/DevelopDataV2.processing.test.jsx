@@ -80,7 +80,6 @@ vi.mock("../DevelopFilters/DevelopFilterBox", async () => {
   };
 });
 vi.mock("../TopBanner", () => ({ default: Null }));
-vi.mock("../DatapointDrawerV2/DatapointDrawerV2", () => ({ default: Null }));
 vi.mock("../AddRowData", () => ({ default: Null }));
 vi.mock("../EditColumnName", () => ({ default: Null }));
 vi.mock("../EditColumnType", () => ({ default: Null }));
@@ -312,5 +311,46 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
         notifyOnChangeProps: [],
       }),
     );
+  });
+
+  it("resolves top rows with empty data while synthetic generation is in progress and purges into real rows at 100%", async () => {
+    let pct = 40;
+    getMock.mockReset();
+    getMock.mockImplementation((_url, { params }) => {
+      const kind = params.column_config_only ? "columns" : "page";
+      if (kind === "columns") {
+        return Promise.resolve({
+          data: {
+            result: { column_config: COLUMNS, is_processing_data: false },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          result: {
+            column_config: COLUMNS,
+            synthetic_dataset: true,
+            synthetic_dataset_percentage: pct,
+            is_processing_data: false,
+            table:
+              pct === 100
+                ? ROW_IDS.map((row_id) => ({
+                    row_id,
+                    "col-a": { cell_value: 1 },
+                  }))
+                : [],
+            metadata: { total_rows: pct === 100 ? ROW_IDS.length : 0 },
+          },
+        },
+      });
+    });
+
+    renderGrid();
+    await advance(1000);
+    expect(gridRowIds()).toEqual([]);
+
+    pct = 100;
+    await advance(30000);
+    expect(gridRowIds()).toEqual(ROW_IDS);
   });
 });

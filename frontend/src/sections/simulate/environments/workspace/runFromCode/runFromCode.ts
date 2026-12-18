@@ -1,14 +1,15 @@
 /*
   What Run from code shows, built from the clients that exist today: the
   `fagi` CLI (`fagi sim run` / `fagi epoch`), the Python and TypeScript SDKs
-  (`client.simulation`), and the MCP server's tools. Every command and method
-  here is real.
+  (`client.simulation`), the REST API (the Scheduled CI recipe) and the MCP
+  server's tools. Every command, method and endpoint here is real.
 */
 
 export type RunFromCodeTabId =
   | "cli"
   | "python"
   | "node"
+  | "ci"
   | "mcp"
   | "improve"
   | "rl_train";
@@ -58,6 +59,7 @@ export type RunFromCodeTab = TabBase &
   (
     | {
         kind: "blocks";
+        intro?: string;
         blocks: (input: RunFromCodeInput) => RunFromCodeBlock[];
       }
     | {
@@ -110,7 +112,17 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
   mcpNote:
     "Results, failures, Epochs, and RL training tools (create_rl_run, list_rl_run_episodes) from your coding agent. Connect it once in",
   mcpLink: "Settings → MCP Server",
+  ciIntro:
+    "A GitHub Actions workflow that runs this environment on a cron, pinned to one environment version, and fails the job when the pass rate falls below a threshold. It calls the REST API with curl and jq, which GitHub's runners have.",
+  ciWorkflow: "Add .github/workflows/simulation.yml",
+  ciSecrets:
+    "Add FI_API_KEY and FI_SECRET_KEY from Keys as repository secrets. Set ENV_VERSION_ID to the version to pin: the Versions list of this environment names each version's ID.",
+  ciSchedules: "Or let Future AGI run it on a schedule",
 });
+
+// Future AGI Cloud's API, used in the CI recipe when no install URL is given.
+export const CLOUD_API_URL = "https://api.futureagi.com";
+export const CI_PASS_THRESHOLD = 80;
 
 // The SDKs default to Future AGI Cloud: off it, the setup also names this
 // install's API.
@@ -162,7 +174,7 @@ export function cliSteps({
     },
     {
       title: "Read the results",
-      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
+      body: "Pass rate, provisional or final credits used at standard rates, and any calls not started at the limit.",
       cmd: "fagi sim runs results <run-id>",
     },
   ];
@@ -268,6 +280,72 @@ if (targets.length > 0) {
   ];
 }
 
+export function ciBlocks({
+  envId,
+  trials,
+  sdkUrls,
+  maxCredits,
+}: RunFromCodeInput): RunFromCodeBlock[] {
+  const apiUrl = sdkUrls?.apiUrl ?? CLOUD_API_URL;
+  const maxCreditsField =
+    maxCredits != null ? `, \\"max_credits\\": ${maxCredits}` : "";
+  const auth = '-H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY"';
+  const workflow = `name: Scheduled simulation
+on:
+  schedule:
+    - cron: "0 6 * * *" # every day at 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      FI_API_KEY: \${{ secrets.FI_API_KEY }}
+      FI_SECRET_KEY: \${{ secrets.FI_SECRET_KEY }}
+      FI_BASE_URL: ${apiUrl}
+      ENV_ID: ${envId}
+      ENV_VERSION_ID: <environment-version-id>
+      PASS_THRESHOLD: ${CI_PASS_THRESHOLD}
+    steps:
+      - name: Start a run pinned to the environment version
+        run: |
+          curl -fsS -X POST "$FI_BASE_URL/simulate/api/harness-environments/$ENV_ID/run/" \\
+            ${auth} \\
+            -H "Idempotency-Key: gha-\${{ github.run_id }}-\${{ github.run_attempt }}" \\
+            -H "Content-Type: application/json" \\
+            -d "{\\"trials\\": ${trials}, \\"environment_version_id\\": \\"$ENV_VERSION_ID\\"${maxCreditsField}}" \\
+            -o run.json
+          echo "RUN_ID=$(jq -r .test_execution_id run.json)" >> "$GITHUB_ENV"
+      - name: Wait for the run and check its pass rate
+        run: |
+          for attempt in $(seq 1 160); do
+            curl -fsS ${auth} \\
+              "$FI_BASE_URL/simulate/v3/test-executions/$RUN_ID/calls/?page_size=1" -o calls.json
+            status=$(jq -r .execution.status calls.json)
+            case "$status" in completed|failed|cancelled) break ;; esac
+            sleep 30
+          done
+          rate=$(jq -r '.summary.pass_rate // 0' calls.json)
+          echo "Run $RUN_ID: $status, pass rate $rate% (threshold $PASS_THRESHOLD%)"
+          [ "$status" = "completed" ] || exit 1
+          awk -v rate="$rate" -v min="$PASS_THRESHOLD" 'BEGIN { exit !(rate >= min) }'`;
+  const schedules = `# Daily at 06:00 UTC, runs a named suite pinned to an environment version,
+# keeps the history and emails you when the pass rate drops.
+curl -fsS -X POST "${apiUrl}/simulate/api/harness-environments/${envId}/suite-schedules/" \\
+  ${auth} \\
+  -H "Content-Type: application/json" \\
+  -d '{"named_suite_id": "<suite-id>", "environment_version_id": "<environment-version-id>", "cadence": "daily", "hour_utc": 6}'
+
+# Each scheduled run's status, pass rate and regression flag
+curl -fsS ${auth} \\
+  "${apiUrl}/simulate/api/harness-environments/${envId}/suite-schedules/<schedule-id>/history/"`;
+  return [
+    { title: RUN_FROM_CODE_COPY.ciWorkflow, code: workflow },
+    { title: RUN_FROM_CODE_COPY.ciSchedules, code: schedules },
+  ];
+}
+
 export function improveSteps({ envId }: RunFromCodeInput): RunFromCodeStep[] {
   return [
     {
@@ -323,6 +401,13 @@ export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
     needs: CLIENT_NEEDS.node,
     kind: "blocks",
     blocks: nodeBlocks,
+  },
+  {
+    id: "ci",
+    label: "Scheduled CI",
+    kind: "blocks",
+    intro: RUN_FROM_CODE_COPY.ciIntro,
+    blocks: ciBlocks,
   },
   {
     id: "mcp",

@@ -92,7 +92,6 @@ from accounts.services.workspace_membership import (
     resolve_org_membership,
 )
 from accounts.utils import (
-    generate_password,
     invite_resend_skip_event,
     lock_account_and_membership,
     lock_accounts_memberships_and_seats,
@@ -111,6 +110,7 @@ from analytics.utils import (
     mixpanel_tracker,
     track_mixpanel_event,
 )
+from common.utils.page_limits import clamp_page_size
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.constants.levels import Level
 from tfc.constants.roles import RoleMapping
@@ -173,13 +173,19 @@ def _user_session_cache_keys(user_id, token_rows):
     return keys
 
 
-def revoke_user_sessions_in_atomic(user_id):
+def revoke_user_sessions_in_atomic(user_id, *, organization_id=None):
     """Deactivate DB tokens and delete session cache keys inside an atomic block.
+
+    When ``organization_id`` is provided, only ``AuthToken`` rows scoped to that
+    organization are deactivated and evicted, while user-level membership cache
+    keys are still cleared so access changes take effect immediately.
 
     Raises ``SessionCacheUnavailableError`` if the session cache cannot be
     updated so the caller's transaction rolls back and fails closed.
     """
     user_tokens = AuthToken.objects.filter(user_id=user_id, is_active=True)
+    if organization_id is not None:
+        user_tokens = user_tokens.filter(scoped_organization_id=organization_id)
     token_rows = list(user_tokens.values_list("id", "auth_type"))
     keys = _user_session_cache_keys(user_id, token_rows)
     user_tokens.update(is_active=False)
@@ -193,22 +199,8 @@ def revoke_user_sessions_in_atomic(user_id):
         ) from exc
 
 
-def clear_user_redis_cache(user_id, *, fail_closed: bool = False):
-    """
-    Clear all Redis cache entries for a user (access tokens and refresh tokens)
-    This ensures immediate logout when user is deleted or deactivated.
-
-    When ``fail_closed`` is True, raises ``SessionCacheUnavailableError`` if
-    the session cache cannot be cleared so callers can roll back or refuse
-    the membership change.
-    """
-    try:
-        revoke_user_sessions_in_atomic(user_id)
-    except SessionCacheUnavailableError:
-        if fail_closed:
-            raise
-        return False
-
+def revalidate_user_sockets_best_effort(user_id) -> bool:
+    """Notify open sockets for ``user_id`` to recheck tokens and membership."""
     try:
         # Once this commits, every open socket of the user rechecks its token,
         # whichever organization it is bound to, and one opened with a retired
@@ -225,6 +217,26 @@ def clear_user_redis_cache(user_id, *, fail_closed: bool = False):
             "user_socket_revalidation_failed", user_id=str(user_id), error=str(e)
         )
         return False
+
+
+def clear_user_redis_cache(user_id, *, fail_closed: bool = False, organization_id=None):
+    """
+    Clear Redis cache entries for a user (access tokens and refresh tokens).
+    When ``organization_id`` is set, only tokens scoped to that organization
+    are retired so sessions in other organizations remain active.
+
+    When ``fail_closed`` is True, raises ``SessionCacheUnavailableError`` if
+    the session cache cannot be cleared so callers can roll back or refuse
+    the membership change.
+    """
+    try:
+        revoke_user_sessions_in_atomic(user_id, organization_id=organization_id)
+    except SessionCacheUnavailableError:
+        if fail_closed:
+            raise
+        return False
+
+    return revalidate_user_sockets_best_effort(user_id)
 
 
 def _is_active_org_owner(user, organization, legacy_owner_ids) -> bool:
@@ -770,18 +782,54 @@ class WorkspaceInviteAPIView(APIView):
                             }
                         )
                     else:
-                        # Answer identically whether the address belongs to another
-                        # organization or is unknown, without modifying the other
-                        # organization's account.
+                        # An address whose account is in another organization
+                        # gets a real invite that waits for its accept, as on
+                        # /accounts/organization/invite/, and the same answer as
+                        # an unknown address. Its own organization is not changed.
                         user_in_other_org = User.objects.filter(
                             email__iexact=email
                         ).exists()
 
                         if user_in_other_org:
+                            from accounts.views.rbac_views import (
+                                invite_account_from_another_org,
+                            )
+
+                            try:
+                                already_member = invite_account_from_another_org(
+                                    organization,
+                                    user,
+                                    email,
+                                    (
+                                        Level.from_string(role)
+                                        if role in organization_level_roles
+                                        else Level.VIEWER
+                                    ),
+                                    [
+                                        {
+                                            "workspace_id": str(w.id),
+                                            "level": stored_ws_level,
+                                        }
+                                        for w in workspaces
+                                    ],
+                                    below_admin=not has_org_permission,
+                                )
+                            except InviteAddressRefused:
+                                errors.append(
+                                    {
+                                        "email": email,
+                                        "error": get_error_message(
+                                            "CANNOT_INVITE_ADDRESS"
+                                        ),
+                                    }
+                                )
+                                continue
                             results.append(
                                 {
                                     "email": email,
-                                    "status": "invited",
+                                    "status": (
+                                        "updated" if already_member else "invited"
+                                    ),
                                     "workspaces": [str(w.id) for w in workspaces],
                                     "select_all": select_all,
                                     "total_workspaces": workspaces.count(),
@@ -796,8 +844,6 @@ class WorkspaceInviteAPIView(APIView):
                             username = email.split("@")[0]
                             name = re.sub(r"[0-9._-]+", " ", username)
                             name = " ".join(word.capitalize() for word in name.split())
-
-                            password = generate_password()
 
                             if role in organization_level_roles:
                                 org_role = role
@@ -814,7 +860,7 @@ class WorkspaceInviteAPIView(APIView):
                                 config={"defaultWorkspaceId": str(first_workspace.id)},
                             )
 
-                            new_member.set_password(password)
+                            new_member.set_unusable_password()
                             new_member.save()
 
                             for workspace in workspaces:
@@ -850,7 +896,6 @@ class WorkspaceInviteAPIView(APIView):
                                         "workspace_name": first_workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
-                                        "password": password,
                                         "app_url": settings.APP_URL,
                                         "ssl": ssl,
                                         "uid": str(uidb64),
@@ -913,6 +958,8 @@ class WorkspaceInviteAPIView(APIView):
                 "select_all": select_all,
                 "total_workspaces": workspaces.count(),
             }
+            if errors:
+                response_data["errors"] = errors
 
             return self._gm.success_response(response_data)
 
@@ -1960,8 +2007,7 @@ class ResendInviteAPIView(APIView):
                 ):
                     return self._sent_response(target_user_id, current_workspace)
                 invalidate_challenges(locked_user)
-                new_password = generate_password()
-                locked_user.set_password(new_password)
+                locked_user.set_unusable_password()
                 locked_user.save(update_fields=["password"])
 
                 refresh_ids = list(
@@ -2003,7 +2049,6 @@ class ResendInviteAPIView(APIView):
                 uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
 
                 email_context = {
-                    "password": new_password,
                     "email": target_user.email,
                     "org_name": organization.display_name or organization.name,
                     "app_url": settings.APP_URL,
@@ -2030,8 +2075,8 @@ class ResendInviteAPIView(APIView):
                     [target_user.email],
                 )
             except Exception as e:
-                # The email carries the new password and the invite link, and a
-                # mail error can quote either: log the class, answer fixed text.
+                # The email carries the invite link, and a mail error can quote
+                # it: log the class and answer fixed text.
                 logger.error(
                     "invite_resend_email_failed",
                     user_id=str(target_user.id),
@@ -2435,6 +2480,14 @@ class DeactivateUserAPIView(APIView):
                     has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, is_active=True
                     ).exists()
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                    )
+
+                    revoke_member_gateway_keys_in_atomic(
+                        organization if has_other_orgs else None,
+                        target_user.id,
+                    )
                     if not has_other_orgs:
                         # Recorded as this organization's, so only it can
                         # turn the account back on.
@@ -2602,13 +2655,10 @@ class ManageTeamView(APIView):
         else:
             return self._gm.bad_request(get_error_message("INVALID_VALUE_OF_is_active"))
 
+        page_size = clamp_page_size(request.query_params.get("page_size"), default=10)
         try:
-            page_size = request.query_params.get("page_size", 10)
-            page = request.query_params.get("page", 1)
-            page = int(page)
-            page_size = int(page_size)
+            page = max(1, int(request.query_params.get("page", 1)))
         except (ValueError, TypeError):
-            page_size = 10
             page = 1
 
         # Get all organization members (primary + invited), deduplicated
@@ -3094,8 +3144,7 @@ class ManageTeamView(APIView):
                             is_active=False,
                             invited_by=request.user,
                         )
-                        password = generate_password()
-                        new_member.set_password(password)
+                        new_member.set_unusable_password()
                         new_member.save()
 
                         # Add user to workspace with determined workspace role
@@ -3124,7 +3173,6 @@ class ManageTeamView(APIView):
                             f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
                             "member_invite.html",
                             {
-                                "password": password,
                                 "email": member_data["email"],
                                 "uid": str(uidb64),
                                 "token": token,

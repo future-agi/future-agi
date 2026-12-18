@@ -1,10 +1,11 @@
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Step from "@mui/material/Step";
 import StepLabel from "@mui/material/StepLabel";
 import Stepper from "@mui/material/Stepper";
+import { useSnackbar } from "notistack";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { parseHubSource } from "./lib/hubBundle";
@@ -38,10 +39,12 @@ import { deploymentPath, deploymentsPath } from "./lib/links";
 import {
   DEFAULT_SCALING,
   DEFAULT_TRACING,
+  defaultScalingForPlan,
   normalizeScaling,
   normalizeTracing,
 } from "./lib/scalingTracing";
 import { rowsFromEnv, settingsProblems } from "./lib/settingsForm";
+import { useDeploymentPlan } from "./lib/useDeploymentPlan";
 import {
   CreateError,
   DeployButton,
@@ -83,13 +86,16 @@ function useRequestKey(bundle, settings, env) {
 
 function Wizard({ base, initialBundle = null }) {
   const navigate = useNavigate();
+  const { enqueueSnackbar } = useSnackbar();
+  const workspacePlan = useDeploymentPlan();
+  const scalingTouchedRef = useRef(false);
   const [step, setStep] = useHubDraftState("wizard.step", 0);
   const [bundle, setBundle] = useHubDraftState("wizard.bundle", initialBundle);
   const [settings, setSettings] = useHubDraftState("wizard.settings", () => {
     if (!base) {
       return {
         ...EMPTY_SETTINGS,
-        scaling: { ...DEFAULT_SCALING },
+        scaling: defaultScalingForPlan(workspacePlan),
         tracing: { ...DEFAULT_TRACING },
         name: initialBundle
           ? deploymentNameFrom(initialBundle.manifest.name)
@@ -120,17 +126,54 @@ function Wizard({ base, initialBundle = null }) {
       tracing: normalizeTracing(base.tracing, base.observe),
     };
   });
+  // When the workspace plan resolves asynchronously to a lower-cap tier
+  // (e.g. developer cap 2 < DEFAULT_SCALING.maxReplicas 5), clamp untouched
+  // initial scaling so the wizard opens valid.
+  useEffect(() => {
+    if (base || scalingTouchedRef.current) return;
+    const clamped = defaultScalingForPlan(workspacePlan);
+    setSettings((s) => {
+      const current = s.scaling || DEFAULT_SCALING;
+      if (
+        current.maxReplicas <= clamped.maxReplicas &&
+        current.minReplicas <= clamped.maxReplicas
+      ) {
+        return s;
+      }
+      return {
+        ...s,
+        scaling: {
+          ...current,
+          minReplicas: Math.min(current.minReplicas, clamped.maxReplicas),
+          maxReplicas: clamped.maxReplicas,
+        },
+      };
+    });
+  }, [base, workspacePlan, setSettings]);
   const [tracked, setTracked] = useHubDraftState("wizard.tracked", null);
   const canManage = useCanManageDeployments();
   const list = useDeploymentList();
-  const checks = useMemo(() => settingsProblems(settings), [settings]);
+  const existingMaxReplicas = useMemo(
+    () => base?.scaling?.maxReplicas ?? base?.scale?.max ?? undefined,
+    [base],
+  );
+  const checks = useMemo(
+    () =>
+      settingsProblems({
+        ...settings,
+        plan: workspacePlan,
+        existingMaxReplicas,
+      }),
+    [settings, workspacePlan, existingMaxReplicas],
+  );
   const key = useRequestKey(bundle, settings, checks.env);
   const existing =
     (list.data || []).find((d) => d.name === settings.name) || null;
 
   const create = useDeploymentMutation(
-    (api) =>
-      api.create(
+    async (api) => {
+      const normalizedTracing = normalizeTracing(settings.tracing);
+      const created = await api.create(
         {
           name: settings.name,
           bundle,
@@ -138,10 +181,41 @@ function Wizard({ base, initialBundle = null }) {
           secretRefs: settings.secretRefs,
           studio: settings.studio,
           scaling: normalizeScaling(settings.scaling),
-          tracing: normalizeTracing(settings.tracing),
+          tracing: normalizedTracing,
         },
         { idempotencyKey: key },
-      ),
+      );
+      if (created?.id && typeof api.updateTracing === "function") {
+        // Turning tracing on leaves content capture to the server default, as
+        // the deployment's Settings tab does; turning it off turns capture off.
+        const observePayload = normalizedTracing.enabled
+          ? {
+              enabled: true,
+              ...(normalizedTracing.projectId
+                ? { projectId: normalizedTracing.projectId }
+                : {}),
+              ...(normalizedTracing.projectName
+                ? { projectName: normalizedTracing.projectName }
+                : {}),
+              sampleRate: normalizedTracing.sampleRate,
+            }
+          : { enabled: false, captureContent: false };
+        try {
+          await api.updateTracing(created.id, observePayload);
+        } catch {
+          // The deployment was created; say that its tracing setting was not
+          // applied, and where to apply it.
+          const project = normalizedTracing.projectName;
+          enqueueSnackbar(
+            normalizedTracing.enabled
+              ? `Deployed, but tracing isn't linked to ${project || "its Observe project"} yet. Open the deployment's Settings to try again.`
+              : "Deployed, but tracing couldn't be turned off yet. Open the deployment's Settings to try again.",
+            { variant: "warning" },
+          );
+        }
+      }
+      return created;
+    },
     {
       retry: retryIdempotent,
       onSuccess: (detail) => {
@@ -225,9 +299,14 @@ function Wizard({ base, initialBundle = null }) {
           <SettingsStep
             value={settings}
             checks={checks}
+            plan={workspacePlan}
+            grandfatheredMaxReplicas={existingMaxReplicas}
             nameLocked={Boolean(base)}
             existing={existing}
             onChange={(next) => {
+              if (next.scaling !== settings.scaling) {
+                scalingTouchedRef.current = true;
+              }
               setSettings(next);
               create.reset();
             }}
@@ -314,6 +393,7 @@ function baseFrom(detail) {
     secretRefs: revision.secretRefs || [],
     studio: revision.studio,
     scaling: detail.scaling,
+    scale: detail.scale,
     tracing: detail.tracing,
     observe: detail.observe,
   };

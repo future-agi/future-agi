@@ -299,3 +299,61 @@ func TestParseDeprecationsRefusesBadEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestShutdownOpenAIRetiredTextModels(t *testing.T) {
+	cal := loadCalendar(t)
+	after := day("2026-12-16T00:00:00Z")
+	before := day("2026-12-10T23:59:59Z")
+
+	for _, tc := range []struct{ model, replacement string }{
+		{"gpt-5", "gpt-6.2-sol"},
+		{"gpt-5-2025-08-07", "gpt-6.2-sol"},
+		{"gpt-5-mini", "gpt-6.1-terra"},
+		{"gpt-5-mini-2025-08-07", "gpt-6.1-terra"},
+		{"gpt-5-nano", "gpt-6-luna"},
+		{"gpt-5-nano-2025-08-07", "gpt-6-luna"},
+		{"gpt-5-pro", "gpt-6.2-sol"},
+		{"o3", "gpt-6.2-sol"},
+		{"o3-2025-04-16", "gpt-6.2-sol"},
+		{"o3-pro", "gpt-6.2-sol"},
+	} {
+		if _, gone := cal.ShutDown("openai", tc.model, before); gone {
+			t.Errorf("%s refused on %s before 2026-12-11", tc.model, before.Format(time.DateOnly))
+		}
+		d, gone := cal.ShutDown("openai", tc.model, after)
+		if !gone || d.ShutdownDate != "2026-12-11" || d.Replacement != tc.replacement {
+			t.Errorf("ShutDown(openai, %s, %s) = (%+v, %t), want 2026-12-11 -> %s", tc.model, after.Format(time.DateOnly), d, gone, tc.replacement)
+		}
+	}
+
+	// Azure retains gpt-5 text models into 2027; OpenAI shutdown dates must not refuse Azure routes today.
+	for _, tc := range []struct{ model, shutdownDate, replacement string }{
+		{"gpt-5", "2027-02-09", "gpt-6.2-sol"},
+		{"gpt-5-2025-08-07", "2027-02-09", "gpt-6.2-sol"},
+		{"gpt-5-mini", "2027-02-09", "gpt-6.1-terra"},
+		{"gpt-5-mini-2025-08-07", "2027-02-09", "gpt-6.1-terra"},
+		{"gpt-5-nano", "2027-02-09", "gpt-6-luna"},
+		{"gpt-5-nano-2025-08-07", "2027-02-09", "gpt-6-luna"},
+		{"gpt-5-pro", "2027-04-07", "gpt-6.2-sol"},
+	} {
+		if d, gone := cal.ShutDown("azure", tc.model, after); gone {
+			t.Errorf("azure %s unexpectedly refused on %s: %+v", tc.model, after.Format(time.DateOnly), d)
+		}
+		shutdown := day(tc.shutdownDate + "T00:00:00Z")
+		d, gone := cal.ShutDown("azure", tc.model, shutdown)
+		if !gone || d.ShutdownDate != tc.shutdownDate || d.Replacement != tc.replacement {
+			t.Errorf("ShutDown(azure, %s, %s) = (%+v, %t), want %s -> %s", tc.model, tc.shutdownDate, d, gone, tc.shutdownDate, tc.replacement)
+		}
+	}
+
+	// Non-OpenRouter hosts must not refuse glm-4.5 based on reseller listing expiry.
+	if d, gone := cal.ShutDown("openai", "glm-4.5", day("2027-01-02T00:00:00Z")); gone {
+		t.Errorf("glm-4.5 unexpectedly refused on direct host: %+v", d)
+	}
+
+	for _, current := range []string{"gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-5.4", "gpt-5.4-mini"} {
+		if d, gone := cal.ShutDown("openai", current, after); gone {
+			t.Errorf("%s unexpectedly refused: %+v", current, d)
+		}
+	}
+}

@@ -1,6 +1,6 @@
 """
-License gates for the Enterprise-only Observe features: Instant eval and
-Insights.
+License gates for the Enterprise-only Observe features: Instant eval,
+Insights and Topics.
 
 They are gated the way the error feed is
 (``tracer.views.feed._permissions.ErrorFeedLicenseRequired``): the check runs
@@ -38,3 +38,10 @@ class InsightsLicenseRequired(_LicenseRequired):
     self-hosted license that lists it, or a Cloud plan with it."""
 
     ee_feature = EEFeature.INSIGHTS
+
+
+class TopicsLicenseRequired(_LicenseRequired):
+    """Mixin denying Topics APIs without the topics entitlement: a
+    self-hosted license that lists it, or a Cloud plan with it."""
+
+    ee_feature = EEFeature.TOPICS

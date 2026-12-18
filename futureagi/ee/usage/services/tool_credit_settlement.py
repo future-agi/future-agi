@@ -29,10 +29,21 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 
 try:
-    from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
+    from agentcc.services.managed_tool_pricing import (
+        ResolvedManagedToolRate,
+        resolve_managed_tool_rate,
+    )
 except ImportError:
+    ResolvedManagedToolRate = Any  # type: ignore[misc, assignment]
 
-    def resolve_managed_tool_rate(*args: Any, **kwargs: Any) -> Any:
+    def resolve_managed_tool_rate(
+        app_id: str,
+        tool_name: str = "",
+        *,
+        at: Any = None,
+        now: datetime | None = None,
+    ) -> ResolvedManagedToolRate | None:
+        del app_id, tool_name, at, now
         raise RuntimeError(
             "Managed tool pricing service is unavailable; refusing to settle at $0."
         )

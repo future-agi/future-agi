@@ -29,10 +29,15 @@ from agentcc.guardrail_settings import (
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
+from agentcc.services.org_config_secrets import (
+    OrgConfigTextRefused,
+    refuse_control_characters,
+)
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
     guardrail_env_reference_error,
     guardrail_settings_error,
+    is_plaintext_guardrail_secret,
 )
 from integrations.services.credentials import CredentialManager
 
@@ -95,7 +100,7 @@ def _extract_mapping_secrets(mapping, check_secrets):
             path = f"{prefix}.{key}" if prefix else key
             if isinstance(value, dict):
                 stack.append((value, path))
-            elif _is_secret_key(key) and value and value != ENCRYPTED_SENTINEL:
+            elif is_plaintext_guardrail_secret(key, value):
                 check_secrets[path] = value
                 current[key] = ENCRYPTED_SENTINEL
 
@@ -152,14 +157,9 @@ def _extract_secrets(checks):
         for key in list(check.keys()):
             if key == "config":
                 continue
-            value = check[key]
-            if (
-                _is_secret_key(key)
-                and value
-                and value != ENCRYPTED_SENTINEL
-                and not isinstance(value, dict)
-            ):
-                check_secrets[key] = value
+            # A credential one level up (``client_id`` beside ``config``).
+            if is_plaintext_guardrail_secret(key, check[key]):
+                check_secrets[key] = check[key]
                 check[key] = ENCRYPTED_SENTINEL
         if check_secrets:
             check_secrets[DESTINATION_FINGERPRINT_KEY] = destination_fingerprint(cfg)
@@ -676,6 +676,11 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         checks = validated_data.get("checks", [])
+        if checks is not None:
+            try:
+                refuse_control_characters("checks", checks)
+            except OrgConfigTextRefused as exc:
+                raise serializers.ValidationError({"checks": str(exc)}) from exc
         sanitized, secrets = _extract_secrets(checks)
         validated_data["checks"] = sanitized
         instance = super().create(validated_data)
@@ -687,6 +692,10 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         checks = validated_data.get("checks")
         if checks is not None:
+            try:
+                refuse_control_characters("checks", checks)
+            except OrgConfigTextRefused as exc:
+                raise serializers.ValidationError({"checks": str(exc)}) from exc
             existing_secrets = _decrypt_secrets(instance.encrypted_check_configs)
             # A read masks a secret a legacy row still stores in plain text;
             # sent back, the placeholder keeps that stored value.
@@ -704,31 +713,50 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             ambiguous = ambiguous_check_names(instance.checks)
             ambiguous |= ambiguous_check_names(checks)
             saved = {
-                check.get("name"): check.get("config")
+                check.get("name"): check
                 for check in (instance.checks or [])
                 if isinstance(check, dict) and check.get("name")
             }
+            # A value saved before its key became sensitive is still plain
+            # text in the stored check; a placeholder sent back keeps it.
+            legacy: dict[str, dict[str, str]] = {}  # {check_name: {key: plain text}}
             for check in checks:
                 name = check.get("name")
-                cfg = check.get("config")
-                if not name or not isinstance(cfg, dict) or name in ambiguous:
+                saved_check = saved.get(name)
+                if not name or name in ambiguous or not isinstance(saved_check, dict):
                     continue
-                if not same_destination(cfg, saved.get(name)):
+                # Top-level fields and config fields are kept on the same
+                # terms a push fills them (services/config_push.py).
+                if not same_destination(check, saved_check):
+                    continue
+                cfg = check.get("config")
+                saved_cfg = saved_check.get("config")
+                if isinstance(cfg, dict) and not same_destination(cfg, saved_cfg):
                     continue
                 if name in existing_secrets and not destination_fingerprint_matches(
                     cfg, existing_secrets[name]
                 ):
                     continue
-                preserved = _collect_sentinel_paths(cfg)
-                for key, value in check.items():
-                    if (
-                        key != "config"
-                        and _is_secret_key(key)
-                        and value == ENCRYPTED_SENTINEL
+                # (path, place the path is read from in the saved check)
+                sent: list[tuple[str, Any]] = []
+                if isinstance(cfg, dict):
+                    sent.extend(
+                        (path, saved_cfg) for path in _collect_sentinel_paths(cfg)
+                    )
+                sent.extend(
+                    (key, saved_check)
+                    for key, value in check.items()
+                    if key != "config"
+                    and _is_secret_key(key)
+                    and value == ENCRYPTED_SENTINEL
+                )
+                for path, saved_place in sent:
+                    preserve.setdefault(name, set()).add(path)
+                    found, old = _lookup_secret_path(saved_place, path)
+                    if found and is_plaintext_guardrail_secret(
+                        path.rsplit(".", 1)[-1], old
                     ):
-                        preserved.add(key)
-                if preserved:
-                    preserve.setdefault(name, set()).update(preserved)
+                        legacy.setdefault(name, {}).setdefault(path, old)
 
             sanitized, new_secrets = _extract_secrets(checks)
             by_name_cfg = {
@@ -743,6 +771,8 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                     found, existing_val = _lookup_secret_path(existing_bucket, key)
                     if found:
                         new_secrets.setdefault(name, {})[key] = existing_val
+                    elif key in legacy.get(name, {}):
+                        new_secrets.setdefault(name, {})[key] = legacy[name][key]
                 if (
                     name in new_secrets
                     and DESTINATION_FINGERPRINT_KEY not in new_secrets[name]

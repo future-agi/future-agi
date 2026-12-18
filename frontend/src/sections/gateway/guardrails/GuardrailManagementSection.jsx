@@ -107,6 +107,7 @@ const GuardrailConfigurationTab = () => {
               <Button
                 size="small"
                 variant="contained"
+                color="primary"
                 onClick={handleSave}
                 disabled={createOrgConfig.isPending}
               >

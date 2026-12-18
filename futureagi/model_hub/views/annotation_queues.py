@@ -1811,6 +1811,46 @@ def _extract_input_output(content):
     return _to_cell_str(content.get("input")), _to_cell_str(content.get("output"))
 
 
+def _content_unavailable_sides(content):
+    """The sides (``input`` / ``output``) of a resolved source whose full
+    content could not be read: their values are only the stored preview."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CONTENT_UNAVAILABLE_KEY,
+    )
+
+    if not isinstance(content, dict):
+        return []
+    return [
+        side
+        for side in content.get(CONTENT_UNAVAILABLE_KEY) or ()
+        if side in ("input", "output")
+    ]
+
+
+def _mark_unavailable_export_content(content):
+    """Prefix each side listed in ``content_unavailable`` with the fixed
+    marker, so an exported preview never reads as the full content. Sources
+    without the marker (inline spans, non-tracer sources) are returned as is."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        CSV_UNAVAILABLE_PREFIX,
+    )
+
+    sides = _content_unavailable_sides(content)
+    if not sides:
+        return content
+    marked = dict(content)
+    for side in sides:
+        value = marked.get(side)
+        text = (
+            value
+            if isinstance(value, str)
+            else ("" if value is None else json.dumps(value, default=str))
+        )
+        if not text.startswith(CSV_UNAVAILABLE_PREFIX):
+            marked[side] = CSV_UNAVAILABLE_PREFIX + text
+    return marked
+
+
 def _first_existing(content, *keys):
     for key in keys:
         if content.get(key) is not None:
@@ -3602,7 +3642,8 @@ class AnnotationQueuePagination(ExtendedPageNumberPagination):
 
         page_size = getattr(request, "validated_query_data", {}).get("page_size")
         if page_size is not None:
-            return page_size
+            # The same cap as ``limit`` (clamped, not refused).
+            return min(page_size, self.max_page_size)
 
         return super().get_page_size(request)
 
@@ -3611,7 +3652,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
     serializer_class = AnnotationQueueSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = AnnotationQueuePagination
-    queryset = AnnotationQueue.objects.all()
+    queryset = AnnotationQueue.no_workspace_objects.all()
     _gm = GeneralMethods()
 
     def _scope_all_objects_to_request(self, queryset):
@@ -4183,7 +4224,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "annotations": annotations,
                     "annotation_metrics": _annotation_metrics_for_scores(scores),
                     "evals": evals,
-                    "source": content,
+                    # A side that is only the stored preview is exported
+                    # marked, never as if it were the full content.
+                    "source": _mark_unavailable_export_content(content),
                 }
             )
             if item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
@@ -4451,16 +4494,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "Either dataset_id or dataset_name is required."
             )
 
-        if dataset_id:
-            try:
-                dataset = Dataset.objects.get(
-                    pk=dataset_id,
-                    organization=request.organization,
-                    deleted=False,
-                )
-            except Dataset.DoesNotExist:
-                return self._gm.not_found("Dataset not found.")
-
         # Tracer sources resolve CH-native via CollectorSourceCache below — no PG
         # select_related on trace / observation_span / trace_session (a join to the
         # dropped tracer tables would 500).
@@ -4494,6 +4527,16 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         # rather than stopping the export half way.
         recording_gate = SourceRecordingGate(unavailable="withhold")
         recording_gate.prime(items_list, ch_source_cache)
+
+        if dataset_id:
+            try:
+                dataset = Dataset.objects.get(
+                    pk=dataset_id,
+                    organization=request.organization,
+                    deleted=False,
+                )
+            except Dataset.DoesNotExist:
+                return self._gm.not_found("Dataset not found.")
 
         export_field_defs = _build_annotation_queue_export_fields(
             queue,
@@ -4699,6 +4742,35 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         queue_label_ids = list(
             queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True)
         )
+        # A source whose input or output is only the stored preview would land
+        # in the dataset as that preview: its row is refused (never a silent
+        # preview), as the trace-to-dataset task does, and the other rows are
+        # still created. ``rows_created`` counts only the rows written;
+        # ``rows_refused`` / ``refused_item_ids`` report the refused items.
+        contents_by_item = {}
+        refused_item_ids = []
+        for item in items_list:
+            content = resolve_source_content(
+                item,
+                ch_cache=ch_source_cache,
+                cell_cache=cell_cache,
+                recording_gate=recording_gate,
+            )
+            if _content_unavailable_sides(content):
+                refused_item_ids.append(str(item.id))
+                continue
+            contents_by_item[item.id] = content
+        if refused_item_ids:
+            logger.error(
+                "annotation_queue_export_content_unavailable",
+                queue_id=str(queue.id),
+                dataset_id=str(dataset.id),
+                count=len(refused_item_ids),
+                item_ids=refused_item_ids[:10],
+                surface="annotation_queue_export_to_dataset",
+            )
+            items_list = [item for item in items_list if item.id in contents_by_item]
+
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
         eval_metrics_by_item = _eval_metrics_for_queue_items(
@@ -4708,12 +4780,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             workspace=export_workspace,
         )
         for i, item in enumerate(items_list):
-            content = resolve_source_content(
-                item,
-                ch_cache=ch_source_cache,
-                cell_cache=cell_cache,
-                recording_gate=recording_gate,
-            )
+            # Read once above, through the recording gate, to refuse the items
+            # whose content is only the stored preview.
+            content = contents_by_item[item.id]
             # The scores' notes and values, the item notes and the review notes
             # quote what the annotator read, as eval text does: written as the
             # item's content is.
@@ -4814,6 +4883,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "dataset_name": dataset.name,
                 "rows_created": len(rows_to_create),
                 "columns": [mapping["column"] for mapping in column_mapping],
+                # Items whose input or output was only a stored preview
+                # (full content unavailable): no row was written for them.
+                "rows_refused": len(refused_item_ids),
+                "refused_item_ids": refused_item_ids,
             }
         )
 
@@ -5697,7 +5770,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = QueueItemSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = AnnotationQueuePagination
-    queryset = QueueItem.objects.all()
+    queryset = QueueItem.no_workspace_objects.all()
     _gm = GeneralMethods()
 
     def _get_queue_for_management(self, queue_id, request):
@@ -6201,14 +6274,23 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
         added, new_status = _finalize_bulk_add(queue, items_to_create)
 
-        return self._gm.success_response(
-            {
-                "added": added,
-                "duplicates": duplicates,
-                "errors": errors,
-                "queue_status": new_status,
-            }
-        )
+        result_payload = {
+            "added": added,
+            "duplicates": duplicates,
+            "errors": errors,
+            "queue_status": new_status,
+        }
+        if added == 0 and duplicates == 0 and errors:
+            first = errors[0]
+            body = self._gm._error_response_body(
+                first.get("error", "") if isinstance(first, dict) else first,
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code=first.get("code") if isinstance(first, dict) else None,
+            )
+            body["result"] = result_payload
+            return Response(body, status=status.HTTP_400_BAD_REQUEST)
+
+        return self._gm.success_response(result_payload)
 
     def _add_items_filter_mode(self, request, queue, selection, *, deadline=None):
         """Add QueueItems for every source row matching ``selection.filter``

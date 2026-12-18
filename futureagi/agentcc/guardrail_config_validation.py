@@ -587,6 +587,20 @@ _GUARDRAIL_ENCRYPTED_SENTINEL = "__encrypted__"
 _GUARDRAIL_SENSITIVE_KEYS = frozenset(
     {"api_key", "secret_key", "access_key", "password"}
 )
+# Every key the policy serializer encrypts into its blob and a push fills
+# back (agentcc.services.outbound_settings.SENSITIVE_KEYS, kept equal by a
+# test). A top-level placeholder under one of these is restored from the blob.
+_GUARDRAIL_BLOB_KEYS = frozenset(
+    {
+        "api_key",
+        "secret_key",
+        "access_key",
+        "password",
+        "token",
+        "client_id",
+        "client_secret",
+    }
+)
 _GUARDRAIL_SECRET_NAME_PARTS = (
     "secret",
     "password",
@@ -698,13 +712,30 @@ def _mask_check_config(config: Any) -> Any:
     ``restore_guardrail_config_secrets``). Legacy ``[[key, value]]`` pairs
     lists are masked the same way; every save path refuses them.
     """
+    from agentcc.services.org_config_secrets import (
+        _is_headers_name,
+        _is_url_field,
+        mask_url,
+    )
+
     if isinstance(config, dict):
         masked: dict[Any, Any] = {}
         for key, value in config.items():
-            if isinstance(value, (dict, list)):
+            if _is_headers_name(key) and isinstance(value, dict):
+                masked[key] = {
+                    h_name: (
+                        _GUARDRAIL_ENCRYPTED_SENTINEL
+                        if _has_secret_value(h_name, h_val)
+                        else h_val
+                    )
+                    for h_name, h_val in value.items()
+                }
+            elif isinstance(value, (dict, list)):
                 masked[key] = _mask_check_config(value)
             elif _is_guardrail_secret_key(key) and _has_secret_value(key, value):
                 masked[key] = _GUARDRAIL_ENCRYPTED_SENTINEL
+            elif _is_url_field(key) and isinstance(value, str) and value:
+                masked[key] = mask_url(value)
             else:
                 masked[key] = value
         return masked
@@ -822,6 +853,20 @@ def _restore_config(
         saved = stored if isinstance(stored, dict) else {}
         for key, value in config.items():
             child = f"{path}.{key}"
+            from agentcc.services.org_config_secrets import _is_headers_name
+
+            if _is_headers_name(key) and isinstance(value, dict):
+                saved_headers = saved.get(key)
+                saved_headers = saved_headers if isinstance(saved_headers, dict) else {}
+                for h_name, h_val in list(value.items()):
+                    if h_val != _GUARDRAIL_ENCRYPTED_SENTINEL:
+                        continue
+                    stored_h = saved_headers.get(h_name)
+                    if _has_secret_value(h_name, stored_h):
+                        value[h_name] = stored_h
+                    else:
+                        unresolved.append(f"{child}.{h_name}")
+                continue
             if isinstance(value, (dict, list)):
                 _restore_config(
                     value,
@@ -832,6 +877,21 @@ def _restore_config(
                     top=False,
                 )
                 continue
+            from agentcc.services.org_config_secrets import (
+                _is_headers_name,
+                _is_url_field,
+                mask_url,
+            )
+
+            if _is_url_field(key) and isinstance(value, str):
+                stored_url = saved.get(key)
+                if (
+                    isinstance(stored_url, str)
+                    and stored_url
+                    and value == mask_url(stored_url)
+                ):
+                    config[key] = stored_url
+                continue
             if value != _GUARDRAIL_ENCRYPTED_SENTINEL or not (
                 _is_guardrail_secret_key(key)
             ):
@@ -841,7 +901,7 @@ def _restore_config(
                 config[key] = stored_value
             elif not (
                 top
-                and key in _GUARDRAIL_SENSITIVE_KEYS
+                and key in _GUARDRAIL_BLOB_KEYS
                 and (blob_restores or stored_value == _GUARDRAIL_ENCRYPTED_SENTINEL)
             ):
                 unresolved.append(child)
@@ -927,6 +987,9 @@ def restore_guardrail_config_secrets(
         if not isinstance(policies, list):
             continue
         saved = stored.get(field)
+        if not isinstance(saved, list):
+            alt_field = "keyPolicies" if field == "key_policies" else "key_policies"
+            saved = stored.get(alt_field)
         saved = saved if isinstance(saved, list) else []
         saved_by_id = {
             policy["id"]: policy

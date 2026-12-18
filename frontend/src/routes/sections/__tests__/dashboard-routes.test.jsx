@@ -1,17 +1,29 @@
 import { execFileSync } from "node:child_process";
 import process from "node:process";
 import { Suspense } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  getConfig,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import MetricsGate from "src/sections/derived-metrics/MetricsGate";
 import {
+  MemoryRouter,
   Navigate,
+  Route,
   RouterProvider,
+  Routes,
   createMemoryRouter,
   matchRoutes,
+  useLocation,
 } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { paths } from "../../paths";
 
 import CapabilityGate from "src/components/capability-gate";
@@ -103,6 +115,8 @@ describe("dashboard route registry", () => {
   });
 
   it.each([
+    ["topics", "insights"],
+    ["topics/:lens/:topicId", "insights"],
     ["ask", "instant_eval"],
     ["reports", "insights"],
   ])("gates the hub's %s tab on %s, as Observe does", (path, feature) => {
@@ -126,7 +140,7 @@ describe("Insights hub routes", () => {
     return matchRoutes(routes, url)?.map((match) => match.route.path);
   };
 
-  it.each(["ask", "reports"])(
+  it.each(["topics", "ask", "reports"])(
     "matches /dashboard/insights/%s as the pick-a-project page, not a project",
     (tab) => {
       expect(hubMatch(`/dashboard/insights/${tab}`)).toEqual([
@@ -138,12 +152,19 @@ describe("Insights hub routes", () => {
   );
 
   it.each([
-    ["/dashboard/insights/p1/ask", ["dashboard", "insights", ":observeId", "ask"]],
+    [
+      "/dashboard/insights/p1/ask",
+      ["dashboard", "insights", ":observeId", "ask"],
+    ],
     [
       "/dashboard/insights/p1/reports",
       ["dashboard", "insights", ":observeId", "reports"],
     ],
     ["/dashboard/insights/p1", ["dashboard", "insights", ":observeId"]],
+    [
+      "/dashboard/insights/p1/topics/short/t1",
+      ["dashboard", "insights", ":observeId", "topics/:lens/:topicId"],
+    ],
   ])("matches %s as a project's hub", (url, expected) => {
     expect(hubMatch(url)).toEqual(expected);
   });
@@ -394,6 +415,17 @@ function renderMetricsRoute(url, capabilities = { metrics_enabled: true }) {
 const METRIC_ID = "44444444-4444-4444-8444-444444444444";
 
 describe("Metrics routes in Observe", () => {
+  // These pages load their chunk on first render, which can take longer than
+  // the default one-second wait on a busy shard.
+  let asyncUtilTimeout;
+  beforeAll(() => {
+    asyncUtilTimeout = getConfig().asyncUtilTimeout;
+    configure({ asyncUtilTimeout: 10000 });
+  });
+  afterAll(() => {
+    configure({ asyncUtilTimeout });
+  });
+
   it("defines canonical list, create, detail and edit path helpers", () => {
     expect(paths.dashboard.metrics.root).toBe("/dashboard/metrics");
     expect(paths.dashboard.metrics.new).toBe("/dashboard/metrics/new");
@@ -549,6 +581,79 @@ describe("New agent", () => {
   });
 });
 
+// The change explainer is registered only while its flag is on (the Router
+// passes useWhyExplainerRoute()); with it off its URLs reach the 404 as
+// before the page existed.
+describe("The change explainer route", () => {
+  const URL = "/dashboard/insights/p1/reports/why/e1";
+  const leaf = (options) => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, ...options }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, URL);
+    return matches?.[matches.length - 1]?.route;
+  };
+
+  it.each([
+    ["off", { whyExplainer: false }],
+    ["not passed", {}],
+  ])("falls through to the 404 when the flag is %s", (_label, options) => {
+    expect(leaf(options)).toBe(CATCH_ALL);
+  });
+
+  it("opens the explainer under Reports, in the Insights gate, when on", () => {
+    const route = leaf({ whyExplainer: true });
+    expect(route.path).toBe("reports/why/:explanationId");
+    expect(route.element.type).toBe(CapabilityGate);
+    expect(route.element.props.feature).toBe("insights");
+    expect(paths.dashboard.insightsHub.why("p1", "e1")).toBe(URL);
+  });
+
+  it.each([
+    ["off", { whyExplainer: false }],
+    ["not passed", {}],
+  ])("has no list of explanations when the flag is %s", (_label, options) => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, ...options }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, "/dashboard/insights/p1/reports/why");
+    expect(matches?.[matches.length - 1]?.route).toBe(CATCH_ALL);
+  });
+
+  it("opens the list of explanations under Reports, in the Insights gate, when on", () => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, whyExplainer: true }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, "/dashboard/insights/p1/reports/why");
+    const route = matches?.[matches.length - 1]?.route;
+    expect(route.path).toBe("reports/why");
+    expect(route.element.type).toBe(CapabilityGate);
+    expect(route.element.props.feature).toBe("insights");
+    expect(paths.dashboard.insightsHub.whyList("p1")).toBe(
+      "/dashboard/insights/p1/reports/why",
+    );
+    // One explanation still opens its own page.
+    expect(leaf({ whyExplainer: true }).path).toBe(
+      "reports/why/:explanationId",
+    );
+  });
+
+  it("leaves the Reports tab where it is when on", () => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true, whyExplainer: true }),
+      CATCH_ALL,
+    ];
+    expect(
+      matchRoutes(routes, "/dashboard/insights/p1/reports")?.map(
+        (match) => match.route.path,
+      ),
+    ).toEqual(["dashboard", "insights", ":observeId", "reports"]);
+  });
+});
+
 // The navbar hides Epochs without the capability; a direct URL must not reach
 // the page either, and the gate names the feature, not its key.
 describe("The Epochs page route", () => {
@@ -594,5 +699,103 @@ describe("Settings AI Providers routes", () => {
     expect(wsLeaf.path).toBe("ai-providers");
     expect(wsLeaf.element?.type).not.toBe(Navigate);
     expect(wsLeaf.element?.props?.to).not.toBe("/dashboard/gateway/providers");
+  });
+});
+
+describe("Gateway billing redirect route", () => {
+  it("redirects /dashboard/gateway/billing to /dashboard/settings/billing only when billing route is registered", () => {
+    const cloudAdminRoutes = dashboardRoutes(null, null, { isCloud: true });
+    const cloudAdminLeaf = matchRoutes(
+      cloudAdminRoutes,
+      "/dashboard/gateway/billing",
+    )?.at(-1)?.route;
+    expect(cloudAdminLeaf?.element?.props?.to).toBe("/dashboard/settings/billing");
+
+    const standaloneRoutes = dashboardRoutes(null, null, { isCloud: false });
+    const standaloneLeaf = matchRoutes(
+      standaloneRoutes,
+      "/dashboard/gateway/billing",
+    )?.at(-1)?.route;
+    expect(standaloneLeaf?.element?.props?.to).toBe("/dashboard/gateway");
+
+    const cloudMemberRoutes = dashboardRoutes(
+      { organization_role: "Member", default_workspace_role: "workspace_member" },
+      "workspace_member",
+      { isCloud: true },
+    );
+    const cloudMemberLeaf = matchRoutes(
+      cloudMemberRoutes,
+      "/dashboard/gateway/billing",
+    )?.at(-1)?.route;
+    expect(cloudMemberLeaf?.element?.props?.to).toBe("/dashboard/gateway");
+  });
+});
+
+function LegacyMcpRedirectProbe() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="legacy-mcp-redirect-target">{`${pathname}${search}`}</div>;
+}
+
+function renderLegacyMcpRedirect(initialEntry) {
+  const mcpRoute = leafRoute(WITHOUT_FLAG, "/dashboard/gateway/mcp");
+  const mcpTabRoute = leafRoute(WITHOUT_FLAG, "/dashboard/gateway/mcp/calls");
+  render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <Routes>
+        <Route path="/dashboard/gateway/mcp" element={mcpRoute.element} />
+        <Route path="/dashboard/gateway/mcp/:tab" element={mcpTabRoute.element} />
+        <Route
+          path={paths.dashboard.gateway.integrations}
+          element={<LegacyMcpRedirectProbe />}
+        />
+      </Routes>
+    </MemoryRouter>,
+  );
+  const target = screen.getByTestId("legacy-mcp-redirect-target").textContent;
+  return new URL(target, "https://app.test");
+}
+
+describe("Legacy MCP ?tab=calls redirect route", () => {
+  it("redirects ?tab=calls&call=123 to ?hub=calls&sub=log&call=123", () => {
+    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp?tab=calls&call=123");
+    expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
+    expect(dest.searchParams.get("hub")).toBe("calls");
+    expect(dest.searchParams.get("sub")).toBe("log");
+    expect(dest.searchParams.get("call")).toBe("123");
+    expect(dest.searchParams.has("tab")).toBe(false);
+  });
+
+  it("redirects ?tab=calls&server=s1 to ?hub=calls&sub=log&server=s1", () => {
+    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp?tab=calls&server=s1");
+    expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
+    expect(dest.searchParams.get("hub")).toBe("calls");
+    expect(dest.searchParams.get("sub")).toBe("log");
+    expect(dest.searchParams.get("server")).toBe("s1");
+    expect(dest.searchParams.has("tab")).toBe(false);
+  });
+
+  it("redirects ?tab=calls&run=r1 to ?hub=calls&sub=log&run=r1", () => {
+    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp?tab=calls&run=r1");
+    expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
+    expect(dest.searchParams.get("hub")).toBe("calls");
+    expect(dest.searchParams.get("sub")).toBe("log");
+    expect(dest.searchParams.get("run")).toBe("r1");
+    expect(dest.searchParams.has("tab")).toBe(false);
+  });
+
+  it("redirects path tab /mcp/calls?call=123 to ?hub=calls&sub=log&call=123", () => {
+    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp/calls?call=123");
+    expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
+    expect(dest.searchParams.get("hub")).toBe("calls");
+    expect(dest.searchParams.get("sub")).toBe("log");
+    expect(dest.searchParams.get("call")).toBe("123");
+  });
+
+  it("keeps ?tab=calls without call/server/run defaulted to ?hub=calls without sub=log", () => {
+    const dest = renderLegacyMcpRedirect("/dashboard/gateway/mcp?tab=calls");
+    expect(dest.pathname).toBe(paths.dashboard.gateway.integrations);
+    expect(dest.searchParams.get("hub")).toBe("calls");
+    expect(dest.searchParams.has("sub")).toBe(false);
+    expect(dest.searchParams.has("tab")).toBe(false);
   });
 });

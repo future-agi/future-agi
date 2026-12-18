@@ -3,6 +3,8 @@ package config
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -248,5 +250,25 @@ func TestSelfHostedIgnoresQualification(t *testing.T) {
 	c.Tools.Enabled = true
 	if err := c.validateHosted(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHostedDeploymentProfileAndTriggerReport(t *testing.T) {
+	t.Setenv(EnvDeploymentProfile, "hosted")
+	text := qualFixture(t, false, false) + "managed: {spend_guard: {max_usd_per_minute: 5}}\n"
+	path := filepath.Join(t.TempDir(), "cfg.yaml")
+	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load hosted: %v", err)
+	}
+	if cfg.DeploymentProfile() != "hosted" {
+		t.Fatalf("DeploymentProfile() = %q, want hosted", cfg.DeploymentProfile())
+	}
+	if cfg.MCP.Enabled || cfg.Tools.Enabled || cfg.ConnectorTriggersConfigured() {
+		t.Fatalf("hosted unqualified surfaces must stay off: mcp=%v tools=%v triggers=%v",
+			cfg.MCP.Enabled, cfg.Tools.Enabled, cfg.ConnectorTriggersConfigured())
 	}
 }

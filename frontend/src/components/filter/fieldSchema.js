@@ -8,6 +8,36 @@
  *   operators optional allow-list of canonical operator names for the field
  *   allowCustomValue  `true` lets an enum take typed values beyond its options
  *
+ * Optional, for screens whose API takes less than the panel can express. Each
+ * does nothing unless set:
+ *   rowGroup       fields with the same rowGroup go on one row at a time, in
+ *                  the Basic tab and as Query tokens; give a field its own id
+ *                  to allow it once
+ *   caseSensitive  a typed value that differs from an option only in case is
+ *                  a value of its own
+ *   blockReplay    session replay records nothing of the field's text box,
+ *                  nor of the Query input
+ *   onSearch       (text) => void: the value list's settled search, for a
+ *                  screen that reads the options from its own API; the
+ *                  answer comes back as `options`, with `loading` meanwhile
+ *                  (set it for a first load only, so a later read keeps the
+ *                  list on screen)
+ *   failed         with onSearch: the screen's read failed, so the value list
+ *                  shows the panel's read message and a Retry button
+ *   onRetry        () => void: what that Retry button calls
+ *   noOptionsText  words for an empty value list. With onSearch the list
+ *                  shows them whenever they are set, so set them only while
+ *                  the screen's answer is empty; a value the options still
+ *                  hold (the selected one) is listed under them
+ *   valueLabels    { [value]: label } for values the options can leave out
+ *                  (a selected value a search did not return), shown in the
+ *                  row and in Query tokens
+ *
+ * `allowCustomValue: false` set on a field also makes its values fixed
+ * (`fixedValues`): the Query tab never takes typed text for it, even while it
+ * has no options, and shows its loading, empty and failed words under the
+ * input; a failed read does not ask for an exact value.
+ *
  * The panel itself (TraceFilterPanel) works on "properties"; this file turns
  * the schema into them and counts the active rows for the trigger button.
  */
@@ -80,13 +110,40 @@ export const fieldsToProperties = (fields = []) =>
     ...(field.allowCustomValue !== undefined
       ? { allowCustomValue: field.allowCustomValue }
       : {}),
+    // Only a field that says so itself: a list that is merely closed by
+    // default (an enum with options) keeps the Query tab as before.
+    ...(field.allowCustomValue === false ? { fixedValues: true } : {}),
+    ...(field.rowGroup ? { rowGroup: field.rowGroup } : {}),
+    ...(field.caseSensitive ? { caseSensitive: true } : {}),
+    ...(field.blockReplay ? { blockReplay: true } : {}),
+    ...(typeof field.onSearch === "function"
+      ? {
+          onValueSearch: field.onSearch,
+          valuesLoading: Boolean(field.loading),
+          valuesFailed: Boolean(field.failed),
+          ...(typeof field.onRetry === "function"
+            ? { onValuesRetry: field.onRetry }
+            : {}),
+        }
+      : {}),
+    ...(field.noOptionsText ? { noValuesText: field.noOptionsText } : {}),
+    ...(field.valueLabels && Object.keys(field.valueLabels).length
+      ? { choiceLabels: field.valueLabels }
+      : {}),
   }));
 
 /**
  * Category sidebar for the property picker. Fields in a single category get no
  * sidebar; several categories get one entry each (label from `categoryLabels`).
+ * `categoryIcons` ({ [key]: "solar:…" }, optional) gives an entry its own
+ * icon, as Tracing's categories have; "all" names the All entry. Without it
+ * every category shares one icon.
  */
-export const fieldsToCategories = (fields = [], categoryLabels = {}) => {
+export const fieldsToCategories = (
+  fields = [],
+  categoryLabels = {},
+  categoryIcons = {},
+) => {
   const keys = [];
   fields.forEach((field) => {
     const key = field.category || "system";
@@ -94,11 +151,15 @@ export const fieldsToCategories = (fields = [], categoryLabels = {}) => {
   });
   if (keys.length < 2) return [];
   return [
-    { key: "all", label: "All", icon: CATEGORY_ICONS.all },
+    {
+      key: "all",
+      label: "All",
+      icon: categoryIcons?.all || CATEGORY_ICONS.all,
+    },
     ...keys.map((key) => ({
       key,
-      label: categoryLabels[key] || key,
-      icon: CATEGORY_ICONS.default,
+      label: categoryLabels?.[key] || key,
+      icon: categoryIcons?.[key] || CATEGORY_ICONS.default,
     })),
   ];
 };

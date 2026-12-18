@@ -399,3 +399,11 @@ def test_no_stripe_import_in_the_ledger_ra6():
         if pattern.search(p.read_text(encoding="utf-8"))
     ]
     assert offenders == []
+
+
+@pytest.fixture(autouse=True)
+def _mount_ledger_catalog():
+    from ee.usage.tests.ledger_support import with_catalog
+
+    with with_catalog():
+        yield

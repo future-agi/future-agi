@@ -93,6 +93,45 @@ MIGRATIONS = {
             "",
         ),
     },
+    "cdc_006_datasets_experiments_v2_fields.sql": {
+        ("model_hub_dataset", "description"): (
+            "String",
+            "",
+            "",
+        ),
+        ("model_hub_dataset", "metadata"): (
+            "String",
+            "",
+            "",
+        ),
+        ("model_hub_dataset", "tags"): (
+            "String",
+            "",
+            "",
+        ),
+        ("model_hub_dataset", "folder_id"): (
+            "Nullable(UUID)",
+            "",
+            "",
+        ),
+        ("model_hub_score", "value_updated_at"): (
+            "Nullable(DateTime64(6))",
+            "",
+            "",
+        ),
+    },
+    "cdc_007_dataset_status_and_failure_reason.sql": {
+        ("model_hub_dataset", "status"): (
+            "String",
+            "",
+            "",
+        ),
+        ("model_hub_dataset", "failure_reason"): (
+            "Nullable(String)",
+            "",
+            "",
+        ),
+    },
 }
 
 

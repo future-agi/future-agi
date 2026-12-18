@@ -2,13 +2,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   InputAdornment,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
@@ -33,8 +33,6 @@ import { useImprovePromptStore, useRunPromptStoreShallow } from "../../states";
 import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import { useParams } from "react-router";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const ImprovePrompt = () => {
   const { improvePrompt: data, setImprovePrompt } = useImprovePromptStore();
   const { dataset } = useParams();
@@ -43,20 +41,19 @@ const ImprovePrompt = () => {
   };
   const setOpenRunPrompt = useRunPromptStoreShallow((s) => s.setOpenRunPrompt);
   const allColumns = useDatasetColumnConfig(dataset);
-  const covered = useDrawerCovered(Boolean(data));
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="sm"
       open={Boolean(data)}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       PaperProps={{
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -71,7 +68,7 @@ const ImprovePrompt = () => {
         allColumns={allColumns}
         setConfigureRunPrompt={setOpenRunPrompt}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 
@@ -181,9 +178,11 @@ const LeftSection = ({
         } catch (err) {
           setIsGenerateVisible(false);
           setStreamedText("");
-          enqueueSnackbar("Failed to connect. Please try again.", {
-            variant: "error",
-          });
+          if (err?.name !== "AbortError") {
+            enqueueSnackbar("Failed to connect. Please try again.", {
+              variant: "error",
+            });
+          }
           throw err;
         }
         if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
@@ -195,6 +194,10 @@ const LeftSection = ({
           });
           throw err;
         }
+        const resetImprovementState = () => {
+          setIsGenerateVisible(false);
+          setStreamedText("");
+        };
 
         return new Promise((resolve, reject) => {
           // Add settled flag to track promise resolution
@@ -202,10 +205,6 @@ const LeftSection = ({
           const isSettled = () => settled;
           const markSettled = () => {
             settled = true;
-          };
-          const resetImprovementState = () => {
-            setIsGenerateVisible(false);
-            setStreamedText("");
           };
 
           // Close any existing WebSocket connection

@@ -71,9 +71,11 @@ func newKeyScopeTestServer(t *testing.T, scopes string) *Server {
 
 // modelScopeRoutes are the routes the models scope admits.
 var modelScopeRoutes = map[string]bool{
-	"POST /v1/chat/completions": true,
-	"POST /v1/embeddings":       true,
-	"POST /v1/responses":        true,
+	"POST /v1/chat/completions":      true,
+	"POST /v1/embeddings":            true,
+	"POST /v1/responses":             true,
+	"POST /v1/messages":              true,
+	"POST /v1/messages/count_tokens": true,
 }
 
 func scopeDenied(t *testing.T, code int, body string) bool {

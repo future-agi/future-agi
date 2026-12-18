@@ -457,6 +457,7 @@ CREATE TABLE IF NOT EXISTS model_hub_score (
     label_id UUID,
     value String DEFAULT '{}',
     value_history String DEFAULT '[]',
+    value_updated_at Nullable(DateTime64(6)),
 
     -- Who scored it
     annotator_id Nullable(UUID),
@@ -1113,6 +1114,10 @@ CDC_MODEL_HUB_DATASET = """
 CREATE TABLE IF NOT EXISTS model_hub_dataset (
     id UUID,
     name String,
+    description String,
+    metadata String,
+    tags String,
+    folder_id Nullable(UUID),
     source String,
     organization_id UUID,
     workspace_id UUID,
@@ -1125,6 +1130,8 @@ CREATE TABLE IF NOT EXISTS model_hub_dataset (
     eval_reasons String DEFAULT '{}',
     eval_reason_last_updated Nullable(DateTime64(3)),
     eval_reason_status Nullable(String),
+    status String,
+    failure_reason Nullable(String),
     created_at DateTime64(6),
     updated_at DateTime64(6),
     deleted UInt8 DEFAULT 0,

@@ -82,8 +82,8 @@ export function requireAcknowledgedDraft(receipt, draft) {
   }
   return draft;
 }
-export function useContexts(params = {}, { enabled = true } = {}) {
-  return useSkillV11Query({ parts: contextParts(null, 'list', params), url: contextEndpoints.list, params: v11PageParams(params), mapper: (value) => mapV11Page(value, mapContextSummary), enabled: enabled && contextAuthoringReady() });
+export function useContexts(params = {}, { enabled = true, keepPrevious = false } = {}) {
+  return useSkillV11Query({ parts: contextParts(null, 'list', params), url: contextEndpoints.list, params: v11PageParams(params), mapper: (value) => mapV11Page(value, mapContextSummary), enabled: enabled && contextAuthoringReady(), keepPrevious });
 }
 export function useContextDetail(contextId, { enabled = true } = {}) {
   return useSkillV11Query({ parts: contextParts(contextId, 'detail'), url: () => contextEndpoints.detail(contextId), mapper: mapContextDetail, enabled: enabled && Boolean(contextId) && contextAuthoringReady() });

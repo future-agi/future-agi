@@ -23,7 +23,6 @@ import {
   shortcutRows,
 } from "src/utils/keymap";
 import { SHORTCUT_SHEET_ATTR } from "src/utils/keyboard-guards";
-import { commandKOwner } from "src/sections/common/CommandPalette/shortcutOwner";
 import Term from "src/sections/common/ux/Term";
 import { glossaryEntry, searchGlossary } from "src/sections/common/ux/glossary";
 import {
@@ -188,11 +187,6 @@ function ShortcutsTab({ surface, query }) {
         title: SURFACE_TITLES[s] ?? s,
         rows: shortcutRows(s)
           .filter((r) => !live || live.has(r.action) || off[r.action])
-          .map((r) =>
-            r.action === "paletteK" && commandKOwner() === "falcon"
-              ? { ...r, description: "Falcon AI" }
-              : r,
-          )
           .filter((r) => rowMatches(r, q))
           .map((r) =>
             off[r.action] ? { ...r, unavailable: off[r.action] } : r,
@@ -342,7 +336,7 @@ const ShortcutSheet = ({
             {tab === "glossary" ? "Glossary" : "Keyboard shortcuts"}
           </Typography>
           <IconButton size="small" aria-label="Close" onClick={onClose}>
-            <Iconify icon="mdi:close" width={18} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
         <Tabs
@@ -373,7 +367,7 @@ const ShortcutSheet = ({
           InputProps={{
             startAdornment: (
               <InputAdornment position="start">
-                <Iconify icon="mdi:magnify" width={18} />
+                <Iconify icon="solar:magnifer-linear" width={18} />
               </InputAdornment>
             ),
           }}
