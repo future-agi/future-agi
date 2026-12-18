@@ -2,7 +2,7 @@ import json
 import math
 import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any
 
@@ -922,7 +922,12 @@ def _span_priced_at(otel_span: dict) -> datetime | None:
         if not math.isfinite(nanos) or nanos <= 0:
             continue
         try:
-            return datetime.fromtimestamp(nanos / 1e9, tz=UTC)
+            # In whole nanoseconds: a float of them rounds the last ~119 ns
+            # of a year into the next.
+            seconds, rest = divmod(int(nanos), 1_000_000_000)
+            return datetime.fromtimestamp(seconds, tz=UTC) + timedelta(
+                microseconds=rest // 1000
+            )
         except (OverflowError, OSError, ValueError):
             continue
     return None

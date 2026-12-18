@@ -193,17 +193,6 @@ func datedPricing(m *ModelInfo, at time.Time) (p PricingInfo, dated bool) {
 	return p, true
 }
 
-// pricingAt is the price of the stored entry id at at: the row in force with
-// the config override laid over it for a scheduled id, else the entry's own.
-func (db *ModelDB) pricingAt(id string, at time.Time) PricingInfo {
-	m := db.models[id]
-	if m == nil {
-		return PricingInfo{}
-	}
-	p, _ := datedPricing(m, at)
-	return p
-}
-
 // pricingOf is m's pricing at at: the stored entry's own for an unscheduled
 // id, a dated copy otherwise.
 func (db *ModelDB) pricingOf(m *ModelInfo, at time.Time) *PricingInfo {
@@ -253,9 +242,14 @@ func Now() time.Time {
 }
 
 // SetPricingClock makes now the pricing clock and returns a function that
-// restores the previous one. For tests: the clock is process-wide, so a test
-// that sets it must not run in parallel with one that reads prices.
+// restores the previous one. Nil restores the default clock. For tests: the
+// clock is process-wide, so a test that sets it must not run in parallel with
+// one that reads prices.
 func SetPricingClock(now func() time.Time) (restore func()) {
-	prev := pricingClock.Swap(&now)
+	var next *func() time.Time
+	if now != nil {
+		next = &now
+	}
+	prev := pricingClock.Swap(next)
 	return func() { pricingClock.Store(prev) }
 }

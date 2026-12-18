@@ -79,11 +79,7 @@ def _schedule_text(rows=None, models=None, **top):
 
 
 def _module_with_vertex_row():
-    """A private model_pricing whose catalogue holds the vertex 3.7 Flash row.
-
-    It has its own resolution cache and ``_PRICING_MODELS``, so the shared
-    module is untouched and nothing needs a cache cleared.
-    """
+    """A private model_pricing whose catalogue holds the vertex 3.7 Flash row."""
     from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 
     models = [m for m in AVAILABLE_MODELS if isinstance(m, dict)]
@@ -91,6 +87,30 @@ def _module_with_vertex_row():
         m.get("model_name") == VERTEX_37_FLASH_ROW["model_name"] for m in models
     ):
         models.append(VERTEX_37_FLASH_ROW)
+    return _module_with_catalogue(models)
+
+
+def _module_without_vertex_flash_rows():
+    """A private model_pricing whose catalogue has no vertex_ai/ Gemini 3.x
+    entry, as in OSS, where only the enterprise package adds them."""
+    from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
+
+    return _module_with_catalogue(
+        [
+            m
+            for m in AVAILABLE_MODELS
+            if isinstance(m, dict)
+            and not str(m.get("model_name", "")).startswith("vertex_ai/gemini-3.")
+        ]
+    )
+
+
+def _module_with_catalogue(models):
+    """A private model_pricing over ``models``.
+
+    It has its own resolution cache and ``_PRICING_MODELS``, so the shared
+    module is untouched and nothing needs a cache cleared.
+    """
     catalogue = types.ModuleType("vertex_catalogue")
     catalogue.AVAILABLE_MODELS = models
     spec = importlib.util.spec_from_file_location(
@@ -418,6 +438,51 @@ class TestGetModelPricingAcrossMidnight:
         assert resolved_name.startswith("gemini/")
         assert get_model_pricing(name, at=LAST_2026) == catalogue
         assert get_model_pricing(name, at=FIRST_2027) == catalogue
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "vertex_ai/gemini-3.6-flash",
+            "vertex_ai/gemini-3.7-flash",
+            "vertex_ai/gemini-3.8-flash",
+            "vertex_ai/gemini-3.8-flash-20260813",
+            "vertex_ai/gemini-3.7-flash-preview",
+        ],
+    )
+    def test_a_vertex_name_follows_the_vertex_row_whatever_entry_it_resolves_to(
+        self, name
+    ):
+        # The catalogue may hold no vertex_ai/ entry for a scheduled model
+        # (3.8 Flash in enterprise, all three in OSS), so the name resolves to
+        # the gemini/ entry. Vertex has its own row, so the name still takes it.
+        from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+
+        at_2026 = get_model_pricing(name, at=LAST_2026)
+        at_2027 = get_model_pricing(name, at=FIRST_2027)
+        assert at_2026 is not None and "input_per_1M_tokens" in at_2026
+        for field in at_2026.keys() & PRICES_2026.keys():
+            assert at_2026[field] == PRICES_2026[field], field
+            assert at_2027[field] == PRICES_2027[field], field
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "vertex_ai/gemini-3.6-flash",
+            "vertex_ai/gemini-3.7-flash",
+            "vertex_ai/gemini-3.8-flash",
+        ],
+    )
+    def test_a_vertex_name_takes_its_row_in_a_catalogue_without_vertex_entries(
+        self, name
+    ):
+        module = _module_without_vertex_flash_rows()
+        resolved_name, _ = module._catalogue_pricing(name)
+        assert resolved_name.startswith("gemini/")
+        at_2026 = module.get_model_pricing(name, at=LAST_2026)
+        at_2027 = module.get_model_pricing(name, at=FIRST_2027)
+        for field in at_2026.keys() & PRICES_2026.keys():
+            assert at_2026[field] == PRICES_2026[field], field
+            assert at_2027[field] == PRICES_2027[field], field
 
     def test_tts_and_cyber_names_have_no_catalogue_price_on_dev(self):
         # Pinned as they resolve on dev: neither name has a catalogue entry,

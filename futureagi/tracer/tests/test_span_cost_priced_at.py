@@ -6,7 +6,7 @@ held at the last second of 2026. 1M input and 100k output tokens of Gemini 3.7
 Flash cost $1.125 at the 2026 rates and $2.25 at the 2027 rates.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -130,6 +130,57 @@ def test_span_conversion_prices_at_the_spans_start(times, expected):
     assert price.call_count >= 1
     for call in price.call_args_list:
         assert call.kwargs.get("at", "missing") == expected
+
+
+def test_the_last_nanosecond_of_2026_is_priced_in_2026():
+    # A float of the nanoseconds loses the last ~119 ns of 2026 to 2027.
+    project = SimpleNamespace(id="project", trace_type="observe")
+    last_nanosecond = _ns(FIRST_2027) - 1
+    with patch(
+        "tracer.utils.otel.calculate_cost_from_tokens", return_value=1.0
+    ) as price:
+        _convert_single_span(
+            _span(start_time=last_nanosecond, end_time=last_nanosecond),
+            {("test", "org", "observe"): project},
+            {},
+            "org",
+        )
+    for call in price.call_args_list:
+        assert call.kwargs["at"] < FIRST_2027
+
+
+class _NoOffset(tzinfo):
+    def utcoffset(self, dt):
+        return None
+
+    def dst(self, dt):
+        return None
+
+
+@pytest.mark.parametrize(
+    "start, end, expected",
+    [
+        pytest.param("2026-12-31T23:59:59Z", None, LAST_2026, id="start"),
+        pytest.param(None, "2026-12-31T23:59:59Z", LAST_2026, id="no-start-uses-end"),
+        pytest.param(
+            "2026-12-31T23:59:59",
+            "2027-01-01T00:00:00Z",
+            FIRST_2027,
+            id="naive-start-uses-end",
+        ),
+        pytest.param(
+            datetime(2026, 12, 31, 23, 59, 59, tzinfo=_NoOffset()),
+            None,
+            None,
+            id="zone-without-offset",
+        ),
+        pytest.param(None, None, None, id="neither"),
+    ],
+)
+def test_posted_span_is_priced_at_its_start_else_its_end(start, end, expected):
+    from tracer.views.observation_span import _span_start_instant
+
+    assert _span_start_instant(start, end) == expected
 
 
 @pytest.mark.django_db

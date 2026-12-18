@@ -269,17 +269,20 @@ def _parse_datetime(value):
 
 
 def _entry_priced_at(entry):
-    """The entry's own UTC timestamp, the instant its catalogue price is read at.
+    """The entry's own UTC timestamp (else its start), the instant its catalogue
+    price is read at.
 
     The gateway writes UTC, so a timestamp without an offset is read as UTC.
-    None (price at the clock) when the entry has no usable timestamp.
+    None (price at the clock) when the entry has neither as a usable time.
     """
-    parsed = _parse_datetime(entry.get("timestamp") or entry.get("started_at"))
-    if not isinstance(parsed, datetime):
-        return None
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        return parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
+    for value in (entry.get("timestamp"), entry.get("started_at")):
+        parsed = _parse_datetime(value) if value else None
+        if not isinstance(parsed, datetime):
+            continue
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    return None
 
 
 def _truncate_json(value, max_size=MAX_BODY_SIZE):

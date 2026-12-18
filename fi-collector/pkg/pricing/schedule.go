@@ -146,9 +146,10 @@ func PricedAtFrom(ctx context.Context) (time.Time, bool) {
 	return pricingname.PricedAtFrom(ctx)
 }
 
-// pricedAt is the instant a call is priced at.
+// pricedAt is the instant a call is priced at: the context's time, else the
+// clock. A zero time is absent, never year 1.
 func pricedAt(ctx context.Context) time.Time {
-	if at, ok := PricedAtFrom(ctx); ok {
+	if at, ok := PricedAtFrom(ctx); ok && !at.IsZero() {
 		return at
 	}
 	return clock()

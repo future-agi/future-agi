@@ -14,13 +14,32 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
 import structlog
 
 logger = structlog.get_logger(__name__)
+
+
+def priced_at(*candidates: Any) -> datetime | None:
+    """The first candidate that is a usable time, in UTC: the instant a call's
+    model tokens are priced at. Pass the call's start, then its creation. A
+    time without an offset is read as UTC; an ISO string is parsed. None (price
+    at the clock) when no candidate is a usable time."""
+    for value in candidates:
+        if isinstance(value, str) and value:
+            try:
+                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+        if not isinstance(value, datetime):
+            continue
+        if value.tzinfo is None or value.utcoffset() is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+    return None
 
 
 # ---------------------------------------------------------------------------

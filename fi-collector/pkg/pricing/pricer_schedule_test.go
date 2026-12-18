@@ -216,3 +216,12 @@ func TestScheduleSurvivesACatalogueSync(t *testing.T) {
 		}
 	}
 }
+
+func TestAZeroPricedAtTimeUsesTheClock(t *testing.T) {
+	p := embeddedPricer(t)
+	freezeClock(t, firstSecond2027)
+	got, ok := p.TokenCost(atTime(time.Time{}), "", "gemini/gemini-3.7-flash", 1000, 500, "project")
+	if !ok || !nearCost(got, cost2027) {
+		t.Fatalf("a zero time in the context: cost = %v ok=%v, want the clock's %v", got, ok, cost2027)
+	}
+}

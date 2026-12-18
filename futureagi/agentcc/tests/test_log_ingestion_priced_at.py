@@ -62,3 +62,8 @@ def test_entry_from_2026_keeps_the_2026_rate_after_midnight(monkeypatch):
 @pytest.mark.parametrize("timestamp", [None, "", "not a time"])
 def test_entry_without_a_usable_timestamp_is_priced_at_the_clock(timestamp):
     assert _compute_cost(_entry(timestamp=timestamp)) == pytest.approx(COST_2026)
+
+
+def test_an_unreadable_timestamp_falls_back_to_the_start():
+    entry = _entry(timestamp="not a time", started_at="2027-01-01T00:00:00Z")
+    assert _compute_cost(entry) == pytest.approx(COST_2027)

@@ -9,7 +9,7 @@ import asyncio
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timezone
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Iterable
 
 import aiohttp
@@ -21,6 +21,7 @@ from livekit.api import (  # type: ignore[attr-defined]
 )
 
 from ee.voice.services.livekit.config import LiveKitConfig
+from ee.voice.services.livekit.pricing import priced_at
 from ee.voice.services.livekit.rooms import create_room, delete_room
 from ee.voice.services.livekit.sip import create_sip_participant
 from ee.voice.services.types.voice import (
@@ -146,21 +147,10 @@ def _without_call_token(metadata: dict[str, Any] | None) -> dict[str, Any]:
 
 def _call_priced_at(call_data: Any) -> datetime | None:
     """The call's start (else its creation) in UTC, the instant its model tokens
-    are priced at. A time without an offset is read as UTC. None (price at the
-    clock) when neither is a usable time."""
-    for field in ("started_at", "created_at"):
-        value = getattr(call_data, field, None)
-        if isinstance(value, str) and value:
-            try:
-                value = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            except ValueError:
-                continue
-        if not isinstance(value, datetime):
-            continue
-        if value.tzinfo is None or value.utcoffset() is None:
-            return value.replace(tzinfo=UTC)
-        return value.astimezone(UTC)
-    return None
+    are priced at. None (price at the clock) when neither is a usable time."""
+    return priced_at(
+        getattr(call_data, "started_at", None), getattr(call_data, "created_at", None)
+    )
 
 
 def _run_async(coro):
@@ -1116,6 +1106,7 @@ class LivekitService(VoiceServiceBlueprint):
         costs = calculate_call_costs(
             usage,
             duration_seconds=call.duration_seconds or 0.0,
+            at=_call_priced_at(call),
         )
 
         return CostBreakdown(

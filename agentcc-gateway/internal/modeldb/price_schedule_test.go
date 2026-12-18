@@ -459,3 +459,25 @@ func ownProvider(id string) string {
 	}
 	return "gemini"
 }
+
+// pricingAt is the price of the stored entry id at at: the row in force with
+// the config override laid over it for a scheduled id, else the entry's own.
+func (db *ModelDB) pricingAt(id string, at time.Time) PricingInfo {
+	m := db.models[id]
+	if m == nil {
+		return PricingInfo{}
+	}
+	p, _ := datedPricing(m, at)
+	return p
+}
+
+func TestSetPricingClockNilRestoresTheDefaultClock(t *testing.T) {
+	fixed := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	restore := SetPricingClock(func() time.Time { return fixed })
+	defer restore()
+	restoreNil := SetPricingClock(nil)
+	defer restoreNil()
+	if got := Now(); got.Equal(fixed) {
+		t.Fatalf("Now() = %v after SetPricingClock(nil), want the default clock", got)
+	}
+}

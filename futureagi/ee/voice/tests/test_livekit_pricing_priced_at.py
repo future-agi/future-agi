@@ -124,3 +124,34 @@ def test_call_started_in_2026_keeps_the_2026_rate_after_midnight(
         _call_data(started_at="2026-12-31T23:59:59Z")
     )
     assert result.cost_breakdown["llm"]["cost"] == pytest.approx(float(COST_2026))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("started_at", "clock", "cost"),
+    [
+        pytest.param(LAST_2026, FIRST_2027, COST_2026, id="extracted-after-midnight"),
+        pytest.param(FIRST_2027, LAST_2026, COST_2027, id="started-in-2027"),
+    ],
+)
+async def test_cost_extraction_prices_the_call_at_its_start(
+    livekit_service, monkeypatch, started_at, clock, cost
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from agentic_eval.core_evals.run_prompt import model_pricing
+    from simulate.models.test_execution import CallExecution
+
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: clock, raising=False)
+    call = SimpleNamespace(
+        provider_call_data={
+            PROVIDER_KEY: {"usage": _call_data().raw_log[PROVIDER_KEY]["usage"]}
+        },
+        duration_seconds=0.0,
+        started_at=started_at,
+        created_at=None,
+    )
+    monkeypatch.setattr(CallExecution.objects, "aget", AsyncMock(return_value=call))
+    result = await livekit_service.extract_costs("call-id")
+    assert result.llm == pytest.approx(float(cost))

@@ -689,19 +689,28 @@ def _has_numeric_pricing(pricing: dict) -> bool:
     )
 
 
-def _names_the_resolved_seller(model_name: str, resolved_name: str) -> bool:
-    """True when ``model_name`` is bare or has the same provider prefix as the
-    catalogue entry it resolved to.
+def _schedule_key(model_name: str, resolved_name: str) -> str | None:
+    """The schedule key whose rows price ``model_name``, else None.
 
-    A schedule row is the resolved provider's own price. A name under another
-    prefix ("groq/", "github_copilot/") with no entry of its own resolves by
-    its tail, and keeps the catalogue price rather than take that row.
+    A bare name, or one with the resolved entry's own provider prefix, takes
+    that entry's rows. A name under another prefix that resolved by its tail
+    takes the rows of that prefix's own spelling when the schedule lists one
+    (``vertex_ai/gemini-3.8-flash`` resolving to the gemini/ entry), and
+    otherwise keeps the catalogue price: a schedule row is the named seller's
+    own price, and "groq/" or "github_copilot/" have none.
     """
     requested = _normalize_model_name(model_name)
     if "/" not in requested:
-        return True
+        return resolved_name
+    prefix = requested.split("/", 1)[0]
     resolved = _normalize_model_name(resolved_name)
-    return requested.split("/", 1)[0] == resolved.split("/", 1)[0]
+    if "/" not in resolved:
+        return None
+    resolved_prefix, tail = resolved.split("/", 1)
+    if prefix == resolved_prefix:
+        return resolved_name
+    own_key = f"{prefix}/{tail}"
+    return own_key if own_key in _PRICE_SCHEDULE else None
 
 
 @lru_cache(maxsize=512)
@@ -724,8 +733,9 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
         model_name: The model identifier
         at: The instant to price at, timezone-aware (the clock, in UTC, when
             None). A scheduled model's per-1M token prices are those of the
-            schedule row in force then, for a bare name or one with the
-            entry's own provider prefix. A naive datetime raises ValueError.
+            schedule row in force then, for a bare name, one with the
+            entry's own provider prefix, or one whose own spelling the
+            schedule lists. A naive datetime raises ValueError.
 
     Returns:
         Pricing dict with various structures depending on model type:
@@ -755,11 +765,8 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
         return None
     resolved_name, catalogue_pricing = resolved
     pricing = catalogue_pricing.copy()  # Return a copy to prevent mutations
-    rates = (
-        _row_in_force(resolved_name, instant)
-        if _names_the_resolved_seller(model_name, resolved_name)
-        else None
-    )
+    schedule_key = _schedule_key(model_name, resolved_name)
+    rates = _row_in_force(schedule_key, instant) if schedule_key is not None else None
     if rates is not None:
         # Only fields the entry already prices: 3.6 Flash gets no cached rate.
         for per_1m_field, row_field in _PER_1M_FROM_ROW:

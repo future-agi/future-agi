@@ -834,17 +834,19 @@ def _build_eval_metric_entry(
     return None, None
 
 
-def _span_start_instant(value) -> datetime | None:
-    """A posted span's start as a zoned instant, for pricing it at that time.
-    A start with no zone, or one that isn't a date and time, gives None, and
-    the span is priced at the clock; validation of the field is left as it is."""
-    if isinstance(value, str):
-        try:
-            value = parse_datetime(value)
-        except ValueError:
-            return None
-    if isinstance(value, datetime) and value.tzinfo is not None:
-        return value
+def _span_start_instant(start, end=None) -> datetime | None:
+    """A posted span's start (else its end) as a zoned instant, for pricing it
+    at that time. A time with no offset, or one that isn't a date and time, is
+    skipped; with neither usable the span is priced at the clock. Validation of
+    the fields is left as it is."""
+    for value in (start, end):
+        if isinstance(value, str):
+            try:
+                value = parse_datetime(value)
+            except ValueError:
+                continue
+        if isinstance(value, datetime) and value.utcoffset() is not None:
+            return value
     return None
 
 
@@ -2392,7 +2394,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     workspace=observation_span["project"].workspace,
                     # Priced at the span's own start, as the collector prices
                     # spans; no usable start leaves it at the clock.
-                    at=_span_start_instant(observation_span.get("start_time")),
+                    at=_span_start_instant(
+                        observation_span.get("start_time"),
+                        observation_span.get("end_time"),
+                    ),
                 )
 
                 observation_span["cost"] = cost
