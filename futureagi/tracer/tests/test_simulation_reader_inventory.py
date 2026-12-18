@@ -909,6 +909,24 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             table="the many-to-many table being migrated",
         ),
     },
+    "model_hub.migrations.0144_datasets_experiments_v2_triggers": {
+        "_audit_rows": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "PostgreSQL trigger audit helper for model_hub_rowactivity inserts "
+                "into accounts_audit_log; no ClickHouse spans table"
+            ),
+            table="new_records, model_hub_rowactivity",
+        ),
+        "_audit_runs": filed(
+            NO_SPAN_TABLE,
+            why=(
+                "PostgreSQL trigger audit helper for model_hub_experimentrun inserts "
+                "and updates into accounts_audit_log; no ClickHouse spans table"
+            ),
+            table="new_records, model_hub_experimentrun",
+        ),
+    },
     "model_hub.selectors.eval_usage": {
         "_latest_usage_slice": filed(
             NO_SPAN_TABLE,
