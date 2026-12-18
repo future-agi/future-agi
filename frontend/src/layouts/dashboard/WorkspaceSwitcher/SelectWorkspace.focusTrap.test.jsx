@@ -1,7 +1,7 @@
 import React from "react";
 import Popover from "@mui/material/Popover";
 import userEvent from "@testing-library/user-event";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import { describe, expect, it, vi } from "vitest";
 
 // The account menu is an MUI Popover (a modal with a focus trap) and the
@@ -95,6 +95,23 @@ describe("SelectWorkspace inside the account menu", () => {
     });
     // The destination is the request's workspace (AUTH-E2E-002 requestScope).
     expect(switchCalls[0].headers).toEqual({ "X-Workspace-Id": "ws-b" });
+    expect(switchCalls[0].signal.aborted).toBe(false);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Switching to Workspace B",
+    );
+  });
+
+  it("keeps a mouse choice in flight when the pressed row kept focus", async () => {
+    // Chromium can leave the pressed row focused (the trap has not pulled it
+    // back yet). A mouse click (detail 1) must still not move focus into the
+    // flyout, or the trap fight closes it and aborts the switch.
+    switchCalls.length = 0;
+    render(<AccountMenu />);
+    const row = (await screen.findByText("Workspace B")).closest("button");
+    row.focus();
+    fireEvent.click(row, { detail: 1 });
+
+    expect(switchCalls).toHaveLength(1);
     expect(switchCalls[0].signal.aborted).toBe(false);
     expect(screen.getByRole("status")).toHaveTextContent(
       "Switching to Workspace B",

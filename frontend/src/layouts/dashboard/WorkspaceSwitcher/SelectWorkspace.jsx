@@ -89,7 +89,7 @@ const SelectWorkspaceChild = React.forwardRef(
 
     useEffect(() => () => switchRequest.current?.abort(), []);
 
-    const chooseWorkspace = (workspace) => {
+    const chooseWorkspace = (workspace, event) => {
       if (workspace.id === currentWorkspaceId) return;
       const landing = workspaceSwitchLanding(pathname);
       const token = workspaceSwitch.run(
@@ -122,10 +122,17 @@ const SelectWorkspaceChild = React.forwardRef(
       );
       // The row will be disabled. Keep focus inside the flyout so Escape
       // still dismisses it and a successful switch can restore its anchor.
-      // Only when focus is already in it (keyboard): after a mouse press the
-      // parent popover's focus trap holds focus, and pulling it into this
-      // portaled flyout would close it and abort the switch on unmount.
-      if (token && panelRef.current?.contains(document.activeElement))
+      // Only for a keyboard choice (a click event with detail 0) whose focus
+      // is already in it. After a mouse press the parent popover's focus
+      // trap owns focus; pulling it into this portaled flyout closes the
+      // flyout and aborts the switch on unmount. Chromium can leave the
+      // pressed row focused, so focus alone does not tell mouse from keys.
+      const fromKeyboard = !event || event.detail === 0;
+      if (
+        token &&
+        fromKeyboard &&
+        panelRef.current?.contains(document.activeElement)
+      )
         panelRef.current.focus();
     };
 
@@ -205,7 +212,9 @@ const SelectWorkspaceChild = React.forwardRef(
             <Button
               size="small"
               sx={touchTargetSx}
-              onClick={() => chooseWorkspace(workspaceSwitch.submitted)}
+              onClick={(event) =>
+                chooseWorkspace(workspaceSwitch.submitted, event)
+              }
             >
               Try again
             </Button>
@@ -279,11 +288,14 @@ const SelectWorkspaceChild = React.forwardRef(
                 role={workspace.user_ws_role}
                 current={workspace.id === currentWorkspaceId}
                 disabled={workspaceSwitch.pending}
-                onClick={() =>
-                  chooseWorkspace({
-                    id: workspace.id,
-                    name: workspace.display_name || workspace.name,
-                  })
+                onClick={(event) =>
+                  chooseWorkspace(
+                    {
+                      id: workspace.id,
+                      name: workspace.display_name || workspace.name,
+                    },
+                    event,
+                  )
                 }
               />
             ))}
