@@ -1954,11 +1954,13 @@ def _harness_observability_url() -> str:
 
 
 def platform_model_gateway(for_sandbox: bool = False) -> tuple[str, str]:
-    """The sandbox-reachable AgentCC URL and the platform-owned key a sandbox's model calls use.
+    """The sandbox-reachable AgentCC URL and the platform-owned gateway key.
 
-    ``for_sandbox``: the key is handed to a sandbox. Only the separately scoped
-    ``AGENTCC_HARNESS_API_KEY`` is ever handed to a sandbox, never the platform-wide
-    ``AGENTCC_INTERNAL_API_KEY``; without a scoped harness key sandbox runs refuse to start.
+    ``for_sandbox``: requires ``AGENTCC_HARNESS_API_KEY`` to be configured, never
+    falling back to the platform-wide ``AGENTCC_INTERNAL_API_KEY``. Sandbox launches
+    must replace this shared harness key with a per-run scoped ephemeral gateway key
+    (or a per-run ``reading_model_credentials`` token) before injecting credentials
+    into a sandbox, failing closed with HTTP 503 if issuance fails.
     """
     url = str(
         os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL")
@@ -2059,12 +2061,57 @@ def _sandbox_model_allowlist(
     ]
 
 
+def _sandbox_actor_user_id(*owners: Any) -> str | None:
+    """Return a creating user id from job or conversation objects when present."""
+    for owner in owners:
+        if owner is None:
+            continue
+        for attr in ("created_by_id", "user_id"):
+            raw = getattr(owner, attr, None)
+            if raw is not None:
+                value = str(raw).strip()
+                if value:
+                    return value
+    return None
+
+
+def _sandbox_ephemeral_key_metadata(
+    *,
+    organization_id: Any = None,
+    user_id: Any = None,
+    extra_metadata: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Build gateway key metadata carrying ``org_id`` and ``user_id``.
+
+    A control-plane-synced AgentCC gateway rejects ``POST /-/keys`` requests
+    without both ``org_id`` and ``user_id`` (``person_required``). When a job
+    carries an organization id but no distinct creating user id, ``user_id``
+    falls back to ``org_id`` (matching ``rl_sessions._bind_rl_ephemeral_gateway_key``).
+    """
+    metadata: dict[str, str] = {}
+    if extra_metadata:
+        for k, v in extra_metadata.items():
+            key_str = str(k or "").strip()
+            val_str = str(v or "").strip()
+            if key_str and val_str:
+                metadata[key_str] = val_str
+    org_str = str(organization_id).strip() if organization_id is not None else ""
+    if org_str and not metadata.get("org_id"):
+        metadata["org_id"] = org_str
+    user_str = str(user_id).strip() if user_id is not None else ""
+    resolved_user = user_str or metadata.get("user_id") or metadata.get("org_id") or ""
+    if resolved_user:
+        metadata["user_id"] = resolved_user
+    return metadata
+
+
 def _mint_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
@@ -2076,6 +2123,7 @@ def _mint_ephemeral_sandbox_key(
         run_id=str(run_id),
         models=models,
         ttl_seconds=ttl_seconds,
+        extra_metadata=extra_metadata,
     )
     if ephemeral is None:
         return simulator_env, None
@@ -2090,13 +2138,17 @@ def _require_ephemeral_sandbox_key(
     *,
     run_id: str,
     ttl_seconds: int | None,
+    organization_id: Any = None,
+    user_id: Any = None,
     extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, str], str | None]:
     """Ensure a launch sandbox never receives the shared platform harness gateway key.
 
     Requires ``_mint_ephemeral_sandbox_key`` to issue a per-run scoped key whenever
-    ``simulator_env`` carries a gateway key, and fails closed with HTTP 503 if
-    issuance returns ``None``.
+    ``simulator_env`` carries a gateway key, passing ``org_id`` and ``user_id`` in
+    ``extra_metadata`` for control-plane-synced gateways, and fails closed with
+    HTTP 503 if issuance returns ``None``.
     """
     has_gateway_key = bool(
         str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
@@ -2104,11 +2156,17 @@ def _require_ephemeral_sandbox_key(
     )
     if not has_gateway_key:
         return simulator_env, None
+    key_metadata = _sandbox_ephemeral_key_metadata(
+        organization_id=organization_id,
+        user_id=user_id,
+        extra_metadata=extra_metadata,
+    )
     updated, minted_key_id = _mint_ephemeral_sandbox_key(
         simulator_env,
         run_id=run_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
+        extra_metadata=key_metadata or None,
     )
     if minted_key_id is not None:
         return updated, minted_key_id
@@ -2126,18 +2184,20 @@ def _require_scoped_model_sandbox_env(
     run_id: str,
     ttl_seconds: int | None,
     organization_id: Any,
+    user_id: Any = None,
     extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
     endpoint_base_url: str | None = None,
 ) -> tuple[dict[str, str], str | None, str | None]:
     """Ensure a reading, authoring, reviewed-build, or chat sandbox never receives
     the shared platform harness gateway key.
 
-    Tries ``_mint_ephemeral_sandbox_key`` first; if that returns ``None`` (for
-    example when gateway admin credentials are absent or a control-plane gateway
-    refuses keys without person metadata), switches the sandbox to a per-run,
-    org-scoped, spend-capped ``reading_model_credentials`` token. If that token
-    cannot be minted either, raises ``HostedHarnessError`` (503) so the shared
-    gateway key is never injected.
+    Tries ``_mint_ephemeral_sandbox_key`` first (with ``org_id`` and ``user_id``
+    person metadata for control-plane-synced gateways); if that returns ``None``
+    (for example when gateway admin credentials are absent or key issuance fails),
+    switches the sandbox to a per-run, org-scoped, spend-capped
+    ``reading_model_credentials`` token. If that token cannot be minted either,
+    raises ``HostedHarnessError`` (503) so the shared gateway key is never injected.
     """
     has_gateway_key = bool(
         str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
@@ -2145,11 +2205,17 @@ def _require_scoped_model_sandbox_env(
     )
     if not has_gateway_key:
         return simulator_env, None, None
+    key_metadata = _sandbox_ephemeral_key_metadata(
+        organization_id=organization_id,
+        user_id=user_id,
+        extra_metadata=extra_metadata,
+    )
     updated, minted_key_id = _mint_ephemeral_sandbox_key(
         simulator_env,
         run_id=run_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
+        extra_metadata=key_metadata or None,
     )
     if minted_key_id is not None:
         return updated, minted_key_id, None
@@ -2201,6 +2267,7 @@ def _with_ephemeral_sandbox_key(
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Replace the shared harness gateway key with a per-run short-lived scoped key."""
     updated, _key_id = _mint_ephemeral_sandbox_key(
@@ -2208,6 +2275,7 @@ def _with_ephemeral_sandbox_key(
         run_id=run_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
+        extra_metadata=extra_metadata,
     )
     return updated
 
@@ -2217,6 +2285,7 @@ def _platform_simulator_material(
     run_id: str | None = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
+    extra_metadata: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Return control-process-only simulator config.
 
@@ -2286,6 +2355,7 @@ def _platform_simulator_material(
                 *extra_models,
             ],
             ttl_seconds=ttl_seconds,
+            extra_metadata=extra_metadata,
         )
         if ephemeral is not None:
             agentcc_key = ephemeral.api_key
@@ -6842,6 +6912,7 @@ class HostedHarnessGateway:
                 run_id=authoring_key_run_id,
                 ttl_seconds=ttl_seconds,
                 organization_id=getattr(job, "organization_id", None),
+                user_id=_sandbox_actor_user_id(job),
             )
         )
 
@@ -8134,6 +8205,7 @@ class HostedHarnessGateway:
                         run_id=ephemeral_key_run_id,
                         ttl_seconds=ttl_seconds,
                         organization_id=getattr(job, "organization_id", None),
+                        user_id=_sandbox_actor_user_id(job),
                         extra_models=(hosted_agent_model,)
                         if hosted_agent_model
                         else (),
@@ -8150,6 +8222,8 @@ class HostedHarnessGateway:
                     simulator_env,
                     run_id=ephemeral_key_run_id,
                     ttl_seconds=ttl_seconds,
+                    organization_id=getattr(job, "organization_id", None),
+                    user_id=_sandbox_actor_user_id(job),
                     extra_models=(hosted_agent_model,) if hosted_agent_model else (),
                 )
 
@@ -9552,6 +9626,7 @@ class HostedHarnessGateway:
                     getattr(conversation, "organization_id", None)
                     or getattr(job, "organization_id", None)
                 ),
+                user_id=_sandbox_actor_user_id(conversation, job),
                 endpoint_base_url=endpoint_base_url,
             )
         )
@@ -10212,6 +10287,7 @@ class HostedHarnessGateway:
                         getattr(conversation, "organization_id", None)
                         or getattr(job, "organization_id", None)
                     ),
+                    user_id=_sandbox_actor_user_id(conversation, job),
                     endpoint_base_url=endpoint_base_url,
                 )
             )

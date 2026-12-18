@@ -546,3 +546,360 @@ def test_launch_with_slot_prove_validation_refuses_with_503_before_create_when_e
     assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
     assert client.create_calls == 0
     _assert_no_shared_key(sandbox, client.specs)
+
+
+class _ControlPlaneGatewayAdmin:
+    """Fake gateway admin client enforcing agentcc-gateway's person_required rule.
+
+    Matches ``agentcc-gateway/internal/server/admin_keys.go`` and
+    ``internal/auth/key_sync_state.go:personMetadata``: ``POST /-/keys`` on a
+    control-plane-synced gateway rejects any key request whose metadata omits
+    non-empty ``org_id`` or ``user_id`` with HTTP 400 ``person_required``.
+    """
+
+    def __init__(self) -> None:
+        self.created_calls: list[dict[str, Any]] = []
+        self.revoked_ids: list[str] = []
+        self._seq = 0
+
+    def create_key(self, **kwargs):
+        from agentcc.services.gateway_client import GatewayClientError
+
+        metadata = kwargs.get("metadata") or {}
+        if (
+            not str(metadata.get("org_id") or "").strip()
+            or not str(metadata.get("user_id") or "").strip()
+        ):
+            raise GatewayClientError(
+                "org_id and user_id are required",
+                status_code=400,
+                error_code="person_required",
+            )
+        self._seq += 1
+        self.created_calls.append(kwargs)
+        return {
+            "id": f"cp-ek-{self._seq}",
+            "key": f"sk-ephemeral-cp-{self._seq}",
+        }
+
+    def revoke_key(self, key_id: str) -> None:
+        self.revoked_ids.append(key_id)
+
+
+def _install_control_plane_admin(monkeypatch) -> _ControlPlaneGatewayAdmin:
+    from simulate.services import sandbox_ephemeral_key
+
+    admin = _ControlPlaneGatewayAdmin()
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "control-plane-admin-token")
+    monkeypatch.setattr(
+        sandbox_ephemeral_key, "_build_gateway_admin_client", lambda: admin
+    )
+    return admin
+
+
+def _configure_launch_mode(monkeypatch, mode: str) -> tuple[dict[str, Any], str]:
+    from simulate.services.harness_releases import ReleaseLaunch
+    from simulate.services.harness_versioning.assembly import LaunchAssembly
+
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    connector = "hosted_agent" if mode == "normal_build_hosted_agent" else "retell_chat"
+    payload["agent"] = {"connector": connector, "config": {}, "secret_refs": {}}
+
+    if mode == "certify_prove":
+        payload["metadata"] = {"certify_only": True, "scenario_proving": "only"}
+    elif mode == "certify_validation":
+        payload["metadata"] = {"certify_only": True}
+        monkeypatch.setattr(
+            f"{_GATEWAY}._prepare_assembly",
+            lambda _job: (
+                LaunchAssembly(
+                    outcome="miss",
+                    key="assembled/test",
+                    bundle_id="bundle-1",
+                    source_digest="sha256:test",
+                ),
+                None,
+            ),
+        )
+    elif mode == "release":
+        monkeypatch.setattr(
+            "simulate.services.harness_releases.release_launch_for",
+            lambda _job: ReleaseLaunch(
+                uploads=(),
+                prepare_command="true",
+                bundle_command="true",
+                simulator={
+                    "llm": {
+                        "provider": "openai",
+                        "model": "openai/gpt-4o-mini",
+                    }
+                },
+                runtime={
+                    "image_name": _RecordingClient.runtime_name,
+                    "image_digest": _RecordingClient.runtime_digest,
+                },
+            ),
+        )
+    return payload, mode
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "normal_build_retell_chat",
+        "normal_build_hosted_agent",
+        "certify_prove",
+        "certify_validation",
+        "release",
+    ],
+)
+def test_control_plane_person_required_allows_normal_build_certify_prove_and_release_with_ephemeral_key(
+    organization, monkeypatch, mode
+):
+    admin = _install_control_plane_admin(monkeypatch)
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload, label = _configure_launch_mode(monkeypatch, mode)
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"control-plane-person-required-{label}",
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+
+    attempt = _make_gateway(client).launch(
+        job, endpoint_base_url="https://platform.example.com"
+    )
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    assert len(admin.created_calls) == 1
+    sent_metadata = admin.created_calls[0]["metadata"]
+    assert sent_metadata["org_id"] == str(organization.id)
+    assert sent_metadata["user_id"] == str(organization.id)
+    _assert_no_shared_key(sandbox, client.specs)
+    [sim_body] = [b for p, b in sandbox.fs.uploads if p == _SIMULATOR_SECRETS_PATH]
+    sim_env = json.loads(sim_body)
+    assert sim_env["AGENTCC_API_KEY"] == "sk-ephemeral-cp-1"
+    assert sim_env["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-ephemeral-cp-1"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("attr_name", ["created_by_id", "user_id"])
+def test_control_plane_person_required_prefers_job_actor_user_id_when_present(
+    monkeypatch, attr_name
+):
+    admin = _install_control_plane_admin(monkeypatch)
+    org_id = uuid.uuid4()
+    actor_id = uuid.uuid4()
+    job_stub = _authoring_job(org_id)
+    setattr(job_stub, attr_name, actor_id)
+
+    # 1. _require_ephemeral_sandbox_key (may_call launch path)
+    simulator_env = {
+        "AGENTCC_BASE_URL": "https://gateway.example.test",
+        "AGENTCC_API_KEY": _SHARED_HARNESS_KEY,
+        "ALK_CLAUDE_GATEWAY_API_KEY": _SHARED_HARNESS_KEY,
+        "SIMULATOR_LLM_MODEL": "openai/gpt-4o-mini",
+    }
+    updated, key_id = hosted_harness_gateway._require_ephemeral_sandbox_key(
+        simulator_env,
+        run_id=f"job-{job_stub.id}",
+        ttl_seconds=600,
+        organization_id=job_stub.organization_id,
+        user_id=hosted_harness_gateway._sandbox_actor_user_id(job_stub),
+    )
+    assert key_id == "cp-ek-1"
+    assert updated["AGENTCC_API_KEY"] == "sk-ephemeral-cp-1"
+    assert updated["ALK_CLAUDE_GATEWAY_API_KEY"] == "sk-ephemeral-cp-1"
+    assert admin.created_calls[0]["metadata"]["org_id"] == str(org_id)
+    assert admin.created_calls[0]["metadata"]["user_id"] == str(actor_id)
+
+    # 2. author() sandbox path (_require_scoped_model_sandbox_env)
+    monkeypatch.setattr(f"{_GATEWAY}._mark_stage", lambda *_: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}._provider_import_authoring_material", lambda *_: ({}, "")
+    )
+    sandbox = _RecordingSandbox(stop_at="authoring_entrypoint")
+    client = _RecordingClient(sandbox)
+
+    with pytest.raises(_StopAuthoring):
+        _make_gateway(client).author(cast(HostedHarnessJob, job_stub))
+
+    assert len(admin.created_calls) == 2
+    assert admin.created_calls[1]["metadata"]["org_id"] == str(org_id)
+    assert admin.created_calls[1]["metadata"]["user_id"] == str(actor_id)
+    assert sandbox.process.envs[-1]["AGENTCC_API_KEY"] == "sk-ephemeral-cp-2"
+    _assert_no_shared_key(sandbox, client.specs)
+
+
+def test_require_ephemeral_sandbox_key_still_fails_closed_on_person_required_without_org(
+    monkeypatch,
+):
+    _install_control_plane_admin(monkeypatch)
+    simulator_env = {
+        "AGENTCC_BASE_URL": "https://gateway.example.test",
+        "AGENTCC_API_KEY": _SHARED_HARNESS_KEY,
+        "ALK_CLAUDE_GATEWAY_API_KEY": _SHARED_HARNESS_KEY,
+        "SIMULATOR_LLM_MODEL": "openai/gpt-4o-mini",
+    }
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        hosted_harness_gateway._require_ephemeral_sandbox_key(
+            simulator_env,
+            run_id="job-missing-org",
+            ttl_seconds=600,
+        )
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mode", ["release", "certify_validation", "certify_prove"])
+def test_release_and_certify_refuse_with_503_before_create_when_issuance_fails(
+    organization, monkeypatch, mode
+):
+    from agentcc.services.gateway_client import GatewayClientError
+    from simulate.services import sandbox_ephemeral_key
+
+    class _FailingGatewayAdmin:
+        def create_key(self, **_kwargs):
+            raise GatewayClientError(
+                "gateway upstream failure",
+                status_code=502,
+                error_code="upstream_error",
+            )
+
+        def revoke_key(self, _key_id: str) -> None:
+            return None
+
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "failing-admin-token")
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "_build_gateway_admin_client",
+        lambda: _FailingGatewayAdmin(),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload, label = _configure_launch_mode(monkeypatch, mode)
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"issuance-failure-503-{label}",
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        _make_gateway(client).launch(
+            job, endpoint_base_url="https://platform.example.com"
+        )
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert client.create_calls == 0
+    _assert_no_shared_key(sandbox, client.specs)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_chat_sandboxes_refuse_with_503_when_ephemeral_and_reading_token_both_fail(
+    organization, monkeypatch
+):
+    from simulate.services.hosted_harness_conversation import ensure_conversation
+
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        lambda **_kw: None,
+    )
+    token_store_error = HostedHarnessError(
+        "reading_model_credential_unavailable",
+        "credential store unavailable",
+        status_code=503,
+        retryable=True,
+    )
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"] = {"connector": "retell_chat", "config": {}, "secret_refs": {}}
+
+    # 1. _start_chat_in_sandbox (beside running attempt)
+    job_in, _ = create_hosted_job(
+        organization, payload, idempotency_key="no-fallback-chat-in-503"
+    )
+    attempt = register_attempt(
+        job_in.id, endpoint_base_url="https://platform.example.com"
+    ).attempt
+    attempt.provider_ref = "sbx-no-fallback"
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.save()
+    job_in.refresh_from_db()
+    conv_in = ensure_conversation(job_in)
+    sandbox_in = _RecordingSandbox()
+    client_in = _RecordingClient(sandbox_in)
+
+    with (
+        patch.object(
+            reading_model_credentials,
+            "sandbox_model_material",
+            side_effect=token_store_error,
+        ),
+        pytest.raises(HostedHarnessError) as exc_in,
+    ):
+        _make_gateway(client_in).ensure_conversation_runtime(
+            job_in,
+            conversation=conv_in,
+            endpoint_base_url="https://platform.example.com",
+        )
+
+    assert exc_in.value.status_code == 503
+    _assert_no_shared_key(sandbox_in, client_in.specs)
+
+    # 2. _start_chat_sandbox (dedicated chat sandbox)
+    job_own, _ = create_hosted_job(
+        organization, payload, idempotency_key="no-fallback-chat-own-503"
+    )
+    job_own.state = HostedHarnessJob.State.FAILED
+    job_own.current_stage = "failed"
+    job_own.save(update_fields=["state", "current_stage", "updated_at"])
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}._authoring_archive_for", lambda _j: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire", lambda *_: (b"source", None)
+    )
+    sandbox_own = _RecordingSandbox()
+    client_own = _RecordingClient(sandbox_own)
+
+    with (
+        patch.object(
+            reading_model_credentials,
+            "sandbox_model_material",
+            side_effect=token_store_error,
+        ),
+        pytest.raises(HostedHarnessError) as exc_own,
+    ):
+        _make_gateway(client_own).ensure_conversation_runtime(
+            job_own,
+            conversation=job_own.conversation,
+            endpoint_base_url="https://platform.example.com",
+        )
+
+    assert exc_own.value.status_code == 503
+    assert client_own.create_calls == 0
+    _assert_no_shared_key(sandbox_own, client_own.specs)
