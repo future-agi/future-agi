@@ -14,9 +14,61 @@ const searchState = vi.hoisted(() => ({ params: new URLSearchParams("") }));
 vi.mock("react-helmet-async", () => ({
   Helmet: () => null,
 }));
+vi.mock("react-router", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useParams: () => routeParams,
+  };
+});
 vi.mock("react-router-dom", () => ({
   useParams: () => routeParams,
   useSearchParams: () => [searchState.params, vi.fn()],
+}));
+vi.mock("src/api/develop/eval-movement", () => ({
+  useEvalMovementRefusal: () => false,
+}));
+vi.mock("src/sections/experiment-detail/experiment-context", () => ({
+  useExperimentDetailContext: () => ({
+    evaluateOpen: false,
+    setEvaluateOpen: vi.fn(),
+  }),
+}));
+vi.mock(
+  "src/sections/experiment-detail-classic/ExperimentData/ClassicExperimentDataView",
+  () => ({
+    default: () => (
+      <div data-testid="classic-experiment-data-view">
+        <div className="ag-center-cols-container">
+          <div className="ag-row" />
+        </div>
+        <button type="button">Add evaluations</button>
+      </div>
+    ),
+  }),
+);
+vi.mock("src/sections/experiment-detail/results/RunResultsView", () => ({
+  default: () => <div data-testid="dsx-run-results-view">DSX grid</div>,
+}));
+vi.mock("src/sections/experiment-detail/ExperimentRunHistory", () => ({
+  default: () => null,
+  useExperimentComparison: (allRuns = []) => ({
+    history: [],
+    runs: allRuns,
+    linked: null,
+    apart: null,
+  }),
+}));
+vi.mock("src/sections/experiment-detail/results/useResultsUrlState", () => ({
+  default: () => ({ baseline: null, patch: vi.fn() }),
+  experimentDefaultBaseline: (runIds, requested, pinnedId) => {
+    if (requested && runIds.includes(requested)) return requested;
+    if (pinnedId && runIds.includes(pinnedId)) return pinnedId;
+    return runIds[0] ?? null;
+  },
+}));
+vi.mock("src/sections/common/EvaluationDrawer/EvaluationDrawer", () => ({
+  default: () => null,
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: axiosGet },
@@ -24,6 +76,7 @@ vi.mock("src/utils/axios", () => ({
     develop: {
       experiment: {
         getExperimentDetails: (id) => `/model-hub/experiments/v2/${id}/`,
+        experimentDetail: (id) => `/model-hub/experiment-detail/?id=${id}`,
       },
       datasetRuns: {
         list: (datasetId) => `/model-hub/datasets/${datasetId}/runs/`,
@@ -55,8 +108,10 @@ vi.mock("../TracesView", () => ({
 import {
   CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE,
   fetchExperimentDetail,
+  isDatasetRunsCatalogFallback,
   readEnvelope,
 } from "src/api/develop/runs";
+import ExperimentDataView from "src/sections/experiment-detail/ExperimentData/ExperimentDataView";
 import ExperimentPaths from "src/pages/dashboard/Develop/ExperimentPaths";
 import ExperimentTraces from "../ExperimentTraces";
 
@@ -144,6 +199,8 @@ describe("fetchExperimentDetail run-catalog fallback for dev V2 responses", () =
     expect(result.runs).toEqual(runs);
     expect(result.runs_total).toBe(2);
     expect(result.runs_has_more).toBe(false);
+    expect(result.runs_catalog_fallback).toBe(true);
+    expect(isDatasetRunsCatalogFallback(result)).toBe(true);
     expect(axiosGet).toHaveBeenCalledWith(
       `/model-hub/datasets/${DATASET_ID}/runs/`,
       expect.objectContaining({
@@ -239,5 +296,61 @@ describe("fetchExperimentDetail run-catalog fallback for dev V2 responses", () =
     await expect(fetchExperimentDetail(EXP_ID)).rejects.toThrow(
       CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE,
     );
+  });
+
+  it("ExperimentDataView falls back to ClassicExperimentDataView (grid + Add evaluations) when dev V2 detail omits inline runs", async () => {
+    axiosGet.mockImplementation(async (url) => {
+      if (url === `/model-hub/experiments/v2/${EXP_ID}/`) {
+        return devExperimentDetailResponse();
+      }
+      if (url === `/model-hub/datasets/${DATASET_ID}/runs/`) {
+        return datasetRunsResponse([]);
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    renderWithQuery(<ExperimentDataView />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("classic-experiment-data-view"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("button", { name: /^Add evaluations$/i }),
+    ).toBeVisible();
+    expect(
+      screen.queryByTestId("dsx-run-results-view"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("ExperimentDataView renders RunResultsView when experiments/v2/<id>/ returns inline canonical runs", async () => {
+    const runs = [{ run_id: RUN_1, label: "R1", name: "Prompt A" }];
+    axiosGet.mockImplementation(async (url) => {
+      if (url === `/model-hub/experiments/v2/${EXP_ID}/`) {
+        return devExperimentDetailResponse({
+          runs,
+          runs_total: 1,
+          runs_has_more: false,
+          runs_next: null,
+        });
+      }
+      if (url === `/model-hub/datasets/${DATASET_ID}/runs/`) {
+        return datasetRunsResponse(runs);
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    const result = readEnvelope(await fetchExperimentDetail(EXP_ID));
+    expect(isDatasetRunsCatalogFallback(result)).toBe(false);
+
+    renderWithQuery(<ExperimentDataView />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("dsx-run-results-view")).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByTestId("classic-experiment-data-view"),
+    ).not.toBeInTheDocument();
   });
 });

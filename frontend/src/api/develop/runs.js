@@ -296,6 +296,10 @@ export function isCanonicalRunCatalogUnavailableError(error) {
   return error?.message === CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE;
 }
 
+export function isDatasetRunsCatalogFallback(detail) {
+  return Boolean(detail?.runs_catalog_fallback);
+}
+
 /**
  * GET experiments/v2/{id}/ with every run of the experiment (`runs[]`,
  * canonical Run objects; more than one page is read through the dataset's
@@ -311,10 +315,7 @@ export async function fetchExperimentDetail(experimentId, signal) {
   const missingInlineRuns =
     !Array.isArray(detail.runs) || typeof detail.runs_has_more !== "boolean";
   if (missingInlineRuns) {
-    if (
-      !detail.dataset_id ||
-      detail.runs_availability?.available === false
-    ) {
+    if (!detail.dataset_id || detail.runs_availability?.available === false) {
       throw new Error(CANONICAL_RUN_CATALOG_UNAVAILABLE_MESSAGE);
     }
     let all;
@@ -322,7 +323,11 @@ export async function fetchExperimentDetail(experimentId, signal) {
       all = readEnvelope(
         await fetchDatasetRuns(
           detail.dataset_id,
-          { limit: 500, include: "config,lineage", experiment_id: experimentId },
+          {
+            limit: 500,
+            include: "config,lineage",
+            experiment_id: experimentId,
+          },
           signal,
         ),
       );
@@ -347,6 +352,7 @@ export async function fetchExperimentDetail(experimentId, signal) {
           runs_total: all.count,
           runs_has_more: false,
           runs_next: null,
+          runs_catalog_fallback: true,
         },
       },
     };
