@@ -13761,6 +13761,15 @@ export interface DatasetEvalStatsMetricApi {
   output: DatasetEvalStatsMetricApiOutput;
 }
 
+export type DatasetEvalStatsItemApiStatus =
+  (typeof DatasetEvalStatsItemApiStatus)[keyof typeof DatasetEvalStatsItemApiStatus];
+
+export const DatasetEvalStatsItemApiStatus = {
+  ok: "ok",
+  error: "error",
+  unknown: "unknown",
+} as const;
+
 export type DatasetEvalStatsItemApiTotalAvg = { [key: string]: unknown };
 
 export type DatasetEvalStatsItemApiTotalChoicesAvg = { [key: string]: unknown };
@@ -13773,6 +13782,12 @@ export interface DatasetEvalStatsItemApi {
   output_type: string;
   result: DatasetEvalStatsMetricApi[];
   total_pass_rate?: number;
+  total_fail_rate?: number;
+  total_error_rate?: number;
+  total_unknown_rate?: number;
+  total_error_count?: number;
+  total_unknown_count?: number;
+  status?: DatasetEvalStatsItemApiStatus;
   total_avg?: DatasetEvalStatsItemApiTotalAvg;
   total_choices_avg?: DatasetEvalStatsItemApiTotalChoicesAvg;
   is_numeric_eval?: boolean;
@@ -16891,16 +16906,19 @@ export interface TraceRunResponseApi {
   result: TraceRunResultApi;
 }
 
+/**
+ * Transfer mode. Only 'copy' is supported; in-place move is not supported.
+ */
 export type DatasetTransferRequestApiMode =
   (typeof DatasetTransferRequestApiMode)[keyof typeof DatasetTransferRequestApiMode];
 
 export const DatasetTransferRequestApiMode = {
   copy: "copy",
-  move: "move",
 } as const;
 
 export interface DatasetTransferRequestApi {
   to_workspace_id: string;
+  /** Transfer mode. Only 'copy' is supported; in-place move is not supported. */
   mode: DatasetTransferRequestApiMode;
   /**
    * @minLength 1
@@ -16915,7 +16933,6 @@ export type DatasetTransferResultApiMode =
 
 export const DatasetTransferResultApiMode = {
   copy: "copy",
-  move: "move",
 } as const;
 
 export interface DatasetTransferWorkspaceApi {
@@ -16929,6 +16946,14 @@ export interface DatasetTransferPlanApi {
   columns: number;
   columns_left_out: number;
   leaves_folder: boolean;
+  /** Number of immutable dataset versions kept on the source dataset and not migrated by copy. */
+  versions_left_out: number;
+  /** Number of classic experiments kept on the source dataset and not migrated by copy. */
+  experiments_left_out: number;
+  /** Number of experiment runs kept on the source dataset and not migrated by copy. */
+  runs_left_out: number;
+  /** Dataset history and run dependency categories that remain on the source dataset and are not migrated by copy. */
+  not_migrated: string[];
 }
 
 export interface DatasetTransferResultApi {
@@ -17447,6 +17472,18 @@ export interface AddRunPromptApi {
   /** @minLength 1 */
   name: string;
   config?: PromptConfigApi;
+}
+
+export interface AddRunPromptColumnResultApi {
+  /** @minLength 1 */
+  message: string;
+  column_id: string;
+  run_prompt_id: string;
+}
+
+export interface AddRunPromptColumnResponseApi {
+  status: boolean;
+  result: AddRunPromptColumnResultApi;
 }
 
 export interface CloneDatasetRequestApi {
@@ -86754,6 +86791,10 @@ export type DatasetResultColumnValuesParams = {
   agg?: DatasetResultColumnValuesAgg;
   mix_versions?: boolean;
   /**
+   * Response format: json (default) or csv download supporting external and classic runs.
+   */
+  export?: DatasetResultColumnValuesExport;
+  /**
    * @maxLength 6500
    */
   columns?: string;
@@ -86890,6 +86931,14 @@ export const DatasetResultColumnValuesAgg = {
   "at_least:100": "at_least:100",
 } as const;
 
+export type DatasetResultColumnValuesExport =
+  (typeof DatasetResultColumnValuesExport)[keyof typeof DatasetResultColumnValuesExport];
+
+export const DatasetResultColumnValuesExport = {
+  json: "json",
+  csv: "csv",
+} as const;
+
 export type DatasetResultsReadParams = {
   /**
    * @minLength 1
@@ -86942,6 +86991,10 @@ export type DatasetResultsReadParams = {
   example_id?: string;
   full?: boolean;
   ids_only?: boolean;
+  /**
+   * Response format: json (default) or csv download supporting external and classic runs.
+   */
+  export?: DatasetResultsReadExport;
 };
 
 export type DatasetResultsReadShow =
@@ -87076,6 +87129,14 @@ export type DatasetResultsReadShape =
 export const DatasetResultsReadShape = {
   grid: "grid",
   matrix: "matrix",
+} as const;
+
+export type DatasetResultsReadExport =
+  (typeof DatasetResultsReadExport)[keyof typeof DatasetResultsReadExport];
+
+export const DatasetResultsReadExport = {
+  json: "json",
+  csv: "csv",
 } as const;
 
 export type DatasetResultsAnalysisParams = {
