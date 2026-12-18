@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
@@ -2124,7 +2125,9 @@ export default function AppDetailDrawer({
                   ))}
                 </Box>
               )}
-            {(overviewStatus === APP_STATUS.CONNECTED || isAppConnected(app)) &&
+            {!isGatewayControlHidden("connectorConnection") &&
+              (overviewStatus === APP_STATUS.CONNECTED ||
+                isAppConnected(app)) &&
               canManage && (
                 <Box
                   data-testid="drawer-connection-scope-panel"
