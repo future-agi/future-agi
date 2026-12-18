@@ -828,7 +828,7 @@ def _transcript(
     chat_qs = (
         call.chat_messages.all()
         if "chat_messages" in prefetched
-        else call.chat_messages.order_by("created_at", "id")
+        else call.chat_messages.order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     )
     for row in chat_qs:
         saw_tool_calls = False
@@ -931,12 +931,21 @@ def _episodes_slice(
             _msg_num=Window(
                 expression=RowNumber(),
                 partition_by=[F("call_execution_id")],
-                order_by=[F("created_at").asc(), F("id").asc()],
+                order_by=[
+                    F(field).asc() for field in ChatMessageModel.TRANSCRIPT_ORDER
+                ],
             )
         )
         .filter(_msg_num__lte=row_cap)
-        .order_by("created_at", "id")
-        .only("call_execution_id", "role", "content", "tool_calls", "created_at")
+        .order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
+        .only(
+            "call_execution_id",
+            "role",
+            "content",
+            "tool_calls",
+            "created_at",
+            "receipt_ordinal",
+        )
     )
     page = executions.prefetch_related(
         Prefetch("call_execution__transcripts", queryset=bounded_transcripts),

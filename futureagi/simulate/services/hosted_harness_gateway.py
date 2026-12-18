@@ -101,6 +101,7 @@ from simulate.services.harness_credential_probes import (
     AGENTCC_DEFAULT_HOST,
     ANTHROPIC_BASE_ALIASES,
     GEMINI_BASE_ALIASES,
+    GOOGLE_GENERATIVE_AI_BASE_ALIASES,
     MODEL_PROVIDER_API_KEYS,
     OPENAI_BASE_ALIASES,
     configured_base,
@@ -3016,6 +3017,10 @@ _SDK_CALLS_MAX = 50
 _SDK_DEFINITION_BEFORE = re.compile(r"""\b(?:class|def|function)\s+\Z""")
 _CALL_BRACKETS = re.compile(r"""[()\[\]{}]""")
 _GOOGLE_SDK_KEYS = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY"})
+# Every key one Google SDK or another reads: two of them are one vendor, not a choice.
+# _GOOGLE_SDK_KEYS stays for the Vertex subtraction, since the Vercel AI SDK's Google
+# provider does not switch to Vertex AI.
+_GOOGLE_VENDOR_KEYS = _GOOGLE_SDK_KEYS | {"GOOGLE_GENERATIVE_AI_API_KEY"}
 _PY_SDK_CTOR_KEYS: Mapping[str, str] = {
     "AsyncOpenAI": "OPENAI_API_KEY",
     "OpenAI": "OPENAI_API_KEY",
@@ -3483,7 +3488,7 @@ def _split_py_sdk_implied_keys(
     if (
         len(sdk_required) < 2
         or not (sdk_required <= MODEL_PROVIDER_API_KEYS)
-        or sdk_required <= _GOOGLE_SDK_KEYS
+        or sdk_required <= _GOOGLE_VENDOR_KEYS
     ):
         return set(sdk_required), set()
     try:
@@ -3586,7 +3591,7 @@ def _split_py_sdk_implied_keys(
 
     alternatives = (sdk_required - unconditional_keys) & conditional_keys
     hard = sdk_required - alternatives
-    if len(alternatives) < 2 or alternatives <= _GOOGLE_SDK_KEYS:
+    if len(alternatives) < 2 or alternatives <= _GOOGLE_VENDOR_KEYS:
         return set(sdk_required), set()
     return hard, alternatives
 
@@ -3605,7 +3610,7 @@ def _split_js_sdk_implied_keys(
     if (
         len(sdk_required) < 2
         or not (sdk_required <= MODEL_PROVIDER_API_KEYS)
-        or sdk_required <= _GOOGLE_SDK_KEYS
+        or sdk_required <= _GOOGLE_VENDOR_KEYS
     ):
         return set(sdk_required), set()
 
@@ -3778,7 +3783,7 @@ def _split_js_sdk_implied_keys(
 
     alternatives = (sdk_required - unconditional_keys) & conditional_keys
     hard = sdk_required - alternatives
-    if len(alternatives) < 2 or alternatives <= _GOOGLE_SDK_KEYS:
+    if len(alternatives) < 2 or alternatives <= _GOOGLE_VENDOR_KEYS:
         return set(sdk_required), set()
     return hard, alternatives
 
@@ -3851,7 +3856,7 @@ def detect_source_api_key_reads(
         if (
             len(group) >= 2
             and group <= MODEL_PROVIDER_API_KEYS
-            and not (group <= _GOOGLE_SDK_KEYS)
+            and not (group <= _GOOGLE_VENDOR_KEYS)
         ):
             nullable |= group
         else:
@@ -5134,7 +5139,8 @@ def _mark_is_acceptable(mark: Any) -> bool:
 # agent's model calls go, so the sandbox counts a request there outside a measured SDK call as a
 # model call it did not measure. Other URLs (a database, a tool's API) are not model hosts.
 _MODEL_BASE_URL_ALIAS = re.compile(
-    r"(?:[A-Z0-9]+_)*(?:OPENAI|AZURE_OPENAI|ANTHROPIC|LLM|MODEL|GEMINI|GOOGLE_GENAI|MISTRAL"
+    r"(?:[A-Z0-9]+_)*(?:OPENAI|AZURE_OPENAI|ANTHROPIC|LLM|MODEL|GEMINI|GOOGLE_GENAI"
+    r"|GOOGLE_GENERATIVE_AI|MISTRAL"
     r"|GROQ|COHERE|DEEPSEEK|OPENROUTER|LITELLM|TOGETHER|FIREWORKS|XAI|PERPLEXITY)"
     r"_(?:API_)?(?:BASE_URL|BASE|ENDPOINT|URL|HOST)"
 )
@@ -5156,6 +5162,8 @@ _EXACT_MODEL_SECRET_ALIASES = frozenset(
         "GEMINI_API_KEY",
         "GOOGLE_GENAI_API_KEY",
         "GOOGLE_API_KEY",
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        *GOOGLE_GENERATIVE_AI_BASE_ALIASES,
         "VERTEX_API_KEY",
         "VERTEX_PROJECT",
         "VERTEX_LOCATION",
@@ -5963,6 +5971,14 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
             _base_url_host(values, GEMINI_BASE_ALIASES)
             or "generativelanguage.googleapis.com"
         )
+    if "GOOGLE_GENERATIVE_AI_API_KEY" in aliases and (
+        not selected_llm_provider
+        or selected_llm_provider in {"gemini", "google", "google-ai"}
+    ):
+        domains.add(
+            _base_url_host(values, GOOGLE_GENERATIVE_AI_BASE_ALIASES)
+            or "generativelanguage.googleapis.com"
+        )
     if "VAPI_API_KEY" in aliases:
         # Live control uses provider-selected regional hosts, not only api.vapi.ai.
         domains.add("*.vapi.ai")
@@ -6022,6 +6038,7 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
         *OPENAI_BASE_ALIASES,
         *ANTHROPIC_BASE_ALIASES,
         *GEMINI_BASE_ALIASES,
+        *GOOGLE_GENERATIVE_AI_BASE_ALIASES,
         *AGENTCC_BASE_ALIASES,
         "FI_BASE_URL",
     }
@@ -16870,7 +16887,9 @@ def store_source_archive(
     links = links or {}
     validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
-    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+    # Use fast gzip compression (level 1) instead of stdlib's default level 9 so
+    # synchronous source folder uploads do not stall on CPU compression.
+    with tarfile.open(fileobj=archive, mode="w:gz", compresslevel=1) as tar:
         for relative in sorted([*members, *links], key=path_order):
             if relative in links:
                 target = links[relative]

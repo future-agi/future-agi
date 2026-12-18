@@ -59,9 +59,7 @@ export default function ChatInput({
   const textFieldRef = useRef(null);
   const isStreaming = useChatStore((s) => s.isStreaming);
   const resetChat = useChatStore((s) => s.resetChat);
-  const setCurrentConversation = useChatStore(
-    (s) => s.setCurrentConversation,
-  );
+  const setCurrentConversation = useChatStore((s) => s.setCurrentConversation);
   const triggerSkillsMenu = useChatStore((s) => s.triggerSkillsMenu);
   const currentConversationId = useChatStore((s) => s.currentConversationId);
   const attachedFiles = useChatStore((s) => s.attachedFiles);
@@ -581,7 +579,7 @@ export default function ChatInput({
               <MenuItem
                 onClick={() => {
                   handlePlusClose();
-                  router.push(paths.dashboard.settings.falconAIConnectors);
+                  router.push(paths.dashboard.gateway.connectors);
                 }}
                 sx={{ gap: 1.5, py: 1 }}
               >
