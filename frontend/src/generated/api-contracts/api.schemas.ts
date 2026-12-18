@@ -22476,6 +22476,18 @@ export interface BoardRowApi {
   n: BoardRowApiN;
 }
 
+/**
+ * Why the board lists no run; null when it lists any. legacy_only: the datasets' experiments predate tracked runs; no_runs: the datasets have no runs; filter_mismatch: no finished run matches the board's filter.
+ */
+export type BoardReadApiEmptyReason =
+  (typeof BoardReadApiEmptyReason)[keyof typeof BoardReadApiEmptyReason];
+
+export const BoardReadApiEmptyReason = {
+  no_runs: "no_runs",
+  legacy_only: "legacy_only",
+  filter_mismatch: "filter_mismatch",
+} as const;
+
 export type BoardReadApiColumnsItem = { [key: string]: string };
 
 export type BoardReadApiLeftOut = { [key: string]: number };
@@ -22498,6 +22510,8 @@ export interface BoardReadApi {
   matched: number;
   /** @minLength 1 */
   filter_error: string;
+  /** Why the board lists no run; null when it lists any. legacy_only: the datasets' experiments predate tracked runs; no_runs: the datasets have no runs; filter_mismatch: no finished run matches the board's filter. */
+  empty_reason: BoardReadApiEmptyReason;
 }
 
 export interface BoardResponseApi {
