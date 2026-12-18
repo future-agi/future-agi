@@ -46,7 +46,6 @@ logger = structlog.get_logger(__name__)
 
 FIRST_RUN_LOOKBACK = timedelta(minutes=15)
 RENOTIFY_INTERVAL = timedelta(days=7)
-CREATED_AT_MARGIN = timedelta(hours=1)
 SCAN_PAGE_SIZE = 1000
 EMAIL_TEMPLATE = "billing/continuous_eval_blocked.html"
 ALLOWED_LIMIT_WINDOWS = frozenset({"minute", "hour", "day", "month"})
@@ -363,9 +362,8 @@ def _scan_blocked(
 ) -> dict[str, dict[str, _BlockedStats]]:
     """Per cause and task, the blocked rows updated after each cause's bound.
 
-    Reads each task's rows in ``eval_logger_task_created_idx`` order, a page
-    at a time. A row is created before it is blocked, so rows created more
-    than ``CREATED_AT_MARGIN`` before the earliest bound are not read.
+    Reads each task's rows in ``eval_logger_task_updated_idx`` order, a page
+    at a time, from the earliest bound on.
     """
     since = min(bound for bound, _ in bounds.values())
     blocked: dict[str, dict[str, _BlockedStats]] = defaultdict(dict)
@@ -373,7 +371,6 @@ def _scan_blocked(
         rows = (
             EvalLogger.no_workspace_objects.filter(
                 eval_task_id=task_id,
-                created_at__gte=since - CREATED_AT_MARGIN,
                 updated_at__gte=since,
             )
             .filter(_candidate_logger_q())
@@ -385,17 +382,16 @@ def _scan_blocked(
                 "error_message",
                 "skipped_reason",
                 "output_metadata",
-                "created_at",
                 "updated_at",
             )
-            .order_by("created_at", "id")
+            .order_by("updated_at", "id")
         )
         after: tuple[datetime, UUID] | None = None
         while True:
             page_q = rows
             if after is not None:
                 page_q = rows.filter(
-                    Q(created_at__gt=after[0]) | Q(created_at=after[0], id__gt=after[1])
+                    Q(updated_at__gt=after[0]) | Q(updated_at=after[0], id__gt=after[1])
                 )
             page = list(page_q[:SCAN_PAGE_SIZE])
             for entry in page:
@@ -413,7 +409,7 @@ def _scan_blocked(
                     stats.add(ts)
             if len(page) < SCAN_PAGE_SIZE:
                 break
-            after = (page[-1].created_at, page[-1].id)
+            after = (page[-1].updated_at, page[-1].id)
     return blocked
 
 

@@ -616,7 +616,7 @@ class TestDedupeCooldownAndCutoff:
             == t_plus_8d
         )
 
-    def test_scan_pages_by_created_at_and_skips_rows_created_before_margin(
+    def test_scan_pages_by_updated_at_and_counts_requeued_entries(
         self, configured_email
     ):
         now = timezone.now()
@@ -624,19 +624,17 @@ class TestDedupeCooldownAndCutoff:
         t = _make_task(_make_project(org, ws))
         for minutes in (4, 3, 2):
             _make_eval_log(t, updated_at=now - timedelta(minutes=minutes))
-        created_long_ago = _make_eval_log(t, updated_at=now - timedelta(minutes=1))
-        EvalLogger.no_workspace_objects.filter(pk=created_long_ago.pk).update(
-            created_at=now
-            - bn.FIRST_RUN_LOOKBACK
-            - bn.CREATED_AT_MARGIN
-            - timedelta(minutes=1)
+        requeued = _make_eval_log(t, updated_at=now - timedelta(minutes=1))
+        EvalLogger.no_workspace_objects.filter(pk=requeued.pk).update(
+            created_at=now - timedelta(days=3)
         )
+        _make_eval_log(t, updated_at=now - bn.FIRST_RUN_LOOKBACK - timedelta(minutes=1))
 
         with patch.object(bn, "SCAN_PAGE_SIZE", 2):
             result = check_and_notify_blocked_continuous_evals(now=now)
 
         assert result["emails_sent"] == 1
-        assert "3 blocked" in configured_email[0].alternatives[0][0]
+        assert "4 blocked" in configured_email[0].alternatives[0][0]
 
     def test_first_run_ignores_old_backlog_and_respects_cutoff(
         self, configured_email, settings

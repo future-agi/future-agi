@@ -75,7 +75,6 @@ def _entry(
         error_message=error_message,
         skipped_reason=skipped_reason,
         output_metadata=output_metadata,
-        created_at=updated_at,
         updated_at=updated_at,
     )
 
