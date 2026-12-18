@@ -136,8 +136,20 @@ describe("the scope bar", () => {
         isSpansView: config.isSpansView,
         filterFields: config.filterFields,
       });
+      // The view's own AI hint; traces and spans keep the panel's.
+      expect(panel.props.aiPlaceholder).toBe(config.aiPlaceholder);
       fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
       expect(screen.queryByTestId("filter-panel")).toBeNull();
+    },
+  );
+
+  it.each(["sessions", "users"])(
+    "hints at %s in the AI filter, not traces or a model",
+    (unit) => {
+      renderBar(unit);
+      fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+      expect(panel.props.aiPlaceholder).toMatch(new RegExp(unit));
+      expect(panel.props.aiPlaceholder).not.toMatch(/traces|gpt/);
     },
   );
 

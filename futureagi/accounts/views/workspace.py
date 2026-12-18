@@ -1089,6 +1089,16 @@ class WorkspaceManagementView(APIView):
                 workspace=locked_workspace
             ).update(is_active=False)
 
+            from tracer.services.attachments.retention import (
+                fence_workspace,
+                run_deletion_hook,
+            )
+
+            # Deny attachment reads in every project of the workspace; the lifecycle
+            # sweep then tombstones their occurrences and the erase drain the bytes.
+            # The hook runs in a savepoint, so it never fails the delete.
+            run_deletion_hook(fence_workspace, workspace_id=locked_workspace.id)
+
         # Revoke any keys stored while the delete ran; keys already confirmed in
         # the first pass are skipped, and each late key is attempted on the
         # gateway and marked revoked locally.

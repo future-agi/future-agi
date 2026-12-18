@@ -1,0 +1,144 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/sections/projects/runPermission", () => ({
+  useCanStartRuns: () => true,
+}));
+// jsdom lays nothing out, so the test reads where the menu is asked to open.
+const menuSpy = vi.hoisted(() => vi.fn());
+vi.mock("@mui/material", async (importOriginal) => {
+  const actual = await importOriginal();
+  const { createElement } = await import("react");
+  return {
+    ...actual,
+    Menu: (props) => {
+      menuSpy(props);
+      return createElement(actual.Menu, props);
+    },
+  };
+});
+
+import TopicRowMenu from "../TopicRowMenu";
+
+const theme = createTheme({ palette: palette("light"), typography });
+const topic = { id: "refund", name: "Refund status", sessions: 12500 };
+
+// A Topics row as the live bars view lays it out: the link with the name,
+// the sessions, the bar and the value (rate and change), then the ⋯ in its
+// own cell. With no bar it is a row of the table or the matrix.
+function Row({ bar = true, children }) {
+  return (
+    <div>
+      <a href="/topic">
+        <span>Refund status</span>
+        <span>12.5k</span>
+        {bar && <span className="topic-bar" />}
+        <span data-testid="value">61% ↓31</span>
+      </a>
+      <div>{children}</div>
+    </div>
+  );
+}
+Row.propTypes = { bar: PropTypes.bool, children: PropTypes.node };
+
+const openMenu = (props = {}, row = null) => {
+  const menu = (
+    <TopicRowMenu
+      topic={topic}
+      onOpen={vi.fn()}
+      onExplain={vi.fn()}
+      onCheck={vi.fn()}
+      {...props}
+    />
+  );
+  render(
+    <ThemeProvider theme={theme}>
+      {row ? <Row bar={row.bar}>{menu}</Row> : menu}
+    </ThemeProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Refund status actions" }),
+  );
+  return menuSpy.mock.calls.at(-1)[0];
+};
+
+beforeEach(() => {
+  menuSpy.mockClear();
+});
+
+describe("A topic row's ⋯ menu", () => {
+  it("opens beside its row when the row stays marked while it is open", () => {
+    const onToggle = vi.fn();
+    const menu = openMenu({ live: true, onToggle });
+    expect(menu.open).toBe(true);
+    expect(menu.anchorOrigin).toEqual({
+      vertical: "center",
+      horizontal: "left",
+    });
+    expect(menu.transformOrigin).toEqual({
+      vertical: "center",
+      horizontal: "right",
+    });
+    expect(onToggle).toHaveBeenLastCalledWith(true);
+  });
+
+  it("keeps opening below the ⋯ on a row that is not marked", () => {
+    const menu = openMenu();
+    expect(menu.open).toBe(true);
+    expect(menu.anchorOrigin).toEqual({
+      vertical: "bottom",
+      horizontal: "right",
+    });
+    expect(menu.transformOrigin).toEqual({
+      vertical: "top",
+      horizontal: "right",
+    });
+  });
+
+  it("opens left of a live bar row's rate, so no rate is covered", () => {
+    const menu = openMenu({ live: true, onToggle: vi.fn() }, { bar: true });
+    expect(menu.open).toBe(true);
+    // Its right edge meets the value cell's left edge, centred on the row.
+    expect(menu.anchorEl).toBe(screen.getByTestId("value"));
+    expect(menu.anchorOrigin).toEqual({
+      vertical: "center",
+      horizontal: "left",
+    });
+    expect(menu.transformOrigin).toEqual({
+      vertical: "center",
+      horizontal: "right",
+    });
+    expect(
+      screen.getByRole("button", {
+        name: "Refund status actions",
+        hidden: true,
+      }),
+    ).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps the menu beside the ⋯ on a row with no bar", () => {
+    const menu = openMenu({ live: true, onToggle: vi.fn() }, { bar: false });
+    expect(menu.anchorEl).toBe(
+      screen.getByRole("button", {
+        name: "Refund status actions",
+        hidden: true,
+      }),
+    );
+  });
+
+  it("keeps the menu beside the ⋯ on a saved report's bar row", () => {
+    const menu = openMenu({ onToggle: vi.fn() }, { bar: true });
+    expect(menu.anchorEl).toBe(
+      screen.getByRole("button", {
+        name: "Refund status actions",
+        hidden: true,
+      }),
+    );
+  });
+});

@@ -159,6 +159,17 @@ METRICS_RETENTION_DAYS_PROVIDER = (
     "tfc.capabilities.retention.current_trace_retention_days"
 )
 
+# ClickHouse trace retention (manage.py ch_trace_retention). 0 keeps all data
+# outside Cloud; data goes only after its window plus the grace.
+TRACE_RETENTION_DAYS = _bounded_env_int(
+    "TRACE_RETENTION_DAYS", 0, minimum=0, maximum=3650
+)
+TRACE_RETENTION_GRACE_DAYS = _bounded_env_int(
+    "TRACE_RETENTION_GRACE_DAYS", 90, minimum=0, maximum=365
+)
+# Empty on a single node; the cluster name ch25_apply_schema --cluster uses.
+TRACE_RETENTION_CH_CLUSTER = os.getenv("TRACE_RETENTION_CH_CLUSTER", "").strip()
+
 # Optional ClickHouse cluster whose entries intentionally expose each physical
 # replica as one read shard. Dashboard heavy reads use it only after validating
 # the identifier in the query builder; an empty value keeps the local-table
@@ -900,6 +911,60 @@ AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 # instead.
 TOPICS_EXPLORE = topics_explore_setting()
 
+
+# API and workers must agree on the live-processing kill switch.
+def _topics_tab(environ):
+    return environ.get("TOPICS_LIVE", "off").strip().lower() in ("on", "true", "1")
+
+
+TOPICS_LIVE = _topics_tab(os.environ)
+TOPICS_TAB = TOPICS_LIVE
+TOPICS_MAX_UNITS_PER_DAY = _bounded_env_int(
+    "TOPICS_MAX_UNITS_PER_DAY", 20_000, minimum=0, maximum=1_000_000
+)
+TOPICS_EMBED_MODEL = os.environ.get("TOPICS_EMBED_MODEL", "").strip()
+TOPICS_MAP = TOPICS_LIVE and os.environ.get("TOPICS_MAP", "on").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+# The test-only switch that fails a Topics read on purpose to record its
+# error states (tracer/services/topics/faults.py). Always off here and never
+# read from the environment: only the E2E settings module can turn it on.
+TOPICS_FAULT_SWITCH = False
+
+# The Insights hub on a self-hosted install: the reads only the hub makes
+# (recent Instant eval questions across projects) answer 404 unless this is
+# on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A
+# hosted deployment (CLOUD_DEPLOYMENT names a region) ignores this and reads
+# the insightsHub PostHog flag for the organization instead.
+INSIGHTS_HUB = os.environ.get("INSIGHTS_HUB", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
+# Ask's split by prompt version on a self-hosted install: when on, a run
+# stores the prompt version of each row it reads, and a run's answers can be
+# split by it. A hosted deployment (CLOUD_DEPLOYMENT names a region) ignores
+# this and reads the askVersionSplit PostHog flag for the organization.
+ASK_VERSION_SPLIT = os.environ.get("ASK_VERSION_SPLIT", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
+# The change explainer on a self-hosted install: its write APIs (release
+# markers, saved explanations) answer 404 unless this is on. The web app has
+# its own switch, VITE_WHY_EXPLAINER; set both. A hosted deployment
+# (CLOUD_DEPLOYMENT names a region) ignores this and reads the whyExplainer
+# PostHog flag for the organization instead.
+WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
+    "on",
+    "true",
+    "1",
+)
+
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through
 # them (tfc.utils.client_ip); when empty, X-Forwarded-For is ignored and the
@@ -1292,6 +1357,9 @@ ERROR_FEED_ESCALATION_SOURCES = tuple(
     for value in os.getenv("ERROR_FEED_ESCALATION_SOURCES", "scanner").split(",")
     if value.strip()
 )
+# Internal Omega EE endpoint and shared service token for deployment ownership checks.
+OMEGA_EE_INTERNAL_URL = os.getenv("OMEGA_EE_INTERNAL_URL", "").strip()
+OMEGA_EE_INTERNAL_TOKEN = os.getenv("OMEGA_EE_INTERNAL_TOKEN", "").strip()
 ERROR_FEED_OMEGA_DELAY_SECONDS = _env_int("ERROR_FEED_OMEGA_DELAY_SECONDS", 60)
 ERROR_FEED_OMEGA_LEASE_SECONDS = _env_int("ERROR_FEED_OMEGA_LEASE_SECONDS", 120)
 ERROR_FEED_OMEGA_PROJECT_CONCURRENCY = int(
@@ -2299,6 +2367,13 @@ AUTH0_CALLBACK_URL = f"{BASE_URL}/saml2_auth/auth/callback/"
 GITHUB_CALLBACK_URL = f"{BASE_URL}/saml2_auth/github/callback/"
 MICROSOFT_CALLBACK_URL = f"{BASE_URL}/saml2_auth/microsoft/callback/"
 get_assertion_url = f"{BASE_URL}/saml2_auth/acs/"
+# Step-up re-authentication: how long a fresh credential check keeps a session
+# "stepped up", and where the IdP sends an SSO step-up back to (register this
+# URL as an authorized redirect URI of the Google OAuth client).
+STEP_UP_WINDOW_SECONDS = int(os.getenv("STEP_UP_WINDOW_SECONDS", "600"))
+STEP_UP_SSO_CALLBACK_URL = os.getenv(
+    "STEP_UP_SSO_CALLBACK_URL", f"{BASE_URL}/accounts/step-up/sso/callback/"
+)
 
 
 def _app_base_url(host, scheme, default_scheme):
@@ -2762,13 +2837,97 @@ del _runtime_numeric_settings
 # tracer/services/clickhouse/v2/schema/011_eval_logger_v2.sql + docs/CH25_MIGRATION.md.
 CH25_EVAL_LOGGER_TABLE = os.getenv("CH25_EVAL_LOGGER_TABLE", "tracer_eval_logger")
 
-# Phase 1 Trajectory Store read-side gate (040_trajectory_items.sql).
-# Default False so deploying application code BEFORE an operator applies 040
-# emits zero references to the 6 additive `spans` pointer columns or the
-# `trajectory_items` table. Enable only after 040 is applied in ClickHouse.
-FI_TRAJECTORY_STORE_READ_ENABLED = os.getenv(
-    "FI_TRAJECTORY_STORE_READ_ENABLED", ""
+# Phase 1 Trajectory Store read state (040_trajectory_items.sql). Readers
+# probe the schema (trajectory_hydration.trajectory_read_state): before 040 is
+# applied no pointer column or trajectory_items reference is emitted.
+#   unset / "" / unrecognised  false (readers off, as before the store existed);
+#   auto        READY once all six 040 spans columns and the table exist;
+#   true        same probe; refused (logged, NOT_READY) while columns are absent;
+#               READY (uncached) when no probe can run at all;
+#   false       NOT_READY unless trajectory_items is known to hold rows
+#               (re-probed every second; a count that cannot be read, or no
+#               probe at all, reads as empty: no collector release can write
+#               items while the store ships dormant); once items exist it is
+#               ignored (logged). It is not a rollback switch: it never turns
+#               a store with items back into flag-off reads.
+# Whatever the flag, pointer columns that are not exactly 040 (missing,
+# declared otherwise, or lagging on a replica) while trajectory_items holds
+# rows (or may hold them: a count that cannot be read, unless the flag is
+# false) make reads answer 503
+# (trajectory_schema_partial_with_items, answered again for 1 s with no new
+# probe), never previews as content. FI_TRAJECTORY_HYDRATION_KILL does not
+# lift that 503; fix the schema. On a complete schema, the kill switch stops
+# reading items. When system.columns/system.tables cannot be read, a
+# second-chance probe (hasColumnInTable on spans) decides without latching;
+# there any pointer column means trajectory_items exists, so a partial set
+# answers the same 503 (with a false flag: NOT_READY).
+FI_TRAJECTORY_STORE_READ_ENABLED = {
+    "1": True,
+    "true": True,
+    "yes": True,
+    "on": True,
+    "0": False,
+    "false": False,
+    "no": False,
+    "off": False,
+}.get(os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower())
+# This release ships the store dormant: unset (or any unknown value) reads
+# as false, as before the store existed, and only an explicit "auto" opts in
+# to the probe described above for unset.
+if FI_TRAJECTORY_STORE_READ_ENABLED is None:
+    FI_TRAJECTORY_STORE_READ_ENABLED = (
+        None
+        if os.getenv("FI_TRAJECTORY_STORE_READ_ENABLED", "").strip().lower() == "auto"
+        else False
+    )
+# Kill switch: pointers are still projected, nothing is fetched from
+# trajectory_items, and every extracted side is reported content-unavailable.
+FI_TRAJECTORY_HYDRATION_KILL = os.getenv(
+    "FI_TRAJECTORY_HYDRATION_KILL", ""
 ).strip().lower() in ("1", "true", "yes", "on")
+# Optional: the cluster whose every replica must have the 040 columns before
+# the read state latches READY (probed with clusterAllReplicas). The collector
+# gate key is set by manage.py trajectory_store_gate --open, which refuses
+# unless the 040 schema is complete (on every replica of --cluster, default
+# this setting, when one is set), the read flag is not false, the kill switch is off, enough
+# collectors wrote the reuse contract key recently and no legacy seen-store
+# key exists.
+FI_TRAJECTORY_READ_PROBE_CLUSTER = os.getenv(
+    "FI_TRAJECTORY_READ_PROBE_CLUSTER", ""
+).strip()
+
+# Hourly trajectory store canary report (trajectory_canary_report; schedule
+# trajectory-canary-report). Empty (the default) turns the scheduled report
+# off: it then makes no ClickHouse, Redis, HTTP or Postgres call.
+#   FI_TRAJECTORY_CANARY_PROJECTS      comma-separated project UUIDs.
+#   FI_TRAJECTORY_COLLECTOR_HEALTHZ    comma-separated host:port of the
+#       collectors' admin listener; each host resolves to every pod (a
+#       headless Service), whose /healthz trajectory section is read.
+#   FI_TRAJECTORY_CANARY_ALERT_WEBHOOK Slack webhook for its alerts; empty
+#       posts to the internal alerts channel (ERROR_LOGS_WEBHOOK).
+#   FI_TRAJECTORY_COLLECTOR_MIN_PODS   fewest collector pods those hosts must
+#       resolve to (the Helm chart: replicas, or autoscaling.minReplicas);
+#       fewer alerts. Empty or 0: not checked.
+FI_TRAJECTORY_CANARY_PROJECTS = os.getenv("FI_TRAJECTORY_CANARY_PROJECTS", "").strip()
+FI_TRAJECTORY_COLLECTOR_HEALTHZ = os.getenv(
+    "FI_TRAJECTORY_COLLECTOR_HEALTHZ", ""
+).strip()
+FI_TRAJECTORY_CANARY_ALERT_WEBHOOK = os.getenv(
+    "FI_TRAJECTORY_CANARY_ALERT_WEBHOOK", ""
+).strip()
+_trajectory_min_pods = os.getenv("FI_TRAJECTORY_COLLECTOR_MIN_PODS", "").strip()
+FI_TRAJECTORY_COLLECTOR_MIN_PODS = (
+    int(_trajectory_min_pods) if _trajectory_min_pods.isdigit() else 0
+)
+# Cluster the trajectory reference audit (manage.py trajectory_audit) reads
+# every replica through. Empty means discover it from system.clusters (the
+# single-shard cluster whose replica count matches system.replicas); the audit
+# refuses if that fails. The audit issues SELECT statements only.
+FI_TRAJECTORY_CH_CLUSTER = os.getenv("FI_TRAJECTORY_CH_CLUSTER", "").strip()
+# Redis database of the collectors' trajectory seen store (FI_AUTH_REDIS_ADDR
+# uses database 0). trajectory_seen_reset uses it whatever database REDIS_URL
+# names.
+FI_TRAJECTORY_SEEN_REDIS_DB = 0
 
 # Operational SQL workbench budgets, not edition/pricing entitlements.
 from .sql_workbench import (  # noqa: E402,F401
@@ -2857,6 +3016,22 @@ INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA = os.getenv(
     "INSIGHTS_EVIDENCE_FETCH_EXTERNAL_MEDIA", ""
 ).strip().lower() in ("1", "true", "yes", "on")
 
+# New attachments never inherit legacy public-media credentials or buckets.
+from .attachments import (  # noqa: E402,F401
+    FI_ATTACHMENTS_AUDIT_RETENTION_DAYS,
+    FI_ATTACHMENTS_BIND_LOOKBACK_HOURS,
+    FI_ATTACHMENTS_BINDING_ACCESS,
+    FI_ATTACHMENTS_ENABLED,
+    FI_ATTACHMENTS_ENVELOPE_KEYS,
+    FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND,
+    FI_ATTACHMENTS_IMPORT_GLOBAL_PERCENT,
+    FI_ATTACHMENTS_IMPORT_HOSTS,
+    FI_ATTACHMENTS_MEDIA_ORIGIN,
+    FI_ATTACHMENTS_ORPHAN_GRACE_HOURS,
+    FI_ATTACHMENTS_STORAGE,
+    FI_ATTACHMENTS_TRANSFER_SECONDS,
+    FI_ATTACHMENTS_WORK_DIR,
+)
 
 # Skills v1.1 operational rollout (core OSS, not license gates). Protection
 # always remains enforced, including while paid tests/GitHub are disabled.
@@ -2886,6 +3061,13 @@ SKILLS_GITHUB_ENABLED = os.getenv("SKILLS_GITHUB_ENABLED", "false").lower() in (
     "1",
     "yes",
 )
+# Publishing unchanged files as {path, sha256} references and the batch fetch of
+# files by hash. Off by default: enable per installation once clients send them.
+SKILLS_FILE_REFS_ENABLED = os.getenv("SKILLS_FILE_REFS_ENABLED", "false").lower() in (
+    "true",
+    "1",
+    "yes",
+)
 # Enable only after isolated-credential SDK/CLI conformance. Disabling this
 # never disables legacy label protection, quarantine checks or credential revoke.
 SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
@@ -2894,6 +3076,11 @@ SKILLS_CONTEXT_CONSUMPTION_ENABLED = os.getenv(
 # Campaign persistence does not qualify the repository executor or enable rollouts.
 SKILLS_CONTEXT_CAMPAIGNS_ENABLED = os.getenv(
     "SKILLS_CONTEXT_CAMPAIGNS_ENABLED", "false"
+).lower() in ("true", "1", "yes")
+# The scheduled label-consequence job reads ClickHouse every 15 minutes for each
+# watched production or protected label move. Keep it off until enabled per deploy.
+SKILLS_LABEL_CONSEQUENCES_ENABLED = os.getenv(
+    "SKILLS_LABEL_CONSEQUENCES_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
 

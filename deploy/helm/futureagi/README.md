@@ -478,11 +478,14 @@ membership models in particular, need the same review first.
 
   The bundled ClickHouse ships the same policy
   ([`files/clickhouse/config.d/storage-policy.xml`](files/clickhouse/config.d/storage-policy.xml)).
-- The configured user needs CREATE on the database and, for the
-  observed-attribute index, CREATE DATABASE, CREATE USER and GRANT (or set
-  `bootstrap.propertyCatalog=false` and create them yourself). The bundled
-  ClickHouse has only the `default` user, so `clickhouse.user` stays
-  `default` with it.
+- The configured user needs CREATE on the database and ALTER on its `spans`
+  table: on an existing install the bootstrap job adds the trajectory store's
+  columns to `spans` (`native:040_trajectory_store`, see
+  [UPGRADING.md](UPGRADING.md#the-trajectory-store-schema)). For the
+  observed-attribute index it also needs CREATE DATABASE, CREATE USER and
+  GRANT (or set `bootstrap.propertyCatalog=false` and create them yourself).
+  The bundled ClickHouse has only the `default` user, so `clickhouse.user`
+  stays `default` with it.
 - The bundled stacks run the app and the collector as the `default` user
   defined in the server's XML configuration. An external ClickHouse with a
   narrower SQL user (`clickhouse.user`) must give it read access to the
@@ -717,14 +720,18 @@ The URLs follow from the hosts (https for TLS hosts) and set `BASE_URL`,
 `FRONTEND_URL`, `APP_URL` (the UI's URL: invite and password-reset links
 point there), the CSRF origins, the UI's API URL and
 `FI_COLLECTOR_PUBLIC_URL`. Without them they are `http://localhost:8000`,
-`http://localhost:3000` and `http://localhost:4318`, the port-forwards. Once
-the URLs are public, `ALLOWED_HOSTS` becomes the API host (plus localhost,
-the in-cluster names and the pod's own IP, which load balancers that
-health-check pods directly send as the Host: an AWS ALB with
-`target-type: ip`, GKE) and `CORS_ALLOWED_ORIGINS` the UI's origin; list any additional
-hostnames in `config.allowedHosts` or browser origins in
-`config.corsAllowedOrigins` explicitly (wildcard `"*"` is refused when a public
-URL, Ingress, or Gateway API route is configured).
+`http://localhost:3000` and `http://localhost:4318`, the port-forwards.
+`ALLOWED_HOSTS` is the API host plus localhost, the in-cluster names and the
+pod's own IP (which load balancers that health-check pods directly send as
+the Host: an AWS ALB with `target-type: ip`, GKE), and `CORS_ALLOWED_ORIGINS`
+the UI's origin (`http://localhost:3000` while it is port-forwarded, and
+`https://localhost:3000` with `frontend.tls.enabled`): never
+`*` by default. List any additional hostnames in `config.allowedHosts` or
+browser origins in `config.corsAllowedOrigins` explicitly. Only an install
+without public URLs may set either to `"*"` for the old allow-all behaviour;
+with a public URL, an Ingress or a Gateway API route the chart refuses it.
+A production install on an external PostgreSQL needs public URLs (or
+explicit `config.allowedHosts` and `config.corsAllowedOrigins`).
 
 ### Gateway API (recommended)
 
@@ -1037,9 +1044,8 @@ turns on the Enterprise features in the public `futureagi/future-agi` image.
   so it must include the public roots:
   `cat /etc/ssl/certs/ca-certificates.crt corp.pem > bundle.pem`.
 - **Air-gap.** `global.airgap` turns off telemetry, the license heartbeat
-  and model downloads. One minimal registration attempt remains (instance
-  id, version and deployment type); offline it fails harmlessly and is
-  retried. Mirror the chart and its images with the release's
+  and model downloads. Telemetry sends nothing, not even a registration.
+  Mirror the chart and its images with the release's
   `futureagi-images-X.Y.Z.txt` or Hauler manifest, or with
   `hack/list-images.sh` for your own values (add
   `--set global.imageRegistry=` if they already name the mirror, so that it
@@ -1078,6 +1084,11 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `GATEWAY_POOL_MASTER_KEY` | encrypts the gateway's Connected Accounts vault | stored gateway vault entries cannot be decrypted until rehydrated or reconnected |
 | `FI_API_SECRET_PEPPER` | HMAC-SHA256 pepper (>= 32 chars) shared by Django and fi-collector for `OrgApiKey` secret verification | newly created/sealed `OrgApiKey` secret hashes fail verification until the previous pepper is kept in `FI_API_SECRET_PEPPERS_RETIRED` |
 | `FI_API_SECRET_PEPPERS_RETIRED` | comma-separated retired `FI_API_SECRET_PEPPER` values accepted during pepper rotation (empty by default) | hashes written under a retired pepper stop verifying before rehash/backfill |
+
+For an admin token rotation, set `AGENTCC_ADMIN_TOKEN_PREVIOUS` only in the
+Secret named by `secrets.existingSecret`, or in `secrets.extra` when Helm
+manages the app Secret. Keep it out of all `extraEnvFrom` sources. Remove or
+empty the key and roll the backend and gateway Deployments to end the overlap.
 
 Bundled datastores get generated passwords in the same Secret. A bundled
 PostgreSQL keeps the password it was initialized with: set
@@ -1219,6 +1230,29 @@ backup, so take one before every minor upgrade.
 
 Some bundled datastore settings cannot change after install: see
 [Install-time settings](#install-time-settings).
+
+### Secure network defaults
+
+Releases from this one on change three defaults. Check them before upgrading:
+
+- **`networkPolicy.enabled` is `true`.** The datastores, the LLM gateway (on
+  a ClusterIP Service), serving and the code sandbox accept traffic only from
+  this release's pods. A client in another namespace that called them
+  directly (a bundled PostgreSQL or Redis used by another app, say) is
+  refused: move it into the release or set `networkPolicy.enabled: false`.
+  Clusters whose network plugin does not enforce NetworkPolicies are
+  unaffected.
+- **`ALLOWED_HOSTS` is never `*` by default.** Without a public API URL it is
+  localhost, the in-cluster names and the pod's IP. A request with any other
+  Host (a LoadBalancer IP with no `urls.api`, say) gets `400 Bad Request`:
+  set `urls.api` or list the names in `config.allowedHosts`.
+- **`CORS_ALLOWED_ORIGINS` is never every origin by default.** Without a
+  public UI URL it is `http://localhost:3000` (and `https://localhost:3000`
+  with `frontend.tls.enabled`) plus `config.extraCsrfOrigins`.
+
+A production install on an external PostgreSQL without public URLs, or one
+with public URLs and `*` in `config.allowedHosts` or
+`config.corsAllowedOrigins`, now fails the render and says what to set.
 
 ### Moving to the first published chart
 
@@ -1399,14 +1433,16 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   off, code evals are refused, including built-in code-backed evals (`is_json`,
   `equals`, `regex`, `bleu_score`, etc.); `codeExecutor.localFallback` is ignored
   and eval code never runs inside worker pods.
-- `networkPolicy.enabled` limits the datastores, gateway, serving and the
-  sandbox to this release's pods, lets `networkPolicy.ingressFrom` (or anyone)
-  reach the UI, API and collector, and blocks the sandbox from every private,
+- `networkPolicy.enabled` (on by default) limits the datastores, gateway,
+  serving and the sandbox to this release's pods, lets
+  `networkPolicy.ingressFrom` (or anyone) reach the UI, API and collector,
+  and blocks the sandbox from every private,
   link-local and metadata address. A component whose Service is a
   `LoadBalancer` or `NodePort` accepts any source on its Service ports, since
   its clients arrive from outside the cluster.
-- With public URLs, `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` are limited
-  to your hosts (see [Exposing it](#exposing-it)).
+- `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` are limited to your hosts, or
+  to localhost while the install is port-forwarded, never `*` by default (see
+  [Exposing it](#exposing-it)).
 - Stored files are downloaded by plain object URLs, so the bucket lets
   anyone who can reach its endpoint read an object whose URL they know
   (never list or write). Keep that endpoint inside the network your users
@@ -1427,12 +1463,17 @@ See [Testing](../../../TESTING.md#helm-gitops-controller-acceptance) to reproduc
   Redis and MinIO images by digest (the datastores on their default tags
   only).
 - Deployment telemetry (`config.telemetry`) sends an instance id, the
-  version, admin emails and usage counts every 6 hours; never traces, prompts
-  or other content. HubSpot, Slack, PostHog and Sentry stay off unless you
-  set their keys. `global.airgap` turns off the calls the platform makes on
-  its own (telemetry, the license heartbeat, price-list and model downloads);
-  one minimal registration attempt remains, and offline it fails harmlessly
-  and is retried.
+  version, admin emails, usage counts every 6 hours and content-free journey
+  events, such as sign-ins, API key creation and one per request made with a
+  sign-in, an API key, or an agent or MCP client header (including the route
+  template, method, status, duration, auth method, a pseudonymous actor id,
+  and organization and workspace ids). Recording an event starts a
+  best-effort send; events not yet sent are retried every 60 seconds by
+  default. It never sends traces, prompts or other content. HubSpot, Slack,
+  PostHog and Sentry stay off unless you set their keys. `global.airgap`
+  turns off the calls the platform makes on its own (telemetry, the license
+  heartbeat, price-list and model downloads); with telemetry off, nothing is
+  sent, not even a registration.
 
 ## Troubleshooting and support bundle
 
@@ -1513,7 +1554,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `global.imageRegistry` | `""` | Registry that replaces every image's own, Future AGI and third-party alike (docker.io, and ghcr.io for the bundled MinIO): a mirror holding every image `hack/list-images.sh` lists, e.g. `registry.example.com/futureagi-mirror`. Not a pull-through cache of one upstream: for Docker Hub alone set `image.registry` and each Docker Hub `<datastore>.bundled.image.registry` to it instead, and leave `objectStorage.bundled.image.registry` on ghcr.io (or a ghcr.io cache). Empty keeps each image's own registry. |
 | `global.imagePullSecrets` | `[]` | Pull secrets added to every pod, e.g. `[{name: regcred}]`. |
 | `global.storageClass` | `""` | StorageClass of every PersistentVolumeClaim the chart creates. Empty uses the cluster default. Install-time only for the bundled datastores (see "Install-time settings" in README.md). |
-| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (one minimal registration attempt remains; offline it fails harmlessly and is retried), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
+| `global.airgap` | `false` | Air-gapped install: turns off the platform's own calls to the internet. Turns telemetry off [FUTURE_AGI_TELEMETRY_DISABLED=true] (nothing is sent, not even a registration), the license heartbeat off unless `license.heartbeat` is `true` [FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true], sets [LITELLM_LOCAL_MODEL_COST_MAP=True] on the Python pods and serving, and [HF_HUB_OFFLINE=1, TRANSFORMERS_OFFLINE=1] on serving, whose models must then be pre-seeded on `serving.persistence` (examples/airgap.yaml). Mirror the images first (`hack/list-images.sh`) and set `global.imageRegistry` and `global.imagePullSecrets`. |
 | `global.proxy.httpProxy` | `""` | [HTTP_PROXY, http_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.httpsProxy` | `""` | [HTTPS_PROXY, https_proxy] e.g. `http://proxy.example.com:3128`. Empty: no proxy. |
 | `global.proxy.noProxy` | `""` | [NO_PROXY, no_proxy] extra hosts, domains or CIDRs that bypass the proxy, comma-separated. The chart always adds localhost, 127.0.0.1, the release's Services, `.<namespace>`, `.svc`, `.cluster.local` and the PostgreSQL, ClickHouse, Redis and Temporal hosts; add an external object-storage endpoint here when it is reachable without the proxy (MinIO in your network, an S3 VPC endpoint). Object storage requests match against the host they go to: with `objectStorage.external.endpoint` empty (AWS S3), that is `<bucket>.s3.<region>.amazonaws.com`, so list `.s3.<region>.amazonaws.com`, not `s3.amazonaws.com`. Set only with `httpProxy` or `httpsProxy`. |
@@ -1533,10 +1574,10 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `urls.objects` | `""` | Public URL browsers download stored files from [MINIO_URL]; used when `objectStorage.backend` is `minio`. Empty: derived from `ingress.objects.host` with `ingress.enabled`, else the external endpoint, else `http://localhost:<objectStorage.bundled.service.downloadPort>` (9005). |
 | `config.envType` | `"production"` | [ENV_TYPE] `production`: JSON logs, DEBUG off, refuses published default secrets. `local`: colored console logs. |
 | `config.logLevel` | `"INFO"` | [LOG_LEVEL] of the backend, workers and bootstrap job. |
-| `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: the API host once the API has a public URL (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`), else `*`. |
-| `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin plus `extraCsrfOrigins` once the UI has a public URL (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`), else every origin. |
+| `config.allowedHosts` | `""` | [ALLOWED_HOSTS], comma-separated. `*` accepts any Host header. A list also gets localhost and the in-cluster service names, which the probes and the workers use, and the pod's own IP (`$(POD_IP)`), which load balancers that health-check pods directly send as the Host. Empty: those names plus the API host (`urls.api`, `gatewayApi.api.host` or `ingress.api.host`, else localhost), never `*`. |
+| `config.corsAllowedOrigins` | `""` | [CORS_ALLOWED_ORIGINS] browser origins allowed to call the API with credentials, comma-separated. `*`: every origin. Empty: the UI's origin (`urls.app`, `gatewayApi.app.host` or `ingress.app.host`, else the port-forwarded `http://localhost:3000`, and `https://localhost:3000` too with `frontend.tls.enabled`) plus `extraCsrfOrigins`, never every origin. |
 | `config.extraCsrfOrigins` | `""` | [EXTRA_CSRF_ORIGINS] in addition to the UI URL, comma-separated. |
-| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content. |
+| `config.telemetry` | `false` | Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send an instance id, the version, admin emails, usage counts every 6 hours and content-free journey events, such as sign-ins, API key creation and one per request made with a sign-in, an API key, or an agent or MCP client header (including the route template, method, status, duration, auth method, and pseudonymous actor, organization and workspace ids); recording an event starts a best-effort send, and events not yet sent are retried every 60 seconds by default. Never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true: no telemetry registration, heartbeats or journey events are sent. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `license.heartbeat: false` or `global.airgap` turns it off. |
 | `config.recaptcha` | `false` | [RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail). |
 | `config.otel` | `false` | [OTEL_ENABLED] export the platform's own traces over OpenTelemetry (configure OTEL_* in `config.extraEnv`). |
 | `config.usageEvents` | `false` | [USAGE_EVENTS_ENABLED] billing usage events on the Redis stream usage:events, from the backend, workers and fi-collector. Only for installs that run the usage consumer (Future AGI Cloud): anywhere else nothing drains the stream and it fills Redis. |
@@ -1631,7 +1672,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.containerSecurityContext` | `{}` | Container securityContext merged over the chart's (no privilege escalation, all capabilities dropped). |
 | `clickhouse.mode` | `"external"` | `external` or `bundled`. ClickHouse 25.3 or newer. |
 | `clickhouse.database` | `"default"` | [CH_DATABASE, CH25_DATABASE] database of traces and analytics. |
-| `clickhouse.user` | `"default"` | [CH_USERNAME] needs CREATE on the database; the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
+| `clickhouse.user` | `"default"` | [CH_USERNAME] needs CREATE on the database and ALTER on its `spans` table (on an existing install the bootstrap adds the trajectory store's columns to it); the bootstrap also creates the observed-attribute index (CREATE DATABASE, CREATE USER, GRANT) unless `bootstrap.propertyCatalog` is false. Bundled: `default`, the bundled server's only user. |
 | `clickhouse.password` | `""` | [CH_PASSWORD]. External: may be empty. Bundled: empty generates one. |
 | `clickhouse.existingSecret` | `""` | Existing Secret holding the password. |
 | `clickhouse.existingSecretPasswordKey` | `"password"` | Key of the password in `existingSecret`. |
@@ -1728,6 +1769,9 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.granian.threads` | `2` | Runtime threads per Granian worker. |
 | `backend.granian.accessLog` | `false` | Log every request. |
 | `backend.collectStatic` | `true` | Run collectstatic into an emptyDir before the API starts (static files of /admin and /docs). |
+| `backend.trajectoryStore.readMode` | `""` | [FI_TRAJECTORY_STORE_READ_ENABLED] empty (unset: the release default, readers off), `auto` (hydrate once the 040 schema is on every probed replica), `true` (the same probe, logged when it refuses) or `false` (readers off, honoured only while trajectory_items is empty). |
+| `backend.trajectoryStore.probeCluster` | `""` | [FI_TRAJECTORY_READ_PROBE_CLUSTER] ClickHouse cluster whose every replica must have the 040 columns before readers turn on; also the canary report's cluster. Empty: this server only. |
+| `backend.trajectoryStore.canaryReportProjects` | `""` | [FI_TRAJECTORY_CANARY_PROJECTS] projects of the hourly canary report (needs `fiCollector.trajectory.dedupMode` canary or on). Empty: `fiCollector.trajectory.canaryProjects` while `dedupMode: canary`, else the report is off. Its alerts go to the internal alerts channel (ERROR_LOGS_WEBHOOK), or to a Slack webhook in `secrets.extra.FI_TRAJECTORY_CANARY_ALERT_WEBHOOK`. |
 | `backend.service.type` | `"ClusterIP"` | Service type of the API. |
 | `backend.service.port` | `8000` | Service port of the API. |
 | `backend.service.annotations` | `{}` | Service annotations. |
@@ -1842,6 +1886,11 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.maxBodyMiB` | `0` | [FI_OTLP_MAX_BODY_MIB] largest OTLP/HTTP body, in MiB, as sent and after gzip decompression (413 above it). 0: 16, lowered when the ingest budget cannot hold a body that size. |
 | `fiCollector.grpcMaxRecvMiB` | `0` | [FI_GRPC_MAX_RECV_MIB] largest OTLP/gRPC message, in MiB (INVALID_ARGUMENT above it). 0: the OTLP/HTTP body cap, lowered like it. |
 | `fiCollector.maxConnections` | `0` | [FI_OTLP_MAX_CONNECTIONS] open connections each OTLP listener (gRPC and HTTP) accepts. 0: no cap. |
+| `fiCollector.trajectory.dedupMode` | `"off"` | [FI_TRAJECTORY_DEDUP_MODE] `off`, `canary` (only `canaryProjects`) or `on`. This release accepts only `off`: its collector refuses the others at startup, so the chart does too; dedup arrives with the next release. Not `off` needs `backend.trajectoryStore.readMode` auto or true; with `redis.external.tls` it also gives the collector the Redis connection (FI_AUTH_REDIS_ADDR, FI_REDIS_TLS) the gate key needs, and so needs `acceptCollectorRedisMetering`. |
+| `fiCollector.trajectory.canaryProjects` | `""` | [FI_TRAJECTORY_DEDUP_PROJECTS] comma-separated project UUIDs deduplicated with `dedupMode: canary` (env only; the collector's YAML list is not used). |
+| `fiCollector.trajectory.billDedupedBytes` | `""` | [FI_BILL_DEDUPED_BYTES] storage billing of deduplicated requests: empty (unset; bills the bytes stored after dedup whenever dedup runs), `true`, or `false` (the billing kill switch: bill raw bytes while dedup keeps storing). |
+| `fiCollector.trajectory.maxReuseAge` | `""` | [FI_TRAJECTORY_MAX_REUSE_AGE] longest a stored item may be pointed at again, a Go duration from `1h` to `48h`. Empty: 24h. |
+| `fiCollector.trajectory.acceptCollectorRedisMetering` | `false` | With `redis.external.tls` the collector has no Redis today, so it neither enforces quotas nor meters usage. Dedup gives it one, which turns both on; the chart refuses dedup with `redis.external.tls` unless this is true. |
 | `fiCollector.resources` | see values.yaml | Resources of each collector pod. |
 | `fiCollector.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the collector. |
 | `fiCollector.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -2006,7 +2055,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `gatewayApi.timeouts.request` | `"300s"` | Route timeout of API requests (Gateway API duration, e.g. `300s`). Empty: the Gateway's default, often 15 s, which cuts long requests. |
 | `gatewayApi.timeouts.websocket` | `"24h"` | Route timeout of the WebSocket paths (`/ws/`). `0s` disables it where the Gateway supports that; some also need a backend or client traffic policy for idle connections (README). |
 | `gatewayApi.gke.healthChecks.enabled` | `false` | GKE Gateway only: a HealthCheckPolicy (networking.gke.io/v1) for each Service the routes use. GKE's load balancer ignores readiness probes and sends `GET /` with the pod's IP as the Host, which the API (a redirect) and the collector's OTLP port (no `/`) fail; these probe the API's `/health/` with Host `localhost`, the collector's `/healthz` on its configured Pod admin port, the LLM gateway's `/readyz` and the UI's `/`. Needs the GKE Gateway controller (its CRDs). |
-| `networkPolicy.enabled` | `true` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. |
+| `networkPolicy.enabled` | `true` | NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox. On by default; `false` only where the cluster enforces isolation another way. |
 | `networkPolicy.ingressFrom` | `[]` | Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source. |
 | `serviceAccount.create` | `true` | Create a ServiceAccount for the application pods. |
 | `serviceAccount.name` | `""` | Name. Empty: <fullname> when created, else the namespace default. |
@@ -2032,6 +2081,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `omega.hostEvents.ca.existingSecret` | `""` | Existing Secret with the PEM CA that signed Omega EE's certificate at `url` (e.g. omega-internal-ca), mounted read-only at /etc/futureagi/omega-host-events-ca on the API and worker pods [OMEGA_HOST_EVENTS_CA_FILE]. The sender checks EE's certificate against it alone, and no other outbound call of those pods changes its trust. Empty, with `existingConfigMap` empty too: `omega.gateway.upstreamCa`, the CA the gateway trusts EE with; with neither, the pods' default trust (`global.caBundle` when set, else public roots). Use this or `existingConfigMap`. |
 | `omega.hostEvents.ca.existingConfigMap` | `""` | Existing ConfigMap with it instead. |
 | `omega.hostEvents.ca.key` | `"ca.crt"` | Key of the PEM CA. |
+| `omega.internalToken.existingSecret` | `""` | [OMEGA_EE_INTERNAL_TOKEN] Existing Secret with the shared service token authenticating internal ownership verification requests with Omega EE when `omega.enabled` is true. Empty: falls back to `secrets.omegaEeInternalToken` when set. |
+| `omega.internalToken.secretKey` | `"token"` | Key of the shared service token in `existingSecret`. |
 | `omega.internalTls.enabled` | `true` | A TLS listener on the API pods for the gateway and Omega EE (the session exchange and the observe-target lookup): a ghostunnel sidecar in front of the API's own port, added to the API Service as `https-internal`. Off: set `omega.gateway.sessionExchangeUrl` to another HTTPS URL of the API. |
 | `omega.internalTls.port` | `8443` | Container and Service port of the internal TLS listener. |
 | `omega.internalTls.existingSecret` | `""` | Existing `kubernetes.io/tls` Secret with the listener's certificate and key. Its SANs must cover the API Service's names: `<backend>`, `<backend>.<namespace>`, `<backend>.<namespace>.svc` and `<backend>.<namespace>.svc.cluster.local`. Empty: a cert-manager Certificate from `certManager.issuerRef`. |

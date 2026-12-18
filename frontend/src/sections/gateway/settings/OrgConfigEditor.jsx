@@ -46,6 +46,7 @@ import ProviderConfigTab from "./ProviderConfigTab";
 import GuardrailConfigTab from "./GuardrailConfigTab";
 import RoutingConfigTab from "./RoutingConfigTab";
 import CacheConfigTab from "./CacheConfigTab";
+import { cacheSemanticThresholdInvalid } from "./semanticThreshold";
 import RateLimitingConfigTab from "./RateLimitingConfigTab";
 import BudgetsConfigTab from "./BudgetsConfigTab";
 import SecurityConfigTab from "./SecurityConfigTab";
@@ -54,7 +55,11 @@ import ModelDatabaseConfigTab from "./ModelDatabaseConfigTab";
 import ModelMapConfigTab from "./ModelMapConfigTab";
 import A2AConfigTab from "./A2AConfigTab";
 import AuditConfigTab from "./AuditConfigTab";
-import { notEnforcedReason, sectionEnforcement } from "./sectionEnforcement";
+import {
+  gatewayCacheEnabled as gatewayCacheOn,
+  notEnforcedReason,
+  sectionEnforcement,
+} from "./sectionEnforcement";
 import SectionEnforcementNotes from "./ui/SectionEnforcementNotes";
 import { normalizeFallbackRouting } from "../fallbacks/normalizeFallbackRouting";
 
@@ -232,6 +237,7 @@ const ScopedOrgConfigEditor = ({
   const [alertEntry, setAlertEntry] = useState(null);
   const latestAlertEntry = useRef(alertEntry);
   latestAlertEntry.current = alertEntry;
+  const [cacheThresholdEntry, setCacheThresholdEntry] = useState(null);
   const latestDraft = useRef(draft);
   latestDraft.current = draft;
   // The gateway's own report of what it enforces and how it runs guardrails.
@@ -268,6 +274,7 @@ const ScopedOrgConfigEditor = ({
       setSaved(sections);
       setDraft(sections);
       setAlertEntry(null);
+      setCacheThresholdEntry(null);
       setSavedVersion(
         useRetained
           ? retained.version
@@ -326,6 +333,10 @@ const ScopedOrgConfigEditor = ({
       ? { ...draft.budgets, enabled: saved.budgets.enabled }
       : draft.budgets;
   const budgetAlert = orgBudgetAlert(budgetsForSave, alertEntry);
+  const cacheThresholdInvalid = cacheSemanticThresholdInvalid(
+    draft.cache,
+    cacheThresholdEntry,
+  );
   const admissionBlocked =
     budgetAlert.invalidEntry ||
     saveConfig.isPending ||
@@ -385,6 +396,7 @@ const ScopedOrgConfigEditor = ({
     if (
       !canEdit ||
       budgetAlert.blocksSave ||
+      cacheThresholdInvalid ||
       admissionBusy ||
       applyBusy ||
       saveConfig.isPending
@@ -571,7 +583,7 @@ const ScopedOrgConfigEditor = ({
                   : `Last save: version ${receipt.version}.`}
               </Typography>
               <Typography variant="body2">
-                {dirty || budgetAlert.invalidEntry
+                {dirty || budgetAlert.invalidEntry || cacheThresholdInvalid
                   ? "This receipt describes the stored configuration. Unsaved changes are not applied."
                   : "All edits stored."}
               </Typography>
@@ -696,7 +708,11 @@ const ScopedOrgConfigEditor = ({
               <CacheConfigTab
                 cache={draft.cache}
                 onChange={(cache) => setDraft((d) => ({ ...d, cache }))}
-                gatewayCacheEnabled={gatewayCacheEnabled}
+                gatewayCacheEnabled={
+                  gatewayCacheEnabled ?? gatewayCacheOn(gatewayConfigQuery)
+                }
+                thresholdEntry={cacheThresholdEntry}
+                onThresholdEntryChange={setCacheThresholdEntry}
               />
             </Stack>
           )}
@@ -818,6 +834,15 @@ const ScopedOrgConfigEditor = ({
               : "Turn budgets back on to fix the alert threshold."}
           </Typography>
         )}
+        {canEdit && !budgetAlert.blocksSave && cacheThresholdInvalid && (
+          <Typography
+            variant="caption"
+            color="error.main"
+            sx={{ minWidth: 0, mr: "auto" }}
+          >
+            Fix the similarity threshold in Cache.
+          </Typography>
+        )}
         <Button
           variant={canEdit ? "text" : "outlined"}
           onClick={handleClose}
@@ -840,6 +865,7 @@ const ScopedOrgConfigEditor = ({
             sx={{ flexShrink: 0 }}
             disabled={
               budgetAlert.blocksSave ||
+              cacheThresholdInvalid ||
               isSaving ||
               admissionBusy ||
               applyBusy ||

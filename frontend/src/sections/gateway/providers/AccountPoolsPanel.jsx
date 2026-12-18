@@ -66,21 +66,28 @@ const POOL_POLICY_PUT_AVAILABLE = false;
 const POOL_POLICY_UNAVAILABLE_TOOLTIP =
   "Unavailable until backend gateway supports PUT /account-pools/policy";
 
+// Every balancing strategy the gateway serves (accountpool.Strategy).
 const BALANCING_OPTIONS = [
   { id: "cache_sticky_balanced", label: "Cache-Sticky Round Robin" },
   { id: "least_utilized", label: "Least Loaded" },
   { id: "priority_fallback", label: "Priority Failover" },
+  { id: "round_robin", label: "Round Robin" },
+  { id: "prefix_sticky", label: "Prefix-Sticky" },
+  { id: "oauth_first_api_fallback", label: "OAuth First, API Fallback" },
 ];
+const KNOWN_STRATEGIES = new Set(BALANCING_OPTIONS.map((opt) => opt.id));
 
+// The saved strategy as the gateway reports it. A value this list does not
+// know stays visible as its own option instead of reading as the default.
 function normalizeStrategy(rawStrategy) {
-  if (
-    rawStrategy === "least_utilized" ||
-    rawStrategy === "priority_fallback" ||
-    rawStrategy === "cache_sticky_balanced"
-  ) {
-    return rawStrategy;
-  }
-  return "cache_sticky_balanced";
+  const value = typeof rawStrategy === "string" ? rawStrategy.trim() : "";
+  return value || "cache_sticky_balanced";
+}
+
+function balancingOptionsFor(strategy) {
+  return KNOWN_STRATEGIES.has(strategy)
+    ? BALANCING_OPTIONS
+    : [...BALANCING_OPTIONS, { id: strategy, label: strategy }];
 }
 
 const accountDisplayLabel = (acc) => acc?.label || acc?.name || "Connected account";
@@ -361,6 +368,7 @@ export default function AccountPoolsPanel({
     accounts[0]?.strategy ||
     "cache_sticky_balanced";
   const strategy = normalizeStrategy(rawStrategy);
+  const strategyOptions = balancingOptionsFor(strategy);
   const fallbackToByok = policy?.fallback_to_byok ?? true;
 
   const countsByProvider = useMemo(() => {
@@ -598,7 +606,7 @@ export default function AccountPoolsPanel({
                     disabled={!POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")}
                     onChange={(e) => {
                       const next = e.target.value;
-                      const match = BALANCING_OPTIONS.find((o) => o.id === next);
+                      const match = strategyOptions.find((o) => o.id === next);
                       handlePolicyPatch(
                         { strategy: next },
                         `Balancing set to ${match?.label || next}`,
@@ -610,7 +618,7 @@ export default function AccountPoolsPanel({
                     }}
                     sx={{ minWidth: 200 }}
                   >
-                    {BALANCING_OPTIONS.map((opt) => (
+                    {strategyOptions.map((opt) => (
                       <MenuItem key={opt.id} value={opt.id}>
                         {opt.label}
                       </MenuItem>
@@ -1092,7 +1100,9 @@ export default function AccountPoolsPanel({
         initialProvider={connectPrefill.provider}
         initialLabel={connectPrefill.label}
         initialScope={connectPrefill.scope}
-        defaultStrategy={strategy}
+        defaultStrategy={
+          KNOWN_STRATEGIES.has(strategy) ? strategy : "cache_sticky_balanced"
+        }
       />
 
       <ClientConnectDialog
