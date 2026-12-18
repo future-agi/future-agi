@@ -6168,77 +6168,65 @@ _KNOWN_SIMULATOR_CONFIG_NAMES = (
 _CODE_SOURCE_KINDS = frozenset({"archive", "github"})
 
 
-def _authoring_egress_domains(
-    simulator_env: Mapping[str, str],
-    connector: str,
+_PYTHON_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
+    "pypi.org",
+    "files.pythonhosted.org",
+)
+_NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
+    "registry.npmjs.org",
+    "registry.yarnpkg.com",
+)
+_NODE_RUNTIME_LANGUAGES: frozenset[str] = frozenset(
+    {"node", "nodejs", "javascript", "js", "typescript", "ts"}
+)
+
+
+def _code_agent_runtime_language(payload: Mapping[str, Any] | None) -> str:
+    """Resolve the declared code-agent runtime language from a job payload."""
+    if not isinstance(payload, Mapping):
+        return "python"
+    metadata = payload.get("metadata")
+    candidates: list[Any] = []
+    if isinstance(metadata, Mapping):
+        code_agent = metadata.get("code_agent")
+        if isinstance(code_agent, Mapping):
+            runtime = code_agent.get("runtime")
+            if isinstance(runtime, Mapping):
+                candidates.append(runtime.get("language"))
+        meta_runtime = metadata.get("runtime")
+        if isinstance(meta_runtime, Mapping):
+            candidates.append(meta_runtime.get("language"))
+        candidates.append(metadata.get("runtime_language"))
+        candidates.append(metadata.get("language"))
+    payload_runtime = payload.get("runtime")
+    if isinstance(payload_runtime, Mapping):
+        candidates.append(payload_runtime.get("language"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip().lower()
+    return "python"
+
+
+def _default_package_install_egress_domains(language: str | None = None) -> list[str]:
+    """Return minimal package index hosts for the detected runtime language."""
+    hosts = list(_PYTHON_PACKAGE_EGRESS_DOMAINS)
+    normalized = (language or "python").strip().lower()
+    if normalized in _NODE_RUNTIME_LANGUAGES:
+        hosts.extend(_NODE_PACKAGE_EGRESS_DOMAINS)
+    return hosts
+
+
+def _validate_package_egress_entries(
+    configured: Any,
     *,
-    provider_profile: bool,
-    job: Any = None,
+    empty_event: str | None,
+    dropped_event: str,
 ) -> list[str]:
-    """What authoring reaches: the source host, AgentCC and package indexes.
-
-    AgentCC serves every authoring model; real-runtime validation installs packages.
-    Daytona caps the domain allow list at 20 entries, so this stays focused and excludes
-    call-time media domains (LiveKit/Deepgram) that only the execution sandbox needs.
-    """
-    default_authoring_egress = [
-        "github.com",
-        "codeload.github.com",
-        "api.github.com",
-        "objects.githubusercontent.com",
-        "raw.githubusercontent.com",
-        "pypi.org",
-        "files.pythonhosted.org",
-    ]
-    gateway_host = next(
-        iter(
-            _platform_egress_hosts(
-                [_hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))]
-            )
-        ),
-        None,
-    )
-    if gateway_host and gateway_host not in default_authoring_egress:
-        default_authoring_egress.insert(0, gateway_host)
-    allowed_domains = list(
-        dict.fromkeys(
-            getattr(
-                settings,
-                "ALK_HOSTED_AUTHORING_EGRESS_DOMAINS",
-                default_authoring_egress,
-            )
-        )
-    )
-    if provider_profile:
-        provider_domain = {
-            "vapi": "api.vapi.ai",
-            "retell": "api.retellai.com",
-            "retell_chat": "api.retellai.com",
-        }.get(connector)
-        if provider_domain and provider_domain not in allowed_domains:
-            allowed_domains.insert(0, provider_domain)
-    if job is not None and url_gym.is_website_job(job):
-        return url_gym.authoring_egress_domains(job, gateway_host=gateway_host)
-    return allowed_domains
-
-
-def _package_install_egress_domains() -> list[str]:
-    """The Python package index hosts a code agent's build installs from.
-
-    The defaults apply only when the override setting is unset. A configured override
-    is a list or tuple of plain public DNS hostnames. A value of any other type, an
-    entry that is not a plain hostname, and a private or reserved host are not used;
-    with nothing valid left the list is empty, and a run that installs packages fails
-    with agent_install_egress.
-    """
-    defaults = ["pypi.org", "files.pythonhosted.org"]
-    configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
-    if configured is None:
-        return defaults
     if not isinstance(configured, (list, tuple)):
-        structlog_logger.warning(
-            "package_egress_override_empty", dropped=1, reason="invalid_type"
-        )
+        if empty_event:
+            structlog_logger.warning(empty_event, dropped=1, reason="invalid_type")
+        else:
+            structlog_logger.warning(dropped_event, dropped=1, reason="invalid_type")
         return []
     valid: list[str] = []
     dropped = 0
@@ -6254,15 +6242,115 @@ def _package_install_egress_domains() -> list[str]:
             continue
         valid.append(host)
     if not valid:
-        structlog_logger.warning(
-            "package_egress_override_empty", dropped=dropped, reason="no_valid_host"
-        )
+        if empty_event:
+            structlog_logger.warning(
+                empty_event, dropped=dropped, reason="no_valid_host"
+            )
+        elif dropped:
+            structlog_logger.warning(dropped_event, dropped=dropped)
         return []
     if dropped:
-        structlog_logger.warning(
-            "package_egress_override_entries_dropped", dropped=dropped
-        )
+        structlog_logger.warning(dropped_event, dropped=dropped)
     return list(dict.fromkeys(valid))
+
+
+def _extra_package_install_egress_domains() -> list[str]:
+    """Validated operator additive package-index hosts that extend defaults cleanly."""
+    configured = getattr(settings, "ALK_HOSTED_EXTRA_PACKAGE_EGRESS_DOMAINS", None)
+    if configured is None:
+        return []
+    return _validate_package_egress_entries(
+        configured,
+        empty_event=None,
+        dropped_event="package_egress_extra_entries_dropped",
+    )
+
+
+def _authoring_egress_domains(
+    simulator_env: Mapping[str, str],
+    connector: str,
+    *,
+    provider_profile: bool,
+    job: Any = None,
+    language: str | None = None,
+) -> list[str]:
+    """What authoring reaches: the source host, AgentCC and package indexes.
+
+    AgentCC serves every authoring model; real-runtime validation installs packages.
+    Daytona caps the domain allow list at 20 entries, so this stays focused and excludes
+    call-time media domains (LiveKit/Deepgram) that only the execution sandbox needs.
+    """
+    resolved_language = language or (
+        _code_agent_runtime_language(getattr(job, "payload", None))
+        if job is not None
+        else "python"
+    )
+    default_authoring_egress = [
+        "github.com",
+        "codeload.github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+        *_default_package_install_egress_domains(resolved_language),
+    ]
+    gateway_host = next(
+        iter(
+            _platform_egress_hosts(
+                [_hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))]
+            )
+        ),
+        None,
+    )
+    if gateway_host and gateway_host not in default_authoring_egress:
+        default_authoring_egress.insert(0, gateway_host)
+    configured_authoring = getattr(
+        settings,
+        "ALK_HOSTED_AUTHORING_EGRESS_DOMAINS",
+        None,
+    )
+    base_domains = (
+        default_authoring_egress
+        if configured_authoring is None
+        else list(configured_authoring)
+    )
+    allowed_domains = list(
+        dict.fromkeys([*base_domains, *_extra_package_install_egress_domains()])
+    )
+    if provider_profile:
+        provider_domain = {
+            "vapi": "api.vapi.ai",
+            "retell": "api.retellai.com",
+            "retell_chat": "api.retellai.com",
+        }.get(connector)
+        if provider_domain and provider_domain not in allowed_domains:
+            allowed_domains.insert(0, provider_domain)
+    if job is not None and url_gym.is_website_job(job):
+        return url_gym.authoring_egress_domains(job, gateway_host=gateway_host)
+    return allowed_domains
+
+
+def _package_install_egress_domains(*, language: str | None = None) -> list[str]:
+    """The package index hosts a code agent's build installs from.
+
+    Defaults are derived from the detected runtime language (PyPI for Python; PyPI plus
+    npm/yarn registries for Node/JS runtimes). ``ALK_HOSTED_PACKAGE_EGRESS_DOMAINS``
+    acts as an explicit replacement override for private-mirror deployments, while
+    ``ALK_HOSTED_EXTRA_PACKAGE_EGRESS_DOMAINS`` extends the resolved hosts without
+    discarding defaults.
+    """
+    defaults = _default_package_install_egress_domains(language)
+    extra = _extra_package_install_egress_domains()
+    configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
+    if configured is None:
+        return list(dict.fromkeys([*defaults, *extra]))
+    valid = _validate_package_egress_entries(
+        configured,
+        empty_event="package_egress_override_empty",
+        dropped_event="package_egress_override_entries_dropped",
+    )
+    if not valid:
+        return []
+    return list(dict.fromkeys([*valid, *extra]))
 
 
 _DNS_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -6313,10 +6401,13 @@ def _with_certify_egress(
 
 
 def _with_package_install_egress(
-    allowed_domains: Iterable[str], *, max_domains: int | None
+    allowed_domains: Iterable[str],
+    *,
+    max_domains: int | None,
+    language: str | None = None,
 ) -> set[str]:
     """A code agent's build installs its packages, so the run needs the index hosts."""
-    package_hosts = _package_install_egress_domains()
+    package_hosts = _package_install_egress_domains(language=language)
     if not package_hosts:
         # A configured override with no valid host leaves the run no index to install
         # from, so the run fails visibly rather than launching without one.
@@ -7636,7 +7727,11 @@ class HostedHarnessGateway:
                 [
                     *allowed_domains,
                     *_authoring_egress_domains(
-                        simulator_env, "", provider_profile=False, job=job
+                        simulator_env,
+                        "",
+                        provider_profile=False,
+                        job=job,
+                        language=_code_agent_runtime_language(payload),
                     ),
                 ]
             )
@@ -7740,7 +7835,9 @@ class HostedHarnessGateway:
         if installs_agent_packages and not certify and not unrestricted:
             try:
                 allowed_domains = _with_package_install_egress(
-                    allowed_domains, max_domains=self.client.max_egress_domains
+                    allowed_domains,
+                    max_domains=self.client.max_egress_domains,
+                    language=_code_agent_runtime_language(payload),
                 )
             except HostedHarnessError as exc:
                 install_egress_error = exc
