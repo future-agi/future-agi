@@ -364,6 +364,18 @@ def test_an_undo_landing_mid_pass_puts_every_session_back(
     _nothing_sorting(project)
 
 
+def test_the_topic_page_leaves_the_note_out(auth_client, coding, resorts):
+    """The note serves the undo only: the topic's read never carries it."""
+    from tracer.services.topics import topic_detail
+
+    added = _add(auth_client, coding.project, resorts, "Said tests pass", ["flaky-0"])
+    row = Topic.objects.get(id=added["topic_ids"][0])
+    assert "took" in row.origin_ref
+    shown = topic_detail._bare_row(row)["origin_ref"]
+    assert "took" not in shown
+    assert shown["seed"] == {"unit_ids": ["flaky-0"]}
+
+
 def test_an_add_of_sessions_not_yet_sorted_leaves_them_unsorted_when_undone(
     auth_client, coding, resorts
 ):
