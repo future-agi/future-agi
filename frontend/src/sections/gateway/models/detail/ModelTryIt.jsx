@@ -197,7 +197,9 @@ async function streamModelResponse({
       streaming,
       model: actualModel,
       content,
-      toolCalls: [...toolCallsMap.values()],
+      toolCalls: [...toolCallsMap.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([, tc]) => tc),
       ttftMs: firstTokenAt ? Math.round(firstTokenAt - startedAt) : extra.ttftMs ?? null,
       totalMs: Math.round(now - startedAt),
       tokPerSec,
@@ -283,19 +285,22 @@ async function streamModelResponse({
         }
         if (Array.isArray(data?.tool_calls)) {
           if (!firstTokenAt) firstTokenAt = performance.now();
-          data.tool_calls.forEach((tc) => {
-            const idx = tc.index ?? 0;
+          data.tool_calls.forEach((tc, pos) => {
+            const idx = Number.isInteger(tc?.index) ? tc.index : pos;
             const prev = toolCallsMap.get(idx) || {
-              id: tc.id || `call_${idx}`,
-              type: "function",
+              id: tc?.id || `call_${idx}`,
+              type: tc?.type || "function",
               function: { name: "", arguments: "" },
             };
-            if (tc.id) prev.id = tc.id;
-            if (tc.function?.name) prev.function.name += tc.function.name;
-            if (tc.function?.arguments) {
-              prev.function.arguments += tc.function.arguments;
-            }
-            toolCallsMap.set(idx, prev);
+            toolCallsMap.set(idx, {
+              ...prev,
+              id: tc?.id || prev.id,
+              type: tc?.type || prev.type,
+              function: {
+                name: prev.function.name + (tc?.function?.name || ""),
+                arguments: prev.function.arguments + (tc?.function?.arguments || ""),
+              },
+            });
           });
           touched = true;
         }
@@ -314,19 +319,22 @@ async function streamModelResponse({
       }
       if (Array.isArray(delta?.tool_calls)) {
         if (!firstTokenAt) firstTokenAt = performance.now();
-        delta.tool_calls.forEach((tc) => {
-          const idx = tc.index ?? 0;
+        delta.tool_calls.forEach((tc, pos) => {
+          const idx = Number.isInteger(tc?.index) ? tc.index : pos;
           const prev = toolCallsMap.get(idx) || {
-            id: tc.id || `call_${idx}`,
-            type: "function",
+            id: tc?.id || `call_${idx}`,
+            type: tc?.type || "function",
             function: { name: "", arguments: "" },
           };
-          if (tc.id) prev.id = tc.id;
-          if (tc.function?.name) prev.function.name += tc.function.name;
-          if (tc.function?.arguments) {
-            prev.function.arguments += tc.function.arguments;
-          }
-          toolCallsMap.set(idx, prev);
+          toolCallsMap.set(idx, {
+            ...prev,
+            id: tc?.id || prev.id,
+            type: tc?.type || prev.type,
+            function: {
+              name: prev.function.name + (tc?.function?.name || ""),
+              arguments: prev.function.arguments + (tc?.function?.arguments || ""),
+            },
+          });
         });
         emit(true);
       }
@@ -1180,7 +1188,7 @@ export default function ModelTryIt({
         >
           <Typography typography="s3" color="text.secondary">
             {current.toolsEnabled
-              ? "Tools attached: get_weather · Live Gateway SSE"
+              ? `Tools attached: ${SAMPLE_WEATHER_TOOL.function.name} · Live Gateway SSE`
               : "Live streaming via Future AGI AI Gateway"}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
