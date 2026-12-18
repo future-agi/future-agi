@@ -9,9 +9,12 @@ export const InsightsHubContext = createContext({
   projectId: null,
   hasReports: false,
   setProject: () => {},
+  // What one of the project's units is called in the hub: "session", "run"
+  // (an agent) or "call" (voice).
+  unitWord: "session",
 });
 
-/** `{ inHub, projectId, hasReports, setProject }` */
+/** `{ inHub, projectId, hasReports, setProject, unitWord }` */
 export function useInsightsHub() {
   return useContext(InsightsHubContext);
 }

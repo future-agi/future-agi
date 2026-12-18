@@ -952,8 +952,11 @@ export default function HubFrame({
       setProject,
       scopeActions,
       sourceActions,
+      // What one of the project's units is called: "session", "run" (an
+      // agent) or "call" (voice).
+      unitWord: unit,
     }),
-    [projectId, hasReports, setProject, scopeActions, sourceActions],
+    [projectId, hasReports, setProject, scopeActions, sourceActions, unit],
   );
 
   // Session Replay records the hub as an empty box, portals included.

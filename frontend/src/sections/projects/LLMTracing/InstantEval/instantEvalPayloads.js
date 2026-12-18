@@ -99,15 +99,47 @@ const VOICE_READS = {
   },
 };
 
-export const readOption = (unit, reads, kind) => {
+// The Insights hub's words for what Jev reads, as the design names them for
+// the project's own unit ("session" or "run"): a session's messages, and an
+// agent run's whole trace tree or its task and final answer. A voice
+// project's calls keep the voice words above.
+const HUB_READS = {
+  session: {
+    transcript: {
+      label: "Only the messages",
+      hint: "What the user and the assistant said, without tool calls",
+    },
+  },
+  run: {
+    trace_tree: {
+      label: "The whole run (trace tree)",
+      hint: "Every step with its tool calls, file edits, commands and their output",
+    },
+    input_output: {
+      label: "Only the task and the final answer",
+      hint: "What was asked and what the agent said at the end",
+    },
+  },
+};
+// The reads the hub offers an agent's runs, the whole run first.
+export const HUB_RUN_READS = ["trace_tree", "input_output"];
+
+/**
+ * What a read choice is called and says: `{label, hint, …}`. `kind` is the
+ * project's kind (voice); `hubWord` the hub's word for the project's unit
+ * ("session", "run" or "call"), only inside the hub.
+ */
+export const readOption = (unit, reads, kind, hubWord) => {
   const base = READS[reads] || READS.input_output;
   const own =
     unit === "spans" && SPAN_READS[reads]
       ? { ...base, ...SPAN_READS[reads] }
       : base;
-  return kind === PROJECT_KINDS.VOICE && unit !== "spans" && VOICE_READS[reads]
-    ? { ...own, ...VOICE_READS[reads] }
-    : own;
+  if (kind === PROJECT_KINDS.VOICE && unit !== "spans" && VOICE_READS[reads])
+    return { ...own, ...VOICE_READS[reads] };
+  if (unit === "spans" || !hubWord) return own;
+  const words = HUB_READS[hubWord]?.[reads] || HUB_READS.session[reads];
+  return words ? { ...own, ...words } : own;
 };
 
 const VARIABLE_LABELS = {
