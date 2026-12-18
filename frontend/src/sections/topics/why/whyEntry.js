@@ -43,8 +43,11 @@ export function refLine(ref) {
   if (Number.isFinite(fits) && fits > 0) {
     return `${fits} change${fits === 1 ? "" : "s"} fit by timing`;
   }
-  return "";
+  // A saved explanation that named no cause says so, as its page does.
+  return isText(ref.explanation_id) ? NOT_SURE : "";
 }
+
+const NOT_SURE = "Not sure yet";
 
 /**
  * A change chip's tooltip once it opens the explainer: "See why this

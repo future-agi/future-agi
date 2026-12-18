@@ -65,6 +65,17 @@ describe("the cause an entry point names", () => {
     expect(causeTip(timing)).toBe("2 changes fit by timing");
   });
 
+  it("says Not sure yet for a saved explanation that named no cause", () => {
+    const unsure = {
+      explanation_id: "e9",
+      cause: null,
+      confidence: "timing_only",
+      clickable: true,
+    };
+    expect(causeTip(unsure)).toBe("Not sure yet");
+    expect(seeWhyTip(unsure)).toBe("See why this changed: Not sure yet");
+  });
+
   it("keeps family words as they are, and says nothing without a ref", () => {
     const overlap = {
       ...SAVED,

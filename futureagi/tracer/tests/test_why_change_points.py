@@ -159,6 +159,37 @@ def test_noise_without_a_step_is_noise():
     assert len(result["segments"]) == 1
 
 
+def daily(values, start=T0):
+    return [
+        {"t": start + timedelta(days=i), "value": value, "n": 50}
+        for i, value in enumerate(values)
+    ]
+
+
+def test_a_weekly_rhythm_alone_is_not_a_change():
+    # Five weeks, weekends 20 lower every week (T0 is a Monday): Sundays are
+    # always this slow.
+    week = [90, 91, 89, 90, 91, 70, 71]
+    result = change_points.detect(daily(week * 5))
+    assert result["onset"] is None and result["is_noise"] is True
+
+
+def test_a_daily_rhythm_alone_is_not_a_change():
+    # Four days by the hour, every night 30 lower.
+    day = [60.0] * 6 + [90.0] * 18
+    values = [v + WIGGLE[i % 8] for i, v in enumerate(day * 4)]
+    result = change_points.detect(hourly(values), min_effect=5)
+    assert result["onset"] is None and result["is_noise"] is True
+
+
+def test_a_step_on_top_of_a_weekly_rhythm_is_still_found():
+    week = [90, 91, 89, 90, 91, 70, 71]
+    values = week * 3 + [v - 20 for v in week * 2]
+    result = change_points.detect(daily(values), min_effect=5)
+    assert result["onset"]["t"] == T0 + timedelta(days=21)
+    assert result["onset"]["direction"] == "down"
+
+
 def test_a_change_smaller_than_min_effect_is_not_reported():
     values = [90 + WIGGLE[i % 8] for i in range(24)]
     values += [88 + WIGGLE[i % 8] for i in range(24)]

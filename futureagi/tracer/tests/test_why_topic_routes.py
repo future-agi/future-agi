@@ -138,6 +138,43 @@ def test_changes_summary_counts_the_numbers_that_moved_this_week(
     assert result["tooltip"] == "0 changes detected · 2 moved your numbers"
 
 
+def test_a_number_opens_its_strongest_saved_answer_not_its_newest():
+    """A run that found only timing, started after one that named a cause,
+    does not hide the cause: the entry points open the strongest answer,
+    the newest of equals."""
+    from tracer.services.why import explain, lookup
+
+    now = timezone.now()
+    window = {"start": (now - timedelta(days=7)).isoformat(), "end": now.isoformat()}
+    metric = {"type": "system_metric", "id": "error_rate"}
+
+    def saved(confidence):
+        return WhyExplanation(
+            id=uuid4(),
+            status=COMPLETED,
+            request={"metric": metric, "window": window, "scope": {}},
+            result={"confidence": confidence, "verdict": {"kind": "cause"}},
+        )
+
+    timing, cause, older_cause = (
+        saved(explain.TIMING_ONLY),
+        saved(explain.LIKELY),
+        saved(explain.LIKELY),
+    )
+    query = {
+        "key": "x",
+        "metric": metric,
+        "start": now - timedelta(days=7),
+        "end": now,
+        "new_topic": False,
+    }
+    # Newest first, as the saved explanations are read.
+    ref = lookup._from_saved(query, [timing, cause, older_cause], set())
+    assert ref["explanation_id"] == str(cause.pk)
+    ref = lookup._from_saved(query, [timing], set())
+    assert ref["explanation_id"] == str(timing.pk)
+
+
 @pytest.mark.parametrize(
     "route,options",
     [

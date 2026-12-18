@@ -305,10 +305,31 @@ def _saved_ref(explanation, cause: str | None = None) -> dict:
     )
 
 
+# How sure, strongest first: a named cause, then changes that landed
+# together, then a change that fits only by timing.
+STRENGTH = (
+    explain.VERY_LIKELY,
+    explain.LIKELY,
+    explain.CANT_SEPARATE,
+    explain.TIMING_ONLY,
+)
+
+
+def _strength(explanation) -> int:
+    """A saved explanation's place in STRENGTH; one that found nothing to be
+    sure of comes last."""
+    confidence = shown_confidence(explanation.result or {})
+    if confidence not in STRENGTH:
+        return len(STRENGTH)
+    return STRENGTH.index(confidence)
+
+
 def _from_saved(query: dict, saved: list, topic_ids: set[str]) -> dict | None:
-    for explanation in saved:
-        if _matches(explanation, query, topic_ids):
-            return _saved_ref(explanation)
+    # The strongest answer to the query, the newest of those: a run started
+    # later that found only timing does not hide a saved cause.
+    found = [one for one in saved if _matches(one, query, topic_ids)]
+    if found:
+        return _saved_ref(min(found, key=_strength))
     if query["new_topic"]:
         # A new topic with no explanation of its own: the overall one of new
         # kinds of requests coming in names it.
