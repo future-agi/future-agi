@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Any, Optional
 
 import structlog
@@ -271,6 +272,10 @@ def _charge_ai_credits(
         return
 
     try:
+        # One read of the clock: the tokens are priced at the instant the
+        # event is dated with, so the two cannot fall either side of a price
+        # change.
+        charged_at = datetime.now(UTC)
         cost_usd = 0.0
         prompt_tokens = 0
         completion_tokens = 0
@@ -283,7 +288,7 @@ def _charge_ai_credits(
                 "prompt_tokens": int(entry.get("prompt_tokens") or 0),
                 "completion_tokens": int(entry.get("completion_tokens") or 0),
             }
-            cost = calculate_total_cost(model, tokens)
+            cost = calculate_total_cost(model, tokens, at=charged_at)
             cost_usd += float(cost.get("total_cost") or 0)
             prompt_tokens += tokens["prompt_tokens"]
             completion_tokens += tokens["completion_tokens"]
@@ -302,6 +307,7 @@ def _charge_ai_credits(
                 org_id=org_id,
                 event_type=BillingEventType.FALCON_AI_CHAT,
                 amount=credits,
+                timestamp=charged_at,
                 properties={
                     "source": "evaluate_with_agent",
                     "source_id": params.source_id,
