@@ -763,11 +763,20 @@ const ExplanationCard = React.memo(function ExplanationCard({
                   line
                 )}
               </Typography>
-              <Iconify
-                icon="solar:alt-arrow-right-linear"
-                width={14}
+              {/* The card opens its explanation, as the design's "See
+                  why" says. */}
+              <Stack
+                direction="row"
+                alignItems="center"
+                gap={0.25}
+                aria-hidden="true"
                 sx={{ ml: "auto", flexShrink: 0, color: "text.tertiary" }}
-              />
+              >
+                <Typography variant="s1" component="span" noWrap>
+                  See why
+                </Typography>
+                <Iconify icon="solar:alt-arrow-right-linear" width={14} />
+              </Stack>
             </Stack>
           )}
           <RowEnd

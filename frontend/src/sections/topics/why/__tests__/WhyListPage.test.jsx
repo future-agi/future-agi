@@ -467,6 +467,8 @@ describe("The list of change explanations", () => {
     expect(within(first).getByTestId("why-row-line")).toHaveTextContent(
       /^Prompt v2\.4 · 30 of 31 points$/,
     );
+    // As the design's card: "See why" beside the cause.
+    expect(first).toHaveTextContent(/30 of 31 pointsSee why/);
     expect(within(first).getByTestId("why-row-confidence")).toHaveTextContent(
       /^Likely$/,
     );
