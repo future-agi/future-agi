@@ -450,7 +450,7 @@ async def create_call_execution_records(
             existing_scenario_id,
             existing_row_id,
         ) in CallExecution.objects.filter(
-            test_execution_id=input.test_execution_id,
+            test_execution_id=test_execution.id,
         ).values_list("id", "scenario_id", "row_id"):
             key = (
                 str(existing_scenario_id),
@@ -461,7 +461,7 @@ async def create_call_execution_records(
         existing_create_call_ids: set[str] = set()
         if existing_calls_by_key:
             async for existing_ce_id in CreateCallExecution.objects.filter(
-                call_execution__test_execution_id=input.test_execution_id,
+                call_execution__test_execution_id=test_execution.id,
             ).values_list("call_execution_id", flat=True):
                 existing_create_call_ids.add(str(existing_ce_id))
 
@@ -469,11 +469,11 @@ async def create_call_execution_records(
         scenario_ids = [s["id"] for s in input.scenarios if s.get("id") is not None]
         scenarios_by_id: dict[str, Any] = {}
         if scenario_ids:
-            async for scenario in Scenarios.objects.filter(
+            async for prefetched_scenario in Scenarios.objects.filter(
                 scenario_scope,
                 id__in=scenario_ids,
             ).select_related("simulator_agent", "dataset"):
-                scenarios_by_id[str(scenario.id)] = scenario
+                scenarios_by_id[str(prefetched_scenario.id)] = prefetched_scenario
 
         # Determine phone number and call direction from config once for the run.
         call_execution_phone_number = snapshot.get("contact_number", "")
@@ -680,7 +680,7 @@ async def create_call_execution_records(
                             )
                             pending_call_executions.append(call_execution)
                             pending_create_calls.append(create_call_execution)
-                        else:
+                        elif existing_call_id is not None:
                             create_call_execution = CreateCallExecution(
                                 call_execution_id=existing_call_id,
                                 phone_number_id=phone_number_id,
