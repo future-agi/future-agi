@@ -9878,7 +9878,24 @@ class HostedHarnessGateway:
                 self._renew_chat_idle_window(live)
             return live
         if retired_ref:
-            self._delete_chat_sandbox(retired_ref, conversation.id)
+            try:
+                retired_deleted = self._delete_chat_sandbox(
+                    retired_ref, conversation.id
+                )
+            except Exception:
+                logger.exception(
+                    "retired conversation sandbox deletion raised conversation=%s",
+                    conversation.id,
+                )
+                retired_deleted = False
+            if not retired_deleted:
+                try:
+                    stop_detached_sandbox(conversation.id, retired_ref)
+                except Exception:
+                    logger.exception(
+                        "retired conversation sandbox handoff failed conversation=%s",
+                        conversation.id,
+                    )
         try:
             if attempt is not None:
                 return self._start_chat_in_sandbox(
@@ -9998,6 +10015,29 @@ class HostedHarnessGateway:
                 chat.state = HostedHarnessConversation.State.DEGRADED
                 chat.save(update_fields=["state", "updated_at"])
 
+    @staticmethod
+    def _has_other_live_chat_lease(conversation_id: Any, provider_ref: str) -> bool:
+        try:
+            return (
+                HostedHarnessConversationLease.no_workspace_objects.filter(
+                    conversation_id=conversation_id,
+                    state__in=(
+                        HostedHarnessConversationLease.State.STARTING,
+                        HostedHarnessConversationLease.State.ACTIVE,
+                    ),
+                )
+                .exclude(provider_ref=provider_ref)
+                .exists()
+            )
+        except (DatabaseError, InterfaceError):
+            structlog_logger.warning(
+                "chat_sandbox_key_revoke_lease_check_failed",
+                conversation_id=str(conversation_id),
+                provider_ref=provider_ref,
+                exc_info=True,
+            )
+            return True
+
     def _discard_unclaimed_sandbox(
         self,
         conversation: HostedHarnessConversation,
@@ -10006,9 +10046,15 @@ class HostedHarnessGateway:
         *,
         slot_id: Any = None,
         ephemeral_key_id: str | None = None,
+        revoke_key: bool = True,
     ) -> None:
         """Hand a late sandbox back to cleanup without changing a newer claim."""
         db_unavailable = False
+        delete_kwargs: dict[str, Any] = {}
+        if ephemeral_key_id is not None:
+            delete_kwargs["ephemeral_key_id"] = ephemeral_key_id
+        if not revoke_key:
+            delete_kwargs["revoke_key"] = False
         if claim_ref is not None:
             retired = HostedHarnessConversationLease._base_manager.filter(
                 conversation_id=conversation.id,
@@ -10025,14 +10071,10 @@ class HostedHarnessGateway:
                 handed_back = 0
                 db_unavailable = True
             if handed_back:
-                deleted_now = (
-                    self._delete_chat_sandbox(
-                        provider_ref,
-                        conversation.id,
-                        ephemeral_key_id=ephemeral_key_id,
-                    )
-                    if ephemeral_key_id is not None
-                    else self._delete_chat_sandbox(provider_ref, conversation.id)
+                deleted_now = self._delete_chat_sandbox(
+                    provider_ref,
+                    conversation.id,
+                    **delete_kwargs,
                 )
                 if deleted_now:
                     retired.filter(provider_ref=provider_ref).update(provider_ref="")
@@ -10050,14 +10092,10 @@ class HostedHarnessGateway:
 
         def _delete_now() -> bool:
             nonlocal deleted_now
-            deleted_now = (
-                self._delete_chat_sandbox(
-                    provider_ref,
-                    conversation.id,
-                    ephemeral_key_id=ephemeral_key_id,
-                )
-                if ephemeral_key_id is not None
-                else self._delete_chat_sandbox(provider_ref, conversation.id)
+            deleted_now = self._delete_chat_sandbox(
+                provider_ref,
+                conversation.id,
+                **delete_kwargs,
             )
             return deleted_now
 
@@ -10082,9 +10120,29 @@ class HostedHarnessGateway:
         conversation_id: Any,
         *,
         ephemeral_key_id: str | None = None,
+        revoke_key: bool = True,
     ) -> bool:
         """True if the provider confirmed deletion or the sandbox was already gone."""
-        _revoke_sandbox_credentials(f"chat-{conversation_id}", key_id=ephemeral_key_id)
+        if revoke_key:
+            from simulate.services import reading_model_credentials
+            from simulate.services.sandbox_ephemeral_key import (
+                revoke_ephemeral_sandbox_key_by_ref,
+            )
+
+            revoke_ephemeral_sandbox_key_by_ref(
+                conversation_id,
+                provider_ref,
+                key_id=ephemeral_key_id,
+                has_other_live_lease=lambda: self._has_other_live_chat_lease(
+                    conversation_id, provider_ref
+                ),
+            )
+            reading_model_credentials.revoke_run_token(
+                f"chat-{conversation_id}",
+                has_other_live_lease=lambda: self._has_other_live_chat_lease(
+                    conversation_id, provider_ref
+                ),
+            )
         try:
             deleted = bool(
                 self.client.delete(
@@ -10120,10 +10178,30 @@ class HostedHarnessGateway:
         conversation_id: Any,
         *,
         ephemeral_key_id: str | None = None,
+        revoke_key: bool = True,
     ) -> None:
         """Dispose of a sandbox that failed setup after taking the start claim."""
-        _revoke_sandbox_credentials(f"chat-{conversation_id}", key_id=ephemeral_key_id)
         ref = str(sandbox.id)
+        if revoke_key:
+            from simulate.services import reading_model_credentials
+            from simulate.services.sandbox_ephemeral_key import (
+                revoke_ephemeral_sandbox_key_by_ref,
+            )
+
+            revoke_ephemeral_sandbox_key_by_ref(
+                conversation_id,
+                ref,
+                key_id=ephemeral_key_id,
+                has_other_live_lease=lambda: self._has_other_live_chat_lease(
+                    conversation_id, ref
+                ),
+            )
+            reading_model_credentials.revoke_run_token(
+                f"chat-{conversation_id}",
+                has_other_live_lease=lambda: self._has_other_live_chat_lease(
+                    conversation_id, ref
+                ),
+            )
         try:
             if self.client.delete(sandbox, timeout=120, wait=True):
                 release_slot_by_provider_ref(ref, reason="failed_chat_setup")
@@ -10345,6 +10423,16 @@ class HostedHarnessGateway:
             else:
                 release_slot(chat_slot.id, reason="create_failed")
             raise
+        if minted_chat_key_id:
+            from simulate.services.sandbox_ephemeral_key import (
+                remember_ephemeral_sandbox_key_alias,
+            )
+
+            remember_ephemeral_sandbox_key_alias(
+                str(sandbox.id),
+                minted_chat_key_id,
+                ttl_seconds,
+            )
         capability = None
         started = False
         try:
@@ -10480,6 +10568,12 @@ class HostedHarnessGateway:
             return capability.lease
         finally:
             if not started:
+                if minted_chat_reading_token:
+                    from simulate.services import reading_model_credentials
+
+                    reading_model_credentials.revoke_run_token(
+                        chat_key_run_id, expected_token=minted_chat_reading_token
+                    )
                 if capability is None:
                     self._discard_unclaimed_sandbox(
                         conversation,
@@ -10487,12 +10581,14 @@ class HostedHarnessGateway:
                         str(sandbox.id),
                         slot_id=chat_slot.id,
                         ephemeral_key_id=minted_chat_key_id,
+                        revoke_key=bool(minted_chat_key_id),
                     )
                 else:
                     self._discard_failed_chat_sandbox(
                         sandbox,
                         conversation.id,
                         ephemeral_key_id=minted_chat_key_id,
+                        revoke_key=bool(minted_chat_key_id),
                     )
 
     @staticmethod
@@ -16964,7 +17060,9 @@ def store_source_archive(
     links = links or {}
     validate_source_links(members.keys(), links)
     fingerprint = SourceFingerprint()
-    with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+    # Use fast gzip compression (level 1) instead of stdlib's default level 9 so
+    # synchronous source folder uploads do not stall on CPU compression.
+    with tarfile.open(fileobj=archive, mode="w:gz", compresslevel=1) as tar:
         for relative in sorted([*members, *links], key=path_order):
             if relative in links:
                 target = links[relative]

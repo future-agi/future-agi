@@ -19,7 +19,7 @@ import os
 import secrets
 import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
@@ -392,9 +392,34 @@ def remember_run_token(run_id: str, token: str, ttl_seconds: int) -> None:
         logger.debug("reading_model_run_token_cache_store_failed", run_id=run_key)
 
 
-def revoke_run_token(run_id: str, *, expected_token: str | None = None) -> bool:
+def _peek_run_token(run_key: str) -> str | None:
+    with _ACTIVE_RUN_TOKENS_LOCK:
+        token = _ACTIVE_RUN_TOKENS.get(run_key)
+    if token:
+        return token
+    try:
+        cached = cache.get(f"{_RUN_TOKEN_CACHE_PREFIX}{run_key}")
+    except Exception:  # noqa: BLE001
+        logger.debug("reading_model_run_token_cache_read_failed", run_id=run_key)
+        return None
+    if isinstance(cached, str) and cached.strip():
+        return cached.strip()
+    return None
+
+
+def revoke_run_token(
+    run_id: str,
+    *,
+    expected_token: str | None = None,
+    has_other_live_lease: Callable[[], bool] | None = None,
+) -> bool:
     """Revoke the tracked reading-model token for ``run_id`` (best-effort, idempotent)."""
     run_key = str(run_id)
+    if expected_token is None and has_other_live_lease is not None:
+        captured = _peek_run_token(run_key)
+        if not captured or has_other_live_lease():
+            return False
+        expected_token = captured
     cache_key = f"{_RUN_TOKEN_CACHE_PREFIX}{run_key}"
     token: str | None = None
     with _ACTIVE_RUN_TOKENS_LOCK:
