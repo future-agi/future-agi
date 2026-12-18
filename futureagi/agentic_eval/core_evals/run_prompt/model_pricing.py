@@ -689,6 +689,21 @@ def _has_numeric_pricing(pricing: dict) -> bool:
     )
 
 
+def _names_the_resolved_seller(model_name: str, resolved_name: str) -> bool:
+    """True when ``model_name`` is bare or has the same provider prefix as the
+    catalogue entry it resolved to.
+
+    A schedule row is the resolved provider's own price. A name under another
+    prefix ("groq/", "github_copilot/") with no entry of its own resolves by
+    its tail, and keeps the catalogue price rather than take that row.
+    """
+    requested = _normalize_model_name(model_name)
+    if "/" not in requested:
+        return True
+    resolved = _normalize_model_name(resolved_name)
+    return requested.split("/", 1)[0] == resolved.split("/", 1)[0]
+
+
 @lru_cache(maxsize=512)
 def _catalogue_pricing(model_name: str) -> tuple[str, dict] | None:
     """The resolved catalogue model name and its undated pricing.
@@ -709,7 +724,8 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
         model_name: The model identifier
         at: The instant to price at, timezone-aware (the clock, in UTC, when
             None). A scheduled model's per-1M token prices are those of the
-            schedule row in force then. A naive datetime raises ValueError.
+            schedule row in force then, for a bare name or one with the
+            entry's own provider prefix. A naive datetime raises ValueError.
 
     Returns:
         Pricing dict with various structures depending on model type:
@@ -739,7 +755,11 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
         return None
     resolved_name, catalogue_pricing = resolved
     pricing = catalogue_pricing.copy()  # Return a copy to prevent mutations
-    rates = _row_in_force(resolved_name, instant)
+    rates = (
+        _row_in_force(resolved_name, instant)
+        if _names_the_resolved_seller(model_name, resolved_name)
+        else None
+    )
     if rates is not None:
         # Only fields the entry already prices: 3.6 Flash gets no cached rate.
         for per_1m_field, row_field in _PER_1M_FROM_ROW:

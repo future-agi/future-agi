@@ -395,6 +395,30 @@ class TestGetModelPricingAcrossMidnight:
             "output_per_1M_tokens": 3.75,
         }
 
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "groq/gemini-3.7-flash",
+            "github_copilot/gemini-3.7-flash",
+            "aihubmix/gemini-3.7-flash",
+            "github_copilot/gemini-3.6-flash",
+            "aihubmix/gemini-3.8-flash",
+        ],
+    )
+    def test_another_sellers_name_keeps_its_dev_price_on_1_jan(self, name):
+        # Pinned as these resolve on dev: no entry of their own, so the tail
+        # finds the gemini/ entry. The new rows are Google's own price, so a
+        # name under another seller's prefix keeps the catalogue price.
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            _catalogue_pricing,
+            get_model_pricing,
+        )
+
+        resolved_name, catalogue = _catalogue_pricing(name)
+        assert resolved_name.startswith("gemini/")
+        assert get_model_pricing(name, at=LAST_2026) == catalogue
+        assert get_model_pricing(name, at=FIRST_2027) == catalogue
+
     def test_tts_and_cyber_names_have_no_catalogue_price_on_dev(self):
         # Pinned as they resolve on dev: neither name has a catalogue entry,
         # and neither falls back to the scheduled 3.8 Flash entry.
