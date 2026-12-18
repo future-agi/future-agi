@@ -101,7 +101,6 @@ export default function InsightsView() {
   const seed = useMemo(() => readHandoff(seedKey), [seedKey]);
   // In the hub, ?state=empty previews a project with no reports yet, and
   // ?state=loading or ?state=error Reports' own skeleton and error panel.
-  const previewEmpty = inHub && searchParams.get(PREVIEW_PARAM) === "empty";
   const previewed = inHub
     ? PREVIEW_REPORTS[searchParams.get(PREVIEW_PARAM)]
     : null;

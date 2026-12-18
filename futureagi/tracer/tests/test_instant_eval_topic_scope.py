@@ -783,7 +783,9 @@ def test_a_large_filtered_topic_is_counted_on_the_list_builders_in_one_statement
 
     monkeypatch.setattr(rows_service, "_ch", native_count)
 
-    response = _estimate(auth_client, observe_project, refund, unit=unit, filters=filters)
+    response = _estimate(
+        auth_client, observe_project, refund, unit=unit, filters=filters
+    )
 
     assert response.status_code == status.HTTP_200_OK, response.content
     result = response.json()["result"]
