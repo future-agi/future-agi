@@ -292,23 +292,31 @@ class TestSandboxKeyRetirementAndRetryBehavior:
         retry_mock.assert_called_once_with("77", "job-77", "key-exec-77")
 
     def test_schedule_job_sandbox_key_retirement_uses_on_commit_robust(self) -> None:
+        import sys
+
         mod = self._load_retirement_module()
         callbacks: list[tuple[object, bool]] = []
 
         def fake_on_commit(fn, *, robust: bool = False) -> None:
             callbacks.append((fn, robust))
 
-        fake_django_db = SimpleNamespace(
-            transaction=SimpleNamespace(on_commit=fake_on_commit)
-        )
-        with (
-            patch.dict(
+        if "django.db" in sys.modules:
+            db_ctx = patch(
+                "django.db.transaction.on_commit", side_effect=fake_on_commit
+            )
+        else:
+            fake_django_db = SimpleNamespace(
+                transaction=SimpleNamespace(on_commit=fake_on_commit)
+            )
+            db_ctx = patch.dict(
                 "sys.modules",
                 {
                     "django": SimpleNamespace(db=fake_django_db),
                     "django.db": fake_django_db,
                 },
-            ),
+            )
+        with (
+            db_ctx,
             patch.object(
                 mod, "retire_job_sandbox_keys", return_value=[]
             ) as retire_mock,
@@ -320,3 +328,41 @@ class TestSandboxKeyRetirementAndRetryBehavior:
             retire_mock.assert_not_called()
             cb()
             retire_mock.assert_called_once_with("job-uuid-123")
+
+    def test_schedule_job_sandbox_key_retirement_supports_one_arg_on_commit_stub(
+        self,
+    ) -> None:
+        import sys
+
+        mod = self._load_retirement_module()
+        callbacks: list[object] = []
+
+        def one_arg_on_commit(fn) -> None:
+            callbacks.append(fn)
+
+        if "django.db" in sys.modules:
+            db_ctx = patch(
+                "django.db.transaction.on_commit", side_effect=one_arg_on_commit
+            )
+        else:
+            fake_django_db = SimpleNamespace(
+                transaction=SimpleNamespace(on_commit=one_arg_on_commit)
+            )
+            db_ctx = patch.dict(
+                "sys.modules",
+                {
+                    "django": SimpleNamespace(db=fake_django_db),
+                    "django.db": fake_django_db,
+                },
+            )
+        with (
+            db_ctx,
+            patch.object(
+                mod, "retire_job_sandbox_keys", return_value=[]
+            ) as retire_mock,
+        ):
+            mod.schedule_job_sandbox_key_retirement("job-uuid-456")
+            assert len(callbacks) == 1
+            retire_mock.assert_not_called()
+            callbacks[0]()
+            retire_mock.assert_called_once_with("job-uuid-456")

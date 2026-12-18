@@ -61,7 +61,18 @@ def schedule_job_sandbox_key_retirement(job_id: Any) -> None:
     from django.db import transaction
 
     job_id_str = str(job_id)
-    transaction.on_commit(
-        lambda: retire_job_sandbox_keys(job_id_str),
-        robust=True,
-    )
+
+    def _retire() -> None:
+        try:
+            retire_job_sandbox_keys(job_id_str)
+        except Exception:  # noqa: BLE001 - isolate retirement from sibling on_commit hooks
+            logger.warning(
+                "hosted_harness_sandbox_key_retirement_callback_failed",
+                job_id=job_id_str,
+                exc_info=True,
+            )
+
+    try:
+        transaction.on_commit(_retire, robust=True)
+    except TypeError:
+        transaction.on_commit(_retire)
