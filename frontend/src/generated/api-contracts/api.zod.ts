@@ -22305,6 +22305,174 @@ export const ModelHubAnnotationQueuesAutomationRulesPreviewResponse =
     }),
   });
 
+export const ModelHubAnnotationQueuesInvitesListParams = zod.object({
+  queue_id: zod.string(),
+});
+
+export const modelHubAnnotationQueuesInvitesListQueryLimitDefault = 100;
+export const modelHubAnnotationQueuesInvitesListQueryLimitMax = 100;
+
+export const modelHubAnnotationQueuesInvitesListQueryOffsetDefault = 0;
+export const modelHubAnnotationQueuesInvitesListQueryOffsetMin = 0;
+export const modelHubAnnotationQueuesInvitesListQueryOffsetMax = 10000;
+
+export const ModelHubAnnotationQueuesInvitesListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .min(1)
+    .max(modelHubAnnotationQueuesInvitesListQueryLimitMax)
+    .default(modelHubAnnotationQueuesInvitesListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(modelHubAnnotationQueuesInvitesListQueryOffsetMin)
+    .max(modelHubAnnotationQueuesInvitesListQueryOffsetMax)
+    .default(modelHubAnnotationQueuesInvitesListQueryOffsetDefault),
+});
+
+export const ModelHubAnnotationQueuesInvitesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    invites: zod.array(
+      zod.object({
+        id: zod.guid(),
+        email: zod.email().min(1),
+        status: zod.enum(["active", "done", "expired", "revoked"]),
+        progress: zod.object({
+          done: zod.number(),
+          total: zod.number(),
+        }),
+        expires_at: zod.iso.datetime({ offset: true }),
+        last_seen_at: zod.iso.datetime({ offset: true }),
+        url_path: zod.string().min(1),
+      }),
+    ),
+    total: zod.number(),
+    offset: zod.number(),
+    limit: zod.number(),
+    pending_approval: zod.boolean(),
+    policy: zod.object({
+      org_name: zod.string().min(1),
+      expiry_days: zod.array(zod.number()),
+      defaults: zod.object({
+        expires_in_days: zod.number(),
+        seed: zod.number(),
+        percent: zod.number(),
+      }),
+      requires_approval: zod.boolean(),
+    }),
+    sampling: zod.object({
+      filters: zod.array(
+        zod.object({
+          key: zod.string().min(1),
+          label: zod.string().min(1),
+          count: zod.number(),
+        }),
+      ),
+    }),
+    can_invite: zod.boolean(),
+    can_approve: zod.boolean(),
+  }),
+});
+
+export const ModelHubAnnotationQueuesInvitesCreateParams = zod.object({
+  queue_id: zod.string(),
+});
+
+export const modelHubAnnotationQueuesInvitesCreateBodyEmailsItemMax = 254;
+
+export const modelHubAnnotationQueuesInvitesCreateBodyEmailsMax = 20;
+
+export const modelHubAnnotationQueuesInvitesCreateBodySampleModeDefault = `all`;
+export const modelHubAnnotationQueuesInvitesCreateBodySampleValueMax = 500;
+
+export const modelHubAnnotationQueuesInvitesCreateBodySampleSeedDefault = 0;
+export const modelHubAnnotationQueuesInvitesCreateBodySampleFilterKeyDefault = `all`;
+export const modelHubAnnotationQueuesInvitesCreateBodySampleSplitDefault = `same`;
+export const modelHubAnnotationQueuesInvitesCreateBodyExpiresInDaysMax = 30;
+
+export const ModelHubAnnotationQueuesInvitesCreateBody = zod.object({
+  emails: zod
+    .array(
+      zod
+        .email()
+        .min(1)
+        .max(modelHubAnnotationQueuesInvitesCreateBodyEmailsItemMax),
+    )
+    .min(1)
+    .max(modelHubAnnotationQueuesInvitesCreateBodyEmailsMax),
+  sample: zod.object({
+    mode: zod
+      .enum(["all", "count", "percent"])
+      .default(modelHubAnnotationQueuesInvitesCreateBodySampleModeDefault),
+    value: zod
+      .number()
+      .min(1)
+      .max(modelHubAnnotationQueuesInvitesCreateBodySampleValueMax)
+      .optional(),
+    seed: zod
+      .number()
+      .default(modelHubAnnotationQueuesInvitesCreateBodySampleSeedDefault),
+    filter: zod
+      .object({
+        key: zod
+          .enum(["all"])
+          .default(
+            modelHubAnnotationQueuesInvitesCreateBodySampleFilterKeyDefault,
+          ),
+        metric: zod.string().min(1).optional(),
+      })
+      .optional(),
+    split: zod
+      .enum(["same", "split"])
+      .default(modelHubAnnotationQueuesInvitesCreateBodySampleSplitDefault),
+  }),
+  expires_in_days: zod
+    .number()
+    .min(1)
+    .max(modelHubAnnotationQueuesInvitesCreateBodyExpiresInDaysMax),
+});
+
+export const ModelHubAnnotationQueuesInvitesPartialUpdateParams = zod.object({
+  queue_id: zod.string(),
+  invite_id: zod.string(),
+});
+
+export const ModelHubAnnotationQueuesInvitesPartialUpdateBody = zod.object({
+  approve: zod.boolean(),
+});
+
+export const ModelHubAnnotationQueuesInvitesPartialUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    invite: zod.object({
+      id: zod.guid(),
+      email: zod.email().min(1),
+      status: zod.enum(["active", "done", "expired", "revoked"]),
+      progress: zod.object({
+        done: zod.number(),
+        total: zod.number(),
+      }),
+      expires_at: zod.iso.datetime({ offset: true }),
+      last_seen_at: zod.iso.datetime({ offset: true }),
+      url_path: zod.string().min(1),
+    }),
+  }),
+});
+
+export const ModelHubAnnotationQueuesInvitesDeleteParams = zod.object({
+  queue_id: zod.string(),
+  invite_id: zod.string(),
+});
+
+export const ModelHubAnnotationQueuesInvitesDeleteBody = zod.looseObject({});
+
+export const ModelHubAnnotationQueuesInvitesDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    revoked: zod.boolean(),
+  }),
+});
+
 export const ModelHubAnnotationQueuesItemsListParams = zod.object({
   queue_id: zod.string(),
 });
@@ -28411,6 +28579,144 @@ export const ModelHubDatasetsDuplicateCreateResponse = zod.object({
   }),
 });
 
+/**
+ * Execute custom Python code column via sandboxed executor.
+ */
+export const ModelHubDatasetsExecuteCodeCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDatasetsExecuteCodeCreateBodyConcurrencyDefault = 5;
+
+export const ModelHubDatasetsExecuteCodeCreateBody = zod.object({
+  code: zod.string().min(1),
+  new_column_name: zod.string().optional(),
+  concurrency: zod
+    .number()
+    .default(modelHubDatasetsExecuteCodeCreateBodyConcurrencyDefault),
+});
+
+export const ModelHubDatasetsExecuteCodeCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    message: zod.string().min(1),
+    new_column_id: zod.guid(),
+    new_column_name: zod.string().min(1),
+  }),
+});
+
+/**
+ * List the experiment runs on one dataset visible in the caller's organization and workspace, newest first. Each run has its ordinal and label (#N: 1, 2, 3 ... per dataset in creation order, never reused), metadata.name, status, task kind, dataset version, item counts per status with not_started, final (false when the caller marked the run non_final, as the SDK does for a sample of the rows), is_baseline, and app_url (a link to the run in the app: the dataset's Experiments tab, built from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). The response also carries the dataset's baseline pin. status filters by a comma-separated set of run statuses; dataset_version_id by one version. limit is 1-200 (default 50). Runs that are deleted or on a deleted version are not listed. A dataset outside the caller's organization or workspace, or deleted, is a 404. Performs no writes.
+ */
+export const DatasetExperimentRunsListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetExperimentRunsListQueryStatusDefault = ``;
+export const datasetExperimentRunsListQueryStatusMax = 128;
+
+export const datasetExperimentRunsListQueryLimitDefault = 50;
+export const datasetExperimentRunsListQueryLimitMax = 200;
+
+export const datasetExperimentRunsListQueryOffsetDefault = 0;
+export const datasetExperimentRunsListQueryOffsetMin = 0;
+export const datasetExperimentRunsListQueryOffsetMax = 2147483647;
+
+export const DatasetExperimentRunsListQueryParams = zod.object({
+  status: zod
+    .string()
+    .max(datasetExperimentRunsListQueryStatusMax)
+    .default(datasetExperimentRunsListQueryStatusDefault)
+    .describe(
+      "Comma-separated run statuses: draft, queued, running, partial, completed, failed, cancelled.",
+    ),
+  dataset_version_id: zod
+    .guid()
+    .optional()
+    .describe("Only runs on this version of the dataset."),
+  limit: zod
+    .number()
+    .min(1)
+    .max(datasetExperimentRunsListQueryLimitMax)
+    .default(datasetExperimentRunsListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(datasetExperimentRunsListQueryOffsetMin)
+    .max(datasetExperimentRunsListQueryOffsetMax)
+    .default(datasetExperimentRunsListQueryOffsetDefault),
+});
+
+export const DatasetExperimentRunsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    dataset_id: zod.guid(),
+    baseline: zod.object({
+      baseline_run_id: zod.guid(),
+      label: zod.string().min(1),
+      pinned_by: zod
+        .string()
+        .min(1)
+        .describe("Name, else email, of who pinned it."),
+      pinned_at: zod.iso.datetime({ offset: true }),
+    }),
+    runs: zod.array(
+      zod.object({
+        id: zod.guid(),
+        ordinal: zod
+          .number()
+          .describe("1, 2, 3 ... per dataset in creation order; never reused."),
+        label: zod.string().min(1).describe('"#" + ordinal.'),
+        name: zod
+          .string()
+          .describe("metadata.name as the caller sent it (the SDK sends one)."),
+        status: zod.enum([
+          "draft",
+          "queued",
+          "running",
+          "partial",
+          "completed",
+          "failed",
+          "cancelled",
+        ]),
+        task_kind: zod.enum(["prompt", "graph", "external"]),
+        dataset_version_id: zod.guid(),
+        experiment_id: zod.guid(),
+        final: zod
+          .boolean()
+          .describe(
+            "False when the caller marked the run non_final (a sample).",
+          ),
+        is_baseline: zod.boolean(),
+        plan_size: zod.number(),
+        item_counts: zod.object({
+          pending: zod.number(),
+          running: zod.number(),
+          completed: zod.number(),
+          failed: zod.number(),
+          skipped: zod.number(),
+          not_started: zod
+            .number()
+            .describe("Planned identities with no recorded item yet."),
+        }),
+        started_at: zod.iso.datetime({ offset: true }),
+        completed_at: zod.iso.datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        app_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+          ),
+      }),
+    ),
+    total: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    has_more: zod.boolean(),
+  }),
+});
+
 export const ModelHubDatasetsExtractEntitiesCreateParams = zod.object({
   dataset_id: zod.string(),
 });
@@ -28498,6 +28804,20 @@ export const ModelHubDatasetsPreviewCreateResponse = zod.object({
       }),
     ),
     sample_size: zod.number(),
+  }),
+});
+
+export const DatasetQuickTestCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetQuickTestCreateBodyTrialsMax = 3;
+
+export const DatasetQuickTestCreateBody = zod.object({
+  row_id: zod.guid(),
+  trials: zod.number().min(1).max(datasetQuickTestCreateBodyTrialsMax),
+  config: zod.object({
+    kind: zod.enum(["prompt", "agent", "http"]),
   }),
 });
 
@@ -28901,6 +29221,57 @@ export const DatasetResultColumnValuesResponse = zod.object({
     cell_errors: zod.record(zod.string(), zod.string()),
     errors: zod.record(zod.string(), zod.string().min(1)),
   }),
+});
+
+export const ModelHubDatasetsResultReviewsListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const ModelHubDatasetsResultReviewsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    modes: zod.array(zod.enum(["rubric", "pairwise"])),
+    max_items: zod.number(),
+    outside_reviews: zod.boolean(),
+    corrections: zod.boolean(),
+  }),
+});
+
+export const ModelHubDatasetsResultReviewsCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDatasetsResultReviewsCreateBodyNameMax = 255;
+
+export const modelHubDatasetsResultReviewsCreateBodyInstructionsDefault = ``;
+export const modelHubDatasetsResultReviewsCreateBodyInstructionsMax = 10000;
+
+export const modelHubDatasetsResultReviewsCreateBodyBlindDefault = true;
+export const modelHubDatasetsResultReviewsCreateBodyExampleIdsMax = 500;
+
+export const modelHubDatasetsResultReviewsCreateBodyLabelIdsMax = 20;
+
+export const ModelHubDatasetsResultReviewsCreateBody = zod.object({
+  name: zod.string().min(1).max(modelHubDatasetsResultReviewsCreateBodyNameMax),
+  instructions: zod
+    .string()
+    .max(modelHubDatasetsResultReviewsCreateBodyInstructionsMax)
+    .default(modelHubDatasetsResultReviewsCreateBodyInstructionsDefault),
+  mode: zod.enum(["rubric", "pairwise"]),
+  run_id: zod.guid(),
+  run_b_id: zod.guid().optional(),
+  blind: zod
+    .boolean()
+    .default(modelHubDatasetsResultReviewsCreateBodyBlindDefault),
+  example_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(modelHubDatasetsResultReviewsCreateBodyExampleIdsMax),
+  label_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(modelHubDatasetsResultReviewsCreateBodyLabelIdsMax),
+  queue_id: zod.guid().optional(),
 });
 
 /**
@@ -31262,6 +31633,165 @@ export const DatasetTaskReviewWriteResponse = zod.object({
     notes: zod.array(zod.record(zod.string(), zod.string())),
     progress: zod.record(zod.string(), zod.number()),
     rows: zod.record(zod.string(), zod.record(zod.string(), zod.string())),
+  }),
+});
+
+/**
+ * Score traces already sent to an Observe project as an experiment run on this dataset, without running anything again. Reads the ROOT spans of the project (same workspace; another workspace's project is 404), optionally inside a time window and attribute-equality filters, and matches each span to a row of the dataset version by match_key (a span attribute whose value is a row's example id or its stored external id; default example_id). Matched spans are recorded as the row's output (latency, token usage, trace and root span ids kept) in a new external-kind run and scored with the evaluators exactly as recorded external runs are scored. Unmatched spans are counted and the first 50 ids listed, never guessed; two spans for one row become trials 1..n ordered by start time. More than 5000 matching root spans is a 400. preview=true reads and matches only and creates nothing.
+ */
+export const DatasetTraceRunCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const datasetTraceRunCreateBodyMatchKeyDefault = `example_id`;
+export const datasetTraceRunCreateBodyMatchKeyMax = 255;
+
+export const datasetTraceRunCreateBodyFiltersItemColumnMax = 255;
+
+export const datasetTraceRunCreateBodyFiltersItemOpDefault = `eq`;
+export const datasetTraceRunCreateBodyFiltersDefault = [];
+export const datasetTraceRunCreateBodyFiltersMax = 10;
+
+export const datasetTraceRunCreateBodyEvaluatorMetricIdsDefault = [];
+export const datasetTraceRunCreateBodyEvaluatorMetricIdsMax = 100;
+
+export const datasetTraceRunCreateBodyPreviewDefault = false;
+
+export const DatasetTraceRunCreateBody = zod.object({
+  dataset_version_id: zod.guid(),
+  project_id: zod.guid(),
+  match_key: zod
+    .string()
+    .min(1)
+    .max(datasetTraceRunCreateBodyMatchKeyMax)
+    .default(datasetTraceRunCreateBodyMatchKeyDefault),
+  window: zod
+    .object({
+      start: zod.iso.datetime({ offset: true }).optional(),
+      end: zod.iso.datetime({ offset: true }).optional(),
+    })
+    .optional(),
+  filters: zod
+    .array(
+      zod.object({
+        column: zod
+          .string()
+          .min(1)
+          .max(datasetTraceRunCreateBodyFiltersItemColumnMax),
+        op: zod
+          .enum(["eq"])
+          .default(datasetTraceRunCreateBodyFiltersItemOpDefault),
+        value: zod.looseObject({}).describe("Any valid JSON value."),
+      }),
+    )
+    .max(datasetTraceRunCreateBodyFiltersMax)
+    .default(datasetTraceRunCreateBodyFiltersDefault),
+  evaluator_metric_ids: zod
+    .array(zod.guid())
+    .max(datasetTraceRunCreateBodyEvaluatorMetricIdsMax)
+    .default(datasetTraceRunCreateBodyEvaluatorMetricIdsDefault),
+  experiment_id: zod.guid().optional(),
+  run_id: zod.guid().optional(),
+  preview: zod.boolean().default(datasetTraceRunCreateBodyPreviewDefault),
+});
+
+export const datasetTraceRunCreateResponseResultRunExpectedItemsItemTrialNumberDefault = 1;
+export const datasetTraceRunCreateResponseResultRunExpectedItemsItemTrialNumberMax = 2147483647;
+
+export const DatasetTraceRunCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    matched: zod.number(),
+    unmatched: zod.number(),
+    unmatched_span_ids: zod.array(zod.string().min(1)),
+    spans_read: zod.number(),
+    duplicates: zod.number(),
+    run: zod
+      .object({
+        id: zod.guid(),
+        ordinal: zod
+          .number()
+          .describe("1, 2, 3 ... per dataset in creation order; never reused."),
+        label: zod.string().min(1).describe('"#" + ordinal.'),
+        app_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+          ),
+        dataset_id: zod
+          .guid()
+          .describe(
+            "The dataset of the pinned version, so a client needs no second read.",
+          ),
+        dataset_version_id: zod.guid(),
+        experiment_id: zod.guid(),
+        task_kind: zod.enum(["external"]),
+        status: zod.enum([
+          "draft",
+          "queued",
+          "running",
+          "partial",
+          "completed",
+          "failed",
+          "cancelled",
+        ]),
+        expected_items: zod.array(
+          zod.object({
+            example_id: zod.guid(),
+            trial_number: zod
+              .number()
+              .min(1)
+              .max(
+                datasetTraceRunCreateResponseResultRunExpectedItemsItemTrialNumberMax,
+              )
+              .default(
+                datasetTraceRunCreateResponseResultRunExpectedItemsItemTrialNumberDefault,
+              ),
+          }),
+        ),
+        evaluator_bindings: zod.array(
+          zod.object({
+            metric_id: zod.guid(),
+            evaluator_version_id: zod.guid(),
+            template_id: zod.guid(),
+            version_number: zod.number(),
+            binding_config: zod
+              .looseObject({})
+              .describe("Any valid JSON value."),
+            binding_model: zod.string(),
+            prompt_messages: zod
+              .looseObject({})
+              .describe("Any valid JSON value."),
+            config_snapshot: zod
+              .looseObject({})
+              .describe("Any valid JSON value."),
+            criteria: zod.string(),
+            model: zod.string(),
+            output_type_normalized: zod.string(),
+            pass_threshold: zod.number(),
+            choice_scores: zod
+              .looseObject({})
+              .describe("Any valid JSON value."),
+          }),
+        ),
+        model_config: zod.record(zod.string(), zod.unknown()),
+        metadata: zod.record(zod.string(), zod.unknown()),
+        started_at: zod.iso.datetime({ offset: true }),
+        completed_at: zod.iso.datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+      })
+      .optional(),
+    scoring: zod
+      .array(
+        zod.object({
+          metric_id: zod.guid(),
+          run_id: zod.guid().optional(),
+          error: zod.string().min(1).optional(),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -36879,6 +37409,125 @@ export const ModelHubExperimentDetailListResponse = zod.object({
 });
 
 /**
+ * Create or replay a pinned external-task run. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.
+ */
+export const externalExperimentRunsCreateBodyExpectedItemsItemTrialNumberDefault = 1;
+export const externalExperimentRunsCreateBodyExpectedItemsItemTrialNumberMax = 2147483647;
+
+export const externalExperimentRunsCreateBodyExpectedItemsMax = 10000;
+
+export const externalExperimentRunsCreateBodyEvaluatorMetricIdsDefault = [];
+export const externalExperimentRunsCreateBodyEvaluatorMetricIdsMax = 100;
+
+export const externalExperimentRunsCreateBodyModelConfigDefault = {};
+export const externalExperimentRunsCreateBodyMetadataDefault = {};
+
+export const ExternalExperimentRunsCreateBody = zod.object({
+  run_id: zod.guid(),
+  dataset_version_id: zod.guid(),
+  expected_items: zod
+    .array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod
+          .number()
+          .min(1)
+          .max(externalExperimentRunsCreateBodyExpectedItemsItemTrialNumberMax)
+          .default(
+            externalExperimentRunsCreateBodyExpectedItemsItemTrialNumberDefault,
+          ),
+      }),
+    )
+    .min(1)
+    .max(externalExperimentRunsCreateBodyExpectedItemsMax),
+  evaluator_metric_ids: zod
+    .array(zod.guid())
+    .max(externalExperimentRunsCreateBodyEvaluatorMetricIdsMax)
+    .default(externalExperimentRunsCreateBodyEvaluatorMetricIdsDefault),
+  experiment_id: zod.guid().optional(),
+  model_config: zod
+    .record(zod.string(), zod.unknown())
+    .default(externalExperimentRunsCreateBodyModelConfigDefault),
+  metadata: zod
+    .record(zod.string(), zod.unknown())
+    .default(externalExperimentRunsCreateBodyMetadataDefault),
+});
+
+export const externalExperimentRunsCreateResponseResultExpectedItemsItemTrialNumberDefault = 1;
+export const externalExperimentRunsCreateResponseResultExpectedItemsItemTrialNumberMax = 2147483647;
+
+export const ExternalExperimentRunsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    ordinal: zod
+      .number()
+      .describe("1, 2, 3 ... per dataset in creation order; never reused."),
+    label: zod.string().min(1).describe('"#" + ordinal.'),
+    app_url: zod
+      .string()
+      .min(1)
+      .describe(
+        "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+      ),
+    dataset_id: zod
+      .guid()
+      .describe(
+        "The dataset of the pinned version, so a client needs no second read.",
+      ),
+    dataset_version_id: zod.guid(),
+    experiment_id: zod.guid(),
+    task_kind: zod.enum(["external"]),
+    status: zod.enum([
+      "draft",
+      "queued",
+      "running",
+      "partial",
+      "completed",
+      "failed",
+      "cancelled",
+    ]),
+    expected_items: zod.array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod
+          .number()
+          .min(1)
+          .max(
+            externalExperimentRunsCreateResponseResultExpectedItemsItemTrialNumberMax,
+          )
+          .default(
+            externalExperimentRunsCreateResponseResultExpectedItemsItemTrialNumberDefault,
+          ),
+      }),
+    ),
+    evaluator_bindings: zod.array(
+      zod.object({
+        metric_id: zod.guid(),
+        evaluator_version_id: zod.guid(),
+        template_id: zod.guid(),
+        version_number: zod.number(),
+        binding_config: zod.looseObject({}).describe("Any valid JSON value."),
+        binding_model: zod.string(),
+        prompt_messages: zod.looseObject({}).describe("Any valid JSON value."),
+        config_snapshot: zod.looseObject({}).describe("Any valid JSON value."),
+        criteria: zod.string(),
+        model: zod.string(),
+        output_type_normalized: zod.string(),
+        pass_threshold: zod.number(),
+        choice_scores: zod.looseObject({}).describe("Any valid JSON value."),
+      }),
+    ),
+    model_config: zod.record(zod.string(), zod.unknown()),
+    metadata: zod.record(zod.string(), zod.unknown()),
+    started_at: zod.iso.datetime({ offset: true }),
+    completed_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
  * Compare compatible persisted runs. Requires the same dataset version, exact example/trial plan and selected evaluator binding. At most 10,000 planned and recorded items per run; excess evidence is rejected, never truncated. Tenant and workspace scope comes from authentication. Optional metadata_equals and split_name selectors select whole case/trial identities when either side matches; the response preserves both sides and reports selected/total counts. Optional include_trial_stability returns per-example counts, observed assessed-score population standard deviations and paired candidate-minus-baseline deltas; deviations are null below two assessed trials and imply no statistical significance. An optional release_gate derives a case-level verdict requiring valid evidence for the complete plan on both sides; a failed gate still returns 200. Optional diff_case returns one bounded canonical output comparison for an exact pinned case/trial; it does not read traces or make writes. This endpoint does not execute tasks or attest caller-supplied evidence.
  */
 export const experimentRunsCompareBodyHigherIsBetterDefault = true;
@@ -37454,6 +38103,643 @@ export const ExperimentRunsCompareResponse = zod.object({
   }),
 });
 
+/**
+ * Read one experiment run visible in the caller's organization and workspace: the pinned example/trial plan, the evaluator bindings pinned at creation, model configuration, caller metadata (the reserved write namespace is never returned), lifecycle timestamps and item counts per status. A run in another organization or workspace, or on a deleted dataset or version, is 404. Reads from the primary database so a read after a write sees that write. Performs no writes.
+ */
+export const ExperimentRunReadParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const experimentRunReadResponseResultExpectedItemsItemTrialNumberDefault = 1;
+export const experimentRunReadResponseResultExpectedItemsItemTrialNumberMax = 2147483647;
+
+export const ExperimentRunReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    ordinal: zod
+      .number()
+      .describe("1, 2, 3 ... per dataset in creation order; never reused."),
+    label: zod.string().min(1).describe('"#" + ordinal.'),
+    app_url: zod
+      .string()
+      .min(1)
+      .describe(
+        "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+      ),
+    dataset_id: zod
+      .guid()
+      .describe(
+        "The dataset of the pinned version, so a client needs no second read.",
+      ),
+    dataset_version_id: zod.guid(),
+    experiment_id: zod.guid(),
+    task_kind: zod.enum(["prompt", "graph", "external"]),
+    status: zod.enum([
+      "draft",
+      "queued",
+      "running",
+      "partial",
+      "completed",
+      "failed",
+      "cancelled",
+    ]),
+    expected_items: zod.array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod
+          .number()
+          .min(1)
+          .max(experimentRunReadResponseResultExpectedItemsItemTrialNumberMax)
+          .default(
+            experimentRunReadResponseResultExpectedItemsItemTrialNumberDefault,
+          ),
+      }),
+    ),
+    evaluator_bindings: zod.array(
+      zod.object({
+        metric_id: zod.guid(),
+        evaluator_version_id: zod.guid(),
+        template_id: zod.guid(),
+        version_number: zod.number(),
+        binding_config: zod.looseObject({}).describe("Any valid JSON value."),
+        binding_model: zod.string(),
+        prompt_messages: zod.looseObject({}).describe("Any valid JSON value."),
+        config_snapshot: zod.looseObject({}).describe("Any valid JSON value."),
+        criteria: zod.string(),
+        model: zod.string(),
+        output_type_normalized: zod.string(),
+        pass_threshold: zod.number(),
+        choice_scores: zod.looseObject({}).describe("Any valid JSON value."),
+      }),
+    ),
+    model_config: zod.record(zod.string(), zod.unknown()),
+    metadata: zod.record(zod.string(), zod.unknown()),
+    started_at: zod.iso.datetime({ offset: true }),
+    completed_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    plan_size: zod.number(),
+    item_counts: zod.object({
+      pending: zod.number(),
+      running: zod.number(),
+      completed: zod.number(),
+      failed: zod.number(),
+      skipped: zod.number(),
+      not_started: zod
+        .number()
+        .describe("Planned identities with no recorded item yet."),
+    }),
+    summary: zod.object({
+      passed: zod.number(),
+      total: zod.number(),
+      pass_rate: zod.number(),
+      median_latency_ms: zod.number(),
+    }),
+  }),
+});
+
+/**
+ * Evaluate 1-100 selected completed external items, or select a saved evaluator_version_id to score the complete parent plan (up to 10000) with its recorded mappings when item_ids and mapping are omitted. Pins exact receipts and explicit input/expected/output mappings in a server-owned child. Reuse the UUID to recover interrupted publication; acknowledged publication is never repeated by replay. A new UUID intentionally evaluates again. The parent is unchanged; no producer or agent executes.
+ */
+export const ExternalExperimentRunEvaluateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const externalExperimentRunEvaluateBodyItemIdsMax = 100;
+
+export const externalExperimentRunEvaluateBodyMappingMaxOne = 512;
+
+export const ExternalExperimentRunEvaluateBody = zod.object({
+  run_id: zod.guid().describe("New child UUID; reuse on retries."),
+  evaluator_metric_id: zod.guid(),
+  evaluator_version_id: zod.guid().optional(),
+  item_ids: zod
+    .array(zod.guid())
+    .min(1)
+    .max(externalExperimentRunEvaluateBodyItemIdsMax)
+    .optional(),
+  mapping: zod
+    .record(
+      zod.string(),
+      zod.string().min(1).max(externalExperimentRunEvaluateBodyMappingMaxOne),
+    )
+    .optional()
+    .describe("Evaluator input names to input/expected/output JSON dot paths."),
+});
+
+export const externalExperimentRunEvaluateResponseResultExpectedItemsItemTrialNumberDefault = 1;
+export const externalExperimentRunEvaluateResponseResultExpectedItemsItemTrialNumberMax = 2147483647;
+
+export const ExternalExperimentRunEvaluateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    ordinal: zod
+      .number()
+      .describe("1, 2, 3 ... per dataset in creation order; never reused."),
+    label: zod.string().min(1).describe('"#" + ordinal.'),
+    app_url: zod
+      .string()
+      .min(1)
+      .describe(
+        "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+      ),
+    dataset_id: zod
+      .guid()
+      .describe(
+        "The dataset of the pinned version, so a client needs no second read.",
+      ),
+    dataset_version_id: zod.guid(),
+    experiment_id: zod.guid(),
+    task_kind: zod.enum(["external"]),
+    status: zod.enum([
+      "draft",
+      "queued",
+      "running",
+      "partial",
+      "completed",
+      "failed",
+      "cancelled",
+    ]),
+    expected_items: zod.array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod
+          .number()
+          .min(1)
+          .max(
+            externalExperimentRunEvaluateResponseResultExpectedItemsItemTrialNumberMax,
+          )
+          .default(
+            externalExperimentRunEvaluateResponseResultExpectedItemsItemTrialNumberDefault,
+          ),
+      }),
+    ),
+    evaluator_bindings: zod.array(
+      zod.object({
+        metric_id: zod.guid(),
+        evaluator_version_id: zod.guid(),
+        template_id: zod.guid(),
+        version_number: zod.number(),
+        binding_config: zod.looseObject({}).describe("Any valid JSON value."),
+        binding_model: zod.string(),
+        prompt_messages: zod.looseObject({}).describe("Any valid JSON value."),
+        config_snapshot: zod.looseObject({}).describe("Any valid JSON value."),
+        criteria: zod.string(),
+        model: zod.string(),
+        output_type_normalized: zod.string(),
+        pass_threshold: zod.number(),
+        choice_scores: zod.looseObject({}).describe("Any valid JSON value."),
+      }),
+    ),
+    model_config: zod.record(zod.string(), zod.unknown()),
+    metadata: zod.record(zod.string(), zod.unknown()),
+    started_at: zod.iso.datetime({ offset: true }),
+    completed_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * List recorded items of one visible run in plan order (example_id, then trial_number), with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
+ */
+export const ExperimentRunItemsListParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const experimentRunItemsListQueryStatusDefault = ``;
+export const experimentRunItemsListQueryStatusMax = 64;
+
+export const experimentRunItemsListQueryLimitDefault = 100;
+export const experimentRunItemsListQueryLimitMax = 500;
+
+export const experimentRunItemsListQueryOffsetDefault = 0;
+export const experimentRunItemsListQueryOffsetMin = 0;
+export const experimentRunItemsListQueryOffsetMax = 2147483647;
+
+export const experimentRunItemsListQueryMaxValueBytesDefault = 4096;
+export const experimentRunItemsListQueryMaxValueBytesMin = 0;
+export const experimentRunItemsListQueryMaxValueBytesMax = 262144;
+
+export const ExperimentRunItemsListQueryParams = zod.object({
+  status: zod
+    .string()
+    .max(experimentRunItemsListQueryStatusMax)
+    .default(experimentRunItemsListQueryStatusDefault)
+    .describe(
+      "Comma-separated item statuses: pending, running, completed, failed, skipped.",
+    ),
+  limit: zod
+    .number()
+    .min(1)
+    .max(experimentRunItemsListQueryLimitMax)
+    .default(experimentRunItemsListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(experimentRunItemsListQueryOffsetMin)
+    .max(experimentRunItemsListQueryOffsetMax)
+    .default(experimentRunItemsListQueryOffsetDefault),
+  max_value_bytes: zod
+    .number()
+    .min(experimentRunItemsListQueryMaxValueBytesMin)
+    .max(experimentRunItemsListQueryMaxValueBytesMax)
+    .default(experimentRunItemsListQueryMaxValueBytesDefault)
+    .describe(
+      "Per-item bound for output and error; larger values return a flagged prefix.",
+    ),
+});
+
+export const ExperimentRunItemsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    run_id: zod.guid(),
+    run_status: zod.string().min(1),
+    items: zod.array(
+      zod.object({
+        id: zod.guid(),
+        example_id: zod.guid(),
+        trial_number: zod.number(),
+        status: zod.enum([
+          "pending",
+          "running",
+          "completed",
+          "failed",
+          "skipped",
+        ]),
+        receipt_key: zod.string().min(1),
+        trace_id: zod.string(),
+        root_span_id: zod.string(),
+        latency_ms: zod.number(),
+        cost: zod.number(),
+        token_usage: zod.looseObject({}).describe("Any valid JSON value."),
+        score_refs: zod.array(
+          zod.object({
+            metric_id: zod.guid(),
+            evaluator_version_id: zod.guid(),
+            status: zod.string().min(1),
+            value: zod.number(),
+            explanation: zod.string(),
+            trace_id: zod.string(),
+            span_id: zod.string(),
+          }),
+        ),
+        output: zod.looseObject({}).describe("Any valid JSON value."),
+        output_truncated: zod.boolean(),
+        output_bytes: zod.number(),
+        error: zod.looseObject({}).describe("Any valid JSON value."),
+        error_truncated: zod.boolean(),
+        error_bytes: zod.number(),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    total: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    has_more: zod.boolean(),
+  }),
+});
+
+/**
+ * Atomically ingest 1–100 caller-executed results for a pinned external run. Identical receipt/payload replay is a no-op, including after completion. Conflicts roll back the whole batch. Finalization is derived only when every planned identity is terminal. Body is limited to 2097152 bytes, each item to 1048576 bytes and each output/error/usage JSON field to 262144 bytes. This endpoint does not execute tasks or attest trace/evaluator provenance.
+ */
+export const ExternalExperimentRunResultsIngestParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const externalExperimentRunResultsIngestBodyItemsItemTrialNumberDefault = 1;
+export const externalExperimentRunResultsIngestBodyItemsItemTrialNumberMax = 2147483647;
+
+export const externalExperimentRunResultsIngestBodyItemsItemReceiptKeyMax = 255;
+
+export const externalExperimentRunResultsIngestBodyItemsItemTraceIdMax = 255;
+
+export const externalExperimentRunResultsIngestBodyItemsItemRootSpanIdMax = 255;
+
+export const externalExperimentRunResultsIngestBodyItemsItemLatencyMsMin = 0;
+
+export const externalExperimentRunResultsIngestBodyItemsItemCostMin = 0;
+
+export const externalExperimentRunResultsIngestBodyItemsItemScoreRefsItemExplanationMax = 16384;
+
+export const externalExperimentRunResultsIngestBodyItemsItemScoreRefsItemTraceIdMax = 255;
+
+export const externalExperimentRunResultsIngestBodyItemsItemScoreRefsItemSpanIdMax = 255;
+
+export const externalExperimentRunResultsIngestBodyItemsItemScoreRefsDefault =
+  [];
+export const externalExperimentRunResultsIngestBodyItemsItemScoreRefsMax = 100;
+
+export const externalExperimentRunResultsIngestBodyItemsMax = 100;
+
+export const ExternalExperimentRunResultsIngestBody = zod.object({
+  items: zod
+    .array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod
+          .number()
+          .min(1)
+          .max(externalExperimentRunResultsIngestBodyItemsItemTrialNumberMax)
+          .default(
+            externalExperimentRunResultsIngestBodyItemsItemTrialNumberDefault,
+          ),
+        receipt_key: zod
+          .string()
+          .min(1)
+          .max(externalExperimentRunResultsIngestBodyItemsItemReceiptKeyMax),
+        status: zod.enum(["completed", "failed", "skipped"]),
+        output: zod
+          .looseObject({})
+          .optional()
+          .describe("Any valid JSON value."),
+        error: zod.looseObject({}).optional().describe("Any valid JSON value."),
+        trace_id: zod
+          .string()
+          .min(1)
+          .max(externalExperimentRunResultsIngestBodyItemsItemTraceIdMax)
+          .optional(),
+        root_span_id: zod
+          .string()
+          .min(1)
+          .max(externalExperimentRunResultsIngestBodyItemsItemRootSpanIdMax)
+          .optional(),
+        latency_ms: zod
+          .number()
+          .min(externalExperimentRunResultsIngestBodyItemsItemLatencyMsMin)
+          .optional(),
+        token_usage: zod
+          .looseObject({})
+          .optional()
+          .describe("Any valid JSON value."),
+        cost: zod
+          .number()
+          .min(externalExperimentRunResultsIngestBodyItemsItemCostMin)
+          .optional(),
+        score_refs: zod
+          .array(
+            zod.object({
+              metric_id: zod.guid(),
+              evaluator_version_id: zod.guid(),
+              status: zod.enum([
+                "assessed",
+                "error",
+                "unknown",
+                "not_assessed",
+                "unsupported",
+              ]),
+              value: zod.number().optional(),
+              explanation: zod
+                .string()
+                .max(
+                  externalExperimentRunResultsIngestBodyItemsItemScoreRefsItemExplanationMax,
+                )
+                .optional(),
+              trace_id: zod
+                .string()
+                .max(
+                  externalExperimentRunResultsIngestBodyItemsItemScoreRefsItemTraceIdMax,
+                )
+                .optional(),
+              span_id: zod
+                .string()
+                .max(
+                  externalExperimentRunResultsIngestBodyItemsItemScoreRefsItemSpanIdMax,
+                )
+                .optional(),
+            }),
+          )
+          .max(externalExperimentRunResultsIngestBodyItemsItemScoreRefsMax)
+          .default(
+            externalExperimentRunResultsIngestBodyItemsItemScoreRefsDefault,
+          ),
+      }),
+    )
+    .min(1)
+    .max(externalExperimentRunResultsIngestBodyItemsMax),
+});
+
+export const externalExperimentRunResultsIngestResponseResultRunExpectedItemsItemTrialNumberDefault = 1;
+export const externalExperimentRunResultsIngestResponseResultRunExpectedItemsItemTrialNumberMax = 2147483647;
+
+export const externalExperimentRunResultsIngestResponseResultItemsItemTrialNumberDefault = 1;
+export const externalExperimentRunResultsIngestResponseResultItemsItemTrialNumberMax = 2147483647;
+
+export const externalExperimentRunResultsIngestResponseResultItemsItemScoreRefsItemExplanationMax = 16384;
+
+export const externalExperimentRunResultsIngestResponseResultItemsItemScoreRefsItemTraceIdMax = 255;
+
+export const externalExperimentRunResultsIngestResponseResultItemsItemScoreRefsItemSpanIdMax = 255;
+
+export const ExternalExperimentRunResultsIngestResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    run: zod.object({
+      id: zod.guid(),
+      ordinal: zod
+        .number()
+        .describe("1, 2, 3 ... per dataset in creation order; never reused."),
+      label: zod.string().min(1).describe('"#" + ordinal.'),
+      app_url: zod
+        .string()
+        .min(1)
+        .describe(
+          "Link to this run in the app: the dataset's Experiments tab, whose run= parameter opens the run's panel with its traces, joined by run id. Null when the deployment sets no frontend URL.",
+        ),
+      dataset_id: zod
+        .guid()
+        .describe(
+          "The dataset of the pinned version, so a client needs no second read.",
+        ),
+      dataset_version_id: zod.guid(),
+      experiment_id: zod.guid(),
+      task_kind: zod.enum(["external"]),
+      status: zod.enum([
+        "draft",
+        "queued",
+        "running",
+        "partial",
+        "completed",
+        "failed",
+        "cancelled",
+      ]),
+      expected_items: zod.array(
+        zod.object({
+          example_id: zod.guid(),
+          trial_number: zod
+            .number()
+            .min(1)
+            .max(
+              externalExperimentRunResultsIngestResponseResultRunExpectedItemsItemTrialNumberMax,
+            )
+            .default(
+              externalExperimentRunResultsIngestResponseResultRunExpectedItemsItemTrialNumberDefault,
+            ),
+        }),
+      ),
+      evaluator_bindings: zod.array(
+        zod.object({
+          metric_id: zod.guid(),
+          evaluator_version_id: zod.guid(),
+          template_id: zod.guid(),
+          version_number: zod.number(),
+          binding_config: zod.looseObject({}).describe("Any valid JSON value."),
+          binding_model: zod.string(),
+          prompt_messages: zod
+            .looseObject({})
+            .describe("Any valid JSON value."),
+          config_snapshot: zod
+            .looseObject({})
+            .describe("Any valid JSON value."),
+          criteria: zod.string(),
+          model: zod.string(),
+          output_type_normalized: zod.string(),
+          pass_threshold: zod.number(),
+          choice_scores: zod.looseObject({}).describe("Any valid JSON value."),
+        }),
+      ),
+      model_config: zod.record(zod.string(), zod.unknown()),
+      metadata: zod.record(zod.string(), zod.unknown()),
+      started_at: zod.iso.datetime({ offset: true }),
+      completed_at: zod.iso.datetime({ offset: true }),
+      created_at: zod.iso.datetime({ offset: true }),
+      updated_at: zod.iso.datetime({ offset: true }),
+    }),
+    items: zod.array(
+      zod.object({
+        example_id: zod.guid(),
+        trial_number: zod
+          .number()
+          .min(1)
+          .max(
+            externalExperimentRunResultsIngestResponseResultItemsItemTrialNumberMax,
+          )
+          .default(
+            externalExperimentRunResultsIngestResponseResultItemsItemTrialNumberDefault,
+          ),
+        id: zod.guid(),
+        receipt_key: zod.string().min(1),
+        status: zod.enum(["completed", "failed", "skipped"]),
+        trace_id: zod.string(),
+        root_span_id: zod.string(),
+        score_refs: zod.array(
+          zod.object({
+            metric_id: zod.guid(),
+            evaluator_version_id: zod.guid(),
+            status: zod.enum([
+              "assessed",
+              "error",
+              "unknown",
+              "not_assessed",
+              "unsupported",
+            ]),
+            value: zod.number().optional(),
+            explanation: zod
+              .string()
+              .max(
+                externalExperimentRunResultsIngestResponseResultItemsItemScoreRefsItemExplanationMax,
+              )
+              .optional(),
+            trace_id: zod
+              .string()
+              .max(
+                externalExperimentRunResultsIngestResponseResultItemsItemScoreRefsItemTraceIdMax,
+              )
+              .optional(),
+            span_id: zod
+              .string()
+              .max(
+                externalExperimentRunResultsIngestResponseResultItemsItemScoreRefsItemSpanIdMax,
+              )
+              .optional(),
+          }),
+        ),
+      }),
+    ),
+  }),
+});
+
+/**
+ * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces. A run in another organization or workspace is 404. Performs no writes.
+ */
+export const ExperimentRunTracesListParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const experimentRunTracesListQueryLimitDefault = 50;
+export const experimentRunTracesListQueryLimitMax = 100;
+
+export const experimentRunTracesListQueryOffsetDefault = 0;
+export const experimentRunTracesListQueryOffsetMin = 0;
+export const experimentRunTracesListQueryOffsetMax = 2147483647;
+
+export const ExperimentRunTracesListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .min(1)
+    .max(experimentRunTracesListQueryLimitMax)
+    .default(experimentRunTracesListQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(experimentRunTracesListQueryOffsetMin)
+    .max(experimentRunTracesListQueryOffsetMax)
+    .default(experimentRunTracesListQueryOffsetDefault),
+});
+
+export const ExperimentRunTracesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    run_id: zod.guid(),
+    traces: zod.array(
+      zod.object({
+        trace_id: zod.string().min(1),
+        root_span_id: zod.string().min(1),
+        example_id: zod.guid(),
+        trial_number: zod.number(),
+        item_status: zod.string().min(1),
+        trace_run_id: zod
+          .string()
+          .min(1)
+          .describe(
+            "The run id the trace's root span carries (fi.experiment.run_id).",
+          ),
+        project_id: zod.guid(),
+        root_span_name: zod.string().min(1),
+        start_time: zod.string().min(1),
+        span_count: zod.number(),
+        trace_example_id: zod.string().min(1),
+        trace_trial: zod.number(),
+      }),
+    ),
+    not_joined: zod.array(
+      zod.object({
+        trace_id: zod.string().min(1),
+        root_span_id: zod.string().min(1),
+        example_id: zod.guid(),
+        trial_number: zod.number(),
+        item_status: zod.string().min(1),
+        trace_run_id: zod
+          .string()
+          .min(1)
+          .describe(
+            "The run id the trace's root span carries (fi.experiment.run_id).",
+          ),
+        reason: zod
+          .enum(["not_found", "other_run", "no_run_id"])
+          .describe(
+            "not_found: the span store has no such trace in the caller's projects (yet); other_run: its root span names another run; no_run_id: its root span names no run.",
+          ),
+      }),
+    ),
+    items_with_trace: zod.number(),
+    limit: zod.number(),
+    offset: zod.number(),
+    has_more: zod.boolean(),
+  }),
+});
+
 export const modelHubExperimentsListResponseResultNameMax = 255;
 
 export const ModelHubExperimentsListResponse = zod.object({
@@ -37728,6 +39014,166 @@ export const ModelHubExperimentsV2CreateResponse = zod.object({
     experiment_type: zod.string().optional(),
     workflow_id: zod.string().optional(),
     message: zod.string().min(1),
+  }),
+});
+
+/**
+ * What carrying over from an earlier experiment would copy. Writes nothing.
+ */
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyNameMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyExperimentTypeDefault = `llm`;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemModelParamsDefault =
+  {};
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemConfigurationDefault =
+  {};
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemOutputFormatDefault = `string`;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemNameMax = 2000;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemModelDefault = ``;
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemModelMax = 255;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemErrorLocalizerDefault =
+  false;
+
+export const ModelHubExperimentsV2CarryOverPreviewCreateBody = zod.object({
+  name: zod
+    .string()
+    .max(modelHubExperimentsV2CarryOverPreviewCreateBodyNameMax)
+    .optional(),
+  dataset_id: zod.guid(),
+  column_id: zod.guid().optional(),
+  experiment_type: zod
+    .enum(["llm", "tts", "stt", "image"])
+    .default(
+      modelHubExperimentsV2CarryOverPreviewCreateBodyExperimentTypeDefault,
+    ),
+  prompt_config: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      name: zod.string().optional(),
+      prompt_id: zod.guid().optional(),
+      prompt_version: zod.guid().optional(),
+      agent_id: zod.guid().optional(),
+      agent_version: zod.guid().optional(),
+      model: zod
+        .union([zod.string(), zod.looseObject({})])
+        .optional()
+        .describe("String or JSON object."),
+      model_params: zod
+        .object({
+          temperature: zod.number().optional(),
+          max_tokens: zod.number().optional(),
+          top_p: zod.number().optional(),
+          frequency_penalty: zod.number().optional(),
+          presence_penalty: zod.number().optional(),
+          response_format: zod
+            .union([zod.string(), zod.looseObject({})])
+            .optional()
+            .describe("String or JSON object."),
+        })
+        .default(
+          modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemModelParamsDefault,
+        ),
+      configuration: zod
+        .object({
+          tool_choice: zod.string().optional(),
+          template_format: zod.string().optional(),
+          tools: zod
+            .array(zod.looseObject({}).describe("Any valid JSON value."))
+            .optional(),
+          output_format: zod.string().optional(),
+          model_type: zod.string().optional(),
+          model_detail: zod
+            .looseObject({})
+            .optional()
+            .describe("Any valid JSON value."),
+          voice_id: zod.string().optional(),
+        })
+        .default(
+          modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemConfigurationDefault,
+        ),
+      output_format: zod
+        .string()
+        .min(1)
+        .default(
+          modelHubExperimentsV2CarryOverPreviewCreateBodyPromptConfigItemOutputFormatDefault,
+        ),
+      messages: zod
+        .array(
+          zod
+            .object({
+              role: zod.string().min(1),
+              content: zod
+                .union([zod.string(), zod.array(zod.unknown())])
+                .describe(
+                  "Plain text string or array of content-part objects.",
+                ),
+              name: zod.string().min(1).optional(),
+              tool_calls: zod
+                .looseObject({})
+                .optional()
+                .describe("Any valid JSON value."),
+              tool_call_id: zod.string().min(1).optional(),
+              id: zod.string().min(1).optional(),
+            })
+            .passthrough(),
+        )
+        .optional(),
+      voice_input_column_id: zod.guid().optional(),
+    }),
+  ),
+  user_eval_metrics: zod.array(
+    zod.object({
+      id: zod.guid().optional(),
+      template_id: zod.guid(),
+      name: zod
+        .string()
+        .min(1)
+        .max(
+          modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemNameMax,
+        ),
+      config: zod.looseObject({}),
+      model: zod
+        .string()
+        .max(
+          modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemModelMax,
+        )
+        .default(
+          modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemModelDefault,
+        ),
+      error_localizer: zod
+        .boolean()
+        .default(
+          modelHubExperimentsV2CarryOverPreviewCreateBodyUserEvalMetricsItemErrorLocalizerDefault,
+        ),
+      kb_id: zod.guid().optional(),
+      composite_weight_overrides: zod.looseObject({}).optional(),
+    }),
+  ),
+  carry_over_from_experiment_id: zod
+    .guid()
+    .describe(
+      "The earlier experiment on this dataset to carry results over from.",
+    ),
+});
+
+export const ModelHubExperimentsV2CarryOverPreviewCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    carry_over: zod.object({
+      carried: zod.number(),
+      to_run: zod.number(),
+      variants: zod.array(
+        zod.object({
+          variant_id: zod.guid(),
+          carried: zod.number(),
+          to_run: zod.number(),
+          reason: zod.string().min(1),
+        }),
+      ),
+    }),
   }),
 });
 
@@ -38882,6 +40328,23 @@ export const ModelHubExperimentsV2RerunCellsCreateResponse = zod.object({
   }),
 });
 
+/**
+ * Enabled by default when EXPERIMENT_RUN_CONTROL_ENABLED is unset or blank. Set EXPERIMENT_RUN_CONTROL_ENABLED=false to disable. When disabled, returns 404 with code run_control_not_enabled.
+ */
+export const ModelHubExperimentsV2ResumeCreateParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const modelHubExperimentsV2ResumeCreateBodyRunIdsMax = 1000;
+
+export const ModelHubExperimentsV2ResumeCreateBody = zod.object({
+  run_ids: zod
+    .array(zod.guid())
+    .max(modelHubExperimentsV2ResumeCreateBodyRunIdsMax)
+    .optional()
+    .describe("Variant (experiment dataset) IDs. Omit to select all variants."),
+});
+
 export const ModelHubExperimentsV2RowsListParams = zod.object({
   experiment_id: zod.string(),
 });
@@ -39046,6 +40509,218 @@ export const ModelHubExperimentsV2RowsReadResponse = zod.object({
     output_format: zod.string().optional(),
     status: zod.string().optional(),
     next_row_ids: zod.array(zod.guid()).optional(),
+  }),
+});
+
+/**
+ * Enabled by default when EXPERIMENT_RUN_CONTROL_ENABLED is unset or blank. Set EXPERIMENT_RUN_CONTROL_ENABLED=false to disable. When disabled, returns 404 with code run_control_not_enabled.
+ */
+export const ModelHubExperimentsV2RunControlListParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const ModelHubExperimentsV2RunControlListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    experiment_id: zod.guid(),
+    runs: zod.array(
+      zod.object({
+        run_id: zod.guid(),
+        name: zod.string().min(1),
+        status: zod.string().min(1),
+      }),
+    ),
+  }),
+});
+
+export const ExperimentIterateRunCreateParams = zod.object({
+  experiment_id: zod.string(),
+});
+
+export const experimentIterateRunCreateBodyTrialsMax = 3;
+
+export const ExperimentIterateRunCreateBody = zod.object({
+  parent_run_id: zod.guid(),
+  kind: zod.enum(["iteration"]),
+  scope: zod.object({
+    type: zod.enum(["all", "rows", "failed"]),
+    row_ids: zod.array(zod.guid()).optional(),
+  }),
+  trials: zod.number().min(1).max(experimentIterateRunCreateBodyTrialsMax),
+  carry_over: zod.boolean(),
+  changes: zod.array(
+    zod.object({
+      axis: zod.enum(["prompt", "model", "params"]),
+      field: zod.string().min(1),
+      value: zod.looseObject({}),
+    }),
+  ),
+});
+
+export const ExperimentIterateRunCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    experiment_id: zod.guid(),
+    run_id: zod.guid(),
+  }),
+});
+
+export const ModelHubExperimentsV2RunsRecordCreateParams = zod.object({
+  experiment_id: zod.string(),
+  run_id: zod.string(),
+});
+
+export const ModelHubExperimentsV2RunsRecordCreateBody = zod.looseObject({});
+
+export const ModelHubExperimentsV2RunsRecordCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    run_id: zod.guid(),
+    label: zod.string().min(1),
+    recorded: zod.boolean(),
+    listed: zod.boolean(),
+  }),
+});
+
+export const ExperimentIterateSessionReadParams = zod.object({
+  experiment_id: zod.string(),
+  run_id: zod.string(),
+});
+
+export const experimentIterateSessionReadResponseResultDraftModelIdMax = 2000;
+
+export const experimentIterateSessionReadResponseResultDraftModelTemperatureMin = 0;
+export const experimentIterateSessionReadResponseResultDraftModelTemperatureMax = 2;
+
+export const experimentIterateSessionReadResponseResultDraftTrialsMax = 3;
+
+export const ExperimentIterateSessionReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    experiment_id: zod.guid(),
+    run_id: zod.guid(),
+    draft: zod.object({
+      scope: zod.enum(["all", "rows", "failed"]).optional(),
+      rows: zod.array(zod.guid()).optional(),
+      messages: zod.array(zod.string()).optional(),
+      model: zod
+        .object({
+          id: zod
+            .string()
+            .min(1)
+            .max(experimentIterateSessionReadResponseResultDraftModelIdMax)
+            .optional(),
+          temperature: zod
+            .number()
+            .min(
+              experimentIterateSessionReadResponseResultDraftModelTemperatureMin,
+            )
+            .max(
+              experimentIterateSessionReadResponseResultDraftModelTemperatureMax,
+            )
+            .optional(),
+          maxTokens: zod.number().min(1).optional(),
+        })
+        .optional(),
+      trials: zod
+        .number()
+        .min(1)
+        .max(experimentIterateSessionReadResponseResultDraftTrialsMax)
+        .optional(),
+      carryOver: zod.boolean().optional(),
+      quickTest: zod.boolean().optional(),
+      tab: zod.enum(["prompt", "model", "agent", "code"]).optional(),
+    }),
+  }),
+});
+
+export const ExperimentIterateSessionSaveParams = zod.object({
+  experiment_id: zod.string(),
+  run_id: zod.string(),
+});
+
+export const experimentIterateSessionSaveBodyDraftModelIdMax = 2000;
+
+export const experimentIterateSessionSaveBodyDraftModelTemperatureMin = 0;
+export const experimentIterateSessionSaveBodyDraftModelTemperatureMax = 2;
+
+export const experimentIterateSessionSaveBodyDraftTrialsMax = 3;
+
+export const ExperimentIterateSessionSaveBody = zod.object({
+  draft: zod.object({
+    scope: zod.enum(["all", "rows", "failed"]).optional(),
+    rows: zod.array(zod.guid()).optional(),
+    messages: zod.array(zod.string()).optional(),
+    model: zod
+      .object({
+        id: zod
+          .string()
+          .min(1)
+          .max(experimentIterateSessionSaveBodyDraftModelIdMax)
+          .optional(),
+        temperature: zod
+          .number()
+          .min(experimentIterateSessionSaveBodyDraftModelTemperatureMin)
+          .max(experimentIterateSessionSaveBodyDraftModelTemperatureMax)
+          .optional(),
+        maxTokens: zod.number().min(1).optional(),
+      })
+      .optional(),
+    trials: zod
+      .number()
+      .min(1)
+      .max(experimentIterateSessionSaveBodyDraftTrialsMax)
+      .optional(),
+    carryOver: zod.boolean().optional(),
+    quickTest: zod.boolean().optional(),
+    tab: zod.enum(["prompt", "model", "agent", "code"]).optional(),
+  }),
+});
+
+export const experimentIterateSessionSaveResponseResultDraftModelIdMax = 2000;
+
+export const experimentIterateSessionSaveResponseResultDraftModelTemperatureMin = 0;
+export const experimentIterateSessionSaveResponseResultDraftModelTemperatureMax = 2;
+
+export const experimentIterateSessionSaveResponseResultDraftTrialsMax = 3;
+
+export const ExperimentIterateSessionSaveResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    experiment_id: zod.guid(),
+    run_id: zod.guid(),
+    draft: zod.object({
+      scope: zod.enum(["all", "rows", "failed"]).optional(),
+      rows: zod.array(zod.guid()).optional(),
+      messages: zod.array(zod.string()).optional(),
+      model: zod
+        .object({
+          id: zod
+            .string()
+            .min(1)
+            .max(experimentIterateSessionSaveResponseResultDraftModelIdMax)
+            .optional(),
+          temperature: zod
+            .number()
+            .min(
+              experimentIterateSessionSaveResponseResultDraftModelTemperatureMin,
+            )
+            .max(
+              experimentIterateSessionSaveResponseResultDraftModelTemperatureMax,
+            )
+            .optional(),
+          maxTokens: zod.number().min(1).optional(),
+        })
+        .optional(),
+      trials: zod
+        .number()
+        .min(1)
+        .max(experimentIterateSessionSaveResponseResultDraftTrialsMax)
+        .optional(),
+      carryOver: zod.boolean().optional(),
+      quickTest: zod.boolean().optional(),
+      tab: zod.enum(["prompt", "model", "agent", "code"]).optional(),
+    }),
   }),
 });
 
@@ -45208,6 +46883,162 @@ export const ResultsMatchResponse = zod.object({
     no_key_b: zod.number().optional(),
     metrics: zod.array(zod.record(zod.string(), zod.string())).optional(),
     rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+export const ModelHubReviewLinksReadParams = zod.object({
+  token: zod.string(),
+});
+
+export const ModelHubReviewLinksReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    org_name: zod.string().min(1),
+    dataset_name: zod.string().min(1),
+    expires_at: zod.iso.datetime({ offset: true }),
+    progress: zod.object({
+      done: zod.number(),
+      total: zod.number(),
+    }),
+    item_ids: zod.array(zod.guid()),
+    next_item_id: zod.guid(),
+    queue: zod.object({
+      instructions: zod.string(),
+      labels: zod.array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+          type: zod.string().min(1),
+          allow_notes: zod.boolean(),
+          settings: zod.object({
+            kind: zod.string().min(1).optional(),
+            options: zod
+              .array(
+                zod.record(
+                  zod.string(),
+                  zod.looseObject({}).describe("Any valid JSON value."),
+                ),
+              )
+              .optional(),
+            multi_choice: zod.boolean().optional(),
+            min: zod.number().optional(),
+            max: zod.number().optional(),
+            step_size: zod.number().optional(),
+            display_type: zod.string().min(1).optional(),
+            no_of_stars: zod.number().optional(),
+            min_length: zod.number().optional(),
+            max_length: zod.number().optional(),
+            placeholder: zod.string().optional(),
+          }),
+        }),
+      ),
+    }),
+  }),
+});
+
+export const ModelHubReviewLinksItemsReadParams = zod.object({
+  token: zod.string(),
+  item_id: zod.string(),
+});
+
+export const modelHubReviewLinksItemsReadResponseResultMyAnswerValuesItemNotesMax = 2000;
+
+export const ModelHubReviewLinksItemsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    item_id: zod.guid(),
+    index: zod.number(),
+    total: zod.number(),
+    content: zod.object({
+      input: zod
+        .looseObject({})
+        .describe("Any non-null JSON value; nested nulls are allowed."),
+      expected: zod.looseObject({}).describe("Any valid JSON value."),
+      output: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      mode: zod.enum(["rubric", "pairwise"]),
+      candidates: zod.array(
+        zod.object({
+          slot: zod.number(),
+          side: zod.enum(["A", "B"]).optional(),
+          status: zod.enum(["completed"]),
+          output: zod.looseObject({}).describe("Any valid JSON value."),
+        }),
+      ),
+    }),
+    labels: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        type: zod.string().min(1),
+        allow_notes: zod.boolean(),
+        settings: zod.object({
+          kind: zod.string().min(1).optional(),
+          options: zod
+            .array(
+              zod.record(
+                zod.string(),
+                zod.looseObject({}).describe("Any valid JSON value."),
+              ),
+            )
+            .optional(),
+          multi_choice: zod.boolean().optional(),
+          min: zod.number().optional(),
+          max: zod.number().optional(),
+          step_size: zod.number().optional(),
+          display_type: zod.string().min(1).optional(),
+          no_of_stars: zod.number().optional(),
+          min_length: zod.number().optional(),
+          max_length: zod.number().optional(),
+          placeholder: zod.string().optional(),
+        }),
+      }),
+    ),
+    my_answer: zod.object({
+      values: zod.array(
+        zod.object({
+          label_id: zod.guid(),
+          value: zod.looseObject({}),
+          notes: zod
+            .string()
+            .max(
+              modelHubReviewLinksItemsReadResponseResultMyAnswerValuesItemNotesMax,
+            )
+            .optional(),
+        }),
+      ),
+    }),
+  }),
+});
+
+export const ModelHubReviewLinksItemsCreateParams = zod.object({
+  token: zod.string(),
+  item_id: zod.string(),
+});
+
+export const modelHubReviewLinksItemsCreateBodyValuesItemNotesMax = 2000;
+
+export const ModelHubReviewLinksItemsCreateBody = zod.object({
+  values: zod.array(
+    zod.object({
+      label_id: zod.guid(),
+      value: zod.looseObject({}),
+      notes: zod
+        .string()
+        .max(modelHubReviewLinksItemsCreateBodyValuesItemNotesMax)
+        .optional(),
+    }),
+  ),
+});
+
+export const ModelHubReviewLinksItemsCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    saved: zod.boolean(),
+    progress: zod.object({
+      done: zod.number(),
+      total: zod.number(),
+    }),
+    next_item_id: zod.guid(),
   }),
 });
 
@@ -69435,6 +71266,173 @@ export const ModelHubUploadFileCreateResponse = zod.object({
       error: zod.string().optional(),
     }),
   ),
+});
+
+/**
+ * Queue an evaluation of an external agent version on an immutable dataset version. Idempotent per (organization, evaluationId): the same body returns the same evaluation, a different body gives 409. Needs an API key that explicitly holds the evaluations:run scope. Answers carry ids, statuses, counts, verdicts, scores and digests only.
+ */
+export const versionEvaluationsCreateBodyEvaluationIdMax = 128;
+
+export const versionEvaluationsCreateBodyEvaluationIdRegExp = new RegExp(
+  "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+);
+export const versionEvaluationsCreateBodyTargetAgentIdMax = 200;
+
+export const versionEvaluationsCreateBodyTargetVersionMax = 200;
+
+export const versionEvaluationsCreateBodyTargetDefinitionDigestMax = 200;
+
+export const versionEvaluationsCreateBodyEndpointUrlMax = 2048;
+
+export const versionEvaluationsCreateBodyRunCredentialTokenMax = 4096;
+
+export const VersionEvaluationsCreateBody = zod.object({
+  evaluationId: zod
+    .string()
+    .min(1)
+    .max(versionEvaluationsCreateBodyEvaluationIdMax)
+    .regex(versionEvaluationsCreateBodyEvaluationIdRegExp),
+  target: zod.object({
+    agentId: zod
+      .string()
+      .min(1)
+      .max(versionEvaluationsCreateBodyTargetAgentIdMax),
+    version: zod
+      .string()
+      .min(1)
+      .max(versionEvaluationsCreateBodyTargetVersionMax),
+    definitionDigest: zod
+      .string()
+      .min(1)
+      .max(versionEvaluationsCreateBodyTargetDefinitionDigestMax),
+  }),
+  dataset: zod.object({
+    source: zod.enum(["dsx"]),
+    datasetId: zod.guid(),
+    datasetVersion: zod.guid(),
+  }),
+  evaluators: zod.array(
+    zod.object({
+      templateId: zod.guid(),
+      version: zod.number().min(1),
+    }),
+  ),
+  endpoint: zod.object({
+    protocol: zod.enum(["a2a"]),
+    url: zod.string().min(1).max(versionEvaluationsCreateBodyEndpointUrlMax),
+  }),
+  runCredential: zod.object({
+    token: zod
+      .string()
+      .min(1)
+      .max(versionEvaluationsCreateBodyRunCredentialTokenMax),
+    expiresAt: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+/**
+ * The organization's registered agent-invoke origin (owner or admin).
+ */
+export const versionEvaluationsEndpointOriginGetResponseOriginMax = 300;
+
+export const VersionEvaluationsEndpointOriginGetResponse = zod.object({
+  origin: zod
+    .string()
+    .min(1)
+    .max(versionEvaluationsEndpointOriginGetResponseOriginMax),
+});
+
+/**
+ * Register the organization's one agent-invoke base origin (https scheme, host and port). Owner or admin only. Private, loopback and link-local origins are refused.
+ */
+export const versionEvaluationsEndpointOriginPutBodyOriginMax = 300;
+
+export const VersionEvaluationsEndpointOriginPutBody = zod.object({
+  origin: zod
+    .string()
+    .min(1)
+    .max(versionEvaluationsEndpointOriginPutBodyOriginMax),
+});
+
+export const versionEvaluationsEndpointOriginPutResponseOriginMax = 300;
+
+export const VersionEvaluationsEndpointOriginPutResponse = zod.object({
+  origin: zod
+    .string()
+    .min(1)
+    .max(versionEvaluationsEndpointOriginPutResponseOriginMax),
+});
+
+/**
+ * Read an evaluation: status, exact request echo and counts.
+ */
+export const VersionEvaluationsGetParams = zod.object({
+  evaluation_id: zod.string(),
+});
+
+export const VersionEvaluationsGetResponse = zod.object({
+  evaluationId: zod.string().min(1),
+  status: zod.enum(["queued", "running", "completed", "failed", "cancelled"]),
+  target: zod.looseObject({}),
+  dataset: zod.looseObject({}),
+  evaluators: zod.looseObject({}),
+  evaluatorDigest: zod.string().min(1),
+  counts: zod.object({
+    cases: zod.number(),
+    pass_: zod.number(),
+    fail: zod.number(),
+    error: zod.number(),
+  }),
+  failureCode: zod.string().min(1).optional(),
+});
+
+/**
+ * Stop the run, delete the run credential and finish every unfinished case as error.
+ */
+export const VersionEvaluationsCancelParams = zod.object({
+  evaluation_id: zod.string(),
+});
+
+export const VersionEvaluationsCancelBody = zod.object({});
+
+export const VersionEvaluationsCancelResponse = zod.object({
+  evaluationId: zod.string().min(1),
+  status: zod.enum(["queued", "running", "completed", "failed", "cancelled"]),
+  target: zod.looseObject({}),
+  dataset: zod.looseObject({}),
+  evaluators: zod.looseObject({}),
+  evaluatorDigest: zod.string().min(1),
+  counts: zod.object({
+    cases: zod.number(),
+    pass_: zod.number(),
+    fail: zod.number(),
+    error: zod.number(),
+  }),
+  failureCode: zod.string().min(1).optional(),
+});
+
+/**
+ * One verdict per case, once the evaluation is terminal (409 not_terminal before).
+ */
+export const VersionEvaluationsVerdictsParams = zod.object({
+  evaluation_id: zod.string(),
+});
+
+export const versionEvaluationsVerdictsQueryCursorMax = 20;
+
+export const VersionEvaluationsVerdictsQueryParams = zod.object({
+  cursor: zod.string().max(versionEvaluationsVerdictsQueryCursorMax).optional(),
+});
+
+export const VersionEvaluationsVerdictsResponse = zod.object({
+  verdicts: zod.array(
+    zod.object({
+      caseId: zod.guid(),
+      verdict: zod.enum(["pass", "fail", "error"]),
+      score: zod.number().optional(),
+    }),
+  ),
+  next: zod.string().min(1),
 });
 
 export const ModelHubWorkspacesSharingPolicyListParams = zod.object({
