@@ -5,7 +5,6 @@ import {
   MIN_LOG_SEARCH_LENGTH,
   dateFilterParam,
 } from "../explorerFilters";
-import { isGatewayControlHidden } from "../../shell/page-status";
 import { timeZoneParam } from "../../utils/timeZone";
 
 // ---------------------------------------------------------------------------
@@ -145,8 +144,6 @@ export function isVolumeRouteMissing(error) {
 export function useRequestVolume(filters = {}, window = {}, options = {}) {
   const { page: _page, sort: _sort, log: _log, ...matching } = filters;
   const { start, end, granularity } = window;
-  const hidden = isGatewayControlHidden("requestLogVolume");
-  const { enabled: optionEnabled = true, ...restOptions } = options;
   return useQuery({
     queryKey: ["requestLogs", "volume", matching, start, end, granularity],
     queryFn: async () => {
@@ -165,8 +162,7 @@ export function useRequestVolume(filters = {}, window = {}, options = {}) {
     staleTime: 30000,
     meta: { errorHandled: true },
     refetchOnWindowFocus: false,
-    ...restOptions,
-    enabled: !hidden && Boolean(optionEnabled),
+    ...options,
   });
 }
 

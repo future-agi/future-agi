@@ -180,6 +180,7 @@ it("keeps the MCP-on bar order with Tool calls and MCP clients off", () => {
     "Registry",
     "Connect",
     "Tool revisions",
+    "Approvals",
   ]);
   expect(tabs.filter((tab) => tab.disabled || tab.offNotice)).toEqual([]);
 });
@@ -257,8 +258,8 @@ const FIXED_TAB_MODULES = [
 // (shell/page-status.js): no tab in the bar, and a link to one opens the
 // overview. The change that makes one work deletes it from HIDDEN_MCP_TABS
 // and from this list.
-// Approvals is hidden because /agentcc/mcp/approvals/ is not served on this API.
-const HIDDEN_TABS = [["approvals", ApprovalsTab]];
+// Approvals and Registry stay visible, so they are no longer listed here.
+const HIDDEN_TABS = [];
 
 const testTheme = createTheme({ palette: palette("light"), typography });
 
@@ -405,6 +406,8 @@ describe("MCPManagementSection tab shell", () => {
       "Registry",
       "Connect",
       "Tool revisions",
+      // Approvals stays visible.
+      "Approvals",
     ]);
   });
 
@@ -454,17 +457,21 @@ describe("MCPManagementSection tab shell", () => {
     expect(currentLocation.search).toBe("?tab=trust&x=1");
   });
 
-  // Approvals is hidden while /agentcc/mcp/approvals/ is not served, so a
-  // direct link redirects cleanly to the overview without mounting ApprovalsTab.
-  it("redirects a link to the hidden Approvals tab to overview", () => {
+  // Approvals stays visible, so its link opens the Approvals
+  // tab instead of redirecting to the overview.
+  it("opens the Approvals tab for a link to it", () => {
     renderShell("/dashboard/gateway/mcp?tab=approvals&x=1");
 
     expect(
-      screen.queryByRole("tab", { name: "Approvals" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByText("overview tab")).toBeInTheDocument();
-    expect(ApprovalsTab).not.toHaveBeenCalled();
-    expect(currentLocation.search).toBe("?x=1");
+      screen.getByRole("tab", { name: "Approvals", selected: true }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("approvals tab")).toBeInTheDocument();
+    expect(ApprovalsTab).toHaveBeenCalledWith(
+      { gatewayId: "gw-1" },
+      expect.anything(),
+    );
+    expect(OverviewTab).not.toHaveBeenCalled();
+    expect(currentLocation.search).toBe("?tab=approvals&x=1");
   });
 
   it("opens the client setup tab without activating MCP or creating a key", () => {
@@ -574,6 +581,8 @@ describe("the Guardrails tab", () => {
       "Registry",
       "Connect",
       "Tool revisions",
+      // Approvals stays visible.
+      "Approvals",
     ]);
   });
 
