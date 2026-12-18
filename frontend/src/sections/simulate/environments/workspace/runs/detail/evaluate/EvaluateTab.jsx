@@ -10,7 +10,6 @@ import {
   CircularProgress,
   Stack,
   Tab,
-  Tooltip,
   Typography,
 } from "@mui/material";
 
@@ -72,11 +71,6 @@ export default function EvaluateTab({
   const isComposing = composing ?? !asks.length;
   const openId = isComposing ? null : picked ?? asks[0]?.id ?? null;
   const blankFormOpen = isComposing && !seed;
-  const newBlockedReason = !blankFormOpen
-    ? null
-    : asks.length
-      ? "The form on the right is already a new one."
-      : "Nothing saved yet. Fill in the form on the right to run your first question or evaluation.";
   const detail = useRunAsk(executionId, openId);
   const open = detail.data?.id === openId ? detail.data : null;
 
@@ -201,24 +195,25 @@ export default function EvaluateTab({
           minHeight: { md: "calc(100vh - 142px)" },
         }}
       >
-        <Stack direction="row" alignItems="center" sx={{ mb: 1 }}>
+        <Stack
+          direction="row"
+          alignItems="center"
+          sx={{ mb: 1, minHeight: 28 }}
+        >
           <Typography sx={{ typography: "m3", fontWeight: 500, flex: 1 }}>
             Results
           </Typography>
-          <Tooltip arrow placement="top" title={newBlockedReason ?? ""}>
-            <span>
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={Boolean(newBlockedReason)}
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
-                onClick={() => compose()}
-                sx={{ color: "text.primary" }}
-              >
-                New
-              </Button>
-            </span>
-          </Tooltip>
+          {!blankFormOpen && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              onClick={() => compose()}
+              sx={{ color: "text.primary" }}
+            >
+              New
+            </Button>
+          )}
         </Stack>
         {isLoading && <CircularProgress size={16} />}
         {error && (

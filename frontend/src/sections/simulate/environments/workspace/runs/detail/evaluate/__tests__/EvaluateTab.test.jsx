@@ -104,21 +104,19 @@ beforeEach(() => {
 });
 
 describe("EvaluateTab", () => {
-  it("turns New off while a blank form is already open, and on again once a result is open", async () => {
+  it("hides New while a blank form is already open, and shows it while a result is open", async () => {
     const user = userEvent.setup();
     const { unmount } = renderTab("tab-run-new-empty");
-    expect(screen.getByRole("button", { name: "New" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull();
     unmount();
 
     listed.mockReturnValue(asksOf([EARLIER]));
     renderTab("tab-run-new-saved");
-    const newButton = screen.getByRole("button", { name: "New" });
-    expect(newButton).toBeEnabled();
-    await user.click(newButton);
+    await user.click(screen.getByRole("button", { name: "New" }));
     expect(
       screen.getByRole("textbox", { name: "Question 1" }),
     ).toBeInTheDocument();
-    expect(newButton).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull();
   });
 
   it("reads the run's results again when a launch gets no answer, and stops doubting once the started ask is listed", async () => {
