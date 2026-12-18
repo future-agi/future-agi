@@ -288,6 +288,14 @@ def unit_evals(seed, index: int, topic_key: str, bucket: str, release_failure, s
     return out
 
 
+def template_name(project_key: str, spec: EvalSpec) -> str:
+    """The template's name, as Evals names one (lower case, hyphens), with
+    its project's key first: unique in the organization and apart from the
+    built-in evals ("support-task-completion"). The config keeps the
+    eval's own name, which the pages show."""
+    return f"{project_key}-{spec.name.lower().replace(' ', '-')}"
+
+
 def _template_config(spec: EvalSpec) -> dict:
     config = {
         "output": spec.output,
@@ -313,7 +321,7 @@ def seed_evals(seed) -> int:
         config = _template_config(spec)
         template = EvalTemplate(
             id=eval_template_id(project.id, spec.key),
-            name=spec.name,
+            name=template_name(seed.spec.key, spec),
             organization_id=project.organization_id,
             workspace_id=project.workspace_id,
             owner=OwnerChoices.USER.value,
