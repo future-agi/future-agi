@@ -30,6 +30,8 @@ import {
 import {
   requestWorkspaceChoice,
   applyWorkspaceChoice,
+  isLatestWorkspaceChoice,
+  startWorkspaceChoice,
 } from "./workspaceChoice";
 
 const SelectWorkspaceChild = React.forwardRef(
@@ -43,7 +45,6 @@ const SelectWorkspaceChild = React.forwardRef(
     const { orgLevel, currentOrganizationId } = useOrganization();
     const { pathname } = useLocation();
     const panelRef = useRef(null);
-    const switchRequest = useRef(null);
     const workspaceSwitch = usePendingSave();
     const retryButtonRef = useRef(null);
     const [isRetrying, setIsRetrying] = useState(false);
@@ -89,14 +90,15 @@ const SelectWorkspaceChild = React.forwardRef(
 
     // No abort on unmount: once a workspace is chosen the server records the
     // switch, and the flyout can close under it (the pointer or focus leaving
-    // it). The reply still lands below; only a retry replaces a request.
+    // it). The reply still lands below unless a newer choice, from this
+    // flyout or a reopened one, replaced it (workspaceChoice.js).
 
     const chooseWorkspace = (workspace) => {
       if (workspace.id === currentWorkspaceId) return;
       const landing = workspaceSwitchLanding(pathname);
-      let controller = null;
-      const finish = (choice) => {
-        switchRequest.current = null;
+      let choice = null;
+      const finish = (result) => {
+        if (!isLatestWorkspaceChoice(choice)) return;
         markWorkspaceSwitchFocus();
         trackEvent(Events.workspaceNewWorkspaceSelected, {
           workspaces: {
@@ -104,32 +106,30 @@ const SelectWorkspaceChild = React.forwardRef(
             newWorkspaceId: workspace.id,
           },
         });
-        applyWorkspaceChoice(choice, currentOrganizationId, wsLevel);
+        applyWorkspaceChoice(result, currentOrganizationId, wsLevel);
       };
       const token = workspaceSwitch.run(
         workspace,
         () => {
-          // A retry replaces the old request, even if the server has not replied.
-          switchRequest.current?.abort();
-          controller = new AbortController();
-          switchRequest.current = controller;
+          // A newer choice replaces the old request, even if the server has
+          // not replied.
+          choice = startWorkspaceChoice();
           return requestWorkspaceChoice(
             workspace.id,
             currentWorkspaceId,
             landing,
-            controller.signal,
+            choice.controller.signal,
           );
         },
         {
-          onSuccess: (choice) => {
+          onSuccess: (result) => {
             setOpen(false);
-            finish(choice);
+            finish(result);
           },
           // The flyout closed while the server switched: the reply is no
-          // longer the form's, but it is still this choice unless a retry
-          // replaced it.
+          // longer the form's, but it still lands if this is the latest choice.
           onStale: ({ ok, result }) => {
-            if (ok && switchRequest.current === controller) finish(result);
+            if (ok) finish(result);
           },
         },
       );
