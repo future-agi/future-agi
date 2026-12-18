@@ -49,6 +49,9 @@ from agentcc.services import mcp_service_provisioning as provisioning
 from agentcc.services.credential_manager import encrypt_token
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_writer import write_config_version_with
+from agentcc.views import mcp_service_provisioning as views
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
@@ -73,10 +76,6 @@ def write_config_version(org, patch, *, user=None, description=""):
 
     return write_config_version_with(org, _apply, user=user, description=description)
 
-
-from agentcc.views import mcp_service_provisioning as views
-from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles
 
 urlpatterns = [
     path("agentcc/", include("agentcc.urls_mcp_service_provisioning")),

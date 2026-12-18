@@ -5,7 +5,6 @@ from __future__ import annotations
 import secrets
 import time
 import uuid
-from datetime import timedelta
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa

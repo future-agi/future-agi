@@ -33,7 +33,6 @@ from accounts.models.auth_token import (
     AuthToken,
     AuthTokenType,
 )
-
 from accounts.omega_session import (
     ASSERTION_PREFIX,
     AUDIENCE,

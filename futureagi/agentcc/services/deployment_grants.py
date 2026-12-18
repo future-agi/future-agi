@@ -984,6 +984,8 @@ def payload_metadata(keys) -> dict:
     rides every key sync, derived from the grant row and never from the key's
     stored metadata."""
     pks = [key.pk for key in keys]
+    if not pks:
+        return {}
     granted = AgentccDeploymentGrant.objects.filter(api_key_id__in=pks).values_list(
         "api_key_id", "spend_cap_micros"
     )

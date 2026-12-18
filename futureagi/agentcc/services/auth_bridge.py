@@ -186,7 +186,10 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
     except GatewayClientError as exc:
         if exc.status_code == 404 and key.key_hash:
             try:
-                client.import_keys([gateway_key_payload(key)])
+                server_meta = server_metadata_for_keys([key]).get(key.pk)
+                client.import_keys(
+                    [gateway_key_payload(key, server_metadata=server_meta)]
+                )
                 return True
             except GatewayClientError:
                 logger.warning("gateway_key_notify_failed", key_id=gateway_key_id)
@@ -244,10 +247,29 @@ class BulkKeyRow:
     """Lightweight attribute view over projected bulk-export values."""
 
     __slots__ = BULK_KEY_VALUE_FIELDS
+    id: Any
 
     def __init__(self, **fields):
         for field in BULK_KEY_VALUE_FIELDS:
             setattr(self, field, fields[field])
+
+    @property
+    def pk(self) -> Any:
+        return self.id
+
+
+def server_metadata_for_keys(keys) -> dict[Any, dict[str, Any]]:
+    """Merged server-owned reserved metadata ``{key.pk: entries}`` for EE
+    agent keys and deployment-grant keys among ``keys``."""
+    key_list = list(keys)
+    if not key_list:
+        return {}
+    from agentcc.services import deployment_grants, ee_agent_key_policy
+
+    merged = ee_agent_key_policy.payload_metadata(key_list)
+    for pk, entries in deployment_grants.payload_metadata(key_list).items():
+        merged[pk] = {**merged.get(pk, {}), **entries}
+    return merged
 
 
 def _server_entries(server_metadata) -> dict:
@@ -998,11 +1020,13 @@ def _gateway_expires_at(gateway_key):
 def _restore_missing_keys(client, org, gateway_key_ids):
     """Push the keys the gateway should hold but lacks (e.g. after a restart
     without startup sync) and return how many it loaded."""
+    missing_keys = list(
+        gateway_loadable_keys(org).exclude(gateway_key_id__in=gateway_key_ids)
+    )
+    server_meta = server_metadata_for_keys(missing_keys)
     payload = [
-        gateway_key_payload(key)
-        for key in gateway_loadable_keys(org).exclude(
-            gateway_key_id__in=gateway_key_ids
-        )
+        gateway_key_payload(key, server_metadata=server_meta.get(key.pk))
+        for key in missing_keys
     ]
     unrecoverable = (
         _live_keys(org)

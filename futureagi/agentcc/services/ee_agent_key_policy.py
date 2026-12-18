@@ -205,19 +205,28 @@ def binding_of(key: AgentccAPIKey) -> AgentccEEAgentKey | None:
 
 
 def payload_metadata(keys) -> dict:
-    """{key pk: reserved entries} for the agent keys among ``keys`` (each
-    loaded with ``ee_agent_key``), with one query for their workspaces'
-    policies. A key that is not an agent key has no entry."""
-    bindings = {key.pk: binding_of(key) for key in keys}
-    workspaces = {b.workspace_id for b in bindings.values() if b is not None}
+    """{key pk: reserved entries} for the agent keys among ``keys``
+    (``AgentccAPIKey`` or ``BulkKeyRow``), batch-fetching bindings and
+    workspace policies without N+1 queries. A key that is not an agent key
+    has no entry."""
+    pks = [key.pk for key in keys]
+    if not pks:
+        return {}
+    bindings = dict(
+        AgentccEEAgentKey.objects.filter(api_key_id__in=pks).values_list(
+            "api_key_id", "workspace_id"
+        )
+    )
+    if not bindings:
+        return {}
+    workspaces = set(bindings.values())
     policies = {
         row.workspace_id: row
         for row in AgentccEEWorkspacePolicy.objects.filter(workspace_id__in=workspaces)
     }
     return {
-        pk: server_owned_metadata(budget_for(binding.workspace_id, policies))
-        for pk, binding in bindings.items()
-        if binding is not None
+        pk: server_owned_metadata(budget_for(workspace_id, policies))
+        for pk, workspace_id in bindings.items()
     }
 
 

@@ -267,3 +267,118 @@ def test_ownerless_agent_key_minting_defaults_off_and_raises_409():
     err = provisioning.broker_off_error()
     assert err.status == 409
     assert err.code == "feature_unavailable_733"
+
+
+def test_host_assertion_rejects_bad_alg_kid_foreign_key_expiry_and_audience(
+    monkeypatch,
+):
+    import base64
+    import json
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    from accounts.omega_session import ASSERTION_PREFIX
+
+    org, owner, workspace = _org()
+    signer = _make_signer(monkeypatch)
+    session = AuthToken.objects.create(
+        user=owner,
+        auth_type=AuthTokenType.ACCESS.value,
+        is_active=True,
+        last_used_at=timezone.now(),
+    )
+
+    def _b64(obj: dict) -> str:
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+    def _sign_raw(header: dict, payload: dict, key) -> str:
+        signing_input = f"{_b64(header)}.{_b64(payload)}"
+        sig = key.sign(
+            signing_input.encode("ascii"),
+            padding.PKCS1v15(),
+            hashes.SHA256(),
+        )
+        sig_b64 = base64.urlsafe_b64encode(sig).rstrip(b"=").decode("ascii")
+        return f"{ASSERTION_PREFIX}{signing_input}.{sig_b64}"
+
+    now = int(time.time())
+    valid_payload = {
+        "iss": signer.issuer,
+        "sub": str(owner.id),
+        "aud": AUDIENCE,
+        "org_id": str(org.id),
+        "workspace_id": str(workspace.id),
+        "role": "owner",
+        "auth_method": "session",
+        "credential_id": str(session.id),
+        "purpose": PURPOSE_MANAGED_TOOLS_WRITE,
+        "iat": now,
+        "exp": now + 60,
+        "jti": secrets.token_hex(12),
+    }
+
+    # 1. Wrong alg (HS256 and none)
+    for bad_alg in ("HS256", "none"):
+        bad_alg_token = _sign_raw(
+            {"alg": bad_alg, "typ": "JWT", "kid": signer.key_id},
+            {**valid_payload, "jti": secrets.token_hex(12)},
+            signer.private_key,
+        )
+        with pytest.raises(assertion.AssertionRefused) as exc:
+            assertion.verify(bad_alg_token, org, PURPOSE_MANAGED_TOOLS_WRITE, workspace)
+        assert exc.value.status == 401
+        assert exc.value.code == "invalid_assertion"
+
+    # 2. Wrong kid
+    wrong_kid_token = _sign_raw(
+        {"alg": "RS256", "typ": "JWT", "kid": "kid-unknown"},
+        {**valid_payload, "jti": secrets.token_hex(12)},
+        signer.private_key,
+    )
+    with pytest.raises(assertion.AssertionRefused) as exc_kid:
+        assertion.verify(wrong_kid_token, org, PURPOSE_MANAGED_TOOLS_WRITE, workspace)
+    assert exc_kid.value.status == 401
+    assert exc_kid.value.code == "invalid_assertion"
+
+    # 3. Signed by a foreign RSA keypair despite matching kid
+    foreign_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    foreign_token = _sign_raw(
+        {"alg": "RS256", "typ": "JWT", "kid": signer.key_id},
+        {**valid_payload, "jti": secrets.token_hex(12)},
+        foreign_key,
+    )
+    with pytest.raises(assertion.AssertionRefused) as exc_foreign:
+        assertion.verify(foreign_token, org, PURPOSE_MANAGED_TOOLS_WRITE, workspace)
+    assert exc_foreign.value.status == 401
+    assert exc_foreign.value.code == "invalid_assertion"
+
+    # 4. Expired assertion
+    expired_token = _issue_session_assertion(
+        signer,
+        owner,
+        org,
+        workspace,
+        purpose=PURPOSE_MANAGED_TOOLS_WRITE,
+        now=now - 600,
+    )
+    with pytest.raises(assertion.AssertionRefused) as exc_exp:
+        assertion.verify(expired_token, org, PURPOSE_MANAGED_TOOLS_WRITE, workspace)
+    assert exc_exp.value.status == 401
+    assert exc_exp.value.code == "invalid_assertion"
+
+    # 5. Wrong audience
+    wrong_aud_token = _sign_raw(
+        {"alg": "RS256", "typ": "JWT", "kid": signer.key_id},
+        {
+            **valid_payload,
+            "aud": "https://wrong-audience.example.com",
+            "jti": secrets.token_hex(12),
+        },
+        signer.private_key,
+    )
+    with pytest.raises(assertion.AssertionRefused) as exc_aud:
+        assertion.verify(wrong_aud_token, org, PURPOSE_MANAGED_TOOLS_WRITE, workspace)
+    assert exc_aud.value.status == 401
+    assert exc_aud.value.code == "invalid_assertion"

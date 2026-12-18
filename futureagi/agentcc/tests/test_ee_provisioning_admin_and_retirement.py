@@ -21,7 +21,6 @@ from agentcc.models import (
     AgentccEEServiceCredential,
     AgentccEEVirtualServer,
 )
-from agentcc.services import ee_credential_retirement
 from agentcc.services import mcp_service_provisioning as provisioning
 from agentcc.tasks import revoke_lapsed_ee_credentials, revoke_rotated_ee_agent_keys
 from agentcc.tests.test_mcp_service_provisioning import (

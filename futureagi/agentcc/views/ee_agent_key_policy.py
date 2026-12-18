@@ -19,23 +19,32 @@ from decimal import Decimal
 
 import structlog
 from rest_framework import serializers, status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import APIView
 
 from accounts.models.workspace import Workspace
+from agentcc import permissions as agentcc_permissions
 from agentcc.models.ee_agent_key_policy import AgentccEEWorkspacePolicy
 from agentcc.models.mcp_service_provisioning import AgentccEEServiceCredential
-from rest_framework.permissions import BasePermission
-
-from agentcc import permissions as agentcc_permissions
 from agentcc.permissions import (
     IsAdminToken,
     IsOrgGatewayAdmin,
     is_gateway_admin,
 )
+from agentcc.serializers.contracts import AgentccErrorResponseSerializer
+from agentcc.services import ee_agent_key_mint as mint_idempotency
+from agentcc.services import ee_agent_key_policy as policy
+from agentcc.services.ee_provisioning_availability import ProvisioningAvailabilityMixin
+from agentcc.views.mcp_service_provisioning import (
+    EEServiceCredentialIfPresent,
+    EEServiceCredentialThrottle,
+    IsEEServiceCredential,
+)
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 
 
 class _FallbackOrgGatewayAdminRole(BasePermission):
@@ -48,19 +57,6 @@ class _FallbackOrgGatewayAdminRole(BasePermission):
 IsOrgGatewayAdminRole: type[BasePermission] = getattr(
     agentcc_permissions, "IsOrgGatewayAdminRole", _FallbackOrgGatewayAdminRole
 )
-
-
-from agentcc.serializers.contracts import AgentccErrorResponseSerializer
-from agentcc.services import ee_agent_key_mint as mint_idempotency
-from agentcc.services import ee_agent_key_policy as policy
-from agentcc.services.ee_provisioning_availability import ProvisioningAvailabilityMixin
-from agentcc.views.mcp_service_provisioning import (
-    EEServiceCredentialIfPresent,
-    EEServiceCredentialThrottle,
-    IsEEServiceCredential,
-)
-from tfc.utils.api_contracts import validated_request
-from tfc.utils.api_errors import build_error_envelope
 
 logger = structlog.get_logger(__name__)
 
