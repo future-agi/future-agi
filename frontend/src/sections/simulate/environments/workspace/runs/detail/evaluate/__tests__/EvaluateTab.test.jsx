@@ -104,6 +104,23 @@ beforeEach(() => {
 });
 
 describe("EvaluateTab", () => {
+  it("turns New off while a blank form is already open, and on again once a result is open", async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderTab("tab-run-new-empty");
+    expect(screen.getByRole("button", { name: "New" })).toBeDisabled();
+    unmount();
+
+    listed.mockReturnValue(asksOf([EARLIER]));
+    renderTab("tab-run-new-saved");
+    const newButton = screen.getByRole("button", { name: "New" });
+    expect(newButton).toBeEnabled();
+    await user.click(newButton);
+    expect(
+      screen.getByRole("textbox", { name: "Question 1" }),
+    ).toBeInTheDocument();
+    expect(newButton).toBeDisabled();
+  });
+
   it("reads the run's results again when a launch gets no answer, and stops doubting once the started ask is listed", async () => {
     launchAsk.mockRejectedValueOnce({ message: "Network Error" });
     const user = userEvent.setup();
