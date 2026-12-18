@@ -5724,13 +5724,13 @@ class AddEmptyRowsView(APIView):
                 ]
             )
 
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
+            last_order = (
+                Row.all_objects.filter(dataset=dataset)
+                .order_by("-order")
+                .values_list("order", flat=True)
+                .first()
             )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            max_order = -1 if last_order is None else last_order
 
             # Create new rows and cells
             for i in range(num_rows):
