@@ -22,6 +22,7 @@ from model_hub.utils.eval_knowledge_base import (
 from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.models import SimulateEvalConfig
+from tfc.utils.tenant_scope import scope_to_accessible_workspace
 
 
 class EvalConfigEditRefused(Exception):
@@ -54,6 +55,25 @@ def visible_eval_template_query(user_organization: Any, workspace: Any) -> Q:
         getattr(user_organization, "id", user_organization),
     )
     return visible_eval_template_q(organization_id or None, workspace)
+
+
+def unknown_eval_group_ids(eval_group_ids, user_organization, workspace):
+    """The ids among ``eval_group_ids`` that name neither a sample eval group
+    nor one of ``user_organization``'s eval groups visible from ``workspace``.
+
+    Empty values are ignored. Another organization's group is reported like an
+    id that does not exist.
+    """
+    wanted = {str(group_id) for group_id in eval_group_ids if group_id}
+    if not wanted:
+        return set()
+    workspace_groups = scope_to_accessible_workspace(
+        EvalGroup.no_workspace_objects.all(), user_organization, workspace
+    )
+    found = EvalGroup.no_workspace_objects.filter(id__in=wanted).filter(
+        Q(is_sample=True) | Q(pk__in=workspace_groups.values("pk"))
+    )
+    return wanted - {str(group_id) for group_id in found.values_list("id", flat=True)}
 
 
 def resolve_eval_templates(

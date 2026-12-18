@@ -323,8 +323,26 @@ class BranchDeviationAnalyzer:
             )
 
             # Find scenario graph for this scenario
+            workspace_filter: dict[str, Any] = (
+                {
+                    "scenario__call_executions__test_execution__run_test__workspace_id": (
+                        call_execution.scenario.workspace_id
+                    )
+                }
+                if call_execution.scenario.workspace_id is not None
+                else {
+                    "scenario__call_executions__test_execution__run_test__workspace__isnull": True
+                }
+            )
             scenario_graph = ScenarioGraph.objects.filter(
-                scenario=call_execution.scenario, is_active=True
+                scenario=call_execution.scenario,
+                organization_id=call_execution.scenario.organization_id,
+                scenario__call_executions__id=call_execution.id,
+                scenario__call_executions__test_execution__run_test__organization_id=(
+                    call_execution.scenario.organization_id
+                ),
+                is_active=True,
+                **workspace_filter,
             ).first()
 
             if scenario_graph:
