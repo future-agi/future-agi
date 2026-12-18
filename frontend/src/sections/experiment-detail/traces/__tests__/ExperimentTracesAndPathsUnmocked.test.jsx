@@ -41,6 +41,7 @@ vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
 import * as generatedApi from "src/generated/api-contracts/api";
 import { endpoints } from "src/utils/axios";
 import { useExperimentRunHeader } from "src/api/develop/experiment-run-traces";
+import ExperimentRunTracesPanel from "src/sections/develop-detail/ExperimentTab/ExperimentRunTracesPanel";
 import PathsView from "src/sections/experiment-detail/paths/PathsView";
 import TracesView from "src/sections/experiment-detail/traces/TracesView";
 
@@ -268,31 +269,237 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
     expect(rows[1]).toHaveTextContent("error");
   });
 
-  it("reads run header via real /model-hub/experiment-runs/{run_id}/ fallback without throwing", async () => {
-    mockGet.mockResolvedValueOnce({
-      data: {
-        status: true,
-        result: {
-          id: "run-9",
-          label: "#9",
-          metadata: { name: "Prompt A" },
-        },
-      },
-    });
+  it("does not request unserved /model-hub/experiment-runs/{run_id}/ when experimentRunRead is absent on dev", () => {
+    expect(generatedApi.experimentRunRead).toBeUndefined();
+    expect(endpoints.develop.experimentRuns.detail).toBeUndefined();
 
     const { result } = renderHook(() => useExperimentRunHeader("run-9"), {
       wrapper: ({ children }) => <TestProviders>{children}</TestProviders>,
     });
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(mockGet).toHaveBeenCalledWith(
-      "/model-hub/experiment-runs/run-9/",
-      expect.anything(),
-    );
-    expect(result.current.data).toEqual({
-      id: "run-9",
-      label: "#9",
-      metadata: { name: "Prompt A" },
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.isFetching).toBe(false);
+    expect(result.current.isError).toBe(false);
+    expect(result.current.data).toBeUndefined();
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+});
+
+describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios endpoints", () => {
+  it("never calls unserved /model-hub/experiment-runs/{run_id}/ and renders empty, unjoined, and populated states without 404 load-error", async () => {
+    expect(generatedApi.experimentRunRead).toBeUndefined();
+    expect(generatedApi.experimentRunTracesList).toBeUndefined();
+    expect(endpoints.develop.experimentRuns.detail).toBeUndefined();
+
+    // 1. Empty state
+    mockGet.mockImplementation((url) => {
+      if (url === "/model-hub/experiment-runs/run-empty/traces/") {
+        return Promise.resolve({
+          data: {
+            status: true,
+            result: {
+              run_id: "run-empty",
+              traces: [],
+              not_joined: [],
+              items_with_trace: 0,
+              limit: 50,
+              offset: 0,
+              has_more: false,
+            },
+          },
+        });
+      }
+      const err = new Error(`Unexpected GET ${url}`);
+      err.response = { status: 404 };
+      return Promise.reject(err);
     });
+
+    render(
+      <TestProviders initialEntries={["/dashboard/develop/ds-1?run=run-empty"]}>
+        <ExperimentRunTracesPanel runId="run-empty" />
+      </TestProviders>,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("No trace of this run is in the trace store yet."),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByText("SDK run run-empty")).toBeInTheDocument();
+    expect(screen.getByTestId("experiment-run-traces-count")).toHaveTextContent(
+      "0 items with a trace",
+    );
+    expect(
+      screen.queryByTestId("experiment-run-traces-error"),
+    ).not.toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledWith(
+      "/model-hub/experiment-runs/run-empty/traces/",
+      expect.objectContaining({
+        params: { limit: 50, offset: 0 },
+      }),
+    );
+
+    cleanup();
+    queryClient.clear();
+    mockGet.mockReset();
+
+    // 2. Unjoined state
+    mockGet.mockImplementation((url) => {
+      if (url === "/model-hub/experiment-runs/run-unjoined/traces/") {
+        return Promise.resolve({
+          data: {
+            status: true,
+            result: {
+              run_id: "run-unjoined",
+              traces: [],
+              not_joined: [
+                {
+                  trace_id: "trace-u1",
+                  example_id: "ex-u1",
+                  trial_number: 1,
+                  item_status: "completed",
+                  trace_run_id: null,
+                  reason: "no_run_id",
+                },
+                {
+                  trace_id: "trace-u2",
+                  example_id: "ex-u2",
+                  trial_number: 1,
+                  item_status: "completed",
+                  trace_run_id: "other-run",
+                  reason: "other_run",
+                },
+              ],
+              items_with_trace: 2,
+              limit: 50,
+              offset: 0,
+              has_more: false,
+            },
+          },
+        });
+      }
+      const err = new Error(`Unexpected GET ${url}`);
+      err.response = { status: 404 };
+      return Promise.reject(err);
+    });
+
+    render(
+      <TestProviders
+        initialEntries={["/dashboard/develop/ds-1?run=run-unjoined"]}
+      >
+        <ExperimentRunTracesPanel runId="run-unjoined" />
+      </TestProviders>,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByTestId("experiment-run-trace-not-joined"),
+      ).toHaveLength(2),
+    );
+    expect(
+      screen.getByTestId("experiment-run-traces-not-joined"),
+    ).toHaveTextContent(/2 recorded traces are not listed/i);
+    expect(
+      screen.queryByTestId("experiment-run-traces-error"),
+    ).not.toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledWith(
+      "/model-hub/experiment-runs/run-unjoined/traces/",
+      expect.objectContaining({
+        params: { limit: 50, offset: 0 },
+      }),
+    );
+
+    cleanup();
+    queryClient.clear();
+    mockGet.mockReset();
+
+    // 3. Populated state
+    mockGet.mockImplementation((url) => {
+      if (url === "/model-hub/experiment-runs/run-pop/traces/") {
+        return Promise.resolve({
+          data: {
+            status: true,
+            result: {
+              run_id: "run-pop",
+              traces: [
+                {
+                  trace_id: "trace-p1",
+                  root_span_id: "root-p1",
+                  example_id: "ex-p1",
+                  trial_number: 1,
+                  item_status: "completed",
+                  trace_run_id: "run-pop",
+                  project_id: "proj-p1",
+                  root_span_name: "experiment.trial",
+                  start_time: null,
+                  span_count: 4,
+                },
+              ],
+              not_joined: [],
+              items_with_trace: 1,
+              limit: 50,
+              offset: 0,
+              has_more: false,
+            },
+          },
+        });
+      }
+      const err = new Error(`Unexpected GET ${url}`);
+      err.response = { status: 404 };
+      return Promise.reject(err);
+    });
+
+    render(
+      <TestProviders initialEntries={["/dashboard/develop/ds-1?run=run-pop"]}>
+        <ExperimentRunTracesPanel runId="run-pop" />
+      </TestProviders>,
+    );
+
+    const rows = await screen.findAllByTestId("experiment-run-trace-row");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveAttribute("data-trace-id", "trace-p1");
+    expect(screen.getByRole("link", { name: "trace-p1" })).toHaveAttribute(
+      "href",
+      "/dashboard/observe/proj-p1/trace/trace-p1",
+    );
+    expect(
+      screen.queryByTestId("experiment-run-traces-error"),
+    ).not.toBeInTheDocument();
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledWith(
+      "/model-hub/experiment-runs/run-pop/traces/",
+      expect.objectContaining({
+        params: { limit: 50, offset: 0 },
+      }),
+    );
+  });
+
+  it("still shows the error state when the traces endpoint itself fails", async () => {
+    mockGet.mockRejectedValueOnce(
+      Object.assign(new Error("Service Unavailable"), {
+        response: { status: 503 },
+      }),
+    );
+
+    render(
+      <TestProviders initialEntries={["/dashboard/develop/ds-1?run=run-err"]}>
+        <ExperimentRunTracesPanel runId="run-err" />
+      </TestProviders>,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByTestId("experiment-run-traces-error"),
+      ).toBeInTheDocument(),
+    );
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledWith(
+      "/model-hub/experiment-runs/run-err/traces/",
+      expect.objectContaining({
+        params: { limit: 50, offset: 0 },
+      }),
+    );
   });
 });

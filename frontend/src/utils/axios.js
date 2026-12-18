@@ -1863,10 +1863,6 @@ export const endpoints = {
         ),
     },
     experimentRuns: {
-      detail: (runId) =>
-        uncontractedApiPath("/model-hub/experiment-runs/{run_id}/", {
-          run_id: runId,
-        }),
       traces: (runId) =>
         uncontractedApiPath("/model-hub/experiment-runs/{run_id}/traces/", {
           run_id: runId,
