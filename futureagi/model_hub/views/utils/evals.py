@@ -168,11 +168,13 @@ def _resolve_preview_examples_for_run(
         else nullcontext()
     )
     with ctx:
-        examples = GroundTruthService.resolve_preview_examples(
-            eval_template=eval_template,
-            eval_inputs=eval_inputs,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
+        examples: list[dict[str, Any]] | None = (
+            GroundTruthService.resolve_preview_examples(
+                eval_template=eval_template,
+                eval_inputs=eval_inputs,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+            )
         )
     if not examples or not playground_call_id:
         return examples
@@ -188,7 +190,8 @@ def _resolve_preview_examples_for_run(
         keeps_recordings = False
     if keeps_recordings:
         return examples
-    return without_urls(examples)
+    sanitized: list[dict[str, Any]] = without_urls(examples)
+    return sanitized
 
 
 def _canonical_playground_output(
