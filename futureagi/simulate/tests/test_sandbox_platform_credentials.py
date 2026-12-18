@@ -160,6 +160,7 @@ _AGENTS: dict[str, dict[str, Any]] = {
         "config": {"agent_name": "support"},
     },
     "retell_chat": {"connector": "retell_chat", "config": {}},
+    "hosted_agent": {"connector": "hosted_agent", "config": {}},
     "auto": {"connector": "auto", "config": {}},
 }
 _LIVEKIT_JOBS = frozenset({"phone", "vapi_phone", "vapi_web", "retell_web"})
@@ -676,8 +677,7 @@ def test_a_launch_sends_only_the_credentials_its_job_needs(
     # A run whose simulated caller uses platform telephony still gets it.
     _assert_simulator_file_holds(handed, expected)
     _assert_harness_key_interim(handed)
-    if mode in ("validation", "reviewed"):
-        _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))
+    _assert_absent(handed, ("AGENTCC_HARNESS_API_KEY",))
 
 
 _STAGED = object()

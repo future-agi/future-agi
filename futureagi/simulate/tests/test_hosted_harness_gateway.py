@@ -5120,9 +5120,23 @@ def test_daytona_launch_uploads_contract_files_and_starts_one_session(
     assert "/run/futureagi/simulator-vertex-sa.json" not in client.sandbox.fs.uploads
     assert client.sandbox.process.sessions == ["alk-harness"]
     assert json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"]) == {}
-    assert json.loads(client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH]) == (
-        simulator_values
+    uploaded_simulator = json.loads(client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
+    assert uploaded_simulator["AGENTCC_API_KEY"] != "harness-virtual-key"
+    assert uploaded_simulator["AGENTCC_API_KEY"].startswith("sk-ephemeral-")
+    assert (
+        uploaded_simulator["ALK_CLAUDE_GATEWAY_API_KEY"]
+        == uploaded_simulator["AGENTCC_API_KEY"]
     )
+    assert {
+        k: v
+        for k, v in uploaded_simulator.items()
+        if k
+        not in {
+            "AGENTCC_API_KEY",
+            "ALK_CLAUDE_GATEWAY_API_KEY",
+            "ALK_SIMULATOR_FUNDING",
+        }
+    } == {k: v for k, v in simulator_values.items() if k != "AGENTCC_API_KEY"}
     assert b"harness-virtual-key" not in (
         client.sandbox.process.session_request.command.encode()
     )

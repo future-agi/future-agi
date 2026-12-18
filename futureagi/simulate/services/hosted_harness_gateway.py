@@ -2085,6 +2085,41 @@ def _mint_ephemeral_sandbox_key(
     return updated, ephemeral.key_id
 
 
+def _require_ephemeral_sandbox_key(
+    simulator_env: dict[str, str],
+    *,
+    run_id: str,
+    ttl_seconds: int | None,
+    extra_models: Iterable[str] = (),
+) -> tuple[dict[str, str], str | None]:
+    """Ensure a launch sandbox never receives the shared platform harness gateway key.
+
+    Requires ``_mint_ephemeral_sandbox_key`` to issue a per-run scoped key whenever
+    ``simulator_env`` carries a gateway key, and fails closed with HTTP 503 if
+    issuance returns ``None``.
+    """
+    has_gateway_key = bool(
+        str(simulator_env.get("AGENTCC_API_KEY") or "").strip()
+        or str(simulator_env.get("ALK_CLAUDE_GATEWAY_API_KEY") or "").strip()
+    )
+    if not has_gateway_key:
+        return simulator_env, None
+    updated, minted_key_id = _mint_ephemeral_sandbox_key(
+        simulator_env,
+        run_id=run_id,
+        ttl_seconds=ttl_seconds,
+        extra_models=extra_models,
+    )
+    if minted_key_id is not None:
+        return updated, minted_key_id
+    raise HostedHarnessError(
+        "sandbox_ephemeral_key_unavailable",
+        "sandbox runs require a per-run ephemeral gateway key; refusing to inject the shared harness key",
+        status_code=503,
+        retryable=True,
+    )
+
+
 def _require_scoped_model_sandbox_env(
     simulator_env: dict[str, str],
     *,
@@ -8111,7 +8146,7 @@ class HostedHarnessGateway:
                         _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL")),
                     )
             else:
-                simulator_env, minted_key_id = _mint_ephemeral_sandbox_key(
+                simulator_env, minted_key_id = _require_ephemeral_sandbox_key(
                     simulator_env,
                     run_id=ephemeral_key_run_id,
                     ttl_seconds=ttl_seconds,

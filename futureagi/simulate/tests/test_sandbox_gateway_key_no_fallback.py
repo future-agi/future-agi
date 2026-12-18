@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import uuid
 from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -89,7 +90,7 @@ class _RecordingClient:
 
     def __init__(self, sandbox: _RecordingSandbox) -> None:
         self.sandbox = sandbox
-        self.specs: list[object] = []
+        self.specs: list[Any] = []
         self.create_calls = 0
 
     def create(self, spec, **_kwargs):
@@ -113,7 +114,7 @@ def _make_gateway(client: _RecordingClient) -> HostedHarnessGateway:
     return gw
 
 
-def _assert_no_shared_key(sandbox: _RecordingSandbox, specs: list[object]) -> None:
+def _assert_no_shared_key(sandbox: _RecordingSandbox, specs: list[Any]) -> None:
     for path, body in sandbox.fs.uploads:
         assert _SHARED_HARNESS_KEY not in body.decode("utf-8", "replace"), path
     for env in sandbox.process.envs:
@@ -185,7 +186,7 @@ def test_authoring_sandbox_uses_reading_token_and_never_shared_key_when_ephemera
     org_id = uuid.uuid4()
 
     with pytest.raises(_StopAuthoring):
-        _make_gateway(client).author(_authoring_job(org_id))
+        _make_gateway(client).author(cast(HostedHarnessJob, _authoring_job(org_id)))
 
     assert sandbox.process.envs
     _assert_no_shared_key(sandbox, client.specs)
@@ -223,7 +224,9 @@ def test_authoring_sandbox_refuses_launch_with_503_when_no_scoped_credential_can
     client = _RecordingClient(sandbox)
 
     with pytest.raises(HostedHarnessError) as exc_info:
-        _make_gateway(client).author(_authoring_job(uuid.uuid4()))
+        _make_gateway(client).author(
+            cast(HostedHarnessJob, _authoring_job(uuid.uuid4()))
+        )
 
     assert exc_info.value.status_code == 503
     assert client.create_calls == 0
@@ -378,6 +381,7 @@ def test_chat_sandboxes_never_fall_back_to_shared_harness_key_when_ephemeral_ret
         conversation=conv_in,
         endpoint_base_url="https://platform.example.com",
     )
+    assert lease_in is not None
     assert lease_in.state == "starting"
     _assert_no_shared_key(sandbox_in, client_in.specs)
     assert sandbox_in.process.envs[-1]["AGENTCC_API_KEY"].startswith(
@@ -404,8 +408,141 @@ def test_chat_sandboxes_never_fall_back_to_shared_harness_key_when_ephemeral_ret
         conversation=job_own.conversation,
         endpoint_base_url="https://platform.example.com",
     )
+    assert lease_own is not None
     assert lease_own.state == "starting"
     _assert_no_shared_key(sandbox_own, client_own.specs)
     assert sandbox_own.process.envs[-1]["AGENTCC_API_KEY"].startswith(
         reading_model_credentials.TOKEN_PREFIX
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("connector", ["retell_chat", "hosted_agent"])
+def test_launch_with_slot_normal_build_refuses_with_503_before_create_when_ephemeral_returns_none(
+    organization, monkeypatch, connector
+):
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        lambda **_kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"] = {"connector": connector, "config": {}, "secret_refs": {}}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"no-fallback-normal-{connector}-503",
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        _make_gateway(client).launch(
+            job, endpoint_base_url="https://platform.example.com"
+        )
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert client.create_calls == 0
+    _assert_no_shared_key(sandbox, client.specs)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("connector", ["retell_chat", "hosted_agent"])
+def test_launch_with_slot_normal_build_uses_ephemeral_key_and_never_shared_key(
+    organization, monkeypatch, connector
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from simulate.services.sandbox_ephemeral_key import EphemeralSandboxKey
+
+    ephemeral_secret = f"sk-ephemeral-run-{connector}"
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        lambda **_kw: EphemeralSandboxKey(
+            run_id="job-test",
+            key_id=f"ek-{connector}",
+            api_key=ephemeral_secret,
+            models=("openai/gpt-4o-mini",),
+            expires_at=timezone.now() + timedelta(hours=1),
+            max_spend_usd=25.0,
+        ),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"] = {"connector": connector, "config": {}, "secret_refs": {}}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key=f"no-fallback-normal-{connector}-ok",
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+
+    attempt = _make_gateway(client).launch(
+        job, endpoint_base_url="https://platform.example.com"
+    )
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    _assert_no_shared_key(sandbox, client.specs)
+    [sim_body] = [b for p, b in sandbox.fs.uploads if p == _SIMULATOR_SECRETS_PATH]
+    sim_env = json.loads(sim_body)
+    assert sim_env["AGENTCC_API_KEY"] == ephemeral_secret
+    assert sim_env["ALK_CLAUDE_GATEWAY_API_KEY"] == ephemeral_secret
+
+
+@pytest.mark.django_db
+def test_launch_with_slot_prove_validation_refuses_with_503_before_create_when_ephemeral_returns_none(
+    organization, monkeypatch
+):
+    monkeypatch.setattr(
+        "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
+        lambda **_kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_capacity.configured_capacity",
+        lambda *_a, **_kw: _CAPACITY,
+    )
+    payload = hosted_job_payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"] = {"connector": "retell_chat", "config": {}, "secret_refs": {}}
+    payload["metadata"] = {"certify_only": True, "scenario_proving": "only"}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key="no-fallback-prove-503",
+    )
+    sandbox = _RecordingSandbox()
+    client = _RecordingClient(sandbox)
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        _make_gateway(client).launch(
+            job, endpoint_base_url="https://platform.example.com"
+        )
+
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert client.create_calls == 0
+    _assert_no_shared_key(sandbox, client.specs)
