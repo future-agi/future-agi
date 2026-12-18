@@ -1784,6 +1784,7 @@ def _source_generation_records(
     attempt_index: int,
     spend: dict[str, Any] | None,
     model: str,
+    at: datetime | None = None,
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     seen_stages: set[str] = set()
@@ -1797,7 +1798,7 @@ def _source_generation_records(
                 )
                 continue
             try:
-                record = _authoring_stage_record(item)
+                record = _authoring_stage_record(item, at=at)
             except HostedHarnessError as exc:
                 logger.error(
                     "source_writer_stage_unpriced generation_id=%s attempt_index=%s code=%s",
@@ -1867,8 +1868,11 @@ def record_source_generation_usage(
     """Price one reviewed-source writer attempt, persist its report, and emit billing events."""
     if is_oss() or not executed:
         return None
-    records = _source_generation_records(generation.id, attempt_index, spend, model)
+    # One read of the clock prices the stages and dates their events.
     recorded_at = timezone.now()
+    records = _source_generation_records(
+        generation.id, attempt_index, spend, model, at=recorded_at
+    )
     total_cost_usd = float(
         sum((Decimal(str(item["cost_usd"])) for item in records), Decimal(0))
     )
@@ -1942,11 +1946,11 @@ def record_source_generation_usage(
 _READING_PURPOSES = frozenset({"agent", "scan"})
 
 
-def _reading_records(spend: dict) -> list[dict]:
+def _reading_records(spend: dict, at: datetime | None = None) -> list[dict]:
     records = [
         record
         for item in spend.get("stages") or []
-        if isinstance(item, dict) and (record := _authoring_stage_record(item))
+        if isinstance(item, dict) and (record := _authoring_stage_record(item, at=at))
     ]
     stages = [record["stage"] for record in records]
     if len(set(stages)) != len(stages):
@@ -2036,7 +2040,9 @@ def record_agent_reading_usage(
             check_id=check_id,
         )
         return None
-    records = _reading_records(spend)
+    # One read of the clock prices every stage and dates every event.
+    recorded_at = timezone.now()
+    records = _reading_records(spend, at=recorded_at)
     if not records:
         return None
     report = {
@@ -2058,7 +2064,7 @@ def record_agent_reading_usage(
                 org_id=str(organization_id),
                 event_type=BillingEventType.HARNESS_AUTHORING,
                 amount=item["credits"],
-                timestamp=timezone.now(),
+                timestamp=recorded_at,
                 properties={
                     "source": "agent_reading",
                     "source_id": str(subject_id),

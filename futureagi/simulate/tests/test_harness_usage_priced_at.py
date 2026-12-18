@@ -15,6 +15,7 @@ import pytest
 
 from simulate.models import HostedHarnessAttempt
 from simulate.services import harness_usage
+from simulate.tests.test_harness_usage import _source_generation
 from simulate.tests.test_harness_usage import (
     hosted_attempt as hosted_attempt,
 )
@@ -115,3 +116,77 @@ def test_builder_turn_is_priced_at_the_turns_start(monkeypatch):
 
     [record] = report["records"]
     assert record["cost_usd"] == USD_2027
+
+
+# Recorders with no attempt to date them price at the instant their events are
+# dated, read once. The pricing clock reads after the price change while the
+# wall clock is still before it, so a price and a date from two clock reads
+# fall either side of it.
+AFTER_THE_CHANGE = datetime(2027, 1, 1, 0, 0, 1, tzinfo=UTC)
+
+
+@pytest.fixture
+def events(monkeypatch):
+    from agentic_eval.core_evals.run_prompt import model_pricing
+    from ee.usage.services import emitter
+
+    emitted = []
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(emitter, "emit", emitted.append)
+    monkeypatch.setattr(model_pricing, "_utcnow", lambda: AFTER_THE_CHANGE)
+    return emitted
+
+
+def _stage(name):
+    return {**STAGE, "stage": name}
+
+
+def _credits_at(stage, at):
+    # Compared with credits from the same conversion, so the result holds
+    # with or without the cloud billing catalogue.
+    return harness_usage._authoring_stage_record(stage, at=at)["credits"]
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_reading_is_priced_at_the_instant_its_events_are_dated(events, settings):
+    settings.HARNESS_AGENT_READING_CHARGE_ENABLED = True
+    stages = [_stage("understand-agent"), _stage("write-checks")]
+
+    harness_usage.record_agent_reading_usage(
+        organization_id=uuid4(),
+        workspace_id=None,
+        subject_id=uuid4(),
+        run_id=uuid4(),
+        purpose="agent",
+        spend={"stages": stages},
+    )
+
+    assert len(events) == 2
+    assert events[0].timestamp == events[1].timestamp
+    for event, stage in zip(events, stages, strict=True):
+        assert event.amount == pytest.approx(_credits_at(stage, event.timestamp))
+    assert _credits_at(stages[0], events[0].timestamp) != _credits_at(
+        stages[0], AFTER_THE_CHANGE
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_a_source_generation_is_priced_at_the_instant_its_events_are_dated(
+    events, hosted_attempt
+):
+    job = hosted_attempt.attempt.job
+    stage = _stage("reviewed-append")
+
+    harness_usage.record_source_generation_usage(
+        _source_generation(job),
+        job,
+        attempt_index=1,
+        spend={"stages": [stage]},
+        model="gemini-3.7-flash",
+    )
+
+    (event,) = events
+    assert event.amount == pytest.approx(_credits_at(stage, event.timestamp))
+    assert _credits_at(stage, event.timestamp) != _credits_at(stage, AFTER_THE_CHANGE)
