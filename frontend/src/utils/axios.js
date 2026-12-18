@@ -2899,9 +2899,7 @@ export const endpoints = {
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
     testPlaygroundStream: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", {
-        id,
-      }),
+      apiPath("/agentcc/gateways/{id}/test-playground-stream/", { id: id }),
     managedModels: apiPath("/agentcc/managed-models/"),
     managedModelsCatalog: apiPath("/agentcc/managed-models/catalog/"),
     toggleGuardrail: (id) =>
