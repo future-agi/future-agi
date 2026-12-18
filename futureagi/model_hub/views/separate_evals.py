@@ -9266,7 +9266,11 @@ class EvalPlayGroundAPIView(APIView):
                 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                     resolve_session_fields,
                 )
-                from tracer.utils.eval import _process_session_mapping
+                from tracer.utils.eval import (
+                    SessionMappingLimitExceededError,
+                    _process_session_mapping,
+                    bounded_session_mapping_scope,
+                )
 
                 # Resolve the session identity from CH (Slice D, DESIGN §5 /
                 # PG_ORM_READ_MIGRATION) and build an UNSAVED ``TraceSession``
@@ -9331,12 +9335,32 @@ class EvalPlayGroundAPIView(APIView):
                     # trace id path above decides its trace context; the
                     # trace row's own fields are served as they are. A failed
                     # evidence read hands nothing over.
-                    with span_recordings_withheld(org):
+                    with (
+                        span_recordings_withheld(org),
+                        bounded_session_mapping_scope(),
+                    ):
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
                             _ss_for_mapping,
                             template_id,
                         )
+                except SessionMappingLimitExceededError as exc:
+                    logger.warning(
+                        "eval_playground_session_mapping_limit_exceeded",
+                        error_code=exc.code,
+                        resource=exc.resource,
+                        limit=exc.limit,
+                    )
+                    return self._gm.custom_error_response(
+                        drf_status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        {
+                            "message": str(exc),
+                            "error_code": exc.code,
+                            "resource": exc.resource,
+                            "limit": exc.limit,
+                        },
+                        code=exc.code,
+                    )
                 except ValueError as ve:
                     logger.warning(
                         "eval_playground_session_mapping_failed",

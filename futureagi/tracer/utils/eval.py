@@ -5,7 +5,7 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -4685,11 +4685,16 @@ def _ordered_trace_spans(trace: Trace) -> list:
     else:
         # Pinned to the trace's project: spans of another project can name the
         # same trace id.
-        spans = list(
-            trace.observation_spans.filter(project_id=trace.project_id).order_by(
-                "start_time", "id"
-            )
+        qs = trace.observation_spans.filter(project_id=trace.project_id).order_by(
+            "start_time", "id"
         )
+        budget = _session_mapping_budget.get()
+        if budget is not None:
+            remaining = max(0, budget.max_spans - budget.spans_loaded)
+            spans = list(qs[: remaining + 1])
+        else:
+            spans = list(qs)
+    _record_session_span_budget(memo_key, len(spans))
     _prime_span_attributes_gate(spans, trace=trace)
     if memo is not None:
         memo[memo_key] = spans
@@ -4845,6 +4850,97 @@ def _resolve_trace_path(trace: Trace, path: str):
 # ``per_trace_root_span_start_times`` + a ``get_trace`` per trace each time.
 # Default None = no active scope → always recompute (behaviour outside the
 # wrapper is unchanged).
+# Per-request bounds for interactive eval-playground session mapping.
+# Caps both the trace list (preventing unbounded per-trace stub/ClickHouse
+# ``get_trace`` reads) and cumulative spans loaded across traces in one
+# request. Enforced only when ``bounded_session_mapping_scope`` is active.
+PLAYGROUND_SESSION_MAPPING_MAX_TRACES = 200
+PLAYGROUND_SESSION_MAPPING_MAX_SPANS = SESSION_CONTEXT_SPAN_READ_CAP
+
+
+class SessionMappingLimitExceededError(Exception):
+    """Raised when a bounded session-mapping request exceeds trace or span caps."""
+
+    def __init__(self, *, resource: str, limit: int, actual: int) -> None:
+        self.resource = resource
+        self.limit = limit
+        self.actual = actual
+        self.code = (
+            "session_mapping_trace_limit_exceeded"
+            if resource == "traces"
+            else "session_mapping_span_limit_exceeded"
+        )
+        super().__init__(
+            f"Session mapping supports at most {limit} {resource} per request."
+        )
+
+
+@dataclass
+class _SessionMappingBudget:
+    max_traces: int
+    max_spans: int
+    spans_loaded: int = 0
+    seen_trace_keys: set[str] = field(default_factory=set)
+
+
+_session_mapping_budget: ContextVar[_SessionMappingBudget | None] = ContextVar(
+    "eval_session_mapping_budget", default=None
+)
+
+
+@contextmanager
+def bounded_session_mapping_scope(
+    *,
+    max_traces: int = PLAYGROUND_SESSION_MAPPING_MAX_TRACES,
+    max_spans: int = PLAYGROUND_SESSION_MAPPING_MAX_SPANS,
+):
+    """Bound trace count, per-trace stub reads, and cumulative spans loaded
+    during a single session-mapping request, while memoizing trace/span reads
+    across all keys in the mapping."""
+    budget_token = _session_mapping_budget.set(
+        _SessionMappingBudget(max_traces=max_traces, max_spans=max_spans)
+    )
+    traces_memo_token = (
+        _session_traces_memo.set({}) if _session_traces_memo.get() is None else None
+    )
+    span_memo_token = (
+        _trace_span_memo.set({}) if _trace_span_memo.get() is None else None
+    )
+    try:
+        yield
+    finally:
+        if span_memo_token is not None:
+            _trace_span_memo.reset(span_memo_token)
+        if traces_memo_token is not None:
+            _session_traces_memo.reset(traces_memo_token)
+        _session_mapping_budget.reset(budget_token)
+
+
+def _check_session_trace_budget(trace_count: int) -> None:
+    budget = _session_mapping_budget.get()
+    if budget is not None and trace_count > budget.max_traces:
+        raise SessionMappingLimitExceededError(
+            resource="traces",
+            limit=budget.max_traces,
+            actual=trace_count,
+        )
+
+
+def _record_session_span_budget(trace_key: str, span_count: int) -> None:
+    budget = _session_mapping_budget.get()
+    if budget is None:
+        return
+    if trace_key not in budget.seen_trace_keys:
+        budget.seen_trace_keys.add(trace_key)
+        budget.spans_loaded += span_count
+    if budget.spans_loaded > budget.max_spans:
+        raise SessionMappingLimitExceededError(
+            resource="spans",
+            limit=budget.max_spans,
+            actual=budget.spans_loaded,
+        )
+
+
 _session_traces_memo: ContextVar[dict | None] = ContextVar(
     "eval_session_traces_memo", default=None
 )
@@ -4887,6 +4983,8 @@ def _session_traces_ch(trace_session) -> list:
         raise EvalTelemetryReadError(
             "Evaluation session traces could not be loaded from ClickHouse."
         ) from e
+
+    _check_session_trace_budget(len(_trace_ids))
 
     try:
         with get_reader() as reader:
@@ -4992,6 +5090,8 @@ def _resolve_session_path(trace_session: TraceSession, path: str):
                     _trace_ids = reader.session_trace_ids(
                         str(_project_id), str(_session_id)
                     )
+
+            _check_session_trace_budget(len(_trace_ids))
 
             root_start = (
                 # Earliest-root-span ordering stays a PG correlated Subquery; the
