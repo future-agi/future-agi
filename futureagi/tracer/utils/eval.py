@@ -3896,6 +3896,28 @@ def evaluate_observation_span_observe(
         return False
 
 
+def _save_eval_status(observation_span, eval_status) -> None:
+    """Save the span's ``eval_status`` and mirror the change to ClickHouse
+    ``spans`` after commit (span_writer). Only the status is written, so a
+    span deleted or edited while its evals ran keeps that change. A span read
+    from ClickHouse is not saved to Postgres (eval_loader), so its stored row
+    does not change and is not sent again."""
+    from tracer.services.clickhouse.v2 import span_writer
+
+    mirror = span_writer.span_dual_write_enabled()
+    before = span_writer.stored_span_rows([observation_span.id]) if mirror else []
+    observation_span.eval_status = eval_status
+    observation_span.save(update_fields=["eval_status", "updated_at"])
+    if mirror:
+        # The status never moves the span's key, so a pre-image that could
+        # not be read only makes the row count as changed.
+        rows = span_writer.changed_span_rows(
+            span_writer.stored_span_rows([observation_span.id]) or [], before or []
+        )
+        if rows:
+            transaction.on_commit(lambda: span_writer.mirror_spans_to_clickhouse(rows))
+
+
 @temporal_activity(
     # Same rationale as the two activities above — tag-triggered rerun
     # also benefits from idempotent retries.
@@ -3934,8 +3956,7 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
             return
         if not _span_trace_belongs_to_span_org(observation_span):
             _log_span_trace_outside_organization(observation_span)
-            observation_span.eval_status = StatusType.FAILED.value
-            observation_span.save()
+            _save_eval_status(observation_span, StatusType.FAILED.value)
             return
 
         if isinstance(eval_tags, str):
@@ -4004,16 +4025,14 @@ def eval_observation_span_runner(observation_span_id, eval_tags):
 
         # TODO(tech-debt): Setting eval_status on the span is lossy — it collapses
         # N eval results into one flag. Should be derived from EvalLogger rows instead.
-        observation_span.eval_status = StatusType.COMPLETED.value
-        observation_span.save()
+        _save_eval_status(observation_span, StatusType.COMPLETED.value)
     except Exception as e:
         _log_failure_class("eval_observation_span_runner_failed", e)
         if observation_span is None:
             # The span did not load, so there is nothing to mark failed. Raise
             # the load error so the activity retries it.
             raise
-        observation_span.eval_status = StatusType.FAILED.value
-        observation_span.save()
+        _save_eval_status(observation_span, StatusType.FAILED.value)
 
 
 def score_evals(evals: list):
