@@ -1,6 +1,6 @@
 {
   "source": "Backend merge queue run 45032967860 (a merge group, an oss run), artifact backend-runtime-skips, 22 Nov 2026",
-  "total": 1818,
+  "total": 1815,
   "pairs": [
     {
       "file": "model_hub/tests/test_annotation_e2e_gaps.py",
@@ -46,11 +46,6 @@
       "file": "tracer/tests/test_annotation_value_predicate_parity.py",
       "reason": "Skipped: could not import 'chdb': No module named 'chdb'",
       "tests": 108
-    },
-    {
-      "file": "tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py",
-      "reason": "Skipped: no Organization in pg-test for the Site-2 fixture",
-      "tests": 3
     },
     {
       "file": "tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py",
