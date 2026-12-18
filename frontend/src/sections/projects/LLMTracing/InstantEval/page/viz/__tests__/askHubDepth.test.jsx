@@ -420,13 +420,15 @@ describe("AskPatterns in the hub", () => {
   it("opens the margin of error from the keyboard", async () => {
     const user = userEvent.setup();
     renderHub();
-    const text = outageRow().querySelector("[title^='Margin of error']");
+    const text = outageRow().querySelector("[title*='Margin of error']");
     for (let i = 0; i < 40 && document.activeElement !== text; i += 1)
       // eslint-disable-next-line no-await-in-loop
       await user.tab();
     expect(text).toHaveFocus();
+    // The row's whole answer text first (its column is cut to its width),
+    // then the margin of error.
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      /^Margin of error ±\d+ points/,
+      /^\d+% .+ · \d+ of \d+ · Margin of error ±\d+ points/,
     );
   });
 
@@ -452,16 +454,17 @@ describe("AskPatterns in the hub", () => {
 
   it("gives the margin of error for the group's size at the run's share", () => {
     renderHub();
-    const text = outageRow().querySelector("[title^='Margin of error']");
+    const text = outageRow().querySelector("[title*='Margin of error']");
     const share = noShare();
     const points = Math.round(
       1.96 * Math.sqrt((share * (1 - share)) / SURE_OUTAGE_COUNT) * 100,
     );
     // 36 of 36 is no surer than 36 rows can be.
     expect(points).toBeGreaterThan(10);
-    expect(text).toHaveAttribute(
-      "title",
-      `Margin of error ±${points} points · show these ${SURE_OUTAGE_COUNT} sessions in the table below`,
+    expect(text.getAttribute("title")).toMatch(
+      new RegExp(
+        ` of ${SURE_OUTAGE_COUNT} · Margin of error ±${points} points · show these ${SURE_OUTAGE_COUNT} sessions in the table below$`,
+      ),
     );
   });
 

@@ -325,13 +325,15 @@ function HubPatternRow({
   const sure = Math.abs(pattern.rate - overall) > margin;
   const label = groupLabel(pattern.where);
   const count = pattern.select.count;
+  // The answer column is cut to its width: its whole text leads the tip.
+  const answer = `${formatShare(pattern.rate)} ${pattern.label} · ${formatCount(pattern.k)} of ${formatCount(pattern.n)}`;
   return (
     <Box component="li" data-pattern={pattern.key} sx={{ listStyle: "none" }}>
       <Tooltip
         arrow
         describeChild
         placement="top-start"
-        title={`Margin of error ±${Math.round(margin * 100)} points · show these ${formatCount(count)} ${noun} in the table below`}
+        title={`${answer} · Margin of error ±${Math.round(margin * 100)} points · show these ${formatCount(count)} ${noun} in the table below`}
       >
         <ButtonBase
           onClick={() => {
