@@ -3987,10 +3987,7 @@ export const agentPlaygroundGraphsVersionsNodesTestRunCreateBodyInputsDefault =
 
 export const AgentPlaygroundGraphsVersionsNodesTestRunCreateBody = zod.object({
   inputs: zod
-    .record(
-      zod.string(),
-      zod.object({}).passthrough().describe("Any valid JSON value."),
-    )
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .default(agentPlaygroundGraphsVersionsNodesTestRunCreateBodyInputsDefault),
 });
 
@@ -4006,7 +4003,7 @@ export const AgentPlaygroundGraphsVersionsNodesTestRunCreateResponse =
       ),
     result: zod.object({
       ok: zod.boolean(),
-      output: zod.object({}).passthrough(),
+      output: zod.looseObject({}),
       error: zod.string().min(1),
       stdout: zod.string(),
       stderr: zod.string(),
