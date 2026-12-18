@@ -36,6 +36,12 @@ const ASK_RAIL_WIDTH = 320;
 const SEARCH_DEBOUNCE_MS = 250;
 // What the rail shows with nothing asked yet, as the `empty` preview.
 const NO_HISTORY = { runs: [], isLoading: false, isError: false };
+// The rail's own loading and error states, as the ?state= previews show.
+const PREVIEW_HISTORY = {
+  empty: NO_HISTORY,
+  loading: { runs: [], isLoading: true, isError: false },
+  error: { runs: [], isLoading: false, isError: true, error: null },
+};
 
 // The first question's answers as a thin bar, with the rows Jev couldn't
 // answer hatched in red at its end.
@@ -424,8 +430,11 @@ export default function AskRail({
   onRecreate,
   openProgress,
   empty = false,
+  preview = null,
 }) {
   const { inHub } = useInsightsHub();
+  // A ?state= preview shows the rail's own state instead of its history.
+  const previewed = PREVIEW_HISTORY[empty ? "empty" : preview] || null;
   const [search, setSearch] = useState("");
   // The hub's rail is titled Questions, and its toggle says so.
   const showLabel = inHub ? "Show questions" : "Show past questions";
@@ -436,10 +445,10 @@ export default function AskRail({
     return () => clearTimeout(timer);
   }, [search]);
   const fetched = useInstantEvalHistory(projectId, configsById, {
-    enabled: !collapsed && !empty,
+    enabled: !collapsed && !previewed,
     search: query,
   });
-  const history = empty ? NO_HISTORY : fetched;
+  const history = previewed || fetched;
   const now = useNow(history.runs.some(isLiveRun));
   const groups = useMemo(() => {
     const out = [];
@@ -718,4 +727,6 @@ AskRail.propTypes = {
   openProgress: PropTypes.object,
   // Shows the rail with nothing asked yet (the ?state=empty preview).
   empty: PropTypes.bool,
+  // The ?state=loading or ?state=error preview: the rail's own state.
+  preview: PropTypes.oneOf(["loading", "error", null]),
 };

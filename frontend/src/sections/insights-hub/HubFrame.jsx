@@ -994,7 +994,21 @@ export default function HubFrame({
               }
               actions={
                 <>
-                  {topicsOn && projectId && autoRefresh && <HubAutoRefresh />}
+                  {topicsOn &&
+                    (projectId && autoRefresh ? (
+                      <HubAutoRefresh />
+                    ) : (
+                      // Its place kept where it isn't offered (no project,
+                      // or one that can't be shown), so the picker and the
+                      // pills keep their place from page to page.
+                      <Box
+                        aria-hidden="true"
+                        data-testid="hub-auto-refresh-slot"
+                        sx={{ visibility: "hidden", pointerEvents: "none" }}
+                      >
+                        <HubAutoRefresh />
+                      </Box>
+                    ))}
                   <ProjectPicker
                     projectId={projectId}
                     activeTab={activeTab}

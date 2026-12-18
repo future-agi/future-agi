@@ -79,6 +79,11 @@ import {
 //   ?state=empty                    in the hub: nothing asked yet (a preview)
 const RAIL_KEY = "ask-rail-collapsed";
 const PREVIEW_PARAM = "state";
+// What the page reads of its history in the loading and error previews.
+const PREVIEW_LATEST = {
+  loading: { runs: [], isLoading: true, isError: false },
+  error: { runs: [], isLoading: false, isError: true, error: null },
+};
 // Below this width the rail and the charts don't fit side by side.
 const RAIL_FITS_WIDTH = 1440;
 const UNIT_CHOICES = ["traces", "spans", "sessions", "users"];
@@ -361,9 +366,14 @@ export default function AskPage() {
   // With nothing chosen, open the most recent run. In the hub, ?state=empty
   // previews a project with nothing asked yet: no history, so no run opens.
   const previewEmpty = inHub && searchParams.get(PREVIEW_PARAM) === "empty";
-  const latest = useInstantEvalHistory(observeId, configsById, {
-    enabled: !runId && !isNew && !previewEmpty,
+  // ?state=loading and ?state=error preview Ask's own loading and error
+  // states, in its rail and its pane.
+  const previewState = inHub ? searchParams.get(PREVIEW_PARAM) : null;
+  const preview = PREVIEW_LATEST[previewState] || null;
+  const fetchedLatest = useInstantEvalHistory(observeId, configsById, {
+    enabled: !runId && !isNew && !previewEmpty && !preview,
   });
+  const latest = preview || fetchedLatest;
   const latestId = previewEmpty ? undefined : latest.runs[0]?.taskId;
   useEffect(() => {
     if (runId || isNew || !latestId) return;
@@ -817,6 +827,7 @@ export default function AskPage() {
           selectedId={isNew ? null : runId}
           selectedQuestion={questionParam}
           empty={previewEmpty}
+          preview={preview ? previewState : null}
           openProgress={openProgress}
           collapsed={collapsed}
           onToggle={toggleRail}

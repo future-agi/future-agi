@@ -26,6 +26,7 @@ import {
 import { forgetProject, rememberProject } from "./hubContext";
 import { useTopicsTabFlag } from "src/sections/topics/topicsTabFlag";
 import {
+  HUB_TABS,
   defaultHubTab,
   hubPath,
   hubTabsFor,
@@ -148,8 +149,14 @@ export default function InsightsHubPage() {
 
   if (!topicsKnown && (!requestedTab || requestedTab === "topics"))
     return <Loader />;
-  if (preview === "loading") return frame(shownTab, <Loader />);
-  if (preview === "error") {
+  // Once the project has loaded, Ask and Reports preview their own loading
+  // and error states (their rail's skeleton, their error panel); the hub's
+  // stand in for Topics and while the project loads.
+  const tabPreviews =
+    Boolean(project) &&
+    (requestedTab === HUB_TABS.ASK || requestedTab === HUB_TABS.REPORTS);
+  if (preview === "loading" && !tabPreviews) return frame(shownTab, <Loader />);
+  if (preview === "error" && !tabPreviews) {
     return frame(
       shownTab,
       <ErrorState title="Could not load this project" onRetry={refetch} />,
