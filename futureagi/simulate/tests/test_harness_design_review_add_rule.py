@@ -8,10 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from simulate.services.hosted_harness import HostedHarnessError
 
 from simulate.services import harness_design_contract as contract_svc
 from simulate.services import harness_design_review as review_svc
-from simulate.services.hosted_harness import HostedHarnessError
 
 
 def _sample_proposal() -> dict:
@@ -211,3 +211,35 @@ def test_design_edit_request_serializer_allows_add_rule_and_rejects_invalid():
     )
     assert not bad_edit_no_id.is_valid()
     assert "id" in bad_edit_no_id.errors
+
+
+def test_add_rule_ignores_caller_supplied_id_and_avoids_collision():
+    job = _make_job()
+    _add_edit(
+        job,
+        op="add",
+        kind="rule",
+        item_id="rule-1",
+        text="Confirm shipping address before reshipping.",
+    )
+
+    review = job.payload["metadata"][review_svc.REVIEW_KEY]
+    edit = review["edits"][0]
+    assert edit["id"] != "rule-1"
+    assert edit["id"].startswith("rule-added-")
+
+    effective = review_svc._effective(review["proposal"], review["edits"])
+    assert [r["text"] for r in effective["rules"]] == [
+        "Greet the caller.",
+        "Confirm shipping address before reshipping.",
+    ]
+
+    contract = {
+        "hard_constraints": ["Greet the caller."],
+        "real_use_cases": ["Check an order."],
+    }
+    updated = contract_svc.apply_edits_to_contract(contract, review["edits"])
+    assert updated["hard_constraints"] == [
+        "Greet the caller.",
+        "Confirm shipping address before reshipping.",
+    ]

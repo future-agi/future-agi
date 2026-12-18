@@ -13,8 +13,9 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-
 from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
+from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
+
 from simulate.services.harness_design_contract import (
     apply_edits_to_contract,
     build_proposal,
@@ -22,7 +23,6 @@ from simulate.services.harness_design_contract import (
     merge_untestable_rules,
     normalize_untestable_rule,
 )
-from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
 if TYPE_CHECKING:
     from accounts.models.user import User
@@ -1209,9 +1209,9 @@ def add_edit(
         locked, review = _locked(job)
         _require_open(review)
         resolved_id = (
-            str(item_id).strip()
-            if item_id
-            else (f"rule-added-{uuid.uuid4().hex[:12]}" if op == "add" else "")
+            f"rule-added-{uuid.uuid4().hex[:12]}"
+            if op == "add"
+            else str(item_id).strip()
         )
         record: dict[str, Any] = {"op": op, "kind": kind, "id": resolved_id}
         if op in ("edit", "add"):
