@@ -472,12 +472,17 @@ func (db *ModelDB) pricingAt(id string, at time.Time) PricingInfo {
 }
 
 func TestSetPricingClockNilRestoresTheDefaultClock(t *testing.T) {
-	fixed := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	// Neither the wall clock nor the clock sweep's 2027-01-01 (build tag
+	// pricing_clock_2027) reads this.
+	fixed := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	restore := SetPricingClock(func() time.Time { return fixed })
 	defer restore()
 	restoreNil := SetPricingClock(nil)
 	defer restoreNil()
-	if got := Now(); got.Equal(fixed) {
-		t.Fatalf("Now() = %v after SetPricingClock(nil), want the default clock", got)
+	before := defaultPricingClock()
+	got := Now()
+	after := defaultPricingClock()
+	if got.Equal(fixed) || got.Before(before) || got.After(after) {
+		t.Fatalf("Now() = %v after SetPricingClock(nil), want the default clock (between %v and %v)", got, before, after)
 	}
 }
