@@ -200,8 +200,8 @@ def _version_events(project, configs, start, end) -> list[dict]:
     single = [template_id for template_id, n in counts.items() if n == 1]
     alone = earlier.filter(eval_template_id__in=single)
     previous = {
-        row["eval_template_id"]: str(row["id"])
-        for row in alone.values("id", "eval_template_id")
+        row["eval_template_id"]: (str(row["id"]), row["version_number"])
+        for row in alone.values("id", "eval_template_id", "version_number")
     }
     found: list[dict] = []
     for version in made:
@@ -211,6 +211,7 @@ def _version_events(project, configs, start, end) -> list[dict]:
             # anything was scored.
             continue
         number = version["version_number"]
+        before = previous.get(template_id)
         for config in by_template[template_id]:
             found.append(
                 _event(
@@ -219,9 +220,11 @@ def _version_events(project, configs, start, end) -> list[dict]:
                     version["created_at"],
                     f"{config['name']} v{number}",
                     f"{config['id']}:{new}",
-                    old_version_id=previous.get(template_id),
+                    old_version_id=before[0] if before else None,
                     new_version_id=new,
                     version=number,
+                    # The version a revert goes back to, as its menu names it.
+                    old_version=before[1] if before else None,
                 )
             )
     return found

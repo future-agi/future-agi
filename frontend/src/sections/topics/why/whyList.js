@@ -246,17 +246,30 @@ const isFiniteNumber = (value) =>
 
 /**
  * Whether a snapshot read a number moving: a change with a size and the
- * level before it, not normal ups and downs. A run that found no readings,
- * too few to compare, or no span inside its filters read none.
+ * level before it, not normal ups and downs, or a change it named as the
+ * cause or a part of one. A run that found no readings, too few to
+ * compare, or no span inside its filters read none.
  */
 export function readMove(snapshot) {
-  const change = snapshot?.result?.change;
-  if (!change || change.is_noise) return false;
-  return (
-    isFiniteNumber(change.onset?.delta) &&
-    isFiniteNumber(change.segments?.[0]?.mean)
+  const result = snapshot?.result;
+  const change = result?.change;
+  if (change && !change.is_noise) {
+    if (
+      isFiniteNumber(change.onset?.delta) &&
+      isFiniteNumber(change.segments?.[0]?.mean)
+    ) {
+      return true;
+    }
+  }
+  // A run that named a cause, or a part of one, found a number that moved.
+  if (isText(result?.cause_event_id)) return true;
+  return (Array.isArray(result?.sources) ? result.sources : []).some((row) =>
+    NAMING_STATES.has(row?.state),
   );
 }
+
+// The strip's states that name a change as what moved the number.
+const NAMING_STATES = new Set(["cause", "partly"]);
 
 /**
  * The list's rows by group, each in the list's order (newest first):

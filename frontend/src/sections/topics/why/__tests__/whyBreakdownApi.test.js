@@ -1623,6 +1623,7 @@ describe("the hand-off seeds", () => {
           topic_id: "t1",
           lens: "want",
           name: "Refund status",
+          higher_is_better: true,
         },
       },
     });

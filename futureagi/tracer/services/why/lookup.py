@@ -885,6 +885,19 @@ def _reads_move(change) -> bool:
     return _number(onset.get("delta")) and _number(first.get("mean"))
 
 
+def _names_cause(row: dict) -> bool:
+    """Whether a snapshot named a change as the cause, or a part of one: it
+    found a number that moved."""
+    if row.get("result__cause_event_id"):
+        return True
+    sources = row.get("result__sources")
+    rows = sources if isinstance(sources, list) else []
+    return any(
+        isinstance(source, dict) and source.get("state") in NAMING_STATES
+        for source in rows
+    )
+
+
 def moved_numbers(project, now: datetime) -> int:
     """How many numbers moved this week, as What changed this week's
     "Moved your numbers" counts its cards: the project's completed
@@ -893,7 +906,13 @@ def moved_numbers(project, now: datetime) -> int:
     not normal ups and downs and that read a number moving (a change with
     a size and a level before it). One read of those few fields."""
     since = now - MOVED_SINCE
-    fields = ("result__family", "result__change", "request__window__end")
+    fields = (
+        "result__family",
+        "result__change",
+        "result__cause_event_id",
+        "result__sources",
+        "request__window__end",
+    )
     rows = (
         WhyExplanation.no_workspace_objects.filter(
             project=project, status=COMPLETED, created_at__gte=since
@@ -904,9 +923,13 @@ def moved_numbers(project, now: datetime) -> int:
     count = 0
     for row in rows:
         change = row.get("result__change")
-        if row.get("result__family") == explain.NOISE or not _reads_move(change):
+        if row.get("result__family") == explain.NOISE:
             continue
-        at = _utc(change["onset"].get("t")) or _utc(row.get("request__window__end"))
+        moved = _reads_move(change)
+        if not moved and not _names_cause(row):
+            continue
+        onset = change.get("onset") if moved else None
+        at = _utc((onset or {}).get("t")) or _utc(row.get("request__window__end"))
         if at is not None and at >= since:
             count += 1
     return count

@@ -2049,8 +2049,10 @@ describe("oddsTiles", () => {
     expect(tile("USD", -20.34, 22.69)).toBe("$0–$22.69");
     expect(tile("spans", -4667.8, 5207)).toBe("0–5,207");
     expect(tile("%", -3, 104)).toBe("0%–100%");
-    // A unit that can go below zero keeps its range.
-    expect(tile("", -3, 4)).toBe("−3–4");
+    // A unit that can go below zero keeps its range, written with "to" so
+    // the minus never reads as part of a dash.
+    expect(tile("", -3, 4)).toBe("−3 to 4");
+    expect(tile("", 1, 4)).toBe("1–4");
   });
 });
 

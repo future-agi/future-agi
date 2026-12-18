@@ -1099,7 +1099,7 @@ def _no_data(found: dict) -> dict:
         "confidence": None,
         "confidence_capped_by": [],
         "verdict": {
-            **found["verdict"],
+            **(found.get("verdict") or {}),
             "headline": NO_DATA_HEADLINE,
             "sentence": sentence,
         },

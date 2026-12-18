@@ -4167,7 +4167,12 @@ export function revertEvalOffer(result) {
   }
   const label = isText(event.label) ? event.label.trim() : "";
   const name = label.replace(EVAL_VERSION_TAIL, "");
-  return { name: name || "the eval", label };
+  // The menu names the version it goes back to ("Revert to v3") when the
+  // change says which; an older snapshot does not.
+  const back = Number(diff.old_version);
+  const action =
+    Number.isInteger(back) && back > 0 ? `Revert to v${back}` : "Revert eval";
+  return { name: name || "the eval", label, action };
 }
 
 /**

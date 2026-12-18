@@ -185,11 +185,14 @@ def test_a_new_default_version_in_the_window_is_an_event(
     assert event["origin"] == "from Evals"
     assert event["ref"] == f"{config.id}:{v4.id}"
     assert event["ramp"] is None
+    # The version before is named by its number too, so a revert can say
+    # "Revert to v3".
     assert event["diff"] == {
         "config_id": str(config.id),
         "old_version_id": str(v3.id),
         "new_version_id": str(v4.id),
         "version": 4,
+        "old_version": 3,
     }
 
 
