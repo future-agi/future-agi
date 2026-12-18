@@ -1,6 +1,7 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
+from agent_playground.views.code_execution import CodeNodeTestRunView
 from agent_playground.views.dataset_link import GraphDatasetViewSet
 from agent_playground.views.graph import GraphViewSet
 from agent_playground.views.graph_execution import GraphExecutionViewSet
@@ -151,6 +152,11 @@ urlpatterns = [
         "graphs/<uuid:pk>/versions/<uuid:version_id>/nodes/<uuid:node_id>/possible-edge-mappings/",
         node_possible_mappings,
         name="node-possible-edge-mappings",
+    ),
+    path(
+        "graphs/<uuid:pk>/versions/<uuid:version_id>/nodes/<uuid:node_id>/test-run/",
+        CodeNodeTestRunView.as_view(),
+        name="graph-version-node-test-run",
     ),
     # ── Port update ──────────────────────────────────────────────────
     path(
