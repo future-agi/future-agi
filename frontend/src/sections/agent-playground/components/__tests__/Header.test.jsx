@@ -57,6 +57,10 @@ vi.mock("../AgentName", () => ({
   ),
 }));
 
+vi.mock("../AgentSettingsButton", () => ({
+  default: () => <button data-testid="agent-settings-button" />,
+}));
+
 vi.mock("src/sections/workbench/createPrompt/SharedStyledComponents", () => ({
   DraftBadge: ({ children }) => (
     <span data-testid="draft-badge">{children}</span>
@@ -117,6 +121,28 @@ describe("Header", () => {
     expect(screen.getByTestId("agent-name")).toHaveTextContent("My Agent");
   });
 
+  it("shows the agent settings button once the agent is loaded", () => {
+    useAgentPlaygroundStore.setState({
+      currentAgent: { id: "g1", name: "My Agent" },
+      nodes: [],
+      edges: [],
+    });
+    renderHeader();
+    expect(screen.getByTestId("agent-settings-button")).toBeInTheDocument();
+  });
+
+  it("hides the agent settings button before the agent is loaded", () => {
+    useAgentPlaygroundStore.setState({
+      currentAgent: null,
+      nodes: [],
+      edges: [],
+    });
+    renderHeader();
+    expect(
+      screen.queryByTestId("agent-settings-button"),
+    ).not.toBeInTheDocument();
+  });
+
   it("renders skeleton when agent name is not available", () => {
     useAgentPlaygroundStore.setState({
       currentAgent: { id: "g1", name: null },
@@ -174,7 +200,9 @@ describe("Header", () => {
     const { container } = renderHeader();
     const headerBar = container.firstElementChild;
     expect(window.getComputedStyle(headerBar).flexWrap).toBe("wrap");
-    expect(screen.getByRole("button", { name: /save agent/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /save agent/i }),
+    ).toBeInTheDocument();
   });
 
   // ---- handleSaveClick ----

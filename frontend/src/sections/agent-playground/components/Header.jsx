@@ -3,6 +3,7 @@ import React from "react";
 import BackButton from "../../develop-detail/Common/BackButton";
 import { useNavigate, useLocation } from "react-router";
 import AgentName from "./AgentName";
+import AgentSettingsButton from "./AgentSettingsButton";
 import {
   useAgentPlaygroundStoreShallow,
   useWorkflowRunStoreShallow,
@@ -156,6 +157,7 @@ export default function Header() {
           Docs
         </Button>
         */}
+        {currentAgent?.id && <AgentSettingsButton />}
         <CustomTooltip
           show={!canEditAgent}
           type=""

@@ -9,6 +9,7 @@ from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.serializers.graph import (
     BulkDeleteSerializer,
+    GraphCreateResponseSerializer,
     GraphCreateSerializer,
     GraphDetailSerializer,
     GraphListSerializer,
@@ -133,6 +134,12 @@ class TestGraphListSerializer:
         assert "email" in data["created_by"]
         assert data["created_by"]["id"] == str(user.id)
         assert data["created_by"]["email"] == user.email
+
+    def test_includes_max_concurrent_nodes(self, graph) -> None:
+        assert GraphListSerializer(graph).data["max_concurrent_nodes"] == 10
+
+    def test_create_response_includes_max_concurrent_nodes(self, graph) -> None:
+        assert GraphCreateResponseSerializer(graph).data["max_concurrent_nodes"] == 10
 
 
 class TestGraphDetailSerializer:
@@ -264,6 +271,12 @@ class TestGraphDetailSerializer:
         assert data["is_template"] is True
         assert data["active_version"] is not None
 
+    def test_includes_max_concurrent_nodes(self, graph) -> None:
+        graph.max_concurrent_nodes = 7
+        graph.save()
+        data = GraphDetailSerializer(graph).data
+        assert data["max_concurrent_nodes"] == 7
+
 
 class TestGraphCreateSerializer:
     """Tests for GraphCreateSerializer."""
@@ -370,6 +383,13 @@ class TestGraphCreateSerializer:
         assert "is_template" not in serializer.validated_data
         assert "extra_field" not in serializer.validated_data
 
+    def test_max_concurrent_nodes_not_accepted_on_create(self) -> None:
+        serializer = GraphCreateSerializer(
+            data={"name": "G", "max_concurrent_nodes": 5}
+        )
+        assert serializer.is_valid(), serializer.errors
+        assert "max_concurrent_nodes" not in serializer.validated_data
+
 
 class TestGraphUpdateSerializer:
     """Tests for GraphUpdateSerializer."""
@@ -452,6 +472,22 @@ class TestGraphUpdateSerializer:
         serializer = GraphUpdateSerializer(data=data, partial=True)
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["description"] == ""
+
+    @pytest.mark.parametrize("value", [1, 10, 50])
+    def test_max_concurrent_nodes_accepts_bounds(self, value: int) -> None:
+        serializer = GraphUpdateSerializer(
+            data={"max_concurrent_nodes": value}, partial=True
+        )
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["max_concurrent_nodes"] == value
+
+    @pytest.mark.parametrize("value", [0, -1, 51, None, True, 2.5, "abc"])
+    def test_max_concurrent_nodes_rejects_invalid(self, value: object) -> None:
+        serializer = GraphUpdateSerializer(
+            data={"max_concurrent_nodes": value}, partial=True
+        )
+        assert not serializer.is_valid()
+        assert "max_concurrent_nodes" in serializer.errors
 
 
 class TestReferenceableGraphSerializer:

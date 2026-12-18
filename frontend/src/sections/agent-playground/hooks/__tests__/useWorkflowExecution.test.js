@@ -172,6 +172,9 @@ describe("useWorkflowExecution", () => {
       mockExecuteDataset.mockResolvedValue({
         data: { result: { execution_ids: ["exec-1"] } },
       });
+      useAgentPlaygroundStore.setState({
+        currentAgent: { id: "g1", max_concurrent_nodes: 3 },
+      });
 
       const { result } = renderHook(() => useWorkflowExecution());
       await act(async () => {
@@ -181,6 +184,10 @@ describe("useWorkflowExecution", () => {
       const runState = useWorkflowRunStore.getState();
       expect(runState.workflowState).toBe(WORKFLOW_STATE.RUNNING);
       expect(runState.executionId).toBe("exec-1");
+      // The run uses the agent's saved setting; the request never carries it.
+      expect(JSON.stringify(mockExecuteDataset.mock.calls[0])).not.toContain(
+        "max_concurrent_nodes",
+      );
     });
 
     it("sets ERROR state and calls failRun on execution failure", async () => {
