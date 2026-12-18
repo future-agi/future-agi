@@ -1,4 +1,8 @@
 import {
+  CODING_AGENT_TEMPLATE_META,
+  getTemplateCatalogMeta,
+} from "./templateCatalog";
+import {
   OmegaError,
   omegaFetch as sharedOmegaFetch,
   omegaJson as sharedOmegaJson,
@@ -666,43 +670,7 @@ export function createSandboxesApi({
   const read = (operation, path, signal) =>
     observe(operation, path, signal ? { signal } : {});
 
-const TEMPLATE_META = {
-  "omega/python-3.12:latest": {
-    id: "python-3.12",
-    name: "Python 3.12 Data/ML",
-    summary: "Python 3.12, pip, numpy, pandas & pytest preinstalled",
-    contents: ["Python 3.12.3 + pip & uv", "NumPy, Pandas, Pytest & HTTPX", "Git & standard Linux shell utilities"],
-    sizeHint: "medium",
-  },
-  "omega/node-22:latest": {
-    id: "node-22",
-    name: "Node 22 + TypeScript",
-    summary: "Node 22 LTS, npm, pnpm, tsx & Vitest ready",
-    contents: ["Node.js 22 LTS + npm & pnpm", "TypeScript, tsx & Vitest", "Git, curl & jq"],
-    sizeHint: "medium",
-  },
-  "omega/ubuntu-24-docker:latest": {
-    id: "ubuntu-24-docker",
-    name: "Ubuntu 24 + Docker",
-    summary: "Ubuntu 24.04 LTS with bash, curl, build-essential & Docker CLI",
-    contents: ["Ubuntu 24.04 LTS base", "Docker CLI & build-essential", "bash, curl, jq & git"],
-    sizeHint: "large",
-  },
-  "omega/cuda-12-a10g:latest": {
-    id: "cuda-a10g",
-    name: "CUDA A10G GPU · $0.95/hr",
-    summary: "NVIDIA A10G 24 GB VRAM, CUDA 12.4, PyTorch & vLLM",
-    contents: ["NVIDIA A10G (24 GiB VRAM) + CUDA 12.4", "PyTorch, Transformers & vLLM", "Python 3.12 + nvidia-smi"],
-    sizeHint: "xl",
-  },
-  "omega/coding-agent:latest": {
-    id: "coding-agent",
-    name: "Coding Agent",
-    summary: "Autonomous coding agent environment with Node 22, Python 3.12, git & ripgrep",
-    contents: ["Node.js 22 LTS & Python 3.12 + uv/pytest", "Git, ripgrep, fd & tmux", "Ready for headless coding-agent workflows"],
-    sizeHint: "medium",
-  },
-};
+
 
 function normalizeSandboxRecord(sb, prototypeBuild = isPrototypeBuild()) {
   if (!sb || typeof sb !== "object" || !prototypeBuild) return sb;
@@ -755,7 +723,12 @@ function normalizeSandboxCaps(rawCaps, prototypeBuild = isPrototypeBuild()) {
     .map((item) => {
       const idOrImg = typeof item === "string" ? item : item?.id;
       if (!idOrImg) return null;
-      const meta = TEMPLATE_META[idOrImg];
+      const templateCatalogMeta = getTemplateCatalogMeta();
+      const meta =
+        templateCatalogMeta[idOrImg] ||
+        (typeof item === "object" && item?.templateId === "coding-agent"
+          ? CODING_AGENT_TEMPLATE_META
+          : undefined);
       const label = (typeof item === "object" && item?.label) || meta?.name || idOrImg;
       return {
         id: meta?.id || idOrImg.replace(/[^a-z0-9-]+/gi, "-").toLowerCase(),
@@ -802,10 +775,10 @@ function normalizeSandboxCaps(rawCaps, prototypeBuild = isPrototypeBuild()) {
 
   return {
     ...rawCaps,
-    images: imageIds.length ? imageIds : Object.keys(TEMPLATE_META),
+    images: imageIds.length ? imageIds : Object.keys(getTemplateCatalogMeta()),
     templates: templates.length
       ? templates
-      : Object.entries(TEMPLATE_META).map(([image, meta]) => ({
+      : Object.entries(getTemplateCatalogMeta()).map(([image, meta]) => ({
           ...meta,
           image,
           description: meta.summary,

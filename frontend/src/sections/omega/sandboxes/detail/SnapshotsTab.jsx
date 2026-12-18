@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -51,6 +51,33 @@ function retentionLine(snapshot) {
     parts.push(`Retained ${snapshot.retentionDays}d`);
   }
   return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+export function selectSnapshotsToPrune(snapshots, { ttlDays, keepLastN }, nowMs = Date.now()) {
+  if (!Array.isArray(snapshots) || snapshots.length === 0) return [];
+  const parsedTtl = Number(ttlDays);
+  const hasTtl = Number.isFinite(parsedTtl) && parsedTtl > 0;
+  const parsedKeep = Number(keepLastN);
+  const hasKeep = Number.isInteger(parsedKeep) && parsedKeep > 0;
+  if (!hasTtl && !hasKeep) return [];
+
+  const sorted = [...snapshots].sort((a, b) => {
+    const ta = Date.parse(a?.createdAt || "") || 0;
+    const tb = Date.parse(b?.createdAt || "") || 0;
+    return tb - ta;
+  });
+  const cutoffMs = hasTtl ? nowMs - parsedTtl * 24 * 60 * 60 * 1000 : null;
+  const toDelete = [];
+  sorted.forEach((snap, index) => {
+    const createdMs = Date.parse(snap?.createdAt || "");
+    const expiredByTtl =
+      cutoffMs !== null && Number.isFinite(createdMs) && createdMs < cutoffMs;
+    const excessByKeep = hasKeep && index >= parsedKeep;
+    if (expiredByTtl || excessByKeep) {
+      toDelete.push(snap);
+    }
+  });
+  return toDelete;
 }
 
 function RestoreDialog({ sandbox, snapshot, onClose }) {
@@ -130,66 +157,139 @@ RestoreDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
 };
 
+function DeleteSnapshotDialog({ sandbox, snapshot, onClose, onDeleted }) {
+  const { enqueueSnackbar } = useSnackbar();
+  const remove = useSandboxMutation(
+    (api) => api.deleteSnapshot(sandbox.id, snapshot.id),
+    {
+      onSuccess: () => {
+        enqueueSnackbar("Snapshot deleted.", { variant: "success" });
+        onDeleted?.();
+        onClose();
+      },
+    },
+  );
+  return (
+    <ClosableDialog
+      open
+      onClose={remove.isPending ? undefined : onClose}
+      maxWidth="xs"
+      fullWidth
+      data-testid="snapshot-delete-dialog"
+    >
+      <DialogTitle sx={{ typography: "m3" }}>Delete snapshot</DialogTitle>
+      <DialogContent sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Typography typography="s1" color="text.secondary">
+          Permanently delete snapshot{" "}
+          <Box component="span" sx={mono}>
+            {snapshot.id}
+          </Box>
+          ? This cannot be undone.
+        </Typography>
+        {remove.error && (
+          <Typography
+            typography="s2"
+            color="error.main"
+            data-testid="snapshot-delete-error"
+          >
+            {sandboxErrorText(remove.error)}
+          </Typography>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button color="inherit" onClick={onClose} disabled={remove.isPending}>
+          Cancel
+        </Button>
+        <LoadingButton
+          variant="contained"
+          color="error"
+          loading={remove.isPending}
+          onClick={() => remove.mutate()}
+          data-testid="snapshot-delete-confirm"
+        >
+          Delete
+        </LoadingButton>
+      </DialogActions>
+    </ClosableDialog>
+  );
+}
+
+DeleteSnapshotDialog.propTypes = {
+  sandbox: PropTypes.object.isRequired,
+  snapshot: PropTypes.object.isRequired,
+  onClose: PropTypes.func.isRequired,
+  onDeleted: PropTypes.func,
+};
+
 export default function SnapshotsTab({ sandbox }) {
   const { enqueueSnackbar } = useSnackbar();
-  const snapshots = useSnapshots(sandbox.id, !sandbox.readOnly);
+  const snapshots = useSnapshots(sandbox.id);
   const [restoring, setRestoring] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [ttlDays, setTtlDays] = useState("");
+  const [keepLastN, setKeepLastN] = useState("");
   const takeKey = useRef(null);
   const take = useSandboxMutation(
     (api) => api.snapshot(sandbox.id, { idempotencyKey: takeKey.current }),
     {
       retry: retryIdempotent,
-      onSuccess: () =>
-        enqueueSnackbar("Snapshot taken", { variant: "success" }),
-      onError: (error) => enqueueSnackbar(error.message, { variant: "error" }),
+      onSuccess: () => {
+        enqueueSnackbar("Snapshot taken.", { variant: "success" });
+        snapshots.refetch();
+      },
+      onError: (err) =>
+        enqueueSnackbar(sandboxErrorText(err), { variant: "error" }),
     },
   );
-  const statement = sandbox.provider.snapshotStatement;
+  const prune = useSandboxMutation(
+    async (api, targets) => {
+      for (const snap of targets) {
+        await api.deleteSnapshot(sandbox.id, snap.id);
+      }
+      return targets.length;
+    },
+    {
+      onSuccess: (count) => {
+        enqueueSnackbar(
+          `Pruned ${count} snapshot${count === 1 ? "" : "s"} by retention policy.`,
+          { variant: "success" },
+        );
+        snapshots.refetch();
+      },
+      onError: (err) =>
+        enqueueSnackbar(sandboxErrorText(err), { variant: "error" }),
+    },
+  );
+  const list = Array.isArray(snapshots.data) ? snapshots.data : (snapshots.data?.snapshots ?? []);
+  const pruneTargets = useMemo(
+    () => selectSnapshotsToPrune(list, { ttlDays, keepLastN }),
+    [list, ttlDays, keepLastN],
+  );
+  const takeTip =
+    sandbox.state !== "active"
+      ? "Resume the sandbox to take a snapshot."
+      : "";
 
-  if (sandbox.readOnly) {
-    return (
-      <StatePanel
-        compact
-        icon="camera"
-        title="Snapshots belong to the run"
-        description="Sandboxes of agent runs are read-only here."
-      />
-    );
-  }
-
-  const list = snapshots.data ?? [];
   return (
-    <Box sx={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+    <Box
+      sx={{ display: "flex", flexDirection: "column", gap: 2 }}
+      data-testid="snapshots-tab"
+    >
       <Box
         sx={{
           display: "flex",
           justifyContent: "space-between",
-          alignItems: { xs: "flex-start", sm: "center" },
+          alignItems: "center",
           gap: 1.5,
-          flexDirection: { xs: "column", sm: "row" },
+          flexWrap: "wrap",
         }}
       >
-        <Box>
-          <Typography typography="s1" fontWeight="fontWeightMedium">
-            Snapshots
-          </Typography>
-          <Typography
-            typography="s2"
-            color="text.secondary"
-            data-testid="snapshot-statement"
-          >
-            {statement}
-          </Typography>
-        </Box>
-        <Tooltip
-          title={
-            sandbox.state === "active"
-              ? ""
-              : sandbox.state === "destroyed"
-                ? "A deleted sandbox can't take snapshots. Retained snapshots can be restored as a new sandbox only before the original sandbox's lifetime expires."
-                : "Resume the sandbox to take a snapshot"
-          }
-        >
+        <Typography typography="s2" color="text.secondary">
+          {list.length
+            ? `${list.length} snapshot${list.length === 1 ? "" : "s"}`
+            : "Files snapshots"}
+        </Typography>
+        <Tooltip title={takeTip}>
           <span>
             <LoadingButton
               size="small"
@@ -208,6 +308,54 @@ export default function SnapshotsTab({ sandbox }) {
             </LoadingButton>
           </span>
         </Tooltip>
+      </Box>
+      <Box
+        data-testid="snapshot-retention-panel"
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          gap: 1.5,
+          flexWrap: "wrap",
+          p: 1.5,
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: 1,
+        }}
+      >
+        <Typography typography="s2" color="text.secondary">
+          Retention policy
+        </Typography>
+        <TextField
+          size="small"
+          type="number"
+          label="TTL (days)"
+          value={ttlDays}
+          onChange={(event) => setTtlDays(event.target.value)}
+          inputProps={{ min: 1, "data-testid": "snapshot-retention-ttl" }}
+          sx={{ width: 120 }}
+        />
+        <TextField
+          size="small"
+          type="number"
+          label="Keep last N"
+          value={keepLastN}
+          onChange={(event) => setKeepLastN(event.target.value)}
+          inputProps={{ min: 1, "data-testid": "snapshot-retention-keep" }}
+          sx={{ width: 130 }}
+        />
+        <LoadingButton
+          size="small"
+          variant="outlined"
+          color="warning"
+          loading={prune.isPending}
+          disabled={pruneTargets.length === 0}
+          onClick={() => prune.mutate(pruneTargets)}
+          data-testid="snapshot-retention-apply"
+        >
+          {pruneTargets.length > 0
+            ? `Prune ${pruneTargets.length} snapshot${pruneTargets.length === 1 ? "" : "s"}`
+            : "Prune by policy"}
+        </LoadingButton>
       </Box>
       {snapshots.isLoading && <LoadingRows rows={2} />}
       {snapshots.error && (
@@ -287,17 +435,27 @@ export default function SnapshotsTab({ sandbox }) {
                   </Typography>
                 )}
               </Box>
-              <Button
-                size="small"
-                variant="outlined"
-                color="inherit"
-                startIcon={<SandboxIcon name="restore" size={14} />}
-                onClick={() => setRestoring(snapshot)}
-                data-testid="snapshot-restore"
-                sx={{ flexShrink: 0 }}
-              >
-                Restore as new
-              </Button>
+              <Box sx={{ display: "flex", gap: 1, flexShrink: 0 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={<SandboxIcon name="restore" size={14} />}
+                  onClick={() => setRestoring(snapshot)}
+                  data-testid="snapshot-restore"
+                >
+                  Restore as new
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  onClick={() => setDeleting(snapshot)}
+                  data-testid="snapshot-delete"
+                >
+                  Delete
+                </Button>
+              </Box>
             </Box>
           ))}
         </Box>
@@ -307,6 +465,14 @@ export default function SnapshotsTab({ sandbox }) {
           sandbox={sandbox}
           snapshot={restoring}
           onClose={() => setRestoring(null)}
+        />
+      )}
+      {deleting && (
+        <DeleteSnapshotDialog
+          sandbox={sandbox}
+          snapshot={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={() => snapshots.refetch()}
         />
       )}
     </Box>
