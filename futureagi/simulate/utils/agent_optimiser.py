@@ -2,6 +2,7 @@ from contextvars import ContextVar
 from datetime import timedelta
 
 import structlog
+from django.db.models import QuerySet
 from django.utils import timezone
 
 from tfc.ee_stub import _ee_stub
@@ -128,11 +129,13 @@ def _build_chat_aggregate_metrics(
     counts: dict[str, int] = {}
     considered_calls = 0
 
-    chat_iter = call_executions
-    if hasattr(call_executions, "only") and hasattr(call_executions, "iterator"):
-        chat_iter = call_executions.only(
+    chat_iter = (
+        call_executions.only(
             "simulation_call_type", "conversation_metrics_data"
         ).iterator(chunk_size=_ANALYSIS_CALL_CHUNK_SIZE)
+        if isinstance(call_executions, QuerySet)
+        else call_executions
+    )
 
     for call in chat_iter:
         if str(getattr(call, "simulation_call_type", "") or "").strip().lower() not in {
@@ -342,7 +345,7 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
 
         projected_calls = (
             call_executions.only(*_ANALYSIS_CALL_ONLY_FIELDS)
-            if hasattr(call_executions, "only")
+            if isinstance(call_executions, QuerySet)
             else call_executions
         )
         # Construct scenarios
@@ -439,7 +442,7 @@ def construct_scenarios_from_calls(
     try:
         call_iter = (
             call_executions.iterator(chunk_size=_ANALYSIS_CALL_CHUNK_SIZE)
-            if hasattr(call_executions, "iterator")
+            if isinstance(call_executions, QuerySet)
             else call_executions
         )
         for call in call_iter:
@@ -859,7 +862,8 @@ def populate_optimiser_run_input(
 
     if not input_data:
         logger.warning(
-            f"Unable to prepare input data for test execution {test_execution_id}"
+            "optimiser_input_prepare_empty",
+            test_execution_id=str(test_execution_id),
         )
         AgentOptimiserRun.objects.filter(
             id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING

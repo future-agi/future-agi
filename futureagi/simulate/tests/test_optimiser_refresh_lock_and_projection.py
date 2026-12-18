@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db.models import QuerySet
 
 from simulate.models import AgentOptimiserRun
 from simulate.utils import agent_optimiser
@@ -77,16 +78,16 @@ def test_prepare_simulation_analysis_input_projects_narrow_fields_and_streams_ch
         eval_outputs={},
     )
 
-    projected_qs = MagicMock()
+    projected_qs = MagicMock(spec=QuerySet)
     projected_qs.iterator.return_value = iter([call_obj])
     projected_qs.__iter__.side_effect = AssertionError(
         "construct_scenarios_from_calls must stream via iterator()"
     )
 
-    chat_only_qs = MagicMock()
+    chat_only_qs = MagicMock(spec=QuerySet)
     chat_only_qs.iterator.return_value = iter([call_obj])
 
-    base_qs = MagicMock()
+    base_qs = MagicMock(spec=QuerySet)
     base_qs.count.return_value = 1
 
     def _only(*fields):

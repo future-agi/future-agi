@@ -345,7 +345,9 @@ def test_tx_b_interleavings_leave_no_usable_credential(
 
     assert len(complete_result) == 1
     token_response = complete_result[0]
-    redirect_query = parse_qs(urlparse(token_response.headers["Location"]).query)
+    parsed_redirect = urlparse(token_response.headers["Location"])
+    assert "sso_code" not in parse_qs(parsed_redirect.query)
+    redirect_query = parse_qs(parsed_redirect.fragment)
     assert "sso_token" not in redirect_query
     code = redirect_query.get("sso_code", [None])[0]
     token = None
