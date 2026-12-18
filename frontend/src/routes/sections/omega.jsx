@@ -12,13 +12,18 @@ import {
   GATEWAY_STATE,
   gatewayProbeState,
 } from "src/sections/omega/shell/gatewayProbe";
-import OmegaConsoleLayout from "src/sections/omega/shell/OmegaConsoleLayout";
 import OmegaNotEnabledPage from "src/sections/omega/shell/OmegaNotEnabledPage";
 import ProductGate from "src/sections/omega/shell/ProductGate";
 import SandboxesGate from "src/sections/omega/shell/SandboxesNotAdmitted";
 import { OMEGA_PRODUCT } from "src/sections/omega/shell/rollout";
 import { HUB_ROUTES } from "src/sections/omega/hub/routes";
-import ConsoleFramePage from "src/sections/omega/console/ConsoleFramePage";
+
+const OmegaConsoleLayout = lazyWithRetry(
+  () => import("src/sections/omega/shell/OmegaConsoleLayout"),
+);
+const ConsoleFramePage = lazyWithRetry(
+  () => import("src/sections/omega/console/ConsoleFramePage"),
+);
 
 // Every Omega route in Future AGI. The products render only when the Omega
 // switch is on (sections/omega/shell/flags.js: VITE_OMEGA_CONSOLE=1, or unset

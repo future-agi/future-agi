@@ -16,6 +16,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.page_limits import clamp_page_size
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
@@ -54,6 +55,10 @@ from tracer.serializers.monitor import (
     UserAlertMonitorPreviewGraphSerializer,
     UserAlertMonitorSerializer,
 )
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryContentUnavailable,
+    TrajectoryHydrationUnavailable,
+)
 from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
 from tracer.utils.monitor_graphs import (
@@ -77,7 +82,7 @@ def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
     """
     page_number = int(query_params.get("page_number", 0))
     page_size = int(query_params.get("page_size", default_size))
-    return max(page_number, 0), max(page_size, 1)
+    return max(page_number, 0), clamp_page_size(max(page_size, 1), default=default_size)
 
 
 def _apply_monitor_list_filters(
@@ -826,6 +831,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
             webhook_url=monitor.webhook_url,
+            pagerduty_routing_key=monitor.pagerduty_routing_key,
+            dynatrace_environment_url=monitor.dynatrace_environment_url,
+            dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
             logs=[
@@ -975,6 +983,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # A monitor filter over trace content that cannot be answered
+            # exactly: the global handler answers the typed 503 (with
+            # Retry-After only when retrying can help), never a 500.
+            raise
         except Exception as e:
             logger.error(
                 f"Failed to get monitor preview graph data: {e}", exc_info=True
@@ -1047,6 +1060,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
+        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
+            # The same typed 503 as the preview graph.
+            raise
         except Exception as e:
             # CH/query failures are server-side; 400 would mask them as client bugs.
             logger.error(f"Failed to get monitor graph data: {e}", exc_info=True)

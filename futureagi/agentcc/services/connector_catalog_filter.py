@@ -16,61 +16,24 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from agentcc.services.unreachable_hosts import UNREACHABLE_CONNECTOR_HOSTS
+
 ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable"
 OAUTH_NOT_BUILT_REASON = "oauth_not_built"
 OAUTH_OWN_APP_REQUIRED_REASON = "registration_required"
+REST_RUNTIME_NOT_CONFIGURED_REASON = "rest_runtime_not_configured"
 
 _URL_HOST_RE = re.compile(r"^https?://([^/?#]+)", re.IGNORECASE)
 _VERIFIED_TIERS = frozenset({"verified", "optimized"})
 _OAUTH_AUTH_KINDS = frozenset({"oauth", "oauth2", "mcp_oauth"})
-_MANAGED_AUTH_KINDS = frozenset({"managed", "none", "instant"})
+_MANAGED_AUTH_KINDS = frozenset({"managed", "managed_vendor", "none", "instant"})
 _REST_PROVIDER_KINDS = frozenset({"rest", "rest_mcp", "openapi_rest"})
+_LOCAL_STDIO_PROVIDER_KINDS = frozenset(
+    {"vendor_local", "local_stdio", "stdio", "local"}
+)
 _OAUTH_NOT_BUILT_STATES = frozenset({"oauth_not_built", "not_built", "unsupported"})
 _OWN_APP_REQUIRED_STATES = frozenset(
     {"registration_required", "own_app_required", "client_required"}
-)
-
-# Representative audited hosts known to fail DNS resolution (NXDOMAIN/NODATA)
-# or point at dead vendor origins. Callers can also extend via extra_hosts.
-UNREACHABLE_CONNECTOR_HOSTS: frozenset[str] = frozenset(
-    {
-        "admin.cloud-ara.tyk.io",
-        "api.acryldata.io",
-        "api.acumatica.com",
-        "api.ada.cx",
-        "api.agiloft.com",
-        "api.alation.com",
-        "api.anaqua.com",
-        "api.anomalo.com",
-        "api.appdynamics.com",
-        "api.asknicely.com",
-        "api.auditboard.com",
-        "api.bardeen.ai",
-        "api.benchling.com",
-        "api.beyondtrustcloud.com",
-        "api.blackline.com",
-        "api.blueprismcloud.com",
-        "api.camunda.io",
-        "api.chronosphere.io",
-        "api.collibra.com",
-        "api.coupahost.com",
-        "api.cyberark.com",
-        "api.dataiku.com",
-        "api.delighted.com",
-        "api.docebo.com",
-        "api.gainsightcloud.com",
-        "api.glean.com",
-        "api.gooddata.com",
-        "api.humanloop.com",
-        "api.icertis.com",
-        "api.immuta.com",
-        "api.instana.io",
-        "api.jitterbit.com",
-        "api.kubecost.com",
-        "api.lakefs.cloud",
-        "moodledemo.net",
-        "test.salesforce.com",
-    }
 )
 
 
@@ -215,6 +178,26 @@ def _provider_transport_kind(provider: Mapping[str, Any] | None) -> str:
     return str(raw).strip().lower()
 
 
+def is_rest_provider(provider: Mapping[str, Any] | None) -> bool:
+    """Return True when ``provider`` requires the Future AGI REST connectors runtime."""
+    return _provider_transport_kind(provider) in _REST_PROVIDER_KINDS
+
+
+def is_local_stdio_provider(provider: Mapping[str, Any] | None) -> bool:
+    """Return True when ``provider`` runs only as a local stdio process."""
+    if not isinstance(provider, Mapping):
+        return False
+    kind = (
+        str(provider.get("kind") or provider.get("provider_kind") or "").strip().lower()
+    )
+    if kind in _LOCAL_STDIO_PROVIDER_KINDS:
+        return True
+    transport = provider.get("transport")
+    if isinstance(transport, Mapping):
+        return str(transport.get("kind") or "").strip().lower() == "stdio"
+    return str(transport or "").strip().lower() == "stdio"
+
+
 def is_rest_oauth_unsupported(provider: Mapping[str, Any] | None) -> bool:
     """Return True when a provider declares OAuth but has no runnable OAuth flow.
 
@@ -303,11 +286,23 @@ def is_oauth_first_provider(provider: Mapping[str, Any] | None) -> bool:
     return classify_oauth_readiness(provider) == "ready"
 
 
+MANAGED_VENDOR_UNAVAILABLE_REASON = "managed_vendor_key_not_configured"
+
+
+def _is_marked_unready_managed(provider: Mapping[str, Any]) -> bool:
+    if provider.get("managed_ready") is False:
+        return True
+    credential = provider.get("credential")
+    return isinstance(credential, Mapping) and credential.get("managed_ready") is False
+
+
 def rank_providers_oauth_first(
     providers: Sequence[Mapping[str, Any]],
+    *,
+    managed_ready_fn=None,
 ) -> list[Mapping[str, Any]]:
-    """Order providers ready OAuth first, then managed, own-app OAuth, API key,
-    and unbuilt OAuth last.
+    """Order providers ready OAuth first, then ready managed, own-app OAuth,
+    API key, unbuilt OAuth, and unready managed last.
 
     Within the same auth class, verified/optimized tiers sort ahead of listed.
     """
@@ -322,6 +317,11 @@ def rank_providers_oauth_first(
                 return 2
             return 4  # oauth_not_built sorts behind runnable providers
         if mode == "managed":
+            if managed_ready_fn is not None:
+                if not managed_ready_fn(prov):
+                    return 5  # unready managed sorts behind runnable fallback providers
+            elif _is_marked_unready_managed(prov):
+                return 5
             return 1
         return 3  # api_key
 
@@ -338,6 +338,8 @@ def filter_app_providers(
     app: Mapping[str, Any],
     *,
     extra_unreachable_hosts: frozenset[str] = frozenset(),
+    rest_runtime_configured: bool | None = None,
+    managed_ready_fn=None,
 ) -> dict[str, Any]:
     """Return a normalized app record with dead hosts removed and OAuth ranked first."""
     raw_providers = [p for p in (app.get("providers") or []) if isinstance(p, Mapping)]
@@ -346,20 +348,49 @@ def filter_app_providers(
         for p in raw_providers
         if not has_unreachable_host(p, extra_unreachable_hosts=extra_unreachable_hosts)
     ]
-    ranked = rank_providers_oauth_first(reachable)
+    ranked = rank_providers_oauth_first(reachable, managed_ready_fn=managed_ready_fn)
     result = dict(app)
     result["providers"] = ranked
+    if ranked and all(is_local_stdio_provider(p) for p in ranked):
+        result["local_only"] = True
+        result["transport"] = "stdio"
     if raw_providers and not ranked:
         result["status"] = "coming_soon"
         result["default_provider"] = None
         result["unavailable_reason"] = ENDPOINT_UNREACHABLE_REASON
     elif ranked:
+        all_unready_managed = all(
+            classify_auth_mode(p) == "managed"
+            and (
+                not managed_ready_fn(p)
+                if managed_ready_fn is not None
+                else _is_marked_unready_managed(p)
+            )
+            for p in ranked
+        )
         if all(classify_oauth_readiness(p) == "oauth_not_built" for p in ranked):
             result["status"] = "coming_soon"
             result["default_provider"] = None
             result["unavailable_reason"] = OAUTH_NOT_BUILT_REASON
             result["auth_mode"] = "oauth"
             result["oauth_readiness"] = "oauth_not_built"
+        elif rest_runtime_configured is False and all(
+            is_rest_provider(p) for p in ranked
+        ):
+            result["status"] = "coming_soon"
+            result["default_provider"] = None
+            result["unavailable_reason"] = REST_RUNTIME_NOT_CONFIGURED_REASON
+            result["rest_runtime_required"] = True
+            primary = ranked[0]
+            result["auth_mode"] = classify_auth_mode(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(primary)
+        elif all_unready_managed:
+            result["status"] = "coming_soon"
+            result["default_provider"] = None
+            result["unavailable_reason"] = MANAGED_VENDOR_UNAVAILABLE_REASON
+            primary = ranked[0]
+            result["auth_mode"] = classify_auth_mode(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(primary)
         else:
             primary = ranked[0]
             result["default_provider"] = primary.get("id")
@@ -468,6 +499,16 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
     total = connectable + coming_soon
     return {
         "total": total,
+        "unique_apps": len(
+            {
+                canonical_product_key(a)
+                for a in apps
+                if isinstance(a, Mapping)
+                and not is_sunset_app(a)
+                and canonical_product_key(a)
+            }
+        ),
+        "connection_methods": provider_count,
         "connectable": connectable,
         "coming_soon": coming_soon,
         "verified": verified,
@@ -491,6 +532,7 @@ def search_and_paginate_catalog(
     page: int = 1,
     limit: int = 48,
     include_unreachable: bool = False,
+    rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:
     """Filter, rank, search, and paginate catalog records in a single linear pass."""
     q = (query or "").strip().lower()
@@ -505,7 +547,7 @@ def search_and_paginate_catalog(
         # by grafana): the product's own card lists its auth methods.
         if not isinstance(raw, Mapping) or is_sunset_app(raw):
             continue
-        app = filter_app_providers(raw)
+        app = filter_app_providers(raw, rest_runtime_configured=rest_runtime_configured)
         if not include_unreachable and (
             app.get("unavailable_reason") == ENDPOINT_UNREACHABLE_REASON
         ):
@@ -543,3 +585,97 @@ def search_and_paginate_catalog(
         "previous": safe_page - 1 if safe_page > 1 else None,
         "summary": summarize_catalog_counts(normalized),
     }
+
+
+_VARIANT_SUFFIXES = (
+    "_mcp",
+    "-mcp",
+    "_api",
+    "-api",
+    "_rest",
+    "-rest",
+    "_oauth",
+    "-oauth",
+)
+
+
+def canonical_product_key(app: Mapping[str, Any]) -> str:
+    """Return a canonical product key used to group vendor variants under one app."""
+    raw_id = str(app.get("id") or "").strip().lower()
+    for suffix in _VARIANT_SUFFIXES:
+        if raw_id.endswith(suffix) and len(raw_id) > len(suffix):
+            return raw_id[: -len(suffix)]
+    return raw_id
+
+
+def group_catalog_apps_by_vendor(apps: Sequence[Any]) -> list[dict[str, Any]]:
+    """Group sibling vendor variants (e.g. REST + MCP entries) under one app record.
+
+    Connection methods are ordered ready-first so callers see workable sign-in
+    paths before unconfigured or coming-soon options.
+    """
+    grouped: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+
+    def _method_sort_key(method: Mapping[str, Any]) -> tuple[int, int]:
+        readiness = str(method.get("oauth_readiness") or "")
+        is_held = str(method.get("status") or "").lower() == "coming_soon"
+        if not is_held and readiness == "ready":
+            return (0, 0)
+        if not is_held and method.get("auth_mode") in ("api_key", "no_auth", "oauth"):
+            return (1, 0)
+        if not is_held:
+            return (2, 0)
+        return (3, 0)
+
+    for raw in apps:
+        if not isinstance(raw, Mapping) or is_sunset_app(raw):
+            continue
+        key = canonical_product_key(raw)
+        if not key:
+            continue
+        providers = [
+            dict(p) for p in (raw.get("providers") or []) if isinstance(p, Mapping)
+        ]
+        primary = providers[0] if providers else {}
+        method_entry = {
+            "id": raw.get("id"),
+            "name": raw.get("name") or raw.get("id"),
+            "status": raw.get("status") or "connectable",
+            "auth_mode": raw.get("auth_mode") or classify_auth_mode(primary),
+            "oauth_readiness": classify_oauth_readiness(primary) if primary else "",
+            "transport": _provider_transport_kind(primary) if primary else "",
+        }
+        if key not in grouped:
+            entry = dict(raw)
+            entry["canonical_id"] = key
+            entry["variant_ids"] = [raw.get("id")]
+            entry["connection_methods"] = [method_entry]
+            grouped[key] = entry
+            order.append(key)
+        else:
+            existing = grouped[key]
+            if raw.get("id") not in existing["variant_ids"]:
+                existing["variant_ids"].append(raw.get("id"))
+                existing["connection_methods"].append(method_entry)
+            existing_providers = list(existing.get("providers") or [])
+            seen_pids = {
+                p.get("id") for p in existing_providers if isinstance(p, Mapping)
+            }
+            for prov in providers:
+                if prov.get("id") not in seen_pids:
+                    existing_providers.append(prov)
+                    seen_pids.add(prov.get("id"))
+            existing["providers"] = rank_providers_oauth_first(existing_providers)
+            if (
+                str(existing.get("status") or "").lower() == "coming_soon"
+                and str(raw.get("status") or "").lower() != "coming_soon"
+            ):
+                existing["status"] = raw.get("status")
+
+    result: list[dict[str, Any]] = []
+    for key in order:
+        entry = grouped[key]
+        entry["connection_methods"].sort(key=_method_sort_key)
+        result.append(entry)
+    return result

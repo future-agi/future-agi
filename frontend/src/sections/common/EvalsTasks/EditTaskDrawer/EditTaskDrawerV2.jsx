@@ -6,7 +6,6 @@ import {
   Box,
   Button,
   Chip,
-  Drawer,
   FormHelperText,
   IconButton,
   Tab,
@@ -55,7 +54,7 @@ import TaskLogsView from "../TaskLogsView";
 import { EvalPickerDrawer, serializeEvalConfig } from "../../EvalPicker";
 import { useTaskEvalAttributeInventory } from "../use_task_eval_attribute_inventory";
 import { getInlineLoadErrorMessage } from "src/utils/errorUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import ContentSkeleton from "src/components/content-skeleton";
 
 // ── Configured Eval Card ──
@@ -685,25 +684,20 @@ const EditTaskDrawerV2 = ({
     enabled: !!taskId && open,
   });
 
-  const covered = useDrawerCovered(open);
   if (!open) return null;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       variant="temporary"
       onClose={onClose}
       PaperProps={{
         sx: {
-          width: { xs: "100%", sm: "100%", md: "640px" },
           height: "100vh",
           position: "fixed",
           zIndex: 10,
           boxShadow: theme.customShadows?.drawer || theme.shadows[16],
-          borderRadius: "0px !important",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -754,7 +748,7 @@ const EditTaskDrawerV2 = ({
           observeId={taskDetails?.project_id || observeId}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

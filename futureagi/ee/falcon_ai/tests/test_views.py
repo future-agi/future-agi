@@ -1734,6 +1734,24 @@ class TestSkillDetailView:
 class TestSkillListView:
     URL = "/falcon-ai/skills/"
 
+    def test_create_rejects_name_without_slash_command(self, auth_client, organization):
+        name = "周报"
+        response = auth_client.post(
+            self.URL,
+            {
+                "name": name,
+                "instructions": "Summarize the week",
+                "trigger_phrases": ["weekly review"],
+            },
+            format="json",
+        )
+
+        assert response.status_code == 400
+        assert response.data["details"]["name"]
+        assert not Skill.no_workspace_objects.filter(
+            organization=organization, name=name
+        ).exists()
+
     def test_recreate_deleted_custom_skill(self, auth_client):
         original = {
             "name": "Summary Style",
@@ -1793,3 +1811,47 @@ class TestSkillListView:
         # URL import can seed built-in skills on first request; only assert
         # that this rejected request did not create its unique skill.
         assert not Skill.objects.filter(name=skill_name).exists()
+
+
+def test_message_serializer_serves_history_files_from_authenticated_download():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from ee.falcon_ai.models import FalconFile
+    from ee.falcon_ai.serializers import MessageSerializer
+
+    fake_file = SimpleNamespace(id="file-uuid-1", organization_id="org-uuid-1")
+    fake_msg = SimpleNamespace(
+        id="msg-1",
+        conversation=SimpleNamespace(pk="conv-1"),
+        conversation_id="conv-1",
+        role="user",
+        content="See attached",
+        thoughts=None,
+        tool_calls=[],
+        completion_card=None,
+        files=[
+            {
+                "id": "file-uuid-1",
+                "name": "notes.txt",
+                "size": 12,
+                "content_type": "text/plain",
+                "url": "https://s3.amazonaws.com/bucket/falcon-ai/org/id/notes.txt?X-Amz-Signature=stale",
+            }
+        ],
+        feedback=None,
+        input_tokens=0,
+        output_tokens=0,
+        model_used="",
+        latency_ms=0,
+        created_at=None,
+        updated_at=None,
+    )
+
+    with patch.object(FalconFile.objects, "filter", return_value=[fake_file]):
+        data = MessageSerializer(fake_msg).data
+
+    assert len(data["files"]) == 1
+    rewritten_url = data["files"][0]["url"]
+    assert rewritten_url == "/falcon-ai/files/file-uuid-1/"
+    assert "X-Amz-Signature" not in rewritten_url

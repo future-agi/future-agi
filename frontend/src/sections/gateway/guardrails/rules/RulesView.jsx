@@ -1,6 +1,10 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
+import Paper from "@mui/material/Paper";
+import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
@@ -188,6 +192,16 @@ export default function RulesView({ gatewayId }) {
     [],
   );
 
+  // The open drawer keeps the row it was opened with (its form, save and
+  // remove stay bound to that session), but its 7-day stats are the open
+  // rule's current row, found by id in every rule (not only the filtered
+  // ones), so a read that fails or a retry that lands while it is open
+  // shows there. A rule no longer listed keeps the row it opened with.
+  const openId = open?.row?.id;
+  const openActivity = openId
+    ? rows.find((row) => row.id === openId) || open.row
+    : null;
+
   const columns = useMemo(
     () =>
       ruleColumns({
@@ -205,6 +219,17 @@ export default function RulesView({ gatewayId }) {
   const configured = useMemo(() => new Set(rows.map((row) => row.id)), [rows]);
   const active = rows.filter((row) => row.enabled && !row.needsSetup).length;
   const readsAnswer = rows.some((row) => row.stage === "response");
+
+  const operatorGuardrails = useMemo(() => {
+    const fromPipeline = gatewayConfig.data?.guardrail_pipeline?.operator_checks;
+    const fromGateway = gatewayConfig.data?.gateway?.operator_guardrails;
+    const list = Array.isArray(fromPipeline)
+      ? fromPipeline
+      : Array.isArray(fromGateway)
+        ? fromGateway
+        : [];
+    return list.filter((c) => c && c.enabled !== false);
+  }, [gatewayConfig.data]);
 
   if (orgConfig.isError) {
     return (
@@ -246,7 +271,10 @@ export default function RulesView({ gatewayId }) {
 
   const save = (form, intent) => saveTarget(open, form, intent);
 
-  const isEmpty = !orgConfig.isLoading && rows.length === 0;
+  const isEmpty =
+    !orgConfig.isLoading &&
+    rows.length === 0 &&
+    operatorGuardrails.length === 0;
   const clearFilters = () => {
     setSearch("");
     setStatus("all");
@@ -395,13 +423,62 @@ export default function RulesView({ gatewayId }) {
         onTurnOff={() => actions.toggleRule(open.row, false)}
         onRemove={() => actions.removeRule(open.row)}
       />
+      {operatorGuardrails.length > 0 && (
+        <Paper
+          variant="outlined"
+          sx={{ mt: 2, p: 2 }}
+          data-testid="operator-guardrails-section"
+        >
+          <Typography variant="subtitle2">
+            Set by the gateway operator
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
+            Enforced at the gateway node level (read-only).
+          </Typography>
+          <Stack spacing={1}>
+            {operatorGuardrails.map((check) => (
+              <Box
+                key={`${check.name}-${check.stage || "pre"}`}
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 1.5,
+                  py: 0.75,
+                  px: 1.25,
+                  borderRadius: 1,
+                  border: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography variant="body2" fontWeight={500} noWrap>
+                    {check.name}
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Stage: {check.stage || "pre"} · Action: {check.action || "block"}
+                  </Typography>
+                </Box>
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  color="info"
+                  label="Operator-managed"
+                />
+              </Box>
+            ))}
+          </Stack>
+        </Paper>
+      )}
+
       <RuleDrawer
         open={Boolean(open) && !open?.row?.storedOnly}
         meta={open?.meta || null}
         row={open?.row || null}
+        activity={openActivity}
         asMap={asMap}
         canEdit={canEdit}
-        canRemove={actions.canRemoveRule}
+        canRemove={open?.row ? actions.canRemoveRow(open.row) : actions.canRemoveRule}
         enforced={!off}
         onClose={() => setOpen(null)}
         allowTry={Boolean(gatewayId)}

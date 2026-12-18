@@ -2999,6 +2999,56 @@ class TestSingleFlightCertification:
         plan4 = assembly.prepare_launch(r4)
         assert plan4 is not None and plan4.outcome == "miss"
 
+    def test_leader_egress_blocked_certify_marks_bundle_and_fails_siblings_with_hosts(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        environment, (r1, r2, _r3) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-egress-blocked"
+        )
+        attempt1 = _launch(gateway, r1)
+        with pytest.raises(assembly.CertifyWaitRequired):
+            _launch(gateway, r2)
+
+        monkeypatch.setattr(
+            gateway,
+            "inspect",
+            lambda _: {
+                "exit_code": 78,
+                "logs": "",
+                "process_logs": "",
+                "refusal_file": {
+                    "domain": "agent",
+                    "stage": "validating_environment",
+                    "code": "egress_blocked",
+                    "message": "Outbound call to api.stripe.com was blocked",
+                    "retryable": False,
+                    "details": {"blocked_hosts": ["api.stripe.com"]},
+                },
+            },
+        )
+        monkeypatch.setattr(
+            gateway,
+            "_delete_and_record",
+            lambda attempt, *, retry_pending=False: attempt.job,
+        )
+        gateway.reconcile_completed(attempt1)
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.FAILED
+        assert row.error["code"] == "egress_blocked"
+        assert row.error["blocked_hosts"] == ["api.stripe.com"]
+
+        gateway.client = _Daytona()
+        attempt2 = _launch(gateway, r2)
+        assert gateway.client.params is None
+        assert attempt2.terminal_failure["code"] == "egress_blocked"
+        assert attempt2.terminal_failure["domain"] == "agent"
+        assert attempt2.terminal_failure["stage"] == "validating_environment"
+        assert attempt2.terminal_failure["details"]["blocked_hosts"] == [
+            "api.stripe.com"
+        ]
+        assert r2.state == HostedHarnessJob.State.FAILED
+        assert r2.failure["code"] == "egress_blocked"
+
     @pytest.mark.parametrize(
         "recovery_mode",
         ["failed", "canceled", "retry_wait", "cancel_requested", "ttl_expired"],

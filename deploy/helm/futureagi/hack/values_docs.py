@@ -47,6 +47,7 @@ PERCENT_OR_EMPTY = {
 # path pattern -> schema fragment merged over the one derived from the default.
 RULES: list[tuple[str, dict]] = [
     ("*.mode", {"enum": ["external", "bundled"]}),
+    ("codeExecutor.confinement", {"enum": ["profiles", "relaxed"]}),
     ("objectStorage.backend", {"enum": ["s3", "gcs", "minio"]}),
     ("config.envType", {"enum": ["production", "local"]}),
     ("config.cdcMode", {"enum": ["outbox", "off"]}),
@@ -87,6 +88,10 @@ RULES: list[tuple[str, dict]] = [
     ("*Port", PORT),
     ("*.service.port", PORT),
     ("agentccGateway.tls.minVersion", {"enum": ["1.2", "1.3"]}),
+    (
+        "agentccGateway.poolStore.persistence.accessMode",
+        {"enum": ["ReadWriteOnce", "ReadWriteMany"]},
+    ),
     ("frontend.tls.reloadInterval", {"type": "integer", "minimum": 1, "maximum": 60}),
     # A Go duration (time.ParseDuration); validate.yaml checks the range.
     (
@@ -116,6 +121,49 @@ RULES: list[tuple[str, dict]] = [
         },
     ),
     ("agentccGateway.redis.db", {"type": "integer", "minimum": 0}),
+    # YAML 1.1 reads a bare off / on as a boolean: accept both forms.
+    (
+        "fiCollector.trajectory.dedupMode",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["off", "canary", "on"]},
+            ]
+        },
+    ),
+    # Unset (empty) is not the same as false: false is the billing kill switch.
+    (
+        "fiCollector.trajectory.billDedupedBytes",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["", "true", "false"]},
+            ]
+        },
+    ),
+    # A Go duration (time.ParseDuration); the collector checks 1h..48h.
+    (
+        "fiCollector.trajectory.maxReuseAge",
+        {"type": "string", "pattern": "^([0-9]+([.][0-9]*)?(ns|us|µs|μs|ms|s|m|h))*$"},
+    ),
+    (
+        "fiCollector.trajectory.canaryProjects",
+        {"type": "string", "pattern": "^[0-9A-Fa-f, -]*$"},
+    ),
+    # Empty (unset) is the release default, readers off; auto is the probe.
+    (
+        "backend.trajectoryStore.readMode",
+        {
+            "anyOf": [
+                {"type": "boolean"},
+                {"type": "string", "enum": ["", "auto", "true", "false"]},
+            ]
+        },
+    ),
+    (
+        "backend.trajectoryStore.canaryReportProjects",
+        {"type": "string", "pattern": "^[0-9A-Fa-f, -]*$"},
+    ),
     (
         "worker.queues",
         {

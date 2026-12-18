@@ -10,6 +10,7 @@ the next run.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import re
 import tarfile
@@ -29,6 +30,7 @@ from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
+from simulate.constants.hosted_harness import EGRESS_BLOCKED, blocked_hosts_from
 from simulate.models import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
@@ -941,30 +943,37 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
     if environment is None or not _same_provider_agent(job, environment):
         return None
     metadata = (environment.payload or {}).get("metadata") or {}
-    keys = [
-        archives.own_sealed_key(job, metadata),
-        archives.own_key(
-            job, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
-        ),
+    sources: list[str] = [
+        key
+        for key in (
+            archives.own_sealed_key(job, metadata),
+            archives.own_key(
+                job, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+            ),
+        )
+        if key
     ]
     if _provider_agent_run(job):
-        keys += (
-            HarnessAssembledBundle._base_manager.filter(
-                job_id=environment.id,
-                state=HarnessAssembledBundle.State.READY,
-                object_key__isnull=False,
-                agent_version_id__in=[
-                    job.agent_version_id,
-                    environment.agent_version_id,
-                ],
-            )
-            .exclude(id=job.assembled_bundle_id)
-            .order_by("-updated_at")
-            .values_list("object_key", flat=True)[:_PROVIDER_SOURCE_BUNDLES]
+        earlier = HarnessAssembledBundle._base_manager.filter(
+            job_id=environment.id,
+            state=HarnessAssembledBundle.State.READY,
+            object_key__isnull=False,
+            agent_version_id__in=[
+                job.agent_version_id,
+                environment.agent_version_id,
+            ],
         )
-    for key in dict.fromkeys(keys):
-        if not key:
-            continue
+        if job.assembled_bundle_id is not None:
+            earlier = earlier.exclude(id=job.assembled_bundle_id)
+        sources.extend(
+            key
+            for key in earlier.order_by("-updated_at").values_list(
+                "object_key", flat=True
+            )[:_PROVIDER_SOURCE_BUNDLES]
+            if key
+        )
+    sources = list(dict.fromkeys(sources))
+    for key in sources:
         try:
             raw = archives.read_archive(archives.get_archive(key)).get(SEALED_MANIFEST)
         except S3Error as exc:
@@ -979,6 +988,13 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
             for name in _PROVIDER_MANIFEST_METADATA_KEYS
         ):
             return raw
+    # A certify that follows seals without provider records: said, so a lost or unreadable kept bundle is seen.
+    logger.info(
+        "harness_provider_manifest",
+        outcome="no_source",
+        environment_id=str(environment.id),
+        sources=sources,
+    )
     return None
 
 
@@ -1019,7 +1035,7 @@ def _check_provider_records(
     )
     if not lost:
         # A provider agent's row with no record kept anywhere is not called whole: it is looked at again later.
-        found = (
+        found: dict[str, str | bool] = (
             {_PROVIDER_HEAL_TRIED: timezone.now().isoformat()}
             if not kept and _provider_agent_run(job)
             else {_PROVIDER_CHECKED: True}
@@ -1203,14 +1219,21 @@ def _sibling_certification_failure(
     failed_run_id = str(error.get("run_id") or "")
     if not failed_run_id or failed_run_id == str(job.id):
         return None
+    code = (
+        EGRESS_BLOCKED
+        if error.get("code") == EGRESS_BLOCKED
+        else "authoring_runtime_validation_failed"
+    )
     message = str(error.get("message") or "").strip() or (
         "certification failed on a concurrent run for this bundle"
     )
+    hosts = blocked_hosts_from(error) if code == EGRESS_BLOCKED else []
     return HostedHarnessError(
-        "authoring_runtime_validation_failed",
+        code,
         message,
         status_code=422,
         retryable=False,
+        details={"blocked_hosts": hosts} if hosts else None,
     )
 
 
@@ -1797,13 +1820,10 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
             if not hit:
                 claimed, certifies = True, True
 
-        kept_manifest: list[bytes | None] = []
-
+        @functools.cache
         def provider_manifest() -> bytes | None:
             # Read once, and only for a miss: a hit replays its own sealed manifest.
-            if not kept_manifest:
-                kept_manifest.append(_provider_manifest(job))
-            return kept_manifest[0]
+            return _provider_manifest(job)
 
         def key_for(cached_bundle: HarnessAssembledBundle | None) -> str:
             return assembled_key(
@@ -2539,16 +2559,25 @@ def mark_failed(
         # A check that failed on our side settles as unavailable, never failed.
         return
     elif assembly.get("outcome") == "miss":
+        code = (
+            EGRESS_BLOCKED
+            if failure.get("code") == EGRESS_BLOCKED
+            else "authoring_runtime_validation_failed"
+        )
         from simulate.services.harness_failure_attribution import (
             public_failure_for_dict,
         )
 
         pub = public_failure_for_dict(failure, can_retry=False)
         error: dict[str, Any] = {
-            "code": "authoring_runtime_validation_failed",
+            "code": code,
             "message": str(failure.get("message") or "")[:1000],
             "run_id": str(job.id),
         }
+        if code == EGRESS_BLOCKED:
+            hosts = blocked_hosts_from(failure)
+            if hosts:
+                error["blocked_hosts"] = hosts
         if pub:
             error["public_code"] = pub["code"]
             error["public_message"] = pub["message"]

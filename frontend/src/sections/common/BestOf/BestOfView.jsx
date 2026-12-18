@@ -255,8 +255,18 @@ const BestOfView = ({ datasetId, runs, keepIds, runColors, onOpenRows }) => {
               <Button
                 key={k}
                 size="small"
-                variant={filter === k ? "contained" : "outlined"}
+                variant="outlined"
+                aria-pressed={filter === k}
                 onClick={() => setFilter(k)}
+                sx={
+                  filter === k
+                    ? {
+                        bgcolor: "action.selected",
+                        borderColor: "text.primary",
+                        color: "text.primary",
+                      }
+                    : { color: "text.secondary", borderColor: "divider" }
+                }
               >
                 {l}
               </Button>

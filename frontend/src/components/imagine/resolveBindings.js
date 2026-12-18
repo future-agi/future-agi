@@ -8,7 +8,18 @@
  * This makes saved views work across any trace.
  */
 
-import { isSameSource } from "./widgetOrigin";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+  unavailableSideForKey,
+} from "src/components/traceDetailDrawer/contentUnavailable";
+import {
+  isBoundWidget,
+  isLiveTraceWidget,
+  isSameSource,
+  sanitizeBoundConfig,
+  sanitizeLiveTraceConfig,
+} from "./widgetOrigin";
 
 // ---------------------------------------------------------------------------
 // Context builder — flattens trace data into a queryable shape
@@ -54,17 +65,88 @@ function buildContext(traceData) {
 // Path resolver — "summary.totalDurationMs" → value
 // ---------------------------------------------------------------------------
 
-function getPath(obj, path) {
+// Attribute bags whose keys describe the object that holds them.
+const ATTRIBUTE_BAG_KEYS = new Set(["span_attributes", "eval_attributes"]);
+
+// Sides a node lists under `content_unavailable` (or `contentUnavailable`).
+function listedUnavailableSides(node) {
+  return node?.content_unavailable ?? node?.contentUnavailable;
+}
+
+// The side listed on `node` that the remaining path `parts` reads, else null.
+// A leading attribute bag segment is dropped, so `span_attributes.input.value`
+// is judged as `input.value`.
+function unavailableSideAt(node, parts) {
+  const sides = listedUnavailableSides(node);
+  if (sides == null) return null;
+  const keys = parts.map(toSnakeCase);
+  if (ATTRIBUTE_BAG_KEYS.has(keys[0])) keys.shift();
+  return unavailableSideForKey(sides, keys.join("."));
+}
+
+// Reads `path` from `obj`. A path that reads a side its object lists under
+// `content_unavailable` yields CONTENT_UNAVAILABLE_VALUE, never the stored
+// preview, and reports the side to `onUnavailable`.
+function getPath(obj, path, onUnavailable) {
   if (!obj || !path) return undefined;
   const parts = path.split(".");
   let current = obj;
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i += 1) {
     if (current == null) return undefined;
+    const side = unavailableSideAt(current, parts.slice(i));
+    if (side) {
+      if (typeof onUnavailable === "function") onUnavailable(side);
+      return CONTENT_UNAVAILABLE_VALUE;
+    }
+    const part = parts[i];
     // Support both camelCase and snake_case
     current =
       current[part] ?? current[toSnakeCase(part)] ?? current[toCamelCase(part)];
   }
   return current;
+}
+
+// The widget's unavailability-aware reader, or plain getPath outside a widget.
+function readerFor(ctx) {
+  return typeof ctx?.read === "function" ? ctx.read : getPath;
+}
+
+// A copy of `value` in which every key that reads a listed side holds
+// CONTENT_UNAVAILABLE_VALUE, never the stored preview; each replaced side is
+// reported to `onUnavailable`. A key is judged against `value` itself and,
+// when given, against `holder`, the node that holds `value` under `key` (a
+// span's attribute bag lists nothing itself). Nothing is changed in place.
+function redactUnavailable(value, onUnavailable, holder, key) {
+  if (value == null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => redactUnavailable(item, onUnavailable));
+  }
+  const out = {};
+  for (const [childKey, child] of Object.entries(value)) {
+    const side =
+      unavailableSideAt(value, [childKey]) ??
+      unavailableSideAt(holder, [key, childKey]);
+    if (side) {
+      if (typeof onUnavailable === "function") onUnavailable(side);
+      out[childKey] = CONTENT_UNAVAILABLE_VALUE;
+    } else {
+      out[childKey] = redactUnavailable(child, onUnavailable, value, childKey);
+    }
+  }
+  return out;
+}
+
+// Reads `path` for display. A path that stops at an object (a span, the
+// trace, the span list, an attribute bag) yields a redacted copy of it, so no
+// listed side's preview reaches a resolved config. Source arrays are read
+// with `readerFor` instead, so they mark nothing by themselves.
+function readShown(ctx, obj, path) {
+  const value = readerFor(ctx)(obj, path);
+  if (value == null || typeof value !== "object") return value;
+  const parts = path.split(".");
+  const key = parts.pop();
+  const holder = parts.length ? getPath(obj, parts.join(".")) : obj;
+  return redactUnavailable(value, ctx?.onUnavailable, holder, key);
 }
 
 function toSnakeCase(str) {
@@ -111,20 +193,22 @@ function formatValue(value, format) {
 //          "summary.totalDurationMs - max(spans.latency_ms, observation_type=llm)"
 // ---------------------------------------------------------------------------
 
-function filterSpans(spans, filterExpr) {
+function filterSpans(spans, filterExpr, ctx) {
   if (!filterExpr) return spans;
+  const read = readerFor(ctx);
   // Parse "field=value" filter
   const [field, value] = filterExpr.split("=").map((s) => s.trim());
   return spans.filter((s) => {
-    const v = getPath(s, field);
+    const v = read(s, field);
     return String(v).toLowerCase() === value.toLowerCase();
   });
 }
 
-function evalAggregate(funcName, spans, fieldPath, filterExpr) {
-  const filtered = filterSpans(spans, filterExpr);
+function evalAggregate(funcName, spans, fieldPath, filterExpr, ctx) {
+  const read = readerFor(ctx);
+  const filtered = filterSpans(spans, filterExpr, ctx);
   const values = filtered.map((s) => {
-    const v = getPath(s, fieldPath);
+    const v = read(s, fieldPath);
     return typeof v === "number" ? v : parseFloat(v) || 0;
   });
   if (!values.length) return 0;
@@ -146,14 +230,15 @@ function evalAggregate(funcName, spans, fieldPath, filterExpr) {
 
 function evaluateCompute(expr, ctx) {
   if (!expr) return undefined;
+  const read = readerFor(ctx);
 
   // Replace aggregate functions: max(spans.field, filter) → number
   let noMatchingSpans = false;
   let resolved = expr.replace(
     /(max|min|sum|avg|count)\(spans\.(\w+)(?:\s*,\s*([^)]+))?\)/g,
     (_, func, field, filter) => {
-      if (!filterSpans(ctx.spans, filter).length) noMatchingSpans = true;
-      return String(evalAggregate(func, ctx.spans, field, filter));
+      if (!filterSpans(ctx.spans, filter, ctx).length) noMatchingSpans = true;
+      return String(evalAggregate(func, ctx.spans, field, filter, ctx));
     },
   );
   // An aggregate over no spans has no value: show "—" (formatValue), not a
@@ -164,7 +249,7 @@ function evaluateCompute(expr, ctx) {
   resolved = resolved.replace(/([a-zA-Z][\w.]+)/g, (match) => {
     // Skip if it's already a number
     if (/^\d+(\.\d+)?$/.test(match)) return match;
-    const val = getPath(ctx, match);
+    const val = read(ctx, match);
     return val != null ? String(val) : match;
   });
 
@@ -204,13 +289,14 @@ function evaluateCompute(expr, ctx) {
 
 function resolveChartBinding(binding, ctx) {
   const { seriesFromSpans, seriesFrom, categoryPath, labelFormat } = binding;
+  const read = readerFor(ctx);
 
   // Determine the source array: spans (default) or a named context path (e.g. "transcript")
   let sourceItems;
   if (seriesFromSpans) {
     sourceItems = ctx.spans;
   } else if (seriesFrom) {
-    const resolved = getPath(ctx, seriesFrom);
+    const resolved = read(ctx, seriesFrom);
     sourceItems = Array.isArray(resolved) ? resolved : [];
   }
 
@@ -227,7 +313,7 @@ function resolveChartBinding(binding, ctx) {
   const series = seriesConfigs.map((s) => ({
     name: s.name || "Value",
     data: sourceItems.map((item) => {
-      const val = getPath(item, s.valuePath);
+      const val = read(item, s.valuePath);
       return typeof val === "number" ? val : parseFloat(val) || 0;
     }),
   }));
@@ -236,10 +322,10 @@ function resolveChartBinding(binding, ctx) {
     if (labelFormat) {
       return labelFormat.replace(
         /\{(\w+)\}/g,
-        (_, key) => getPath(item, key) ?? key,
+        (_, key) => read(item, key) ?? key,
       );
     }
-    return getPath(item, categoryPath || "name") || "unknown";
+    return readShown(ctx, item, categoryPath || "name") || "unknown";
   });
 
   return { series, categories, ...(binding.stacked && { stacked: true }) };
@@ -248,11 +334,12 @@ function resolveChartBinding(binding, ctx) {
 function resolvePieBinding(binding, ctx) {
   const { groupBy, groupFrom, aggregate } = binding;
   if (!groupBy) return {};
+  const read = readerFor(ctx);
 
   // Determine source items: spans (default) or a named context path
   let sourceItems;
   if (groupFrom) {
-    const resolved = getPath(ctx, groupFrom);
+    const resolved = read(ctx, groupFrom);
     sourceItems = Array.isArray(resolved) ? resolved : [];
   } else {
     sourceItems = ctx.spans;
@@ -260,13 +347,13 @@ function resolvePieBinding(binding, ctx) {
 
   const groups = {};
   for (const item of sourceItems) {
-    const key = getPath(item, groupBy) || item[groupBy] || "unknown";
+    const key = read(item, groupBy) || item[groupBy] || "unknown";
     if (!groups[key]) groups[key] = { count: 0, sum: 0 };
     groups[key].count += 1;
 
     if (aggregate?.startsWith("sum:")) {
       const sumField = aggregate.slice(4);
-      const val = getPath(item, sumField);
+      const val = read(item, sumField);
       groups[key].sum += typeof val === "number" ? val : parseFloat(val) || 0;
     }
   }
@@ -289,7 +376,7 @@ function resolveMetricBinding(binding, ctx) {
   if (binding.compute) {
     rawValue = evaluateCompute(binding.compute, ctx);
   } else {
-    rawValue = getPath(ctx, binding.valuePath);
+    rawValue = readShown(ctx, ctx, binding.valuePath);
   }
   const value = formatValue(rawValue, binding.valueFormat);
 
@@ -301,7 +388,7 @@ function resolveMetricBinding(binding, ctx) {
       binding.subtitleFormat,
     );
   } else if (binding.subtitlePath) {
-    const rawSub = getPath(ctx, binding.subtitlePath);
+    const rawSub = readShown(ctx, ctx, binding.subtitlePath);
     result.subtitle = formatValue(rawSub, binding.subtitleFormat);
   }
   if (binding.icon) result.icon = binding.icon;
@@ -312,7 +399,7 @@ function resolveMetricBinding(binding, ctx) {
 
 function resolveKeyValueBinding(binding, ctx) {
   const items = (binding.items || []).map((item) => {
-    const rawValue = getPath(ctx, item.valuePath);
+    const rawValue = readShown(ctx, ctx, item.valuePath);
     return {
       key: item.key,
       value: formatValue(rawValue, item.format),
@@ -324,13 +411,14 @@ function resolveKeyValueBinding(binding, ctx) {
 
 function resolveTableBinding(binding, ctx) {
   const columns = binding.columns || [];
+  const read = readerFor(ctx);
 
   // Determine the source array: spans (default) or a named context path (e.g. "transcript")
   let sourceItems;
   if (binding.rowsFromSpans) {
     sourceItems = ctx.spans;
   } else if (binding.rowsFrom) {
-    const resolved = getPath(ctx, binding.rowsFrom);
+    const resolved = read(ctx, binding.rowsFrom);
     sourceItems = Array.isArray(resolved) ? resolved : [];
   }
 
@@ -339,7 +427,7 @@ function resolveTableBinding(binding, ctx) {
         const row = {};
         for (const col of columns) {
           const field = typeof col === "string" ? col : col.field;
-          row[field] = getPath(item, field) ?? item[field] ?? "—";
+          row[field] = readShown(ctx, item, field) ?? item[field] ?? "—";
         }
         return row;
       })
@@ -348,18 +436,24 @@ function resolveTableBinding(binding, ctx) {
   return { columns, rows };
 }
 
+// An explicit coordinate read; the unavailable value counts as missing.
+function asCoordinate(value) {
+  return value === CONTENT_UNAVAILABLE_VALUE ? undefined : value;
+}
+
 function resolveScreenshotBinding(binding, ctx) {
   const { screenshotUrlPath, clicksFromSpans, imageWidth, imageHeight } =
     binding;
+  const read = readerFor(ctx);
 
   // Get screenshot URL from a specific span or trace attribute
   let screenshotUrl = null;
   if (screenshotUrlPath) {
-    screenshotUrl = getPath(ctx, screenshotUrlPath);
+    screenshotUrl = readShown(ctx, ctx, screenshotUrlPath);
     // If path points to a span field, check each span for the first screenshot
     if (!screenshotUrl) {
       for (const span of ctx.spans) {
-        const url = getPath(span, screenshotUrlPath);
+        const url = read(span, screenshotUrlPath);
         if (
           url &&
           typeof url === "string" &&
@@ -388,10 +482,20 @@ function resolveScreenshotBinding(binding, ctx) {
       // Try to extract coordinates from input (CUA stores actions in input)
       let x, y, action, label;
 
-      // Direct path extraction
+      // Direct path extraction; an unavailable value is no coordinate
       if (xPath && yPath) {
-        x = getPath(span, xPath);
-        y = getPath(span, yPath);
+        x = asCoordinate(read(span, xPath));
+        y = asCoordinate(read(span, yPath));
+      }
+
+      // A listed input holds only a truncated preview: never parse it
+      const inputUnavailable = isSideUnavailable(
+        { content_unavailable: listedUnavailableSides(span) },
+        "input",
+      );
+      if (inputUnavailable && (x == null || y == null)) {
+        ctx.onUnavailable?.("input");
+        continue;
       }
 
       // Try parsing input JSON for coordinates
@@ -413,8 +517,9 @@ function resolveScreenshotBinding(binding, ctx) {
 
       if (x != null && y != null) {
         step++;
-        label = labelPath ? getPath(span, labelPath) : span.name;
-        action = action || (actionPath ? getPath(span, actionPath) : undefined);
+        label = labelPath ? readShown(ctx, span, labelPath) : span.name;
+        action =
+          action || (actionPath ? readShown(ctx, span, actionPath) : undefined);
         clicks.push({
           x: Number(x),
           y: Number(y),
@@ -455,9 +560,13 @@ export function resolveBindings(
 ) {
   if (!widgets?.length) return widgets;
 
-  const ctx = buildContext(traceData);
+  const baseCtx = buildContext(traceData);
 
   return widgets.map((widget) => {
+    if (isLiveTraceWidget(widget)) {
+      return { ...widget, config: sanitizeLiveTraceConfig(widget) };
+    }
+
     // No binding and no dynamic analysis — return as-is
     if (!widget.dataBinding && !widget.dynamicAnalysis) return widget;
 
@@ -492,12 +601,30 @@ export function resolveBindings(
       return resolved;
     }
 
+    if (isLiveTraceWidget(widget)) {
+      resolved.config = sanitizeLiveTraceConfig(widget);
+      return resolved;
+    }
+
     if (!binding) return resolved;
+
+    // Sides this widget read but could not show; fresh per widget.
+    const unavailable = new Set();
+    const onUnavailable = (side) => unavailable.add(side);
+    const ctx = {
+      ...baseCtx,
+      onUnavailable,
+      read: (obj, path) => getPath(obj, path, onUnavailable),
+    };
+
+    const baseConfig = isBoundWidget(widget)
+      ? sanitizeBoundConfig(widget)
+      : resolved.config;
 
     switch (widget.type) {
       case "screenshot_annotated":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveScreenshotBinding(binding, ctx),
         };
         break;
@@ -505,7 +632,7 @@ export function resolveBindings(
       case "line_chart":
       case "area_chart":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveChartBinding(binding, ctx),
         };
         break;
@@ -513,28 +640,28 @@ export function resolveBindings(
       case "pie_chart":
       case "donut_chart":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolvePieBinding(binding, ctx),
         };
         break;
 
       case "metric_card":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveMetricBinding(binding, ctx),
         };
         break;
 
       case "key_value":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveKeyValueBinding(binding, ctx),
         };
         break;
 
       case "data_table":
         resolved.config = {
-          ...resolved.config,
+          ...baseConfig,
           ...resolveTableBinding(binding, ctx),
         };
         break;
@@ -548,6 +675,13 @@ export function resolveBindings(
 
       default:
         break;
+    }
+
+    // Only the resolved copy carries the marker, and only when non-empty.
+    if (unavailable.size) {
+      resolved.contentUnavailable = [...unavailable];
+    } else {
+      delete resolved.contentUnavailable;
     }
 
     return resolved;

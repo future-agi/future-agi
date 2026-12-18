@@ -9,15 +9,13 @@ import {
   useNavigationType,
 } from "react-router-dom";
 import { HelmetProvider } from "react-helmet-async";
-import "./utils/apexchartsCompat";
+import { importWithRecovery } from "./utils/chunkRecovery";
+import { configureLocalMonaco } from "./utils/localMonaco";
 
-// Self-hosted Inter font — loads from bundle, no external request to Google Fonts
-import "@fontsource/inter/400.css";
-import "@fontsource/inter/500.css";
-import "@fontsource/inter/600.css";
-import "@fontsource/inter/700.css";
-// Every Quill editor in the app uses the snow theme, so its CSS loads globally.
-import "quill/dist/quill.snow.css";
+configureLocalMonaco();
+
+// Self-hosted WOFF2 faces (Inter + editor IBM Plex Sans).
+import "./assets/fonts/fonts.css";
 
 import App from "./app";
 import { bootstrapSamlSession } from "./auth/saml-bootstrap";
@@ -27,8 +25,10 @@ import {
   CURRENT_ENVIRONMENT,
   GOOGLE_SITE_KEY,
   HOST_API,
+  RUNTIME_CONFIG_MISSING,
   SENTRY_DSN,
 } from "./config-global";
+import RuntimeConfigMissing from "./components/runtime-config-missing";
 import * as Sentry from "@sentry/react";
 import { guardSentryTransport } from "./sections/omega/embed/telemetry/sentry-replay-transport";
 import {
@@ -58,6 +58,10 @@ import {
   scrubBlockedUiBreadcrumb,
   withoutDocumentAddresses,
 } from "./utils/replay-link-events";
+import {
+  resolveSentryRelease,
+  scrubSentryUserPii,
+} from "./utils/sentry-privacy";
 import logger from "./utils/logger";
 import { settleOmegaConsoleSwitch } from "./sections/omega/shell/flags";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
@@ -141,7 +145,7 @@ Sentry.init({
   // (and scrubbed) by the logger where it is actually needed.
   sendDefaultPii: false,
   environment: CURRENT_ENVIRONMENT || "development",
-  release: import.meta.env.VITE_APP_VERSION || undefined,
+  release: resolveSentryRelease(),
   integrations: [
     // Router-aware tracing names page loads by route pattern
     // (/dashboard/observe/:id) instead of the raw URL, so each page
@@ -199,9 +203,11 @@ Sentry.init({
       withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
     ),
   beforeSendTransaction: (event) =>
-    sentryScrubEvent(
-      withoutDocumentAddresses(
-        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
       ),
     ),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
@@ -228,9 +234,11 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return sentryScrubEvent(
-      withoutDocumentAddresses(
-        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    return scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
       ),
     );
   },
@@ -245,14 +253,15 @@ initPostHog();
 // initTwitter();
 
 if (
-  CURRENT_ENVIRONMENT === "local" &&
-  import.meta.env.VITE_ENABLE_MSW !== "false"
+  import.meta.env.DEV &&
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_ENABLE_MSW === "true"
 ) {
   logger.debug("STARTING MOCK SERVER");
   // Loaded only here so the mock server never ships in the first-load bundle.
-  import("./_mock/api/browser").then(({ worker }) =>
-    worker.start({ onUnhandledRequest: "bypass" }),
-  );
+  importWithRecovery(() => import("./_mock/api/browser"))
+    .then(({ worker }) => worker.start({ onUnhandledRequest: "bypass" }))
+    .catch((error) => logger.error("Mock server failed to start:", error));
 }
 
 // Register service worker in production
@@ -380,18 +389,22 @@ bootstrapSamlSession();
 settleOmegaConsoleSwitch();
 
 root.render(
-  <HelmetProvider>
-    <AfterFirstPaint />
-    {/* Apply location updates synchronously, as react-router 6 did. URL-backed
-        state (useUrlState) writes window.location and compares it with the
-        router's searchParams; both change in the same render. */}
-    <BrowserRouter useTransitions={false}>
-      <ReplayRoute />
-      <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
-        <Suspense fallback={<SplashScreen />}>
-          <App />
-        </Suspense>
-      </GoogleReCaptchaProvider>
-    </BrowserRouter>
-  </HelmetProvider>,
+  RUNTIME_CONFIG_MISSING ? (
+    <RuntimeConfigMissing />
+  ) : (
+    <HelmetProvider>
+      <AfterFirstPaint />
+      {/* Apply location updates synchronously, as react-router 6 did. URL-backed
+          state (useUrlState) writes window.location and compares it with the
+          router's searchParams; both change in the same render. */}
+      <BrowserRouter useTransitions={false}>
+        <ReplayRoute />
+        <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
+          <Suspense fallback={<SplashScreen />}>
+            <App />
+          </Suspense>
+        </GoogleReCaptchaProvider>
+      </BrowserRouter>
+    </HelmetProvider>
+  ),
 );

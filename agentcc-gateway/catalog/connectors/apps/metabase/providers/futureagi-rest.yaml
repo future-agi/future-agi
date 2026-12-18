@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "metabase"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "2.0.2"
 kind: "rest"
+hostKind: "self_hosted"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -31,10 +32,10 @@ auth:
       hosts:
         - "metabaseapp.com"
         - "metabase.com"
-      hostMatch: "subdomain"
+      hostMatch: "self_hosted"
       placeholder: "https://your-workspace.metabaseapp.com"
       label: "Metabase workspace URL"
-      help: "Your Metabase Cloud workspace URL, e.g. https://your-workspace.metabaseapp.com."
+      help: "Your Metabase Cloud or self-hosted Metabase URL, e.g. https://your-workspace.metabaseapp.com or https://bi.your-company.com."
       helpUrl: "https://www.metabase.com/docs/latest/api-documentation"
   verify:
     tool: "list_databases"

@@ -283,6 +283,51 @@ VIEWER_REFUSALS = [
         f"{ENVIRONMENT}scenarios/quality-review/bulk/",
         "review scenarios",
     ),
+    (
+        "post",
+        "/simulate/api/harness-releases/publishing/publish/",
+        "publish an environment",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-releases/publishing/install/",
+        "install an environment",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/",
+        "create a schedule",
+    ),
+    (
+        "patch",
+        f"{ENVIRONMENT}suite-schedules/{ID}/",
+        "update a schedule",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/{ID}/pause/",
+        "pause a schedule",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/{ID}/resume/",
+        "resume a schedule",
+    ),
+    (
+        "delete",
+        f"{ENVIRONMENT}suite-schedules/{ID}/",
+        "delete a schedule",
+    ),
+    (
+        "put",
+        f"/simulate/test-executions/{ID}/verdict-overrides/",
+        "review grader verdicts",
+    ),
+    (
+        "post",
+        f"/simulate/test-executions/{ID}/grader-agreement/regrade/",
+        "grade labelled calls again",
+    ),
 ]
 
 # A Member can't take these either, so the refusal names who can.
@@ -292,6 +337,7 @@ MEMBER_ROLE_ADVICE = "Ask a workspace admin for the Member role."
 LABELS_WITHOUT_A_ROUTE_CASE = {
     "add evaluations",
     "add evaluations to a run",
+    "ask about a report on calls",
     "change a build",
     "change an environment's default version",
     "change scenarios",
@@ -299,12 +345,17 @@ LABELS_WITHOUT_A_ROUTE_CASE = {
     "check an environment setup",
     "create a test run",
     "delete agents",
+    "delete a report on calls",
     "delete an agent",
     "discard environment drafts",
     "dismiss a rebuild prompt",
     "extend a build",
+    "preview a report on calls",
+    "price a report on calls",
     "restore an agent version",
+    "run a report on calls",
     "run evaluations",
+    "save a report on calls",
     "save environment drafts",
     "upload agent code",
 }

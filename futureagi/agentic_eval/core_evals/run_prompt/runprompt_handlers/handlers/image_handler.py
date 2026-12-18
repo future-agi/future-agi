@@ -26,6 +26,7 @@ from model_hub.utils.custom_model_credentials import (
     check_litellm_payload_credentials,
     require_string_api_key,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from tfc.utils.storage import upload_image_to_s3
 
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
@@ -257,8 +258,9 @@ class ImageHandler(BaseModelHandler):
         if "style" in config:
             image_params["style"] = config["style"]
 
-        # Handle n parameter (number of images)
-        if "n" in config:
+        # Handle n parameter (number of images). A null count means the
+        # provider default of one image, which is also what is priced.
+        if config.get("n") is not None:
             image_params["n"] = config["n"]
         else:
             image_params["n"] = 1
@@ -275,7 +277,14 @@ class ImageHandler(BaseModelHandler):
 
         # Call litellm image_generation
         try:
-            response = litellm.image_generation(**image_params, drop_params=True)
+            with guarded_litellm_client(
+                image_params,
+                provider=self.context.provider,
+                operation="image_generation",
+            ) as client_kwargs:
+                response = litellm.image_generation(
+                    **image_params, drop_params=True, **client_kwargs
+                )
         except Exception as e:
             # The provider's error text can quote the credentials it rejected.
             self.logger.error(

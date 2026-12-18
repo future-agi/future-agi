@@ -698,7 +698,7 @@ def test_the_run_page_and_epoch_agree_on_trials_that_did_and_did_not_capture_too
     monkeypatch.setattr(
         agent_fix.HostedHarnessExecution.no_workspace_objects,
         "filter",
-        lambda **k: SimpleNamespace(
+        lambda *q, **k: SimpleNamespace(
             select_related=lambda *a: SimpleNamespace(order_by=lambda *b: trials),
             annotate=lambda **a: SimpleNamespace(values_list=lambda *b: stored),
         ),
@@ -726,6 +726,24 @@ def test_the_run_page_and_epoch_agree_on_trials_that_did_and_did_not_capture_too
     assert agent_fix.suite_excused_sub_goals(job, scan=scan) == {
         _CALLS_KEY: ["refund_recorded"]
     }
+
+    # An Epoch started before excused checks were frozen on its request reads the run the same way.
+    monkeypatch.setattr(agent_fix, "_transcripts", lambda ids: {})
+    for trial in trials:
+        trial.call_execution_id = trial.call_execution.id
+    request = SimpleNamespace(
+        target_scenario_keys=[_CALLS_KEY],
+        held_back_scenario_keys=[],
+        variation_parents={},
+        excused_sub_goals=None,
+        failing_sub_goals=None,
+    )
+    (failure,) = agent_fix.source_failures(job, request)
+    assert failure.sub_goals["order_lookup"] is False
+    fix_run = SimpleNamespace(source_run=job, base_agent_version_id="a")
+    assert agent_fix._fix_run_excused_sub_goals(
+        fix_run, [_CALLS_KEY], request=request
+    ) == {_CALLS_KEY: frozenset({"refund_recorded"})}
 
 
 def test_an_unverified_check_that_held_never_passes_the_trial(monkeypatch):
@@ -890,9 +908,10 @@ def test_a_verified_failure_fails_the_trial_beside_an_unverified_check():
 def test_a_passed_receipt_with_no_score_is_never_counted_passed_in_a_run_s_totals():
     from simulate.services.run_outcome import outcome_fields
 
+    # As the receipt query tallies them: a passed receipt whose call has no score is already under no_score.
     receipts = {
-        "by_status": {"passed": 3, "failed": 1},
-        "no_score_by_status": {"passed": 2},
+        "by_status": {"passed": 1, "failed": 1, "no_score": 2},
+        "no_score_by_status": {"no_score": 2},
     }
 
     fields = outcome_fields(status="completed", receipts=receipts, calls=None)

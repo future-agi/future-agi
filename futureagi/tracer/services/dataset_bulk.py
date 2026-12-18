@@ -14,6 +14,25 @@ from tracer.tasks import dataset as _dataset_tasks
 
 BULK_IMPORT_MAX_ITEMS = 200
 SPANS_UNAVAILABLE = "One or more selected spans are unavailable in this project"
+TEXT_ENVELOPE_KEYS = frozenset({"input", "question", "prompt", "text", "content"})
+
+
+def unwrap_single_key_text_envelope(value: object) -> object:
+    """Return the inner string when ``value`` is a single-key text envelope.
+
+    Unwraps only when ``value`` is a ``dict`` with exactly one key in
+    ``TEXT_ENVELOPE_KEYS`` whose value is a ``str``. Multi-key structured
+    objects, non-envelope keys, and non-string values are returned untouched.
+    """
+    if isinstance(value, dict) and len(value) == 1:
+        ((key, inner),) = value.items()
+        if (
+            isinstance(key, str)
+            and key.lower() in TEXT_ENVELOPE_KEYS
+            and isinstance(inner, str)
+        ):
+            return inner
+    return value
 
 
 def import_spans_bulk(

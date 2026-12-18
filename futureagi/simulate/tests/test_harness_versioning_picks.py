@@ -1185,8 +1185,11 @@ class TestWarnings:
             "kept_as_written": True,
             "blocked_reason": "solution_assumed",
             "assumed": ["post_reply"],
-            "excused": ["reply_posted"],
-            "evidence": {"reply_posted": ["tool_calls"]},
+            "excused": ["reply_posted", "thread_holds_reply"],
+            "evidence": {
+                "reply_posted": ["tool_calls"],
+                "thread_holds_reply": ["world_state"],
+            },
         }
         HarnessSuiteValidation.no_workspace_objects.create(
             suite_version=environment.suite_version,
@@ -1206,7 +1209,9 @@ class TestWarnings:
             if one["code"] == "checks_not_measured"
         ]
         assert warning["scenario_keys"] == [keys[0]]
-        assert "reply_posted" in warning["message"]
+        # The check no call can verify is promised unmeasured first; the one a call's own tool calls score follows.
+        message = warning["message"]
+        assert 0 <= message.index("thread_holds_reply") < message.index("reply_posted")
 
     def test_a_version_without_a_number_is_never_named_none(
         self, user, workspace, storage

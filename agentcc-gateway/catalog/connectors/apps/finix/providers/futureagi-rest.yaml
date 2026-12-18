@@ -1,8 +1,9 @@
 schema: "connector-manifest/v1#provider"
 app: "finix"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "2.0.2"
 kind: "rest"
+hostKind: "vendor_saas"
 publisher: "futureagi"
 vendorStatus:
   label: "unknown"
@@ -55,7 +56,8 @@ quality:
   tier: "listed"
   owner: "connectors"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "upstream.spec"
     url: "https://finix.com/docs/api/"
