@@ -11,9 +11,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockGet, mockPost } = vi.hoisted(() => ({
+const { mockGet, mockPost, mockRunRead } = vi.hoisted(() => ({
   mockGet: vi.fn(),
   mockPost: vi.fn(),
+  mockRunRead: vi.fn(),
 }));
 
 // Mock ONLY the HTTP transport layer; keep real endpoints, real r4.js,
@@ -28,6 +29,14 @@ vi.mock("src/utils/axios", async () => {
       post: mockPost,
     },
   };
+});
+
+// The run read (GET /model-hub/experiment-runs/{run_id}/) is served on dev
+// now; it goes through the generated client's own transport, so stub that one
+// call and keep every other generated function real.
+vi.mock("src/generated/api-contracts/api", async () => {
+  const actual = await vi.importActual("src/generated/api-contracts/api");
+  return { ...actual, experimentRunRead: mockRunRead };
 });
 
 vi.mock("src/auth/hooks", () => ({
@@ -71,7 +80,11 @@ beforeEach(() => {
   });
   mockGet.mockReset();
   mockPost.mockReset();
+  mockRunRead.mockReset();
   mockGet.mockResolvedValue({ data: { result: { results: [] } } });
+  mockRunRead.mockImplementation(async (runId) => ({
+    data: { status: true, result: { run_id: runId } },
+  }));
 });
 
 afterEach(() => {
@@ -151,7 +164,7 @@ describe("Unmocked PathsView + r4.js + axios endpoints", () => {
 describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () => {
   it("invokes real generated /model-hub/experiment-runs/{run_id}/traces/ client and renders empty and unjoined states cleanly", async () => {
     expect(typeof generatedApi.experimentRunTracesList).toBe("function");
-    expect(generatedApi.experimentRunRead).toBeUndefined();
+    expect(typeof generatedApi.experimentRunRead).toBe("function");
 
     mockGet.mockResolvedValueOnce({
       data: {
@@ -284,25 +297,27 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
     expect(rows[1]).toHaveTextContent("error");
   });
 
-  it("does not request unserved /model-hub/experiment-runs/{run_id}/ when experimentRunRead is absent on dev", () => {
-    expect(generatedApi.experimentRunRead).toBeUndefined();
+  it("reads the run header through the served /model-hub/experiment-runs/{run_id}/ route", async () => {
+    expect(typeof generatedApi.experimentRunRead).toBe("function");
     expect(endpoints.develop.experimentRuns.detail).toBeUndefined();
 
     const { result } = renderHook(() => useExperimentRunHeader("run-9"), {
       wrapper: ({ children }) => <TestProviders>{children}</TestProviders>,
     });
 
-    expect(result.current.isLoading).toBe(false);
-    expect(result.current.isFetching).toBe(false);
+    await waitFor(() =>
+      expect(result.current.data).toEqual({ run_id: "run-9" }),
+    );
     expect(result.current.isError).toBe(false);
-    expect(result.current.data).toBeUndefined();
+    expect(mockRunRead).toHaveBeenCalledTimes(1);
+    expect(mockRunRead.mock.calls[0][0]).toBe("run-9");
     expect(mockGet).not.toHaveBeenCalled();
   });
 });
 
 describe("Unmocked ExperimentRunTracesPanel + experiment-run-traces.js + axios endpoints", () => {
-  it("never calls unserved /model-hub/experiment-runs/{run_id}/ and renders empty, unjoined, and populated states without 404 load-error", async () => {
-    expect(generatedApi.experimentRunRead).toBeUndefined();
+  it("reads each run through the served run route and renders empty, unjoined, and populated states without a load error", async () => {
+    expect(typeof generatedApi.experimentRunRead).toBe("function");
     expect(typeof generatedApi.experimentRunTracesList).toBe("function");
     expect(endpoints.develop.experimentRuns.detail).toBeUndefined();
 
