@@ -27,6 +27,7 @@ from simulate.selectors.harness_named_suites import (
     serialize_named_suite,
 )
 from simulate.services.harness_scenario_tags import (
+    archived_keys,
     hold_environment,
     require_known_scenarios,
 )
@@ -91,6 +92,17 @@ def _clean_keys(values: Iterable[str]) -> list[str]:
     return cleaned
 
 
+def _require_non_archived_scenarios(
+    environment: HostedHarnessJob, keys: Iterable[str]
+) -> None:
+    require_known_scenarios(environment, keys)
+    archived = sorted(archived_keys(environment, keys))
+    if archived:
+        raise _invalid(
+            f"Archived scenarios cannot be added to a named suite ({archived[0]})"
+        )
+
+
 def create_named_suite(
     *,
     environment: HostedHarnessJob,
@@ -104,7 +116,7 @@ def create_named_suite(
     cleaned_description = _clean_description(description)
     cleaned_keys = _clean_keys(scenario_keys)
     if cleaned_keys:
-        require_known_scenarios(environment, cleaned_keys)
+        _require_non_archived_scenarios(environment, cleaned_keys)
 
     # shortcut: hash published revisions before locking the environment to avoid holding row locks during hashing.
     revisions = current_scenario_revisions(
@@ -191,7 +203,7 @@ def update_named_suite(
         )
 
     if keys_to_add:
-        require_known_scenarios(environment, keys_to_add)
+        _require_non_archived_scenarios(environment, keys_to_add)
 
     # shortcut: hash published revisions before locking the environment to avoid holding row locks during hashing.
     revisions = current_scenario_revisions(
