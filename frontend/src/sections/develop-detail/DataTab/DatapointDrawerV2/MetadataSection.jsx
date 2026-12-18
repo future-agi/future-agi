@@ -175,7 +175,7 @@ const MetadataSection = ({
               sx={{ color: "text.disabled" }}
             />
             <Iconify
-              icon="material-symbols:data-object"
+              icon="solar:code-linear"
               width={16}
               sx={{ color: "text.secondary" }}
             />

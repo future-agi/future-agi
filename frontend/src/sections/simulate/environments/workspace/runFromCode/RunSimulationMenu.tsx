@@ -13,6 +13,7 @@ import { useAnyDrawerOpen } from "src/hooks/use-drawer-stack";
 
 import { WORKSPACE_COPY } from "../workspace.constants";
 import RunFromCodeDrawer from "./RunFromCodeDrawer";
+import SuiteSchedulesDrawer from "./SuiteSchedulesDrawer";
 
 interface RunSimulationMenuProps {
   env: { id: string; name?: string };
@@ -22,6 +23,8 @@ interface RunSimulationMenuProps {
   backed: boolean;
   trials: number;
   onRunHere: () => void;
+  // The environment version the header has selected; a new schedule pins it.
+  envVersionId?: string | null;
 }
 
 interface RunChoice {
@@ -34,7 +37,8 @@ interface RunChoice {
 }
 
 // The design's Run simulation ▾: one primary button opening a menu with Run
-// here (start now) and Run from code (the same run from a client).
+// here (start now), Run from code (the same run from a client) and Schedule
+// (recurring runs of a named suite).
 export default function RunSimulationMenu({
   env,
   canRun,
@@ -42,10 +46,12 @@ export default function RunSimulationMenu({
   backed,
   trials,
   onRunHere,
+  envVersionId,
 }: RunSimulationMenuProps) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [codeOpen, setCodeOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
   const drawerOpen = useAnyDrawerOpen();
   useEffect(() => {
     if (drawerOpen || canRun) {
@@ -75,6 +81,19 @@ export default function RunSimulationMenu({
       onClick: () => {
         close();
         setCodeOpen(true);
+      },
+    },
+    {
+      id: "schedule",
+      icon: "solar:calendar-linear",
+      title: WORKSPACE_COPY.schedule,
+      body: backed
+        ? WORKSPACE_COPY.scheduleHint
+        : WORKSPACE_COPY.scheduleUnsaved,
+      disabled: !backed,
+      onClick: () => {
+        close();
+        setScheduleOpen(true);
       },
     },
   ];
@@ -151,6 +170,15 @@ export default function RunSimulationMenu({
           onClose={() => setCodeOpen(false)}
           env={env}
           trials={trials}
+        />
+      )}
+      {backed && (
+        <SuiteSchedulesDrawer
+          open={scheduleOpen}
+          onClose={() => setScheduleOpen(false)}
+          env={env}
+          trials={trials}
+          envVersionId={envVersionId}
         />
       )}
     </>

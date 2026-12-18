@@ -41,6 +41,7 @@ from django.db.models import (
 from django.db.models.functions import JSONObject, Round
 from django.http.request import RawPostDataException
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
 from rest_framework import serializers, status
 from rest_framework.decorators import action
@@ -831,6 +832,22 @@ def _build_eval_metric_entry(
         return (100.0 if output_bool else 0.0), "bool"
 
     return None, None
+
+
+def _span_start_instant(start, end=None) -> datetime | None:
+    """A posted span's start (else its end) as a zoned instant, for pricing it
+    at that time. A time with no offset, or one that isn't a date and time, is
+    skipped; with neither usable the span is priced at the clock. Validation of
+    the fields is left as it is."""
+    for value in (start, end):
+        if isinstance(value, str):
+            try:
+                value = parse_datetime(value)
+            except ValueError:
+                continue
+        if isinstance(value, datetime) and value.utcoffset() is not None:
+            return value
+    return None
 
 
 def _matches_resolved_project(span, project_id):
@@ -2375,6 +2392,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # up in the request organization above.
                     organization_id=observation_span["project"].organization_id,
                     workspace=observation_span["project"].workspace,
+                    # Priced at the span's own start, as the collector prices
+                    # spans; no usable start leaves it at the clock.
+                    at=_span_start_instant(
+                        observation_span.get("start_time"),
+                        observation_span.get("end_time"),
+                    ),
                 )
 
                 observation_span["cost"] = cost
@@ -4192,7 +4215,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # serves it; asked once for the page, on the request thread. A
         # withheld trace's rows are served in strict mode, no URL at all.
         # Their attributes are withheld before the custom columns cut them to
-        # a preview.
+        # a preview. No row carries an attachment reference, on any trace.
+        from simulate.utils.recording_visibility import (
+            without_attachment_attributes,
+            without_attachment_references,
+        )
         from tracer.services.simulation_recordings import TracePageRecordingGate
 
         # Each row's link is read by the resolver every surface shares, its
@@ -4232,8 +4259,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "project_id": str(row.get("project_id", "")),
                 "span_id": span_id,
                 **_span_identity_payload(row),
-                "input": bound_observe_list_value(row.get("input", "")),
-                "output": bound_observe_list_value(row.get("output", "")),
+                "input": bound_observe_list_value(
+                    without_attachment_references(row.get("input", ""))
+                ),
+                "output": bound_observe_list_value(
+                    without_attachment_references(row.get("output", ""))
+                ),
                 "trace_id": str(row.get("trace_id", "")),
                 "created_at": row.get("created_at"),
                 "node_type": row.get("observation_type", ""),
@@ -4285,7 +4316,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             )
             recording_gate.payload(entry, span_attributes, page_trace)
 
-            table_data.append(entry)
+            # A list row serves no attachment reference, in any column.
+            table_data.append(without_attachment_attributes(entry))
 
         try:
             read_deadline.remaining_ms()
@@ -4731,7 +4763,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # Recording gate matching list_spans_observe: decide each span by every
         # stored physical row of its trace, reading has_resource_mark from the
         # unmerged content rows before payload assembly.
-        from simulate.utils.recording_visibility import organization_has_calls
+        # No list row serves an attachment reference in its content.
+        from simulate.utils.recording_visibility import (
+            organization_has_calls,
+            without_attachment_references,
+        )
         from tracer.services import simulation_recordings
         from tracer.services.simulation_recordings import (
             TracePageRecordingGate,
@@ -4802,8 +4838,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "node_type": row.get("observation_type", ""),
                 "span_id": span_id,
                 **_span_identity_payload(row),
-                "input": row.get("input", ""),
-                "output": row.get("output", ""),
+                "input": without_attachment_references(row.get("input", "")),
+                "output": without_attachment_references(row.get("output", "")),
                 "trace_id": str(row.get("trace_id", "")),
                 "span_name": row.get("name", ""),
                 "start_time": row.get("start_time"),

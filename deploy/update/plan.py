@@ -30,6 +30,7 @@ from typing import (
 
 from .envfile import _VALUE_RE as TAG_VALUE_RE
 from .envfile import example_keys
+from .gateway_order import check_gateway_version_order
 from .install import (
     COMPONENT_VARIABLES,
     PRODUCTION_ENV,
@@ -1587,6 +1588,26 @@ def build_plan(
     for variable, tags in needed.items():
         if variable in env_changes and len(tags) > 1:
             reasons.append(f"{variable} would need two values ({', '.join(tags)})")
+
+    # Gateway-first upgrade order: refuse moving or running backend ahead of an
+    # older planned gateway release (only when a Compose service uses it).
+    planned_by_component = {item["component"]: item for item in planned}
+    backend_item = planned_by_component.get("backend")
+    gateway_item = planned_by_component.get("agentcc_gateway")
+    if backend_item is not None and gateway_item is not None:
+        backend_tag = (
+            backend_item["current_tags"][0]
+            if backend_item["action"] == "keep" and backend_item["current_tags"]
+            else backend_item["target_tag"]
+        )
+        gateway_tag = (
+            gateway_item["current_tags"][0]
+            if gateway_item["action"] == "keep" and gateway_item["current_tags"]
+            else gateway_item["target_tag"]
+        )
+        gateway_order_error = check_gateway_version_order(backend_tag, gateway_tag)
+        if gateway_order_error:
+            reasons.append(gateway_order_error)
 
     # bin/update writes plain tags only: a key it changes must hold one already, or the update would silently
     # replace whatever the operator wrote there (a ${...} reference Compose expands, a quoted or commented value).

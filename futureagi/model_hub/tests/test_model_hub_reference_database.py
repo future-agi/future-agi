@@ -9,7 +9,7 @@ from django.db import connection, transaction
 
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
 from model_hub.models.develop_annotations import AnnotationsLabels
-from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.score import Score
 
 
@@ -41,6 +41,8 @@ def test_model_hub_row_queueitem_score_reference_programs(workspace):
         _exec_program(programs, "MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE", args)
     with pytest.raises(AssertionError, match="parent rows missing"):
         _exec_program(programs, "MODEL_HUB_SCORE_REFERENCE_PREPARE", args)
+    with pytest.raises(AssertionError, match="parent rows missing"):
+        _exec_program(programs, "MODEL_HUB_CELL_REFERENCE_PREPARE", args)
 
     # Row index loss must also fail closed inside an atomic rollback check.
     with transaction.atomic():
@@ -92,7 +94,21 @@ def test_model_hub_row_queueitem_score_reference_programs(workspace):
         "cohorts": programs["model_hub_score_reference_plan"](23)
     }
 
-    # Verify drift detection across Row, QueueItem, and Score.
+    # 4. Cell prepare -> chunk -> idempotent replay -> read-only verify.
+    assert _exec_program(programs, "MODEL_HUB_CELL_REFERENCE_PREPARE", args) == {
+        "ready": True
+    }
+    assert _exec_program(programs, "MODEL_HUB_CELL_REFERENCE_CHUNK", args) == {
+        "skipped": False
+    }
+    assert _exec_program(programs, "MODEL_HUB_CELL_REFERENCE_CHUNK", args) == {
+        "skipped": True
+    }
+    assert _exec_program(programs, "MODEL_HUB_CELL_REFERENCE_VERIFY", args) == {
+        "cohorts": programs["model_hub_cell_reference_plan"](23)
+    }
+
+    # Verify drift detection across Row, QueueItem, Score, and Cell.
     ns_env = {"a": args}
     exec(programs["MODEL_HUB_REFERENCE_ROWS"], ns_env)
     dataset = Dataset.all_objects.get(pk=ns_env["dataset_id"])
@@ -155,3 +171,25 @@ def test_model_hub_row_queueitem_score_reference_programs(workspace):
     Score.all_objects.filter(pk=ns_env["identity"]("score", 0)).update(
         score_source="human"
     )
+
+    first_col = Column.all_objects.get(pk=ns_env["cell_column_ids"][0])
+    first_row = Row.all_objects.get(pk=ns_env["identity"]("row", 0))
+    (extra_cell,) = Cell.all_objects.bulk_create(
+        [
+            Cell(
+                dataset=dataset,
+                column=first_col,
+                row=first_row,
+                value="extra",
+                status="pass",
+            )
+        ]
+    )
+    with pytest.raises(AssertionError, match="cell count drift"):
+        _exec_program(programs, "MODEL_HUB_CELL_REFERENCE_VERIFY", args)
+    Cell.all_objects.filter(pk=extra_cell.pk).delete()
+
+    Cell.all_objects.filter(pk=ns_env["identity"]("cell", 1)).update(status="error")
+    with pytest.raises(AssertionError, match="incompatible existing Cell"):
+        _exec_program(programs, "MODEL_HUB_CELL_REFERENCE_VERIFY", args)
+    Cell.all_objects.filter(pk=ns_env["identity"]("cell", 1)).update(status="pass")

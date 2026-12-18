@@ -16,6 +16,7 @@ export default function CustomPopover({
   arrow = "top-right",
   hiddenArrow = false,
   sx,
+  slotProps,
   ...other
 }) {
   const { style, anchorOrigin, transformOrigin } = getPosition(arrow);
@@ -26,8 +27,11 @@ export default function CustomPopover({
       anchorEl={open}
       anchorOrigin={anchorOrigin}
       transformOrigin={transformOrigin}
+      // Paper props given here (role, id, aria-*) join the paper's styles.
       slotProps={{
+        ...slotProps,
         paper: {
+          ...slotProps?.paper,
           sx: {
             width: "auto",
             overflow: "inherit",
@@ -54,6 +58,7 @@ export default function CustomPopover({
 
 CustomPopover.propTypes = {
   sx: PropTypes.object,
+  slotProps: PropTypes.object,
   open: PropTypes.object,
   children: PropTypes.node,
   hiddenArrow: PropTypes.bool,

@@ -72,6 +72,7 @@ import {
   SOURCE_REVIEW_STAGES,
   STATUS_META,
 } from "../myEnvironments.constants";
+import { waitingCapacityTooltip } from "./runs/runs.constants";
 import ChatSplitPane from "../components/ChatSplitPane";
 import EmptyState from "../components/EmptyState";
 import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
@@ -1406,12 +1407,25 @@ export default function EnvironmentWorkspace() {
   const renamed = Boolean(env && backed && backedName);
   const addingApprovedSources =
     addingSources && approvedSourceReview?.state !== "accepted";
+  const waitingForCapacity =
+    building &&
+    !stopping &&
+    jobStatus?.capacity_queue?.state === "waiting_for_capacity";
   const displayEnv =
-    renamed || composition || designJob || addingSources
+    renamed || composition || designJob || addingSources || waitingForCapacity
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          ...(waitingForCapacity
+            ? {
+                status: ENV_STATUS.WAITING_FOR_CAPACITY,
+                statusLabel: STATUS_META.waiting_for_capacity.label,
+                statusTooltip: waitingCapacityTooltip(
+                  jobStatus?.capacity_queue?.reason,
+                ),
+              }
+            : {}),
           ...(addingSources
             ? {
                 status: addingApprovedSources

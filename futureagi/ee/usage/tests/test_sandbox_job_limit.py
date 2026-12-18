@@ -23,7 +23,7 @@ def cloud(settings, monkeypatch):
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
     monkeypatch.setattr(sandbox_limits, "is_oss", lambda: False)
     monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: True))
-    monkeypatch.setattr(entitlements, "_get_cached_plan", lambda org_id, **kw: "boost")
+    monkeypatch.setattr(entitlements, "get_cached_plan", lambda org_id, **kw: "boost")
     # Only the rows a test creates, whether or not the overlay is checked out.
     monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: cls._empty()))
 
@@ -51,7 +51,7 @@ PLAN_ROWS = {"free": 3, "payg": 4, "boost": 6, "scale": 8, "enterprise": 9}
 
 @pytest.mark.parametrize("plan", PLAN_ROWS)
 def test_each_plan_gets_its_own_limit(org, monkeypatch, plan):
-    monkeypatch.setattr(entitlements, "_get_cached_plan", lambda org_id, **kw: plan)
+    monkeypatch.setattr(entitlements, "get_cached_plan", lambda org_id, **kw: plan)
     for name, value in PLAN_ROWS.items():
         _row(value, plan=name)
     assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == PLAN_ROWS[plan]
@@ -100,6 +100,6 @@ def test_with_no_rows_the_billing_config_sets_the_limit(
     config = BillingConfig._empty()
     config._schema.entitlements[FEATURE] = {"free": 3, "payg": 4, "scale": 8}
     monkeypatch.setattr(BillingConfig, "get", classmethod(lambda cls: config))
-    monkeypatch.setattr(entitlements, "_get_cached_plan", lambda org_id, **kw: plan)
+    monkeypatch.setattr(entitlements, "get_cached_plan", lambda org_id, **kw: plan)
     assert not PlanEntitlement.objects.filter(feature=FEATURE).exists()
     assert sandbox_limits.resolve_org_hosted_job_limit(org.id) == expected
