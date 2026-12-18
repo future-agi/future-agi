@@ -282,7 +282,9 @@ def test_google_callback_signs_in_with_google_issuer(
     identity_server["issue"](claims={"iss": issuer})
     before = AuthToken.objects.filter(user=google_user).count()
     _, response = _callback()
-    query = parse_qs(urlparse(response["Location"]).query)
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
     assert response.status_code == 302
     assert query["sso_code"]
     assert "sso_token" not in query
@@ -506,7 +508,9 @@ def test_google_login_includes_select_account_prompt_when_requested(identity_ser
 
 def _assert_signed_in(response, user, before):
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
+    parsed = urlparse(response["Location"])
+    assert "sso_code" not in parse_qs(parsed.query)
+    query = parse_qs(parsed.fragment)
     assert query["sso_code"]
     assert "sso_token" not in query
     assert "denied" not in query
@@ -749,7 +753,9 @@ def test_google_marketplace_callback_preserves_organization(
         },
     )
     if valid:
-        query = parse_qs(urlparse(response["Location"]).query)
+        parsed = urlparse(response["Location"])
+        assert "sso_code" not in parse_qs(parsed.query)
+        query = parse_qs(parsed.fragment)
         assert query["sso_code"]
         assert "sso_token" not in query
         assert query["is_new_user"] == ["true"]

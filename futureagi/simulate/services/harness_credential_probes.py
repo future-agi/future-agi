@@ -59,6 +59,8 @@ SCOPE_BODY_BYTES = 4096
 OPENAI_BASE_ALIASES = ("OPENAI_BASE_URL", "OPENAI_API_BASE")
 ANTHROPIC_BASE_ALIASES = ("ANTHROPIC_BASE_URL",)
 GEMINI_BASE_ALIASES = ("GOOGLE_GEMINI_BASE_URL", "GEMINI_BASE_URL")
+# The Vercel AI SDK's Google provider has its own key and takes its base with the version in it.
+GOOGLE_GENERATIVE_AI_BASE_ALIASES = ("GOOGLE_GENERATIVE_AI_BASE_URL",)
 GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com"
 GEMINI_FALLBACK_MODEL = "gemini-3.7-flash"
 _GEMINI_MODEL_ALIASES = ("GOOGLE_GENAI_MODEL", "GEMINI_MODEL", "MODEL")
@@ -268,19 +270,43 @@ def _gemini_fallback_model(values: Mapping[str, str]) -> str:
     return GEMINI_FALLBACK_MODEL
 
 
-def _gemini_compatible_fallback(values: Mapping[str, str]) -> ProbeRequest:
+def _gemini_generate_content(
+    values: Mapping[str, str],
+    key_alias: str,
+    default_base: str,
+    path: str,
+    base_aliases: tuple[str, ...],
+) -> ProbeRequest:
     model = _gemini_fallback_model(values)
     return ProbeRequest(
         "POST",
-        _at_base(
-            GEMINI_DEFAULT_BASE_URL,
-            f"/v1beta/models/{model}:generateContent",
-            GEMINI_BASE_ALIASES,
-        )(values),
+        _at_base(default_base, path.format(model=model), base_aliases)(values),
         {
-            "x-goog-api-key": values["GEMINI_API_KEY"].strip(),
+            "x-goog-api-key": values[key_alias].strip(),
             "Content-Type": "application/json",
         },
+    )
+
+
+def _gemini_compatible_fallback(values: Mapping[str, str]) -> ProbeRequest:
+    return _gemini_generate_content(
+        values,
+        "GEMINI_API_KEY",
+        GEMINI_DEFAULT_BASE_URL,
+        "/v1beta/models/{model}:generateContent",
+        GEMINI_BASE_ALIASES,
+    )
+
+
+def _google_generative_ai_compatible_fallback(
+    values: Mapping[str, str],
+) -> ProbeRequest:
+    return _gemini_generate_content(
+        values,
+        "GOOGLE_GENERATIVE_AI_API_KEY",
+        f"{GEMINI_DEFAULT_BASE_URL}/v1beta",
+        "/models/{model}:generateContent",
+        GOOGLE_GENERATIVE_AI_BASE_ALIASES,
     )
 
 
@@ -491,6 +517,22 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
         rejected_reasons=frozenset({"API_KEY_INVALID"}),
         compatible_fallback=_gemini_compatible_fallback,
     ),
+    "google_generative_ai": ProviderProbe(
+        "Gemini",
+        ("GOOGLE_GENERATIVE_AI_API_KEY",),
+        _header(
+            _at_base(
+                f"{GEMINI_DEFAULT_BASE_URL}/v1beta",
+                "/models?pageSize=1",
+                GOOGLE_GENERATIVE_AI_BASE_ALIASES,
+            ),
+            "GOOGLE_GENERATIVE_AI_API_KEY",
+            "x-goog-api-key",
+        ),
+        base_aliases=GOOGLE_GENERATIVE_AI_BASE_ALIASES,
+        rejected_reasons=frozenset({"API_KEY_INVALID"}),
+        compatible_fallback=_google_generative_ai_compatible_fallback,
+    ),
     "deepgram": ProviderProbe(
         "Deepgram",
         ("DEEPGRAM_API_KEY",),
@@ -554,6 +596,7 @@ _PROBE_PURPOSES = {
     "openai": _LLM_KEY,
     "anthropic": _LLM_KEY,
     "gemini": _LLM_KEY,
+    "google_generative_ai": _LLM_KEY,
     "agentcc": _LLM_KEY,
     "deepgram": ("{} key for speech-to-text", _ADD_IT),
     "cartesia": _TTS_KEY,
@@ -630,7 +673,7 @@ VALIDATED_API_KEYS = frozenset(
 LLM_API_KEYS: frozenset[str] = frozenset(
     alias
     for alias, name in _KEY_PROBES.items()
-    if name in ("openai", "anthropic", "gemini", "agentcc")
+    if name in ("openai", "anthropic", "gemini", "google_generative_ai", "agentcc")
 )
 
 MODEL_PROVIDER_API_KEYS: frozenset[str] = LLM_API_KEYS | frozenset(

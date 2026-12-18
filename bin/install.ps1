@@ -232,7 +232,7 @@ if (-not (Test-Path '.env')) {
 
 # ---- telemetry and unsafe settings ----
 # Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# never sent.
 if ($NoTelemetry) {
   try {
     Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'
@@ -327,7 +327,15 @@ function Show-TelemetryNotice {
     Say "  When the first account is created, this install registers with ${telemetryHost}:"
     Say "  instance id, version, deployment type, and the emails and domains of owners,"
     Say "  admins and staff/superuser accounts. Then it"
-    Say "  sends usage counts every $hours h; never traces, prompts or other content."
+    Say "  sends usage counts every $hours h and content-free journey events, such as"
+    Say "  sign-ins, API key creation and one per request made with a sign-in, an API"
+    Say "  key, or an agent or MCP client header (including route template, method,"
+    Say "  status, duration, auth method, a pseudonymous actor id, organization and"
+    Say "  workspace ids). Recording an event starts a best-effort send; events not yet"
+    Say "  sent are retried every 60 s by default. Never traces, prompts or other content."
+    if ($env:DO_NOT_TRACK -or $env:FUTURE_AGI_ANALYTICS) {
+      Say "  The app reads DO_NOT_TRACK and FUTURE_AGI_ANALYTICS from .env, not this shell."
+    }
     Say "  Opt out: -NoTelemetry, or FUTURE_AGI_TELEMETRY_DISABLED=true in .env."
     Say "  With telemetry off, this install sends nothing, no registration included."
   }
@@ -631,6 +639,16 @@ if ($null -ne $installRender.Records) {
     }
     if ($installState.State -ne 'off') {
       Warn "  Possible causes: FUTURE_AGI_TELEMETRY_DISABLED, DO_NOT_TRACK or FUTURE_AGI_ANALYTICS set in your shell, an env file listed in COMPOSE_ENV_FILES, or a compose override that sets one of them."
+      $exportedTelemetryVars = @()
+      foreach ($telemetryVar in @('FUTURE_AGI_TELEMETRY_DISABLED', 'DO_NOT_TRACK', 'FUTURE_AGI_ANALYTICS')) {
+        if ($null -ne [Environment]::GetEnvironmentVariable($telemetryVar)) {
+          $exportedTelemetryVars += $telemetryVar
+        }
+      }
+      if ($exportedTelemetryVars.Count -gt 0) {
+        $clearTelemetryCmds = @($exportedTelemetryVars | ForEach-Object { "Remove-Item Env:$_" })
+        Warn "  Exported in your shell: $($exportedTelemetryVars -join ', '). Clear with: $($clearTelemetryCmds -join '; ')"
+      }
     }
   }
 } elseif ($wipe) {
@@ -697,6 +715,12 @@ Test-HostPorts $IsDistributed $projectName
 if ($NoUp) {
   Save-Mode
   Show-TelemetryNotice
+  if ($TelemetryRenderState -ne 'on') {
+    $noUpInventory = Get-ComposeInventory $projectName
+    if ($null -ne $noUpInventory.Records -and @($noUpInventory.Records).Count -gt 0) {
+      Show-TelemetryContainersNotice $projectName
+    }
+  }
   Step "Done (-NoUp)"
   if ($FromSource) { Warn "-FromSource builds nothing with -NoUp; re-run without -NoUp to build." }
   Say "  .env is ready. Bring up the stack with:"
