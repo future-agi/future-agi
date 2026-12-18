@@ -83,6 +83,16 @@ class SyntheticDataSerializer(SyntheticDatasetCreationSerializer):
         return value
 
 
+SYNTHETIC_CONFIG_READ_ONLY_METADATA_FIELDS = frozenset(
+    {
+        "config_version",
+        "num_rows_semantics",
+        "batch_num_rows",
+        "total_num_rows",
+    }
+)
+
+
 class SyntheticDatasetConfigSerializer(serializers.Serializer):
     """Serializer for getting and updating synthetic dataset configuration"""
 
@@ -96,6 +106,10 @@ class SyntheticDatasetConfigSerializer(serializers.Serializer):
         if not value.get("name"):
             raise serializers.ValidationError("dataset must contain a 'name'.")
         return value
+
+    def allows_unknown_field(self, field_name):
+        """Accept read-only metadata returned by GET synthetic-config/ on round-trip PUT."""
+        return field_name in SYNTHETIC_CONFIG_READ_ONLY_METADATA_FIELDS
 
 
 class FeedbackTemplateResultSerializer(serializers.Serializer):
