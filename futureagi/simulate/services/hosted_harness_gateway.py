@@ -188,6 +188,7 @@ from simulate.services.hosted_sandbox import (
     SandboxNotFoundError,
     SandboxProviderConfigurationError,
     SandboxProviderError,
+    SandboxProviderRetryableError,
     SandboxProviderUnavailableError,
     get_sandbox_provider,
     read_event_window,
@@ -12661,6 +12662,21 @@ class HostedHarnessGateway:
             if settled.state in _ENDED_JOB_STATES or retry_pending:
                 _release_remote_browser_semaphore_best_effort(settled)
             return settled
+        except SandboxProviderRetryableError as exc:
+            # Transient control-plane rate-limit (429), 5xx, or timeout: the
+            # sandbox itself may still be running healthily. Leave the attempt
+            # intact as unknown state so the next poll observes its real status
+            # instead of deleting and relaunching a healthy run.
+            self._end_seed_wait_unseen(attempt, job)
+            logger.warning(
+                "hosted sandbox control-plane transiently unavailable (unknown state) "
+                "attempt=%s provider_ref=%s status_code=%s exception_type=%s",
+                attempt.id,
+                attempt.provider_ref,
+                exc.status_code,
+                type(exc).__name__,
+            )
+            return None
         except SandboxProviderError as exc:
             # A seeded build's wait still ends at its own limit, whatever the
             # grace below.
