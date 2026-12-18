@@ -467,6 +467,29 @@ describe("Users date preset counts", () => {
   });
 });
 
+// As the design: the first box shows an example, the ones added after it
+// ask more about the same rows, and only those can be removed.
+describe("more questions in one pass, in the hub", () => {
+  it("words each box's placeholder and lets only the added ones go", async () => {
+    renderComposer({ hub: true });
+    await screen.findByRole("button", { name: HUB_ASK });
+    const first = screen.getByRole("textbox", { name: "Question 1" });
+    expect(first.getAttribute("placeholder")).toMatch(/^For example: /);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add another question" }),
+    );
+    const second = screen.getByRole("textbox", { name: "Question 2" });
+    expect(second.getAttribute("placeholder")).toBe(
+      "Another question about the same sessions",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Remove question 1" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove question 2" }));
+    expect(screen.queryByRole("textbox", { name: "Question 2" })).toBeNull();
+  });
+});
+
 describe("Categories label presets", () => {
   it("fill a hub question turned to Categories, as chips that can be removed", async () => {
     renderComposer({ hub: true });

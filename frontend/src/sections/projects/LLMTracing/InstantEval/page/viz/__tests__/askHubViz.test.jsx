@@ -9,7 +9,12 @@ import { AskHeatmap, AskPatterns, AskTimeline } from "../index";
 import { pointsText } from "../askAnswers";
 import { marginOfError } from "../askStats";
 import { summarizeRecords } from "../askSummary";
-import { QUESTIONS, RESOLVED, syntheticRun } from "./fixtures/syntheticRun";
+import {
+  QUESTIONS,
+  RESOLVED,
+  SURE_OUTAGE_COUNT,
+  syntheticRun,
+} from "./fixtures/syntheticRun";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
@@ -22,6 +27,8 @@ afterAll(() => vi.useRealTimers());
 
 const theme = createTheme({ palette: palette("light"), typography });
 const run = syntheticRun();
+// What stands out in the hub lists groups of 30 rows or more.
+const sure = syntheticRun({ outage: SURE_OUTAGE_COUNT });
 const HUB = {
   inHub: true,
   projectId: "project-1",
@@ -231,7 +238,8 @@ describe("what stands out inside the hub", () => {
 
   it("reads numbers first, with an All tick, delta chips and its test in the ⓘ", async () => {
     const onSelect = vi.fn();
-    renderViz(AskPatterns, { hub: true, onSelect });
+    // The hub lists groups of 30 rows or more: a run with a large outage.
+    renderViz(AskPatterns, { hub: true, onSelect, records: sure.records });
     const card = screen.getByRole("region", { name: "Patterns" });
     const list = await within(card).findByRole("list", {
       name: "Strongest patterns",
@@ -281,7 +289,11 @@ describe("what stands out inside the hub", () => {
   });
 
   it("tones no delta on a neutral question", async () => {
-    renderViz(AskPatterns, { hub: true, problemAnswer: null });
+    renderViz(AskPatterns, {
+      hub: true,
+      problemAnswer: null,
+      records: sure.records,
+    });
     const card = screen.getByRole("region", { name: "Patterns" });
     const list = await within(card).findByRole("list", {
       name: "Strongest patterns",

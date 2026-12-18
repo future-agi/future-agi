@@ -179,12 +179,13 @@ TopicNumbers.propTypes = {
   run: PropTypes.object.isRequired,
 };
 
-// "+3 pts", "−2 pts", "±0 pts": a day's resolution against the day before.
+// "+3 pts", "−1 pt", "±0 pts": a day's resolution against the day before.
 function dayChange(point, before) {
   if (point?.resolution == null || before?.resolution == null) return null;
   const points = Math.round((point.resolution - before.resolution) * 100);
   const sign = points > 0 ? "+" : points < 0 ? "−" : "±";
-  return `${sign}${Math.abs(points)} pts vs the day before`;
+  const unit = Math.abs(points) === 1 ? "pt" : "pts";
+  return `${sign}${Math.abs(points)} ${unit} vs the day before`;
 }
 
 const pointLabel = ({ day, resolution, sessions }, before, lineName) =>

@@ -1750,13 +1750,22 @@ export default function AskComposer({
       index={index}
       value={value}
       autoFocus={index === questions.length - 1}
-      placeholder={EXAMPLES[unit]?.[0]?.question}
+      // In the hub, as the design: an example for the first question, and
+      // the others are more questions about the same rows.
+      placeholder={
+        inHub && index > 0
+          ? `Another question about the same ${meta.plural}`
+          : inHub && EXAMPLES[unit]?.[0]?.question
+            ? `For example: ${EXAMPLES[unit][0].question}`
+            : EXAMPLES[unit]?.[0]?.question
+      }
       error={touched ? errors[index] : null}
       onChange={(next) =>
         setQuestions((prev) => prev.map((q, i) => (i === index ? next : q)))
       }
+      // The hub's first question stays; the ones added after it can go.
       onRemove={
-        questions.length > 1
+        questions.length > 1 && (!inHub || index > 0)
           ? () => setQuestions((prev) => prev.filter((_, i) => i !== index))
           : undefined
       }

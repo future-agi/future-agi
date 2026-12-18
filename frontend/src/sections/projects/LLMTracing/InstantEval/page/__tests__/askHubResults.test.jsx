@@ -47,6 +47,7 @@ import { ROWS_PAGE } from "../useAskRows";
 import { summarizeRecords } from "../viz/askSummary";
 import {
   QUESTIONS,
+  SURE_OUTAGE_COUNT,
   syntheticRun,
 } from "../viz/__tests__/fixtures/syntheticRun";
 
@@ -372,8 +373,9 @@ describe("a pattern's Show in the hub", () => {
     Element.prototype.scrollIntoView = original;
   });
 
+  // An outage of 30 sessions or more, so the hub's What stands out lists it.
   const patternRun = () => {
-    const synthetic = syntheticRun();
+    const synthetic = syntheticRun({ outage: SURE_OUTAGE_COUNT });
     const summary = summarizeRecords({
       records: synthetic.records,
       questions: QUESTIONS,

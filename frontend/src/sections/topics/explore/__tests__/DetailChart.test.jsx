@@ -105,6 +105,17 @@ describe("DetailChart", () => {
     expect(slider.getAttribute("aria-valuetext")).not.toMatch(/day before/);
   });
 
+  it("says one point, not one pts", () => {
+    const close = series.map((point, i) => ({
+      ...point,
+      resolution: i === 13 ? 0.62 : 0.61,
+    }));
+    draw({ series: close });
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toMatch(
+      / · 62% resolved · \+1 pt vs the day before$/,
+    );
+  });
+
   it("shows the day at the crosshair in a card beside it, keeping the header", () => {
     draw({ period });
     const slider = screen.getByRole("slider");
