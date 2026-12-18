@@ -26,6 +26,13 @@ from tfc.utils.general_methods import GeneralMethods
 MARKER = "synthetic-judge-reply-marker-91b7c3"
 
 
+def _skip_connection_cleanup(monkeypatch, module) -> None:
+    """These tests use no database. The production code calls
+    close_old_connections(), which reaches pytest-django's blocker as soon as
+    an earlier test on the same worker has left a connection open."""
+    monkeypatch.setattr(module, "close_old_connections", lambda: None)
+
+
 def _marked_error() -> RuntimeError:
     return RuntimeError(f"provider raw reply: {MARKER}")
 
@@ -103,7 +110,9 @@ def test_sdk_crafted_refusal_code_without_enterprise_class_gets_fixed_reason():
 def test_async_evaluation_activity_hides_marker_in_row_result_and_logs(monkeypatch):
     from model_hub.models.evaluation import Evaluation, StatusChoices
     from sdk.utils import evaluations as sdk_evals
+    from tfc.temporal.evaluations import activities
 
+    _skip_connection_cleanup(monkeypatch, activities)
     eval_id = str(uuid.uuid4())
     fake_eval = SimpleNamespace(
         id=eval_id,
@@ -574,6 +583,7 @@ def test_eval_runner_cell_upsert_sanitizes_logs(monkeypatch):
 def test_user_evaluation_task_handlers_sanitize_logs(monkeypatch):
     from model_hub.tasks import user_evaluation
 
+    _skip_connection_cleanup(monkeypatch, user_evaluation)
     metric = SimpleNamespace(
         id=uuid.uuid4(),
         source_id=uuid.uuid4(),
