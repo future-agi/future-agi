@@ -2733,49 +2733,6 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
     )
 
 
-class EvaluatorDocumentConfigSerializer(serializers.Serializer):
-    """Allowlisted config of an evaluator document; llm or code fields only."""
-
-    instructions = serializers.CharField(required=False, allow_blank=True)
-    messages = serializers.ListField(
-        child=serializers.DictField(), required=False, allow_null=True
-    )
-    model = serializers.CharField(required=False)
-    output_type = serializers.ChoiceField(
-        choices=["pass_fail", "percentage", "deterministic"], required=False
-    )
-    pass_threshold = serializers.FloatField(
-        required=False, allow_null=True, min_value=0, max_value=1
-    )
-    choice_scores = serializers.DictField(
-        child=serializers.FloatField(), required=False, allow_null=True
-    )
-    multi_choice = serializers.BooleanField(required=False)
-    template_format = serializers.ChoiceField(
-        choices=["mustache", "jinja"], required=False
-    )
-    check_internet = serializers.BooleanField(required=False)
-    code = serializers.CharField(required=False, allow_blank=True)
-    code_language = serializers.ChoiceField(
-        choices=["python", "javascript"], required=False
-    )
-
-
-class EvaluatorDocumentSerializer(serializers.Serializer):
-    """A portable evaluator: format futureagi-evaluator/1. Unknown fields are 400."""
-
-    format = serializers.ChoiceField(choices=["futureagi-evaluator/1"])
-    name = serializers.CharField()
-    description = serializers.CharField(allow_blank=True, allow_null=True)
-    kind = serializers.ChoiceField(choices=["llm", "code"])
-    config = EvaluatorDocumentConfigSerializer()
-
-
-class EvaluatorExportResponseSerializer(serializers.Serializer):
-    status = serializers.BooleanField()
-    result = EvaluatorDocumentSerializer()
-
-
 class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
     jev_mapping = serializers.JSONField(required=False, allow_null=True)
     input_data_types = serializers.JSONField(required=False, allow_null=True)
