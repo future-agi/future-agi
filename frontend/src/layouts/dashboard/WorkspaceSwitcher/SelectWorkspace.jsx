@@ -89,7 +89,7 @@ const SelectWorkspaceChild = React.forwardRef(
 
     useEffect(() => () => switchRequest.current?.abort(), []);
 
-    const chooseWorkspace = (workspace, event) => {
+    const chooseWorkspace = (workspace) => {
       if (workspace.id === currentWorkspaceId) return;
       const landing = workspaceSwitchLanding(pathname);
       const token = workspaceSwitch.run(
@@ -122,17 +122,10 @@ const SelectWorkspaceChild = React.forwardRef(
       );
       // The row will be disabled. Keep focus inside the flyout so Escape
       // still dismisses it and a successful switch can restore its anchor.
-      // Only for a keyboard choice (a click event with detail 0) whose focus
-      // is already in it. After a mouse press the parent popover's focus
-      // trap owns focus; pulling it into this portaled flyout closes the
-      // flyout and aborts the switch on unmount. Chromium can leave the
-      // pressed row focused, so focus alone does not tell mouse from keys.
-      const fromKeyboard = !event || event.detail === 0;
-      if (
-        token &&
-        fromKeyboard &&
-        panelRef.current?.contains(document.activeElement)
-      )
+      // Only when focus is already in it (keyboard): after a mouse press the
+      // parent popover's focus trap holds focus, and pulling it into this
+      // portaled flyout would close it and abort the switch on unmount.
+      if (token && panelRef.current?.contains(document.activeElement))
         panelRef.current.focus();
     };
 
@@ -184,18 +177,6 @@ const SelectWorkspaceChild = React.forwardRef(
           }
           setOpen(true);
         }}
-        onMouseEnter={() => {
-          // The anchor row arms its close timer on mouseleave, and browsers
-          // fire that compatibility event after this panel's pointerenter.
-          // A pointer that jumps straight from the row into the panel (a
-          // fast mouse, or a test driver) would otherwise leave the timer
-          // armed: the flyout closes 100 ms later and its unmount aborts a
-          // switch already sent.
-          if (popperTimeoutRef.current) {
-            clearTimeout(popperTimeoutRef.current);
-            popperTimeoutRef.current = null;
-          }
-        }}
         onPointerLeave={(event) => {
           if (event.pointerType !== "mouse") return;
           if (event.currentTarget.contains(document.activeElement)) return;
@@ -224,9 +205,7 @@ const SelectWorkspaceChild = React.forwardRef(
             <Button
               size="small"
               sx={touchTargetSx}
-              onClick={(event) =>
-                chooseWorkspace(workspaceSwitch.submitted, event)
-              }
+              onClick={() => chooseWorkspace(workspaceSwitch.submitted)}
             >
               Try again
             </Button>
@@ -300,14 +279,11 @@ const SelectWorkspaceChild = React.forwardRef(
                 role={workspace.user_ws_role}
                 current={workspace.id === currentWorkspaceId}
                 disabled={workspaceSwitch.pending}
-                onClick={(event) =>
-                  chooseWorkspace(
-                    {
-                      id: workspace.id,
-                      name: workspace.display_name || workspace.name,
-                    },
-                    event,
-                  )
+                onClick={() =>
+                  chooseWorkspace({
+                    id: workspace.id,
+                    name: workspace.display_name || workspace.name,
+                  })
                 }
               />
             ))}
