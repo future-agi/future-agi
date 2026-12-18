@@ -18959,3 +18959,88 @@ class KnowledgeBaseRetryIndexingView(APIView):
 
 
 ExistingKnowledgeBaseView.post._read_query_post = True
+
+from django.db.models import Max  # noqa: E402
+
+from model_hub.serializers.develop_dataset_contracts import (  # noqa: E402
+    UserEvalStatusResponseSerializer,
+)
+
+
+class UserEvalStatusView(APIView):
+    _gm = GeneralMethods()
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        responses={
+            200: UserEvalStatusResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def get(self, request, dataset_id, user_eval_id, *args, **kwargs):
+        dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+        if not dataset:
+            return self._gm.not_found("Dataset not found")
+
+        eval_metric = (
+            _request_user_eval_metric_queryset(request, dataset.id)
+            .filter(id=user_eval_id)
+            .first()
+        )
+        if not eval_metric:
+            return self._gm.not_found("Eval not found")
+
+        eval_column_ids = list(
+            Column.no_workspace_objects.filter(
+                dataset=dataset,
+                source=SourceChoices.EVALUATION.value,
+                source_id=str(eval_metric.id),
+                deleted=False,
+            ).values_list("id", flat=True)
+        )
+
+        # The runner changes the eval's status with .update() and
+        # save(update_fields=["status"]), which do not move its updated_at, so
+        # the newest result cell change counts too.
+        last_cell_update = None
+        cells = {
+            "total": 0,
+            CellStatus.PASS.value: 0,
+            CellStatus.ERROR.value: 0,
+            CellStatus.RUNNING.value: 0,
+        }
+        if eval_column_ids:
+            cell_counts = Cell.no_workspace_objects.filter(
+                Q(dataset=dataset) | Q(dataset__isnull=True),
+                column_id__in=eval_column_ids,
+                column__dataset=dataset,
+                column__deleted=False,
+                row__dataset=dataset,
+                row__deleted=False,
+                deleted=False,
+            ).aggregate(
+                total=Count("id"),
+                pass_count=Count("id", filter=Q(status=CellStatus.PASS.value)),
+                error_count=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+                running_count=Count("id", filter=Q(status=CellStatus.RUNNING.value)),
+                last_cell_update=Max("updated_at"),
+            )
+            last_cell_update = cell_counts["last_cell_update"]
+            cells = {
+                "total": cell_counts["total"] or 0,
+                CellStatus.PASS.value: cell_counts["pass_count"] or 0,
+                CellStatus.ERROR.value: cell_counts["error_count"] or 0,
+                CellStatus.RUNNING.value: cell_counts["running_count"] or 0,
+            }
+
+        updated_at = max(
+            (t for t in (eval_metric.updated_at, last_cell_update) if t),
+            default=None,
+        )
+        return self._gm.success_response(
+            {
+                "status": eval_metric.status,
+                "cells": cells,
+                "updated_at": updated_at.isoformat() if updated_at else None,
+            }
+        )

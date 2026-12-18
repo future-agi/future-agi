@@ -299,6 +299,30 @@ from model_hub.views.workspace_tags import (
     WorkspaceTagsView,
 )
 
+
+# isort: split
+
+from model_hub.views.dataset_collab_comments import (
+    DatasetCommentsView,
+    DatasetRowCommentsView,
+    DatasetRowCommentView,
+)
+from model_hub.views.dataset_row_read import DatasetRowReadView
+from model_hub.views.dataset_schema import DatasetSchemaView
+from model_hub.views.dataset_views import (
+    DatasetSavedViewDetailView,
+    DatasetSavedViewsView,
+)
+from model_hub.views.dataset_voice_summary import DatasetVoiceSummaryView
+from model_hub.views.develop_dataset import UserEvalStatusView
+from model_hub.views.eval_mapping_preview import EvalMappingPreviewView
+from model_hub.views.experiment_trend import ExperimentTrendView
+from model_hub.views.external_metrics import ExternalMetricsView
+from model_hub.views.http_endpoint_test import HttpEndpointTestView
+from model_hub.views.mcp_tool_test import McpToolCallView, McpToolListView
+from model_hub.views.run_paths import RunPathsView
+from model_hub.views.separate_evals import VersionCompareView
+
 router = DefaultRouter()
 router.register(r"kb", KnowledgeBaseViewSet, basename="knowledge-base")
 router.register(r"api-keys", ApiKeyViewSet, basename="api-key")
@@ -1830,5 +1854,92 @@ urlpatterns += [
         "eval-templates/remote/jobs/<uuid:job_id>/",
         RemoteJobView.as_view(),
         name="remote-eval-job",
+    ),
+
+    # Ported datasets views, schema, comments & eval helper routes
+    path(
+        "r4/endpoints/test/",
+        HttpEndpointTestView.as_view(),
+        name="http-endpoint-test",
+    ),
+    path(
+        "r4/mcp/list-tools/",
+        McpToolListView.as_view(),
+        name="r4-mcp-list-tools",
+    ),
+    path(
+        "r4/mcp/call/",
+        McpToolCallView.as_view(),
+        name="r4-mcp-call",
+    ),
+    path(
+        "develops/<uuid:dataset_id>/user-evals/<uuid:user_eval_id>/status/",
+        UserEvalStatusView.as_view(),
+        name="user-eval-status",
+    ),
+    path(
+        "eval-templates/<uuid:template_id>/versions/compare/",
+        VersionCompareView.as_view(),
+        name="eval-template-version-compare",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/experiment-trend/",
+        ExperimentTrendView.as_view(),
+        name="dataset-experiment-trend",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/external-metrics/",
+        ExternalMetricsView.as_view(),
+        name="dataset-external-metrics",
+    ),
+    path(
+        "r4/runs/<uuid:run_id>/paths/",
+        RunPathsView.as_view(),
+        name="r4-run-paths",
+    ),
+    path(
+        "r4/datasets/<uuid:dataset_id>/voice-summary/",
+        DatasetVoiceSummaryView.as_view(),
+        name="dataset-voice-summary",
+    ),
+    path(
+        "r3/saved-views/",
+        DatasetSavedViewsView.as_view(),
+        name="dataset-saved-views",
+    ),
+    path(
+        "r3/saved-views/<uuid:view_id>/",
+        DatasetSavedViewDetailView.as_view(),
+        name="dataset-saved-view-detail",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/schema/",
+        DatasetSchemaView.as_view(),
+        name="dataset-schema",
+    ),
+    path(
+        "eval-mapping-preview/",
+        EvalMappingPreviewView.as_view(),
+        name="eval-mapping-preview",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/",
+        DatasetRowReadView.as_view(),
+        name="dataset-row-read",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/comments/",
+        DatasetCommentsView.as_view(),
+        name="dataset-comments",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/comments/",
+        DatasetRowCommentsView.as_view(),
+        name="dataset-row-comments",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/comments/<uuid:comment_id>/",
+        DatasetRowCommentView.as_view(),
+        name="dataset-row-comment",
     ),
 ]
