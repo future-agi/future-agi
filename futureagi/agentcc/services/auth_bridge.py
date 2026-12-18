@@ -16,10 +16,7 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
 )
 from agentcc.services.key_metadata import (
-    PLATFORM_BYOK_RELAY,
     PLATFORM_SPEECH_RELAY,
-    platform_byok_marker,
-    platform_byok_relay,
     platform_key_metadata,
     platform_speech_relay,
 )
@@ -270,8 +267,6 @@ def gateway_key_payload(key):
             key.organization_id,
             user_id=key.user_id,
             speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
-            byok_relay=bool(getattr(key, "is_platform_key", False))
-            and platform_byok_relay(key.metadata, key.gateway_key_id),
         )
     )
     created_at = getattr(key, "created_at", None)
@@ -314,10 +309,6 @@ def provision_key(
     metadata=None,
     organization=None,
     metadata_enforcement="off",
-    *,
-    byok_relay=False,
-    is_platform_key=False,
-    encrypt_raw_key=False,
 ):
     """
     Create an API key on the Go gateway and store the reference locally.
@@ -343,10 +334,7 @@ def provision_key(
         models=models,
         providers=providers,
         metadata=platform_key_metadata(
-            metadata,
-            org.id if org else None,
-            user_id=user.pk if user else None,
-            byok_relay=byok_relay,
+            metadata, org.id if org else None, user_id=user.pk if user else None
         ),
         metadata_enforcement=metadata_enforcement,
     )
@@ -386,17 +374,6 @@ def provision_key(
                         "Upgrade the gateway so it issues unique key ids, then try again."
                     )
 
-            stored_metadata = dict(gw_metadata)
-            if byok_relay and gateway_key_id:
-                stored_metadata[PLATFORM_BYOK_RELAY] = platform_byok_marker(
-                    gateway_key_id
-                )
-            encrypted_raw = None
-            if encrypt_raw_key and raw_key:
-                from integrations.services.credentials import CredentialManager
-
-                encrypted_raw = CredentialManager.encrypt({"api_key": raw_key})
-
             api_key, created = AgentccAPIKey.no_workspace_objects.update_or_create(
                 gateway_key_id=result["id"],
                 defaults={
@@ -411,10 +388,8 @@ def provision_key(
                     "status": AgentccAPIKey.ACTIVE,
                     "allowed_models": result.get("models") or [],
                     "allowed_providers": result.get("providers") or [],
-                    "metadata": stored_metadata,
+                    "metadata": gw_metadata,
                     "metadata_enforcement": metadata_enforcement,
-                    "is_platform_key": bool(is_platform_key),
-                    "encrypted_raw_key": encrypted_raw,
                     "deleted": False,
                 },
             )
