@@ -735,13 +735,27 @@ def test_a_silent_failure_needs_no_errors_and_users_showing_it(observe_project, 
     assert loud["topic"]["silent_failure"] is False
 
 
+@pytest.mark.parametrize("with_analytics", [False, True])
 def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
-    observe_project, config
+    observe_project, config, monkeypatch, with_analytics
 ):
     """Promo code: users re-ask and the readings saw the agent fall short,
     but no error was logged. The list calls it a silent failure, so the page
     does too (it once counted any shortfall as an error), and it never says
-    "Costs the most" from a read of this one topic."""
+    "Costs the most" from a read of this one topic. With the list's read
+    installed, the page runs the list's own rule on the row's counts."""
+    from tracer.services.topics import analytics
+
+    asked = []
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+        real = analytics.silent_signal
+
+        def spy(group, base):
+            asked.append((group.get("topic_id"), base.get("reasked")))
+            return real(group, base)
+
+        monkeypatch.setattr(analytics, "silent_signal", spy)
     promo = make_topic(observe_project, "Promo code not working")
     add_facts(
         observe_project,
@@ -751,7 +765,8 @@ def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
         failure_present=True,
         metrics={"error_count": 0, "cost_usd": 0.05},
     )
-    add_facts(observe_project, None, 160, signals={"reasked": 0})
+    # The rest of the lens: read and sorted, in no topic (Other).
+    add_facts(observe_project, None, 160, signals={"reasked": 0}, lens="want")
 
     result = read(observe_project, promo)
 
@@ -759,6 +774,21 @@ def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
     assert result["topic"]["chips"][0] == "silent_failure"
     assert "costs_most" not in result["topic"]["chips"]
     assert result["story"] == "silent"
+    if with_analytics:
+        # The page's call: the row's group against the page's project rate.
+        assert any(
+            tid == str(promo.id) and base == pytest.approx(0.2) for tid, base in asked
+        ), asked
+        rows = analytics.topic_rows(
+            observe_project,
+            "want",
+            window=window(),
+            compare="prev7",
+            measure_id=topic_detail.default_measure("want"),
+            unit_ids=None,
+        )
+        row = next(r for r in rows if r["id"] == str(promo.id))
+        assert "silent_failure" in row["chips"]
 
 
 # ─── Incidence ───────────────────────────────────────────────────────────────
