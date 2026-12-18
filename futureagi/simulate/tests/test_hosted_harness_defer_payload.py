@@ -30,16 +30,15 @@ def _defer_args(node: ast.AST) -> list[str]:
     return found
 
 
-def test_hosted_harness_hot_lock_paths_defer_payload() -> None:
+def test_hosted_harness_update_execution_counts_does_not_defer_payload() -> None:
+    # update_execution_counts passes locked_job into current_run_receipts(), which
+    # reads job.payload; deferring payload there would trigger a second SELECT under lock.
     update_fn = _function_node("hosted_harness.py", "update_execution_counts")
-    assert "payload" in _defer_args(update_fn)
+    assert "payload" not in _defer_args(update_fn)
 
     lock_fn = _function_node("hosted_harness.py", "_lock_job_and_current_attempt")
     kwonly = [arg.arg for arg in lock_fn.args.kwonlyargs]
-    assert "defer_payload" in kwonly
-    lock_defers = _defer_args(lock_fn)
-    assert "payload" in lock_defers
-    assert "job__payload" in lock_defers
+    assert "defer_payload" not in kwonly
 
 
 def test_hosted_harness_ingestion_hot_paths_defer_payload() -> None:
