@@ -217,14 +217,25 @@ def signed_in_client(user, workspace):
 
 
 @pytest.fixture(autouse=True)
-def _ephemeral_sandbox_key_gateway(monkeypatch):
-    """Provide a default in-memory ephemeral gateway key issuer for simulate tests.
+def _ephemeral_sandbox_key_gateway(request, monkeypatch):
+    """Provide a default in-memory ephemeral gateway key issuer for hosted-harness
+    launches in simulate tests.
+
+    Skipped for RL Path A tests (``test_rl_*.py`` outside Path B), where RL
+    sessions fall back to the configured simulator key when
+    ``AGENTCC_ADMIN_TOKEN`` is unset.
 
     Tests that exercise missing admin credentials delete ``AGENTCC_ADMIN_TOKEN``
     (causing ``_build_gateway_admin_client`` to return ``None``); tests that
     exercise issuance failures or custom keys patch ``_build_gateway_admin_client``
     or ``issue_ephemeral_sandbox_key`` directly.
     """
+    module_name = request.path.name
+    if module_name.startswith("test_rl_") and not module_name.startswith(
+        "test_rl_path_b"
+    ):
+        return
+
     from simulate.services import sandbox_ephemeral_key
 
     class _TestEphemeralGatewayAdmin:
