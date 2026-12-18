@@ -268,14 +268,15 @@ def test_saved_views_create_restore_and_reject_non_empty_expr() -> None:
     assert no_expr_resp.status_code in (200, 201), no_expr_resp.data
     assert no_expr_resp.data["status"] is True
 
-    # Non-empty expr returns clean HTTP 400 when expression engine is unavailable.
+    # A non-empty expression the engine cannot accept (or no engine at all)
+    # returns a clean HTTP 400.
     expr_resp = client.post(
         "/model-hub/r3/saved-views/",
         {
             "surface": "grid",
             "scope": dataset_id,
             "name": "Expression View",
-            "state": {"density": "compact", "expr": "question == 'hi'"},
+            "state": {"density": "compact", "expr": "question =="},
             "shared": False,
         },
         format="json",

@@ -79,7 +79,7 @@ test('DATA-E2E-013: dataset translate, review corrections, version save/restore,
     expect(applied.body.result.applied_version).toBe(1);
 
     const dbCorrection = await probe.pg<{ status: string; applied_number: number }>(
-      'SELECT status, applied_number FROM model_hub_dataset_correction WHERE id = $1',
+      'SELECT status, applied_number FROM model_hub_datasetcorrection WHERE id = $1',
       [correctionId],
     );
     expect(dbCorrection).toEqual([{ status: 'applied', applied_number: 1 }]);

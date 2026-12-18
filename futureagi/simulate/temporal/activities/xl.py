@@ -546,7 +546,7 @@ def _build_transcript_data(call_execution):
             call_metadata = call_execution.call_metadata or {}
             exec_meta = (
                 getattr(call_execution.test_execution, "execution_metadata", None)
-                if call_execution.test_execution_id
+                if getattr(call_execution, "test_execution_id", None)
                 else None
             )
             agent_desc = resolve_call_metadata_prompt(

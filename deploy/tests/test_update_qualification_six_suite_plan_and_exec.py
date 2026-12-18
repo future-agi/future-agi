@@ -10,7 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-import yaml
+try:
+    import yaml
+except ImportError:  # the contracts (3.9) job has no PyYAML
+    yaml = None
 
 from deploy.tests.test_update_qualify_assembly import SyntheticExecutor, all_assertions
 from deploy.update.settings import load_settings
@@ -258,6 +261,7 @@ class SixSuiteQualificationPlanAndExecTests(unittest.TestCase):
             ship_driver.seed_reference_table(entry, 100000)
         self.assertEqual(calls, [("row", 100000), ("cell", 100000)])
 
+    @unittest.skipIf(yaml is None, "PyYAML is not installed")
     def test_one_command_production_bootstrap_workflow_and_docs_are_wired(self) -> None:
         workflow = yaml.safe_load(
             (ROOT / ".github/workflows/release-update-manifest.yml").read_text()

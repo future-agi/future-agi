@@ -1228,7 +1228,7 @@ class TestImmutabilitySpoofingAndTestOnlyRL:
             format="json",
         )
         assert resp.status_code == 409, resp.content
-        assert resp.json().get("code") == "benchmark_release_immutable"
+        assert resp.json().get("error") == "benchmark_release_immutable"
 
         for row in rows:
             row.refresh_from_db()
