@@ -68,7 +68,10 @@ from simulate.services.test_executor import (
     _run_simulate_evaluations_task,
 )
 from simulate.types import worker_subject_id
-from simulate.utils.ended_reason import to_canonical_ended_reason
+from simulate.utils.ended_reason import (
+    ENDED_REASON_SOURCE_KEY,
+    to_canonical_ended_reason,
+)
 from simulate.utils.eval_summary import INCONCLUSIVE_OUTPUT, NOT_APPLICABLE_OUTPUT
 from simulate.utils.test_execution_utils import (
     generate_simulator_agent_prompt,
@@ -154,6 +157,8 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "persona_attribution",
         "template_row_id_replaced",
         "template_row_data_replaced",
+        # Where the end reason came from; only the backend sets it.
+        ENDED_REASON_SOURCE_KEY,
     }
 )
 
@@ -1803,6 +1808,9 @@ def ingest_alk_sim_result(
         raise ALKSimulateInvalidCallTypeError(
             "ALK result can only be submitted to VOICE or TEXT call executions"
         )
+    # Before anything is locked, stored or dispatched, so a refused row id
+    # leaves the call exactly as it was.
+    _validate_call_metadata_row_id(call_execution, payload)
 
     sealed_retry = False
     with transaction.atomic():
@@ -1940,6 +1948,52 @@ def ingest_alk_sim_result(
         status="ingested",
         eval_dispatched=eval_dispatched,
     )
+
+
+_ROW_ID_NOT_IN_SCENARIO_DATASET = (
+    "call_metadata.row_id must name a row of this call's scenario dataset"
+)
+
+
+def _validate_call_metadata_row_id(
+    call_execution: CallExecution, payload: dict[str, Any]
+) -> None:
+    """Refuse a ``call_metadata.row_id`` that is not this call's own dataset row.
+
+    ``call_metadata`` is merged caller-wins, and every read of a call's dataset
+    row falls back to ``call_metadata["row_id"]`` when the ``row_id`` column is
+    null (a scenario without a dataset). Row has no workspace field, so the
+    model managers do not tenant-filter it: a stored row id is read as given.
+    Accepted: no row id (``None`` or ``""``, which batch creation itself writes
+    for a dataset-less scenario), the row id the call already carries, or a
+    live row of the call's scenario dataset in the execution's organization.
+    Another organization's row, a soft-deleted or made-up row and a malformed
+    id all get the same error, so the answer says nothing about which rows
+    exist.
+    """
+    metadata = payload.get("call_metadata")
+    if not isinstance(metadata, dict) or metadata.get("row_id") in (None, ""):
+        return
+    try:
+        row_id = uuid.UUID(str(metadata["row_id"]))
+    except ValueError as exc:
+        raise ALKSimulateIngestionError(_ROW_ID_NOT_IN_SCENARIO_DATASET) from exc
+    if row_id == call_execution.row_id:
+        return
+    from model_hub.models.develop_dataset import Row
+
+    dataset_id = call_execution.scenario.dataset_id
+    organization_id = call_execution.test_execution.run_test.organization_id
+    if (
+        dataset_id
+        and Row.objects.filter(
+            id=row_id,
+            dataset_id=dataset_id,
+            dataset__organization_id=organization_id,
+        ).exists()
+    ):
+        return
+    raise ALKSimulateIngestionError(_ROW_ID_NOT_IN_SCENARIO_DATASET)
 
 
 def _claim_result_digest(

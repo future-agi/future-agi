@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
+from common.utils.page_limits import enforce_page_size
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
 from simulate.serializers.agent_definition import AgentDefinitionSerializer
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
@@ -138,7 +139,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.pagination import ExtendedPageNumberPagination, PageSizeTooLarge
 from tracer.constants.external_endpoints import ObservabilityRoutes
 from tracer.models.observability_provider import ProviderChoices
 from tracer.models.replay_session import ReplaySession
@@ -448,6 +449,7 @@ class AgentDefinitionView(APIView):
         Get paginated list of agent definitions for the user's organization.
         """
         try:
+            enforce_page_size(request.query_params.get("limit"))
             user_organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
@@ -514,7 +516,9 @@ class AgentDefinitionView(APIView):
             )
             return paginator.get_paginated_response(serializer.data)
 
-        except NotFound:
+        except (NotFound, PageSizeTooLarge):
+            raise
+        except APIException:
             raise
         except Exception as e:
             return unexpected_error_response(AgentOperation.LIST_AGENTS, e)

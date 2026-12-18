@@ -1226,6 +1226,10 @@ class RunTestExecutionView(APIView):
     @viewer_denied("start a paid run")
     @validated_request(
         request_serializer=ExecuteRunTestSerializer,
+        serializer_context=lambda request, run_test_id=None: {
+            "request": request,
+            "run_test_id": run_test_id,
+        },
         responses={
             200: RunTestExecutionResponseSerializer,
             400: RunTestErrorResponseSerializer,
