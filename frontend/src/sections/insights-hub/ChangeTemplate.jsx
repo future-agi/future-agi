@@ -9,8 +9,7 @@ import { useWhyExplainerFlag } from "src/sections/topics/why/whyExplainerFlag";
 import { useInsightsHub } from "./hubContext";
 
 // The row's tooltip, as the design's template words it.
-const TEMPLATE_TIP =
-  "Each number that moved this week and what led to it";
+const TEMPLATE_TIP = "Each number that moved this week and what led to it";
 
 // "Why did a number change?" as one more template row: the same spacing,
 // icon size and text as the Reports rail's template rows it sits among. Like

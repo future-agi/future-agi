@@ -93,6 +93,12 @@ vi.mock("../releaseMarkers", async (importOriginal) => ({
     return state.releases;
   },
 }));
+// The project's two weeks of changes for "All changes (N)": not read here,
+// so the chart lists the run's own changes (ChangeMarkers covers the rest).
+vi.mock("../whatChanged", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRecentChanges: () => ({ events: null, range: null }),
+}));
 vi.mock(
   "src/sections/topics/explore/api/configApi",
   async (importOriginal) => ({

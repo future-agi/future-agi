@@ -207,10 +207,10 @@ def test_a_new_evals_first_version_is_not_a_change(
     version(fresh, 1, at=H1, is_default=True)
     found = eval_lane.collect(observe_project, *window(), reads(column=False))[1]
     assert found == []
-    # Its second version is one.
-    version(fresh, 2, at=H2, is_default=True)
+    # Its second version is one. A template has one default at a time.
     first = EvalTemplateVersion.objects.filter(eval_template=fresh, version_number=1)
     first.update(is_default=False)
+    version(fresh, 2, at=H2, is_default=True)
     found = eval_lane.collect(observe_project, *window(), reads(column=False))[1]
     assert [event["label"] for event in found] == ["Helpful v2"]
 

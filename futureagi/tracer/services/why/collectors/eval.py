@@ -206,11 +206,11 @@ def _version_events(project, configs, start, end) -> list[dict]:
     found: list[dict] = []
     for version in made:
         template_id, new = version["eval_template_id"], str(version["id"])
-        if not counts.get(template_id):
-            # A template's first version: a new eval, not a change to how
-            # anything was scored.
-            continue
         number = version["version_number"]
+        if not counts.get(template_id) and (number or 0) <= 1:
+            # A template's very first version: a new eval, not a change to
+            # how anything was scored.
+            continue
         before = previous.get(template_id)
         for config in by_template[template_id]:
             found.append(
