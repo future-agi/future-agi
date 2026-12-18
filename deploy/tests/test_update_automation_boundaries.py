@@ -1224,6 +1224,50 @@ class HostRuntimeProgressTests(unittest.TestCase):
         self.assertIn('pg_stat_activity', PROGRESS_SQL)
         self.assertNotIn('clock_timestamp', PROGRESS_SQL)
 
+    def _progress_with_status(self, exec_result):
+        """progress() with `docker exec cat status.json` answering exec_result."""
+        import json
+        from types import SimpleNamespace as NS
+        observer = self.observer()
+        postgres = {'index': [], 'cluster': [], 'vacuum': [], 'analyze': [], 'copy': [], 'activity': []}
+        def answer(*args, **kwargs):
+            if args[0] == 'logs':
+                return NS(returncode=0, stdout='', stderr='')
+            if args[-1] == '/run/futureagi/status.json':
+                return exec_result
+            return NS(returncode=0, stdout=json.dumps(postgres), stderr='')
+        readonly = mock.Mock()
+        readonly.docker_run.side_effect = answer
+        with mock.patch('deploy.update.docker_host.bounded_installation', return_value=readonly):
+            return observer.progress({'app': {'Id': 'a' * 64}, 'postgres': {'Id': 'b' * 64}})
+
+    def test_an_app_that_has_not_written_its_status_yet_is_starting_not_stalled(self):
+        # The first sample follows `docker start` by about a second; the image's start
+        # script empties /run/futureagi and writes status.json only after its own
+        # checks, ~10 s into the boot. Dev run 50220167266 refused that gap as
+        # migration_stalled at automatic_runtime.py:75 in both legs (KS-232).
+        from types import SimpleNamespace as NS
+        phase, migration, pg = self._progress_with_status(NS(returncode=1, stdout='',
+            stderr='cat: /run/futureagi/status.json: No such file or directory\n'))
+        self.assertEqual((phase, migration), ('starting', ''))
+        self.assertEqual(len(pg), 64)
+
+    def test_any_other_failed_status_read_is_still_a_refusal(self):
+        from types import SimpleNamespace as NS
+        from deploy.update.automatic_runtime import RuntimeRefused
+        for result in (
+            NS(returncode=1, stdout='', stderr='Error response from daemon: No such container: aaaa\n'),
+            NS(returncode=1, stdout='', stderr='Error response from daemon: container aaaa is not running\n'),
+            NS(returncode=1, stdout='', stderr='cat: /run/futureagi/status.json: Permission denied\n'),
+            NS(returncode=1, stdout='', stderr='cat: /run/futureagi/other.json: No such file or directory\n'),
+            NS(returncode=126, stdout='', stderr='cat: /run/futureagi/status.json: No such file or directory\n'),
+            NS(returncode=137, stdout='', stderr=''),
+        ):
+            with self.subTest(result.stderr, code=result.returncode):
+                with self.assertRaises(RuntimeRefused) as caught:
+                    self._progress_with_status(result)
+                self.assertEqual(caught.exception.reason_code, ReasonCode.MIGRATION_STALLED)
+
     def test_reused_volume_names_with_new_object_metadata_never_authorize_startup(self):
         import json
         from types import SimpleNamespace as NS
