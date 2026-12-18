@@ -911,22 +911,30 @@ def get_call_executions_with_details(test_execution_id: str) -> list[dict] | Non
 
         status_filter = ["completed"]
 
-        call_executions = CallExecution.objects.filter(
-            test_execution=test_execution,
-            status__in=status_filter,
-        ).select_related("scenario")
+        call_executions = list(
+            CallExecution.objects.filter(
+                test_execution=test_execution,
+                status__in=status_filter,
+            ).select_related("scenario")
+        )
 
-        # Fetch eval configs once (not per-call) to avoid N+1.
+        # Fetch eval configs and ordered transcripts once per batch to avoid N+1.
         run_test = test_execution.run_test
         eval_configs = list(
             SimulateEvalConfig.objects.filter(run_test=run_test).select_related(
                 "eval_template"
             )
         )
+        transcripts_by_call = _prefetch_transcripts_by_call(call_executions)
 
         results = []
         for call in call_executions:
-            call_data = _build_call_execution_data(call, test_execution, eval_configs)
+            call_data = _build_call_execution_data(
+                call,
+                test_execution,
+                eval_configs,
+                prefetched_transcripts=transcripts_by_call.get(call.id, []),
+            )
             results.append(call_data)
 
         return results
@@ -939,15 +947,57 @@ def get_call_executions_with_details(test_execution_id: str) -> list[dict] | Non
         return None
 
 
+def _prefetch_transcripts_by_call(
+    call_executions: list[CallExecution],
+) -> dict:
+    """Fetch ordered transcripts for a batch of calls in one query."""
+    call_ids = [call.id for call in call_executions]
+    if not call_ids:
+        return {}
+    by_call: dict = {call_id: [] for call_id in call_ids}
+    for transcript in CallTranscript.objects.filter(
+        call_execution_id__in=call_ids
+    ).order_by("call_execution_id", "start_time_ms"):
+        by_call.setdefault(transcript.call_execution_id, []).append(transcript)
+    return by_call
+
+
+def _make_lazy_transcript_loader(
+    call: CallExecution,
+    prefetched_transcripts: list | None = None,
+):
+    """Return a memoized zero-arg loader for a call's formatted transcript."""
+    cached: list[str] = []
+
+    def _load() -> str:
+        if not cached:
+            if prefetched_transcripts is not None:
+                cached.append(_format_transcript_text(prefetched_transcripts))
+            else:
+                cached.append(_get_transcript_text(call))
+        return cached[0]
+
+    return _load
+
+
 def _build_call_execution_data(
     call: CallExecution,
     test_execution: TestExecution,
     eval_configs: list,
+    *,
+    prefetched_transcripts: list | None = None,
 ) -> dict:
     """Build a complete call execution data dict."""
-    transcripts = _get_transcripts_for_call(call)
+    transcripts = _get_transcripts_for_call(
+        call, prefetched_transcripts=prefetched_transcripts
+    )
     scenario_data = _get_scenario_data(call)
-    evaluations = _get_evaluations_for_call(call, eval_configs)
+    transcript_text_loader = _make_lazy_transcript_loader(
+        call, prefetched_transcripts=prefetched_transcripts
+    )
+    evaluations = _get_evaluations_for_call(
+        call, eval_configs, transcript_text_loader=transcript_text_loader
+    )
 
     return {
         "call_execution_id": str(call.id),
@@ -974,10 +1024,16 @@ def _build_call_execution_data(
     }
 
 
-def _get_transcripts_for_call(call: CallExecution) -> list[dict]:
+def _get_transcripts_for_call(
+    call: CallExecution, *, prefetched_transcripts: list | None = None
+) -> list[dict]:
     """Get transcripts for a call execution."""
-    transcripts = CallTranscript.objects.filter(call_execution=call).order_by(
-        "start_time_ms"
+    transcripts = (
+        prefetched_transcripts
+        if prefetched_transcripts is not None
+        else CallTranscript.objects.filter(call_execution=call).order_by(
+            "start_time_ms"
+        )
     )
 
     return [
@@ -1044,10 +1100,16 @@ def _fetch_dataset_row_columns(dataset_id: str, row_id: str) -> dict:
 def _get_evaluations_for_call(
     call: CallExecution,
     eval_configs: list,
+    *,
+    transcript_text_loader=None,
 ) -> list[dict]:
+    if transcript_text_loader is None:
+        transcript_text_loader = _make_lazy_transcript_loader(call)
     evaluations = []
     for config in eval_configs:
-        eval_data = _build_evaluation_data(config, call)
+        eval_data = _build_evaluation_data(
+            config, call, transcript_text_loader=transcript_text_loader
+        )
         evaluations.append(eval_data)
 
     return evaluations
@@ -1056,6 +1118,8 @@ def _get_evaluations_for_call(
 def _build_evaluation_data(
     config: SimulateEvalConfig,
     call: CallExecution,
+    *,
+    transcript_text_loader=None,
 ) -> dict:
     """
     Build evaluation data with inputs separated into audio and text,
@@ -1065,13 +1129,21 @@ def _build_evaluation_data(
     required_keys = template.config.get("required_keys", [])
     mapping = config.mapping or {}
     row_data = call.call_metadata.get("row_data", {})
+    if transcript_text_loader is None:
+        transcript_text_loader = _make_lazy_transcript_loader(call)
 
     # Build data dict with required_key: value
     data = {}
 
     for key in required_keys:
         mapped_field = mapping.get(key, key)
-        actual_value = _get_actual_value_for_key(key, mapped_field, call, row_data)
+        actual_value = _get_actual_value_for_key(
+            key,
+            mapped_field,
+            call,
+            row_data,
+            transcript_text_loader=transcript_text_loader,
+        )
         data[key] = actual_value
 
     eval_result = None
@@ -1104,35 +1176,43 @@ def _get_actual_value_for_key(
     mapped_field: str,
     call: CallExecution,
     row_data: dict,
+    *,
+    transcript_text_loader=None,
 ) -> any:
     """
     Get the actual value for an evaluation input key.
     Checks multiple sources: special fields, row_data, call attributes.
     """
-    # Handle special/built-in fields
+
+    def _resolve_transcript() -> str:
+        if transcript_text_loader is not None:
+            return str(transcript_text_loader())
+        return _get_transcript_text(call)
+
+    # Resolve special/built-in fields lazily so non-transcript keys never query transcripts.
     special_fields = {
-        "transcript": _get_transcript_text(call),
-        "recording_url": call.recording_url,
-        "stereo_recording_url": call.stereo_recording_url,
-        "stereo_audio": call.stereo_recording_url,
-        "recording": call.recording_url,
-        "audio": call.recording_url,
-        "call_summary": call.call_summary,
-        "duration": call.duration_seconds,
-        "duration_seconds": call.duration_seconds,
+        "transcript": _resolve_transcript,
+        "recording_url": lambda: call.recording_url,
+        "stereo_recording_url": lambda: call.stereo_recording_url,
+        "stereo_audio": lambda: call.stereo_recording_url,
+        "recording": lambda: call.recording_url,
+        "audio": lambda: call.recording_url,
+        "call_summary": lambda: call.call_summary,
+        "duration": lambda: call.duration_seconds,
+        "duration_seconds": lambda: call.duration_seconds,
     }
 
     # Check if key matches a special field
     key_lower = key.lower()
-    for special_key, value in special_fields.items():
+    for special_key, getter in special_fields.items():
         if special_key in key_lower:
-            return value
+            return getter()
 
     # Check if mapped_field matches a special field
     mapped_lower = mapped_field.lower()
-    for special_key, value in special_fields.items():
+    for special_key, getter in special_fields.items():
         if special_key == mapped_lower:
-            return value
+            return getter()
 
     # Check row_data for the mapped field
     if mapped_field in row_data:
@@ -1149,21 +1229,23 @@ def _get_actual_value_for_key(
     return None
 
 
-def _get_transcript_text(call: CallExecution) -> str:
-    """Get formatted transcript text from a call execution."""
-    transcripts = CallTranscript.objects.filter(call_execution=call).order_by(
-        "start_time_ms"
-    )
-
-    if not transcripts.exists():
-        return ""
-
+def _format_transcript_text(transcripts) -> str:
+    """Format an iterable of transcript rows into role-prefixed lines."""
     transcript_lines = []
     for t in transcripts:
         role = t.speaker_role.upper() if t.speaker_role else "UNKNOWN"
         transcript_lines.append(f"{role}: {t.content}")
-
     return "\n".join(transcript_lines)
+
+
+def _get_transcript_text(call: CallExecution) -> str:
+    """Get formatted transcript text from a call execution in a single query."""
+    transcripts = list(
+        CallTranscript.objects.filter(call_execution=call).order_by("start_time_ms")
+    )
+    if not transcripts:
+        return ""
+    return _format_transcript_text(transcripts)
 
 
 def _get_prompt_from_run_test(run_test) -> dict | None:
