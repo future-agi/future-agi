@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .apply import JOURNAL_NOTE  # noqa: F401  (part of this module's interface)
+from . import executor_token
 from .apply import (FINISHED_STATUSES, Blocked, Interrupted, InterruptedRun, UpdateError, Updater, finished_run,
                     preview_recovery, recover_elsewhere, signals_as_interrupt, validate_journal_header,
                     validate_recovery)
@@ -1294,6 +1295,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 result_code = 3 if plan["decision"] == BLOCKED else 0
                 return result_code
             before = _receipt_paths(state)
+            executor_token.ensure_for_apply(
+                installation,
+                state,
+                out=sys.stderr,
+                stage=bool(option("stage", False)),
+                dry_run=bool(option("dry_run", False)),
+            )
             receipt = updater.apply(make_plan, fetched.data, allow_no_backup=bool(option("allow_no_backup", False)),
                           backup_command=option("backup_command"), dry_run=bool(option("dry_run", False)),
                           stage=bool(option("stage", False)),

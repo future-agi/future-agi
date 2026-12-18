@@ -169,9 +169,9 @@ def _infer_once(model_name: str, data: InferModelRequest) -> dict[str, Any]:
             logger.error(f"Model validation error: {e}")
             raise HTTPException(status_code=404, detail=str(e)) from e
         except RuntimeError as e:
-            logger.error(f"Model loading error: {e}")
+            logger.error(f"Model loading error for '{model_name}': {e}", exc_info=True)
             raise HTTPException(
-                status_code=503, detail=f"Failed to load model: {e}"
+                status_code=503, detail="Model is temporarily unavailable"
             ) from e
 
         logger.debug(f"Processing input data with type: {data.input_type}")

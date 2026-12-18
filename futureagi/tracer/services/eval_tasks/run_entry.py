@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause
 from django.utils import timezone
 
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -169,8 +170,15 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
                 type(e).__name__,
                 extra={"exception_traceback": sanitized_exception_traceback(e)},
             )
+            sandbox_cause = code_sandbox_cause(e)
             reason = (
-                str(e) if isinstance(e, ObjectDoesNotExist) else _run_failure_text(e)
+                sandbox_cause["reason"]
+                if sandbox_cause
+                else (
+                    str(e)
+                    if isinstance(e, ObjectDoesNotExist)
+                    else _run_failure_text(e)
+                )
             )
             landed = mark_terminal(
                 fresh,
