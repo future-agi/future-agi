@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import uuid
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
@@ -332,11 +333,32 @@ def _label(item: dict) -> str:
     return str(item.get("display_name") or "") or _FIELD_LABELS.get(column, column)
 
 
+# Columns the Observe lists keep in milliseconds: their words read in time.
+_MS_COLUMNS = frozenset({"latency", "latency_ms", "time_to_first_token"})
+
+
+def _ms_words(value: str) -> str:
+    """A millisecond value as a person reads it: "2 s", "1.5 s", "800 ms"
+    (anything not a number as it is)."""
+    try:
+        ms = float(value)
+    except (TypeError, ValueError):
+        return value
+    if not math.isfinite(ms):
+        return value
+    if abs(ms) >= 1000:
+        seconds = f"{ms / 1000:.2f}".rstrip("0").rstrip(".")
+        return f"{seconds} s"
+    return f"{ms:g} ms"
+
+
 def _phrase(item: dict) -> str:
     config = _config(item)
     op = str(config.get("filter_op") or "equals")
     name = _label(item)
     values = _values(op, config.get("filter_value"))
+    if str(item.get("column_id") or "") in _MS_COLUMNS:
+        values = [_ms_words(value) for value in values]
     if op in _POSITIVE:
         return f"{name} {'is one of' if len(values) > 1 else 'is'} {', '.join(values)}"
     if op in _NEGATIVE:
