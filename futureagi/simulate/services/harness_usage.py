@@ -2543,7 +2543,7 @@ def finalize_run_cost(job_id: Any) -> bool:
                 "id", flat=True
             )
         )
-        all_attempts_sealed = bool(attempt_ids) and (
+        all_attempts_sealed = not attempt_ids or (
             HostedHarnessCleanupReceipt.no_workspace_objects.filter(
                 attempt_id__in=attempt_ids,
                 details__usage_sealed_at__isnull=False,
