@@ -849,10 +849,149 @@ describe("Epoch WebSocket integration", () => {
 
     expect(invalidateSpy).not.toHaveBeenCalled();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(450);
+      await vi.advanceTimersByTimeAsync(1600);
     });
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: WORKSPACE_FIX_RUNS_KEY,
     });
+  });
+
+  it("adds randomized jitter to epoch_update list refetch debounce so tabs do not synchronize", async () => {
+    const { act } = await import("@testing-library/react");
+    vi.useFakeTimers();
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.9);
+    try {
+      updateFixtureFixRun("fix-search", (f) => ({ ...f, state: "running" }));
+
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+
+      const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+      renderHook(() => useWorkspaceFixRuns({ page: 0, states: [] }), {
+        wrapper: Wrapper,
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      const ws = FakeSocket.instances[0];
+      act(() => ws.open());
+      invalidateSpy.mockClear();
+
+      act(() => {
+        ws.emitMessage({
+          type: "epoch_update",
+          data: {
+            event: "stage_changed",
+            fix_run_id: "fix-search",
+            environment_id: "env-1",
+            workspace_id: null,
+            state: "running",
+            stage: "diagnose",
+            step: "diagnose",
+          },
+        });
+      });
+
+      // With Math.random() === 0.9, delay is 400 + floor(0.9 * 1100) = 1390ms,
+      // so it must not fire at the legacy fixed 400ms mark.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(450);
+      });
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: WORKSPACE_FIX_RUNS_KEY,
+      });
+    } finally {
+      randomSpy.mockRestore();
+    }
+  });
+
+  it("ignores epoch_update with mismatched or missing environment_id in useEnvironmentFixRuns", async () => {
+    const { act } = await import("@testing-library/react");
+    vi.useFakeTimers();
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      updateFixtureFixRun("fix-search", (f) => ({ ...f, state: "running" }));
+
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const Wrapper = ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      Wrapper.propTypes = { children: PropTypes.node };
+
+      const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+      renderHook(
+        () => useEnvironmentFixRuns("env-fixture", { page: 0, states: [] }),
+        {
+          wrapper: Wrapper,
+        },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      const ws = FakeSocket.instances[0];
+      act(() => ws.open());
+      invalidateSpy.mockClear();
+
+      act(() => {
+        ws.emitMessage({
+          type: "epoch_update",
+          data: {
+            event: "stage_changed",
+            fix_run_id: "fix-search",
+            environment_id: "env-other",
+            state: "running",
+          },
+        });
+        ws.emitMessage({
+          type: "epoch_update",
+          data: {
+            event: "stage_changed",
+            fix_run_id: "fix-search",
+            environment_id: null,
+            state: "running",
+          },
+        });
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1600);
+      });
+      expect(invalidateSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        ws.emitMessage({
+          type: "epoch_update",
+          data: {
+            event: "stage_changed",
+            fix_run_id: "fix-search",
+            environment_id: "env-fixture",
+            state: "running",
+          },
+        });
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: fixRunsKey("env-fixture"),
+      });
+    } finally {
+      randomSpy.mockRestore();
+    }
   });
 });
