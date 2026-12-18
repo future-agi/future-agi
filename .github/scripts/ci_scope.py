@@ -182,6 +182,8 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/docker-compose*.yml",
     "futureagi/entrypoint.sh",
     "futureagi/manage.py",
+    # The scheduled safety job compares the tree with the newest release.
+    "futureagi/.ci/released_migrations.py",
     # test_update_usage_pending_scope.py reads every migration.
     "futureagi/**/migrations/*.py",
     # Product files the update tests read from the checkout.
