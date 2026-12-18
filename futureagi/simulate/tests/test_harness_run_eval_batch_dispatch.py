@@ -415,7 +415,12 @@ def test_queue_evals_for_finished_calls_uses_bounded_bulk_update_batch_size():
         run_test_id=run_test_id,
         status=hre.TestExecution.ExecutionStatus.COMPLETED,
     )
-    eval_config = SimpleNamespace(id=cfg_id, run_test_id=run_test_id)
+    eval_config = SimpleNamespace(
+        id=cfg_id,
+        run_test_id=run_test_id,
+        mapping={"input": "transcript"},
+        eval_template=SimpleNamespace(owner="user", name="custom_eval"),
+    )
     fake_call = SimpleNamespace(
         id=call_id,
         call_metadata={hre.EVAL_COMPLETED_KEY: True, "eval_started": True},

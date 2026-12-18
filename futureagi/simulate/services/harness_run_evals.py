@@ -593,22 +593,6 @@ def _build_dispatch_batch_activity():
 _dispatch_harness_run_eval_batch_task = _build_dispatch_batch_activity()
 
 
-def _slice_previous_for_chunk(
-    previous: dict[str, dict[str, dict[str, Any]]] | None,
-    chunk: list[tuple[str, list[str]]],
-) -> dict[str, dict[str, dict[str, Any]]]:
-    """Scope ``previous`` to only the call ids carried by ``chunk``."""
-    if not previous:
-        return {}
-    chunk_call_ids = {cid for cid, _ in chunk}
-    sliced: dict[str, dict[str, dict[str, Any]]] = {}
-    for config_id, calls_map in previous.items():
-        subset = {cid: rec for cid, rec in calls_map.items() if cid in chunk_call_ids}
-        if subset:
-            sliced[config_id] = subset
-    return sliced
-
-
 def _iter_handoff_chunks(
     batch: list[tuple[str, list[str]]],
     previous: dict[str, dict[str, dict[str, Any]]] | None,
