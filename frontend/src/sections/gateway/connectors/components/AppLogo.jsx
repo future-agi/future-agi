@@ -9,25 +9,28 @@ function appLogoSrc(app, mode) {
   return resolveAppLogo(app, mode).src;
 }
 
-const VOWELS = /[aeiouy]/i;
+// The initials of an app with no logo, chosen to tell apart apps whose names
+// start alike (Mailgun and Mailjet were both "MA"): a name of two words or of
+// CamelCase parts takes the first letter of the first two (MailerLite ML); a
+// one-word name takes its first letter and the consonant that opens its
+// second syllable (Mailgun MG, Mailjet MJ, Shopify SP), else its first two.
+const VOWELS = "aeiouy";
 function appInitials(name) {
-  const words = (name || "")
-    .trim()
+  const words = String(name || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .split(/[^a-zA-Z0-9]+/)
     .filter(Boolean);
-  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
-  const word = words[0];
-  if (!word) return "?";
-  if (word.length === 1) return word.toUpperCase();
-  const camel = word.slice(1).match(/[A-Z]/);
-  if (camel) return (word[0] + camel[0]).toUpperCase();
-  let i = 0;
-  while (i < word.length && !VOWELS.test(word[i])) i += 1;
-  while (i < word.length && VOWELS.test(word[i])) i += 1;
-  const start = i;
-  while (i < word.length && !VOWELS.test(word[i])) i += 1;
-  const end = i;
-  if (start === word.length) return word.slice(0, 2).toUpperCase();
+  if (words.length === 0) return "?";
+  if (words.length > 1) return (words[0][0] + words[1][0]).toUpperCase();
+  const word = words[0].toLowerCase();
+  let start = 1;
+  while (start < word.length && !VOWELS.includes(word[start])) start += 1;
+  while (start < word.length && VOWELS.includes(word[start])) start += 1;
+  let end = start;
+  while (end < word.length && !VOWELS.includes(word[end])) end += 1;
+  if (end === start) return word.slice(0, 2).toUpperCase();
+  // The last consonant before the next vowel opens the second syllable; a
+  // run of consonants at the end gives its first.
   const second = end < word.length ? word[end - 1] : word[start];
   return (word[0] + second).toUpperCase();
 }
