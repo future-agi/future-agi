@@ -19,6 +19,7 @@ deterministic.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -46,6 +47,9 @@ WORSE_RELATIVE = 0.12
 SPLIT_MAX_UNITS = 200_000
 SUGGEST_MAX_UNITS = 20_000
 SUGGEST_MAX_KEYS = 40
+# A key with more stored values than this among the newest units is never
+# read for Suggested: it folds into Other.
+SUGGEST_MAX_DISTINCT = 1_000
 SUGGEST_LIMIT = 3
 FACT_CHUNK = 5_000
 UNIT_DATA_CHUNK = 500
@@ -1807,6 +1811,52 @@ def _group_text(name: str, value: dict) -> str:
     return f"{name} = {label}"
 
 
+def _candidates(coverage: Counter, observed: dict, exclude: set) -> list[tuple]:
+    """The keys a suggestion may name, as (key, units, value type, kind): the
+    most covered SUGGEST_MAX_KEYS that can split."""
+    candidates = []
+    for key, count in coverage.items():
+        if key.startswith("annotation.") or key in NOT_GROUPS or key in exclude:
+            continue
+        value_type = _observed_type(observed[key])
+        kind = "system" if key in SYSTEM_DIMS else "attribute"
+        ok, _ = eligible({"key": key, "type": kind, "value_type": value_type})
+        if ok:
+            candidates.append((key, count, value_type, kind))
+    candidates.sort(key=lambda c: (-c[1], c[0]))
+    return candidates[:SUGGEST_MAX_KEYS]
+
+
+def _score(key, kind, value_type, units, measure: _Measure, value_of) -> dict | None:
+    """How much one key's values explain (the gaps' squares weighted by
+    units) and its worst clear gap; None for a key folded into Other or
+    with no value clearly worse. ``units`` hold the key's value as raw."""
+    groups = _value_groups(units)
+    if groups["kind"] == "topN":
+        return None
+    by_v = {v["v"]: v for v in groups["values"]}
+    weighted = 0.0
+    total = 0
+    best = None
+    for row in _topic_rows(units, groups["values"], measure, value_of):
+        for cell in row["cells"]:
+            if cell["special"] or cell["value"] is None or cell["gap"] is None:
+                continue
+            weighted += cell["sessions"] * cell["gap"] ** 2
+            total += cell["sessions"]
+            if cell["worse"] and (best is None or cell["gap"] < best[0] - EPS):
+                best = (cell["gap"], row["topic_id"], by_v[cell["v"]])
+    if best is None:
+        return None
+    return {
+        "key": key,
+        "kind": kind,
+        "value_type": value_type,
+        "score": weighted / total if total else 0.0,
+        "best": best,
+    }
+
+
 def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list[dict]:
     """The keys whose values explain the biggest gaps, best first (≤3)."""
     coverage: Counter = Counter()
@@ -1818,47 +1868,18 @@ def _rank(units, measure: _Measure, value_of, names: dict, exclude: set) -> list
                 continue
             coverage[key] += 1
             observed[key].add(_type_name(value))
-    candidates = []
-    for key, count in coverage.items():
-        if key.startswith("annotation.") or key in NOT_GROUPS or key in exclude:
-            continue
-        value_type = _observed_type(observed[key])
-        kind = "system" if key in SYSTEM_DIMS else "attribute"
-        ok, _ = eligible({"key": key, "type": kind, "value_type": value_type})
-        if ok:
-            candidates.append((key, count, value_type, kind))
-    candidates.sort(key=lambda c: (-c[1], c[0]))
-
     scored = []
-    for key, _, value_type, kind in candidates[:SUGGEST_MAX_KEYS]:
+    for key, _, value_type, kind in _candidates(coverage, observed, exclude):
         for u in units:
             u["raw"] = _norm((u.get("attrs") or {}).get(key))
-        groups = _value_groups(units)
-        if groups["kind"] == "topN":
-            continue
-        by_v = {v["v"]: v for v in groups["values"]}
-        weighted = 0.0
-        total = 0
-        best = None
-        for row in _topic_rows(units, groups["values"], measure, value_of):
-            for cell in row["cells"]:
-                if cell["special"] or cell["value"] is None or cell["gap"] is None:
-                    continue
-                weighted += cell["sessions"] * cell["gap"] ** 2
-                total += cell["sessions"]
-                if cell["worse"] and (best is None or cell["gap"] < best[0] - EPS):
-                    best = (cell["gap"], row["topic_id"], by_v[cell["v"]])
-        if best is None:
-            continue
-        scored.append(
-            {
-                "key": key,
-                "kind": kind,
-                "value_type": value_type,
-                "score": weighted / total if total else 0.0,
-                "best": best,
-            }
-        )
+        entry = _score(key, kind, value_type, units, measure, value_of)
+        if entry is not None:
+            scored.append(entry)
+    return _suggestions(scored, measure, names)
+
+
+def _suggestions(scored: list[dict], measure: _Measure, names: dict) -> list[dict]:
+    """The best SUGGEST_LIMIT scored keys as E15 items."""
     scored.sort(key=lambda s: (-round(s["score"], 12), s["key"]))
 
     unit_word = " points " if measure.unit == "pct" else "% "
@@ -1921,23 +1942,131 @@ def _suggest(
         )
         units = loaded.units[:SUGGEST_MAX_UNITS]
     else:
-        loaded = _load_live(
+        return _suggest_live(
             project,
             lens=lens,
-            unit=_config_unit(project),
+            measure=measure,
             window=window,
             unit_ids=unit_ids,
             topic_ids=topic_ids,
-            read=blank,
-            measure=measure,
-            limit=SUGGEST_MAX_UNITS,
-            with_attrs=True,
+            exclude=exclude,
         )
-        units = loaded.units
     if not units:
         return []
     names = _topic_names(project, run, {u["topic_id"] for u in units})
     return _rank(units, measure, _value_fn(measure), names, exclude)
+
+
+@functools.cache
+def _blank_chars() -> str:
+    """The characters ``str.strip()`` takes off (what ``_norm`` trims)."""
+    return "".join(c for c in map(chr, range(0x3001)) if c.isspace())
+
+
+def _key_coverage(
+    project, *, lens: str, unit: str, window, unit_ids, topic_ids
+) -> tuple[Counter, dict, Counter]:
+    """Over the scope's newest SUGGEST_MAX_UNITS units (as the unit reads
+    take them: by their assignments, then their facts): each attribute key's
+    units holding a value (``_norm``), the types of its values, and its
+    distinct stored values. One grouped read of the units' stored keys."""
+    from django.db import connections
+    from django.db.models import F
+
+    from tracer.services.topics import store
+
+    fact_topic, _ = _fact_topics(
+        project,
+        lens=lens,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        limit=SUGGEST_MAX_UNITS,
+    )
+    coverage: Counter = Counter()
+    observed: dict[str, set] = defaultdict(set)
+    distinct: Counter = Counter()
+    if not fact_topic:
+        return coverage, observed, distinct
+    facts = store.facts(project, unit=unit, window=window)
+    inner = facts.order_by().values(g_id=F("id"), g_attrs=F("attrs"))
+    inner_sql, params = inner.query.sql_with_params()
+    # Each key's stored values, but JSON null and text that trims to nothing
+    # (as ``_norm`` reads them).
+    sql = (
+        "SELECT e.key, jsonb_typeof(e.value), COUNT(*), COUNT(DISTINCT e.value) "
+        f"FROM ({inner_sql}) AS u CROSS JOIN LATERAL jsonb_each("
+        """CASE WHEN jsonb_typeof(u."g_attrs") = 'object' THEN u."g_attrs" """
+        "ELSE '{}'::jsonb END) AS e "
+        """WHERE u."g_id" = ANY(%s) AND jsonb_typeof(e.value) <> 'null' """
+        "AND NOT (jsonb_typeof(e.value) = 'string' "
+        "AND btrim(left(e.value #>> '{}', %s), %s) = '') "
+        "GROUP BY 1, 2"
+    )
+    with connections[inner.db].cursor() as cursor:
+        cursor.execute(
+            sql, [*params, list(fact_topic), VALUE_MAX_CHARS, _blank_chars()]
+        )
+        rows = cursor.fetchall()
+    types = {"boolean": "bool", "number": "number"}
+    for key, kind, n, values in rows:
+        coverage[key] += int(n)
+        observed[key].add(types.get(kind, "string"))
+        # Values of two types are never equal: their counts add up.
+        distinct[key] += int(values)
+    return coverage, observed, distinct
+
+
+def _suggest_live(
+    project, *, lens, measure: _Measure, window, unit_ids, topic_ids, exclude: set
+) -> list[dict]:
+    """Suggested on live Topics: the keys the scope's newest units hold, each
+    scored on every unit a split of it reads (SPLIT_MAX_UNITS), so a
+    suggestion's gap is the one Split view shows. Counted in the database:
+    the keys in one grouped read, then every key's values in another."""
+    unit = _config_unit(project)
+    coverage, observed, distinct = _key_coverage(
+        project,
+        lens=lens,
+        unit=unit,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+    )
+    # A key holding more than SUGGEST_MAX_DISTINCT values among the newest
+    # units folds into Other however they trim (a number never does).
+    keys = [
+        candidate
+        for candidate in _candidates(coverage, observed, exclude)
+        if candidate[2] == "number" or distinct[candidate[0]] <= SUGGEST_MAX_DISTINCT
+    ]
+    if not keys:
+        return []
+    reads = [_Read("attrs", (key,), "last_root_span") for key, *_ in keys]
+    grouped = _grouped_live(
+        project,
+        lens=lens,
+        unit=unit,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=topic_ids,
+        reads=reads,
+        measure=measure,
+        limit=SPLIT_MAX_UNITS,
+    )
+    if grouped is None:
+        return []
+    value_of = _counted_value_fn(measure)
+    scored = []
+    topic_ids_seen: set = set()
+    for (key, _, value_type, kind), read in zip(keys, reads, strict=True):
+        units = grouped.by_read[_read_id(read)]
+        topic_ids_seen |= {u["topic_id"] for u in units}
+        entry = _score(key, kind, value_type, units, measure, value_of)
+        if entry is not None:
+            scored.append(entry)
+    names = _topic_names(project, None, topic_ids_seen)
+    return _suggestions(scored, measure, names)
 
 
 def suggest(
@@ -1952,7 +2081,9 @@ def suggest(
     topic_id,
 ) -> list[dict]:
     """The properties whose values explain the biggest gaps on the measure,
-    best first (≤3; E15 items). Deterministic; no model."""
+    best first (≤3; E15 items). Deterministic; no model. On live Topics each
+    gap is read on the units a split of the property reads, so it is the gap
+    Split view shows."""
     run = _run(project, run_id) if source == BRIDGE else None
     return _suggest(
         project,

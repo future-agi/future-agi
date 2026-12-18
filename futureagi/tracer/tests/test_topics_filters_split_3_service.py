@@ -1125,6 +1125,56 @@ def test_a_grouped_scope_over_the_limit_reads_the_same_newest_units(
     assert parity_reads(observe_project, "resolution_rate", None) == grouped
 
 
+def test_a_live_suggestion_reads_the_gap_split_view_shows(observe_project, monkeypatch):
+    """Suggested on live Topics names the keys its newest units hold, and
+    reads each key's gap on every unit a split of it reads: a gap only the
+    newest units show is no suggestion, and a suggestion's gap is the
+    split's."""
+    monkeypatch.setattr(split_service, "SUGGEST_MAX_UNITS", 60)
+    refunds = topic(observe_project, "Refund status")
+    # The newest 60: Hindi on v2.4, none resolved; English on v2.3, all.
+    for i in range(60):
+        hindi = i % 2 == 0
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={
+                "language": "hi" if hindi else "en",
+                "prompt_version": "v2.4" if hindi else "v2.3",
+            },
+            outcome="unresolved" if hindi else "resolved",
+            started_at=NOW - timedelta(minutes=i + 1),
+        )
+    # Older, all on v2.3: over every unit Hindi and English both resolve 50%.
+    for i in range(340):
+        hindi = i % 2 == 0
+        resolved = i // 2 < (100 if hindi else 70)
+        live_fact(
+            observe_project,
+            refunds,
+            attrs={"language": "hi" if hindi else "en", "prompt_version": "v2.3"},
+            outcome="resolved" if resolved else "unresolved",
+            started_at=NOW - timedelta(hours=2, minutes=i),
+        )
+
+    items = split_service.suggest(
+        observe_project,
+        lens="want",
+        measure_id="resolution_rate",
+        window=WINDOW,
+        unit_ids=None,
+        source="live",
+        run_id=None,
+        topic_id=None,
+    )
+
+    assert [item["key"] for item in items] == ["prompt_version"]
+    row = row_of(live_split(observe_project, "prompt_version"), str(refunds.id))
+    assert items[0]["gap"] == row["gap"]
+    assert items[0]["gap_label"] == row["gap_label"]
+    assert row_of(live_split(observe_project, "language"), str(refunds.id))["quiet"]
+
+
 def test_counted_readings_average_as_the_readings_one_by_one():
     measure = split_service._measure("cost_per_session", "live")
     readings = [0.1, 0.2, 0.3, None, None, 2, 2, 2, 0.30000000000000004]
