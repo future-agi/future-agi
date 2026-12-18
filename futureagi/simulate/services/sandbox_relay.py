@@ -1,14 +1,16 @@
 """HTTP relay pieces shared by every Platform route that forwards into a managed sandbox.
 
-A relay resolves the sandbox through the provider on every request, mints a preview URL
-for one port, and forwards with the provider's own headers, which never reach the caller.
+A relay resolves the sandbox preview URL and provider headers for one port, caches them
+for a bounded TTL, and forwards with the provider's own headers (never returned to callers).
 """
 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import http.client
 import json
+import logging
 import socket
 import threading
 import time
@@ -18,15 +20,21 @@ from urllib.parse import quote
 
 import requests
 import urllib3
+from django.core.cache import cache
 from django.http.request import RawPostDataException
 
 from simulate.services import hosted_sandbox
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox import SandboxPreview
 
+logger = logging.getLogger("simulate.sandbox_relay")
+
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 READ_CHUNK_BYTES = 64 * 1024
+PREVIEW_CACHE_MAX_TTL_SECONDS = 300
+PREVIEW_CACHE_SAFETY_MARGIN_SECONDS = 30
+_PREVIEW_CACHE_KEY_PREFIX = "simulate:sandbox_preview:v1:"
 HOP_BY_HOP_HEADERS = frozenset(
     {
         "connection",
@@ -78,10 +86,89 @@ def request_body(request) -> bytes:
         ).encode("utf-8")
 
 
+def _preview_cache_key(
+    provider_ref: str, port: int, *, cache_scope: str | None = None
+) -> str:
+    raw = f"{cache_scope or ''}:{provider_ref}:{port}"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    return f"{_PREVIEW_CACHE_KEY_PREFIX}{digest}"
+
+
+def _preview_cache_ttl(expires_in_seconds: int) -> int:
+    effective = (
+        expires_in_seconds - PREVIEW_CACHE_SAFETY_MARGIN_SECONDS
+        if expires_in_seconds > PREVIEW_CACHE_SAFETY_MARGIN_SECONDS
+        else expires_in_seconds
+    )
+    return min(PREVIEW_CACHE_MAX_TTL_SECONDS, max(1, effective))
+
+
+def get_cached_sandbox_preview(
+    provider_ref: str, port: int, *, cache_scope: str | None = None
+) -> SandboxPreview | None:
+    """Return a validated cached HTTPS preview for ``(provider_ref, port)``, or None."""
+    key = _preview_cache_key(provider_ref, port, cache_scope=cache_scope)
+    try:
+        cached = cache.get(key)
+    except Exception:  # noqa: BLE001
+        logger.debug("sandbox_preview cache read failed key=%s", key, exc_info=True)
+        return None
+    if not isinstance(cached, dict):
+        return None
+    url = cached.get("url")
+    headers = cached.get("headers")
+    if not isinstance(url, str) or not url.startswith("https://"):
+        return None
+    if not isinstance(headers, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in headers.items()
+    ):
+        return None
+    return SandboxPreview(url=url, headers=dict(headers))
+
+
+def cache_sandbox_preview(
+    provider_ref: str,
+    port: int,
+    preview: SandboxPreview,
+    *,
+    expires_in_seconds: int,
+    cache_scope: str | None = None,
+) -> None:
+    """Store an HTTPS sandbox preview in Django cache with a bounded TTL."""
+    if not preview.url.startswith("https://"):
+        return
+    key = _preview_cache_key(provider_ref, port, cache_scope=cache_scope)
+    payload = {"url": preview.url, "headers": dict(preview.headers or {})}
+    try:
+        cache.set(key, payload, timeout=_preview_cache_ttl(expires_in_seconds))
+    except Exception:  # noqa: BLE001
+        logger.debug("sandbox_preview cache write failed key=%s", key, exc_info=True)
+
+
+def invalidate_sandbox_preview(
+    provider_ref: str, port: int, *, cache_scope: str | None = None
+) -> None:
+    """Evict a cached sandbox preview so the next lookup refreshes from the provider."""
+    key = _preview_cache_key(provider_ref, port, cache_scope=cache_scope)
+    try:
+        cache.delete(key)
+    except Exception:  # noqa: BLE001
+        logger.debug("sandbox_preview cache delete failed key=%s", key, exc_info=True)
+
+
 def sandbox_preview(
-    provider_ref: str, port: int, *, expires_in_seconds: int
+    provider_ref: str,
+    port: int,
+    *,
+    expires_in_seconds: int,
+    cache_scope: str | None = None,
+    use_cache: bool = True,
 ) -> SandboxPreview:
     """The provider's preview URL for one port of a live sandbox, always HTTPS."""
+    if use_cache:
+        cached = get_cached_sandbox_preview(provider_ref, port, cache_scope=cache_scope)
+        if cached is not None:
+            return cached
     provider = hosted_sandbox.get_sandbox_provider()
     sandbox = provider.get(provider_ref, request_timeout=30)
     preview = provider.create_preview_url(
@@ -89,6 +176,13 @@ def sandbox_preview(
     )
     if not preview.url.startswith("https://"):
         raise ValueError("sandbox callback target is not HTTPS")
+    cache_sandbox_preview(
+        provider_ref,
+        port,
+        preview,
+        expires_in_seconds=expires_in_seconds,
+        cache_scope=cache_scope,
+    )
     return preview
 
 
