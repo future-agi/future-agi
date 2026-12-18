@@ -663,6 +663,7 @@ def _cards_body(
                 window=(compared["start"], compared["end"]),
                 unit_ids=None,
                 measure_id=agg_measure,
+                with_users=False,
                 _stamp=stamp,
             )
         return unfiltered_before["groups"]
@@ -1002,8 +1003,15 @@ def _cards_body(
         cross = _cross(project, lens, "want", window, unit_ids)
         if not cross:
             return
+        # Only the want topics' sizes: no users (a distinct count costs more
+        # than the rest of the read).
         want_rows = analytics.topic_aggregates(
-            project, "want", window=window, unit_ids=unit_ids, measure_id=None
+            project,
+            "want",
+            window=window,
+            unit_ids=unit_ids,
+            measure_id=None,
+            with_users=False,
         )
         want_names = {
             str(t.id): t.name
@@ -1299,7 +1307,12 @@ def _mix_changed(candidates, project, lens, window, unit_ids, start, measure_id,
         return
     cross = _cross(project, lens, "want", window, unit_ids)
     want_rows = analytics.topic_aggregates(
-        project, "want", window=window, unit_ids=unit_ids, measure_id="resolution_rate"
+        project,
+        "want",
+        window=window,
+        unit_ids=unit_ids,
+        measure_id="resolution_rate",
+        with_users=False,
     )
     for candidate in drops:
         tid = candidate["topic_id"]
