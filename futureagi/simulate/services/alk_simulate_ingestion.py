@@ -50,6 +50,10 @@ from simulate.models.test_execution import CallTranscript
 from simulate.pydantic_schemas.chat import ChatRole
 from simulate.semantics import SupportedProviders
 from simulate.serializers.alk_simulate_ingestion import MAX_RESULT_DURATION_SECONDS
+from simulate.services.call_metadata_prompts import (
+    CALL_PROMPT_REFS_KEY,
+    deduplicate_call_metadata_prompts,
+)
 from simulate.services.call_provider import HOSTED_TARGET_PROVIDER
 from simulate.services.call_transcripts import SpokenTurn, store_transcript
 from simulate.services.harness_run_evals import stamp_eval_queued
@@ -1674,6 +1678,12 @@ def create_alk_sim_call_execution_batch(
             CallExecution.objects.bulk_update(adopted, ["call_metadata"])
         update_fields = []
         if new_calls:
+            if deduplicate_call_metadata_prompts(
+                locked_execution,
+                new_calls,
+                total_expected_calls=len(expected_calls),
+            ):
+                update_fields.append("execution_metadata")
             CallExecution.objects.bulk_create(new_calls)
             locked_execution.total_calls = len(existing_calls) + len(new_calls)
             update_fields.append("total_calls")
@@ -1726,11 +1736,20 @@ def precreate_alk_sim_call_executions(
             missing_calls.append(expected_call)
             ordered_calls.append(expected_call)
 
+        prompt_store_changed = False
         if missing_calls:
+            prompt_store_changed = deduplicate_call_metadata_prompts(
+                locked_execution,
+                missing_calls,
+                total_expected_calls=len(expected_calls),
+            )
             CallExecution.objects.bulk_create(missing_calls)
 
         locked_execution.total_calls = len(ordered_calls)
-        locked_execution.save(update_fields=["total_calls"])
+        update_fields = ["total_calls"]
+        if prompt_store_changed:
+            update_fields.append("execution_metadata")
+        locked_execution.save(update_fields=update_fields)
         return [str(call.id) for call in ordered_calls]
 
 
@@ -2340,6 +2359,7 @@ PREALLOCATED_CALL_METADATA_KEYS = (
     "max_call_duration_in_minutes",
     "initial_message_delay",
     "system_prompt",
+    CALL_PROMPT_REFS_KEY,
     "harness_execution_key",
     "harness_scenario_key",
     "harness_trial_index",
