@@ -90,6 +90,7 @@ import {
 } from "./hooks/useDatasetListQuery";
 import useDatasetStars from "./hooks/useDatasetStars";
 import useDatasetStarSupport from "./hooks/useDatasetStarSupport";
+import { useDatasetDeleteDependencies } from "./hooks/useDatasetDeleteDependencies";
 import useGroupCollapse from "./hooks/useGroupCollapse";
 import useDatasetOrganize from "./organize/useDatasetOrganize";
 import useFolderActions from "./organize/useFolderActions";
@@ -238,6 +239,9 @@ const DevelopView = () => {
   const [activeId, setActiveId] = useState(null);
   const [pendingDelete, setPendingDelete] = useState([]); // hidden until undo window ends
   const [confirmItems, setConfirmItems] = useState(null);
+  const deleteDeps = useDatasetDeleteDependencies(confirmItems, {
+    enabled: Boolean(confirmItems?.length),
+  });
   const [duplicateTarget, setDuplicateTarget] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
   // the interface contract: the dataset `Download…` dialog.
@@ -941,7 +945,14 @@ const DevelopView = () => {
     <EmptyState compact title="No datasets on this page" />
   );
 
-  const confirm = confirmItems ? deleteConfirmCopy(confirmItems) : null;
+  const confirm = confirmItems
+    ? deleteConfirmCopy(confirmItems, {
+        leaderboards: deleteDeps.leaderboards,
+        results: deleteDeps.results,
+        includeUnknownDownstreamWarning:
+          !deleteDeps.loading && deleteDeps.isUnknown,
+      })
+    : null;
   // Grouped, each group shows its first datasets and `Show all n`: no pager.
   const showPager = !grouped && (total > view.size || view.page > 0);
   // The rail's counts come from the folder read on this backend; while it
