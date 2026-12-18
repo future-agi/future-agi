@@ -1,17 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { UNIFIED_PLANS } from "../hostedSandboxPricing";
+import {
+  DEPLOYMENT_AND_STATE_RATES,
+  UNIFIED_PLANS,
+} from "../hostedSandboxPricing";
 
-describe("Developer plan seatsLabel copy", () => {
-  it("matches the Developer 1-builder limit in ee billing.yaml", () => {
-    expect(UNIFIED_PLANS.developer.seatsLabel).toBe(
-      "$0/seat (1 builder + unlimited viewers)",
-    );
+describe("Developer plan seat and builder copy", () => {
+  it("omits removed seatsLabel and does not claim unlimited builders or members on Developer", () => {
+    for (const plan of Object.values(UNIFIED_PLANS)) {
+      expect(plan.seatsLabel).toBeUndefined();
+    }
+
+    const devCopy = [
+      UNIFIED_PLANS.developer.tagline,
+      UNIFIED_PLANS.developer.cardSummary,
+      ...UNIFIED_PLANS.developer.cardFeatures,
+      ...UNIFIED_PLANS.developer.highlights,
+    ].join(" ");
+
+    expect(devCopy).not.toMatch(/unlimited\s+(?:builders|members)/i);
   });
 
-  it("keeps unlimited builders copy on paid plans", () => {
-    for (const key of ["team", "business", "enterprise"]) {
-      expect(UNIFIED_PLANS[key].seatsLabel).toBe(
-        "$0/seat (unlimited builders & viewers)",
+  it("keeps $0/seat and unlimited builders/members copy on self-serve paid plans", () => {
+    expect(DEPLOYMENT_AND_STATE_RATES.seatPriceUsdMonthly).toBe(0);
+
+    for (const key of ["team", "business"]) {
+      expect(UNIFIED_PLANS[key].cardSummary).toContain("Unlimited members.");
+      expect(UNIFIED_PLANS[key].highlights).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("$0/seat unlimited builders"),
+        ]),
       );
     }
   });
