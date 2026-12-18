@@ -3992,20 +3992,22 @@ def activate_agent_version(version: AgentVersion) -> list[Any]:
         and not payload.get("created_for_environment")
         and payload.get("definition_owner") == CONNECTED_OWNER
     ):
-        values = parent is not None and values_only(runtime, parent)
-        is_production = AgentVersion._base_manager.filter(
-            id=version.id, status=AgentVersion.StatusChoices.ACTIVE
-        ).exists()
         moved: list[Any] | ProductionOutcome = "has_production"
-        if not (values and is_production):
-            moved = _activate_production(version, only_if_none=True)
-        if moved == "has_production" and values:
-            # Only the values differ from the production version the change was
-            # made from: production moves on, and its followers with it, with
-            # nothing to rebuild. Production moved since: offered as any other.
-            moved = _activate_production(
-                version, only_from=parent_version_id, values=True, once=True
-            )
+        if becomes_production(version, runtime):
+            values = parent is not None and values_only(runtime, parent)
+            is_production = AgentVersion._base_manager.filter(
+                id=version.id, status=AgentVersion.StatusChoices.ACTIVE
+            ).exists()
+            if not (values and is_production):
+                moved = _activate_production(version, only_if_none=True)
+            if moved == "has_production" and values:
+                # Only the values differ from the production version the change
+                # was made from: production moves on, and its followers with it,
+                # with nothing to rebuild. Production moved since: offered as any
+                # other.
+                moved = _activate_production(
+                    version, only_from=parent_version_id, values=True, once=True
+                )
         if moved == "has_production":
             offered = [
                 str(environment.id)
@@ -4442,6 +4444,32 @@ def environment_policy(environment: HostedHarnessJob) -> str:
 ProductionOutcome = Literal["promoted", "has_production", "discarded"]
 
 
+def _keeps_production(
+    version: AgentVersion,
+    *,
+    only_if_none: bool = False,
+    only_from: Any = None,
+    once: bool = False,
+) -> bool:
+    """Whether the agent keeps the production version it has against ``version``,
+    under the rules ``make_production`` takes for these flags."""
+    Statuses = AgentVersion.StatusChoices
+    others = AgentVersion._base_manager.filter(
+        agent_definition_id=version.agent_definition_id,
+        status=Statuses.ACTIVE,
+    ).exclude(id=version.id)
+    return (
+        (only_if_none and others.filter(harness_runtime__isnull=False).exists())
+        or (only_from is not None and others.exclude(id=only_from).exists())
+        or (
+            once
+            and AgentVersion._base_manager.filter(
+                id=version.id, status=Statuses.ARCHIVED
+            ).exists()
+        )
+    )
+
+
 def make_production(
     version: AgentVersion,
     *,
@@ -4459,19 +4487,8 @@ def make_production(
     Statuses = AgentVersion.StatusChoices
     with transaction.atomic():
         lock_agent_production(version.agent_definition_id)
-        others = AgentVersion._base_manager.filter(
-            agent_definition_id=version.agent_definition_id,
-            status=Statuses.ACTIVE,
-        ).exclude(id=version.id)
-        if only_if_none and others.filter(harness_runtime__isnull=False).exists():
-            return "has_production"
-        if only_from is not None and others.exclude(id=only_from).exists():
-            return "has_production"
-        if (
-            once
-            and AgentVersion._base_manager.filter(
-                id=version.id, status=Statuses.ARCHIVED
-            ).exists()
+        if _keeps_production(
+            version, only_if_none=only_if_none, only_from=only_from, once=once
         ):
             return "has_production"
         runtime = _side_row(version.id, lock=True)
@@ -4485,6 +4502,23 @@ def make_production(
             status=Statuses.ACTIVE, updated_at=now
         )
     return "promoted"
+
+
+def becomes_production(
+    version: AgentVersion, runtime: HarnessAgentVersionRuntime
+) -> bool:
+    """Whether activating a connected agent's version makes it production: the agent
+    has no production version that can be built, or the version was made from the
+    production version, differs from it in its values alone and was never
+    production before."""
+    if not _keeps_production(version, only_if_none=True):
+        return True
+    parent = runtime.parent
+    return (
+        parent is not None
+        and values_only(runtime, parent)
+        and not _keeps_production(version, only_from=parent.agent_version_id, once=True)
+    )
 
 
 def _activate_production(

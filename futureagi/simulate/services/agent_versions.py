@@ -31,6 +31,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    becomes_production,
     bound_environments,
     create_agent_version,
     discard_agent_version,
@@ -1459,30 +1460,12 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
     }
 
 
-def _can_become_production(
-    version: AgentVersion, runtime: HarnessAgentVersionRuntime
-) -> bool:
-    production = production_version(version.agent_definition)
-    if (
-        production is None
-        or production.id == version.id
-        or _runtime(production) is None
-    ):
-        return True
-    made_from = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.parent_id)
-        .values_list("agent_version_id", flat=True)
-        .first()
-    )
-    return made_from == production.id
-
-
 def followers_to_rebuild(version: AgentVersion) -> int:
     """How many built environments following production keep their values although
     ``version`` becomes production: nothing is prepared for it there and preparing
-    is turned off, so each moves only when it is rebuilt. 0 where ``version`` is
-    made from a version other than production, which stays where it is. A number:
-    the agent's environments may be in workspaces the caller does not see."""
+    is turned off, so each moves only when it is rebuilt. 0 where activating
+    ``version`` leaves production where it is. A number: the agent's environments
+    may be in workspaces the caller does not see."""
     from simulate.services.harness_versioning.assembly import (
         bundle_ready,
         certify_enabled,
@@ -1490,11 +1473,7 @@ def followers_to_rebuild(version: AgentVersion) -> int:
     from simulate.services.hosted_harness import replays_default_pair
 
     runtime = _runtime(version)
-    if (
-        runtime is None
-        or certify_enabled()
-        or not _can_become_production(version, runtime)
-    ):
+    if runtime is None or certify_enabled() or not becomes_production(version, runtime):
         return 0
     left = 0
     for environment in bound_environments(version.agent_definition_id):
