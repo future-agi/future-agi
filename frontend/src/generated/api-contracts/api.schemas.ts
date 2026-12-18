@@ -7883,7 +7883,6 @@ export interface CapabilitiesResponseApi {
   features: CapabilitiesResponseApiFeatures;
   metrics_enabled?: boolean;
   coding_agent_attempts_enabled?: boolean;
-  voice_provider_import_enabled?: boolean;
   license?: LicenseDetailsApi;
   instance_id?: string;
 }

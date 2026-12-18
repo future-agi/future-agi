@@ -14838,8 +14838,6 @@ export const ApiAuditLogsListResponse = zod.object({
 export const apiCapabilitiesListResponseMetricsEnabledDefault = false;
 export const apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault =
   false;
-export const apiCapabilitiesListResponseVoiceProviderImportEnabledDefault =
-  false;
 export const apiCapabilitiesListResponseLicenseFeaturesCountMin = 0;
 
 export const ApiCapabilitiesListResponse = zod.object({
@@ -14900,9 +14898,6 @@ export const ApiCapabilitiesListResponse = zod.object({
   coding_agent_attempts_enabled: zod
     .boolean()
     .default(apiCapabilitiesListResponseCodingAgentAttemptsEnabledDefault),
-  voice_provider_import_enabled: zod
-    .boolean()
-    .default(apiCapabilitiesListResponseVoiceProviderImportEnabledDefault),
   license: zod
     .object({
       issued_to: zod.string(),

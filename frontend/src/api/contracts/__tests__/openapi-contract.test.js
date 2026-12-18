@@ -21,13 +21,6 @@ describe("OpenAPI runtime contract", () => {
     ).toMatchObject({ type: "boolean", default: false });
   });
 
-  it("keeps the voice provider import capability typed and default-OFF", () => {
-    expect(
-      OPENAPI_CONTRACT.definitions.CapabilitiesResponse.properties
-        .voice_provider_import_enabled,
-    ).toMatchObject({ type: "boolean", default: false });
-  });
-
   it("does not expose the retired comparison route while keeping saved-run reads", () => {
     const runId = "0050b1f4-0b65-4787-bd3f-f4ad4b61e661";
     expect(

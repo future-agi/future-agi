@@ -77,14 +77,6 @@ PROVIDER_MISSING = MissingPrerequisite(
     "Provider is required when observability is enabled",
 )
 
-PROVIDER_IMPORT_DISABLED = MissingPrerequisite(
-    "voice_provider_import_disabled",
-    "observability_enabled",
-    "Provider-import observability is unavailable on this deployment. "
-    "Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend environment "
-    "to pull calls into Observe, or instrument your voice app directly with traceAI.",
-)
-
 
 class ObservabilityRefused(Exception):
     def __init__(self, missing):
@@ -174,11 +166,6 @@ def _check_prerequisites(
     agent_definition: AgentDefinition, summary: agent_setup.AgentSummary
 ) -> None:
     agent_id = str(agent_definition.id)
-    if summary.kind != "source":
-        from tracer.services.collector_ingest import collector_grants_enabled
-
-        if not collector_grants_enabled():
-            _refuse(agent_id, summary.provider, (PROVIDER_IMPORT_DISABLED,))
     try:
         listed = summary.provider in _read_provider_list().providers
     except ProviderListNotPublished:

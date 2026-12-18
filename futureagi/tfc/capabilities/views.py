@@ -29,7 +29,6 @@ from tfc.licensing.types import (
     derive_display_mode,
 )
 from tfc.utils.base_viewset import has_no_workspace_access
-from tracer.services.collector_ingest import collector_grants_enabled
 from tracer.services.derived_metrics.feature_flag import metrics_enabled
 
 logger = structlog.get_logger(__name__)
@@ -126,7 +125,6 @@ class CapabilitiesView(APIView):
             "coding_agent_attempts_enabled": (
                 settings.AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED
             ),
-            "voice_provider_import_enabled": collector_grants_enabled(),
         }
 
         # A caller marked ``no_workspace_access`` (a member below organization

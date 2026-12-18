@@ -178815,11 +178815,6 @@
                     "type": "boolean",
                     "default": false
                 },
-                "voice_provider_import_enabled": {
-                    "title": "Voice provider import enabled",
-                    "type": "boolean",
-                    "default": false
-                },
                 "license": {
                     "$ref": "#/definitions/LicenseDetails"
                 },
