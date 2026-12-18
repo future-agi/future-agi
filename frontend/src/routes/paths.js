@@ -36,6 +36,7 @@ export const paths = {
     },
     settings: {
       root: `${ROOTS.DASHBOARD}/settings/profile-settings`,
+      aiProviders: `${ROOTS.DASHBOARD}/settings/ai-providers`,
       manageteam: `${ROOTS.DASHBOARD}/settings/user-management`,
       integrations: `${ROOTS.DASHBOARD}/settings/integrations`,
       integrationDetail: (id) =>
@@ -44,7 +45,12 @@ export const paths = {
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations`,
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
+      webhookEndpoint: (id) =>
+        `${ROOTS.DASHBOARD}/settings/integrations/webhooks/${id}`,
+      workspaceWebhookEndpoint: (workspaceId, id) =>
+        `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/webhooks/${id}`,
       apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
+      keys: `${ROOTS.DASHBOARD}/settings/keys`,
       developer: `${ROOTS.DASHBOARD}/settings/developer`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
@@ -70,6 +76,7 @@ export const paths = {
     docs: `${ROOTS.DASHBOARD}/docs`,
     sync: `${ROOTS.DASHBOARD}/sync`,
     develop: `${ROOTS.DASHBOARD}/develop`,
+    leaderboards: `${ROOTS.DASHBOARD}/develop/leaderboards`,
     prompt: `${ROOTS.DASHBOARD}/prompt`,
     skills: {
       root: `${ROOTS.DASHBOARD}/skills`,
@@ -145,6 +152,7 @@ export const paths = {
     // The Insights hub (behind the insightsHub flag). Not the Observe
     // project's Insights tab, which stays at observe/:observeId/insights.
     insightsHub: {
+      overview: (id) => `${ROOTS.DASHBOARD}/insights/${id}/topics`,
       root: `${ROOTS.DASHBOARD}/insights`,
       // A tab of one project, or the tab's "pick a project" page without one.
       tab: (id, t) =>
@@ -153,6 +161,12 @@ export const paths = {
           : `${ROOTS.DASHBOARD}/insights/${t}`,
       topic: (id, lens, topicId) =>
         `${ROOTS.DASHBOARD}/insights/${id}/topics/${lens}/${topicId}`,
+      // A project's saved change explanations, under Reports (whyExplainer
+      // flag).
+      whyList: (id) => `${ROOTS.DASHBOARD}/insights/${id}/reports/why`,
+      // One saved change explanation, under Reports (whyExplainer flag).
+      why: (id, explanationId) =>
+        `${ROOTS.DASHBOARD}/insights/${id}/reports/why/${explanationId}`,
     },
     derivedMetrics: `${ROOTS.DASHBOARD}/derived-metrics`,
     dashboards: {
@@ -207,7 +221,6 @@ export const paths = {
         versions: `${ROOTS.DASHBOARD}/gateway/policies/versions`,
         rollout: `${ROOTS.DASHBOARD}/gateway/policies/rollout`,
       },
-      connectors: `${ROOTS.DASHBOARD}/gateway/connectors`,
       mcp: `${ROOTS.DASHBOARD}/gateway/mcp`,
       experiments: `${ROOTS.DASHBOARD}/gateway/experiments`,
       settings: `${ROOTS.DASHBOARD}/gateway/settings`,

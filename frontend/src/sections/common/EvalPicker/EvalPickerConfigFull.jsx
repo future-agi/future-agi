@@ -433,9 +433,8 @@ const EvalPickerConfigFull = ({
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
   const [evalName, setEvalName] = useState("");
-  // Instance note. Shown for dataset bindings, which persist it on
-  // UserEvalMetric.config.description. Other hosts have their own payload
-  // envelopes and would drop a top-level field.
+  // Instance note on UserEvalMetric.config.description. Only dataset bindings
+  // have this field; other hosts keep their config free of a blank key.
   const showInstanceDescription = source === "dataset";
   const [evalDescription, setEvalDescription] = useState("");
   // A saved eval can be renamed only where its edit saves through
@@ -614,6 +613,8 @@ const EvalPickerConfigFull = ({
   // Derived
   const evalType =
     normalizedFullEval?.evalType || normalizedEvalData?.evalType || "llm";
+  // The evaluator the template runs. Empty when unknown.
+  const evalTypeId = normalizedFullEval?.config?.evalTypeId || "";
   const isSystemEval = normalizedFullEval?.owner === "system";
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
@@ -1200,10 +1201,13 @@ const EvalPickerConfigFull = ({
 
     if (versionSelectionChanged) hydrateCompositeWeights(config.children);
 
-    if (isEditMode) {
-      setEvalName(evalData?.name || fullEval?.name || "");
-      setEvalDescription(readInstanceDescription(evalData));
-    }
+    if (isEditMode) setEvalName(evalData?.name || fullEval?.name || "");
+    setEvalDescription(
+      isEditMode && showInstanceDescription
+        ? readInstanceDescription(evalData) ||
+            readInstanceDescription(normalizedEvalData)
+        : "",
+    );
     setIsDirty(false);
     setDataReady(true);
     setHydratedVersionId(selectedVersionId);
@@ -1221,6 +1225,7 @@ const EvalPickerConfigFull = ({
     normalizedFullEval,
     normalizedEvalData,
     isEditMode,
+    showInstanceDescription,
     evalData,
     versionSelectionChanged,
     loadedVersion,
@@ -1509,7 +1514,6 @@ const EvalPickerConfigFull = ({
       // uniqueness check for same-source same-day repeats.
       if (isEditMode || source === "composite") {
         setEvalName(evalData?.name || fullEval.name || "");
-        if (isEditMode) setEvalDescription(readInstanceDescription(evalData));
       } else {
         const baseName =
           fullEval.name ||
@@ -1528,6 +1532,12 @@ const EvalPickerConfigFull = ({
           [truncatedBase, sourceSlug, stamp].filter(Boolean).join("_"),
         );
       }
+      setEvalDescription(
+        isEditMode && showInstanceDescription
+          ? readInstanceDescription(evalData) ||
+              readInstanceDescription(normalizedEvalData)
+          : "",
+      );
 
       initialLoadDone.current = true;
       setDataReady(true);
@@ -2721,20 +2731,15 @@ const EvalPickerConfigFull = ({
           <TextField
             fullWidth
             size="small"
-            placeholder="Enter a description for this evaluation"
+            multiline
+            minRows={3}
+            placeholder="Describe this evaluation (optional)"
             value={evalDescription}
             onChange={(e) => {
               setEvalDescription(e.target.value);
               setIsDirty(true);
             }}
-            multiline
-            minRows={3}
-            helperText={
-              fullEval?.description ||
-              normalizedEvalData?.description ||
-              "Optional. Saved with this evaluation."
-            }
-            FormHelperTextProps={{ sx: { mt: 0.25, mx: 0 } }}
+            helperText="Optional. Saved with this evaluation."
           />
         </Box>
       )}
@@ -3407,6 +3412,8 @@ const EvalPickerConfigFull = ({
                     hasDataInjection={hasDataInjection}
                     errorLocalizerEnabled={errorLocalizerActive}
                     initialMapping={evalData?.mapping}
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -3470,6 +3477,8 @@ const EvalPickerConfigFull = ({
                     onReadinessChange={handleReadinessChange}
                     taskMapping
                     allowCustomFieldPath
+                    evalType={evalType}
+                    evalTypeId={evalTypeId}
                     {...compositeSourceModeProps}
                   />
                 )}
@@ -3505,6 +3514,7 @@ const EvalPickerConfigFull = ({
                     evalName={evalName || ""}
                     instructions={evalType === "code" ? "" : instructions}
                     evalType={evalType}
+                    evalTypeId={evalTypeId}
                     isSystemEval={isSystemEval}
                     requiredKeys={variables}
                     showVersions={!(isSystemEval && evalType === "code")}

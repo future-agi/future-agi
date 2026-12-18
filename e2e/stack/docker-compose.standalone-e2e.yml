@@ -37,6 +37,10 @@ services:
       # Runtime UI feature flags written to /srv/frontend/config.js by
       # deploy/standalone/bin/start so every E2E leg shares one frontend image.
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_TOPICS_TAB: ${VITE_TOPICS_TAB:-}
+      VITE_TOPICS_EXPLORE: ${VITE_TOPICS_EXPLORE:-}
+      VITE_TOPICS_LIVE: ${VITE_TOPICS_LIVE:-off}
+      VITE_WHY_EXPLAINER: ${VITE_WHY_EXPLAINER:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
       VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
       VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
@@ -71,6 +75,8 @@ services:
       E2E_SKILLS_FIXTURES: "1"
       # J5 qualification only. Production and ordinary E2E runs remain off.
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      # Scheduled label-consequence job, as docker-compose.e2e.yml sets it for Distributed.
+      SKILLS_LABEL_CONSEQUENCES_ENABLED: "true"
       # Freeze pricing to the image's pinned LiteLLM catalog; no live GitHub fetch.
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and seed/worker processes must share one key to decrypt stored credentials (see docker-compose.e2e.yml).
@@ -83,6 +89,10 @@ services:
       SKILLS_NATIVE_EVIDENCE_CLASS: ""
       # Metrics rollout flag, as docker-compose.e2e.yml sets it for Distributed.
       METRICS_ENABLED: "1"
+      # The Why explainer's write APIs answer 404 unless this is on.
+      WHY_EXPLAINER: "on"
+      TOPICS_EXPLORE: "on"
+      TOPICS_LIVE: ${TOPICS_LIVE:-off}
       # Ask's cost confirm appears above this many rows (5,000 in production,
       # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
       INSTANT_EVAL_CONFIRM_ROWS: "3"
@@ -245,6 +255,9 @@ services:
 
   mock-google:
     image: futureagi/future-agi:${E2E_GOOGLE_IMAGE_TAG:-latest}
+    # Writes its CA and key into the google-fixture-tls volume, whose mount
+    # point Docker creates root-owned; the backend image runs as appuser.
+    user: "0:0"
     entrypoint: ["python"]
     command: ["/srv/server.py"]
     environment:

@@ -5026,7 +5026,7 @@ def _connector_agent_type(connector: str) -> str:
     Types = AgentDefinition.AgentTypeChoices
     return (
         Types.TEXT
-        if connector in ("retell_chat", "auto", "cua_endpoint")
+        if connector in ("retell_chat", "http", "chat_endpoint", "auto", "cua_endpoint")
         else Types.VOICE
     )
 

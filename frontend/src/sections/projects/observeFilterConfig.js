@@ -155,14 +155,20 @@ const unitPanel = (mode, tab, extra) => {
 // exception: on the Traces list and the Spans view, ObserveToolbar also adds
 // the Timestamp field (TIMESTAMP_FILTER_FIELD). The scope bars leave it out,
 // because a scope's date is its window. A Timestamp filter handed over from
-// a view stays among the scope's filters and narrows that window.
+// a view stays among the scope's filters and narrows that window. Sessions
+// and users get an AI hint in their own words; traces and spans keep the
+// panel's own.
 export const OBSERVE_FILTER_CONFIG = {
   traces: unitPanel("traces", "trace"),
   spans: unitPanel("traces", "spans", { isSpansView: true }),
   sessions: unitPanel("sessions", undefined, {
     filterFields: SESSION_FILTER_FIELDS,
+    aiPlaceholder: "Ask AI — e.g. 'show sessions with errors'",
   }),
-  users: unitPanel("users", undefined, { filterFields: USER_FILTER_FIELDS }),
+  users: unitPanel("users", undefined, {
+    filterFields: USER_FILTER_FIELDS,
+    aiPlaceholder: "Ask AI — e.g. 'show users with more than 5 sessions'",
+  }),
 };
 
 export const filterConfigFor = (unit) =>

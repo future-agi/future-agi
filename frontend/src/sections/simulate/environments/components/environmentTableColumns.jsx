@@ -28,7 +28,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
       accessorKey: "status",
       header: "Status",
       enableSorting: false,
-      size: 140,
+      size: 176,
       cell: ({ getValue, row }) => (
         <StatusPill
           status={getValue()}

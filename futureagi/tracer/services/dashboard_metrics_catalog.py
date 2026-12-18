@@ -24,6 +24,7 @@ from django.db import DatabaseError, connection, transaction
 from tracer.constants.dashboard import TEXT_ANNOTATION_AGGREGATIONS
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project, ProjectSourceChoices
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.services.annotation_label_source import AnnotationLabelScoresProjectPG
 from tracer.services.clickhouse.attribute_reads import ATTRIBUTE_READ_MAX_PROJECTS
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
@@ -345,14 +346,19 @@ def build_eval_metric_entries(
     if per_eval_config:
         org_id = workspace_organization_id(workspace)
         ws_id = scope_entity_id(workspace)
-        eval_cfg_qs = CustomEvalConfig.no_workspace_objects.filter(
-            eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
-            deleted=False,
-            project__organization_id=org_id,
-            project__workspace_id=ws_id,
-            project__deleted=False,
-            eval_template__deleted=False,
-        ).select_related("eval_template")
+        # A change explanation's re-score copies are its own, not the project's.
+        eval_cfg_qs = (
+            CustomEvalConfig.no_workspace_objects.filter(
+                eval_template_scope_q(org_id, ws_id, prefix="eval_template__"),
+                deleted=False,
+                project__organization_id=org_id,
+                project__workspace_id=ws_id,
+                project__deleted=False,
+                eval_template__deleted=False,
+            )
+            .exclude(config__has_key=RESCORE_CONFIG_KEY)
+            .select_related("eval_template")
+        )
         if filter_by_project:
             eval_cfg_qs = eval_cfg_qs.filter(project_id__in=project_ids)
 
@@ -782,6 +788,22 @@ def build_metrics_catalog(
             {
                 "name": "provider",
                 "display_name": "Provider",
+                "category": "system_metric",
+                "source": "traces",
+                "type": "string",
+                "unit": "",
+            },
+            {
+                "name": "environment",
+                "display_name": "Environment",
+                "category": "system_metric",
+                "source": "traces",
+                "type": "string",
+                "unit": "",
+            },
+            {
+                "name": "release",
+                "display_name": "Release",
                 "category": "system_metric",
                 "source": "traces",
                 "type": "string",
@@ -2016,6 +2038,8 @@ def build_metrics_catalog_page(
                 project__deleted=False,
                 eval_template__deleted=False,
             )
+            # A change explanation's re-score copies are its own, not the project's.
+            eval_queryset = eval_queryset.exclude(config__has_key=RESCORE_CONFIG_KEY)
             if filter_by_project:
                 eval_queryset = eval_queryset.filter(project_id__in=project_ids)
             display_name = Coalesce(

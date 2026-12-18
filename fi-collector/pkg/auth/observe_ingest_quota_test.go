@@ -211,7 +211,6 @@ func TestObserveIngestKeyDoesNotCollideWithConsumerFloatGBKey(t *testing.T) {
 	}
 }
 
-
 func TestBytesToGBAndLifetimeDeveloperRollover(t *testing.T) {
 	if got := BytesToGB(100_000); got != 0.0001 {
 		t.Fatalf("BytesToGB(100_000) = %v, want 0.0001", got)
@@ -237,5 +236,69 @@ func TestBytesToGBAndLifetimeDeveloperRollover(t *testing.T) {
 	res := m.CheckIngestBytes(ctx, orgID, 1)
 	if res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
 		t.Fatalf("exhausted Developer lifetime quota must block even 1 byte, got %+v", res)
+	}
+}
+
+func TestPeriodKeyParityAndSingleCountPerPeriod(t *testing.T) {
+	// Non-UTC timestamp near month boundary must format in UTC YYYY-MM,
+	// matching Python metering and usage ingest.
+	ist := time.FixedZone("UTC+05:30", 5*3600+1800)
+	boundary := time.Date(2026, 12, 1, 2, 0, 0, 0, ist) // 2026-11-30 20:30 UTC
+	if got := MonthlyUsageKey("org-1", "tracing_events", boundary); got != "usage:org-1:tracing_events:2026-11" {
+		t.Fatalf("MonthlyUsageKey = %q, want usage:org-1:tracing_events:2026-11", got)
+	}
+	if got := ResolveUsageKey("org-1", "tracing_events", boundary, false); got != "usage:org-1:tracing_events:2026-11" {
+		t.Fatalf("ResolveUsageKey(monthly) = %q, want usage:org-1:tracing_events:2026-11", got)
+	}
+	if got := ResolveUsageKey("org-1", "tracing_events", boundary, true); got != "usage:org-1:tracing_events:lifetime" {
+		t.Fatalf("ResolveUsageKey(lifetime) = %q, want usage:org-1:tracing_events:lifetime", got)
+	}
+	if got := ResolveUsageKey("org-1", "observe_ingest_gb", boundary, false); got != "obsbytes:org-1:2026-11" {
+		t.Fatalf("ResolveUsageKey(observe_ingest_gb) = %q, want obsbytes:org-1:2026-11", got)
+	}
+
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	m := NewMetering(rdb, nil, slog.Default())
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	// Developer org with only a monthly counter enforces that counter.
+	orgMonthly := "org-dev-monthly-only"
+	_ = mr.Set("plan:"+orgMonthly, "developer")
+	_ = mr.Set(MonthlyUsageKey(orgMonthly, "tracing_events", now), "49999")
+	if res := m.CheckUsage(ctx, orgMonthly, "tracing_event", 1); !res.Allowed {
+		t.Fatalf("expected 49999+1 <= 50000 allowed, got %+v", res)
+	}
+	if res := m.CheckUsage(ctx, orgMonthly, "tracing_event", 2); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
+		t.Fatalf("expected 49999+2 > 50000 denied, got %+v", res)
+	}
+
+	// When both monthly and lifetime keys exist, CheckUsage reads lifetime once
+	// (no double-counting monthly + lifetime).
+	orgBoth := "org-dev-both-keys"
+	_ = mr.Set("plan:"+orgBoth, "developer")
+	_ = mr.Set(MonthlyUsageKey(orgBoth, "tracing_events", now), "30000")
+	_ = mr.Set(LifetimeUsageKey(orgBoth, "tracing_events"), "30000")
+	if res := m.CheckUsage(ctx, orgBoth, "tracing_event", 20000); !res.Allowed {
+		t.Fatalf("expected 30000+20000 <= 50000 allowed (not 60000 double-counted), got %+v", res)
+	}
+
+	// CheckIngestBytes (read-only) + duplicate EmitIngestionClaimed for the same
+	// request counts that request's bytes exactly once per period.
+	orgOnce := "org-dev-count-once"
+	_ = mr.Set("plan:"+orgOnce, "developer")
+	setTracingMode(t, rdb, orgOnce, "storage")
+	emitter := NewUsageEmitter(rdb, nil, slog.Default(), 0)
+	claim := &BilledClaim{KeyPrefix: "test-claim:", TTL: time.Minute}
+	if res := m.CheckIngestBytes(ctx, orgOnce, 4096); !res.Allowed {
+		t.Fatalf("pre-check should allow 4096 bytes, got %+v", res)
+	}
+	emitter.EmitIngestionClaimed(orgOnce, 1, 2, 4096, "req-once-1", claim)
+	emitter.EmitIngestionClaimed(orgOnce, 1, 2, 4096, "req-once-1", claim)
+	gotBytes, err := mr.Get(ObserveIngestKey(orgOnce, time.Now().UTC()))
+	if err != nil || gotBytes != "4096" {
+		t.Fatalf("duplicate request must be counted once per period: got %q (err=%v), want 4096", gotBytes, err)
 	}
 }

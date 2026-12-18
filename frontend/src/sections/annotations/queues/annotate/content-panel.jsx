@@ -52,6 +52,8 @@ import { AGENT_TYPES } from "src/sections/agents/constants";
 import { useVoiceCallDetail } from "src/sections/agents/helper";
 import VoiceDetailDrawerV2 from "src/components/VoiceDetailDrawerV2";
 import ChatDetailDrawerV2 from "src/components/ChatDetailDrawerV2";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 
 const CustomJsonViewer = lazy(
   () => import("src/components/custom-json-viewer/CustomJsonViewer"),
@@ -1216,10 +1218,20 @@ DatasetRowContent.propTypes = {
 // Trace Content
 // ---------------------------------------------------------------------------
 function TraceContent({ content }) {
+  const hasUnavailableSide =
+    knownUnavailableSides(content.content_unavailable).length > 0;
   return (
     <Stack spacing={1}>
       {content.name && (
         <Typography variant="subtitle2">{content.name}</Typography>
+      )}
+      {hasUnavailableSide && (
+        <Box>
+          <ContentUnavailableChip
+            sides={content.content_unavailable}
+            subject="trace"
+          />
+        </Box>
       )}
       <Divider />
       <ContentSection title="Input" copyValue={content.input}>
@@ -1262,6 +1274,7 @@ function SpanContent({ content }) {
             variant="outlined"
           />
         )}
+        <ContentUnavailableChip sides={content.content_unavailable} />
       </Stack>
       <Divider />
       <ContentSection title="Input" copyValue={content.input}>

@@ -36,7 +36,12 @@ import {
   useCreateSplit,
   useDatasetSplits,
 } from "src/api/develop/dataset-splits";
-import { useImportCommit, useImportPreview } from "src/api/develop/r2";
+import {
+  useCreateDatasetFromObserve,
+  useImportCommit,
+  useImportPreview,
+  useObserveSourcePreview,
+} from "src/api/develop/r2";
 import { useAnnotationQueuesList } from "src/api/annotation-queues/annotation-queues";
 import { datasetKindOf } from "src/sections/common/Datasets/datasetKind";
 import { plural } from "src/sections/common/vocab";
@@ -65,9 +70,12 @@ import {
   pagedText,
   windowChipLabel,
   importBody,
+  normalizeObserveSourcePreview,
   realCommitBody,
   realImportBody,
   realImportProblem,
+  realNewDatasetCommitBody,
+  realNewPreviewBody,
   realSavedSourceBody,
   importDescription,
   includeEstimate,
@@ -194,9 +202,10 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   const [completedOnly, setCompletedOnly] = useState(true);
   const [target, setTarget] = useState(() => {
     const t = normaliseTarget(initial.target);
-    // The served route adds to an existing dataset only (a file upload
-    // still creates one).
-    return real && kind0 !== "file" && t?.new ? null : t;
+    // Served imports create new datasets for files, sessions, and traces.
+    return real && !["file", "sessions", "traces"].includes(kind0) && t?.new
+      ? null
+      : t;
   });
   const [shapeId, setShapeId] = useState(
     ["task", "conversation"].includes(initial.shape) ? initial.shape : null,
@@ -328,10 +337,13 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   // The served route has no filter, so Resolution = Fail imports the ids
   // the failures count listed (not a placeholder from the previous filter).
   const countQ = sourceKind === "traces" ? tracesCountQ : sessionsCountQ;
+  const realNewObserve =
+    real && isNew && (sourceKind === "sessions" || sourceKind === "traces");
   const realState = {
     sourceKind,
     projectId: effProjectId,
     datasetId: isNew ? null : datasetId,
+    isNew,
     sessionIds,
     traceIds,
     resolution,
@@ -339,7 +351,11 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     overrides,
     expected,
   };
-  const realBody = real ? realImportBody(realState) : null;
+  const realBody = real
+    ? realNewObserve
+      ? realNewPreviewBody(realState)
+      : realImportBody(realState)
+    : null;
   const tBody = useMemo(
     () =>
       isNew
@@ -415,6 +431,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
 
   // ---------------------------------------------------------- preview
   const previewM = useImportPreview();
+  const observePreviewM = useObserveSourcePreview();
   const [preview, setPreview] = useState({
     data: null,
     error: null,
@@ -456,6 +473,24 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     setPreview((p) => ({ ...p, loading: true }));
     const t = setTimeout(() => {
       const sent = JSON.parse(bodyKey);
+      if (realNewObserve) {
+        observePreviewM.mutate(sent, {
+          onSuccess: (data) =>
+            setPreview({
+              data: normalizeObserveSourcePreview(data, sourceKind),
+              error: null,
+              loading: false,
+              body: sent,
+            }),
+          onError: (e) =>
+            setPreview((p) => ({
+              ...p,
+              loading: false,
+              error: getRequestErrorMessage(e, "Couldn't preview this import."),
+            })),
+        });
+        return;
+      }
       previewM.mutate(sent, {
         onSuccess: (data) =>
           setPreview({ data, error: null, loading: false, body: sent }),
@@ -635,6 +670,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
 
   // ---------------------------------------------------------- commit
   const commitM = useImportCommit();
+  const createFromObserveM = useCreateDatasetFromObserve();
   const addCount = counts?.add ?? 0;
   // IT-R5 G5 P7: Escape with sessions selected asks before discarding them.
   const selectedSessions =
@@ -886,6 +922,34 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
   };
   const onCommit = () => {
     setCommitError(null);
+    if (realNewObserve) {
+      const payload = realNewDatasetCommitBody({
+        projectId: effProjectId,
+        newName,
+        sourceKind,
+        items,
+        unchecked,
+        addAgain,
+        expected,
+      });
+      createFromObserveM.mutate(payload, {
+        onSuccess: (res) => {
+          const createdId = res?.dataset_id;
+          if (createdId) notifyProductionImport(createdId);
+          onClose();
+          if (createdId) navigate(`/dashboard/develop/${createdId}?tab=data`);
+          enqueueSnackbar(
+            `Created "${newName}" with ${plural(res?.added ?? addCount, "row")}`,
+            { variant: "success" },
+          );
+        },
+        onError: (e) =>
+          setCommitError(
+            getRequestErrorMessage(e, "Couldn't create the dataset."),
+          ),
+      });
+      return;
+    }
     commitM.mutate(real ? realCommit() : commitBody, {
       onSuccess: (res) => {
         // W3-5: above 1,000 rows IM1 answers `{job_id, total}`, and the
@@ -957,9 +1021,9 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       : `Add ${plural(addCount, "row")} to pending changes`;
 
   // ---------------------------------------------------------- render
-  // The served imports route fills existing datasets only; a file upload
-  // can still create one.
-  const realNoNew = real && sourceKind !== "file";
+  // Served imports create new datasets for files, sessions, and traces.
+  const realNoNew =
+    real && !["file", "sessions", "traces"].includes(sourceKind);
   const targetPicker = (
     <Stack spacing={1}>
       <TextField
@@ -1507,7 +1571,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
             <LoadingButton
               variant="contained"
               color="primary"
-              loading={commitM.isPending || jobRunning}
+              loading={commitM.isPending || createFromObserveM.isPending || jobRunning}
               disabled={Boolean(blockReason) || jobRunning}
               onClick={onCommit}
               data-testid="add-data-commit"
