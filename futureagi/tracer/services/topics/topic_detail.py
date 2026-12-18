@@ -880,7 +880,7 @@ def _topic_row(ctx) -> dict:
     row.update(
         description=ctx.topic.description or "",
         first_seen_at=_iso(ctx.topic.first_seen_at),
-        origin_ref=ctx.topic.origin_ref or {},
+        origin_ref=_shown_ref(ctx.topic),
         merged_into=None,
         hidden=ctx.topic.status == TopicStatus.HIDDEN,
         human_locked=bool(ctx.topic.human_locked),
@@ -890,6 +890,14 @@ def _topic_row(ctx) -> dict:
     row.setdefault("chips", [])
     row.setdefault("why", None)
     return row
+
+
+def _shown_ref(topic) -> dict:
+    """The topic's origin_ref without the note of where an added topic's
+    sessions came from: it serves its undo only, and can name thousands of
+    sessions."""
+    ref = topic.origin_ref if isinstance(topic.origin_ref, dict) else {}
+    return {key: value for key, value in ref.items() if key != TOOK_NOTE}
 
 
 def _bare_row(topic, *, merged_into=None) -> dict:
@@ -915,13 +923,7 @@ def _bare_row(topic, *, merged_into=None) -> dict:
         "why": None,
         "description": topic.description or "",
         "first_seen_at": _iso(topic.first_seen_at),
-        # Without the note of where an added topic's sessions came from:
-        # it serves its undo only, and can name thousands of sessions.
-        "origin_ref": {
-            key: value
-            for key, value in (topic.origin_ref or {}).items()
-            if key != TOOK_NOTE
-        },
+        "origin_ref": _shown_ref(topic),
         "merged_into": merged_into,
         "hidden": False,
         "human_locked": bool(topic.human_locked),

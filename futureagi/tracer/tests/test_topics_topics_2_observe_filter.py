@@ -72,7 +72,8 @@ def test_a_slice_keeps_the_topics_units_in_it(observe_project):
             started_at=NOW - timedelta(hours=index + 1),
             outcome=outcome,
             signals=signals,
-            attrs={"prompt_version": version},
+            # "in" is also a lookup's name: read as a key all the same.
+            attrs={"prompt_version": version, "in": "yes" if index == 0 else "no"},
         )
         store.assign(
             observe_project,
@@ -101,6 +102,7 @@ def test_a_slice_keeps_the_topics_units_in_it(observe_project):
     assert listed("signal=reasked")[0] == ["r-0", "r-2"]
     assert listed("attr.prompt_version=v2.4")[0] == ["r-0", "r-2"]
     assert listed("outcome=resolved;attr.prompt_version=v2.4")[0] == ["r-2"]
+    assert listed("attr.in=yes")[0] == ["r-0"]
     # A slice nothing is in matches nothing.
     none, meta = listed("attr.prompt_version=v9")
     assert none == [observe_filter.NIL_ID]

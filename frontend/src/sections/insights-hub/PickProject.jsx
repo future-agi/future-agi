@@ -399,7 +399,7 @@ Content.propTypes = {
 // The Filter panel's count over every project: what the filters keep of the
 // week's sessions, runs and calls, once the filtered read is in.
 function orgMatchCount(filters, org) {
-  if (!filters.length) return null;
+  if (!filters.length || org.isError) return null;
   if (org.isPlaceholderData || org.isFetching) return { pending: true };
   const total = org.data?.total;
   return {
@@ -439,8 +439,19 @@ function PickFrame({ tab, topics }) {
   const kinds = new Map(
     (projects.data ?? []).map((project) => [String(project.id), project.kind]),
   );
+  // A filtered read that failed keeps the filters in reach, to change or
+  // clear them, rather than falling back to the pick cards.
+  const filteredFailed = filters.length > 0 && org.isError;
+  const chips = (
+    <ScopeChips
+      rows={rows}
+      filters={filters}
+      onApply={setRows}
+      onAnchor={setFilterAnchor}
+    />
+  );
   let body = null;
-  if (overview)
+  if (overview || filteredFailed)
     body = (
       <>
         <OrgScope
@@ -451,20 +462,24 @@ function PickFrame({ tab, topics }) {
           anchor={filterAnchor}
           onAnchor={setFilterAnchor}
         />
-        <OrgOverview
-          data={org.data}
-          range={range}
-          kinds={kinds}
-          filtered={filters.length > 0}
-          chips={
-            <ScopeChips
-              rows={rows}
-              filters={filters}
-              onApply={setRows}
-              onAnchor={setFilterAnchor}
+        {filteredFailed ? (
+          <Box sx={{ px: { xs: 1.5, sm: 3 }, py: 2.5 }}>
+            {chips}
+            <ErrorState
+              title="Could not filter All projects"
+              detail="Retry, or change or clear the filters above."
+              onRetry={() => org.refetch()}
             />
-          }
-        />
+          </Box>
+        ) : (
+          <OrgOverview
+            data={org.data}
+            range={range}
+            kinds={kinds}
+            filtered={filters.length > 0}
+            chips={chips}
+          />
+        )}
       </>
     );
   else if (org.isLoading)

@@ -276,6 +276,28 @@ def _read_property_catalog_value_page(request, query_params, *, deadline):
     )
 
 
+def _catalog_value_counts(query_params, values, deadline) -> dict:
+    """Each listed value's sessions this week, for a System field whose
+    values the property catalog lists (Model); {} for any other property, a
+    workspace-wide read, or when the count can't be read."""
+    if query_params.get("_property_kind") != "system_attribute":
+        return {}
+    project_ids = [str(pid) for pid in query_params.get("project_ids") or []]
+    if not project_ids or not values:
+        return {}
+    try:
+        decoded = parse_property_registry_id(query_params.get("property_id"))
+        return count_system_filter_values(
+            V2AnalyticsQueryService(),
+            project_ids=project_ids,
+            metric_name=str(decoded.get("metric_name") or ""),
+            values=[option.get("value") for option in values],
+            deadline=deadline,
+        )
+    except Exception:  # noqa: BLE001 - counts are extra; the values stand
+        return {}
+
+
 class DashboardExactReadError(RuntimeError):
     """A dashboard refresh did not produce every requested exact metric."""
 
@@ -3539,6 +3561,10 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 }
                 for row in catalog_page.values
             ]
+            values = with_value_counts(
+                values,
+                _catalog_value_counts(query_params, values, filter_value_deadline),
+            )
             # This is a successful page of observed suggestions, not a claim
             # that every historical value or current source type was indexed.
             # A page that left out a value holding a URL whose verdict was not

@@ -76,7 +76,6 @@ def parse_topic_slice(param) -> dict:
             found["signal"] = value
         elif key.startswith(ATTR_PREFIX):
             name = key[len(ATTR_PREFIX) :]
-            # No "__": the name is one key of the reading's attributes.
             if ATTR_KEY.match(name) and "__" not in name:
                 found.setdefault("attrs", {})[name] = value
     return found
@@ -277,7 +276,8 @@ def _slice_q(narrowing: dict):
     if narrowing.get("signal"):
         query &= signal_q("fact__", narrowing["signal"])
     for key, value in (narrowing.get("attrs") or {}).items():
-        query &= Q(**{f"fact__attrs__{key}": value})
+        # Containment: the key is read as one key, whatever its name.
+        query &= Q(fact__attrs__contains={key: value})
     return query
 
 

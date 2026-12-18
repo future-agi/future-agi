@@ -364,6 +364,18 @@ def test_an_undo_landing_mid_pass_puts_every_session_back(
     _nothing_sorting(project)
 
 
+def test_the_note_names_at_most_max_noted_sessions(monkeypatch):
+    """Topic rows are read whole, so the note stays small."""
+    from tracer.services.topics import store
+
+    monkeypatch.setattr(store, "MAX_NOTED", 2)
+    moves = {f"u{i}": (None, None, "centroid", None) for i in range(3)}
+    ref = store.note_took({"seed": {}}, moves, timezone.now())
+    noted = [unit for group in ref["took"]["from"] for unit in group["units"]]
+    assert noted == ["u0", "u1"]
+    assert ref["seed"] == {}
+
+
 def test_the_topic_page_leaves_the_note_out(auth_client, coding, resorts):
     """The note serves the undo only: the topic's read never carries it."""
     from tracer.services.topics import topic_detail

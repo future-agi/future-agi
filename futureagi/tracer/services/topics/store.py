@@ -286,12 +286,15 @@ def write_centroids(
 # session it took was before: the sessions it was made from, and the ones
 # its sorting moved in. Undoing the add, or removing the topic while it
 # sorts, puts each session still in it back there and drops the note. The
-# note groups sessions by the place they came from and names each once, so
-# it holds at most the sorting window's sessions (MAX_FACTS of the re-sort)
-# and the ones it was made from. The lens's next re-sort drops a note older
-# than the undo window.
+# note groups sessions by the place they came from and names each once, at
+# most MAX_NOTED of them (about 200 KB). The lens's next re-sort drops a
+# note older than the undo window, and the topic's page read leaves it out.
 TOOK = "took"
 TOOK_KEPT = timedelta(hours=24)
+# Topic rows are read whole by the lens's reads, so the note stays small:
+# past this many sessions, what a topic takes is not noted, and undoing the
+# add sends those to the nearest kept topic, as before notes were kept.
+MAX_NOTED = 5000
 # Placed by: the session had no place in the lens before.
 UNPLACED = ""
 _RETURN_CHUNK = 1000
@@ -343,6 +346,8 @@ def note_took(origin_ref, moves: dict, now) -> dict:
         unit_id = str(raw_id)
         if unit_id in seen:
             continue
+        if len(seen) >= MAX_NOTED:
+            break
         seen.add(unit_id)
         key = (topic_id or None, sub_id or None, by or UNPLACED)
         group = index.get(key)

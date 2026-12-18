@@ -107,6 +107,41 @@ def test_too_little_time_left_skips_the_count():
     assert analytics.calls == []
 
 
+def test_an_expired_request_gives_no_counts_rather_than_failing():
+    def expired(cap):
+        raise RuntimeError("the request ran out of time")
+
+    analytics = Analytics([{"val": "claude", "n": 3}])
+    deadline = SimpleNamespace(remaining_ms=expired)
+    assert _count(analytics, deadline=deadline) == {}
+    assert analytics.calls == []
+
+
+def test_model_values_the_catalog_lists_are_counted_too(monkeypatch):
+    """Model's values come from the property catalog: its page is counted
+    the same way, for an explicit project scope only."""
+    from tracer.views import dashboard as dashboard_view
+
+    analytics = Analytics([{"val": "gpt-5.1", "n": 9}])
+    monkeypatch.setattr(dashboard_view, "V2AnalyticsQueryService", lambda: analytics)
+    monkeypatch.setattr(
+        dashboard_view,
+        "parse_property_registry_id",
+        lambda property_id: {"metric_name": "model"},
+    )
+    values = [{"value": "gpt-5.1", "label": "gpt-5.1"}]
+    params = {
+        "_property_kind": "system_attribute",
+        "property_id": "system:traces:model",
+        "project_ids": [PROJECT_ID],
+    }
+    assert dashboard_view._catalog_value_counts(params, values, None) == {"gpt-5.1": 9}
+    workspace = {**params, "project_ids": []}
+    assert dashboard_view._catalog_value_counts(workspace, values, None) == {}
+    attribute = {**params, "_property_kind": "custom_attribute"}
+    assert dashboard_view._catalog_value_counts(attribute, values, None) == {}
+
+
 def test_options_carry_their_counts_and_a_value_no_session_carried_counts_0():
     options = [
         {"value": "gpt-5.1", "label": "gpt-5.1"},

@@ -128,12 +128,6 @@ def count_system_filter_values(
     hit = cache.get(key)
     if isinstance(hit, dict):
         return hit
-    timeout_ms = COUNT_TIMEOUT_MS
-    if deadline is not None:
-        remaining = deadline.remaining_ms(reads.FILTER_VALUE_READ_TIMEOUT_MS)
-        if remaining < MIN_REMAINING_MS:
-            return {}
-        timeout_ms = min(timeout_ms, remaining - MIN_REMAINING_MS // 2)
     params = {
         "project_ids": scope,
         "window_start": window_start,
@@ -142,6 +136,13 @@ def count_system_filter_values(
         "nil": NIL_UUID,
     }
     try:
+        timeout_ms = COUNT_TIMEOUT_MS
+        if deadline is not None:
+            # An expired request raises here: no counts, never a failed read.
+            remaining = deadline.remaining_ms(reads.FILTER_VALUE_READ_TIMEOUT_MS)
+            if remaining < MIN_REMAINING_MS:
+                return {}
+            timeout_ms = min(timeout_ms, remaining - MIN_REMAINING_MS // 2)
         result = analytics.execute_ch_query(
             _query(metric_name),
             params,

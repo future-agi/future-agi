@@ -1383,15 +1383,18 @@ PairsPanel.propTypes = {
 // the attribute and its value.
 const UUID_KEY =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const UNSLICED_TYPES = new Set(["eval", "bool", "boolean", "number"]);
+// The kinds of field a reading keeps among its attributes.
+const SLICED_TYPES = new Set(["system", "attribute"]);
 
 // A group as a slice of its topic's sessions ("Prompt version is v2.4"):
-// one text value of a reading's attribute. A number range, a yes/no, an
-// eval, Other or no value can't be opened as one.
+// one text value of a reading's attribute or System field. A number range,
+// a yes/no, an eval, an annotation, Other or no value can't be opened as one.
 function groupSlice(key, value, type) {
   if (typeof key !== "string" || !key || UUID_KEY.test(key)) return null;
-  if (UNSLICED_TYPES.has(type)) return null;
-  if (typeof value !== "string" || !value) return null;
+  if (type !== undefined && !SLICED_TYPES.has(type)) return null;
+  if (typeof value !== "string" || !value || value.startsWith("__"))
+    return null;
+  if (value === "true" || value === "false") return null;
   return { attrs: { [key]: value } };
 }
 
