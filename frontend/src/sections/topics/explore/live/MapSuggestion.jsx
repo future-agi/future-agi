@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -191,12 +191,10 @@ export default function SuggestionPanel({
   const grouping = meta.lens_label ?? "What users want";
   const item = review.data?.items?.find((i) => i.id === emerging?.review_id);
   // Its users' words stay while a decision on it is pending, though the
-  // queue drops the item at once.
-  const [quotes, setQuotes] = useState([]);
-  const fresh = item?.quotes;
-  useEffect(() => {
-    if (fresh?.length) setQuotes(fresh);
-  }, [fresh]);
+  // queue drops the item at once: the last ones read are kept.
+  const kept = useRef([]);
+  if (item?.quotes?.length) kept.current = item.quotes;
+  const quotes = kept.current;
   const examples = useMemo(() => {
     const said = quotes.map((q) => q.quote).filter(Boolean);
     const seen = new Set(said.map((s) => s.toLowerCase()));
