@@ -2480,6 +2480,14 @@ class DeactivateUserAPIView(APIView):
                     has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, is_active=True
                     ).exists()
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                    )
+
+                    revoke_member_gateway_keys_in_atomic(
+                        organization if has_other_orgs else None,
+                        target_user.id,
+                    )
                     if not has_other_orgs:
                         # Recorded as this organization's, so only it can
                         # turn the account back on.

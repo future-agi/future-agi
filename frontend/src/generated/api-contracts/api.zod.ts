@@ -6256,6 +6256,135 @@ export const AgentccConnectorsAppsAddDeleteResponse = zod.object({
   }),
 });
 
+export const AgentccConnectorsAppsOauthListParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const AgentccConnectorsAppsOauthListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    configured: zod.boolean(),
+    mode: zod.enum(["shared", "per_user"]),
+    registration: zod.enum(["dcr", "manual"]),
+    has_secret: zod.boolean(),
+    discovery_url: zod.string().min(1),
+    redirect_uri: zod.string().min(1),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+    mcp_enabled: zod.boolean().optional(),
+    mcp_turned_on: zod.boolean().optional(),
+  }),
+});
+
+export const AgentccConnectorsAppsOauthCreateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const agentccConnectorsAppsOauthCreateBodyProviderIdMax = 64;
+
+export const agentccConnectorsAppsOauthCreateBodyProviderMax = 64;
+
+export const agentccConnectorsAppsOauthCreateBodyDiscoveryUrlMax = 2048;
+
+export const agentccConnectorsAppsOauthCreateBodyUrlVariablesMaxOne = 128;
+
+export const agentccConnectorsAppsOauthCreateBodyUrlVariablesDefault = {};
+export const agentccConnectorsAppsOauthCreateBodyClientIdMax = 2048;
+
+export const agentccConnectorsAppsOauthCreateBodyRegistrationHostMax = 255;
+
+export const AgentccConnectorsAppsOauthCreateBody = zod.object({
+  provider_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthCreateBodyProviderIdMax)
+    .optional(),
+  provider: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthCreateBodyProviderMax)
+    .optional(),
+  discovery_url: zod
+    .string()
+    .max(agentccConnectorsAppsOauthCreateBodyDiscoveryUrlMax)
+    .optional(),
+  mode: zod.enum(["shared", "per_user"]),
+  registration: zod.enum(["dcr", "manual"]),
+  url_variables: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsOauthCreateBodyUrlVariablesMaxOne),
+    )
+    .default(agentccConnectorsAppsOauthCreateBodyUrlVariablesDefault),
+  client_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthCreateBodyClientIdMax)
+    .optional(),
+  client_secret: zod.string().optional(),
+  confirm_registration: zod.boolean().optional(),
+  registration_host: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthCreateBodyRegistrationHostMax)
+    .optional(),
+});
+
+export const AgentccConnectorsAppsOauthDiscoveryCreateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyProviderIdMax = 64;
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyProviderMax = 64;
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyDiscoveryUrlMax = 2048;
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyUrlVariablesMaxOne = 128;
+
+export const agentccConnectorsAppsOauthDiscoveryCreateBodyUrlVariablesDefault =
+  {};
+
+export const AgentccConnectorsAppsOauthDiscoveryCreateBody = zod.object({
+  provider_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthDiscoveryCreateBodyProviderIdMax)
+    .optional(),
+  provider: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsAppsOauthDiscoveryCreateBodyProviderMax)
+    .optional(),
+  discovery_url: zod
+    .string()
+    .max(agentccConnectorsAppsOauthDiscoveryCreateBodyDiscoveryUrlMax)
+    .optional(),
+  url_variables: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsOauthDiscoveryCreateBodyUrlVariablesMaxOne),
+    )
+    .default(agentccConnectorsAppsOauthDiscoveryCreateBodyUrlVariablesDefault),
+});
+
+export const AgentccConnectorsAppsOauthDiscoveryCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    issuer: zod.string().min(1),
+    dcr_supported: zod.boolean(),
+    pkce_s256: zod.boolean(),
+    redirect_uri: zod.string().min(1),
+    registration_host: zod.string().min(1).optional(),
+  }),
+});
+
 export const agentccConnectorsCatalogListQueryCategoryRegExp = new RegExp(
   "^[a-z][a-z0-9-]{0,31}$",
 );
@@ -6320,6 +6449,134 @@ export const AgentccConnectorsCatalogReadParams = zod.object({
 export const AgentccConnectorsCatalogReadResponse = zod.object({
   status: zod.boolean(),
   result: zod.record(zod.string(), zod.string()),
+});
+
+export const agentccConnectorsOauthClientsListQueryLimitMax = 200;
+
+export const AgentccConnectorsOauthClientsListQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccConnectorsOauthClientsListQueryLimitMax)
+    .optional(),
+});
+
+export const AgentccConnectorsOauthClientsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.guid(),
+      client_group: zod.string().min(1),
+      server_id: zod.string().min(1),
+      client_id: zod.string().min(1),
+      label: zod.string(),
+      status: zod.string().min(1),
+      version: zod.number(),
+      created_at: zod.iso.datetime({ offset: true }),
+      rotated_at: zod.iso.datetime({ offset: true }),
+      has_secret: zod.boolean(),
+    }),
+  ),
+});
+
+export const agentccConnectorsOauthClientsCreateBodyClientGroupMax = 40;
+
+export const agentccConnectorsOauthClientsCreateBodyServerIdMax = 64;
+
+export const agentccConnectorsOauthClientsCreateBodyClientIdMax = 2048;
+
+export const agentccConnectorsOauthClientsCreateBodyLabelDefault = ``;
+export const agentccConnectorsOauthClientsCreateBodyLabelMax = 255;
+
+export const AgentccConnectorsOauthClientsCreateBody = zod.object({
+  client_group: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsOauthClientsCreateBodyClientGroupMax)
+    .optional(),
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsOauthClientsCreateBodyServerIdMax)
+    .optional(),
+  client_id: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsOauthClientsCreateBodyClientIdMax),
+  client_secret: zod.string(),
+  label: zod
+    .string()
+    .max(agentccConnectorsOauthClientsCreateBodyLabelMax)
+    .default(agentccConnectorsOauthClientsCreateBodyLabelDefault),
+});
+
+export const AgentccConnectorsOauthClientsReadParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccConnectorsOauthClientsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    client_group: zod.string().min(1),
+    server_id: zod.string().min(1),
+    client_id: zod.string().min(1),
+    label: zod.string(),
+    status: zod.string().min(1),
+    version: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    has_secret: zod.boolean(),
+  }),
+});
+
+export const AgentccConnectorsOauthClientsDeleteParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccConnectorsOauthClientsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    client_group: zod.string().min(1),
+    server_id: zod.string().min(1),
+    client_id: zod.string().min(1),
+    label: zod.string(),
+    status: zod.string().min(1),
+    version: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    has_secret: zod.boolean(),
+  }),
+});
+
+export const AgentccConnectorsOauthClientsRotateCreateParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccConnectorsOauthClientsRotateCreateBody = zod.object({
+  client_secret: zod.string(),
+});
+
+export const AgentccConnectorsOauthClientsRotateCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    client_group: zod.string().min(1),
+    server_id: zod.string().min(1),
+    client_id: zod.string().min(1),
+    label: zod.string(),
+    status: zod.string().min(1),
+    version: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    has_secret: zod.boolean(),
+  }),
 });
 
 /**
@@ -6433,6 +6690,79 @@ export const AgentccConsoleModelsListResponse = zod.object({
     total: zod.number(),
     truncated: zod.boolean(),
     attestation: zod.looseObject({}),
+  }),
+});
+
+/**
+ * Mint a run authorization for one Console chat.
+ */
+
+export const agentccConsoleRunAuthorizationsCreateBodyModelsMax = 8;
+
+export const AgentccConsoleRunAuthorizationsCreateBody = zod.object({
+  models: zod
+    .array(zod.string().min(1))
+    .min(1)
+    .max(agentccConsoleRunAuthorizationsCreateBodyModelsMax)
+    .describe("Models from the person's own Console model list."),
+});
+
+export const agentccConsoleRunAuthorizationsCreateResponseStatusDefault = true;
+
+export const AgentccConsoleRunAuthorizationsCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(agentccConsoleRunAuthorizationsCreateResponseStatusDefault),
+  result: zod.object({
+    run_authorization: zod.string().min(1),
+    run_id: zod.string().min(1),
+    exp: zod.number(),
+  }),
+});
+
+/**
+ * Mint the delegated grant and envelope for one Console run call.
+ */
+
+export const agentccConsoleRunSignCreateBodyBodySha256Min = 64;
+export const agentccConsoleRunSignCreateBodyBodySha256Max = 64;
+
+export const agentccConsoleRunSignCreateBodyBodySha256RegExp = new RegExp(
+  "^[0-9a-f]{64}$",
+);
+
+export const AgentccConsoleRunSignCreateBody = zod.object({
+  run_authorization: zod
+    .string()
+    .min(1)
+    .describe("Run authorization issued for this agent service deployment."),
+  route: zod.enum(["/-/delegated/v1/chat/completions"]),
+  method: zod.enum(["POST"]),
+  body_sha256: zod
+    .string()
+    .min(agentccConsoleRunSignCreateBodyBodySha256Min)
+    .max(agentccConsoleRunSignCreateBodyBodySha256Max)
+    .regex(agentccConsoleRunSignCreateBodyBodySha256RegExp)
+    .describe(
+      "Lowercase hexadecimal SHA-256 digest of the gateway request body.",
+    ),
+  model: zod
+    .string()
+    .min(1)
+    .describe("A model permitted by the run authorization."),
+});
+
+export const agentccConsoleRunSignCreateResponseStatusDefault = true;
+
+export const AgentccConsoleRunSignCreateResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(agentccConsoleRunSignCreateResponseStatusDefault),
+  result: zod.object({
+    grant: zod.string().min(1),
+    grant_exp: zod.number(),
+    envelope: zod.string().min(1),
+    envelope_exp: zod.number(),
   }),
 });
 
@@ -8543,6 +8873,835 @@ export const AgentccGuardrailPoliciesApplyBody = zod.object({
   applied_projects: zod.looseObject({}).optional(),
 });
 
+/**
+ * The org's managed credit: ledger totals, the gateway's live account,
+settings, and whether credits can be bought in this build.
+ */
+export const agentccManagedCreditsListQueryFormatDefault = `json`;
+
+export const AgentccManagedCreditsListQueryParams = zod.object({
+  format: zod
+    .enum(["json"])
+    .default(agentccManagedCreditsListQueryFormatDefault)
+    .describe("Omit or use json for JSON."),
+});
+
+export const AgentccManagedCreditsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    managed_models_available: zod
+      .boolean()
+      .describe(
+        "Whether the gateway currently offers models on Future AGI credits. False when no provider offers credits or the gateway cannot be read.",
+      ),
+    enabled: zod
+      .boolean()
+      .describe(
+        "Whether this organization has opted in to Future AGI credits.",
+      ),
+    wallet_enabled: zod
+      .boolean()
+      .optional()
+      .describe(
+        "Whether this organization has an active credit wallet surface (opted into managed models, Cloud billing available, or recorded credit grants/balance).",
+      ),
+    granted_usd: zod
+      .number()
+      .describe("The total credit recorded in the ledger."),
+    settled_spend_usd: zod
+      .number()
+      .describe("Gateway spend settled in the ledger."),
+    available_usd: zod
+      .number()
+      .describe(
+        "Ledger balance: credits minus settled gateway spend minus wallet-funded platform spend; a negative balance is debt.",
+      ),
+    balance_exhausted: zod
+      .boolean()
+      .describe(
+        "The ledger refuses new spend on Future AGI credits: the balance is at or below zero until credit is added, or spending is paused (freeze_reason).",
+      ),
+    freeze_reason: zod
+      .enum(["receivable_open", "dispute_open"])
+      .describe(
+        "Why spending on Future AGI credits is paused, or empty: receivable_open (the organization owes for credit it already used, after a refunded or disputed payment; credit added pays it first) or dispute_open (a payment dispute is open). While paused the spendable balance is zero.",
+      ),
+    gateway: zod
+      .object({
+        spent_usd: zod.number(),
+        held_usd: zod.number(),
+        available_usd: zod.number(),
+      })
+      .describe("The gateway's hot-path credit account in USD.")
+      .describe(
+        "The gateway's hot-path account; null when unreachable, syncing, or managed_models_disabled (the shipped default).",
+      ),
+    gateway_warning: zod
+      .enum(["syncing", "unreachable", "managed_models_disabled"])
+      .describe(
+        "Why gateway is null: syncing (the gateway held no account for this opted-in org; it was just pushed), unreachable, or managed_models_disabled (the gateway has no managed providers).",
+      ),
+    pending_settlement_usd: zod
+      .number()
+      .describe("Spent at the gateway and not yet settled into the ledger."),
+    min_topup_usd: zod.number(),
+    low_balance_threshold_usd: zod.number(),
+    auto_reload: zod.object({
+      enabled: zod.boolean(),
+      threshold_usd: zod.number(),
+      amount_usd: zod.number(),
+      disabled_reason: zod.string(),
+      consent_version: zod.string().min(1).optional(),
+      consent_terms: zod.string().min(1).optional(),
+    }),
+    last_reconciled_at: zod.iso.datetime({ offset: true }),
+    billing_available: zod
+      .boolean()
+      .describe(
+        "Credits can be bought here (cloud billing is installed); without it, checkout answers 503 billing_unavailable.",
+      ),
+    currency: zod.string().min(1),
+  }),
+});
+
+/**
+ * Adjust credit using an authorized staff session or gateway administrator credential.
+ */
+export const agentccManagedCreditsAdjustCreateBodyAmountUsdMin = -1000000000;
+export const agentccManagedCreditsAdjustCreateBodyAmountUsdMax = 1000000000;
+
+export const agentccManagedCreditsAdjustCreateBodyReasonMax = 2000;
+
+export const agentccManagedCreditsAdjustCreateBodyIdempotencyKeyMax = 128;
+
+export const AgentccManagedCreditsAdjustCreateBody = zod.object({
+  org_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in.",
+    ),
+  amount_usd: zod
+    .number()
+    .min(agentccManagedCreditsAdjustCreateBodyAmountUsdMin)
+    .max(agentccManagedCreditsAdjustCreateBodyAmountUsdMax)
+    .describe("Positive adds credit, negative removes it."),
+  reason: zod
+    .string()
+    .min(1)
+    .max(agentccManagedCreditsAdjustCreateBodyReasonMax),
+  idempotency_key: zod
+    .string()
+    .min(1)
+    .max(agentccManagedCreditsAdjustCreateBodyIdempotencyKeyMax),
+});
+
+export const AgentccManagedCreditsAdjustCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    entry: zod.object({
+      id: zod.guid(),
+      org_id: zod
+        .string()
+        .describe(
+          "Ledger organization id; empty only if an older entry lacks it.",
+        ),
+      api_key_id: zod
+        .string()
+        .min(1)
+        .describe("Gateway API key id; null when blank or absent."),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .describe("Agent run id; null when blank or absent."),
+      agent_id: zod
+        .string()
+        .min(1)
+        .describe(
+          "Always null in this release; the ledger entry does not record the agent.",
+        ),
+      occurred_at: zod.iso.datetime({ offset: true }),
+      kind: zod.enum([
+        "spend",
+        "usage_debit",
+        "topup",
+        "grant",
+        "refund",
+        "adjustment",
+        "expiry",
+        "topup_reversal",
+        "dispute_hold",
+        "dispute_release",
+      ]),
+      amount_usd: zod.number().describe("Credits positive, spend negative."),
+      request_id: zod.string(),
+      model: zod.string(),
+      provider: zod.string(),
+      markup_usd: zod.number(),
+      markup_bps: zod
+        .number()
+        .describe(
+          "Basis points applied to the spend (0 = upstream pass-through).",
+        ),
+      cost_source: zod.string(),
+      stripe_ref: zod.string(),
+    }),
+    created: zod
+      .boolean()
+      .describe(
+        "False when the request repeats an earlier one: nothing was written.",
+      ),
+    idempotency_key: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The key as sent (grant and adjust)."),
+    debt_repaid_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Grant amount used to repay existing debt before crediting the remainder. Replays report the original allocation; null for legacy entries without a recorded allocation.",
+      ),
+  }),
+});
+
+/**
+ * Queue one server-derived reload event; Owner or Admin, POST only.
+ */
+export const AgentccManagedCreditsAutoReloadTriggerCreateBody = zod.object({
+  intent_id: zod.guid(),
+});
+
+export const AgentccManagedCreditsAutoReloadTriggerCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.enum(["queued", "duplicate"]),
+  }),
+});
+
+/**
+ * Start a Checkout session that tops up the org's managed credit.
+Owner or Admin only; 503 billing_unavailable without cloud billing.
+Starting a session credits nothing: fulfilment does, once paid.
+ */
+export const agentccManagedCreditsCheckoutCreateBodyAmountUsdMin = 0.01;
+export const agentccManagedCreditsCheckoutCreateBodyAmountUsdMax = 99999999.99;
+
+export const agentccManagedCreditsCheckoutCreateBodySuccessUrlMax = 2048;
+
+export const agentccManagedCreditsCheckoutCreateBodyCancelUrlMax = 2048;
+
+export const AgentccManagedCreditsCheckoutCreateBody = zod.object({
+  amount_usd: zod
+    .number()
+    .min(agentccManagedCreditsCheckoutCreateBodyAmountUsdMin)
+    .max(agentccManagedCreditsCheckoutCreateBodyAmountUsdMax),
+  success_url: zod
+    .url()
+    .min(1)
+    .max(agentccManagedCreditsCheckoutCreateBodySuccessUrlMax),
+  cancel_url: zod
+    .url()
+    .min(1)
+    .max(agentccManagedCreditsCheckoutCreateBodyCancelUrlMax),
+});
+
+export const AgentccManagedCreditsCheckoutCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    checkout_url: zod.url().min(1),
+    session_id: zod.string().min(1),
+  }),
+});
+
+/**
+ * Whether a Checkout session's top-up reached this org's ledger, after
+running cloud billing's landing-page fulfilment for it.
+ */
+export const AgentccManagedCreditsCheckoutReadParams = zod.object({
+  session_id: zod.string(),
+});
+
+export const agentccManagedCreditsCheckoutReadQueryFormatDefault = `json`;
+
+export const AgentccManagedCreditsCheckoutReadQueryParams = zod.object({
+  format: zod
+    .enum(["json"])
+    .default(agentccManagedCreditsCheckoutReadQueryFormatDefault)
+    .describe("Omit or use json for JSON."),
+});
+
+export const AgentccManagedCreditsCheckoutReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    session_id: zod
+      .string()
+      .min(1)
+      .describe(
+        "Ledger-confirmed session id; null while the session is pending.",
+      ),
+    status: zod.enum(["pending", "complete"]),
+    credited: zod
+      .boolean()
+      .describe("The ledger holds this org's top-up for the session."),
+  }),
+});
+
+/**
+ * Ledger entries, newest first, cursor-paginated. With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
+ */
+export const agentccManagedCreditsEntriesListQueryFormatDefault = `json`;
+
+export const agentccManagedCreditsEntriesListQueryLimitDefault = 50;
+export const agentccManagedCreditsEntriesListQueryLimitMax = 200;
+
+export const AgentccManagedCreditsEntriesListQueryParams = zod.object({
+  format: zod
+    .enum(["json", "csv"])
+    .default(agentccManagedCreditsEntriesListQueryFormatDefault)
+    .describe(
+      "With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.",
+    ),
+  kind: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "One kind or a comma-separated list of spend, usage_debit, topup, grant, refund, adjustment, expiry, topup_reversal, dispute_hold, dispute_release.",
+    ),
+  to: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Entries before this time (exclusive)."),
+  cursor: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("next_cursor from the previous page."),
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccManagedCreditsEntriesListQueryLimitMax)
+    .default(agentccManagedCreditsEntriesListQueryLimitDefault)
+    .describe("Page size (JSON only; the CSV holds every matching entry)."),
+  from: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Entries at or after this time."),
+});
+
+export const AgentccManagedCreditsEntriesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    entries: zod.array(
+      zod.object({
+        id: zod.guid(),
+        org_id: zod
+          .string()
+          .describe(
+            "Ledger organization id; empty only if an older entry lacks it.",
+          ),
+        api_key_id: zod
+          .string()
+          .min(1)
+          .describe("Gateway API key id; null when blank or absent."),
+        agent_run_id: zod
+          .string()
+          .min(1)
+          .describe("Agent run id; null when blank or absent."),
+        agent_id: zod
+          .string()
+          .min(1)
+          .describe(
+            "Always null in this release; the ledger entry does not record the agent.",
+          ),
+        occurred_at: zod.iso.datetime({ offset: true }),
+        kind: zod.enum([
+          "spend",
+          "usage_debit",
+          "topup",
+          "grant",
+          "refund",
+          "adjustment",
+          "expiry",
+          "topup_reversal",
+          "dispute_hold",
+          "dispute_release",
+        ]),
+        amount_usd: zod.number().describe("Credits positive, spend negative."),
+        request_id: zod.string(),
+        model: zod.string(),
+        provider: zod.string(),
+        markup_usd: zod.number(),
+        markup_bps: zod
+          .number()
+          .describe(
+            "Basis points applied to the spend (0 = upstream pass-through).",
+          ),
+        cost_source: zod.string(),
+        stripe_ref: zod.string(),
+      }),
+    ),
+    next_cursor: zod.string().min(1),
+  }),
+});
+
+/**
+ * Returns 201 when written, or 200 when the idempotency key repeats an
+earlier grant of the same amount. Debt is repaid first, then any
+remainder becomes promotional credit; debt_repaid_usd reports the
+repayment recorded on this entry (also on an idempotent replay).
+ * @summary Grant credit using an authorized staff session or gateway administrator credential.
+ */
+export const agentccManagedCreditsGrantCreateBodyAmountUsdMin = 0.000001;
+export const agentccManagedCreditsGrantCreateBodyAmountUsdMax = 1000000000;
+
+export const agentccManagedCreditsGrantCreateBodyNoteMax = 2000;
+
+export const agentccManagedCreditsGrantCreateBodyIdempotencyKeyMax = 128;
+
+export const AgentccManagedCreditsGrantCreateBody = zod.object({
+  org_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in.",
+    ),
+  amount_usd: zod
+    .number()
+    .min(agentccManagedCreditsGrantCreateBodyAmountUsdMin)
+    .max(agentccManagedCreditsGrantCreateBodyAmountUsdMax),
+  note: zod.string().min(1).max(agentccManagedCreditsGrantCreateBodyNoteMax),
+  idempotency_key: zod
+    .string()
+    .min(1)
+    .max(agentccManagedCreditsGrantCreateBodyIdempotencyKeyMax),
+});
+
+export const AgentccManagedCreditsGrantCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    entry: zod.object({
+      id: zod.guid(),
+      org_id: zod
+        .string()
+        .describe(
+          "Ledger organization id; empty only if an older entry lacks it.",
+        ),
+      api_key_id: zod
+        .string()
+        .min(1)
+        .describe("Gateway API key id; null when blank or absent."),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .describe("Agent run id; null when blank or absent."),
+      agent_id: zod
+        .string()
+        .min(1)
+        .describe(
+          "Always null in this release; the ledger entry does not record the agent.",
+        ),
+      occurred_at: zod.iso.datetime({ offset: true }),
+      kind: zod.enum([
+        "spend",
+        "usage_debit",
+        "topup",
+        "grant",
+        "refund",
+        "adjustment",
+        "expiry",
+        "topup_reversal",
+        "dispute_hold",
+        "dispute_release",
+      ]),
+      amount_usd: zod.number().describe("Credits positive, spend negative."),
+      request_id: zod.string(),
+      model: zod.string(),
+      provider: zod.string(),
+      markup_usd: zod.number(),
+      markup_bps: zod
+        .number()
+        .describe(
+          "Basis points applied to the spend (0 = upstream pass-through).",
+        ),
+      cost_source: zod.string(),
+      stripe_ref: zod.string(),
+    }),
+    created: zod
+      .boolean()
+      .describe(
+        "False when the request repeats an earlier one: nothing was written.",
+      ),
+    idempotency_key: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The key as sent (grant and adjust)."),
+    debt_repaid_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Grant amount used to repay existing debt before crediting the remainder. Replays report the original allocation; null for legacy entries without a recorded allocation.",
+      ),
+  }),
+});
+
+/**
+ * Refund one spend entry, by its own request_id (staff or the admin
+token). A request is refunded once; asking again for another amount
+is 409 already_refunded.
+ */
+export const agentccManagedCreditsRefundCreateBodyRequestIdMax = 200;
+
+export const agentccManagedCreditsRefundCreateBodyAmountUsdMin = 0.000001;
+export const agentccManagedCreditsRefundCreateBodyAmountUsdMax = 1000000000;
+
+export const agentccManagedCreditsRefundCreateBodyReasonMax = 2000;
+
+export const AgentccManagedCreditsRefundCreateBody = zod.object({
+  org_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "The org to credit. Required with the gateway admin token; a staff user defaults to the organization the request acts in.",
+    ),
+  request_id: zod
+    .string()
+    .min(1)
+    .max(agentccManagedCreditsRefundCreateBodyRequestIdMax)
+    .describe(
+      "The spend entry's own request_id, as entries/ shows it: a managed capability attempt is <request_id>.<n>.",
+    ),
+  amount_usd: zod
+    .number()
+    .min(agentccManagedCreditsRefundCreateBodyAmountUsdMin)
+    .max(agentccManagedCreditsRefundCreateBodyAmountUsdMax)
+    .optional()
+    .describe("Defaults to the entry's whole spend."),
+  reason: zod
+    .string()
+    .min(1)
+    .max(agentccManagedCreditsRefundCreateBodyReasonMax),
+});
+
+export const AgentccManagedCreditsRefundCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    entry: zod.object({
+      id: zod.guid(),
+      org_id: zod
+        .string()
+        .describe(
+          "Ledger organization id; empty only if an older entry lacks it.",
+        ),
+      api_key_id: zod
+        .string()
+        .min(1)
+        .describe("Gateway API key id; null when blank or absent."),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .describe("Agent run id; null when blank or absent."),
+      agent_id: zod
+        .string()
+        .min(1)
+        .describe(
+          "Always null in this release; the ledger entry does not record the agent.",
+        ),
+      occurred_at: zod.iso.datetime({ offset: true }),
+      kind: zod.enum([
+        "spend",
+        "usage_debit",
+        "topup",
+        "grant",
+        "refund",
+        "adjustment",
+        "expiry",
+        "topup_reversal",
+        "dispute_hold",
+        "dispute_release",
+      ]),
+      amount_usd: zod.number().describe("Credits positive, spend negative."),
+      request_id: zod.string(),
+      model: zod.string(),
+      provider: zod.string(),
+      markup_usd: zod.number(),
+      markup_bps: zod
+        .number()
+        .describe(
+          "Basis points applied to the spend (0 = upstream pass-through).",
+        ),
+      cost_source: zod.string(),
+      stripe_ref: zod.string(),
+    }),
+    created: zod
+      .boolean()
+      .describe(
+        "False when the request repeats an earlier one: nothing was written.",
+      ),
+    idempotency_key: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe("The key as sent (grant and adjust)."),
+    debt_repaid_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Grant amount used to repay existing debt before crediting the remainder. Replays report the original allocation; null for legacy entries without a recorded allocation.",
+      ),
+  }),
+});
+
+/**
+ * The low-balance threshold and auto-reload preference.
+ */
+export const agentccManagedCreditsSettingsListQueryFormatDefault = `json`;
+
+export const AgentccManagedCreditsSettingsListQueryParams = zod.object({
+  format: zod
+    .enum(["json"])
+    .default(agentccManagedCreditsSettingsListQueryFormatDefault)
+    .describe("Omit or use json for JSON."),
+});
+
+export const AgentccManagedCreditsSettingsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    low_balance_threshold_usd: zod.number(),
+    auto_reload: zod.object({
+      enabled: zod.boolean(),
+      threshold_usd: zod.number(),
+      amount_usd: zod.number(),
+      disabled_reason: zod.string(),
+      consent_version: zod.string().min(1).optional(),
+      consent_terms: zod.string().min(1).optional(),
+    }),
+    min_topup_usd: zod.number(),
+  }),
+});
+
+/**
+ * Replace the low-balance threshold and auto-reload preference.
+Owner or Admin only.
+ */
+export const agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMin = 0;
+export const agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMax = 1000000000;
+
+export const agentccManagedCreditsSettingsUpdateBodyAutoReloadConsentVersionMax = 64;
+
+export const agentccManagedCreditsSettingsUpdateBodyAutoReloadThresholdUsdMin = 0;
+export const agentccManagedCreditsSettingsUpdateBodyAutoReloadThresholdUsdMax = 1000000000;
+
+export const agentccManagedCreditsSettingsUpdateBodyAutoReloadAmountUsdMin = 0;
+export const agentccManagedCreditsSettingsUpdateBodyAutoReloadAmountUsdMax = 1000000000;
+
+export const AgentccManagedCreditsSettingsUpdateBody = zod.object({
+  low_balance_threshold_usd: zod
+    .number()
+    .min(agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMin)
+    .max(agentccManagedCreditsSettingsUpdateBodyLowBalanceThresholdUsdMax),
+  auto_reload: zod.object({
+    enabled: zod.boolean(),
+    consent_version: zod
+      .string()
+      .max(agentccManagedCreditsSettingsUpdateBodyAutoReloadConsentVersionMax)
+      .optional()
+      .describe(
+        "Send exactly auto-reload-v1 after acknowledging: I authorize Future AGI to charge my saved payment method for the selected auto-reload amount whenever my credit balance is at or below the selected threshold, subject to configured limits. These charges may occur without me being present. I can stop future auto-reloads by disabling auto-reload in my credit settings; a payment already initiated may still complete. Required on EVERY enabled settings save, including changes to amount or threshold; omitted when disabling. Missing consent returns 400 auto_reload_consent_required; a stale version returns 400 auto_reload_consent_outdated. No default is assumed.",
+      ),
+    threshold_usd: zod
+      .number()
+      .min(agentccManagedCreditsSettingsUpdateBodyAutoReloadThresholdUsdMin)
+      .max(agentccManagedCreditsSettingsUpdateBodyAutoReloadThresholdUsdMax)
+      .optional(),
+    amount_usd: zod
+      .number()
+      .min(agentccManagedCreditsSettingsUpdateBodyAutoReloadAmountUsdMin)
+      .max(agentccManagedCreditsSettingsUpdateBodyAutoReloadAmountUsdMax)
+      .optional(),
+  }),
+});
+
+export const AgentccManagedCreditsSettingsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    low_balance_threshold_usd: zod.number(),
+    auto_reload: zod.object({
+      enabled: zod.boolean(),
+      threshold_usd: zod.number(),
+      amount_usd: zod.number(),
+      disabled_reason: zod.string(),
+      consent_version: zod.string().min(1).optional(),
+      consent_terms: zod.string().min(1).optional(),
+    }),
+    min_topup_usd: zod.number(),
+  }),
+});
+
+/**
+ * The month's opening balance, credits by kind, spend by model and closing balance, rebuilt from ledger entries only. With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.
+ */
+export const agentccManagedCreditsStatementListQueryFormatDefault = `json`;
+
+export const agentccManagedCreditsStatementListQueryMonthRegExp = new RegExp(
+  "^(\\d{4})-(0[1-9]|1[0-2])$",
+);
+
+export const AgentccManagedCreditsStatementListQueryParams = zod.object({
+  format: zod
+    .enum(["json", "csv"])
+    .default(agentccManagedCreditsStatementListQueryFormatDefault)
+    .describe(
+      "With format=csv the response is a spreadsheet view: a text cell that starts with =, +, -, @, a tab or a carriage return gets a leading ' so a spreadsheet cannot run it as a formula (a model id such as @cf/... reads '@cf/...), and amounts stay numbers. Use the JSONL ledger export when an unmodified record is required.",
+    ),
+  month: zod
+    .string()
+    .min(1)
+    .regex(agentccManagedCreditsStatementListQueryMonthRegExp)
+    .describe("The calendar month (UTC), YYYY-MM."),
+});
+
+export const AgentccManagedCreditsStatementListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    month: zod.string().min(1),
+    currency: zod.string().min(1),
+    opening_balance: zod
+      .number()
+      .describe("Sum of every entry before the month."),
+    credits_by_kind: zod.object({
+      topup: zod.number(),
+      grant: zod.number(),
+      refund: zod.number(),
+      adjustment: zod.number(),
+      expiry: zod.number(),
+      topup_reversal: zod
+        .number()
+        .describe("Stripe refunds of top-ups (negative)."),
+      dispute_hold: zod
+        .number()
+        .describe("Top-up money held by a dispute (negative)."),
+      dispute_release: zod
+        .number()
+        .describe("Holds given back by won disputes."),
+    }),
+    spend_by_model: zod.array(
+      zod.object({
+        model: zod.string(),
+        count: zod.number(),
+        spend_usd: zod.number().describe("Billed to the org, positive."),
+        estimated: zod
+          .boolean()
+          .describe(
+            "Billed on an estimate: the upstream reported no usage, so the gateway billed its own estimated token count.",
+          ),
+      }),
+    ),
+    closing_balance: zod
+      .number()
+      .describe("opening_balance plus every entry of the month."),
+  }),
+});
+
+export const AgentccMcpOauthConsentReadParams = zod.object({
+  request_id: zod.string(),
+});
+
+export const AgentccMcpOauthConsentReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    client: zod.object({
+      client_id: zod.string().min(1),
+      name: zod.string().min(1),
+      kind: zod.string().min(1),
+      verified: zod.boolean(),
+      first_party: zod.boolean(),
+    }),
+    redirect_uri: zod.string().min(1),
+    redirect_host: zod.string().min(1),
+    resource: zod.string().min(1),
+    virtual_server: zod.string().min(1),
+    organizations: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+    ),
+    scopes: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        description: zod.string().min(1),
+      }),
+    ),
+    pre_approved: zod.boolean(),
+  }),
+});
+
+export const AgentccMcpOauthConsentCreateParams = zod.object({
+  request_id: zod.string(),
+});
+
+export const AgentccMcpOauthConsentCreateBody = zod.object({
+  decision: zod.enum(["approve", "deny"]),
+  organization_id: zod.guid().optional(),
+});
+
+export const AgentccMcpOauthConsentCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    redirect_to: zod.string().min(1),
+  }),
+});
+
+/**
+ * Live grants in the selected organization. Self by default; an Owner
+or Admin may request scope=organization. Consent remains person-owned.
+ */
+export const agentccMcpOauthConsentsListQueryScopeDefault = `self`;
+
+export const AgentccMcpOauthConsentsListQueryParams = zod.object({
+  scope: zod
+    .enum(["self", "organization"])
+    .default(agentccMcpOauthConsentsListQueryScopeDefault),
+});
+
+export const AgentccMcpOauthConsentsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.array(
+    zod.object({
+      id: zod.number(),
+      client_id: zod.string().min(1),
+      client_name: zod.string().min(1),
+      client_kind: zod.string().min(1),
+      organization: zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+      resource: zod.string().min(1),
+      scopes: zod.array(zod.string().min(1)),
+      granted_at: zod.iso.datetime({ offset: true }),
+      user: zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+      can_revoke: zod.boolean(),
+    }),
+  ),
+});
+
+export const AgentccMcpOauthConsentsDeleteParams = zod.object({
+  consent_id: zod.string(),
+});
+
+export const AgentccMcpOauthConsentsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    revoked: zod.boolean(),
+  }),
+});
+
 export const agentccMcpRegistryListQueryLimitMax = 200;
 
 export const AgentccMcpRegistryListQueryParams = zod.object({
@@ -8882,6 +10041,202 @@ export const AgentccMcpAnalyticsListResponse = zod.object({
   ),
 });
 
+/**
+ * The member's own accounts on the org's per-person MCP servers.
+ */
+export const agentccMcpConnectListQueryServerIdMax = 64;
+
+export const AgentccMcpConnectListQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpConnectListQueryServerIdMax)
+    .optional()
+    .describe("Only this MCP server's row."),
+});
+
+export const AgentccMcpConnectListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    connections: zod.array(
+      zod.object({
+        server_id: zod.string().min(1),
+        connected: zod
+          .boolean()
+          .describe(
+            "Whether the gateway uses your account on this server for your calls.",
+          ),
+        status: zod
+          .enum(["active", "expired", "needs_reauth", "revoked"])
+          .describe(
+            "Your connection's state; null when you never connected one.",
+          ),
+        cleanup_pending: zod
+          .boolean()
+          .describe(
+            "Retry Disconnect to finish upstream revocation or gateway cache eviction.",
+          ),
+        upstream_revocation: zod
+          .enum([
+            "pending",
+            "confirmed",
+            "unconfirmed",
+            "revocation_not_supported",
+          ])
+          .describe(
+            "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+          ),
+        connected_at: zod.iso.datetime({ offset: true }),
+        rotated_at: zod.iso.datetime({ offset: true }),
+        start: zod.object({
+          state: zod
+            .enum(["ready", "needs_admin", "unknown", "unavailable"])
+            .describe(
+              "ready: you can start a sign-in now. needs_admin: an Owner or Admin must register the organization's own OAuth app for this server (org_oauth_app_required), or replace an unreadable one, first. unknown: the organization stored no OAuth app for this server, and whether the server accepts a sign-in without one is known only once a sign-in starts. unavailable: no sign-in can start here.",
+            ),
+          reason: zod
+            .enum([
+              "org_oauth_app",
+              "platform_oauth_app",
+              "org_oauth_app_required",
+              "oauth_client_unreadable",
+              "client_not_confirmed",
+              "mcp_off",
+              "per_user_channel_off",
+              "server_changed",
+              "sign_in_not_served",
+              "server_disabled",
+              "cleanup_pending",
+              "microsoft_coming_soon",
+            ])
+            .describe(
+              "Why the state is what it is. microsoft_coming_soon: the app is listed but cannot be connected in this release; it reads Not available in this release.",
+            ),
+        }),
+        start_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Where the console POSTs to start your sign-in; only when start.state is ready.",
+          ),
+        disconnect_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Where you DELETE to disconnect your own account; whenever you hold one that is not revoked or has pending cleanup.",
+          ),
+      }),
+    ),
+  }),
+});
+
+export const AgentccMcpConnectDeleteParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccMcpConnectDeleteQueryModeDefault = `user`;
+
+export const AgentccMcpConnectDeleteQueryParams = zod.object({
+  mode: zod
+    .enum(["user", "shared"])
+    .default(agentccMcpConnectDeleteQueryModeDefault)
+    .describe(
+      "user: your own account; shared: the organization's account (Owner/Admin only).",
+    ),
+});
+
+export const AgentccMcpConnectDeleteBody = zod.object({});
+
+export const AgentccMcpConnectDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    disconnected: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    upstream_revocation: zod
+      .enum(["pending", "confirmed", "unconfirmed", "revocation_not_supported"])
+      .describe(
+        "Vendor revocation: pending can be retried; unconfirmed is terminal and the old tokens are erased; revocation_not_supported means the vendor declares no revocation endpoint; confirmed means the vendor acknowledged. Null for an account without a revocation attempt.",
+      ),
+    cleanup_pending: zod
+      .boolean()
+      .describe(
+        "Local revocation is recorded, but upstream or cache cleanup still needs retry.",
+      ),
+  }),
+});
+
+/**
+ * GET sends a connect link to the console; POST starts the connect.
+ */
+export const AgentccMcpConnectStartListParams = zod.object({
+  server_id: zod.string(),
+});
+
+/**
+ * GET sends a connect link to the console; POST starts the connect.
+ */
+export const AgentccMcpConnectStartCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccMcpConnectStartCreateBodyBindingMax = 4096;
+
+export const agentccMcpConnectStartCreateBodyModeDefault = `user`;
+
+export const AgentccMcpConnectStartCreateBody = zod.object({
+  binding: zod
+    .string()
+    .min(1)
+    .max(agentccMcpConnectStartCreateBodyBindingMax)
+    .optional()
+    .describe(
+      "The sealed binding of a gateway connect link, when the connect comes from one.",
+    ),
+  mode: zod
+    .enum(["user", "shared"])
+    .default(agentccMcpConnectStartCreateBodyModeDefault)
+    .describe(
+      "user: the caller's own account. shared: the organization's one account on a shared server whose credential kind is oauth, signed in by an Owner or Admin; it takes no binding.",
+    ),
+});
+
+export const AgentccMcpConnectStartCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    authorize_url: zod
+      .string()
+      .min(1)
+      .describe("Open in this browser to sign in to the server's account."),
+    expires_in: zod
+      .number()
+      .describe("Seconds the sign-in may take before it must start again."),
+  }),
+});
+
+/**
+ * The tools on the member's own account at a per-person MCP server.
+ */
+export const AgentccMcpConnectToolsListParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const AgentccMcpConnectToolsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1).describe("The tool's name on the app."),
+        title: zod.string(),
+        description: zod.string(),
+        read_only: zod.boolean(),
+        destructive: zod.boolean(),
+      }),
+    ),
+  }),
+});
+
 export const agentccMcpCredentialsListQueryServerIdMax = 64;
 
 export const agentccMcpCredentialsListQueryLimitMax = 200;
@@ -9083,6 +10438,26 @@ export const AgentccMcpCredentialsUseManagedCreateResponse = zod.object({
     version: zod.number(),
     revoked: zod.array(zod.guid()),
     gateway_synced: zod.boolean(),
+  }),
+});
+
+export const AgentccMcpKeysPersonalCreateParams = zod.object({
+  key_id: zod.string(),
+});
+
+export const AgentccMcpKeysPersonalCreateBody = zod.object({
+  personal: zod
+    .boolean()
+    .describe(
+      "Whether the key acts as you on MCP servers that connect each member's own account.",
+    ),
+});
+
+export const AgentccMcpKeysPersonalCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    key_id: zod.string().min(1),
+    personal: zod.boolean(),
   }),
 });
 

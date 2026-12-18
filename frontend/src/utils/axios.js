@@ -2964,9 +2964,9 @@ export const endpoints = {
       uncontractedApiPath("/agentcc/siem/deliveries/{id}/discard/", { id }),
     mcpToolCall: (pk) =>
       apiPath("/agentcc/mcp/tool-calls/{id}/", { id: pk }),
-    mcpConnections: uncontractedApiPath("/agentcc/mcp/connect/"),
+    mcpConnections: apiPath("/agentcc/mcp/connect/"),
     mcpConnectionTools: (serverId) =>
-      uncontractedApiPath("/agentcc/mcp/connect/{server_id}/tools/", {
+      apiPath("/agentcc/mcp/connect/{server_id}/tools/", {
         server_id: serverId,
       }),
     mcpCredentials: apiPath("/agentcc/mcp/credentials/"),
@@ -2986,16 +2986,11 @@ export const endpoints = {
       }),
     connectorCatalog: apiPath("/agentcc/connectors/catalog/"),
     connectorVirtualBundles: apiPath("/agentcc/connectors/virtual-bundles/"),
-    connectorOAuthClients: uncontractedApiPath(
-      "/agentcc/connectors/oauth-clients/",
-    ),
+    connectorOAuthClients: apiPath("/agentcc/connectors/oauth-clients/"),
     connectorOAuthClient: (credentialId) =>
-      uncontractedApiPath(
-        "/agentcc/connectors/oauth-clients/{credential_id}/",
-        {
-          credential_id: credentialId,
-        },
-      ),
+      apiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
+        credential_id: credentialId,
+      }),
     connectorAdd: (appId) =>
       apiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
@@ -3048,7 +3043,7 @@ export const endpoints = {
     analyticsLatency: apiPath("/agentcc/analytics/latency-stats/"),
     analyticsErrors: apiPath("/agentcc/analytics/error-breakdown/"),
     analyticsModels: apiPath("/agentcc/analytics/model-comparison/"),
-    managedCredits: uncontractedApiPath("/agentcc/managed-credits/"),
+    managedCredits: apiPath("/agentcc/managed-credits/"),
     providerCredentialTest: (id) =>
       apiPath("/agentcc/provider-credentials/{id}/test/", { id: id }),
     providerCredentialRotate: (id) =>
