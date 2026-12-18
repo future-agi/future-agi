@@ -148,6 +148,7 @@ import axios, { endpoints } from "src/utils/axios";
 
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../observeEvents";
+import TraceCompareDrawer, { parseCompareTraceIds } from "./TraceCompareDrawer";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { viewSeed } from "../observeScope";
 import { useLLMTracingFilters } from "./useLLMTracingFilters";
@@ -800,6 +801,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     false,
   );
   const [showCompare, setShowCompare] = useUrlState("showCompare", false);
+  const [compareTracesParam, setCompareTracesParam, removeCompareTracesParam] =
+    useUrlState("compareTraces", "");
+  const compareTraceIds = useMemo(
+    () => parseCompareTraceIds(compareTracesParam),
+    [compareTracesParam],
+  );
+  const isTraceCompareOpen = Boolean(compareTracesParam);
   const [excludeSimulationCalls, setExcludeSimulationCalls] = useUrlState(
     "remove_simulation_calls",
   );
@@ -4814,8 +4822,19 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // Annotate requires a span — hide on trace tab. A test is
                 // made from whole conversations: first on the trace tab, and
                 // off on the spans tab, with the reason.
+                const compareAction = {
+                  id: "compare",
+                  label: "Compare traces",
+                  icon: "solar:columns-2-linear",
+                  requiresExactCount: 2,
+                  prominent: true,
+                };
                 return selectedTab === "trace"
-                  ? [evidenceAction, ...all.filter((a) => a.id !== "annotate")]
+                  ? [
+                      evidenceAction,
+                      compareAction,
+                      ...all.filter((a) => a.id !== "annotate"),
+                    ]
                   : [
                       {
                         ...evidenceAction,
@@ -4949,6 +4968,16 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }
                 if (actionId === EVIDENCE_ACTION_ID) {
                   setEvidenceAnchor(anchor);
+                  return;
+                }
+                if (actionId === "compare") {
+                  if (
+                    selectedTab === "trace" &&
+                    !filterSelectionMode &&
+                    selectedTraceIds.length === 2
+                  ) {
+                    setCompareTracesParam(selectedTraceIds.join(","));
+                  }
                   return;
                 }
                 const isSelectAll =
@@ -5929,6 +5958,17 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
           </Box>
         </Box>
       </Box>
+      <TraceCompareDrawer
+        open={isTraceCompareOpen}
+        traceIds={compareTraceIds}
+        projectId={observeId}
+        onClose={() => removeCompareTracesParam()}
+        onSwap={() => {
+          if (compareTraceIds.length === 2) {
+            setCompareTracesParam(`${compareTraceIds[1]},${compareTraceIds[0]}`);
+          }
+        }}
+      />
       {/* Old LLMFiltersDrawer removed — replaced by FilterPanel in ObserveToolbar */}
     </Box>
   );

@@ -199,12 +199,20 @@ export const PLATFORMS = [
 // Destinations withheld from the Add Integration flow. All native observability,
 // archival, queue, and alerting integrations above are active and configurable.
 export const UNLISTED_DESTINATIONS = [
-  "langfuse",
   "pagerduty",
   "message_queue",
   "cloud_storage/azure_blob",
   "cloud_storage/gcs",
 ];
+
+export const LANGFUSE_UNSUPPORTED_NOTICE =
+  "Langfuse trace import is not enabled on this deployment. Send traces directly with the OpenTelemetry / Future AGI SDK exporter instead.";
+
+export const isLangfuseImportSupported = (integrationEndpoints) =>
+  Boolean(
+    integrationEndpoints?.connections?.create &&
+      integrationEndpoints?.connections?.list,
+  );
 
 export const isDestinationListed = (platform, subPlatform) =>
   !UNLISTED_DESTINATIONS.includes(platform) &&
