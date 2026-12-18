@@ -433,7 +433,7 @@ def ingest_result_receipt(
     digest_body: dict[str, Any] | None = None,
     recovered_artifact_ids: list[str] | None = None,
     replay_usage: bool = True,
-    repair_existing: bool = False,
+    repair_existing: bool = True,
 ) -> tuple[HostedHarnessReceipt, bool]:
     from simulate.services.harness_usage import replay_harness_usage
 

@@ -139,7 +139,7 @@ def _wire_ingestion_fakes(
     return spies
 
 
-def test_same_digest_retry_returns_early_by_default_without_reapply_or_artifact_check(
+def test_same_digest_retry_with_repair_existing_false_returns_early_without_reapply_or_artifact_check(
     monkeypatch,
 ):
     body = _signed_receipt()
@@ -147,7 +147,7 @@ def test_same_digest_retry_returns_early_by_default_without_reapply_or_artifact_
     spies = _wire_ingestion_fakes(monkeypatch, existing_receipt=existing)
 
     receipt, created = ingestion.ingest_result_receipt(
-        spies["attempt"], body, replay_usage=False
+        spies["attempt"], body, replay_usage=False, repair_existing=False
     )
 
     assert created is False
@@ -182,7 +182,7 @@ def test_same_digest_retry_repairs_when_modality_repair_needed(monkeypatch):
     )
 
     receipt, created = ingestion.ingest_result_receipt(
-        spies["attempt"], body, replay_usage=False
+        spies["attempt"], body, replay_usage=False, repair_existing=False
     )
 
     assert created is False
@@ -204,6 +204,7 @@ def test_same_digest_retry_repairs_when_recovered_media_missing(monkeypatch):
         body,
         recovered_artifact_ids=["sha256:abc"],
         replay_usage=False,
+        repair_existing=False,
     )
 
     assert created is False
@@ -227,3 +228,35 @@ def test_new_digest_receipt_still_validates_artifacts_and_applies_normally(monke
     spies["receipt_create"].assert_called_once()
     spies["apply"].assert_called_once()
     spies["counts"].assert_called_once()
+
+
+def test_http_results_view_passes_repair_existing_false(monkeypatch):
+    from simulate.views import hosted_harness as views_mod
+
+    captured: dict[str, Any] = {}
+
+    def _fake_ingest(
+        attempt, validated_data, *, digest_body=None, repair_existing=True
+    ):
+        captured["attempt"] = attempt
+        captured["validated_data"] = validated_data
+        captured["digest_body"] = digest_body
+        captured["repair_existing"] = repair_existing
+        return SimpleNamespace(id="rec-1"), False
+
+    monkeypatch.setattr(views_mod, "ingest_result_receipt", _fake_ingest)
+    monkeypatch.setattr(
+        views_mod.HostedHarnessAttemptViewSet,
+        "_attempt",
+        property(lambda _self: SimpleNamespace(id="att-1")),
+    )
+    view = views_mod.HostedHarnessAttemptViewSet()
+    req = SimpleNamespace(
+        validated_data={"digest": "abc"},
+        data={"digest": "abc"},
+    )
+
+    resp = views_mod.HostedHarnessAttemptViewSet.results.__wrapped__(view, req)
+    assert resp.status_code == 200
+    assert resp.data == {"accepted": True, "duplicate": True}
+    assert captured["repair_existing"] is False
