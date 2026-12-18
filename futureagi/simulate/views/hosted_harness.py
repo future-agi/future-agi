@@ -171,6 +171,16 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
                 expires_in_seconds=expires_in_seconds,
             )
             relay_headers = getattr(preview, "headers", {}) or {}
+            if relay_headers and getattr(preview, "url", "").startswith("https://"):
+                from simulate.services.sandbox_relay import cache_sandbox_preview
+
+                cache_sandbox_preview(
+                    str(attempt.provider_ref),
+                    request.validated_data["port"],
+                    preview,
+                    expires_in_seconds=expires_in_seconds,
+                    cache_scope=str(attempt.id),
+                )
             preview_url = (
                 create_ingress_proxy_url(
                     request,
