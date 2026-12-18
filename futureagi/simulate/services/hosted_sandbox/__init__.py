@@ -15,6 +15,7 @@ from .base import (
     SandboxPreview,
     SandboxProviderConfigurationError,
     SandboxProviderError,
+    SandboxProviderRetryableError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
     SandboxSnapshotInfo,
@@ -22,6 +23,7 @@ from .base import (
 from .daytona import DaytonaSandboxRuntimeProvider
 from .e2b import E2BSandboxRuntimeProvider
 from .factory import (
+    clear_sandbox_provider_cache,
     get_sandbox_provider,
     sandbox_egress_domain_limit,
     sandbox_provider_name,
@@ -57,11 +59,13 @@ __all__ = [
     "SandboxProviderUnavailableError",
     "SandboxRuntimeProvider",
     "SandboxSnapshotInfo",
+    "clear_sandbox_provider_cache",
     "get_sandbox_provider",
     "read_event_window",
     "read_file_head",
     "sandbox_egress_domain_limit",
     "SandboxProviderError",
+    "SandboxProviderRetryableError",
     "sandbox_provider_name",
     "sandbox_runtime_policy",
     "sandbox_runtime_reference",

@@ -571,7 +571,11 @@ def _translate_error(exc: Exception) -> SandboxProviderError | None:
     if file_not_found is not None and isinstance(exc, file_not_found):
         return SandboxFileNotFoundError(str(exc), status_code=status_code or 404)
     if timeout_error is not None and isinstance(exc, timeout_error):
-        return SandboxProviderError(str(exc), status_code=status_code or 408)
+        return SandboxProviderRetryableError(
+            str(exc),
+            status_code=status_code or 408,
+            retry_after=retry_after,
+        )
     if not_enough_space is not None and isinstance(exc, not_enough_space):
         return SandboxProviderError(str(exc), status_code=status_code or 507)
     if status_code == 429:
