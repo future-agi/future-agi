@@ -148,9 +148,7 @@ function HowCards({ preview, units }) {
           <Typography variant="s3" color="text.secondary">
             User
           </Typography>
-          {example && (
-            <Typography variant="s1">{HOW_EXAMPLE.asked}</Typography>
-          )}
+          {example && <Typography variant="s1">{HOW_EXAMPLE.asked}</Typography>}
           <Typography variant="s1">
             {top ? `Wanted: ${top.toLowerCase()}` : "Wanted: …"}
           </Typography>
@@ -167,9 +165,7 @@ function HowCards({ preview, units }) {
               key={t.name}
               size="small"
               variant="outlined"
-              label={
-                example ? t.name : `${t.name} ${compactCount(t.sessions)}`
-              }
+              label={example ? t.name : `${t.name} ${compactCount(t.sessions)}`}
             />
           ))}
         </Stack>
@@ -334,16 +330,14 @@ export default function SetupTopics({ projectId, config, canWrite }) {
     if (busy || (needsConsent && !consent)) return;
     setError("");
     try {
-      // Only a reading someone picked here is saved: an unchanged one is
-      // never rewritten.
-      if (mode !== savedMode) {
-        const saved = await save.mutateAsync({
-          project_id: projectId,
-          reading_mode: mode,
-        });
-        if (saved?.reading_mode && saved.reading_mode !== mode)
-          throw new Error("Reading mode was not confirmed. Refresh and retry.");
-      }
+      // The reading shown (the project's own unless changed here) is
+      // confirmed with the server before Topics turns on.
+      const saved = await save.mutateAsync({
+        project_id: projectId,
+        reading_mode: mode,
+      });
+      if (saved?.reading_mode && saved.reading_mode !== mode)
+        throw new Error("Reading mode was not confirmed. Refresh and retry.");
       await enable.mutateAsync({
         project_id: projectId,
         confirm: true,

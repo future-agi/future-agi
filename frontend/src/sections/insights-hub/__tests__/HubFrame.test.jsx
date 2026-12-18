@@ -248,18 +248,6 @@ describe("the hub's project picker", () => {
     expect(voice.textContent).toBe("Voice conciergeVoice");
   });
 
-  it("puts the picked project back when a search is left with Escape", () => {
-    renderFrame();
-    const input = screen.getByRole("combobox", { name: "Project" });
-    openPicker();
-    fireEvent.change(input, { target: { value: "zzzz" } });
-    expect(screen.getByText("No matching project")).toBeInTheDocument();
-    fireEvent.keyDown(input, { key: "Escape" });
-    expect(input).toHaveValue("Alpha");
-    openPicker();
-    expect(screen.getByRole("option", { name: "Coder" })).toBeInTheDocument();
-  });
-
   it("opens the tab's pick page for All projects", () => {
     renderFrame();
     openPicker();

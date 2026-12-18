@@ -52,7 +52,10 @@ describe("the answer Track as topic counts", () => {
 
   it("never tracks an error or skipped answer", () => {
     expect(
-      problemAnswer({ focus: "__error__", question: "Was the issue resolved?" }),
+      problemAnswer({
+        focus: "__error__",
+        question: "Was the issue resolved?",
+      }),
     ).toBe("No");
   });
 });

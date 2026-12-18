@@ -359,9 +359,7 @@ def test_a_split_and_its_undo_on_the_demo_seed(
     expected = {}
     for unit_id, (topic_id, sub_id) in before.items():
         moves = (
-            topic_id == str(source.id)
-            and sub_id in made
-            and stamps[unit_id] >= start
+            topic_id == str(source.id) and sub_id in made and stamps[unit_id] >= start
         )
         expected[unit_id] = (made[sub_id], sub_id) if moves else (topic_id, sub_id)
     after = _where(project)

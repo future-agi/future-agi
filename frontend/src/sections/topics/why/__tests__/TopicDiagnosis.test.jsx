@@ -134,9 +134,7 @@ describe("Topic diagnosis", () => {
     expect(
       screen.getByRole("heading", { name: "Inside this topic" }),
     ).toHaveStyle({ fontSize: "14px", fontWeight: "600" });
-    expect(
-      screen.getByRole("link", { name: "Open fix plan" }),
-    ).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open fix plan" })).toHaveAttribute(
       "href",
       "/dashboard/insights/p1/topics/want/refund?run=r1&action=fix",
     );

@@ -5,7 +5,6 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import PropTypes from "prop-types";
 import { Helmet } from "react-helmet-async";
@@ -547,20 +546,11 @@ function ProjectPicker({ projectId, onChange }) {
   // A project the list does not hold (still loading, or a bad link) shows
   // the placeholder instead of an out-of-range value.
   const value = options.find((o) => o.value === (projectId ?? null)) ?? null;
-  // What is typed to search. Closing the list (Escape, a click away, a
-  // pick) puts the picked project's name back, so a search left half-typed
-  // never filters the list the next time it opens.
-  const picked = value?.label ?? "";
-  const [input, setInput] = useState(picked);
-  useEffect(() => setInput(picked), [picked]);
   return (
     <Autocomplete
       size="small"
       options={options}
       value={value}
-      inputValue={input}
-      onInputChange={(_event, text) => setInput(text)}
-      onClose={() => setInput(picked)}
       disableClearable
       autoHighlight
       disabled={projects.isLoading}

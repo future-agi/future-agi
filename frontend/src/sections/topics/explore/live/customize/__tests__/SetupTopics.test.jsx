@@ -161,7 +161,11 @@ describe("Setting Topics up", () => {
     ).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
     await waitFor(() => expect(h.enable).toHaveBeenCalled());
-    expect(h.save).not.toHaveBeenCalled();
+    // Confirmed as it was, never switched to Basic.
+    expect(h.save).toHaveBeenCalledWith({
+      project_id: "p1",
+      reading_mode: "model",
+    });
   });
 
   it("says when the sample could not be read, with a retry, and still explains Topics", async () => {

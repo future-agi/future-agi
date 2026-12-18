@@ -476,7 +476,7 @@ describe("Create eval", () => {
     fireEvent.click(
       within(panel).getByRole("button", { name: "Open AI Providers" }),
     );
-    expect(where()).toBe("/dashboard/settings/ai-providers");
+    expect(where()).toBe("/dashboard/settings/ai-providers?provider=typesafe");
     expect(h.start).not.toHaveBeenCalled();
   });
 

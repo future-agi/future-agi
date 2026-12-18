@@ -127,14 +127,13 @@ describe("Topics first visit", () => {
       screen.queryByRole("button", { name: "Set up live Topics" }),
     ).toBeNull();
   });
-  it("links Run report to the Reports tab of the hub", async () => {
+  // The design's first screen has one action, Set up Topics: no Run report.
+  it("offers Set up Topics as the first screen's only action", async () => {
     setup();
     expect(
-      await screen.findByRole("link", { name: "Run report" }),
-    ).toHaveAttribute(
-      "href",
-      "/dashboard/insights/one/reports?new=1&lens=usage",
-    );
+      await screen.findByRole("button", { name: "Set up Topics" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Run report" })).toBeNull();
   });
   it("sets Topics up in three steps and turns it on with Basic, never by itself", async () => {
     setup();
