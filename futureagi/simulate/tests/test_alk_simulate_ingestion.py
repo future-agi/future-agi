@@ -13183,19 +13183,29 @@ class TestSilentTextRerunAndErroredAlkIngestion:
         assert any(row.get("speaker_role") == "assistant" for row in snap.transcripts)
 
         # Attempt 2: agent never answers; harness still reports a pass.
-        resp = auth_client.patch(
-            f"{ALK_BASE}/call-executions/{call.id}/result/",
-            {
-                "status": "completed",
-                "transcript": _customer_only_transcript(),
-                "call_metadata": {
-                    "harness_outcome_status": "passed",
-                    "harness_evaluations": [{"name": "ride_booked", "passed": True}],
-                },
+        retry_payload = {
+            "status": "completed",
+            "transcript": _customer_only_transcript(),
+            "call_metadata": {
+                "harness_evaluations": [{"name": "ride_booked", "passed": True}],
             },
-            format="json",
-        )
-        assert resp.status_code == 200, resp.content
+        }
+        if rerun_mode == "single":
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                retry_payload,
+                format="json",
+            )
+            assert resp.status_code == 200, resp.content
+        else:
+            from simulate.services.alk_simulate_ingestion import ingest_alk_sim_result
+
+            # Bulk rerun registers a platform CreateCallExecution, so ingestion
+            # runs via the trusted internal runner path rather than an SDK caller.
+            call.refresh_from_db()
+            ingest_alk_sim_result(
+                call, text_run_test.organization, retry_payload, sdk_caller=False
+            )
         call.refresh_from_db()
 
         (output,) = call.eval_outputs.values()
