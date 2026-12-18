@@ -72,14 +72,15 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
-  "/model-hub/experiments/v2/{experiment_id}/run-control/":
-    MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
     MODEL_HUB_EXPERIMENTS,
-  "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/result-reviews/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/rows/{row_id}/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
+  "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/config/":
     MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
