@@ -86,6 +86,7 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
         scenario_counts,
         scenario_result,
         trial_pass_from,
+        verdict_outcome_for_row,
     )
 
     calls_qs = run_calls_queryset(execution).annotate(
@@ -107,6 +108,7 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
     not_comparable = 0
     env_errors = 0
     by_scenario: dict[str, list[str]] = {}
+    by_scenario_verdict: dict[str, list[str]] = {}
     for row in call_rows:
         outcome = row["result_outcome"]
         all_outcomes[outcome] += 1
@@ -120,7 +122,9 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
             not_comparable += 1
         else:
             comparable[outcome] += 1
-        by_scenario.setdefault(str(row["result_scenario_ref"]), []).append(outcome)
+        ref = str(row["result_scenario_ref"])
+        by_scenario.setdefault(ref, []).append(outcome)
+        by_scenario_verdict.setdefault(ref, []).append(verdict_outcome_for_row(row))
 
     passed = all_outcomes["passed"]
     graded_failed = all_outcomes["failed"] + max(all_outcomes["error"] - env_errors, 0)
@@ -130,7 +134,7 @@ def _sql_reference_rollup(execution: TestExecution, *, exclude_call_ids=None):
         "scenario_outcomes": by_scenario,
         "scenario_counts": scenario_counts(
             scenario_result(outcomes, ended=run_ended(execution))
-            for outcomes in by_scenario.values()
+            for outcomes in by_scenario_verdict.values()
         ),
         "graded_passed": passed,
         "graded_measured": measured,

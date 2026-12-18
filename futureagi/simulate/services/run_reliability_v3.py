@@ -82,42 +82,59 @@ def _hosted_infra_error_expr() -> ExpressionWrapper:
     from simulate.models import HostedHarnessExecution, HostedHarnessScenario
     from simulate.services.run_results_v3_scoring import HARNESS_ERROR
 
-    hosted_scenario = HostedHarnessScenario.objects.filter(
+    hosted_scenario = HostedHarnessScenario.no_workspace_objects.filter(
         call_execution_id=OuterRef("id"),
-        deleted=False,
         job__test_execution_id=OuterRef("test_execution_id"),
         job__deleted=False,
     )
-    hosted_exec = HostedHarnessExecution.objects.filter(
+    hosted_exec = HostedHarnessExecution.no_workspace_objects.filter(
         call_execution_id=OuterRef("id"),
-        deleted=False,
         job__test_execution_id=OuterRef("test_execution_id"),
         job__deleted=False,
+    )
+    not_agent_domain = ~Q(
+        In(
+            Coalesce(
+                KT("call_metadata__hosted_harness_receipt__failure__domain"),
+                Value(""),
+                output_field=TextField(),
+            ),
+            ["agent"],
+        )
+    )
+    has_hosted_harness_error = Q(
+        In(
+            Coalesce(
+                KT("call_metadata__harness_outcome_status"),
+                Value(""),
+                output_field=TextField(),
+            ),
+            list(HARNESS_ERROR),
+        )
+    ) & (Exists(hosted_scenario) | Exists(hosted_exec))
+    has_receipt_failure_code = ~Q(
+        In(
+            Coalesce(
+                KT("call_metadata__hosted_harness_receipt__failure__code"),
+                Value(""),
+                output_field=TextField(),
+            ),
+            [""],
+        )
     )
     return ExpressionWrapper(
-        Q(
-            In(
-                Coalesce(
-                    KT("call_metadata__harness_outcome_status"),
-                    Value(""),
-                    output_field=TextField(),
-                ),
-                list(HARNESS_ERROR),
-            )
-        )
-        & ~Q(
-            In(
-                Coalesce(
-                    KT("call_metadata__hosted_harness_receipt__failure__domain"),
-                    Value(""),
-                    output_field=TextField(),
-                ),
-                ["agent"],
-            )
-        )
-        & (Exists(hosted_scenario) | Exists(hosted_exec)),
+        not_agent_domain & (has_hosted_harness_error | has_receipt_failure_code),
         output_field=BooleanField(),
     )
+
+
+def verdict_outcome_for_row(row: Mapping[str, Any]) -> str:
+    """Map a call-value row to its scenario-verdict outcome, keeping hosted
+    infrastructure errors as ``HOSTED_INFRA_ERROR_OUTCOME``."""
+    outcome = row["result_outcome"]
+    if outcome == "error" and row.get("result_environment_error"):
+        return HOSTED_INFRA_ERROR_OUTCOME
+    return outcome
 
 
 def run_ended(execution: Any) -> bool:
@@ -423,7 +440,7 @@ def run_scenario_totals(
     and ``result_outcome``), as its runs list row counts them."""
     by_scenario: dict[str, list[str]] = defaultdict(list)
     for row in rows:
-        by_scenario[row["result_scenario_ref"]].append(row["result_outcome"])
+        by_scenario[row["result_scenario_ref"]].append(verdict_outcome_for_row(row))
     return {
         "scenarios_total": len(by_scenario),
         **scenario_counts(

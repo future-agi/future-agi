@@ -106,3 +106,95 @@ def test_scenarios_and_run_verdicts_cache_shape_version_bumped():
     assert run_verdicts_cache_shape() == f"run-verdicts:v3:{GRADING_RULES_VERSION}"
     assert scenarios_cache_shape() != SCENARIOS_SHAPE
     assert run_verdicts_cache_shape() != RUN_VERDICTS_SHAPE
+
+
+def test_verdict_outcome_for_row_and_run_scenario_totals_respect_environment_errors():
+    from simulate.services.run_reliability_v3 import (
+        run_scenario_totals,
+        verdict_outcome_for_row,
+    )
+
+    env_err_row = {
+        "result_scenario_ref": "sc-env",
+        "result_outcome": "error",
+        "result_environment_error": True,
+    }
+    agent_err_row = {
+        "result_scenario_ref": "sc-agent",
+        "result_outcome": "error",
+        "result_environment_error": False,
+    }
+    pass_row = {
+        "result_scenario_ref": "sc-pass",
+        "result_outcome": "passed",
+        "result_environment_error": False,
+    }
+
+    assert verdict_outcome_for_row(env_err_row) == HOSTED_INFRA_ERROR_OUTCOME
+    assert verdict_outcome_for_row(agent_err_row) == "error"
+    assert verdict_outcome_for_row(pass_row) == "passed"
+
+    totals = run_scenario_totals([env_err_row, agent_err_row, pass_row], ended=True)
+    assert totals["scenarios_total"] == 3
+    assert totals["scenarios_passed"] == 1
+    assert totals["scenarios_failed"] == 1
+    assert totals["scenarios_not_scored"] == 1
+    assert totals["scenario_pass_rate"] == 50.0
+
+
+def test_scenario_page_and_compare_scenario_result_respect_environment_errors():
+    from simulate.services.run_compare_page import _scenario_result
+    from simulate.services.run_results_v3_page import SCENARIO_METRICS, scenario_page
+
+    metric_fields = dict.fromkeys(SCENARIO_METRICS.values(), None)
+    rows = [
+        {
+            "id": "call-env",
+            "result_scenario_ref": "sc-env",
+            "result_scenario_name": "Env error",
+            "result_goal": "",
+            "result_trial_index": 1,
+            "result_outcome": "error",
+            "result_environment_error": True,
+            **metric_fields,
+        },
+        {
+            "id": "call-agent",
+            "result_scenario_ref": "sc-agent",
+            "result_scenario_name": "Agent error",
+            "result_goal": "",
+            "result_trial_index": 1,
+            "result_outcome": "error",
+            "result_environment_error": False,
+            **metric_fields,
+        },
+    ]
+    page = {"execution_rows": list(reversed(rows)), "rows": rows, "count": 2}
+    query = {
+        "page": 1,
+        "page_size": 25,
+        "sort_by": None,
+        "sort_dir": "desc",
+        "group_by": None,
+        "filters": {},
+    }
+    sp = scenario_page(page, query, [], ended=True)
+    by_key = {one["scenario_key"]: one for one in sp["scenarios"]}
+    assert by_key["sc-env"]["result"] == "not_scored"
+    assert by_key["sc-env"]["trials_scored"] == 0
+    assert by_key["sc-agent"]["result"] == "failed"
+    assert by_key["sc-agent"]["trials_scored"] == 1
+    assert sp["result_counts"]["not_scored"] == 1
+    assert sp["result_counts"]["failed"] == 1
+
+    facts = {
+        "call-env": {"trial_index": 1},
+        "call-agent": {"trial_index": 1},
+    }
+    values = {row["id"]: row for row in rows}
+    env_cmp = _scenario_result(["call-env"], facts, values, ended=True)
+    agent_cmp = _scenario_result(["call-agent"], facts, values, ended=True)
+    assert env_cmp["result"] == "not_scored"
+    assert env_cmp["trials_scored"] == 0
+    assert agent_cmp["result"] == "failed"
+    assert agent_cmp["trials_scored"] == 1

@@ -35,12 +35,14 @@ from simulate.services.run_call_match import (
     sub_goal_facet,
 )
 from simulate.services.run_reliability_v3 import (
+    FAILED_SCENARIO_OUTCOMES,
     cause_trial,
     run_ended,
     run_scenario_totals,
     scenario_counts,
     scenario_result,
     trial_cause,
+    verdict_outcome_for_row,
 )
 from simulate.services.run_results_v3 import (
     build_call_rows,
@@ -570,15 +572,17 @@ def _scenario_result(
         key=_trial_order,
     )
     outcomes = [(call["id"], values[call["id"]]["result_outcome"]) for call in ordered]
-    passed = sum(outcome == "passed" for _, outcome in outcomes)
+    verdict_outcomes = [verdict_outcome_for_row(values[call["id"]]) for call in ordered]
+    passed = verdict_outcomes.count("passed")
     return {
         "result": (
-            scenario_result((outcome for _, outcome in outcomes), ended=ended)
-            if outcomes
+            scenario_result(verdict_outcomes, ended=ended)
+            if verdict_outcomes
             else "not_run"
         ),
         "trials_passed": passed,
-        "trials_scored": passed + sum(outcome == "failed" for _, outcome in outcomes),
+        "trials_scored": passed
+        + sum(outcome in FAILED_SCENARIO_OUTCOMES for outcome in verdict_outcomes),
         "trials_run": len(outcomes),
         "cause_call": cause_trial(outcomes),
     }
@@ -891,7 +895,10 @@ def build_compare_page(
         # The run's scenarios by result over all their trials, as its runs list row.
         run_scenarios = scenario_counts(
             scenario_result(
-                (values[execution.id][call_id]["result_outcome"] for call_id in ids),
+                (
+                    verdict_outcome_for_row(values[execution.id][call_id])
+                    for call_id in ids
+                ),
                 ended=ended[execution.id],
             )
             for entry in scenario_rows.values()
