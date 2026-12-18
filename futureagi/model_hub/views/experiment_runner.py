@@ -1352,9 +1352,16 @@ class ExperimentRunner:
                 value_info = {}
             value_info["reason"] = value_info.get("data", {}).get("response")
             linked_trace_id = _resolve_row_trace_id(value_info, row_trace_id)
+            linked_root_span_id = _resolve_row_root_span_id(value_info)
             value_info["trace_id"] = linked_trace_id
+            if linked_root_span_id:
+                value_info["root_span_id"] = linked_root_span_id
             if isinstance(value_info.get("metadata"), dict):
                 value_info["metadata"].setdefault("trace_id", linked_trace_id)
+                if linked_root_span_id:
+                    value_info["metadata"].setdefault(
+                        "root_span_id", linked_root_span_id
+                    )
 
         except Exception as e:
             # Expected, handled validation failure (empty messages) is user
@@ -1367,6 +1374,11 @@ class ExperimentRunner:
             # if unsupported_exception:
             response = str(e)
             value_info = {"reason": str(e)}
+            if "row_trace_id" in locals() and row_trace_id:
+                value_info["trace_id"] = _resolve_row_trace_id(None, row_trace_id)
+                err_span_id = _resolve_row_root_span_id(None)
+                if err_span_id:
+                    value_info["root_span_id"] = err_span_id
             # else:
             #     response = get_error_message("FAILED_TO_PROCESS_ROW")
             #     value_info = {"reason": response}
@@ -1589,6 +1601,31 @@ def _resolve_row_trace_id(value_info, fallback_trace_id: str) -> str:
     return fallback_trace_id
 
 
+def _resolve_row_root_span_id(value_info) -> str | None:
+    """Return canonical 16-hex root_span_id for an executed experiment row if available."""
+    candidates = []
+    if isinstance(value_info, dict):
+        candidates.append(value_info.get("root_span_id"))
+        data_block = value_info.get("data")
+        if isinstance(data_block, dict):
+            candidates.append(data_block.get("root_span_id"))
+        meta_block = value_info.get("metadata")
+        if isinstance(meta_block, dict):
+            candidates.append(meta_block.get("root_span_id"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            return raw.strip()
+    try:
+        from opentelemetry import trace as otel_trace
+
+        span_ctx = otel_trace.get_current_span().get_span_context()
+        if span_ctx and span_ctx.is_valid and span_ctx.span_id:
+            return f"{int(span_ctx.span_id):016x}"
+    except (ImportError, AttributeError, ValueError, TypeError) as exc:
+        logger.debug("experiment_row_otel_span_id_unavailable", error=str(exc))
+    return None
+
+
 def _native_dispatch(
     experiment_id,
     context,
@@ -1732,9 +1769,14 @@ def _process_row_impl(
             value_info = {}
         value_info["reason"] = value_info.get("data", {}).get("response")
         linked_trace_id = _resolve_row_trace_id(value_info, row_trace_id)
+        linked_root_span_id = _resolve_row_root_span_id(value_info)
         value_info["trace_id"] = linked_trace_id
+        if linked_root_span_id:
+            value_info["root_span_id"] = linked_root_span_id
         if isinstance(value_info.get("metadata"), dict):
             value_info["metadata"].setdefault("trace_id", linked_trace_id)
+            if linked_root_span_id:
+                value_info["metadata"].setdefault("root_span_id", linked_root_span_id)
 
     except Exception as e:
         # Expected, handled validation failure (empty messages) is user
@@ -1747,6 +1789,11 @@ def _process_row_impl(
         # if unsupported_exception:
         response = str(e)
         value_info = {"reason": str(e)}
+        if "row_trace_id" in locals() and row_trace_id:
+            value_info["trace_id"] = _resolve_row_trace_id(None, row_trace_id)
+            err_span_id = _resolve_row_root_span_id(None)
+            if err_span_id:
+                value_info["root_span_id"] = err_span_id
         # else:
         #     response = get_error_message("FAILED_TO_PROCESS_ROW")
         #     value_info = {"reason": response}

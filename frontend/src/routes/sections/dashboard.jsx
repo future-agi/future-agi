@@ -65,6 +65,12 @@ const ExperimentData = lazyWithRetry(
 const ExperimentSummary = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentSummary"),
 );
+const ExperimentPaths = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/ExperimentPaths"),
+);
+const ExperimentTraces = lazyWithRetry(
+  () => import("src/sections/experiment-detail/traces/ExperimentTraces"),
+);
 const TaskCompare = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/TaskCompare"),
 );
@@ -1619,8 +1625,16 @@ export const dashboardRoutes = (
               element: <ExperimentData />,
             },
             {
+              path: "paths",
+              element: <ExperimentPaths />,
+            },
+            {
               path: "summary",
               element: <ExperimentSummary />,
+            },
+            {
+              path: "traces",
+              element: <ExperimentTraces />,
             },
           ],
         },
