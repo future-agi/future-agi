@@ -1186,7 +1186,7 @@ def _get_actual_value_for_key(
 
     def _resolve_transcript() -> str:
         if transcript_text_loader is not None:
-            return transcript_text_loader()
+            return str(transcript_text_loader())
         return _get_transcript_text(call)
 
     # Resolve special/built-in fields lazily so non-transcript keys never query transcripts.
