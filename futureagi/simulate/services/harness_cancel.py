@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from typing import Any, TypedDict
@@ -463,7 +463,9 @@ def _parse_retry_after(response: Any) -> float | None:
             retry_at = parsedate_to_datetime(text)
         except (TypeError, ValueError):
             return None
-        now = datetime.now(retry_at.tzinfo) if retry_at.tzinfo else datetime.now()
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        now = datetime.now(UTC)
         seconds = (retry_at - now).total_seconds()
     return max(0.0, min(seconds, _MAX_RETRY_AFTER_SECONDS))
 
@@ -496,10 +498,12 @@ def _vapi_get(
 ) -> Any:
     current_timeout = timeout
     for attempt in range(_RATE_LIMIT_MAX_RETRIES + 1):
-        kwargs: dict[str, Any] = {"headers": headers, "timeout": current_timeout}
         if params is not None:
-            kwargs["params"] = params
-        response = requests.get(url, **kwargs)
+            response = requests.get(
+                url, headers=headers, params=params, timeout=current_timeout
+            )
+        else:
+            response = requests.get(url, headers=headers, timeout=current_timeout)
         if getattr(response, "status_code", None) == 429:
             retry_after = _parse_retry_after(response)
             wait = (
