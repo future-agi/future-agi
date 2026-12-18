@@ -6152,6 +6152,78 @@ export const AgentccCapsDailyListResponse = zod.object({
   ),
 });
 
+export const agentccConnectLinksCreateBodyExternalUserIdMax = 256;
+
+export const agentccConnectLinksCreateBodyServerIdMax = 64;
+
+export const agentccConnectLinksCreateBodyReturnUrlMax = 2048;
+
+export const agentccConnectLinksCreateBodySuccessRedirectUriMax = 2048;
+
+export const AgentccConnectLinksCreateBody = zod.object({
+  external_user_id: zod
+    .string()
+    .max(agentccConnectLinksCreateBodyExternalUserIdMax)
+    .describe(
+      "Your own id for your end user: 1-128 characters of A-Z a-z 0-9 . _ : @ -. Opaque to Future AGI.",
+    ),
+  server_id: zod
+    .string()
+    .max(agentccConnectLinksCreateBodyServerIdMax)
+    .describe(
+      "One of the organization's MCP servers whose credential mode is per_user.",
+    ),
+  return_url: zod
+    .string()
+    .min(1)
+    .max(agentccConnectLinksCreateBodyReturnUrlMax)
+    .describe(
+      "Where the hosted page sends the browser that opens the link, with the connect proof in the URL fragment. Its origin (scheme, host and port) must equal one of the organization's registered return origins.",
+    ),
+  success_redirect_uri: zod
+    .string()
+    .max(agentccConnectLinksCreateBodySuccessRedirectUriMax)
+    .optional()
+    .describe(
+      "Where the hosted page sends the end user after connecting. Must equal one of the organization's allow-listed URLs.",
+    ),
+});
+
+/**
+ * The organization's backend confirms an opened link for the end user it
+signed in. Without this a forwarded link cannot complete a connection.
+ */
+export const AgentccConnectLinksConfirmCreateParams = zod.object({
+  link_id: zod.string(),
+});
+
+export const agentccConnectLinksConfirmCreateBodyExternalUserIdMax = 256;
+
+export const agentccConnectLinksConfirmCreateBodyConnectProofMax = 256;
+
+export const AgentccConnectLinksConfirmCreateBody = zod.object({
+  external_user_id: zod
+    .string()
+    .max(agentccConnectLinksConfirmCreateBodyExternalUserIdMax)
+    .describe(
+      "The end user this link was minted for, as your backend signed them in. A different id is refused.",
+    ),
+  connect_proof: zod
+    .string()
+    .min(1)
+    .max(agentccConnectLinksConfirmCreateBodyConnectProofMax)
+    .describe(
+      "The one-time proof the opening browser carried to your app in the return URL's fragment. Spent by a successful confirm.",
+    ),
+});
+
+export const AgentccConnectLinksConfirmCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    confirmed: zod.boolean(),
+  }),
+});
+
 /**
  * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
 catalog connector (including Instant Managed / ``managed_vendor`` providers)
@@ -7213,6 +7285,49 @@ export const AgentccEmailAlertsTestBody = zod.object({
     .min(agentccEmailAlertsTestBodyCooldownMinutesMin)
     .max(agentccEmailAlertsTestBodyCooldownMinutesMax)
     .optional(),
+});
+
+/**
+ * ``GET`` lists, ``DELETE`` revokes every connection of one end user
+(``?server_id=`` narrows to one server).
+ */
+export const AgentccEndUsersAccountsListParams = zod.object({
+  external_user_id: zod.string(),
+});
+
+export const AgentccEndUsersAccountsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    count: zod.number(),
+    page: zod.number(),
+    page_size: zod.number(),
+    results: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        external_user_id: zod.string().min(1),
+        server_id: zod.string().min(1),
+        status: zod.string().min(1),
+        connected_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+  }),
+});
+
+/**
+ * ``GET`` lists, ``DELETE`` revokes every connection of one end user
+(``?server_id=`` narrows to one server).
+ */
+export const AgentccEndUsersAccountsDeleteParams = zod.object({
+  external_user_id: zod.string(),
+});
+
+export const AgentccEndUsersAccountsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    revoked: zod.number(),
+    gateway_synced: zod.boolean(),
+    cleanup_pending: zod.boolean(),
+  }),
 });
 
 /**
@@ -8871,6 +8986,93 @@ export const AgentccGuardrailPoliciesApplyBody = zod.object({
     .optional(),
   applied_keys: zod.looseObject({}).optional(),
   applied_projects: zod.looseObject({}).optional(),
+});
+
+/**
+ * ``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``
+may name and the app's profile (website, logo, terms and privacy pages)
+its client shows a vendor. A ``PUT`` with no ``app`` keeps the stored
+profile; ``GET`` says whether there is a logo, never echoes it. An
+Owner's or Admin's org API key only, like the mint.
+ */
+
+export const AgentccHostedConnectSettingsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    return_origins: zod.array(zod.string().min(1)),
+    app: zod.object({
+      website: zod.string().min(1),
+      terms_url: zod.string().min(1),
+      privacy_url: zod.string().min(1),
+      has_logo: zod
+        .boolean()
+        .describe("Whether a logo is set. Its bytes are never echoed."),
+    }),
+  }),
+});
+
+/**
+ * ``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``
+may name and the app's profile (website, logo, terms and privacy pages)
+its client shows a vendor. A ``PUT`` with no ``app`` keeps the stored
+profile; ``GET`` says whether there is a logo, never echoes it. An
+Owner's or Admin's org API key only, like the mint.
+ */
+export const agentccHostedConnectSettingsUpdateBodyReturnOriginsMax = 20;
+
+export const AgentccHostedConnectSettingsUpdateBody = zod.object({
+  return_origins: zod
+    .array(zod.looseObject({}))
+    .max(agentccHostedConnectSettingsUpdateBodyReturnOriginsMax)
+    .describe(
+      "The origins a link's return_url may name: bare https origins (scheme, host, optional port; no path, query or userinfo).",
+    ),
+  app: zod
+    .object({
+      website: zod
+        .string()
+        .optional()
+        .describe(
+          "The app's website: an absolute https URL on a public host, at most 2048 characters, no userinfo or fragment. Its client's client_uri.",
+        ),
+      logo_png: zod
+        .string()
+        .optional()
+        .describe(
+          "The app's logo: a base64 PNG of at most 64 KiB, 16 to 1024 pixels on each side. Served from Future AGI as its client's logo_uri.",
+        ),
+      terms_url: zod
+        .string()
+        .optional()
+        .describe(
+          "The app's terms of service page (its client's tos_uri), the same kind of URL as website.",
+        ),
+      privacy_url: zod
+        .string()
+        .optional()
+        .describe(
+          "The app's privacy policy page (its client's policy_uri), the same kind of URL as website.",
+        ),
+    })
+    .optional()
+    .describe(
+      "The app's profile, shown on a vendor's consent page. Omitted: the stored profile stays. null or {}: it is cleared.",
+    ),
+});
+
+export const AgentccHostedConnectSettingsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    return_origins: zod.array(zod.string().min(1)),
+    app: zod.object({
+      website: zod.string().min(1),
+      terms_url: zod.string().min(1),
+      privacy_url: zod.string().min(1),
+      has_logo: zod
+        .boolean()
+        .describe("Whether a logo is set. Its bytes are never echoed."),
+    }),
+  }),
 });
 
 /**
@@ -188436,6 +188638,343 @@ export const UsageAdminInvoicePreviewCreateResponse = zod.object({
 });
 
 /**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksCreateBodySlugMax = 64;
+
+export const usageAdminPacksCreateBodyNameMax = 128;
+
+export const usageAdminPacksCreateBodyDescriptionDefault = ``;
+export const usageAdminPacksCreateBodyMonthlyPriceUsdDefault = `0.00`;
+export const usageAdminPacksCreateBodyStripePriceIdDefault = ``;
+export const usageAdminPacksCreateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksCreateBodyStripePriceEnvDefault = ``;
+export const usageAdminPacksCreateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksCreateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksCreateBodyEntitlementFlagsDefault = [];
+export const usageAdminPacksCreateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksCreateBodyEnterpriseOnlyFlagsDefault = [];
+export const usageAdminPacksCreateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksCreateBodyEligiblePlansDefault = [];
+export const usageAdminPacksCreateBodyIncludedInPlansItemMax = 32;
+
+export const usageAdminPacksCreateBodyIncludedInPlansDefault = [];
+export const usageAdminPacksCreateBodyMaxQuantityDefault = 1;
+
+export const usageAdminPacksCreateBodyIsActiveDefault = true;
+export const usageAdminPacksCreateBodyMetadataDefault = {};
+
+export const UsageAdminPacksCreateBody = zod.object({
+  slug: zod.string().min(1).max(usageAdminPacksCreateBodySlugMax),
+  name: zod.string().min(1).max(usageAdminPacksCreateBodyNameMax),
+  description: zod
+    .string()
+    .default(usageAdminPacksCreateBodyDescriptionDefault),
+  monthly_price_usd: zod
+    .string()
+    .default(usageAdminPacksCreateBodyMonthlyPriceUsdDefault),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksCreateBodyStripePriceIdMax)
+    .default(usageAdminPacksCreateBodyStripePriceIdDefault),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksCreateBodyStripePriceEnvMax)
+    .default(usageAdminPacksCreateBodyStripePriceEnvDefault),
+  entitlement_flags: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyEntitlementFlagsItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEntitlementFlagsDefault),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksCreateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEnterpriseOnlyFlagsDefault),
+  eligible_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyEligiblePlansItemMax),
+    )
+    .default(usageAdminPacksCreateBodyEligiblePlansDefault),
+  included_in_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksCreateBodyIncludedInPlansItemMax),
+    )
+    .default(usageAdminPacksCreateBodyIncludedInPlansDefault),
+  max_quantity: zod
+    .number()
+    .min(1)
+    .default(usageAdminPacksCreateBodyMaxQuantityDefault),
+  is_active: zod.boolean().default(usageAdminPacksCreateBodyIsActiveDefault),
+  metadata: zod
+    .record(zod.string(), zod.string())
+    .default(usageAdminPacksCreateBodyMetadataDefault),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksReadParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksUpdateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksUpdateBodyNameMax = 128;
+
+export const usageAdminPacksUpdateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksUpdateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksUpdateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksUpdateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksUpdateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksUpdateBodyIncludedInPlansItemMax = 32;
+
+export const UsageAdminPacksUpdateBody = zod.object({
+  name: zod.string().min(1).max(usageAdminPacksUpdateBodyNameMax).optional(),
+  description: zod.string().optional(),
+  monthly_price_usd: zod.string().optional(),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksUpdateBodyStripePriceIdMax)
+    .optional(),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksUpdateBodyStripePriceEnvMax)
+    .optional(),
+  entitlement_flags: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyEntitlementFlagsItemMax),
+    )
+    .optional(),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksUpdateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .optional(),
+  eligible_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyEligiblePlansItemMax),
+    )
+    .optional(),
+  included_in_plans: zod
+    .array(
+      zod.string().min(1).max(usageAdminPacksUpdateBodyIncludedInPlansItemMax),
+    )
+    .optional(),
+  max_quantity: zod.number().min(1).optional(),
+  is_active: zod.boolean().optional(),
+  metadata: zod.record(zod.string(), zod.string()).optional(),
+});
+
+export const UsageAdminPacksUpdateResponse = zod.object({
+  slug: zod.string().min(1),
+  name: zod.string().min(1),
+  description: zod.string(),
+  monthly_price_usd: zod.number(),
+  stripe_price_id: zod.string(),
+  stripe_price_env: zod.string(),
+  entitlement_flags: zod.array(zod.string().min(1)),
+  enterprise_only_flags: zod.array(zod.string().min(1)),
+  eligible_plans: zod.array(zod.string().min(1)),
+  included_in_plans: zod.array(zod.string().min(1)),
+  max_quantity: zod.number(),
+  is_active: zod.boolean(),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksPartialUpdateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksPartialUpdateBodyNameMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyStripePriceIdMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyStripePriceEnvMax = 128;
+
+export const usageAdminPacksPartialUpdateBodyEntitlementFlagsItemMax = 64;
+
+export const usageAdminPacksPartialUpdateBodyEnterpriseOnlyFlagsItemMax = 64;
+
+export const usageAdminPacksPartialUpdateBodyEligiblePlansItemMax = 32;
+
+export const usageAdminPacksPartialUpdateBodyIncludedInPlansItemMax = 32;
+
+export const UsageAdminPacksPartialUpdateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(usageAdminPacksPartialUpdateBodyNameMax)
+    .optional(),
+  description: zod.string().optional(),
+  monthly_price_usd: zod.string().optional(),
+  stripe_price_id: zod
+    .string()
+    .max(usageAdminPacksPartialUpdateBodyStripePriceIdMax)
+    .optional(),
+  stripe_price_env: zod
+    .string()
+    .max(usageAdminPacksPartialUpdateBodyStripePriceEnvMax)
+    .optional(),
+  entitlement_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEntitlementFlagsItemMax),
+    )
+    .optional(),
+  enterprise_only_flags: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEnterpriseOnlyFlagsItemMax),
+    )
+    .optional(),
+  eligible_plans: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyEligiblePlansItemMax),
+    )
+    .optional(),
+  included_in_plans: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(usageAdminPacksPartialUpdateBodyIncludedInPlansItemMax),
+    )
+    .optional(),
+  max_quantity: zod.number().min(1).optional(),
+  is_active: zod.boolean().optional(),
+  metadata: zod.record(zod.string(), zod.string()).optional(),
+});
+
+export const UsageAdminPacksPartialUpdateResponse = zod.object({
+  slug: zod.string().min(1),
+  name: zod.string().min(1),
+  description: zod.string(),
+  monthly_price_usd: zod.number(),
+  stripe_price_id: zod.string(),
+  stripe_price_env: zod.string(),
+  entitlement_flags: zod.array(zod.string().min(1)),
+  enterprise_only_flags: zod.array(zod.string().min(1)),
+  eligible_plans: zod.array(zod.string().min(1)),
+  included_in_plans: zod.array(zod.string().min(1)),
+  max_quantity: zod.number(),
+  is_active: zod.boolean(),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const UsageAdminPacksAssignCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageAdminPacksAssignCreateBodyOrganizationIdMax = 64;
+
+export const usageAdminPacksAssignCreateBodyPlanKeyDefault = ``;
+export const usageAdminPacksAssignCreateBodyPlanKeyMax = 32;
+
+export const usageAdminPacksAssignCreateBodyQuantityDefault = 1;
+
+export const usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdDefault = ``;
+export const usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdMax = 128;
+
+export const usageAdminPacksAssignCreateBodyBypassPlanEligibilityDefault = true;
+
+export const UsageAdminPacksAssignCreateBody = zod.object({
+  organization_id: zod
+    .string()
+    .min(1)
+    .max(usageAdminPacksAssignCreateBodyOrganizationIdMax),
+  plan_key: zod
+    .string()
+    .max(usageAdminPacksAssignCreateBodyPlanKeyMax)
+    .default(usageAdminPacksAssignCreateBodyPlanKeyDefault),
+  quantity: zod
+    .number()
+    .min(1)
+    .default(usageAdminPacksAssignCreateBodyQuantityDefault),
+  stripe_subscription_item_id: zod
+    .string()
+    .max(usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdMax)
+    .default(usageAdminPacksAssignCreateBodyStripeSubscriptionItemIdDefault),
+  bypass_plan_eligibility: zod
+    .boolean()
+    .default(usageAdminPacksAssignCreateBodyBypassPlanEligibilityDefault),
+});
+
+export const UsageAdminPacksAssignCreateResponse = zod.object({
+  id: zod.string().min(1),
+  organization_id: zod.string().min(1),
+  pack: zod.object({
+    slug: zod.string().min(1),
+    name: zod.string().min(1),
+    description: zod.string(),
+    monthly_price_usd: zod.number(),
+    stripe_price_id: zod.string(),
+    stripe_price_env: zod.string(),
+    entitlement_flags: zod.array(zod.string().min(1)),
+    enterprise_only_flags: zod.array(zod.string().min(1)),
+    eligible_plans: zod.array(zod.string().min(1)),
+    included_in_plans: zod.array(zod.string().min(1)),
+    max_quantity: zod.number(),
+    is_active: zod.boolean(),
+    metadata: zod.record(zod.string(), zod.string()),
+  }),
+  status: zod.string().min(1),
+  quantity: zod.number(),
+  stripe_subscription_item_id: zod.string(),
+  activated_at: zod.string().min(1),
+  canceled_at: zod.string().min(1),
+  metadata: zod.record(zod.string(), zod.string()),
+});
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const UsageAdminPacksAssignDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
  * List custom pricing tiers for an org.
  */
 
@@ -190809,6 +191348,95 @@ export const UsageV2NotificationsListResponse = zod.object({
       }),
     ),
   }),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const UsageV2PacksCreateBody = zod.looseObject({});
+
+export const UsageV2PacksCreateResponse = zod.object({
+  organization_id: zod.string().min(1),
+  slug: zod.string().min(1),
+  status: zod.string().min(1),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.
+ */
+export const UsageV2PacksAttachCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const usageV2PacksAttachCreateBodyQuantityDefault = 1;
+
+export const UsageV2PacksAttachCreateBody = zod.object({
+  quantity: zod
+    .number()
+    .min(1)
+    .default(usageV2PacksAttachCreateBodyQuantityDefault),
+});
+
+export const UsageV2PacksAttachCreateResponse = zod.object({
+  id: zod.string().min(1),
+  organization_id: zod.string().min(1),
+  pack: zod.object({
+    slug: zod.string().min(1),
+    name: zod.string().min(1),
+    description: zod.string(),
+    monthly_price_usd: zod.number(),
+    stripe_price_id: zod.string(),
+    stripe_price_env: zod.string(),
+    entitlement_flags: zod.array(zod.string().min(1)),
+    enterprise_only_flags: zod.array(zod.string().min(1)),
+    eligible_plans: zod.array(zod.string().min(1)),
+    included_in_plans: zod.array(zod.string().min(1)),
+    max_quantity: zod.number(),
+    is_active: zod.boolean(),
+    metadata: zod.record(zod.string(), zod.string()),
+  }),
+  status: zod.string().min(1),
+  quantity: zod.number(),
+  stripe_subscription_item_id: zod.string(),
+  activated_at: zod.string().min(1),
+  canceled_at: zod.string().min(1),
+  metadata: zod.record(zod.string(), zod.string()),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDetachCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+export const UsageV2PacksDetachCreateBody = zod.looseObject({});
+
+export const UsageV2PacksDetachCreateResponse = zod.object({
+  organization_id: zod.string().min(1),
+  slug: zod.string().min(1),
+  status: zod.string().min(1),
+  pack_flags: zod.record(zod.string(), zod.boolean()),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDetachDeleteParams = zod.object({
+  slug: zod.string(),
 });
 
 /**

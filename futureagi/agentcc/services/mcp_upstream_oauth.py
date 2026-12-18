@@ -90,8 +90,12 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
+from django.core import signing
+from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError, transaction
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from accounts.models import Organization, User
 from agentcc import mcp_features
@@ -106,6 +110,8 @@ from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.serializers.org_config import connector_catalog_ref
 from agentcc.services import (
     connector_icon,
+    connector_k2,
+    connector_org_app_oauth,
     mcp_oauth_cancellation,
     mcp_safe_fetch,
 )
@@ -335,6 +341,216 @@ def _callback_origin() -> str:
     """The scheme and host that serve the callback."""
     parts = urlsplit(callback_url())
     return urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+
+
+def hosted_callback_url() -> str:
+    """The redirect URI of an organization's own app's client (an end user's
+    hosted sign-in): ``/connect/callback/`` on the host that serves the
+    callback, a path that names no internal product. The same view answers it
+    as ``callback_url()``; every other client keeps that one."""
+    return _callback_origin() + HOSTED_CALLBACK_PATH
+
+
+# --- An organization's own app's client (hosted connect) ------------------------
+
+
+def app_label(org) -> str:
+    """The app's name as its end users know it, plain text on one line."""
+    return " ".join(str(org.display_name or org.name or "").split())
+
+
+def app_client_name(org) -> str:
+    """The app's name alone, trimmed to ``CLIENT_NAME_MAX``, so a vendor's
+    consent heading names only the app; just ``Future AGI`` for an app with
+    no name. That Future AGI runs the sign-in is said in the software
+    statement (``app_software_statement``), not in the name."""
+    app = app_label(org)
+    if not app:
+        return CLIENT_NAME
+    return app[:CLIENT_NAME_MAX].rstrip()
+
+
+def app_software_id(org) -> str:
+    """The app's client's ``software_id``: the same UUID for the organization
+    every time, whatever its name."""
+    return str(uuid.uuid5(_SOFTWARE_ID_NAMESPACE, str(org.pk)))
+
+
+def _b64url_json(value: dict) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def app_software_statement(org) -> str:
+    """The app's client's software statement (RFC 7591 section 2.3): a
+    compact JWS (HS256, keyed from the deployment's secret key with a salt of
+    its own) whose claims say Future AGI publishes the software (``iss``),
+    the app's ``software_id`` and its ``client_name``, so a vendor can show
+    "via Future AGI" beside the app's name. No issue time, expiry or token
+    id: the same app gets the same statement, so its metadata (and the
+    metadata digest) stays put between sign-ins until the app is renamed."""
+    claims = {
+        "iss": SOFTWARE_PUBLISHER,
+        "software_id": app_software_id(org),
+        "client_name": app_client_name(org),
+    }
+    signing_input = (
+        _b64url_json({"alg": "HS256", "typ": "JWT"}) + "." + _b64url_json(claims)
+    )
+    mac = salted_hmac(
+        _SOFTWARE_STATEMENT_SALT, signing_input, algorithm="sha256"
+    ).digest()
+    return signing_input + "." + base64.urlsafe_b64encode(mac).rstrip(b"=").decode()
+
+
+def _signed(value, salt: str) -> str:
+    """``value`` sealed with ``salt``, the same string every time: no
+    timestamp, so the mark URL and the CIMD client id an app's client is
+    known by (and the metadata digest over them) stay put between sign-ins."""
+    return signing.Signer(salt=salt).sign_object(value, compress=True)
+
+
+def _unsigned(signed, salt: str):
+    """What ``_signed`` sealed, or None for anything else."""
+    if not isinstance(signed, str) or not signed or len(signed) > _MAX_SIGNED_CHARS:
+        return None
+    try:
+        return signing.Signer(salt=salt).unsign_object(signed)
+    except (signing.BadSignature, ValueError):
+        return None
+
+
+def app_mark_url(org) -> str:
+    """The app's mark (its monogram), on the host that serves the callback:
+    the ``logo_uri`` a vendor's consent page shows. Signed, so the URL names
+    only an organization we made it for."""
+    return _callback_origin() + APP_MARK_PATH.format(
+        _signed(str(org.pk), _APP_MARK_SALT)
+    )
+
+
+def app_mark_org(signed) -> Organization | None:
+    """The organization an app mark URL was made for, or None."""
+    org_id = _unsigned(signed, _APP_MARK_SALT)
+    return _organization(org_id) if isinstance(org_id, str) else None
+
+
+def _organization(org_id: str) -> Organization | None:
+    try:
+        return Organization.objects.filter(pk=org_id).first()
+    except (ValueError, TypeError, ValidationError):
+        return None
+
+
+def app_logo_url(org, profile=None) -> str | None:
+    """The app's own logo, on the host that serves the callback, when its
+    profile has one (``hosted_connect.app_profile``; ``profile`` when the
+    caller read it already), else None. Signed, and naming a digest of the
+    logo's bytes: the same URL while the logo stays, a new one (and so new
+    client metadata) when it changes."""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    if profile is None:
+        profile = hosted_connect.app_profile(org)
+    raw = profile.get("logo_png")
+    if not raw:
+        return None
+    signed = _signed(
+        {"o": str(org.pk), "d": hosted_connect.logo_digest(raw)}, _APP_LOGO_SALT
+    )
+    return _callback_origin() + APP_LOGO_PATH.format(signed)
+
+
+def app_logo(signed) -> bytes | None:
+    """The PNG an ``app_logo_url`` names, while it is still the app's logo;
+    None for a URL we did not make, an organization that is gone, or a logo
+    since changed or removed."""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    payload = _unsigned(signed, _APP_LOGO_SALT)
+    if not isinstance(payload, dict):
+        return None
+    org_id, digest = payload.get("o"), payload.get("d")
+    if not isinstance(org_id, str) or not isinstance(digest, str):
+        return None
+    org = _organization(org_id)
+    if org is None:
+        return None
+    raw = hosted_connect.app_profile(org).get("logo_png")
+    if not raw or not hmac.compare_digest(hosted_connect.logo_digest(raw), digest):
+        return None
+    return raw  # type: ignore[no-any-return]
+
+
+def app_client_metadata(org, scopes=()) -> dict:
+    """The metadata an organization's own app's client is registered with
+    (DCR) or published under (CIMD), without ``client_id``: a public client
+    named for the app alone, with the software statement naming Future AGI
+    as the publisher, the scopes the sign-in asks for and the hosted callback
+    as its one redirect URI, and from the app's profile
+    (``hosted_connect.app_profile``):
+
+    - ``logo_uri``: its logo (``app_logo_url``) when it has one, else its
+      mark (``app_mark_url``);
+    - ``client_uri``: its website, only. With no website there is none: never
+      a return origin, the callback's, the console's or any host of ours;
+    - ``tos_uri`` and ``policy_uri``: its terms and privacy pages, when set.
+
+    Any change to these changes the metadata digest (``_ClientSpec.digest``),
+    so the app's registered client is registered again."""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    profile = hosted_connect.app_profile(org)
+    document = {
+        "client_name": app_client_name(org),
+        "redirect_uris": [hosted_callback_url()],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+        "logo_uri": app_logo_url(org, profile) or app_mark_url(org),
+        "software_id": app_software_id(org),
+        "software_statement": app_software_statement(org),
+    }
+    for key, name in (
+        ("client_uri", "website"),
+        ("tos_uri", "terms_url"),
+        ("policy_uri", "privacy_url"),
+    ):
+        if profile.get(name):
+            document[key] = profile[name]
+    if scopes:
+        document["scope"] = " ".join(scopes)
+    return document
+
+
+def app_client_metadata_url(org, scopes=()) -> str:
+    """An organization's own app's CIMD client id: its client metadata
+    document on the host that serves the callback. Signed: it names the
+    organization and the scopes the document lists (none when they would make
+    the URL too long to open again: each authorize request names its own)."""
+    signed = _signed({"o": str(org.pk), "s": " ".join(scopes)}, _APP_CLIENT_SALT)
+    if len(signed) > _MAX_SIGNED_CHARS:
+        signed = _signed({"o": str(org.pk), "s": ""}, _APP_CLIENT_SALT)
+    return _callback_origin() + APP_CLIENT_PATH.format(signed)
+
+
+def app_client_document(signed) -> dict | None:
+    """The client metadata document ``app_client_metadata_url`` names, with
+    that URL as its ``client_id``; None when the URL was not made by us or
+    the organization is gone."""
+    payload = _unsigned(signed, _APP_CLIENT_SALT)
+    if not isinstance(payload, dict):
+        return None
+    org_id, scope = payload.get("o"), payload.get("s")
+    if not isinstance(org_id, str) or not isinstance(scope, str):
+        return None
+    org = _organization(org_id)
+    if org is None:
+        return None
+    return {
+        "client_id": _callback_origin() + APP_CLIENT_PATH.format(signed),
+        **app_client_metadata(org, tuple(scope.split())),
+    }
 
 
 def mask_account(value) -> str:
@@ -767,7 +983,7 @@ def endpoint_of(meta: dict, name: str, issuer: str, *, required=False) -> str:
 
 
 def choose_client(
-    org: Organization, server_id: str, found: Discovery
+    org: Organization, server_id: str, found: Discovery, *, hosted: bool = False
 ) -> connect_clients.Client:
     """The client the connect identifies itself with: the org's own or the
     platform's (``mcp_connect_clients.choose``), else our client metadata
@@ -795,7 +1011,9 @@ def choose_client(
         return chosen
     if found.cimd_supported:
         return connect_clients.Client(
-            client_metadata_url(),
+            app_client_metadata_url(org, found.scopes)
+            if hosted
+            else client_metadata_url(),
             AgentccMCPConnectState.ClientKind.CIMD,
         )
     if found.registration_endpoint:
@@ -803,7 +1021,7 @@ def choose_client(
             _registered_client(
                 found,
                 bound=(org, server_id),
-                spec=None,
+                spec=_app_spec(org, found) if hosted else None,
             ),
             AgentccMCPConnectState.ClientKind.DCR,
         )
@@ -840,6 +1058,12 @@ class _ClientSpec:
 def _shared_spec() -> _ClientSpec:
     metadata = {k: v for k, v in client_metadata().items() if k != "client_id"}
     return _ClientSpec(callback_url(), metadata)
+
+
+def _app_spec(org, found: Discovery) -> _ClientSpec:
+    return _ClientSpec(
+        hosted_callback_url(), app_client_metadata(org, found.scopes), org
+    )
 
 
 def _registered_row(found: Discovery, spec: _ClientSpec):
@@ -1179,7 +1403,11 @@ def _client_the_vendor_knows(
         connect_clients.ORG,
     ):
         return client
-    spec = _shared_spec()
+    spec = (
+        _app_spec(org, found)
+        if hosted and client.kind == AgentccMCPConnectState.ClientKind.DCR
+        else _shared_spec()
+    )
     if not _client_refused(found, client, spec.redirect_uri):
         return client
     name = _vendor_name(server_id)
@@ -1282,7 +1510,22 @@ def start(
     )
 
 
-def _sign_in_client(org, server_id, entry, server_url, *, shared: bool):
+def _redirect_for(client: connect_clients.Client, *, hosted: bool) -> str:
+    """The redirect URI a sign-in with ``client`` names: the hosted callback
+    for an organization's own app's client (an end user's sign-in with our
+    metadata document or a registered client), ``callback_url()`` for every
+    other client."""
+    if hosted and client.kind in (
+        AgentccMCPConnectState.ClientKind.CIMD,
+        AgentccMCPConnectState.ClientKind.DCR,
+    ):
+        return hosted_callback_url()
+    return callback_url()
+
+
+def _sign_in_client(
+    org, server_id, entry, server_url, *, shared: bool, hosted: bool = False
+):
     """Discover authorization server and choose client for ``server_url``."""
     from agentcc.services import microsoft_connect_gate as microsoft
 
@@ -1294,9 +1537,73 @@ def _sign_in_client(org, server_id, entry, server_url, *, shared: bool):
     microsoft.require_microsoft_connect_enabled(
         entry, server_id=server_id, issuer=found.issuer
     )
-    client = choose_client(org, server_id, found)
-    client = _client_the_vendor_knows(org, server_id, found, client)
-    return found, client, False, callback_url()
+    client = choose_client(org, server_id, found, hosted=hosted)
+    client = _client_the_vendor_knows(org, server_id, found, client, hosted=hosted)
+    redirect_uri = _redirect_for(client, hosted=hosted)
+    return found, client, False, redirect_uri
+
+
+def end_user_uses_app_client(org: Organization, server_id: str) -> bool:
+    """If sign-in succeeds, can it only use the app's CIMD/DCR identity?
+
+    A page load must not contact the vendor. Declared sign-ins always use a
+    pre-registered client. Otherwise reuse the POST's local client-selection
+    rule: discovery can disallow public registration, but cannot turn either
+    public method into a confidential client.
+    """
+    entry = server_entry(org.pk, server_id) or {}
+    if connector_k2.pilot(
+        entry
+    ) is not None or connector_org_app_oauth.is_org_app_server(entry):
+        return False
+    try:
+        return (
+            connect_clients.choose(
+                org, server_id, entry, cimd=True, dcr=True, auth_methods=None
+            )
+            is None
+        )
+    except ConnectorOAuthClientError:
+        return False
+
+
+def start_end_user(org: Organization, link) -> StartResult:
+    """Begin a connect for the end user of ``link`` (an opened, confirmed
+    hosted connect link), the same connect as a person's: discovery, client
+    choice and the callback are shared, the principal differs. The caller has
+    checked the link and its browser. Raises ``ConnectRefused`` before
+    anything is stored when the server is no longer connectable."""
+    from agentcc.services import microsoft_connect_gate as microsoft
+
+    server_id = link.server_id
+    if mcp_features.hidden_server(org.pk, server_id):
+        raise ConnectRefused("not_found", "Not found.", 404)
+    entry = server_entry(org.pk, server_id, include_hidden=True)
+    microsoft.require_microsoft_connect_enabled(entry, server_id=server_id)
+    if not microsoft.platform_allowed(entry, server_id=server_id):
+        try:
+            connect_clients.choose(
+                org, server_id, entry or {}, cimd=False, dcr=False, auth_methods=None
+            )
+        except ConnectorOAuthClientError as refused:
+            raise ConnectRefused(refused.code, str(refused), 409) from None
+    server_url = per_user_server_url(org.pk, server_id)
+    found, client, org_only, redirect_uri = _sign_in_client(
+        org, server_id, entry, server_url, shared=False, hosted=True
+    )
+    return _begin(
+        org,
+        None,
+        server_id,
+        server_url,
+        found,
+        client,
+        AgentccMCPConnectState.Mode.END_USER,
+        org_only=org_only,
+        end_user=link.end_user,
+        link=link,
+        redirect_uri=redirect_uri,
+    )
 
 
 def _shared_start(org, user, server_id: str, binding) -> str:
@@ -1371,6 +1678,8 @@ def _begin(
     *,
     org_only=False,
     shared_generation=None,
+    end_user=None,
+    link=None,
     redirect_uri=None,
     console_entry=None,
 ) -> StartResult:
@@ -1379,7 +1688,9 @@ def _begin(
     ``callback_url()``), and the code is exchanged with that one."""
     # State creation, Disconnect and publication use the same org authority.
     lock_org(org.pk)
-    if mode == shared_account.USER:
+    if mode == AgentccMCPConnectState.Mode.END_USER:
+        generation = 0
+    elif mode == shared_account.USER:
         generation = mcp_oauth_cancellation.current(org.pk, user.pk, server_id)
     else:
         generation = mcp_oauth_cancellation.current_shared(org.pk, server_id)
@@ -1390,33 +1701,45 @@ def _begin(
     verifier = secrets.token_urlsafe(48)
     state = secrets.token_urlsafe(32)
     cookie = secrets.token_urlsafe(32)
-    current = server_entry(org.pk, server_id)
-    if current is None or console_entry is None:
-        raise ConnectRefused("server_changed", "sign-in setup changed", 409)
-    server_binding = _console_server_binding(current)
-    if (
-        console_entry.get("url") != server_url
-        or _console_server_binding(console_entry) != server_binding
-    ):
-        raise ConnectRefused("server_changed", "sign-in setup changed", 409)
-    app_id, _ = _catalog_callback_app(current)
-    cookie = f"{cookie}.{server_binding}.{app_id}"
+    if mode != AgentccMCPConnectState.Mode.END_USER:
+        current = server_entry(org.pk, server_id)
+        if current is None or console_entry is None:
+            raise ConnectRefused("server_changed", "sign-in setup changed", 409)
+        server_binding = _console_server_binding(current)
+        if (
+            console_entry.get("url") != server_url
+            or _console_server_binding(console_entry) != server_binding
+        ):
+            raise ConnectRefused("server_changed", "sign-in setup changed", 409)
+        app_id, _ = _catalog_callback_app(current)
+        # The stored hash authenticates the nonce and start binding together.
+        # The browser cannot substitute a server binding or app without it.
+        cookie = f"{cookie}.{server_binding}.{app_id}"
     challenge = (
         base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
         .rstrip(b"=")
         .decode()
     )
     now = timezone.now()
-    AgentccMCPConnectState.objects.filter(
-        organization=org, user=user, expires_at__lt=now
-    ).delete()
+    if end_user is None:
+        AgentccMCPConnectState.objects.filter(
+            organization=org, user=user, expires_at__lt=now
+        ).delete()
+    else:
+        # One connect in flight per link: a Continue pressed again replaces it.
+        AgentccMCPConnectState.objects.filter(link=link).delete()
+        AgentccMCPConnectState.objects.filter(
+            organization=org, end_user=end_user, expires_at__lt=now
+        ).delete()
     row = AgentccMCPConnectState.objects.create(
         organization=org,
         user=user,
+        end_user=end_user,
+        link=link,
         server_id=server_id,
         state_hash=_hash(state),
         cookie_hash=_hash(cookie),
-        individual_authenticated=True,
+        individual_authenticated=end_user is None,
         cancellation_generation=generation,
         encrypted_verifier=encrypt_token(verifier),
         issuer=found.issuer,
@@ -1451,6 +1774,7 @@ def _begin(
         "mcp_connect_started",
         org_id=str(org.pk),
         user_id=str(user.pk) if user is not None else "",
+        end_user_id=str(end_user.pk) if end_user is not None else "",
         server_id=server_id,
         connect_id=str(row.pk),
         client_kind=client.kind,
@@ -1527,40 +1851,55 @@ def complete(params, cookies) -> CompleteResult:
 
 
 def _complete_consumed(row, params, cookies, name):
-    result_for = _result_for(row.server_id, name)
+    if row.mode == AgentccMCPConnectState.Mode.END_USER:
+        organization = row.organization
+        identity = server_identity(row.organization_id, row.server_id)
+        done = _result_for(
+            row.server_id,
+            name,
+            end_user_org=organization.display_name or organization.name,
+            return_to=_end_user_return(row),
+            end_user_server=identity.name,
+            end_user_icon=identity.icon,
+        )
+    else:
+        done = _result_for(row.server_id, name)
     if timezone.now() >= row.expires_at:
-        return result_for(False, "expired")
+        return done(False, "expired")
     cookie = cookies.get(name)
     if not isinstance(cookie, str) or not hmac.compare_digest(
         _hash(cookie), row.cookie_hash
     ):
-        return result_for(False, "browser_mismatch")
-    if (refusal := _console_callback_refusal(row)) is not None:
-        return result_for(False, refusal)
-    _, _, snapshot = cookie.partition(".")
-    server_binding, _, bound_app_id = snapshot.partition(".")
+        return done(False, "browser_mismatch")
+    hosted = row.mode == AgentccMCPConnectState.Mode.END_USER
+    if not hosted:
+        if (refusal := _console_callback_refusal(row)) is not None:
+            return done(False, refusal)
+        _, _, snapshot = cookie.partition(".")
+        server_binding, _, bound_app_id = snapshot.partition(".")
+        result_for = done
 
-    def done(ok, reason, *, stored=False):
-        entry = _console_attempt_entry(row, server_binding, mode=row.mode)
-        if stored and entry is None:
-            return result_for(False, "server_changed")
-        app_id, app_name = _catalog_callback_app(entry)
-        if app_id != bound_app_id:
-            app_id, app_name = "", ""
-        return replace(
-            result_for(ok, reason),
-            stored=stored,
-            app_id=app_id,
-            app_name=app_name,
-            account_mode=row.mode,
-        )
+        def done(ok, reason, *, stored=False):
+            entry = _console_attempt_entry(row, server_binding, mode=row.mode)
+            if stored and entry is None:
+                return result_for(False, "server_changed")
+            app_id, app_name = _catalog_callback_app(entry)
+            if app_id != bound_app_id:
+                app_id, app_name = "", ""
+            return replace(
+                result_for(ok, reason),
+                stored=stored,
+                app_id=app_id,
+                app_name=app_name,
+                account_mode=row.mode,
+            )
 
     if params.get("error") in _CLIENT_ERRORS:
         return done(False, "client_refused")
-    if params.get("error") == "access_denied":
+    if not hosted and params.get("error") == "access_denied":
         return done(False, "access_denied")
     if params.get("error"):
-        return done(False, "denied")
+        return done(False, "denied", end_user_retry=_end_user_retry(row, cookies))
     iss = params.get("iss")
     if (row.iss_required and not iss) or (
         iss and iss.rstrip("/") != row.issuer.rstrip("/")
@@ -1570,6 +1909,8 @@ def _complete_consumed(row, params, cookies, name):
     if not isinstance(code, str) or not code:
         return done(False, "invalid_response")
     org, user = row.organization, row.user
+    if hosted:
+        return _complete_end_user(row, code, done)
     is_shared = row.mode == shared_account.SHARED
     if _console_attempt_entry(row, server_binding, mode=row.mode) is None:
         return result_for(False, "server_changed")
@@ -1695,8 +2036,186 @@ def _store_shared(row: AgentccMCPConnectState, tokens: _Tokens):
     return credential, "" if gateway_synced else "gateway_unreachable"
 
 
-def _result_for(server_id: str, name: str):
-    def done(ok: bool, reason: str) -> CompleteResult:
+def _complete_end_user(row, code, done):
+    """An end user's callback: the developer's backend must have confirmed
+    the connection, and the link connects once. The link is spent before the
+    code is exchanged, so a failed exchange needs a new link, never a replay."""
+    org, link = row.organization, row.link
+    now = timezone.now()
+    if (
+        link is None
+        or link.end_user_id != row.end_user_id
+        or link.organization_id != row.organization_id
+        or link.server_id != row.server_id
+        or link.expires_at <= now
+    ):
+        return done(False, "expired")
+    if link.confirmed_at is None:
+        return done(False, "confirm_required")
+    try:
+        url = per_user_server_url(org.pk, row.server_id)
+    except ConnectRefused:
+        return done(False, "server_changed")
+    if origin_of(url) != row.origin:
+        return done(False, "server_changed")
+    spent = (
+        type(link)
+        .objects.filter(
+            pk=link.pk, completed_at__isnull=True, confirmed_at__isnull=False
+        )
+        .update(completed_at=now)
+    )
+    if spent != 1:
+        return done(False, "invalid_state")
+    tokens, reason = _exchange_code(row, code, org)
+    if tokens is None:
+        return done(False, reason)
+    credential = _store_end_user_tokens(row, tokens)
+    account = _end_user_account(tokens, row)
+    gateway_credentials.purge(
+        str(org.pk),
+        row.server_id,
+        None,
+        end_user_id=row.end_user.external_user_id,
+    )
+    logger.info(
+        "mcp_connect_completed",
+        org_id=str(org.pk),
+        end_user_id=str(row.end_user_id),
+        server_id=row.server_id,
+        credential_id=str(credential.pk),
+        version=credential.version,
+        mode=row.mode,
+    )
+    return done(True, "connected", end_user_account=account)
+
+
+def _end_user_account(tokens: _Tokens, row) -> str:
+    """The end user's account at the vendor, masked (``mask_account``), from
+    the ID token the token response carried, or "". Never raises."""
+    if tokens.id_token is None:
+        return ""
+    try:
+        claims = _id_token_claims(tokens.id_token.reveal())
+        if claims is None:
+            return ""
+        iss, aud = claims.get("iss"), claims.get("aud")
+        audience = aud if isinstance(aud, list) else [aud]
+        if (
+            not isinstance(iss, str)
+            or iss.rstrip("/") != row.issuer.rstrip("/")
+            or row.client_id not in audience
+        ):
+            return ""
+        for name in ("email", "preferred_username"):
+            value = claims.get(name)
+            if isinstance(value, str) and value:
+                return mask_account(value)
+    except Exception:  # noqa: BLE001 - a page never fails for a display hint
+        return ""
+    return ""
+
+
+def _id_token_claims(token) -> dict | None:
+    """The payload of a compact JWT, unverified, or None when it is not one."""
+    if not isinstance(token, str) or len(token) > MAX_ID_TOKEN_CHARS:
+        return None
+    parts = token.split(".")
+    if len(parts) != 3 or not parts[1]:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
+        claims = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return claims if isinstance(claims, dict) else None
+
+
+def _end_user_retry(row, cookies) -> str:
+    """Where an end user who declined at the vendor may try again: the hosted
+    continue page's path while their link can still go on there, else ""."""
+    if row.mode != AgentccMCPConnectState.Mode.END_USER or row.link_id is None:
+        return ""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    try:
+        link = hosted_connect.continue_link(row.organization_id, row.link_id, cookies)
+        return reverse(
+            "agentcc-hosted-connect-continue",
+            kwargs={"org_id": str(link.organization_id), "link_id": str(link.pk)},
+        )
+    except (hosted_connect.LinkInvalid, NoReverseMatch):
+        return ""
+
+
+def _store_end_user_tokens(row, tokens: _Tokens) -> AgentccMCPCredential:
+    """Store the end user's grant as a vault row with scope ``end_user`` (user
+    NULL), replacing its current one for this server."""
+    fields = {
+        "kind": Kind.OAUTH,
+        "header_name": "",
+        "encrypted_secret": encrypt_token(tokens.access.reveal()),
+        "encrypted_refresh": encrypt_token(tokens.refresh.reveal())
+        if tokens.refresh
+        else None,
+        "token_expires_at": tokens.expires_at,
+        "oauth_issuer": row.issuer,
+        "oauth_client_id": row.client_id,
+        "oauth_resource": row.resource,
+        "oauth_org_only": row.org_only,
+        "scopes": list(tokens.scopes or row.scopes),
+        "origin": row.origin,
+    }
+    with transaction.atomic():
+        lock_org(row.organization_id)
+        current = (
+            AgentccMCPCredential.objects.select_for_update()
+            .filter(
+                organization_id=row.organization_id,
+                server_id=row.server_id,
+                scope=Scope.END_USER,
+                end_user_id=row.end_user_id,
+                account_label="",
+                status=Status.ACTIVE,
+            )
+            .first()
+        )
+        if current is not None:
+            for name, value in fields.items():
+                setattr(current, name, value)
+            current.version += 1
+            current.rotated_at = timezone.now()
+            current.save(update_fields=[*fields, "version", "rotated_at"])
+            return current
+        return AgentccMCPCredential.objects.create(
+            organization_id=row.organization_id,
+            server_id=row.server_id,
+            scope=Scope.END_USER,
+            end_user_id=row.end_user_id,
+            status=Status.ACTIVE,
+            **fields,
+        )
+
+
+def _end_user_return(row) -> str:
+    """Where the end user's app wants them back (``hosted_connect.
+    app_return_url``): "" when none is registered."""
+    from agentcc.services import hosted_connect  # noqa: PLC0415 - imports this module
+
+    return hosted_connect.app_return_url(row.link)
+
+
+def _result_for(
+    server_id: str,
+    name: str,
+    end_user_org: str = "",
+    return_to: str = "",
+    end_user_server: str = "",
+    end_user_icon: dict | None = None,
+):
+    def done(
+        ok: bool, reason: str, *, end_user_account="", end_user_retry=""
+    ) -> CompleteResult:
         if not ok:
             logger.warning("mcp_connect_refused", server_id=server_id, reason=reason)
         return CompleteResult(
@@ -1704,6 +2223,12 @@ def _result_for(server_id: str, name: str):
             reason,
             server_id=server_id,
             cookie_name=name,
+            end_user_org=end_user_org,
+            return_to=return_to,
+            end_user_server=end_user_server,
+            end_user_icon=end_user_icon,
+            end_user_account=end_user_account,
+            end_user_retry=end_user_retry,
         )
 
     return done

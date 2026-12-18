@@ -97,6 +97,7 @@ import type {
   AdminInvoiceGenerateResponseApi,
   AdminInvoicePreviewResponseApi,
   AdminInvoiceRequestApi,
+  AdminOrgPackAssignApi,
   AdminPricingListResponseApi,
   AdminPricingMutationRequestApi,
   AdminPricingMutationResponseApi,
@@ -378,6 +379,9 @@ import type {
   BestOfCreatedResponseApi,
   BestOfReadResponseApi,
   BestOfWriteApi,
+  BillingPackCreateApi,
+  BillingPackDefinitionResponseApi,
+  BillingPackUpdateApi,
   BillingPortalResponseApi,
   BoardDeletedResponseApi,
   BoardErrorResponseApi,
@@ -706,6 +710,8 @@ import type {
   EmbeddingsResponseApi,
   EmptyApi,
   EmptyRequestApi,
+  EndUserConnectionPageResponseApi,
+  EndUserConnectionsRevokedResponseApi,
   EndpointCreateRequestApi,
   EndpointUpdateRequestApi,
   EnterpriseHeartbeatResponseApi,
@@ -1128,6 +1134,12 @@ import type {
   HeartbeatApi,
   HostUpdateStatusErrorApi,
   HostUpdateStatusResponseApi,
+  HostedConnectConfirmRequestApi,
+  HostedConnectConfirmResponseApi,
+  HostedConnectLinkRequestApi,
+  HostedConnectLinkResponseApi,
+  HostedConnectSettingsApi,
+  HostedConnectSettingsResponseApi,
   HuggingFaceAddRowsRequestApi,
   HuggingFaceDatasetConfigRequestApi,
   HuggingFaceDatasetConfigResponseApi,
@@ -1639,6 +1651,11 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgPackAttachApi,
+  OrgPackAttachResponseApi,
+  OrgPackDetachRequestApi,
+  OrgPackDetachResponseApi,
+  OrgPackResponseApi,
   OrgTwoFactorAffectedKeysResponseApi,
   OrgTwoFactorPolicyApi,
   OrgTwoFactorPolicyResponseApi,
@@ -15789,6 +15806,133 @@ export const agentccCapsDailyList = async (
   );
 };
 
+export type agentccConnectLinksCreateResponse201 = {
+  data: HostedConnectLinkResponseApi;
+  status: 201;
+};
+
+export type agentccConnectLinksCreateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccConnectLinksCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectLinksCreateResponse429 = {
+  data: AgentccErrorResponseApi;
+  status: 429;
+};
+
+export type agentccConnectLinksCreateResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccConnectLinksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 429 | 503>;
+};
+
+export type agentccConnectLinksCreateResponseSuccess =
+  agentccConnectLinksCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectLinksCreateResponseError = (
+  | agentccConnectLinksCreateResponse400
+  | agentccConnectLinksCreateResponse403
+  | agentccConnectLinksCreateResponse429
+  | agentccConnectLinksCreateResponse503
+  | agentccConnectLinksCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectLinksCreateResponse =
+  | agentccConnectLinksCreateResponseSuccess
+  | agentccConnectLinksCreateResponseError;
+
+export const getAgentccConnectLinksCreateUrl = () => {
+  return `/agentcc/connect-links/`;
+};
+
+export const agentccConnectLinksCreate = async (
+  hostedConnectLinkRequestApi: HostedConnectLinkRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectLinksCreateResponse> => {
+  return apiMutator<agentccConnectLinksCreateResponse>(
+    getAgentccConnectLinksCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(hostedConnectLinkRequestApi),
+    },
+  );
+};
+
+export type agentccConnectLinksConfirmCreateResponse200 = {
+  data: HostedConnectConfirmResponseApi;
+  status: 200;
+};
+
+export type agentccConnectLinksConfirmCreateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccConnectLinksConfirmCreateResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccConnectLinksConfirmCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 404>;
+};
+
+export type agentccConnectLinksConfirmCreateResponseSuccess =
+  agentccConnectLinksConfirmCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccConnectLinksConfirmCreateResponseError = (
+  | agentccConnectLinksConfirmCreateResponse403
+  | agentccConnectLinksConfirmCreateResponse404
+  | agentccConnectLinksConfirmCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccConnectLinksConfirmCreateResponse =
+  | agentccConnectLinksConfirmCreateResponseSuccess
+  | agentccConnectLinksConfirmCreateResponseError;
+
+export const getAgentccConnectLinksConfirmCreateUrl = (linkId: string) => {
+  return `/agentcc/connect-links/${linkId}/confirm/`;
+};
+
+/**
+ * The organization's backend confirms an opened link for the end user it
+signed in. Without this a forwarded link cannot complete a connection.
+ */
+export const agentccConnectLinksConfirmCreate = async (
+  linkId: string,
+  hostedConnectConfirmRequestApi: HostedConnectConfirmRequestApi,
+  options?: RequestInit,
+): Promise<agentccConnectLinksConfirmCreateResponse> => {
+  return apiMutator<agentccConnectLinksConfirmCreateResponse>(
+    getAgentccConnectLinksConfirmCreateUrl(linkId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(hostedConnectConfirmRequestApi),
+    },
+  );
+};
+
 export type agentccConnectorsAppsAddCreateResponse200 = {
   data: ConnectorAddResponseApi;
   status: 200;
@@ -17768,6 +17912,132 @@ export const agentccEmailAlertsTest = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccEmailAlertApi),
+    },
+  );
+};
+
+export type agentccEndUsersAccountsListResponse200 = {
+  data: EndUserConnectionPageResponseApi;
+  status: 200;
+};
+
+export type agentccEndUsersAccountsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccEndUsersAccountsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccEndUsersAccountsListResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccEndUsersAccountsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccEndUsersAccountsListResponseSuccess =
+  agentccEndUsersAccountsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccEndUsersAccountsListResponseError = (
+  | agentccEndUsersAccountsListResponse400
+  | agentccEndUsersAccountsListResponse403
+  | agentccEndUsersAccountsListResponse404
+  | agentccEndUsersAccountsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccEndUsersAccountsListResponse =
+  | agentccEndUsersAccountsListResponseSuccess
+  | agentccEndUsersAccountsListResponseError;
+
+export const getAgentccEndUsersAccountsListUrl = (externalUserId: string) => {
+  return `/agentcc/end-users/${externalUserId}/accounts/`;
+};
+
+/**
+ * ``GET`` lists, ``DELETE`` revokes every connection of one end user
+(``?server_id=`` narrows to one server).
+ */
+export const agentccEndUsersAccountsList = async (
+  externalUserId: string,
+  options?: RequestInit,
+): Promise<agentccEndUsersAccountsListResponse> => {
+  return apiMutator<agentccEndUsersAccountsListResponse>(
+    getAgentccEndUsersAccountsListUrl(externalUserId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccEndUsersAccountsDeleteResponse200 = {
+  data: EndUserConnectionsRevokedResponseApi;
+  status: 200;
+};
+
+export type agentccEndUsersAccountsDeleteResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccEndUsersAccountsDeleteResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccEndUsersAccountsDeleteResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccEndUsersAccountsDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404>;
+};
+
+export type agentccEndUsersAccountsDeleteResponseSuccess =
+  agentccEndUsersAccountsDeleteResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccEndUsersAccountsDeleteResponseError = (
+  | agentccEndUsersAccountsDeleteResponse400
+  | agentccEndUsersAccountsDeleteResponse403
+  | agentccEndUsersAccountsDeleteResponse404
+  | agentccEndUsersAccountsDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccEndUsersAccountsDeleteResponse =
+  | agentccEndUsersAccountsDeleteResponseSuccess
+  | agentccEndUsersAccountsDeleteResponseError;
+
+export const getAgentccEndUsersAccountsDeleteUrl = (externalUserId: string) => {
+  return `/agentcc/end-users/${externalUserId}/accounts/`;
+};
+
+/**
+ * ``GET`` lists, ``DELETE`` revokes every connection of one end user
+(``?server_id=`` narrows to one server).
+ */
+export const agentccEndUsersAccountsDelete = async (
+  externalUserId: string,
+  options?: RequestInit,
+): Promise<agentccEndUsersAccountsDeleteResponse> => {
+  return apiMutator<agentccEndUsersAccountsDeleteResponse>(
+    getAgentccEndUsersAccountsDeleteUrl(externalUserId),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
@@ -20289,6 +20559,121 @@ export const agentccGuardrailPoliciesApply = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccGuardrailPolicyApi),
+    },
+  );
+};
+
+export type agentccHostedConnectSettingsListResponse200 = {
+  data: HostedConnectSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccHostedConnectSettingsListResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccHostedConnectSettingsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 403>;
+};
+
+export type agentccHostedConnectSettingsListResponseSuccess =
+  agentccHostedConnectSettingsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccHostedConnectSettingsListResponseError = (
+  | agentccHostedConnectSettingsListResponse403
+  | agentccHostedConnectSettingsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccHostedConnectSettingsListResponse =
+  | agentccHostedConnectSettingsListResponseSuccess
+  | agentccHostedConnectSettingsListResponseError;
+
+export const getAgentccHostedConnectSettingsListUrl = () => {
+  return `/agentcc/hosted-connect-settings/`;
+};
+
+/**
+ * ``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``
+may name and the app's profile (website, logo, terms and privacy pages)
+its client shows a vendor. A ``PUT`` with no ``app`` keeps the stored
+profile; ``GET`` says whether there is a logo, never echoes it. An
+Owner's or Admin's org API key only, like the mint.
+ */
+export const agentccHostedConnectSettingsList = async (
+  options?: RequestInit,
+): Promise<agentccHostedConnectSettingsListResponse> => {
+  return apiMutator<agentccHostedConnectSettingsListResponse>(
+    getAgentccHostedConnectSettingsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccHostedConnectSettingsUpdateResponse200 = {
+  data: HostedConnectSettingsResponseApi;
+  status: 200;
+};
+
+export type agentccHostedConnectSettingsUpdateResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccHostedConnectSettingsUpdateResponse403 = {
+  data: AgentccErrorResponseApi;
+  status: 403;
+};
+
+export type agentccHostedConnectSettingsUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403>;
+};
+
+export type agentccHostedConnectSettingsUpdateResponseSuccess =
+  agentccHostedConnectSettingsUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccHostedConnectSettingsUpdateResponseError = (
+  | agentccHostedConnectSettingsUpdateResponse400
+  | agentccHostedConnectSettingsUpdateResponse403
+  | agentccHostedConnectSettingsUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccHostedConnectSettingsUpdateResponse =
+  | agentccHostedConnectSettingsUpdateResponseSuccess
+  | agentccHostedConnectSettingsUpdateResponseError;
+
+export const getAgentccHostedConnectSettingsUpdateUrl = () => {
+  return `/agentcc/hosted-connect-settings/`;
+};
+
+/**
+ * ``GET`` reads and ``PUT`` replaces the origins a link's ``return_url``
+may name and the app's profile (website, logo, terms and privacy pages)
+its client shows a vendor. A ``PUT`` with no ``app`` keeps the stored
+profile; ``GET`` says whether there is a logo, never echoes it. An
+Owner's or Admin's org API key only, like the mint.
+ */
+export const agentccHostedConnectSettingsUpdate = async (
+  hostedConnectSettingsApi: HostedConnectSettingsApi,
+  options?: RequestInit,
+): Promise<agentccHostedConnectSettingsUpdateResponse> => {
+  return apiMutator<agentccHostedConnectSettingsUpdateResponse>(
+    getAgentccHostedConnectSettingsUpdateUrl(),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(hostedConnectSettingsApi),
     },
   );
 };
@@ -162185,6 +162570,357 @@ export const usageAdminInvoicePreviewCreate = async (
   );
 };
 
+export type usageAdminPacksListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageAdminPacksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksListResponseSuccess =
+  usageAdminPacksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksListResponseError =
+  usageAdminPacksListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksListResponse =
+  | usageAdminPacksListResponseSuccess
+  | usageAdminPacksListResponseError;
+
+export const getUsageAdminPacksListUrl = () => {
+  return `/usage/admin/packs/`;
+};
+
+/**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksList = async (
+  options?: RequestInit,
+): Promise<usageAdminPacksListResponse> => {
+  return apiMutator<usageAdminPacksListResponse>(getUsageAdminPacksListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type usageAdminPacksCreateResponse201 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 201;
+};
+
+export type usageAdminPacksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageAdminPacksCreateResponseSuccess =
+  usageAdminPacksCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksCreateResponseError =
+  usageAdminPacksCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksCreateResponse =
+  | usageAdminPacksCreateResponseSuccess
+  | usageAdminPacksCreateResponseError;
+
+export const getUsageAdminPacksCreateUrl = () => {
+  return `/usage/admin/packs/`;
+};
+
+/**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksCreate = async (
+  billingPackCreateApi: BillingPackCreateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksCreateResponse> => {
+  return apiMutator<usageAdminPacksCreateResponse>(
+    getUsageAdminPacksCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackCreateApi),
+    },
+  );
+};
+
+export type usageAdminPacksReadResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageAdminPacksReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksReadResponseSuccess =
+  usageAdminPacksReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksReadResponseError =
+  usageAdminPacksReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksReadResponse =
+  | usageAdminPacksReadResponseSuccess
+  | usageAdminPacksReadResponseError;
+
+export const getUsageAdminPacksReadUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksRead = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksReadResponse> => {
+  return apiMutator<usageAdminPacksReadResponse>(
+    getUsageAdminPacksReadUrl(slug),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageAdminPacksUpdateResponse200 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksUpdateResponseSuccess =
+  usageAdminPacksUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksUpdateResponseError =
+  usageAdminPacksUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksUpdateResponse =
+  | usageAdminPacksUpdateResponseSuccess
+  | usageAdminPacksUpdateResponseError;
+
+export const getUsageAdminPacksUpdateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksUpdate = async (
+  slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksUpdateResponse> => {
+  return apiMutator<usageAdminPacksUpdateResponse>(
+    getUsageAdminPacksUpdateUrl(slug),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
+    },
+  );
+};
+
+export type usageAdminPacksPartialUpdateResponse200 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksPartialUpdateResponseSuccess =
+  usageAdminPacksPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksPartialUpdateResponseError =
+  usageAdminPacksPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksPartialUpdateResponse =
+  | usageAdminPacksPartialUpdateResponseSuccess
+  | usageAdminPacksPartialUpdateResponseError;
+
+export const getUsageAdminPacksPartialUpdateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksPartialUpdate = async (
+  slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksPartialUpdateResponse> => {
+  return apiMutator<usageAdminPacksPartialUpdateResponse>(
+    getUsageAdminPacksPartialUpdateUrl(slug),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
+    },
+  );
+};
+
+export type usageAdminPacksDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageAdminPacksDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageAdminPacksDeleteResponseSuccess =
+  usageAdminPacksDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksDeleteResponseError =
+  usageAdminPacksDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksDeleteResponse =
+  | usageAdminPacksDeleteResponseSuccess
+  | usageAdminPacksDeleteResponseError;
+
+export const getUsageAdminPacksDeleteUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksDeleteResponse> => {
+  return apiMutator<usageAdminPacksDeleteResponse>(
+    getUsageAdminPacksDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type usageAdminPacksAssignCreateResponse200 = {
+  data: OrgPackResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksAssignCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksAssignCreateResponseSuccess =
+  usageAdminPacksAssignCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksAssignCreateResponseError =
+  usageAdminPacksAssignCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksAssignCreateResponse =
+  | usageAdminPacksAssignCreateResponseSuccess
+  | usageAdminPacksAssignCreateResponseError;
+
+export const getUsageAdminPacksAssignCreateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/assign/`;
+};
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const usageAdminPacksAssignCreate = async (
+  slug: string,
+  adminOrgPackAssignApi: AdminOrgPackAssignApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksAssignCreateResponse> => {
+  return apiMutator<usageAdminPacksAssignCreateResponse>(
+    getUsageAdminPacksAssignCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(adminOrgPackAssignApi),
+    },
+  );
+};
+
+export type usageAdminPacksAssignDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageAdminPacksAssignDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageAdminPacksAssignDeleteResponseSuccess =
+  usageAdminPacksAssignDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksAssignDeleteResponseError =
+  usageAdminPacksAssignDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksAssignDeleteResponse =
+  | usageAdminPacksAssignDeleteResponseSuccess
+  | usageAdminPacksAssignDeleteResponseError;
+
+export const getUsageAdminPacksAssignDeleteUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/assign/`;
+};
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const usageAdminPacksAssignDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksAssignDeleteResponse> => {
+  return apiMutator<usageAdminPacksAssignDeleteResponse>(
+    getUsageAdminPacksAssignDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type usageAdminPricingListResponse200 = {
   data: AdminPricingListResponseApi;
   status: 200;
@@ -166259,6 +166995,267 @@ export const usageV2NotificationsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type usageV2PacksListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2PacksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksListResponseSuccess = usageV2PacksListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type usageV2PacksListResponseError = usageV2PacksListResponseDefault & {
+  headers: ApiResponseHeaders;
+};
+
+export type usageV2PacksListResponse =
+  | usageV2PacksListResponseSuccess
+  | usageV2PacksListResponseError;
+
+export const getUsageV2PacksListUrl = () => {
+  return `/usage/v2/packs/`;
+};
+
+/**
+ * GET /usage/v2/packs/: list active add-on packs and resolved flags for caller org.
+ */
+export const usageV2PacksList = async (
+  options?: RequestInit,
+): Promise<usageV2PacksListResponse> => {
+  return apiMutator<usageV2PacksListResponse>(getUsageV2PacksListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type usageV2PacksCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksCreateResponseSuccess =
+  usageV2PacksCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksCreateResponseError =
+  usageV2PacksCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksCreateResponse =
+  | usageV2PacksCreateResponseSuccess
+  | usageV2PacksCreateResponseError;
+
+export const getUsageV2PacksCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksCreate = async (
+  slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
+  options?: RequestInit,
+): Promise<usageV2PacksCreateResponse> => {
+  return apiMutator<usageV2PacksCreateResponse>(
+    getUsageV2PacksCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
+    },
+  );
+};
+
+export type usageV2PacksDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageV2PacksDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageV2PacksDeleteResponseSuccess =
+  usageV2PacksDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDeleteResponseError =
+  usageV2PacksDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDeleteResponse =
+  | usageV2PacksDeleteResponseSuccess
+  | usageV2PacksDeleteResponseError;
+
+export const getUsageV2PacksDeleteUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageV2PacksDeleteResponse> => {
+  return apiMutator<usageV2PacksDeleteResponse>(
+    getUsageV2PacksDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type usageV2PacksAttachCreateResponse200 = {
+  data: OrgPackAttachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksAttachCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksAttachCreateResponseSuccess =
+  usageV2PacksAttachCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksAttachCreateResponseError =
+  usageV2PacksAttachCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksAttachCreateResponse =
+  | usageV2PacksAttachCreateResponseSuccess
+  | usageV2PacksAttachCreateResponseError;
+
+export const getUsageV2PacksAttachCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/attach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.
+ */
+export const usageV2PacksAttachCreate = async (
+  slug: string,
+  orgPackAttachApi: OrgPackAttachApi,
+  options?: RequestInit,
+): Promise<usageV2PacksAttachCreateResponse> => {
+  return apiMutator<usageV2PacksAttachCreateResponse>(
+    getUsageV2PacksAttachCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackAttachApi),
+    },
+  );
+};
+
+export type usageV2PacksDetachCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksDetachCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksDetachCreateResponseSuccess =
+  usageV2PacksDetachCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDetachCreateResponseError =
+  usageV2PacksDetachCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDetachCreateResponse =
+  | usageV2PacksDetachCreateResponseSuccess
+  | usageV2PacksDetachCreateResponseError;
+
+export const getUsageV2PacksDetachCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/detach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDetachCreate = async (
+  slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
+  options?: RequestInit,
+): Promise<usageV2PacksDetachCreateResponse> => {
+  return apiMutator<usageV2PacksDetachCreateResponse>(
+    getUsageV2PacksDetachCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
+    },
+  );
+};
+
+export type usageV2PacksDetachDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageV2PacksDetachDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageV2PacksDetachDeleteResponseSuccess =
+  usageV2PacksDetachDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDetachDeleteResponseError =
+  usageV2PacksDetachDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDetachDeleteResponse =
+  | usageV2PacksDetachDeleteResponseSuccess
+  | usageV2PacksDetachDeleteResponseError;
+
+export const getUsageV2PacksDetachDeleteUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/detach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDetachDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageV2PacksDetachDeleteResponse> => {
+  return apiMutator<usageV2PacksDetachDeleteResponse>(
+    getUsageV2PacksDetachDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };

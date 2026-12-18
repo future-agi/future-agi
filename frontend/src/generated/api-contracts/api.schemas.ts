@@ -3184,6 +3184,70 @@ export interface CapDailyResponseApi {
   levels: CapDailyLevelApi[];
 }
 
+export interface HostedConnectLinkRequestApi {
+  /**
+   * Your own id for your end user: 1-128 characters of A-Z a-z 0-9 . _ : @ -. Opaque to Future AGI.
+   * @maxLength 256
+   */
+  external_user_id: string;
+  /**
+   * One of the organization's MCP servers whose credential mode is per_user.
+   * @maxLength 64
+   */
+  server_id: string;
+  /**
+   * Where the hosted page sends the browser that opens the link, with the connect proof in the URL fragment. Its origin (scheme, host and port) must equal one of the organization's registered return origins.
+   * @minLength 1
+   * @maxLength 2048
+   */
+  return_url: string;
+  /**
+   * Where the hosted page sends the end user after connecting. Must equal one of the organization's allow-listed URLs.
+   * @maxLength 2048
+   */
+  success_redirect_uri?: string;
+}
+
+export interface HostedConnectLinkResultApi {
+  /**
+   * The hosted connect page for this end user. Single use.
+   * @minLength 1
+   */
+  url: string;
+  /** Names this link when your backend confirms the connection for the user it signed in. */
+  link_id: string;
+  /** When the link stops working (10 minutes after minting). */
+  expires_at: string;
+}
+
+export interface HostedConnectLinkResponseApi {
+  status: boolean;
+  result: HostedConnectLinkResultApi;
+}
+
+export interface HostedConnectConfirmRequestApi {
+  /**
+   * The end user this link was minted for, as your backend signed them in. A different id is refused.
+   * @maxLength 256
+   */
+  external_user_id: string;
+  /**
+   * The one-time proof the opening browser carried to your app in the return URL's fragment. Spent by a successful confirm.
+   * @minLength 1
+   * @maxLength 256
+   */
+  connect_proof: string;
+}
+
+export interface HostedConnectConfirmResultApi {
+  confirmed: boolean;
+}
+
+export interface HostedConnectConfirmResponseApi {
+  status: boolean;
+  result: HostedConnectConfirmResultApi;
+}
+
 export type ConnectorAddRequestApiMode =
   (typeof ConnectorAddRequestApiMode)[keyof typeof ConnectorAddRequestApiMode];
 
@@ -3719,6 +3783,41 @@ export interface AgentccEmailAlertApi {
   readonly delivery_worker_available?: string;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface EndUserConnectionApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  external_user_id: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  status: string;
+  connected_at: string;
+}
+
+export interface EndUserConnectionPageApi {
+  count: number;
+  page: number;
+  page_size: number;
+  results: EndUserConnectionApi[];
+}
+
+export interface EndUserConnectionPageResponseApi {
+  status: boolean;
+  result: EndUserConnectionPageApi;
+}
+
+export interface EndUserConnectionsRevokedApi {
+  revoked: number;
+  gateway_synced: boolean;
+  cleanup_pending: boolean;
+}
+
+export interface EndUserConnectionsRevokedResponseApi {
+  status: boolean;
+  result: EndUserConnectionsRevokedApi;
 }
 
 export interface GatewaySummaryResultApi {
@@ -4711,6 +4810,54 @@ export interface AgentccGuardrailPolicyApi {
   readonly runs_on_gateway?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
+}
+
+export interface HostedConnectAppProfileResultApi {
+  /** @minLength 1 */
+  website: string;
+  /** @minLength 1 */
+  terms_url: string;
+  /** @minLength 1 */
+  privacy_url: string;
+  /** Whether a logo is set. Its bytes are never echoed. */
+  has_logo: boolean;
+}
+
+export interface HostedConnectSettingsResultApi {
+  return_origins: string[];
+  app: HostedConnectAppProfileResultApi;
+}
+
+export interface HostedConnectSettingsResponseApi {
+  status: boolean;
+  result: HostedConnectSettingsResultApi;
+}
+
+export type HostedConnectSettingsApiReturnOriginsItem = {
+  [key: string]: unknown;
+};
+
+/**
+ * The app's profile, shown on a vendor's consent page. Omitted: the stored profile stays. null or {}: it is cleared.
+ */
+export interface HostedConnectAppProfileApi {
+  /** The app's website: an absolute https URL on a public host, at most 2048 characters, no userinfo or fragment. Its client's client_uri. */
+  website?: string;
+  /** The app's logo: a base64 PNG of at most 64 KiB, 16 to 1024 pixels on each side. Served from Future AGI as its client's logo_uri. */
+  logo_png?: string;
+  /** The app's terms of service page (its client's tos_uri), the same kind of URL as website. */
+  terms_url?: string;
+  /** The app's privacy policy page (its client's policy_uri), the same kind of URL as website. */
+  privacy_url?: string;
+}
+
+export interface HostedConnectSettingsApi {
+  /**
+   * The origins a link's return_url may name: bare https origins (scheme, host, optional port; no path, query or userinfo).
+   * @maxItems 20
+   */
+  return_origins: HostedConnectSettingsApiReturnOriginsItem[];
+  app?: HostedConnectAppProfileApi;
 }
 
 export interface ToolPriceRateCardApi {
@@ -80910,6 +81057,115 @@ export interface AdminInvoicePreviewResponseApi {
   result: AdminInvoicePreviewResultApi;
 }
 
+export type BillingPackCreateApiMetadata = { [key: string]: string };
+
+export interface BillingPackCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  slug: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  name: string;
+  description?: string;
+  monthly_price_usd?: string;
+  /** @maxLength 128 */
+  stripe_price_id?: string;
+  /** @maxLength 128 */
+  stripe_price_env?: string;
+  entitlement_flags?: string[];
+  enterprise_only_flags?: string[];
+  eligible_plans?: string[];
+  included_in_plans?: string[];
+  /** @minimum 1 */
+  max_quantity?: number;
+  is_active?: boolean;
+  metadata?: BillingPackCreateApiMetadata;
+}
+
+export type BillingPackDefinitionResponseApiMetadata = {
+  [key: string]: string;
+};
+
+export interface BillingPackDefinitionResponseApi {
+  /** @minLength 1 */
+  slug: string;
+  /** @minLength 1 */
+  name: string;
+  description: string;
+  monthly_price_usd: number;
+  stripe_price_id: string;
+  stripe_price_env: string;
+  entitlement_flags: string[];
+  enterprise_only_flags: string[];
+  eligible_plans: string[];
+  included_in_plans: string[];
+  max_quantity: number;
+  is_active: boolean;
+  metadata: BillingPackDefinitionResponseApiMetadata;
+}
+
+export type BillingPackUpdateApiMetadata = { [key: string]: string };
+
+export interface BillingPackUpdateApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  name?: string;
+  description?: string;
+  monthly_price_usd?: string;
+  /** @maxLength 128 */
+  stripe_price_id?: string;
+  /** @maxLength 128 */
+  stripe_price_env?: string;
+  entitlement_flags?: string[];
+  enterprise_only_flags?: string[];
+  eligible_plans?: string[];
+  included_in_plans?: string[];
+  /** @minimum 1 */
+  max_quantity?: number;
+  is_active?: boolean;
+  metadata?: BillingPackUpdateApiMetadata;
+}
+
+export interface AdminOrgPackAssignApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  organization_id: string;
+  /** @maxLength 32 */
+  plan_key?: string;
+  /** @minimum 1 */
+  quantity?: number;
+  /** @maxLength 128 */
+  stripe_subscription_item_id?: string;
+  bypass_plan_eligibility?: boolean;
+}
+
+export type OrgPackResponseApiMetadata = { [key: string]: string };
+
+export interface OrgPackResponseApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  organization_id: string;
+  pack: BillingPackDefinitionResponseApi;
+  /** @minLength 1 */
+  status: string;
+  quantity: number;
+  stripe_subscription_item_id: string;
+  /** @minLength 1 */
+  activated_at: string;
+  /** @minLength 1 */
+  canceled_at: string;
+  metadata: OrgPackResponseApiMetadata;
+}
+
 export interface AdminPricingTierApi {
   id?: number;
   /** @minLength 1 */
@@ -81589,6 +81845,49 @@ export interface UsageNotificationsResultApi {
 export interface UsageNotificationsResponseApi {
   status: boolean;
   result: UsageNotificationsResultApi;
+}
+
+export interface OrgPackDetachRequestApi {
+  [key: string]: unknown;
+}
+
+export type OrgPackDetachResponseApiPackFlags = { [key: string]: boolean };
+
+export interface OrgPackDetachResponseApi {
+  /** @minLength 1 */
+  organization_id: string;
+  /** @minLength 1 */
+  slug: string;
+  /** @minLength 1 */
+  status: string;
+  pack_flags: OrgPackDetachResponseApiPackFlags;
+}
+
+export interface OrgPackAttachApi {
+  /** @minimum 1 */
+  quantity?: number;
+}
+
+export type OrgPackAttachResponseApiMetadata = { [key: string]: string };
+
+export type OrgPackAttachResponseApiPackFlags = { [key: string]: boolean };
+
+export interface OrgPackAttachResponseApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  organization_id: string;
+  pack: BillingPackDefinitionResponseApi;
+  /** @minLength 1 */
+  status: string;
+  quantity: number;
+  stripe_subscription_item_id: string;
+  /** @minLength 1 */
+  activated_at: string;
+  /** @minLength 1 */
+  canceled_at: string;
+  metadata: OrgPackAttachResponseApiMetadata;
+  pack_flags: OrgPackAttachResponseApiPackFlags;
 }
 
 export interface PaymentMethodApi {
