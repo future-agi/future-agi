@@ -18,6 +18,7 @@ from typing import Any, Literal
 from urllib.parse import urlencode
 
 import structlog
+from django.core.cache import cache
 from django.db import DatabaseError, OperationalError, connection, models, transaction
 from django.db.models import (
     Avg,
@@ -29,9 +30,10 @@ from django.db.models import (
     Q,
     Subquery,
     Sum,
+    TextField,
     Window,
 )
-from django.db.models.functions import Coalesce, RowNumber
+from django.db.models.functions import Cast, Coalesce, RowNumber
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -6195,6 +6197,34 @@ class UpdateEvalConfigView(APIView):
             )
 
 
+_COVERED_SCENARIO_COUNT_CACHE_TTL_SECONDS = 300
+_COVERED_SCENARIO_COUNT_CACHE_PREFIX = "simulate:covered_scenario_count:v1"
+
+
+def _covered_scenario_count_cache_key(
+    run_test_id: Any,
+    *,
+    execution_count: int,
+    max_id: Any,
+    max_created_at: Any,
+    max_updated_at: Any,
+) -> str:
+    created_ts = (
+        max_created_at.isoformat()
+        if hasattr(max_created_at, "isoformat")
+        else str(max_created_at or "")
+    )
+    updated_ts = (
+        max_updated_at.isoformat()
+        if hasattr(max_updated_at, "isoformat")
+        else str(max_updated_at or "")
+    )
+    return (
+        f"{_COVERED_SCENARIO_COUNT_CACHE_PREFIX}:"
+        f"{run_test_id}:{execution_count}:{max_id or ''}:{created_ts}:{updated_ts}"
+    )
+
+
 def _covered_scenario_count(run_test) -> int:
     """How many distinct scenarios the run test's executions have covered, over every execution.
 
@@ -6203,15 +6233,52 @@ def _covered_scenario_count(run_test) -> int:
     so they would count as a single scenario. Runs without keys are native
     runs, where each entry in ``scenario_ids`` is a scenario of its own.
     """
-    covered: set[str] = set()
-    rows = (
-        user_executions()
-        .filter(run_test=run_test)
-        .values_list("scenario_ids", "execution_metadata__selected_scenario_keys")
+    qs = user_executions().filter(run_test=run_test)
+    watermark = qs.aggregate(
+        execution_count=Count("id"),
+        max_id=Max(Cast("id", TextField())),
+        max_created_at=Max("created_at"),
+        max_updated_at=Max("updated_at"),
     )
+    execution_count = int(watermark.get("execution_count") or 0)
+    if execution_count == 0:
+        return 0
+
+    run_test_id = getattr(run_test, "id", run_test)
+    cache_key = _covered_scenario_count_cache_key(
+        run_test_id,
+        execution_count=execution_count,
+        max_id=watermark.get("max_id"),
+        max_created_at=watermark.get("max_created_at"),
+        max_updated_at=watermark.get("max_updated_at"),
+    )
+    try:
+        cached = cache.get(cache_key)
+    except Exception:  # noqa: BLE001 - cache lookup must fail open to DB computation
+        structlog.get_logger(__name__).warning(
+            "covered_scenario_count_cache_get_failed",
+            run_test_id=str(run_test_id),
+            exc_info=True,
+        )
+        cached = None
+    if isinstance(cached, int) and not isinstance(cached, bool):
+        return cached
+
+    covered: set[str] = set()
+    rows = qs.values_list("scenario_ids", "execution_metadata__selected_scenario_keys")
     for scenario_ids, keys in rows:
         covered.update(str(item) for item in (keys or scenario_ids or []))
-    return len(covered)
+    count = len(covered)
+
+    try:
+        cache.set(cache_key, count, timeout=_COVERED_SCENARIO_COUNT_CACHE_TTL_SECONDS)
+    except Exception:  # noqa: BLE001 - cache write failure must not break runs polling
+        structlog.get_logger(__name__).warning(
+            "covered_scenario_count_cache_set_failed",
+            run_test_id=str(run_test_id),
+            exc_info=True,
+        )
+    return count
 
 
 def _version_labels(labels: dict[str, Any], execution_id: Any) -> dict[str, Any]:
