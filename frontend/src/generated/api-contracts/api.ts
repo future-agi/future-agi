@@ -86,6 +86,7 @@ import type {
   AddObservationSpanAnnotationsApi,
   AddRowsFromFileRequestApi,
   AddRunPromptApi,
+  AddRunPromptColumnResponseApi,
   AdditionalOrganizationCreateResponseApi,
   AddonPostResponseApi,
   AddonV2RequestApi,
@@ -46054,7 +46055,7 @@ export const getDatasetResultsReadUrl = (
 };
 
 /**
- * Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.
+ * Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Supports export=csv for external and classic runs. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.
  */
 export const datasetResultsRead = async (
   datasetId: string,
@@ -48641,7 +48642,7 @@ export const modelHubDevelopsAddRowsSdkCreate = async (
 };
 
 export type modelHubDevelopsAddRunPromptColumnCreateResponse200 = {
-  data: DevelopDatasetMessageResponseApi;
+  data: AddRunPromptColumnResponseApi;
   status: 200;
 };
 

@@ -26426,6 +26426,12 @@ export const ModelHubDatasetEvalStatsListResponse = zod.object({
         }),
       ),
       total_pass_rate: zod.number().optional(),
+      total_fail_rate: zod.number().optional(),
+      total_error_rate: zod.number().optional(),
+      total_unknown_rate: zod.number().optional(),
+      total_error_count: zod.number().optional(),
+      total_unknown_count: zod.number().optional(),
+      status: zod.enum(["ok", "error", "unknown"]).optional(),
       total_avg: zod.looseObject({}).optional(),
       total_choices_avg: zod.looseObject({}).optional(),
       is_numeric_eval: zod.boolean().optional(),
@@ -28664,6 +28670,7 @@ export const datasetResultColumnValuesQuerySortMax = 256;
 
 export const datasetResultColumnValuesQueryAggDefault = `mean`;
 export const datasetResultColumnValuesQueryMixVersionsDefault = false;
+export const datasetResultColumnValuesQueryExportDefault = `json`;
 export const datasetResultColumnValuesQueryColumnsDefault = ``;
 export const datasetResultColumnValuesQueryColumnsMax = 6500;
 
@@ -28822,6 +28829,12 @@ export const DatasetResultColumnValuesQueryParams = zod.object({
   mix_versions: zod
     .boolean()
     .default(datasetResultColumnValuesQueryMixVersionsDefault),
+  export: zod
+    .enum(["json", "csv"])
+    .default(datasetResultColumnValuesQueryExportDefault)
+    .describe(
+      "Response format: json (default) or csv download supporting external and classic runs.",
+    ),
   columns: zod
     .string()
     .max(datasetResultColumnValuesQueryColumnsMax)
@@ -28890,7 +28903,7 @@ export const DatasetResultColumnValuesResponse = zod.object({
 });
 
 /**
- * Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.
+ * Immutable Results selection. Grid page_size<=1000; matrix<=500. Full-row and IDs share filters and ordering. Supports export=csv for external and classic runs. Scope is complete only for the declared population; incompatible evidence is 409 and bounded-read overflow 503. No writes.
  */
 export const DatasetResultsReadParams = zod.object({
   dataset_id: zod.string(),
@@ -28928,6 +28941,7 @@ export const datasetResultsReadQueryPageSizeMax = 1000;
 
 export const datasetResultsReadQueryFullDefault = false;
 export const datasetResultsReadQueryIdsOnlyDefault = false;
+export const datasetResultsReadQueryExportDefault = `json`;
 
 export const DatasetResultsReadQueryParams = zod.object({
   runs: zod.string().min(1).max(datasetResultsReadQueryRunsMax),
@@ -29103,6 +29117,12 @@ export const DatasetResultsReadQueryParams = zod.object({
   example_id: zod.guid().optional(),
   full: zod.boolean().default(datasetResultsReadQueryFullDefault),
   ids_only: zod.boolean().default(datasetResultsReadQueryIdsOnlyDefault),
+  export: zod
+    .enum(["json", "csv"])
+    .default(datasetResultsReadQueryExportDefault)
+    .describe(
+      "Response format: json (default) or csv download supporting external and classic runs.",
+    ),
 });
 
 export const DatasetResultsReadResponse = zod.object({
@@ -31261,7 +31281,11 @@ export const modelHubDatasetsTransferCreateBodyDryRunDefault = false;
 
 export const ModelHubDatasetsTransferCreateBody = zod.object({
   to_workspace_id: zod.guid(),
-  mode: zod.enum(["copy", "move"]),
+  mode: zod
+    .enum(["copy"])
+    .describe(
+      "Transfer mode. Only 'copy' is supported; in-place move is not supported.",
+    ),
   new_dataset_name: zod
     .string()
     .min(1)
@@ -31275,7 +31299,7 @@ export const ModelHubDatasetsTransferCreateBody = zod.object({
 export const ModelHubDatasetsTransferCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    mode: zod.enum(["copy", "move"]),
+    mode: zod.enum(["copy"]),
     dry_run: zod.boolean(),
     source_dataset_id: zod.guid(),
     dataset_id: zod.guid(),
@@ -31293,6 +31317,26 @@ export const ModelHubDatasetsTransferCreateResponse = zod.object({
       columns: zod.number(),
       columns_left_out: zod.number(),
       leaves_folder: zod.boolean(),
+      versions_left_out: zod
+        .number()
+        .describe(
+          "Number of immutable dataset versions kept on the source dataset and not migrated by copy.",
+        ),
+      experiments_left_out: zod
+        .number()
+        .describe(
+          "Number of classic experiments kept on the source dataset and not migrated by copy.",
+        ),
+      runs_left_out: zod
+        .number()
+        .describe(
+          "Number of experiment runs kept on the source dataset and not migrated by copy.",
+        ),
+      not_migrated: zod
+        .array(zod.string().min(1))
+        .describe(
+          "Dataset history and run dependency categories that remain on the source dataset and are not migrated by copy.",
+        ),
     }),
   }),
 });
@@ -32008,7 +32052,11 @@ export const ModelHubDevelopsAddRunPromptColumnCreateBody = zod.object({
 
 export const ModelHubDevelopsAddRunPromptColumnCreateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.string().min(1),
+  result: zod.object({
+    message: zod.string().min(1),
+    column_id: zod.guid(),
+    run_prompt_id: zod.guid(),
+  }),
 });
 
 export const ModelHubDevelopsCloneDatasetCreateParams = zod.object({
