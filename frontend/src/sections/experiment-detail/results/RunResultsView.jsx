@@ -11,7 +11,6 @@ import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import {
   Box,
   Checkbox,
-  Chip,
   FormControlLabel,
   Skeleton,
   Stack,
@@ -112,7 +111,7 @@ import ResultsVerdict from "./ResultsVerdict";
 import { movedOn, triageRunOf } from "./triageRun";
 import usePagePair from "../paths/usePagePair";
 import RunsChip from "./RunsChip";
-import { primaryPassMetric, resolveRequestedMetric } from "./resultsSimple";
+import { primaryPassMetric } from "./resultsSimple";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import { useVoiceSummary } from "src/api/develop/r4";
 import { callTable } from "src/sections/common/Analysis/voiceSummaryModel";
@@ -602,30 +601,13 @@ const RunResultsView = ({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  const focusedMetric = useMemo(
-    () => resolveRequestedMetric(url.metric, summary),
-    [url.metric, summary],
-  );
-  const defaultPrimaryMetric = useMemo(
-    () => primaryPassMetric(metrics),
-    [metrics],
-  );
-  const primaryMetric = useMemo(
-    () =>
-      focusedMetric && metrics.some((m) => m.key === focusedMetric.key)
-        ? focusedMetric
-        : defaultPrimaryMetric,
-    [focusedMetric, metrics, defaultPrimaryMetric],
-  );
-  const primaryMetricKey =
-    focusedMetric?.key ?? defaultPrimaryMetric?.key ?? null;
   const scorePin = useMemo(
     () =>
       scorePinFor(summary, {
         gridWidth,
-        primaryKey: primaryMetricKey,
+        primaryKey: primaryPassMetric(summary?.metrics)?.key ?? null,
       }),
-    [summary, gridWidth, primaryMetricKey],
+    [summary, gridWidth],
   );
   const below1500 = useMediaQuery("(max-width:1499.95px)");
   const layout = useResultsColumns({
@@ -644,7 +626,7 @@ const RunResultsView = ({
     taskSuite,
     voice: Boolean(voice),
     scorePin,
-    primaryKey: primaryMetricKey,
+    primaryKey: primaryPassMetric(summary?.metrics)?.key ?? null,
     expectedDefault: !(
       below1500 &&
       ((summary?.runs ?? []).filter((r) => !r.not_found).length >= 3 ||
@@ -718,19 +700,7 @@ const RunResultsView = ({
       rescoreRuns,
     ],
   );
-  useEffect(() => {
-    if (!focusedMetric?.key) return undefined;
-    const targetRun = firstCandidate || baselineId || runIds[0];
-    if (!targetRun) return undefined;
-    const t = setTimeout(() => {
-      const api = gridRef.current?.api;
-      const colId = `${focusedMetric.key}|${targetRun}`;
-      if (api && !api.isDestroyed?.() && api.getColumn?.(colId)) {
-        api.ensureColumnVisible(colId, "auto");
-      }
-    }, 150);
-    return () => clearTimeout(t);
-  }, [focusedMetric?.key, firstCandidate, baselineId, runIds]);
+  const primaryMetric = useMemo(() => primaryPassMetric(metrics), [metrics]);
   // Below 1500 px the toolbar keeps one row with a shorter Search and an
   // icon Filter; the ActionBar folds the rest by priority.
   const narrowToolbar = useMediaQuery("(max-width:1439.95px)");
@@ -2248,29 +2218,6 @@ const RunResultsView = ({
         />
       ) : null}
 
-      {url.metric && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          gap={0.75}
-          data-testid="results-focused-metric-bar"
-        >
-          <Chip
-            size="small"
-            color="primary"
-            variant="outlined"
-            data-testid="results-focused-metric-chip"
-            label={`Metric: ${
-              focusedMetric
-                ? evaluatorLabel(focusedMetric) ||
-                  focusedMetric.name ||
-                  focusedMetric.key
-                : String(url.metric).replace(/^(?:eval|ops|system|human):/, "")
-            }`}
-            onDelete={() => patch({ metric: null })}
-          />
-        </Stack>
-      )}
       {url.diff !== "off" && (
         <Stack
           direction="row"
