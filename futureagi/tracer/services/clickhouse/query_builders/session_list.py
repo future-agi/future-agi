@@ -269,6 +269,16 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         "max(session_usage_tokens) AS total_tokens, "
         "uniqExact(trace_id) AS traces_count"
     )
+    # Legacy eval sampling SQL (ResolvedSpanSource.SAMPLING) keeps whole-second
+    # duration to preserve clean-dev compatibility (test_eval_sampling_legacy_golden.py).
+    _SAMPLING_AGGREGATE_SELECT = (
+        "min(start_time) AS session_start, "
+        "max(end_time) AS session_end, "
+        "dateDiff('second', min(start_time), max(end_time)) AS duration, "
+        "max(session_usage_cost) AS total_cost, "
+        "max(session_usage_tokens) AS total_tokens, "
+        "uniqExact(trace_id) AS traces_count"
+    )
 
     _CANDIDATE_SORT_FIELDS: dict[str, str] = {
         **SORT_FIELD_MAP,
@@ -3900,13 +3910,22 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         # reads nothing else from this statement, so without a usage filter it
         # skips the roll-up (and its extra snapshot read) instead of projecting
         # totals no predicate uses.
-        aggregates = (
-            "min(start_time) AS session_start, max(end_time) AS session_end, "
-            "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration, "
-            "uniqExact(trace_id) AS traces_count"
-            if not include_usage
-            else self._AGGREGATE_SELECT
-        )
+        if self._has_resolved_span_source():
+            aggregates = (
+                "min(start_time) AS session_start, max(end_time) AS session_end, "
+                "dateDiff('second', min(start_time), max(end_time)) AS duration, "
+                "uniqExact(trace_id) AS traces_count"
+                if not include_usage
+                else self._SAMPLING_AGGREGATE_SELECT
+            )
+        else:
+            aggregates = (
+                "min(start_time) AS session_start, max(end_time) AS session_end, "
+                "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration, "
+                "uniqExact(trace_id) AS traces_count"
+                if not include_usage
+                else self._AGGREGATE_SELECT
+            )
         query = f"""
         SELECT
             trace_session_id AS session_id,

@@ -24,7 +24,7 @@ from rest_framework.exceptions import ParseError
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 
-from tfc.utils.drf_hardening import SafeJSONParser
+from tfc.utils.drf_hardening import DEFAULT_MAX_JSON_DEPTH, SafeJSONParser
 from tracer.utils.parsers import INGEST_MAX_JSON_BODY_BYTES, IngestSafeJSONParser
 from tracer.views.http_otlp import OTLPTraceHTTPView
 from tracer.views.langfuse_ingestion import LangfuseIngestionView
@@ -76,6 +76,29 @@ def test_ingest_parser_rejects_deep_nesting_bomb_as_parse_error() -> None:
     deep = (b"[" * 2500) + (b"]" * 2500)
     with pytest.raises(ParseError, match="nesting is too deep"):
         IngestSafeJSONParser().parse(io.BytesIO(deep), media_type="application/json")
+
+
+def test_parsers_enforce_explicit_nesting_depth_cap_for_arrays_and_objects() -> None:
+    at_limit_array = (b"[" * DEFAULT_MAX_JSON_DEPTH) + (b"]" * DEFAULT_MAX_JSON_DEPTH)
+    over_limit_array = (b"[" * (DEFAULT_MAX_JSON_DEPTH + 1)) + (
+        b"]" * (DEFAULT_MAX_JSON_DEPTH + 1)
+    )
+    over_limit_object = (
+        (b'{"a":' * (DEFAULT_MAX_JSON_DEPTH + 1))
+        + b"1"
+        + (b"}" * (DEFAULT_MAX_JSON_DEPTH + 1))
+    )
+    extreme_bomb = (b"[" * 20_000) + (b"]" * 20_000)
+
+    for parser_cls in (SafeJSONParser, IngestSafeJSONParser):
+        parser = parser_cls()
+        assert isinstance(
+            parser.parse(io.BytesIO(at_limit_array), media_type="application/json"),
+            list,
+        )
+        for bad_payload in (over_limit_array, over_limit_object, extreme_bomb):
+            with pytest.raises(ParseError, match="nesting is too deep"):
+                parser.parse(io.BytesIO(bad_payload), media_type="application/json")
 
 
 def test_parsers_reject_unsafe_charsets_and_non_strict_json_constants() -> None:

@@ -24,6 +24,7 @@ from rest_framework.utils import json as drf_json
 
 ALLOWED_JSON_CHARSETS = frozenset({"utf-8", "utf8", "utf_8", "utf-8-sig", "ascii"})
 DEFAULT_MAX_JSON_BODY_BYTES = 10 * 1024 * 1024  # 10 MiB
+DEFAULT_MAX_JSON_DEPTH = 1000
 MAX_ACCEPT_HEADER_BYTES = 1024
 MAX_ACCEPT_MEDIA_RANGES = 16
 
@@ -52,14 +53,33 @@ def _max_json_body_bytes() -> int:
     return int(configured)
 
 
+def _enforce_max_json_depth(value: Any, max_depth: int) -> None:
+    """Iteratively reject decoded JSON nested deeper than ``max_depth``."""
+    if not isinstance(value, dict | list):
+        return
+    stack: list[tuple[Any, int]] = [(value, 1)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > max_depth:
+            raise ParseError("JSON parse error - nesting is too deep")
+        next_depth = depth + 1
+        children = current.values() if isinstance(current, dict) else current
+        for child in children:
+            if isinstance(child, dict | list):
+                if next_depth > max_depth:
+                    raise ParseError("JSON parse error - nesting is too deep")
+                stack.append((child, next_depth))
+
+
 def parse_safe_json_stream(
     stream: Any,
     *,
     media_type: str | None = None,
     max_bytes: int | None = None,
     strict: bool = True,
+    max_depth: int | None = DEFAULT_MAX_JSON_DEPTH,
 ) -> Any:
-    """Decode a JSON byte stream with UTF-8/ASCII charset restriction and size cap."""
+    """Decode a JSON byte stream with charset, size, and nesting-depth caps."""
     params: dict[str, Any] = {}
     if media_type and ";" in media_type:
         for part in media_type.split(";")[1:]:
@@ -84,9 +104,14 @@ def parse_safe_json_stream(
         raise ParseError("Request body is not valid UTF-8.") from exc
     try:
         parse_constant = drf_json.strict_constant if strict else None
-        return json.loads(text, parse_constant=parse_constant)
+        parsed = json.loads(text, parse_constant=parse_constant)
+    except RecursionError as exc:
+        raise ParseError("JSON parse error - nesting is too deep") from exc
     except ValueError as exc:
         raise ParseError(f"JSON parse error - {exc}") from exc
+    if max_depth is not None and max_depth > 0:
+        _enforce_max_json_depth(parsed, max_depth)
+    return parsed
 
 
 class SafeJSONParser(JSONParser):
