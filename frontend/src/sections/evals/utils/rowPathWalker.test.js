@@ -61,7 +61,9 @@ describe("walkPaths", () => {
       "level1.level2.level3.level4.nested_obj.level6",
     );
     expect(truncated.has("level1.level2.level3.level4.nested_obj")).toBe(true);
-    expect(resolvePath(spanDetail, "level1.level2.level3.level4.level5")).toEqual({
+    expect(
+      resolvePath(spanDetail, "level1.level2.level3.level4.level5"),
+    ).toEqual({
       status: "resolved",
       value: "leaf",
     });

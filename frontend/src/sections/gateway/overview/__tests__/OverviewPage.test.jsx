@@ -1408,7 +1408,6 @@ describe("AI Gateway overview: who runs a health check", () => {
   );
 });
 
-
 describe("GatewayOverviewPage request logging banner", () => {
   beforeEach(() => {
     state.gateway = { ...GATEWAY, status: "healthy" };
