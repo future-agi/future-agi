@@ -1,5 +1,11 @@
 """Keys and codes the hosted harness's ingestion and the worker record share."""
 
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any
+
 # When the runner's case-started ping moved a voice call to ONGOING; bounds the internal runner's billed duration.
 ALK_ONGOING_AT_KEY = "alk_ongoing_at"
 # The duration a result reported when it differs from the one billed: the audit trail for a billing dispute.
@@ -38,6 +44,54 @@ EVIDENCE_ARTIFACT_KINDS = frozenset(
 
 def protected_evidence_bytes(max_artifact_bytes: int) -> int:
     return max(0, max_artifact_bytes) // 10
+
+
+EGRESS_BLOCKED = "egress_blocked"
+_EGRESS_SETTING = "Additional egress domains (security.allowed_egress_domains)"
+_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_BLOCKED_HOST = re.compile(
+    rf"^(?:{_DNS_LABEL}\.)+(?:[a-z]{{2,63}}|xn--[a-z0-9-]{{1,58}}[a-z0-9])$"
+)
+_MAX_BLOCKED_HOSTS = 10
+
+
+def blocked_hosts_from(failure: Mapping[str, Any] | None) -> list[str]:
+    if not isinstance(failure, Mapping):
+        return []
+    details = failure.get("details")
+    raw = (
+        details.get("blocked_hosts")
+        if isinstance(details, Mapping) and "blocked_hosts" in details
+        else failure.get("blocked_hosts")
+    )
+    if not isinstance(raw, (list, tuple)):
+        return []
+    hosts: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        host = item.strip().lower().rstrip(".")
+        if (
+            len(host) > 253
+            or host.endswith(".localhost")
+            or _BLOCKED_HOST.fullmatch(host) is None
+            or host in hosts
+        ):
+            continue
+        hosts.append(host)
+        if len(hosts) >= _MAX_BLOCKED_HOSTS:
+            break
+    return hosts
+
+
+def egress_blocked_message(hosts: Sequence[str] = ()) -> str:
+    target = ", ".join(hosts) or "a website"
+    sites = "these websites" if len(hosts) > 1 else "this website"
+    return (
+        f"The environment blocked the request to {target}. "
+        "Only approved websites are allowed. "
+        f"To allow access, add {sites} to {_EGRESS_SETTING}."
+    )
 
 
 # Draft reasons a validation with the pairing's agent version settles: never proved there, not reached, ended or failed

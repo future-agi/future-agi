@@ -66,7 +66,9 @@ def test_binder_cookie_scheme_prefix_and_round_trip(
         assert "sso_token=" not in location
         from urllib.parse import parse_qs, urlparse
 
-        sso_code = parse_qs(urlparse(location).query)["sso_code"][0]
+        parsed_location = urlparse(location)
+        assert "sso_code" not in parse_qs(parsed_location.query)
+        sso_code = parse_qs(parsed_location.fragment)["sso_code"][0]
         handoff_cookie_name = binder_cookie_name(sso_code)
         expected_handoff_prefix = (
             f"{BINDER_COOKIE_HOST_PREFIX}{BINDER_COOKIE_PREFIX}"

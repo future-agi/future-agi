@@ -152,8 +152,13 @@ export default function GatewayCreditsSection({ variant = "full" }) {
     summary.available_usd == null || summary.available_usd === ""
       ? NaN
       : Number(summary.available_usd);
+  const noManagedModelsServed =
+    summary.gateway_warning === "managed_models_disabled";
   const outOfCredit =
-    Number.isFinite(available) && available <= 0 && !purchasePaused;
+    Number.isFinite(available) &&
+    available <= 0 &&
+    !purchasePaused &&
+    !noManagedModelsServed;
   // Saved as on, but no automatic reload runs in this build: say so here
   // too, so the balance is never read as protected by a reload.
   const reloadNotRunning =

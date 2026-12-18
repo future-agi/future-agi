@@ -4,6 +4,7 @@ import {
   SKIPPED_ANSWER,
 } from "../../instantEvalAnswers";
 import { ANSWER_TYPES } from "../../instantEvalPayloads";
+import { exampleProblemAnswer } from "../askExamples";
 
 // What one row's answer to one question is right now, for the charts:
 //   "waiting"   no answer yet (the key is missing)
@@ -72,6 +73,24 @@ export function defaultAnswer(question, records = []) {
   return best;
 }
 
+/**
+ * The answer you want less of, only when the question names it
+ * (`problemAnswer`, one of its labels) or is one of the composer's examples
+ * asked as offered, which name theirs. Otherwise no answer is marked as
+ * better or worse: "No" is not always the bad one ("Is this a repeat
+ * customer?").
+ */
+export function problemAnswer(question) {
+  if (!question) return null;
+  const labels = questionLabels(question);
+  if (question.problemAnswer && labels.includes(question.problemAnswer))
+    return question.problemAnswer;
+  return exampleProblemAnswer(
+    [question.question, question.fullQuestion],
+    labels,
+  );
+}
+
 /** The question being coloured, and the answer in focus (or the default). */
 export function resolveFocus(focus, questions, records) {
   const question =
@@ -135,4 +154,47 @@ export function formatShare(value) {
   if (pct > 0 && pct < 0.5) return "<1%";
   if (pct < 100 && pct > 99.5) return ">99%";
   return `${Math.round(pct)}%`;
+}
+
+/**
+ * Each count's share of `total` in whole percents that add up to what the
+ * counts cover together (100 when they are all of `total`): each is rounded
+ * down, then the points still missing go to the largest remainders, a tie
+ * to the larger count, then to the earlier one. Worked in whole numbers, so
+ * a 705 / 295 split ties exactly and reads 71 / 29, never 71 / 30.
+ */
+export function wholePercents(counts, total) {
+  const kept = counts.map((count) =>
+    Number.isFinite(count) && count > 0 ? count : 0,
+  );
+  if (!Number.isFinite(total) || total <= 0) return kept.map(() => 0);
+  const covered = kept.reduce((sum, count) => sum + count, 0);
+  const rests = kept.map((count) => (count * 100) % total);
+  const whole = kept.map((count, at) => (count * 100 - rests[at]) / total);
+  let left =
+    Math.round((covered * 100) / total) -
+    whole.reduce((sum, percent) => sum + percent, 0);
+  kept
+    .map((count, at) => ({ count, at, rest: rests[at] }))
+    .sort((a, b) => b.rest - a.rest || b.count - a.count || a.at - b.at)
+    .forEach(({ at, rest }) => {
+      if (left <= 0 || rest === 0) return;
+      whole[at] += 1;
+      left -= 1;
+    });
+  return whole;
+}
+
+/**
+ * The shares of one whole as a legend shows them side by side, in whole
+ * percents that add up (see `wholePercents`). A count that rounds to none
+ * reads "<1%", and one that rounds to all while others have some ">99%".
+ */
+export function formatShares(counts, total) {
+  return wholePercents(counts, total).map((percent, at) => {
+    const count = counts[at];
+    if (percent === 0 && count > 0) return "<1%";
+    if (percent >= 100 && count < total) return ">99%";
+    return `${percent}%`;
+  });
 }

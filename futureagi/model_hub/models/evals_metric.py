@@ -27,6 +27,10 @@ from tfc.utils.base_model import BaseModel as ModelBaseModel
 
 logger = structlog.get_logger(__name__)
 
+# Evaluator type whose scores the caller (the SDK) computes and uploads as run
+# score_refs. The server never executes it.
+EXTERNAL_EVAL_TYPE = "external"
+
 
 def validate_eval_name(value):
     cleaned_name = value.strip()
@@ -154,7 +158,7 @@ class EvalTemplate(ModelBaseModel):
             ("agent", "Agent"),
             ("llm", "LLM"),
             ("code", "Code"),
-            ("external", "External"),
+            (EXTERNAL_EVAL_TYPE, "External"),
             ("dag", "Decision tree"),
             ("remote", "Remote scorer"),
         ],

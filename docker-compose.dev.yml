@@ -35,7 +35,14 @@ services:
       # Hide a host virtualenv: the image's interpreter and packages are used,
       # and the polling reloader does not have to scan it.
       - /app/backend/.venv
+    # Legacy root mode: the API writes its logs into the bind-mounted
+    # checkout, which belongs to your host user. Docker's default capabilities
+    # replace docker-compose.yml's short list so supervisord, as root, can
+    # write into the bind-mounted checkout.
+    cap_drop: !reset []
+    cap_add: !reset []
     environment:
+      FI_STANDALONE_RUN_AS_ROOT: "true"
       DEBUG: "true"
       # bin/start turns this into granian --reload with one --reload-paths
       # per top-level code directory (granian reads a single value per

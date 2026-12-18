@@ -309,6 +309,36 @@ describe("a design build", () => {
 });
 
 describe("the stopped build's words", () => {
+  it.each(["validating_environment", "building_environment"])(
+    "names the blocked website and setting during %s",
+    (stage) => {
+      const step = stepOfStage(stage);
+      const failure = {
+        domain: "agent",
+        stage,
+        code: "egress_blocked",
+        details: { blocked_hosts: ["API.Example.com.", "not a host"] },
+      };
+      expect(stopSentence({ stage: "failed", failure }, step)).toBe(
+        "The environment blocked the request to api.example.com. Only approved websites are allowed. To allow access, add this website to Additional egress domains (security.allowed_egress_domains).",
+      );
+      const message = "Access to api.example.com was blocked.";
+      const status = { failure: { ...failure, person_message: message } };
+      expect(stopSentence(status, step)).toBe(message);
+    },
+  );
+
+  it("recognizes a blocked website from the validation cause alone", () => {
+    const failure = {
+      code: "authoring_runtime_validation_failed",
+      cause: "egress_blocked",
+    };
+    const step = stepOfStage("validating_environment");
+    expect(stopSentence({ failure }, step)).toContain(
+      "Additional egress domains",
+    );
+  });
+
   it("names the tool that failed certification", () => {
     const status = {
       stage: "failed",

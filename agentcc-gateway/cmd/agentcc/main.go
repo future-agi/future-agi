@@ -23,6 +23,7 @@ import (
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/catalog/sources"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
@@ -90,6 +91,7 @@ func checkConditionalRoutes(cfg *config.Config) error {
 }
 
 func main() {
+	applyAutoGOMEMLIMIT()
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
 	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
 	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
@@ -609,6 +611,8 @@ func main() {
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
+		// Days until each loaded price card goes stale, set on every card load.
+		metricsRegistry.SetCollector("price_card_expiry", sources.PriceCardExpiryFamilies)
 		if spoolingFlusher != nil {
 			// The telemetry_drops collector set below already reports the
 			// flusher's dropped-records counter; skip it here so it renders once.
@@ -792,25 +796,36 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 
-		// When requests outlast shutdown_timeout, still deliver what is
-		// buffered below, then exit 1.
-		shutdownErr := srv.Shutdown(shutdownCtx)
-		if shutdownErr != nil {
-			slog.Error("shutdown error", "error", shutdownErr)
-		}
+		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
-		// Drain buffered trace records and deliver the buffered request logs.
-		loggingPlugin.Close()
+		targets := shutdownDrainTargets{
+			stopServer:      srv.Shutdown,
+			drainMCPCredits: wiring.mcpCreditsDrain,
+			closeLogging:    loggingPlugin.CloseContext,
+			droppedLogs:     loggingPlugin.Dropped,
+		}
+		if wiring.creditsPlugin != nil {
+			targets.drainCredits = wiring.creditsPlugin.Drain
+		}
 		if auditPlugin != nil {
-			auditPlugin.Close()
+			targets.closeAudit = auditPlugin.Close
 		}
 		if otelPlugin != nil {
-			otelPlugin.Close()
+			targets.closeOTel = otelPlugin.Close
 		}
 		if redisClient != nil {
-			redisClient.Close()
+			targets.closeRedis = func() {
+				if err := redisClient.Close(); err != nil {
+					slog.Warn("shutdown: failed to close redis client", "error", err)
+				}
+			}
 		}
-		if shutdownErr != nil {
+
+		// When requests outlast shutdown_timeout, still flush buffered state
+		// within a fresh post-shutdown drainTimeout window before closing Redis,
+		// then exit 1.
+		summary := executeGracefulShutdown(shutdownCtx, drainTimeout, targets)
+		if summary.ServerErr != nil {
 			os.Exit(1)
 		}
 	}()

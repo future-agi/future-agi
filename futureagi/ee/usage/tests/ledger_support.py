@@ -143,11 +143,32 @@ def patched_gateway(fake):
 
 
 def with_catalog(directory=CATALOG_DIR, **extra):
-    """Settings for the fixture catalog (no prices), plus the cache reset."""
+    """Settings for the fixture catalog (no prices), plus URL & cache refresh."""
+    import contextlib
+    import importlib
+
+    from django.urls import clear_url_caches
+
+    import tfc.urls as tfc_urls
+    from ee.usage import urls as usage_urls
     from ee.usage.services import rating
 
-    rating.reset_catalog_cache()
-    return override_settings(BILLING_PRICE_CATALOG_DIR=str(directory), **extra)
+    @contextlib.contextmanager
+    def _ctx():
+        rating.reset_catalog_cache()
+        with override_settings(BILLING_PRICE_CATALOG_DIR=str(directory), **extra):
+            importlib.reload(usage_urls)
+            importlib.reload(tfc_urls)
+            clear_url_caches()
+            try:
+                yield
+            finally:
+                rating.reset_catalog_cache()
+        importlib.reload(usage_urls)
+        importlib.reload(tfc_urls)
+        clear_url_caches()
+
+    return _ctx()
 
 
 def migrate_usage_to_latest():

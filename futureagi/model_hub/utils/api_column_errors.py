@@ -187,3 +187,57 @@ def classify_api_call_error(
     if isinstance(exc, ValueError):
         return REQUEST_INVALID_ERROR
     return None
+
+
+_LEGACY_HTTP_RE = re.compile(
+    r"^(?:(\d{3})\s+(?:Client|Server)\s+Error|HTTP\s+(\d{3}))\b"
+)
+_BODY_LIMIT_RE = re.compile(r"URL body exceeds\b", re.IGNORECASE)
+_TIMEOUT_RE = re.compile(r"timed out|Timeout", re.IGNORECASE)
+_TLS_RE = re.compile(r"SSLError|CERTIFICATE_VERIFY_FAILED")
+_CONNECTION_RE = re.compile(
+    r"NewConnectionError|Max retries exceeded|Connection refused|"
+    r"Failed to resolve|Name or service not known"
+)
+_JSON_RE = re.compile(r"Expecting value|JSONDecodeError")
+
+
+def http_status_error(status_code: int) -> ApiColumnCellError:
+    return ApiColumnCellError(
+        code="http_error",
+        message=f"The API returned HTTP {status_code}.",
+        status_code=status_code,
+    )
+
+
+def classify_legacy_error_text(text: str | None) -> ApiColumnCellError:
+    """Classify legacy raw error text stored on failed cells without keeping it.
+
+    Returns a fixed safe ``ApiColumnCellError`` so secret-bearing URLs or
+    exception payloads are never preserved.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return UNEXPECTED_API_CALL_ERROR
+    if raw in _API_COLUMN_ERROR_CODES:
+        return ApiColumnCellError(code=_API_COLUMN_ERROR_CODES[raw], message=raw)
+    if raw == INVALID_URL_MESSAGE:
+        return INVALID_URL_ERROR
+
+    http_match = _LEGACY_HTTP_RE.match(raw)
+    if http_match:
+        status_str = http_match.group(1) or http_match.group(2)
+        if status_str:
+            return http_status_error(int(status_str))
+
+    if _TIMEOUT_RE.search(raw):
+        return TIMEOUT_ERROR
+    if _TLS_RE.search(raw):
+        return TLS_ERROR
+    if _CONNECTION_RE.search(raw):
+        return CONNECTION_ERROR
+    if _JSON_RE.search(raw):
+        return INVALID_JSON_ERROR
+    if _BODY_LIMIT_RE.search(raw):
+        return RESPONSE_TOO_LARGE_ERROR
+    return UNEXPECTED_API_CALL_ERROR

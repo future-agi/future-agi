@@ -46,6 +46,14 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
+        # Trajectory store checks (tracer/management/commands). Neither writes
+        # Postgres, ClickHouse or Redis.
+        # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
+        # writes only the --snapshot file the operator names.
+        "trajectory_store_preflight",
+        # SELECT-only (trajectory_lifecycle); opens no Redis connection and
+        # writes no file.
+        "trajectory_audit",
     }
 )
 
@@ -69,6 +77,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
         "bootstrap_postgres",
         "createcachetable",
+        # Explicit unreleased media cutover; command also requires the feature
+        # disabled, quiescence acknowledgement and a fixed legacy cutoff.
+        "cutover_attachment_media_sessions",
         "drop_legacy_observation_span",
         # Converts plaintext agent provider keys to ciphertext after a deploy.
         "encrypt_agent_api_keys",
@@ -83,6 +94,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "omega_hub_retention",
         "omega_hub_rules_notify",
         "omega_hub_storage",
+        # Delivers (or with --status reports) the Omega host-events outbox.
+        "drain_omega_host_events",
         "sync_v2_security_entitlements",
         "provision_grouping_features",
         "enable_sampled_grouping",
@@ -98,6 +111,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "create_stripe_products",
         "generate_invoices",
         "grandfather_autoreload_consent",
+        "ledger_legacy_backfill_repair",
         "provision_billing_v2_stripe",
         "reconcile_usage_from_event_log",
         "run_contract_invoicing",
@@ -108,8 +122,18 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "seed_ready_environments",
         "purge_sql_results",
         "erase_metric_data",
+        "topics_erase",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
+        # Trajectory store operations on the collectors' Redis: the gate sets or
+        # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
+        # reset sets traj:epoch and unlinks every traj:seen:* key.
+        "trajectory_store_gate",
+        "trajectory_seen_reset",
+        # Reads ClickHouse with readonly=2, but unless --no-state it keeps the
+        # collector scrape in Redis (SET traj:canary:collectors with a TTL),
+        # and it posts alerts to Slack.
+        "trajectory_canary_report",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -335,6 +359,45 @@ def _harness_backfill_check_only(options: list[str]) -> bool:
     return True
 
 
+def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
+    """Permit read-only ``ledger_legacy_backfill_repair`` dry runs (no ``--apply``).
+
+    Only exact non-mutating options pass so argparse abbreviations (such as
+    ``--ap`` for ``--apply``) and unknown future flags stay blocked unless
+    explicitly authorized as an operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--json", "--fail-on-skipped"}:
+            index += 1
+        elif token == "--phase" and following in {
+            "all",
+            "buckets",
+            "payment-intents",
+        }:
+            index += 2
+        elif token in {"--org-id", "--cursor"} and _is_uuid(following):
+            index += 2
+        elif (
+            token
+            in {
+                "--batch-size",
+                "--limit",
+                "--lock-timeout-ms",
+                "--statement-timeout-ms",
+            }
+            and following.isdigit()
+        ):
+            index += 2
+        elif token == "--database" and following and not following.startswith("-"):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
@@ -350,6 +413,11 @@ def guarded_management_command(argv: list[str]) -> str | None:
         return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if (
+        command == "ledger_legacy_backfill_repair"
+        and _ledger_legacy_backfill_repair_read_only(argv[argv.index(command) + 1 :])
     ):
         return None
     if command == "migrate":
