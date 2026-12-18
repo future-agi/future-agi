@@ -965,7 +965,7 @@ class FalconLLMClient:
                             provider=self.provider,
                             model=self.model,
                             status_code=404,
-                            path=response.request.url.path,
+                            category="not_found",
                         )
                 response.raise_for_status()
                 last_usage = None

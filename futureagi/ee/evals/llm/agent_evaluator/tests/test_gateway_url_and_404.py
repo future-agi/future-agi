@@ -366,14 +366,91 @@ def test_raise_for_unmapped_status_404_log_omits_internal_host_port_and_path():
         ),
     )
 
-    with patch.object(activation_client.logger, "warning") as mock_warning:
-        with pytest.raises(httpx.HTTPStatusError) as exc_info:
-            activation_client._raise_for_unmapped_status(resp)
+    with (
+        patch.object(activation_client.logger, "warning") as mock_warning,
+        pytest.raises(httpx.HTTPStatusError) as exc_info,
+    ):
+        activation_client._raise_for_unmapped_status(resp)
 
     assert exc_info.value.response.status_code == 404
     assert "agentcc-gateway.internal" not in str(exc_info.value)
     mock_warning.assert_called_once_with(
         "managed_gateway_http_error",
+        status_code=404,
+        category="not_found",
+    )
+    rendered = f"{mock_warning.call_args.args!r} {mock_warning.call_args.kwargs!r}"
+    assert "agentcc-gateway.internal" not in rendered
+    assert "8080" not in rendered
+    assert "/v1/chat/completions" not in rendered
+
+
+def test_stream_openai_404_warning_log_omits_internal_route_path():
+    import asyncio
+    from unittest.mock import patch
+
+    import httpx
+
+    from ee.falcon_ai import llm_client
+
+    client = llm_client.FalconLLMClient(
+        provider="openai",
+        model="gpt-4o-mini",
+        api_url="http://agentcc-gateway.internal:8080/v1",
+        api_key="test-key",
+    )
+    resp = httpx.Response(
+        404,
+        content=b"404 page not found",
+        request=httpx.Request(
+            "POST", "http://agentcc-gateway.internal:8080/v1/chat/completions"
+        ),
+    )
+
+    class _FakeStreamResp:
+        status_code = 404
+        request = resp.request
+
+        def __init__(self) -> None:
+            self.headers: dict[str, str] = {}
+
+        async def aread(self) -> bytes:
+            return b"404 page not found"
+
+        def raise_for_status(self) -> None:
+            resp.raise_for_status()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _FakeAsyncClient:
+        def stream(self, *args, **kwargs):
+            return _FakeStreamResp()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    async def _run():
+        async for _ in client._stream_openai([{"role": "user", "content": "hi"}]):
+            pass
+
+    with (
+        patch.object(llm_client.httpx, "AsyncClient", return_value=_FakeAsyncClient()),
+        patch.object(llm_client.logger, "warning") as mock_warning,
+        pytest.raises(httpx.HTTPStatusError),
+    ):
+        asyncio.run(_run())
+
+    mock_warning.assert_called_once_with(
+        "llm_client_endpoint_or_model_not_found",
+        provider="openai",
+        model="gpt-4o-mini",
         status_code=404,
         category="not_found",
     )
