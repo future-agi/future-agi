@@ -123,6 +123,8 @@ const PROVIDER_FAILURE_TEXT = {
     "The model provider is busy right now. Try Retry read in a few minutes.",
   provider_refused:
     "The model provider refused the request, which is often a temporary limit. Try Retry read in a few minutes. If it keeps failing, check the model key.",
+  gateway_denied:
+    "The gateway key is not allowed for this model. Retrying won't help until the gateway key permissions are updated.",
 };
 
 const modelErrorText = (failure) =>

@@ -9002,6 +9002,9 @@ class TestExecutionRerunView(APIView):
                     CallTranscript.objects.filter(
                         call_execution_id__in=call_ids_to_delete_transcripts
                     ).delete()
+                    ChatMessageModel.objects.filter(
+                        call_execution_id__in=call_ids_to_delete_transcripts
+                    ).delete()
                     SDKPromptChatSend.objects.filter(
                         call_execution_id__in=call_ids_to_delete_transcripts
                     ).delete()
