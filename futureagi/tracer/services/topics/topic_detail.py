@@ -750,6 +750,9 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
             escalated=_count_if(Q(outcome="escalated")),
             model_read=_count_if(~Q(reading_mode="basic")),
             erroring=_count_if(Q(failure_present=True) | Q(metrics__error_count__gt=0)),
+            # Logged an error, as the Topics list counts it for its silent
+            # failures (a shortfall the reading saw is not one).
+            errored=_count_if(Q(metrics__error_count__gt=0)),
         )
     counts = list(annotations)
     measured, plans = _measure_plan(measure_ids, "")
@@ -1605,7 +1608,7 @@ def _silent_failure(ctx, signals: dict) -> bool:
     if analytics is not None and group:
         return bool(analytics.silent_signal(group, base))
     n = ctx.n_now
-    if n < MIN_N or ctx.summary_now["erroring"] > SILENT_MAX_ERRORS * n:
+    if n < MIN_N or ctx.summary_now["errored"] > SILENT_MAX_ERRORS * n:
         return False
     return any(
         (item.get("rate") or 0.0) >= SILENT_LIFT * base[key]
