@@ -21,6 +21,8 @@ import json
 from time import perf_counter
 from urllib.parse import urlsplit
 
+from django.core.exceptions import ValidationError
+from django.db import DatabaseError
 from requests.structures import CaseInsensitiveDict
 from rest_framework import serializers
 from rest_framework.permissions import IsAuthenticated
@@ -43,6 +45,7 @@ from model_hub.views.http_endpoint_test import (
 )
 from tfc.utils import outbound_destination
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.tenant_scope import scope_to_caller
 
 _MCP_ACCEPT_HEADER = "application/json, text/event-stream"
@@ -224,12 +227,12 @@ def _normalize_mcp_arg_specs(raw_args: dict) -> dict:
 
 def _resolve_sample_row_values(
     request, dataset_id, row_id
-) -> tuple[dict, tuple[str, ...]]:
+) -> tuple[dict[str, object], tuple[dict[str, str], ...]]:
     if not dataset_id or not row_id:
         return {}, ()
-    try:
-        from model_hub.models.dataset import Dataset, Row
+    from model_hub.models.develop_dataset import Cell, Dataset, Row
 
+    try:
         dataset = scope_to_caller(
             Dataset.objects.filter(id=dataset_id, deleted=False), request
         ).first()
@@ -238,13 +241,23 @@ def _resolve_sample_row_values(
         row = Row.objects.filter(dataset=dataset, id=row_id).first()
         if row is None:
             return {}, ()
-        cells = {}
-        for cell in row.cells.select_related("column").all():
-            col_name = getattr(getattr(cell, "column", None), "name", None)
-            if col_name:
-                cells[col_name] = cell.value
-        return cells, tuple(cells.keys())
-    except Exception:
+        values: dict[str, object] = {}
+        columns: list[dict[str, str]] = []
+        seen_cols: set[str] = set()
+        for cell in Cell.no_workspace_objects.filter(
+            row=row, dataset=dataset, deleted=False
+        ).select_related("column"):
+            col = getattr(cell, "column", None)
+            col_name = getattr(col, "name", None)
+            col_id = getattr(col, "id", None)
+            if col_name and col_id is not None:
+                col_id_str = str(col_id)
+                values[col_id_str] = cell.value
+                if col_id_str not in seen_cols:
+                    seen_cols.add(col_id_str)
+                    columns.append({"id": col_id_str, "name": col_name})
+        return values, tuple(columns)
+    except (DatabaseError, ValidationError, ValueError, TypeError):
         return {}, ()
 
 
@@ -354,7 +367,7 @@ def execute_mcp_tool_call(
     tool: str,
     arguments: dict,
     row_values: dict | None = None,
-    columns: tuple[str, ...] = (),
+    columns: tuple[dict[str, str], ...] = (),
     row_id=None,
     resolve_secret,
 ) -> dict:
@@ -440,13 +453,18 @@ class McpToolListView(APIView):
         reject_unknown_fields=False,
     )
     def post(self, request):
-        if (
-            getattr(request, "organization", None) is None
-            or getattr(request, "workspace", None) is None
-        ):
+        workspace = getattr(request, "workspace", None)
+        if getattr(request, "organization", None) is None or workspace is None:
             return Response(
                 {"status": False, "result": "Select a workspace and test again."},
                 status=400,
+            )
+        if not request.user.can_write_to_workspace(workspace):
+            return Response(
+                build_error_envelope(
+                    "Workspace write access required", status_code=403
+                ),
+                status=403,
             )
         resolve_secret = _make_workspace_secret_resolver(request)
         try:
@@ -469,13 +487,18 @@ class McpToolCallView(APIView):
         reject_unknown_fields=False,
     )
     def post(self, request):
-        if (
-            getattr(request, "organization", None) is None
-            or getattr(request, "workspace", None) is None
-        ):
+        workspace = getattr(request, "workspace", None)
+        if getattr(request, "organization", None) is None or workspace is None:
             return Response(
                 {"status": False, "result": "Select a workspace and test again."},
                 status=400,
+            )
+        if not request.user.can_write_to_workspace(workspace):
+            return Response(
+                build_error_envelope(
+                    "Workspace write access required", status_code=403
+                ),
+                status=403,
             )
         data = request.validated_data
         resolve_secret = _make_workspace_secret_resolver(request)

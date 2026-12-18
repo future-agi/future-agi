@@ -284,3 +284,287 @@ def test_saved_views_create_restore_and_reject_non_empty_expr() -> None:
     assert not DatasetSavedView.objects.filter(
         dataset=tenant["dataset"], name="Expression View"
     ).exists()
+
+
+def _make_r4_rbac_fixture(label: str):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from conftest import WorkspaceAwareAPIClient
+    from model_hub.models.api_key import SecretModel
+    from model_hub.tests.dataset_collab_tenants import make_tenant
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+    from tfc.middleware.workspace_context import (
+        clear_workspace_context,
+        set_workspace_context,
+    )
+
+    tenant = make_tenant(label)
+    org = tenant["org"]
+    workspace = tenant["workspace"]
+
+    secret_name = f"ws-secret-{uuid.uuid4().hex[:6]}"
+    secret_plaintext = f"sk-secret-{uuid.uuid4().hex}"
+    set_workspace_context(workspace=workspace, organization=org, user=tenant["user"])
+    SecretModel.no_workspace_objects.create(
+        name=secret_name,
+        organization=org,
+        workspace=workspace,
+        key=secret_plaintext,
+    )
+
+    def _make_user(suffix: str, *, role: str, level: int):
+        set_workspace_context(organization=org)
+        user = User.objects.create_user(
+            email=f"r4-{label}-{suffix}-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="rbac-test-password",
+            name=f"R4 {label} {suffix}",
+            organization=org,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        org_membership, _ = (
+            OrganizationMembership.no_workspace_objects.update_or_create(
+                user=user,
+                organization=org,
+                defaults={
+                    "role": OrganizationRoles.MEMBER,
+                    "level": level,
+                    "is_active": True,
+                },
+            )
+        )
+        WorkspaceMembership.no_workspace_objects.update_or_create(
+            user=user,
+            workspace=workspace,
+            defaults={
+                "role": role,
+                "level": level,
+                "is_active": True,
+                "organization_membership": org_membership,
+            },
+        )
+        clear_workspace_context()
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+        return user, client
+
+    viewer_user, viewer_client = _make_user(
+        "viewer",
+        role="workspace_viewer",
+        level=Level.WORKSPACE_VIEWER,
+    )
+    member_user, member_client = _make_user(
+        "member",
+        role="workspace_member",
+        level=Level.MEMBER,
+    )
+    assert not viewer_user.can_write_to_workspace(workspace)
+    assert member_user.can_write_to_workspace(workspace)
+    return {
+        "tenant": tenant,
+        "secret_name": secret_name,
+        "secret_plaintext": secret_plaintext,
+        "viewer_client": viewer_client,
+        "member_client": member_client,
+    }
+
+
+def _fake_outbound_json_response(body_obj: dict):
+    import json
+    from unittest.mock import MagicMock
+
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.content = json.dumps(body_obj).encode("utf-8")
+    resp.headers = {"Content-Type": "application/json"}
+    resp.json.return_value = body_obj
+    return resp
+
+
+@pytest.mark.django_db
+def test_r4_endpoint_test_blocks_viewer_and_allows_member() -> None:
+    from unittest.mock import PropertyMock, patch
+
+    from model_hub.models.api_key import SecretModel
+
+    fx = _make_r4_rbac_fixture("r4-ep-rbac")
+    secret_name = fx["secret_name"]
+    secret_plaintext = fx["secret_plaintext"]
+
+    secret_payload = {
+        "prepared_request": {
+            "url": "https://public.example.com/hook",
+            "method": "POST",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "secret_ref": secret_name,
+                    "scheme": "bearer",
+                }
+            ],
+            "body": "{}",
+        }
+    }
+    plain_payload = {
+        "prepared_request": {
+            "url": "https://public.example.com/hook",
+            "method": "GET",
+            "headers": [],
+            "body": "",
+        }
+    }
+
+    with (
+        patch("tfc.utils.outbound_destination.request") as mock_outbound,
+        patch.object(
+            SecretModel, "actual_key", new_callable=PropertyMock
+        ) as mock_actual_key,
+    ):
+        for payload in (secret_payload, plain_payload):
+            resp = fx["viewer_client"].post(
+                "/model-hub/r4/endpoints/test/", payload, format="json"
+            )
+            assert resp.status_code == 403, resp.content
+            assert secret_plaintext not in resp.content.decode(
+                "utf-8", errors="replace"
+            )
+        mock_outbound.assert_not_called()
+        mock_actual_key.assert_not_called()
+
+    with patch("tfc.utils.outbound_destination.request") as mock_outbound:
+        mock_outbound.return_value = _fake_outbound_json_response(
+            {"ok": True, "echo": secret_plaintext}
+        )
+        resp = fx["member_client"].post(
+            "/model-hub/r4/endpoints/test/", secret_payload, format="json"
+        )
+        assert resp.status_code == 200, resp.data
+        assert resp.data["status"] is True
+        assert mock_outbound.call_count == 1
+        assert (
+            mock_outbound.call_args.kwargs["headers"]["Authorization"]
+            == f"Bearer {secret_plaintext}"
+        )
+        assert secret_plaintext not in resp.content.decode("utf-8", errors="replace")
+
+
+@pytest.mark.django_db
+def test_r4_mcp_list_tools_blocks_viewer_and_allows_member() -> None:
+    from unittest.mock import PropertyMock, patch
+
+    from model_hub.models.api_key import SecretModel
+
+    fx = _make_r4_rbac_fixture("r4-mcp-list")
+    secret_name = fx["secret_name"]
+    secret_plaintext = fx["secret_plaintext"]
+
+    payload = {
+        "transport": "http",
+        "url": "https://mcp.example.com/mcp",
+        "env_secret": secret_name,
+    }
+
+    with (
+        patch("tfc.utils.outbound_destination.request") as mock_outbound,
+        patch.object(
+            SecretModel, "actual_key", new_callable=PropertyMock
+        ) as mock_actual_key,
+    ):
+        resp = fx["viewer_client"].post(
+            "/model-hub/r4/mcp/list-tools/", payload, format="json"
+        )
+        assert resp.status_code == 403, resp.content
+        assert secret_plaintext not in resp.content.decode("utf-8", errors="replace")
+        mock_outbound.assert_not_called()
+        mock_actual_key.assert_not_called()
+
+    with patch("tfc.utils.outbound_destination.request") as mock_outbound:
+        mock_outbound.return_value = _fake_outbound_json_response(
+            {
+                "jsonrpc": "2.0",
+                "id": "list-tools-1",
+                "result": {"tools": [{"name": "echo"}]},
+            }
+        )
+        resp = fx["member_client"].post(
+            "/model-hub/r4/mcp/list-tools/", payload, format="json"
+        )
+        assert resp.status_code == 200, resp.data
+        assert resp.data["status"] is True
+        assert mock_outbound.call_count == 1
+        assert (
+            mock_outbound.call_args.kwargs["headers"]["Authorization"]
+            == f"Bearer {secret_plaintext}"
+        )
+        assert secret_plaintext not in resp.content.decode("utf-8", errors="replace")
+
+
+@pytest.mark.django_db
+def test_r4_mcp_call_blocks_viewer_and_allows_member() -> None:
+    import json
+    from unittest.mock import PropertyMock, patch
+
+    from model_hub.models.api_key import SecretModel
+
+    fx = _make_r4_rbac_fixture("r4-mcp-call")
+    tenant = fx["tenant"]
+    secret_name = fx["secret_name"]
+    secret_plaintext = fx["secret_plaintext"]
+
+    payload = {
+        "server": {
+            "transport": "http",
+            "url": "https://mcp.example.com/mcp",
+            "headers": [
+                {
+                    "name": "Authorization",
+                    "secret_ref": secret_name,
+                    "scheme": "bearer",
+                }
+            ],
+        },
+        "tool": "echo",
+        "arguments": {"question": {"kind": "column", "column": "question"}},
+        "dataset_id": str(tenant["dataset"].id),
+        "row_id": str(tenant["rows"][0].id),
+    }
+
+    with (
+        patch("tfc.utils.outbound_destination.request") as mock_outbound,
+        patch.object(
+            SecretModel, "actual_key", new_callable=PropertyMock
+        ) as mock_actual_key,
+    ):
+        resp = fx["viewer_client"].post(
+            "/model-hub/r4/mcp/call/", payload, format="json"
+        )
+        assert resp.status_code == 403, resp.content
+        assert secret_plaintext not in resp.content.decode("utf-8", errors="replace")
+        mock_outbound.assert_not_called()
+        mock_actual_key.assert_not_called()
+
+    with patch("tfc.utils.outbound_destination.request") as mock_outbound:
+        mock_outbound.return_value = _fake_outbound_json_response(
+            {
+                "jsonrpc": "2.0",
+                "id": "call-1",
+                "result": {
+                    "content": [{"type": "text", "text": f"hi {secret_plaintext}"}]
+                },
+            }
+        )
+        resp = fx["member_client"].post(
+            "/model-hub/r4/mcp/call/", payload, format="json"
+        )
+        assert resp.status_code == 200, resp.data
+        assert resp.data["status"] is True
+        assert mock_outbound.call_count == 1
+        assert (
+            mock_outbound.call_args.kwargs["headers"]["Authorization"]
+            == f"Bearer {secret_plaintext}"
+        )
+        sent_body = json.loads(mock_outbound.call_args.kwargs["data"])
+        assert sent_body["params"]["arguments"]["question"] == "r4-mcp-call-value-0"
+        assert secret_plaintext not in resp.content.decode("utf-8", errors="replace")

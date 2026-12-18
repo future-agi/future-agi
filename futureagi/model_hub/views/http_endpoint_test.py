@@ -21,6 +21,7 @@ from model_hub.models.api_key import SecretModel
 from model_hub.services.http_experiment_source import redact_secrets
 from tfc.utils import outbound_destination
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.tenant_scope import scope_to_caller
 
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -282,13 +283,18 @@ class HttpEndpointTestView(APIView):
         reject_unknown_fields=True,
     )
     def post(self, request):
-        if (
-            getattr(request, "organization", None) is None
-            or getattr(request, "workspace", None) is None
-        ):
+        workspace = getattr(request, "workspace", None)
+        if getattr(request, "organization", None) is None or workspace is None:
             return Response(
                 {"status": False, "result": "Select a workspace and test again."},
                 status=400,
+            )
+        if not request.user.can_write_to_workspace(workspace):
+            return Response(
+                build_error_envelope(
+                    "Workspace write access required", status_code=403
+                ),
+                status=403,
             )
         # The same visibility rule as the workspace secret picker, including
         # legacy secrets in the default workspace; never a global name lookup.
