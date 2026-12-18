@@ -2640,6 +2640,40 @@ class TestExit78ValidationErrorAttribution:
                 "No module named 'httpx'",
                 "agent_crashed_on_start",
             ),
+            (
+                "submitted command exited 1: stdout: \u2502 Tracing Status \u2502\n"
+                "\u2570\u2500\u2500\u256f\n\n\u256d\u2500\u2500\u256e\n"
+                "\u2502 Info: Tracing is disabled. \u2502\n\u2570\u2500\u2500\u256f\n\n"
+                "stderr: Traceback (most recent call last):\n"
+                '  File "agent.py", line 9, in run\n'
+                "openai.PermissionDeniedError: Error code: 403 - model "
+                '"gpt-4o-mini" is not available for this API key\n\n'
+                "<untrusted_response>\n{}",
+                "credentials_rejected",
+            ),
+            (
+                "submitted command exited 1: stderr: Traceback (most recent call last):\n"
+                '  File "agent.py", line 3, in send\n'
+                "httpx.HTTPStatusError: Client error '403 Forbidden'\n\n"
+                "During handling of the above exception, another exception occurred:\n\n"
+                "Traceback (most recent call last):\n"
+                '  File "agent.py", line 9, in run\n'
+                "openai.PermissionDeniedError: Error code: 403 - model "
+                '"gpt-4o-mini" is not available for this API key\n',
+                "credentials_rejected",
+            ),
+            (
+                "submitted command exited 1: stdout: starting\n"
+                'error: model "gpt-4o-mini" is not available for this API key\n',
+                "credentials_rejected",
+            ),
+            (
+                '{"error": "RuntimeError: submitted command exited 1: stderr: '
+                'Traceback (most recent call last):\\n  File \\"agent.py\\", '
+                "line 1\\nModuleNotFoundError: No module named 'httpx'\\n\", "
+                '"content": ""}',
+                "agent_crashed_on_start",
+            ),
         ],
         ids=[
             "two-streams-model-refused",
@@ -2648,6 +2682,10 @@ class TestExit78ValidationErrorAttribution:
             "traceback-real-newlines",
             "traceback-escaped-newlines",
             "single-line-import-error",
+            "stdout-with-blank-lines-then-stderr",
+            "chained-traceback",
+            "lowercase-word-line-inside-the-block",
+            "json-escaped-response-body",
         ],
     )
     def test_the_whole_command_block_is_the_agents_output(self, message, code):
@@ -2737,7 +2775,7 @@ class TestExit78ValidationErrorAttribution:
             (
                 "failed real-runtime validation: agent exited before ready",
                 "runtime validation: runtime: RuntimeError: submitted command "
-                "exited 1: stdout: ready\nsimulator: PermissionDeniedError: Error "
+                "exited 1: stdout: ready\n\nsimulator: PermissionDeniedError: Error "
                 'code: 403 - model "claude-haiku-4-5" is not available for this API key',
             ),
             (
@@ -2753,6 +2791,44 @@ class TestExit78ValidationErrorAttribution:
                 '  File "/opt/alk-venv/lib/fi/alk/harness/simulator.py", line 3\n'
                 "ModuleNotFoundError: No module named 'fi.alk.harness.voice'",
             ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stdout: ready\n\nfailed real-runtime validation: simulator turn "
+                'failed: model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stdout: ready\n\nSimulator turn failed: PermissionDeniedError: Error "
+                'code: 403 - model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stderr: boom\n\nTraceback (most recent call last):\n"
+                '  File "/srv/harness/simulator.py", line 3, in turn\n'
+                "PermissionDeniedError: Error code: 403 - model "
+                '"claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeError: submitted command exited 1: stdout: ready\n"
+                "<untrusted_response>\nPermissionDeniedError: Error code: 403 - "
+                'model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeError: submitted command exited 1: stdout: " + "a" * 1990 + "\n"
+                "Simulator turn failed: PermissionDeniedError: Error code: 403 - "
+                'model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                '{"error": "RuntimeError: submitted command exited 1: stdout: ready", '
+                '"content": ""} simulator: PermissionDeniedError: Error code: 403 - '
+                'model "claude-haiku-4-5" is not available for this API key',
+                None,
+            ),
         ],
         ids=[
             "harness-gateway-model-unavailable",
@@ -2766,6 +2842,12 @@ class TestExit78ValidationErrorAttribution:
             "harness-log-line-after-the-block",
             "harness-worker-record-after-the-block",
             "harness-traceback-after-the-block",
+            "entrypoint-failure-line-after-the-block",
+            "capitalised-harness-line-after-the-block",
+            "harness-traceback-outside-the-venv-after-the-block",
+            "untrusted-response-after-the-block",
+            "line-past-the-stream-budget",
+            "text-after-the-json-escaped-block",
         ],
     )
     def test_platform_side_text_outside_the_agents_output_stays_internal(
