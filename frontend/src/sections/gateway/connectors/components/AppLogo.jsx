@@ -5,10 +5,6 @@ import { useTheme } from "@mui/material/styles";
 import { LogoMark } from "../../components/frame";
 import { LIGHT_TILE_LOGOS, resolveAppLogo } from "../app-logo-resolver";
 
-function appLogoSrc(app, mode) {
-  return resolveAppLogo(app, mode).src;
-}
-
 // The initials of an app with no logo, chosen to tell apart apps whose names
 // start alike (Mailgun and Mailjet were both "MA"): a name of two words or of
 // CamelCase parts takes the first letter of the first two (MailerLite ML); a
@@ -43,7 +39,7 @@ export default function AppLogo({ app, size = 32 }) {
     <LogoMark
       name={app?.name}
       initials={appInitials(app?.name)}
-      src={appLogoSrc(app, mode)}
+      src={resolveAppLogo(app, mode).src}
       surface={lightTile ? "common.white" : undefined}
       size={size}
       framed

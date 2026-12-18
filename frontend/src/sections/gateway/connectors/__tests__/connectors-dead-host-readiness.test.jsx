@@ -65,7 +65,11 @@ describe("connector dead-host and readiness rules", () => {
       kind: "rest_openapi",
       tier: "listed",
       url_template: "https://{account}.api-us1.com/api/3",
-      credential: { mode: "shared", kind: "api_key", label: "ActiveCampaign key" },
+      credential: {
+        mode: "shared",
+        kind: "api_key",
+        label: "ActiveCampaign key",
+      },
     };
 
     expect(hasUnreachableHost(dustProvider)).toBe(true);
@@ -174,7 +178,11 @@ describe("connector dead-host and readiness rules", () => {
         providers: [
           {
             id: "oauth",
-            credential: { mode: "per_user", kind: "oauth2", label: "GitHub OAuth" },
+            credential: {
+              mode: "per_user",
+              kind: "oauth2",
+              label: "GitHub OAuth",
+            },
             connect: { served: false },
           },
           {
@@ -240,8 +248,20 @@ describe("connector dead-host and readiness rules", () => {
       APP_LOGOS.github.light,
     );
 
-    const { container: suiteContainer } = renderMcp(
+    const { container: productSuiteContainer } = renderMcp(
       <AppLogo app={{ id: "cloudflare-docs-mcp", name: "Cloudflare Docs" }} />,
+    );
+    expect(
+      productSuiteContainer.querySelector("img")?.getAttribute("src"),
+    ).toBe(APP_LOGOS["cloudflare-docs-mcp"].light);
+
+    const { container: suiteContainer } = renderMcp(
+      <AppLogo
+        app={{
+          id: "cloudflare-unbundled-suite-demo",
+          name: "Cloudflare Unbundled",
+        }}
+      />,
     );
     expect(suiteContainer.querySelector("img")?.getAttribute("src")).toBe(
       APP_LOGOS.cloudflare.light,
@@ -299,13 +319,34 @@ describe("connector dead-host and readiness rules", () => {
     expect(hasUnreachableHost(shopifyWithHostSelector)).toBe(false);
 
     const filtered = connectableApps([
-      { id: "okta", name: "Okta", default_provider: "futureagi-rest", providers: [oktaPlaceholder] },
-      { id: "akeneo", name: "Akeneo", default_provider: "futureagi-rest", providers: [akeneoDemo] },
-      { id: "shopify", name: "Shopify", default_provider: "futureagi-rest", providers: [shopifyWithHostSelector] },
+      {
+        id: "okta",
+        name: "Okta",
+        default_provider: "futureagi-rest",
+        providers: [oktaPlaceholder],
+      },
+      {
+        id: "akeneo",
+        name: "Akeneo",
+        default_provider: "futureagi-rest",
+        providers: [akeneoDemo],
+      },
+      {
+        id: "shopify",
+        name: "Shopify",
+        default_provider: "futureagi-rest",
+        providers: [shopifyWithHostSelector],
+      },
     ]);
-    expect(filtered.find((a) => a.id === "okta").status).toBe(APP_STATUS.COMING_SOON);
-    expect(filtered.find((a) => a.id === "akeneo").status).toBe(APP_STATUS.COMING_SOON);
-    expect(filtered.find((a) => a.id === "shopify").status).not.toBe(APP_STATUS.COMING_SOON);
+    expect(filtered.find((a) => a.id === "okta").status).toBe(
+      APP_STATUS.COMING_SOON,
+    );
+    expect(filtered.find((a) => a.id === "akeneo").status).toBe(
+      APP_STATUS.COMING_SOON,
+    );
+    expect(filtered.find((a) => a.id === "shopify").status).not.toBe(
+      APP_STATUS.COMING_SOON,
+    );
 
     const counts = summarizeCatalogCounts(filtered);
     expect(counts).toEqual({

@@ -8,7 +8,7 @@ import { curlSnippet, pythonSnippet, typescriptSnippet } from "../snippets";
 const VENDOR_ICON_MAP = {
   anthropic: { light: "/assets/icons/apps/vendor-anthropic.svg" },
   openai: {
-    light: "/assets/icons/apps/vendor-openai.svg",
+    light: "/assets/icons/apps/openai.svg",
     dark: "/assets/icons/apps/openai-dark.svg",
   },
   google: { light: "/assets/icons/apps/vendor-google.svg" },
@@ -75,7 +75,11 @@ export function ProviderLogoBadge({ vendor, modelId, size = 40 }) {
       ) : (
         <Box
           component="span"
-          sx={{ fontSize: Math.round(size * 0.34), fontWeight: 600, color: "text.primary" }}
+          sx={{
+            fontSize: Math.round(size * 0.34),
+            fontWeight: 600,
+            color: "text.primary",
+          }}
         >
           {label}
         </Box>
@@ -122,8 +126,10 @@ export function buildModelQuickstartSnippets({
     },
   };
 
-  const pyHint = "# Export AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
-  const tsHint = "// Set AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+  const pyHint =
+    "# Export AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
+  const tsHint =
+    "// Set AGENTCC_API_KEY (starts with sk-agentcc-...) from Gateway keys";
 
   return {
     python: {
