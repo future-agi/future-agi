@@ -383,3 +383,42 @@ def test_observability_provider_viewset_update_refuses_reenable_but_allows_disab
 
     assert resp_off.status_code == 200
     perform_update.assert_called_once_with(disable_serializer)
+
+
+@pytest.mark.unit
+def test_observability_switch_checks_missing_credentials_before_provider_import_disabled(
+    monkeypatch,
+):
+    agent = SimpleNamespace(id="44444444-4444-4444-4444-444444444444")
+    summary = agent_setup.AgentSummary(
+        agent_definition_id=uuid.UUID("44444444-4444-4444-4444-444444444444"),
+        agent_version_id=None,
+        agent_stored=True,
+        setup_stale=False,
+        provider="vapi",
+        provider_agent_id="",
+        credential_id=None,
+        key_present=False,
+        type="voice",
+        kind="hosted",
+        unit_ids=(),
+        instrumentation=None,
+        setup_hash=None,
+        provider_info_complete=False,
+        missing=("credential", "provider_agent_id"),
+    )
+    monkeypatch.setattr(obs_switch, "_agent_summary", lambda _aid: summary)
+    monkeypatch.setattr(
+        obs_switch,
+        "_read_provider_list",
+        lambda: SimpleNamespace(providers={"vapi"}),
+    )
+
+    with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=False):
+        with pytest.raises(obs_switch.ObservabilityRefused) as exc_info:
+            obs_switch.check_observability_prerequisites(agent)
+
+    assert [m.code for m in exc_info.value.missing] == [
+        "credential_missing",
+        "provider_agent_id_missing",
+    ]

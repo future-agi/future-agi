@@ -170,15 +170,21 @@ def check_observability_prerequisites(agent_definition: AgentDefinition) -> None
     _check_prerequisites(agent_definition, _agent_summary(agent_definition.id))
 
 
+def _check_provider_import_enabled(
+    agent_id: str, summary: agent_setup.AgentSummary
+) -> None:
+    if summary.kind == "source":
+        return
+    from tracer.services.collector_ingest import collector_grants_enabled
+
+    if not collector_grants_enabled():
+        _refuse(agent_id, summary.provider, (PROVIDER_IMPORT_DISABLED,))
+
+
 def _check_prerequisites(
     agent_definition: AgentDefinition, summary: agent_setup.AgentSummary
 ) -> None:
     agent_id = str(agent_definition.id)
-    if summary.kind != "source":
-        from tracer.services.collector_ingest import collector_grants_enabled
-
-        if not collector_grants_enabled():
-            _refuse(agent_id, summary.provider, (PROVIDER_IMPORT_DISABLED,))
     try:
         listed = summary.provider in _read_provider_list().providers
     except ProviderListNotPublished:
@@ -190,6 +196,7 @@ def _check_prerequisites(
         )
         listed = False
         if summary.kind != "source":
+            _check_provider_import_enabled(agent_id, summary)
             return
     if listed:
         missing = tuple(
@@ -197,6 +204,7 @@ def _check_prerequisites(
         )
         if missing:
             _refuse(agent_id, summary.provider, missing)
+        _check_provider_import_enabled(agent_id, summary)
         if summary.credential_id is None and summary.key_present:
             logger.warning(
                 "observability_switch_plain_column_key",
@@ -208,6 +216,7 @@ def _check_prerequisites(
         if summary.instrumentation not in ("traceai", "opentelemetry"):
             _refuse(agent_id, summary.provider, (PREREQUISITES["instrumentation"],))
         return
+    _check_provider_import_enabled(agent_id, summary)
 
 
 def _logged_provider(provider: str) -> str:
