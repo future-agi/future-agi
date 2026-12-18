@@ -9699,8 +9699,17 @@ class HostedHarnessGateway:
                     ]
                 )
         if live is not None:
-            if attempt is None:
-                self._renew_chat_idle_window(live)
+            if attempt is None and not self._renew_chat_idle_window(live):
+                if claim_again:
+                    # A close, release, or vanished sandbox ended the lease while it was
+                    # renewed: start a fresh sandbox now instead of waiting for recovery.
+                    return self.ensure_conversation_runtime(
+                        job,
+                        conversation=conversation,
+                        endpoint_base_url=endpoint_base_url,
+                        claim_again=False,
+                    )
+                return None
             return live
         if retired_ref:
             try:
@@ -10028,13 +10037,29 @@ class HostedHarnessGateway:
             )
         stop_detached_sandbox(conversation_id, ref)
 
-    def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> None:
-        """Keep a chat sandbox for the idle window after the user's latest message."""
+    @staticmethod
+    def _start_still_holds_lease(
+        lease: HostedHarnessConversationLease, provider_ref: str
+    ) -> bool:
+        """Whether the lease a finished start issued still names its sandbox and is
+        starting or active."""
+        state = HostedHarnessConversationLease.State
+        return HostedHarnessConversationLease.no_workspace_objects.filter(
+            id=lease.id,
+            provider_ref=provider_ref,
+            state__in=(state.STARTING, state.ACTIVE),
+        ).exists()
+
+    def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> bool:
+        """Keep a chat sandbox for the idle window after the user's latest message.
+        Whether the lease is still the one that was renewed: ``False`` when the sandbox
+        is gone or a close, release, or new claim got to the row first."""
         if not getattr(self.client, "supports_lease_renewal", True):
             # The sandbox keeps its creation lifetime, so the lease must not
             # claim more; a later turn moves to a new sandbox on purpose.
-            return
+            return True
         ttl_seconds = _chat_idle_seconds()
+        gone = HostedHarnessConversationLease.State
         try:
             self.client.renew_ttl(
                 self.client.get(
@@ -10042,18 +10067,45 @@ class HostedHarnessGateway:
                 ),
                 ttl_seconds,
             )
+        except SandboxNotFoundError:
+            logger.info(
+                "conversation sandbox vanished before renewal conversation=%s",
+                lease.conversation_id,
+            )
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id, provider_ref=lease.provider_ref
+            ).exclude(state__in=(gone.EXPIRED, gone.RELEASED)).update(
+                state=gone.EXPIRED,
+                updated_at=timezone.now(),
+            )
+            return False
         except Exception:
             # The process still polls; it simply keeps its previous deadline.
             logger.exception(
                 "conversation sandbox renewal failed conversation=%s",
                 lease.conversation_id,
             )
-            return
-        renew_slot_lease(lease.provider_ref, ttl_seconds)
-        HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
-            expires_at=timezone.now() + timedelta(seconds=ttl_seconds),
-            updated_at=timezone.now(),
+            return True
+        renewed = (
+            # The row survives a re-claim, so the claim's own ref fences the renewal too.
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id, provider_ref=lease.provider_ref
+            )
+            .exclude(state__in=(gone.EXPIRED, gone.RELEASED))
+            .update(
+                expires_at=timezone.now() + timedelta(seconds=ttl_seconds),
+                updated_at=timezone.now(),
+            )
         )
+        if renewed:
+            renew_slot_lease(lease.provider_ref, ttl_seconds)
+        else:
+            # A close or a release ended the lease first; it is not revived.
+            logger.info(
+                "conversation sandbox renewal refused conversation=%s",
+                lease.conversation_id,
+            )
+        return bool(renewed)
 
     def _start_chat_sandbox(
         self,
@@ -10069,7 +10121,8 @@ class HostedHarnessGateway:
 
         With ``agent_version`` the sandbox gets that version's agent settings and
         source; secret refs name its credentials only, never a value. ``None`` when
-        ``claim_ref``'s claim was given up meanwhile; the new sandbox is deleted.
+        ``claim_ref``'s claim was given up meanwhile, or the lease was ended before the
+        start finished; the new sandbox is deleted.
         """
         workspace_archive = chat_workspace_for(
             job, conversation, chat_state=load_workspace_archive(conversation)
@@ -10368,6 +10421,9 @@ class HostedHarnessGateway:
                 ),
             )
             sandbox.fs.upload_file(str(command.cmd_id).encode(), _CHAT_COMMAND_ID_FILE)
+            if not self._start_still_holds_lease(capability.lease, str(sandbox.id)):
+                # The lease ended while this start ran; finally discards the sandbox.
+                return None
             record_runtime_started(conversation)
             started = True
             return capability.lease

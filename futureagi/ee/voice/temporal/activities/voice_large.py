@@ -911,10 +911,27 @@ async def fetch_and_persist_call_result(
     Timeout: 5 minutes (with background heartbeats via Heartbeater)
     Queue: tasks_l
     """
-    from tfc.temporal.common.heartbeat import Heartbeater
-
     # Release stale DB connections to prevent PgBouncer pool exhaustion
     close_old_connections()
+
+    # Eval-only reruns never own the underlying voice call or LiveKit room; a
+    # cancelled eval-only child must not delete rooms or overwrite call rows.
+    try:
+        info: object = activity.info()
+    except RuntimeError:
+        info = None
+    raw_workflow_id: object = getattr(info, "workflow_id", None)
+    if isinstance(raw_workflow_id, str) and raw_workflow_id:
+        from simulate.services.call_rerun import extract_eval_only_child_rerun_id
+
+        if extract_eval_only_child_rerun_id(raw_workflow_id) is not None:
+            activity.logger.info(
+                "Skipping fetch_and_persist_call_result for eval-only child %s",
+                input.call_id,
+            )
+            return FetchAndPersistCallResultOutput(success=True)
+
+    from tfc.temporal.common.heartbeat import Heartbeater
 
     try:
         activity.logger.info(
