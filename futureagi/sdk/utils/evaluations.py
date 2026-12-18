@@ -808,11 +808,9 @@ def run_billed_eval(
                     api_call_type,
                     # The caller's model counts only while the run
                     # keeps its Jev label.
-                    (
-                        model
-                        if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
-                        else None
-                    ),
+                    model
+                    if api_call_type == APICallTypeChoices.JEV_EVALUATOR.value
+                    else None,
                     getattr(result, "model_used", None),
                     evaluator=evaluator,
                     eval_template=eval_template,
@@ -832,9 +830,9 @@ def run_billed_eval(
                     "unit": "check" if is_code_check else "run",
                     "count_is_runs": True,
                     "legacy_credits": str(credits),
-                    "log_id": (
-                        str(api_call_log_row.log_id) if api_call_log_row else None
-                    ),
+                    "log_id": str(api_call_log_row.log_id)
+                    if api_call_log_row
+                    else None,
                     **token_usage_properties(token_usage),
                 }
                 # The amount charged is recorded either way (the per-run fee
