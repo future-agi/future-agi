@@ -51,7 +51,7 @@ vi.mock("../../TopMenuOptions/Versions", () => ({
   ),
 }));
 
-vi.mock("../../PromtSidebar/PromtLeftSidebar", () => ({
+vi.mock("../../../PromtSidebar/PromtLeftSidebar", () => ({
   default: () => null,
 }));
 
