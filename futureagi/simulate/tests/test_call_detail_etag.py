@@ -1,5 +1,6 @@
 """Tests for weak ETag and 304 Not Modified support on CallExecutionV3DetailView."""
 
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -7,7 +8,7 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from simulate.views.run_results_v3 import CallExecutionV3DetailView
+from simulate.views.run_results_v3 import CallExecutionV3DetailView, _call_detail_etag
 
 
 def _make_relation(count: int, max_updated: datetime | None):
@@ -29,7 +30,17 @@ def _make_call(
     chat_updated: datetime | None = None,
     snapshot_count: int = 0,
     snapshot_updated: datetime | None = None,
+    simulator_agent_updated: datetime | None = None,
+    simulator_agent_name: str = "Sim Agent",
+    agent_def_updated: datetime | None = None,
+    agent_def_name: str = "Support Agent",
+    scenario_updated: datetime | None = None,
+    scenario_name: str = "Billing Scenario",
+    persona: dict | None = None,
 ):
+    run_test_id = "22222222-2222-2222-2222-222222222222"
+    test_exec_id = "33333333-3333-3333-3333-333333333333"
+    scenario_id = "44444444-4444-4444-4444-444444444444"
     return SimpleNamespace(
         id="11111111-1111-1111-1111-111111111111",
         updated_at=updated_at,
@@ -37,9 +48,38 @@ def _make_call(
         eval_outputs=eval_outputs or {"eval-1": {"score": 1.0}},
         tool_outputs={} if tool_outputs is None else tool_outputs,
         call_metadata=call_metadata or {"outcome": "passed"},
+        test_execution_id=test_exec_id,
+        scenario_id=scenario_id,
+        scenario=SimpleNamespace(
+            id=scenario_id,
+            name=scenario_name,
+            description="Scenario description",
+            updated_at=scenario_updated or updated_at,
+        ),
+        hosted_harness_execution=SimpleNamespace(
+            source_scenario=SimpleNamespace(
+                id="55555555-5555-5555-5555-555555555555",
+                name=scenario_name,
+                persona=persona if persona is not None else {"role": "customer"},
+                updated_at=scenario_updated or updated_at,
+            )
+        ),
+        hosted_registration=None,
         test_execution=SimpleNamespace(
+            id=test_exec_id,
+            run_test_id=run_test_id,
             updated_at=updated_at,
-            run_test=SimpleNamespace(updated_at=updated_at),
+            run_test=SimpleNamespace(id=run_test_id, updated_at=updated_at),
+            simulator_agent=SimpleNamespace(
+                id="66666666-6666-6666-6666-666666666666",
+                name=simulator_agent_name,
+                updated_at=simulator_agent_updated or updated_at,
+            ),
+            agent_definition=SimpleNamespace(
+                id="77777777-7777-7777-7777-777777777777",
+                agent_name=agent_def_name,
+                updated_at=agent_def_updated or updated_at,
+            ),
         ),
         transcripts=_make_relation(transcript_count, transcript_updated or updated_at),
         chat_messages=_make_relation(chat_count, chat_updated),
@@ -47,8 +87,23 @@ def _make_call(
     )
 
 
+def _make_qs_mock(agg_result: dict):
+    qs = MagicMock()
+    qs.filter.return_value = qs
+    qs.exclude.return_value = qs
+    qs.aggregate.return_value = agg_result
+    return qs
+
+
 def _call_get(
-    call_obj, *, if_none_match: str | None = None, detail_payload: dict | None = None
+    call_obj,
+    *,
+    if_none_match: str | None = None,
+    detail_payload: dict | None = None,
+    eval_configs_agg: dict | None = None,
+    scenario_graph_agg: dict | None = None,
+    earlier_attempts_agg: dict | None = None,
+    recordings_kept: bool = True,
 ):
     factory = APIRequestFactory()
     headers = {"HTTP_IF_NONE_MATCH": if_none_match} if if_none_match is not None else {}
@@ -58,10 +113,61 @@ def _call_get(
     mock_build = MagicMock(
         return_value=detail_payload or {"id": call_obj.id, "status": call_obj.status}
     )
-    with (
-        patch("simulate.views.run_results_v3._call_for_request", return_value=call_obj),
-        patch("simulate.views.run_results_v3.build_call_execution_detail", mock_build),
-    ):
+    eval_cfg_qs = _make_qs_mock(
+        eval_configs_agg
+        if eval_configs_agg is not None
+        else {
+            "total": 2,
+            "active": 2,
+            "max_u": call_obj.updated_at,
+            "max_d": None,
+        }
+    )
+    graph_qs = _make_qs_mock(
+        scenario_graph_agg
+        if scenario_graph_agg is not None
+        else {"n": 1, "max_u": call_obj.updated_at}
+    )
+    earlier_qs = _make_qs_mock(
+        earlier_attempts_agg
+        if earlier_attempts_agg is not None
+        else {"n": 0, "max_u": None}
+    )
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch(
+                "simulate.views.run_results_v3._call_for_request", return_value=call_obj
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.views.run_results_v3.build_call_execution_detail", mock_build
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.views.run_results_v3.SimulateEvalConfig.all_objects",
+                eval_cfg_qs,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.models.scenario_graph.ScenarioGraph.objects",
+                graph_qs,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.views.run_results_v3.CallExecution.objects",
+                earlier_qs,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "simulate.views.run_results_v3._call_detail_recordings_kept",
+                return_value=recordings_kept,
+            )
+        )
         response = view(request, call_execution_id=call_obj.id)
     return response, mock_build
 
@@ -127,10 +233,25 @@ class CallDetailETagTests(SimpleTestCase):
             user=SimpleNamespace(is_authenticated=True),
         )
         mock_build = MagicMock(return_value={"id": call.id, "status": call.status})
+        eval_cfg_qs = _make_qs_mock(
+            {"total": 1, "active": 1, "max_u": ts, "max_d": None}
+        )
+        graph_qs = _make_qs_mock({"n": 0, "max_u": None})
+        earlier_qs = _make_qs_mock({"n": 0, "max_u": None})
         with (
             patch("simulate.views.run_results_v3._call_for_request", return_value=call),
             patch(
                 "simulate.views.run_results_v3.build_call_execution_detail", mock_build
+            ),
+            patch(
+                "simulate.views.run_results_v3.SimulateEvalConfig.all_objects",
+                eval_cfg_qs,
+            ),
+            patch("simulate.models.scenario_graph.ScenarioGraph.objects", graph_qs),
+            patch("simulate.views.run_results_v3.CallExecution.objects", earlier_qs),
+            patch(
+                "simulate.views.run_results_v3._call_detail_recordings_kept",
+                return_value=True,
             ),
         ):
             response = CallExecutionV3DetailView().get(
@@ -168,3 +289,137 @@ class CallDetailETagTests(SimpleTestCase):
         self.assertNotEqual(second_resp["ETag"], etag_v1)
         self.assertEqual(second_resp.data["tool_outputs"], updated_tools)
         mock_build.assert_called_once()
+
+    def test_soft_deleting_eval_config_without_updated_at_bump_returns_200_with_new_etag(
+        self,
+    ) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        deleted_ts = datetime(2026, 12, 18, 6, 5, 0, tzinfo=UTC)
+        call = _make_call(updated_at=ts)
+
+        first_resp, _ = _call_get(
+            call,
+            eval_configs_agg={
+                "total": 2,
+                "active": 2,
+                "max_u": ts,
+                "max_d": None,
+            },
+        )
+        etag_v1 = first_resp["ETag"]
+
+        # Simulate save(update_fields=["deleted", "deleted_at"]): updated_at unchanged everywhere.
+        second_resp, mock_build = _call_get(
+            call,
+            if_none_match=etag_v1,
+            eval_configs_agg={
+                "total": 2,
+                "active": 1,
+                "max_u": ts,
+                "max_d": deleted_ts,
+            },
+        )
+
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertNotEqual(second_resp["ETag"], etag_v1)
+        mock_build.assert_called_once()
+
+    def test_related_object_updates_invalidate_etag(self) -> None:
+        ts1 = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        ts2 = datetime(2026, 12, 18, 6, 1, 0, tzinfo=UTC)
+        base_call = _make_call(updated_at=ts1)
+        first_resp, _ = _call_get(base_call)
+        etag_v1 = first_resp["ETag"]
+
+        variants = [
+            _make_call(updated_at=ts1, simulator_agent_updated=ts2),
+            _make_call(updated_at=ts1, agent_def_updated=ts2),
+            _make_call(updated_at=ts1, scenario_updated=ts2),
+            _make_call(updated_at=ts1, persona={"role": "vip-customer"}),
+        ]
+        for variant in variants:
+            resp, mock_build = _call_get(variant, if_none_match=etag_v1)
+            self.assertEqual(resp.status_code, 200)
+            self.assertNotEqual(resp["ETag"], etag_v1)
+            mock_build.assert_called_once()
+
+        # Active scenario_graph update also invalidates ETag.
+        graph_resp, graph_build = _call_get(
+            base_call,
+            if_none_match=etag_v1,
+            scenario_graph_agg={"n": 1, "max_u": ts2},
+        )
+        self.assertEqual(graph_resp.status_code, 200)
+        self.assertNotEqual(graph_resp["ETag"], etag_v1)
+        graph_build.assert_called_once()
+
+    def test_earlier_attempts_update_invalidates_etag(self) -> None:
+        ts1 = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        ts2 = datetime(2026, 12, 18, 6, 2, 0, tzinfo=UTC)
+        call = _make_call(updated_at=ts1)
+
+        first_resp, _ = _call_get(
+            call,
+            earlier_attempts_agg={"n": 1, "max_u": ts1},
+        )
+        etag_v1 = first_resp["ETag"]
+
+        second_resp, mock_build = _call_get(
+            call,
+            if_none_match=etag_v1,
+            earlier_attempts_agg={"n": 1, "max_u": ts2},
+        )
+
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertNotEqual(second_resp["ETag"], etag_v1)
+        mock_build.assert_called_once()
+
+    def test_recordings_kept_change_invalidates_etag(self) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        call = _make_call(updated_at=ts)
+
+        first_resp, _ = _call_get(call, recordings_kept=True)
+        etag_v1 = first_resp["ETag"]
+
+        second_resp, mock_build = _call_get(
+            call, if_none_match=etag_v1, recordings_kept=False
+        )
+
+        self.assertEqual(second_resp.status_code, 200)
+        self.assertNotEqual(second_resp["ETag"], etag_v1)
+        mock_build.assert_called_once()
+
+    def test_etag_uses_constant_aggregate_queries_without_hydrating_relations(
+        self,
+    ) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        call = _make_call(updated_at=ts)
+        eval_cfg_qs = _make_qs_mock(
+            {"total": 2, "active": 2, "max_u": ts, "max_d": None}
+        )
+        graph_qs = _make_qs_mock({"n": 1, "max_u": ts})
+        earlier_qs = _make_qs_mock({"n": 1, "max_u": ts})
+        with (
+            patch(
+                "simulate.views.run_results_v3.SimulateEvalConfig.all_objects",
+                eval_cfg_qs,
+            ),
+            patch("simulate.models.scenario_graph.ScenarioGraph.objects", graph_qs),
+            patch("simulate.views.run_results_v3.CallExecution.objects", earlier_qs),
+            patch(
+                "simulate.views.run_results_v3._call_detail_recordings_kept",
+                return_value=True,
+            ),
+        ):
+            etag = _call_detail_etag(call)
+
+        self.assertTrue(etag.startswith('W/"'))
+        call.transcripts.aggregate.assert_called_once()
+        call.chat_messages.aggregate.assert_called_once()
+        call.snapshots.aggregate.assert_called_once()
+        eval_cfg_qs.aggregate.assert_called_once()
+        graph_qs.aggregate.assert_called_once()
+        earlier_qs.aggregate.assert_called_once()
+        call.transcripts.all.assert_not_called()
+        call.chat_messages.all.assert_not_called()
+        call.snapshots.all.assert_not_called()

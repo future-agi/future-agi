@@ -13,7 +13,7 @@ from itertools import islice
 from typing import Any, get_args
 
 import structlog
-from django.db.models import Count, Max, QuerySet
+from django.db.models import Count, Max, Q, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -32,7 +32,7 @@ from accounts.stream_access import (
 )
 from simulate.constants.run_outcome import OUTCOME_STATUSES, SCENARIO_RESULTS
 from simulate.constants.run_unfinished import RUN_STATUS_REASON_CHOICES
-from simulate.models import CallExecution, TestExecution
+from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
 from simulate.models.harness_versioning import TaskSplit
 from simulate.selectors.call_detail import (
     call_actors,
@@ -1707,6 +1707,69 @@ def _relation_stamp(relation: Any) -> tuple[int, str]:
     return (int(agg.get("n") or 0), max_u.isoformat() if max_u else "")
 
 
+def _obj_stamp(obj: Any, *extra_attrs: str) -> tuple[Any, ...]:
+    if obj is None:
+        return ()
+    updated = getattr(obj, "updated_at", None)
+    return (
+        str(getattr(obj, "id", "") or ""),
+        updated.isoformat() if updated else "",
+        *(getattr(obj, attr, None) for attr in extra_attrs),
+    )
+
+
+def _eval_configs_stamp(run_test_id: Any) -> tuple[int, int, str, str]:
+    if not run_test_id:
+        return (0, 0, "", "")
+    agg = SimulateEvalConfig.all_objects.filter(run_test_id=run_test_id).aggregate(
+        total=Count("id"),
+        active=Count("id", filter=Q(deleted=False)),
+        max_u=Max("updated_at"),
+        max_d=Max("deleted_at"),
+    )
+    max_u = agg.get("max_u")
+    max_d = agg.get("max_d")
+    return (
+        int(agg.get("total") or 0),
+        int(agg.get("active") or 0),
+        max_u.isoformat() if max_u else "",
+        max_d.isoformat() if max_d else "",
+    )
+
+
+def _scenario_graph_stamp(scenario_id: Any) -> tuple[int, str]:
+    if not scenario_id:
+        return (0, "")
+    from simulate.models.scenario_graph import ScenarioGraph
+
+    agg = ScenarioGraph.objects.filter(
+        scenario_id=scenario_id, is_active=True
+    ).aggregate(n=Count("id"), max_u=Max("updated_at"))
+    max_u = agg.get("max_u")
+    return (int(agg.get("n") or 0), max_u.isoformat() if max_u else "")
+
+
+def _earlier_attempts_stamp(call: CallExecution) -> tuple[int, str]:
+    test_exec_id = getattr(call, "test_execution_id", None) or getattr(
+        getattr(call, "test_execution", None), "id", None
+    )
+    scenario_id = getattr(call, "scenario_id", None) or getattr(
+        getattr(call, "scenario", None), "id", None
+    )
+    if not test_exec_id or not scenario_id:
+        return (0, "")
+    agg = (
+        CallExecution.objects.filter(
+            test_execution_id=test_exec_id,
+            scenario_id=scenario_id,
+        )
+        .exclude(id=call.id)
+        .aggregate(n=Count("id"), max_u=Max("updated_at"))
+    )
+    max_u = agg.get("max_u")
+    return (int(agg.get("n") or 0), max_u.isoformat() if max_u else "")
+
+
 _CALL_ETAG_FIELDS = (
     "status",
     "surface_measurement_status",
@@ -1755,6 +1818,19 @@ def _call_detail_etag(call: CallExecution) -> str:
     """Compute a weak ETag from response-affecting call fields and related-row stamps."""
     test_exec = getattr(call, "test_execution", None)
     run_test = getattr(test_exec, "run_test", None) if test_exec is not None else None
+    run_test_id = (
+        getattr(test_exec, "run_test_id", None) if test_exec is not None else None
+    ) or (getattr(run_test, "id", None) if run_test is not None else None)
+    scenario = getattr(call, "scenario", None)
+    scenario_id = getattr(call, "scenario_id", None) or (
+        getattr(scenario, "id", None) if scenario is not None else None
+    )
+    hosted_exec = getattr(call, "hosted_harness_execution", None)
+    source_scenario = (
+        getattr(hosted_exec, "source_scenario", None)
+        if hosted_exec is not None
+        else None
+    )
     fingerprint: dict[str, Any] = {
         "id": str(call.id),
         "updated_at": call.updated_at.isoformat() if call.updated_at else "",
@@ -1769,6 +1845,25 @@ def _call_detail_etag(call: CallExecution) -> str:
             if run_test is not None and getattr(run_test, "updated_at", None)
             else ""
         ),
+        "simulator_agent": _obj_stamp(
+            getattr(test_exec, "simulator_agent", None)
+            if test_exec is not None
+            else None,
+            "name",
+        ),
+        "agent_definition_used": _obj_stamp(
+            getattr(test_exec, "agent_definition", None)
+            if test_exec is not None
+            else None,
+            "agent_name",
+        ),
+        "scenario": _obj_stamp(scenario, "name", "description"),
+        "source_scenario": _obj_stamp(source_scenario, "name", "persona"),
+        "hosted_registration": _obj_stamp(getattr(call, "hosted_registration", None)),
+        "scenario_graph": _scenario_graph_stamp(scenario_id),
+        "eval_configs": _eval_configs_stamp(run_test_id),
+        "earlier_attempts": _earlier_attempts_stamp(call),
+        "recordings_kept": _call_detail_recordings_kept(call, {}),
         "transcripts": _relation_stamp(call.transcripts),
         "chat_messages": _relation_stamp(call.chat_messages),
         "snapshots": _relation_stamp(call.snapshots),
@@ -1804,7 +1899,18 @@ class CallExecutionV3DetailView(APIView):
         operation_id="simulate_v3_call_execution_detail",
     )
     def get(self, request, call_execution_id, *args, **kwargs):
-        lightweight_call = _call_for_request(request, call_execution_id)
+        lightweight_call = _call_for_request(
+            request,
+            call_execution_id,
+            CallExecution.objects.select_related(
+                "scenario",
+                "hosted_harness_execution__source_scenario",
+                "hosted_registration",
+                "test_execution__run_test",
+                "test_execution__agent_definition",
+                "test_execution__simulator_agent",
+            ),
+        )
         etag = _call_detail_etag(lightweight_call)
         cache_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
         if _if_none_match_matches(
