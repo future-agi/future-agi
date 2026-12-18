@@ -199,7 +199,7 @@ def _cleaned(attrs, keep) -> dict:
     # attribute map of its own, so it is cleaned apart from the map.
     has_legacy = "eval_attributes" in wanted
     legacy = wanted.pop("eval_attributes", None)
-    cleaned = stored_file_attributes(wanted)
+    cleaned: dict = stored_file_attributes(wanted)
     if has_legacy:
         value = stored_attribute_value(legacy, key="eval_attributes")
         if value != "":

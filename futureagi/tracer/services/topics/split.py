@@ -1880,7 +1880,7 @@ def unit_values(project, unit: str, unit_ids: list[str], key: str) -> dict[str, 
 
     requested = {_canon(i): i for i in unit_ids or [] if _canon(i)}
     if not read.keys:
-        return {original: None for original in requested.values()}
+        return dict.fromkeys(requested.values())
     found: dict[str, object] = {}
     if requested:
         facts = store.facts(project, unit=unit, unit_ids=set(requested))
