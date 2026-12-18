@@ -397,19 +397,21 @@ def org_model_env():
 
 
 def _assert_no_org_credentials_in_payload(payload) -> None:
+    # A fragment must hold a letter or a dash: the ids in a payload are random
+    # hex, and a bare run of digits turns up in them by chance.
     serialized = json.dumps(payload)
     for secret_fragment in (
         ORG_OPENAI_CRED,
-        ORG_OPENAI_CRED[-4:],
+        ORG_OPENAI_CRED[-8:],
         ORG_CUSTOM_URL,
         "org-endpoint.example",
         "org-query-secret-7777",
         ORG_CUSTOM_TOKEN,
-        "4321",
+        "token-4321",
         ORG_PROVIDER_KEY,
-        ORG_PROVIDER_KEY[-4:],
+        ORG_PROVIDER_KEY[-8:],
         WS_PROVIDER_KEY,
-        WS_PROVIDER_KEY[-4:],
+        WS_PROVIDER_KEY[-8:],
         "******",
         "********",
     ):
