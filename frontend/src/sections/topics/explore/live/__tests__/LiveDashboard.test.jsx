@@ -496,6 +496,21 @@ describe("the status line", () => {
     expect(status()).toHaveTextContent(/^184k sessions$/);
   });
 
+  it("says Sorting while a grouping is sorted again, never every one counted", async () => {
+    setup({
+      config: {
+        coverage: {
+          sessions_sorted: 1857,
+          sorting: { done: 52865, total: 132164, pct: 0.4 },
+        },
+      },
+    });
+    await table();
+    expect(status()).toHaveTextContent(/^Sorting 40%$/);
+    expect(status()).toHaveAccessibleDescription(/^Sorting: /);
+    expect(status()).not.toHaveAccessibleDescription(/every one counted/);
+  });
+
   it("counts the chosen period's sessions once they are read", async () => {
     const month = overviewOf([REFUNDS], {
       sessions: 380000,
@@ -544,9 +559,9 @@ describe("the status line", () => {
       liveCohorts,
       config: { coverage: { sessions_sorted: 184230 } },
     });
+    // Both numbers compact; "Filtered" and the filters are in the tooltip.
     await waitFor(
-      () =>
-        expect(status()).toHaveTextContent(/^Filtered · 0 of 184k sessions$/),
+      () => expect(status()).toHaveTextContent(/^0 of 184k sessions$/),
       { timeout: 8000 },
     );
     expect(status()).toHaveAccessibleDescription(

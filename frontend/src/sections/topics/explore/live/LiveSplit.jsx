@@ -36,6 +36,7 @@ export default function LiveSplit({
   prefix = "Split by",
   clearable = true,
   allowNone = true,
+  caption,
 }) {
   const [anchor, setAnchor] = useState(null);
   const open = Boolean(anchor);
@@ -141,12 +142,13 @@ export default function LiveSplit({
           catalogCategoryCountsExact={fields.categoryCountsExact}
           propertyFilter={eligible}
           splitMode={{
+            caption,
             selectedId: value?.key ?? null,
             // The topic page's group cards always show an attribute.
             onNone: allowNone ? () => pick(null) : undefined,
             suggestions: suggested.map((item, index) =>
               splitSuggestionOption(item, index, () =>
-                pick(suggestionProperty(item)),
+                pick(suggestionProperty(item, usable)),
               ),
             ),
             suggestionsTip: `Biggest ${word} gap when split by this`,
@@ -169,4 +171,6 @@ LiveSplit.propTypes = {
   prefix: PropTypes.string,
   clearable: PropTypes.bool,
   allowNone: PropTypes.bool,
+  // The menu's top lines: what the split affects and what it does not.
+  caption: PropTypes.arrayOf(PropTypes.string),
 };

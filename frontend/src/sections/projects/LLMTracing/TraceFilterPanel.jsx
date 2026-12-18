@@ -3081,6 +3081,16 @@ export function PropertyPicker({
           }}
         >
           <Box sx={{ p: 1.5 }}>
+            {/* Split by's lines on what it affects, as each toolbar menu
+                opens with one. */}
+            {(splitMode?.caption ?? []).map((line) => (
+              <Typography
+                key={line}
+                sx={{ mb: 0.75, fontSize: 12, color: "text.secondary" }}
+              >
+                {line}
+              </Typography>
+            ))}
             <TextField
               size="small"
               fullWidth

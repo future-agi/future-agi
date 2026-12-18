@@ -238,8 +238,10 @@ function countText(config, view) {
   const week = Number.isFinite(sorted) ? units(sorted) : null;
   if (defaultScope(view)) return week;
   const { all, matched } = view;
+  // Both counts compact ("1.3k of 184k sessions"); "Filtered" and the
+  // filters in words sit in the tooltip.
   if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
-    return `Filtered · ${compactCount(matched)} of ${units(all)}`;
+    return `${compactCount(matched)} of ${units(all)}`;
   if (!view.filtered && Number.isFinite(all)) return units(all);
   return week && `${week} · last 7 days`;
 }
@@ -267,6 +269,17 @@ function finishedLine(config) {
 // ("● 184k sessions"). Sorting and paused keep a state word, since a viewer
 // sees no other sign of them. The detail (how many of all sessions, when,
 // coverage, Basic) sits in the tooltip.
+// A grouping re-sorted as a whole while the project is live: its progress
+// from the coverage read ({done, total, pct}), or null when none runs.
+function resortProgress(config) {
+  const sorting = config.coverage?.sorting;
+  if (!sorting || !(Number(sorting.total) > 0)) return null;
+  const pct = Number.isFinite(sorting.pct)
+    ? sorting.pct
+    : Number(sorting.done ?? 0) / Number(sorting.total);
+  return Math.min(100, Math.floor(100 * Math.max(0, pct)));
+}
+
 function statusText(config, view) {
   const words = unitWords(config);
   const { done = 0, total: scheduled } = config.backfill ?? {};
@@ -274,6 +287,8 @@ function statusText(config, view) {
     return scheduled
       ? `Sorting ${Math.min(100, Math.floor((100 * done) / scheduled))}%`
       : `Sorting · ${asNumber(done)} ${words.many}`;
+  const resort = resortProgress(config);
+  if (resort != null) return `Sorting ${resort}%`;
   const count = countText(config, view);
   if (config.status === "paused_credits")
     return count ? `Paused · ${count}` : "Paused";
@@ -303,14 +318,17 @@ function statusDetail(config, view) {
     sessions_total: total,
     last_sorted_at: at,
   } = config.coverage ?? {};
+  const resorting = resortProgress(config) != null;
   const state =
     config.status === "paused_credits"
       ? "Paused · monthly credit limit"
-      : config.status === "backfilling"
+      : config.status === "backfilling" || resorting
         ? "Sorting"
         : "Live";
-  // Every one is counted only when the sorting reads every unit it found.
+  // Every one is counted only when the sorting reads every unit it found,
+  // and none is being sorted again.
   const everyOne =
+    !resorting &&
     Number.isFinite(sorted) &&
     !(config.coverage_rate < 1) &&
     (!Number.isFinite(total) || sorted >= total);
@@ -332,7 +350,8 @@ function statusDetail(config, view) {
 }
 
 function StatusItem({ config, view }) {
-  const backfill = config.status === "backfilling";
+  const backfill =
+    config.status === "backfilling" || resortProgress(config) != null;
   const paused = config.status === "paused_credits";
   return (
     <Tooltip title={statusDetail(config, view)} describeChild arrow>
@@ -529,6 +548,7 @@ function liveMenuItems({
       id: "refresh",
       label: "Refresh",
       icon: "solar:refresh-linear",
+      detail: "Read the latest counts now",
       onClick: onRefresh,
     },
     {
@@ -759,9 +779,11 @@ function ReadyDashboard({
   const [comparing, setComparing] = useState(false);
   const compareParam = params.get("compare") ?? "";
   const byRelease = compareParam.startsWith("release:");
+  // What moved's anchors offer the same choices, so its view reads them too.
   const releaseList = useWhyMarkers(projectId, {
     recent: true,
-    enabled: why.on && (comparing || byRelease),
+    enabled:
+      why.on && (comparing || byRelease || params.get("view") === "moved"),
   });
   const releaseChoices = why.on
     ? recentMarkers(releaseList.data).map((marker) => ({
@@ -777,10 +799,13 @@ function ReadyDashboard({
     !releaseChoices.some((choice) => choice.id === compareParam)
   )
     releaseChoices.push({ id: compareParam, label: "Before a release" });
-  const compare = selected(
-    [...BASELINES, ...releaseChoices],
-    params.get("compare"),
-  );
+  // Previous 7 and 30 days, the releases, then None.
+  const compareChoices = [
+    ...BASELINES.filter((b) => b.id !== "none"),
+    ...releaseChoices,
+    ...BASELINES.filter((b) => b.id === "none"),
+  ];
+  const compare = selected(compareChoices, params.get("compare"));
   // Your order (Edit topics' drag) is a sort too.
   const sort =
     selected([...LIVE_SORTS, POSITION_SORT], params.get("sort")) ??
@@ -793,7 +818,12 @@ function ReadyDashboard({
       (v) => !basic || !["evals", "silent", "fixfirst"].includes(v.id),
     ),
   ];
-  const view = selected(options, params.get("view")).id;
+  // "cross" is the design's name for the requests × failures heatmap.
+  const viewParam = params.get("view");
+  const view = selected(
+    options,
+    viewParam === "cross" ? "matrix" : viewParam,
+  ).id;
   const map = view === "map";
   // On the map, Group by also offers the map-only "What the AI did"; the
   // other views keep the grouping chosen before it.
@@ -936,7 +966,7 @@ function ReadyDashboard({
   // The Compare choice names the window the server compared with ("Same day
   // last week" on a 24-hour period), not only the kind of compare.
   const comparedWith = compare.id !== "none" ? source?.compare?.label : null;
-  const baselines = [...BASELINES, ...releaseChoices].map((b) =>
+  const baselines = compareChoices.map((b) =>
     b.id === compare.id && comparedWith ? { ...b, label: comparedWith } : b,
   );
   // Topics in scope, none with a session: the page says so rather than
@@ -947,7 +977,12 @@ function ReadyDashboard({
   // views by their pictures and questions, the measures by group, and the
   // sorts named by the measure and the compare.
   const groupings = lensOptions(lenses, config);
-  const views = viewMenu(options, counted, counted.many === "calls");
+  const views = viewMenu(
+    options,
+    counted,
+    counted.many === "calls",
+    crossesLenses(lenses, scope),
+  );
   const measureEntries = measureMenu(
     choices.isError ? null : choices.data,
     basic,
@@ -964,15 +999,21 @@ function ReadyDashboard({
     sort.id,
   );
   const sortShown = sorts.find((s) => s.id === sort.id) ?? sorts[0];
-  // The Explore views a control leaves as they are, named in its menu.
+  // The Explore views a control leaves as they are, named in its menu as
+  // the View menu names them ("Where call time goes" on a voice project).
+  const viewTitles = new Map(views.map((v) => [v.id, v.label]));
   const untouched = (ids) =>
     `Does not change: ${DIAGNOSTICS.filter((d) => ids.includes(d.id))
-      .map((d) => d.title)
+      .map((d) => viewTitles.get(d.id) ?? d.title)
       .join(", ")}`;
   const measureCaption = [
     choices.data?.caption,
-    grid && untouched(["trends", "fixfirst", "silent", "evals", "spend"]),
+    untouched(["trends", "fixfirst", "silent", "evals", "spend"]),
   ].filter(Boolean);
+  const splitCaption = [
+    "Splits the outcome bars and Who is hit hardest by one property.",
+    untouched(["moved", "trends", "fixfirst", "silent", "evals", "spend"]),
+  ];
   const compareCaption = [
     "The period every change is measured against.",
     view !== "moved" &&
@@ -1167,13 +1208,17 @@ function ReadyDashboard({
   const download = () => {
     // topics-<project>-<grouping>.csv: the hub frame has read the project.
     const project = client.getQueryData(projectDetailQueryKey(projectId));
-    saveCsv(
-      liveCsv(model, shown, scope),
-      topicsCsvName(project?.data?.result?.name, projectId, lensId),
+    const fileName = topicsCsvName(
+      project?.data?.result?.name,
+      projectId,
+      lensId,
+      lens?.name,
     );
-    enqueueSnackbar(`Exported ${formatCount(shown.length)} topics`, {
-      variant: "success",
-    });
+    saveCsv(liveCsv(model, shown, scope), fileName);
+    enqueueSnackbar(
+      `Exported ${formatCount(shown.length)} topics to ${fileName} in your downloads.`,
+      { variant: "success" },
+    );
   };
   // Topics already read for this scope stay on screen through a newer
   // window's read and a failed refresh; the error page is for a scope with
@@ -1496,19 +1541,18 @@ function ReadyDashboard({
             caption="Pictures of the same topics; each Explore view answers one question."
           />
           {map && <Box ref={setMapLead} sx={{ display: "contents" }} />}
-          {!map &&
-            !volumeView &&
-            measures.length > 0 &&
-            (!diagnostic || ["moved", "hurt"].includes(view)) && (
-              <Choice
-                label="Measure"
-                value={measure}
-                options={measureEntries.length ? measureEntries : measures}
-                onSelect={(id) => change({ measure: id })}
-                search="Search measures"
-                caption={measureCaption}
-              />
-            )}
+          {/* Measure and Compare stay on every view but the map; where one
+              has no effect its menu's "Does not change" line says so. */}
+          {!map && measures.length > 0 && (
+            <Choice
+              label="Measure"
+              value={measure}
+              options={measureEntries.length ? measureEntries : measures}
+              onSelect={(id) => change({ measure: id })}
+              search="Search measures"
+              caption={measureCaption}
+            />
+          )}
           {/* Split by on the pictures, where a split draws on the outcome
               bars, and on Who is hit hardest, which then checks only that
               attribute. The map leaves it out, as the design's map toolbar
@@ -1519,6 +1563,7 @@ function ReadyDashboard({
             <Suspense fallback={null}>
               <LiveSplit
                 scope={scope}
+                caption={splitCaption}
                 value={split}
                 onSelect={(property) => {
                   setSplit(property);
@@ -1528,23 +1573,57 @@ function ReadyDashboard({
               />
             </Suspense>
           )}
-          {!map &&
-            !split &&
-            (view === "bars" || view === "table" || view === "moved") && (
-              <Choice
-                label="Compare"
-                options={baselines}
-                value={compare.id}
-                onSelect={(id) => change({ compare: id })}
-                caption={compareCaption}
-                onOpen={() => setComparing(true)}
-              />
-            )}
+          {!map && !split && (
+            <Choice
+              label="Compare"
+              options={baselines}
+              value={compare.id}
+              onSelect={(id) => change({ compare: id })}
+              caption={compareCaption}
+              onOpen={() => setComparing(true)}
+            />
+          )}
           {map && (
             <>
               <Box sx={{ flex: 1 }} />
               <StatusItem config={config} view={statusView} />
               <Box ref={setMapEnd} sx={{ display: "contents" }} />
+            </>
+          )}
+          {/* The row's end: the live status and its changes, Sort and Find,
+              as the design's one toolbar row ends. */}
+          {!map && (
+            <>
+              <Box sx={{ flex: 1 }} />
+              <StatusItem config={config} view={statusView} />
+              {why.on && <ChangesPill projectId={projectId} />}
+              {grid && (
+                <SortButton
+                  sort={sortShown}
+                  options={sorts}
+                  onSort={(id) => change({ sort: id })}
+                  locked={
+                    view === "time"
+                      ? {
+                          label: "by change",
+                          tip: "Sort: by change. Over time always puts the biggest change first",
+                        }
+                      : undefined
+                  }
+                />
+              )}
+              {!diagnostic && (
+                <FindTopic
+                  open={finding || Boolean(query)}
+                  query={query}
+                  onOpen={() => setFinding(true)}
+                  onQuery={setQuery}
+                  onClear={() => {
+                    setFinding(false);
+                    setQuery("");
+                  }}
+                />
+              )}
             </>
           )}
           <TopicsActionSlot name="scopeActions">
@@ -1568,38 +1647,7 @@ function ReadyDashboard({
             />
           </TopicsActionSlot>
         </Stack>
-        <Stack {...row} sx={{ minHeight: map ? 0 : 28 }}>
-          {/* On the map the status sits in the map's own toolbar row. */}
-          {!map && <StatusItem config={config} view={statusView} />}
-          {/* The two weeks' changes, beside the live status. */}
-          {!map && why.on && <ChangesPill projectId={projectId} />}
-          {grid && (
-            <SortButton
-              sort={sortShown}
-              options={sorts}
-              onSort={(id) => change({ sort: id })}
-              locked={
-                view === "time"
-                  ? {
-                      label: "by change",
-                      tip: "Sort: by change. Over time always puts the biggest change first",
-                    }
-                  : undefined
-              }
-            />
-          )}
-          {!diagnostic && !map && (
-            <FindTopic
-              open={finding || Boolean(query)}
-              query={query}
-              onOpen={() => setFinding(true)}
-              onQuery={setQuery}
-              onClear={() => {
-                setFinding(false);
-                setQuery("");
-              }}
-            />
-          )}
+        <Stack {...row} sx={{ "&:empty": { display: "none" } }}>
           <PageMenu
             config={config}
             canWrite={canWrite}

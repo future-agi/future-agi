@@ -65,7 +65,7 @@ export const periodDays = (id) =>
 export const BASELINES = [
   { id: "prev7", label: "Previous 7 days" },
   { id: "prev30", label: "Previous 30 days" },
-  { id: "none", label: "Off" },
+  { id: "none", label: "None" },
 ];
 // The Explore views: a tile's short name (`label`), the card's title (the
 // View menu's name for it), its icon and what its picture is.
@@ -131,6 +131,12 @@ const VIEW_LINES = {
   ],
   table: ["solar:list-check-linear", "Every number in rows"],
 };
+// The heatmap's name and line when it crosses the two groupings.
+const CROSS_VIEW = [
+  "Requests × failures",
+  "solar:widget-4-linear",
+  "What users want (rows) against where the AI fell short (columns)",
+];
 const inWords = (text, words) =>
   text
     .replace("{many}", words.many)
@@ -166,11 +172,24 @@ export function overviewCall(params, host = "") {
  * shows), then "Explore" (each view by its card's title). `options` are the
  * views the page offers; `voice` names Spend by call time.
  */
-export function viewMenu(options, words = { many: "sessions" }, voice = false) {
+export function viewMenu(
+  options,
+  words = { many: "sessions" },
+  voice = false,
+  cross = false,
+) {
   const explore = new Map(DIAGNOSTICS.map((d) => [d.id, d]));
   const pictures = options.filter((o) => !explore.has(o.id));
   const views = options.filter((o) => explore.has(o.id));
   const line = (o) => {
+    // With both groupings on, the heatmap is requests × failures.
+    if (cross && o.id === "matrix")
+      return {
+        ...o,
+        label: CROSS_VIEW[0],
+        icon: CROSS_VIEW[1],
+        detail: CROSS_VIEW[2],
+      };
     const [icon, detail] = VIEW_LINES[o.id] ?? [];
     return { ...o, icon, detail: detail ? inWords(detail, words) : o.detail };
   };

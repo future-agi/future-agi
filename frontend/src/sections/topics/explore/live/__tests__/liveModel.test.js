@@ -805,6 +805,18 @@ describe("the toolbar's menus", () => {
       "Where call time goes",
     ]);
     expect(menu[2].detail).toBe("Calls per topic, day by day");
+    // With both groupings on, the heatmap is requests × failures.
+    const crossed = viewMenu(
+      [{ id: "matrix", label: "Heatmap" }],
+      { one: "session", many: "sessions" },
+      false,
+      true,
+    );
+    expect(crossed[1]).toMatchObject({
+      id: "matrix",
+      label: "Requests × failures",
+      detail: "What users want (rows) against where the AI fell short (columns)",
+    });
     expect(menu[4]).toMatchObject({
       id: "moved",
       icon: "solar:sort-vertical-linear",
