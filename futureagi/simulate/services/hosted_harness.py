@@ -4256,6 +4256,8 @@ def register_attempt(
 
 def _lock_job_and_current_attempt(
     job_id: uuid.UUID | str,
+    *,
+    defer_payload: bool = False,
 ) -> tuple[HostedHarnessJob, HostedHarnessAttempt | None]:
     """Lock a job and its current attempt in the order receipts, events, manifests and
     cleanup take them: the attempt joined with its job, in one statement. Taking the job
@@ -4267,17 +4269,19 @@ def _lock_job_and_current_attempt(
             .get()
         )
         if not number:
-            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=job_id
-            )
+            job_qs = HostedHarnessJob.no_workspace_objects.select_for_update()
+            if defer_payload:
+                job_qs = job_qs.defer("payload")
+            job = job_qs.get(id=job_id)
             if not job.current_attempt_number:
                 return job, None
             continue
-        current = (
-            HostedHarnessAttempt.no_workspace_objects.select_for_update()
-            .select_related("job")
-            .get(job_id=uuid.UUID(str(job_id)), attempt_number=number)
+        attempt_qs = HostedHarnessAttempt.no_workspace_objects.select_for_update().select_related(
+            "job"
         )
+        if defer_payload:
+            attempt_qs = attempt_qs.defer("job__payload")
+        current = attempt_qs.get(job_id=uuid.UUID(str(job_id)), attempt_number=number)
         # Registration moves the number only under these locks; re-read if one did.
         if current.job.current_attempt_number == number:
             return current.job, current
@@ -7057,8 +7061,10 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
     # while taking the snapshot so a slower request cannot overwrite counters with an older view
     # after a faster request has already accounted a later receipt.
     with transaction.atomic():
-        locked_job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=job.id
+        locked_job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=job.id)
         )
         if not locked_job.test_execution_id:
             return

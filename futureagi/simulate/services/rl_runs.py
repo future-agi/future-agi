@@ -500,7 +500,8 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
         "parallelism": int(runtime.get("parallelism") or 1),
-        "episodes": len(metadata.get("execution_manifest") or []),
+        "episodes": len(metadata.get("execution_manifest") or [])
+        or int(run.scenario_count or 0),
         "policy": policy_view,
         "state": run.state,
         "training_run": metadata.get("training_run"),
@@ -1184,7 +1185,9 @@ def fail_fast_if_policy_not_routed(
     )
     if not relevant_count:
         return None
-    total_episodes = len(metadata.get("execution_manifest") or [])
+    total_episodes = len(metadata.get("execution_manifest") or []) or int(
+        run.scenario_count or 0
+    )
     threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
     if relevant_count < threshold:
         return None
