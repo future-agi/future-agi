@@ -318,6 +318,9 @@ class LLM:
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
+        # The part of token_usage already priced. A judge copy (as_judge)
+        # shares it with the counters, so neither prices the other's calls.
+        self._priced_usage: dict[str, int | float] = {}
         # Initialize the appropriate client
         self._init_client(api_key)
 
@@ -962,15 +965,43 @@ class LLM:
                     self.token_usage.get("cache_read_input_tokens", 0) + cache_read
                 )
 
+    def _unpriced_usage(self) -> dict[str, int | float]:
+        """The usage added since the last pricing, now counted as priced."""
+        priced = self.__dict__.get("_priced_usage")
+        if priced is None:
+            priced = self._priced_usage = {}
+        added = {
+            key: value - priced.get(key, 0)
+            for key, value in self.token_usage.items()
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        }
+        priced.update({key: self.token_usage[key] for key in added})
+        return added
+
+    def _add_cost(self, catalog: dict[str, Any]) -> None:
+        if catalog.get("total_cost") is None:
+            # Unknown pricing marks the cost unknown, as before.
+            self.cost.update(catalog)
+            return
+        for key, value in catalog.items():
+            if key in ("total_cost", "prompt_cost", "completion_cost"):
+                self.cost[key] = (self.cost.get(key) or 0) + (value or 0)
+            else:
+                self.cost[key] = value
+
     def _update_cost(self, response: Any = None, model_name: str | None = None) -> None:
         """
-        Update cost statistics.
+        Update cost statistics with the call just counted: its usage is priced
+        once, at the rates in force now and at the model it ran on, and added.
+        The running usage is never priced again, so earlier calls keep their
+        own rates and models. Each pricing rounds to six decimals, so a sum of
+        calls can differ in its last decimals from one pricing of the total.
         """
         effective_model = model_name or self.model_name
-        catalog = calculate_total_cost(effective_model, self.token_usage)
+        catalog = calculate_total_cost(effective_model, self._unpriced_usage())
 
         if catalog.get("pricing_source") not in ("default", "unknown"):
-            self.cost.update(catalog)
+            self._add_cost(catalog)
             return
 
         response_cost = 0.0
@@ -983,7 +1014,7 @@ class LLM:
             self.cost["total_cost"] = (self.cost.get("total_cost") or 0) + response_cost
             self.cost["pricing_source"] = "response"
         else:
-            self.cost.update(catalog)
+            self._add_cost(catalog)
 
     def as_judge(self) -> "LLM":
         """Share clients and usage counters without changing the caller's policy."""
