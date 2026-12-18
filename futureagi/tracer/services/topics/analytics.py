@@ -1440,8 +1440,7 @@ def _overview_body(
             else None
         )
         topic_ids = [
-            str(t)
-            for t in _open_topics(project, lens).values_list("id", flat=True)
+            str(t) for t in _open_topics(project, lens).values_list("id", flat=True)
         ]
         calls = [
             lambda: window_totals(
