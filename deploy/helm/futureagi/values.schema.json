@@ -3972,7 +3972,7 @@
               "properties": {
                 "enabled": {
                   "type": "boolean",
-                  "description": "Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and a gateway image that holds the Console build (`staticDir`)."
+                  "description": "Serve the Omega Console on its own origin from the gateway's second listener [OMEGA_CONSOLE_ORIGIN] (Console plan P6, D1): its own CSP with `frame-ancestors` the UI origin, pre-minted keys only. Needs `host`, and either `bundleImage` (initContainer unpacking a prebuilt `omega-console-static` bundle into a read-only emptyDir) or a gateway image that holds the Console build (`staticDir`)."
                 },
                 "host": {
                   "type": "string",
@@ -3980,11 +3980,51 @@
                 },
                 "staticDir": {
                   "type": "string",
-                  "description": "[OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the image. Empty: the Console origin serves its API only."
+                  "description": "[OMEGA_CONSOLE_STATIC_DIR] Absolute path of the Console build inside the gateway container. Defaults to `/srv/omega-console` when `bundleImage.repository` is set; empty with no `bundleImage` serves the Console origin API only."
                 },
                 "trustedTypes": {
                   "type": "string",
                   "description": "[OMEGA_CONSOLE_TRUSTED_TYPES] `report` or `enforce`."
+                },
+                "bundleImage": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "registry": {
+                      "type": "string",
+                      "description": "Registry of the prebuilt Omega Console static bundle image. Empty: `image.registry`."
+                    },
+                    "repository": {
+                      "type": "string",
+                      "description": "Repository of the prebuilt Omega Console static bundle image (for example `futureagi/omega-console-static`). When set with `omega.gateway.console.enabled`, an initContainer copies `sourceDir` into an emptyDir mounted read-only at `staticDir` (default `/srv/omega-console`)."
+                    },
+                    "tag": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "description": "Tag of the Console bundle image (required with `repository`, or set `digest`)."
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^(sha256:[a-f0-9]{64})?$",
+                      "description": "Digest of the Console bundle image (`sha256:...`)."
+                    },
+                    "pullPolicy": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "Always",
+                        "IfNotPresent",
+                        "Never"
+                      ],
+                      "description": "Pull policy of the Console bundle image. Empty: `image.pullPolicy`."
+                    },
+                    "sourceDir": {
+                      "type": "string",
+                      "description": "Absolute path of the built Console files inside `bundleImage`."
+                    }
+                  }
                 }
               }
             },
