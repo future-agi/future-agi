@@ -326,25 +326,15 @@ def test_a_split_and_its_undo_on_the_demo_seed(
         TopicAssignment.no_workspace_objects.filter(project=project, lens="want")
     )
     held = Counter(str(row.topic_id) for row in rows if row.topic_id)
-    subs = {
-        str(row.id): row
-        for row in Topic.objects.filter(
-            project=project, lens="want", parent__isnull=False
-        )
-    }
+    subs = Topic.objects.filter(project=project, lens="want", parent__isnull=False)
     children: dict[str, list] = {}
-    for sub in subs.values():
+    for sub in subs:
         children.setdefault(str(sub.parent_id), []).append(sub)
-    source = max(
-        (
-            row
-            for row in Topic.objects.filter(
-                project=project, lens="want", parent__isnull=True, status="active"
-            )
-            if len(children.get(str(row.id), [])) >= 2
-        ),
-        key=lambda row: held[str(row.id)],
+    shown = Topic.objects.filter(
+        project=project, lens="want", parent__isnull=True, status="active"
     )
+    splittable = [row for row in shown if len(children.get(str(row.id), [])) >= 2]
+    source = max(splittable, key=lambda row: held[str(row.id)])
     parts = sorted(children[str(source.id)], key=lambda sub: sub.name)[:6]
     before = _where(project)
     stamps = {row.unit_id: row.started_at for row in rows}
@@ -381,9 +371,8 @@ def test_a_split_and_its_undo_on_the_demo_seed(
     counts = Counter(topic_id for topic_id, _ in after.values())
     for part_id in made.values():
         assert counts[part_id] > 0
-    assert sum(counts[part_id] for part_id in made.values()) + counts[
-        str(source.id)
-    ] == held[str(source.id)]
+    parts_total = sum(counts[part_id] for part_id in made.values())
+    assert parts_total + counts[str(source.id)] == held[str(source.id)]
     for row in Topic.objects.filter(project=project, lens="want"):
         progress = row.sort_progress or {}
         if str(row.id) in made.values():

@@ -370,11 +370,8 @@ def test_a_topic_the_pipeline_found_is_never_sorted_unasked(
     for row in (orders, refunds):
         row.refresh_from_db()
         assert row.sort_progress == {}
-    assert set(
-        TopicCentroid.objects.filter(
-            project=observe_project, taxonomy_version=2
-        ).values_list("topic_id", flat=True)
-    ) == {price.id}
+    kept = TopicCentroid.objects.filter(project=observe_project, taxonomy_version=2)
+    assert set(kept.values_list("topic_id", flat=True)) == {price.id}
 
 
 def test_a_split_of_a_topic_with_a_centroid_gives_only_its_own_sessions(

@@ -574,9 +574,12 @@ def _return_stranded(project, lens: str, version: int, now) -> int:
         source = by_id.get(str(ref.get("split_from") or ""))
         if not ref.get("removed") or source is None or source.deleted:
             continue
-        returned += TopicAssignment.no_workspace_objects.filter(
+        rows = TopicAssignment.no_workspace_objects.filter(
             project=project, lens=lens, topic_id=topic.id
-        ).update(topic_id=source.id, taxonomy_version=version, updated_at=now)
+        )
+        returned += rows.update(
+            topic_id=source.id, taxonomy_version=version, updated_at=now
+        )
     return returned
 
 
