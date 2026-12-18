@@ -134,7 +134,7 @@ function Wizard({ base, initialBundle = null }) {
     setSettings((s) => {
       const current = s.scaling || DEFAULT_SCALING;
       if (
-        current.maxReplicas <= clamped.maxReplicas &&
+        current.maxReplicas === clamped.maxReplicas &&
         current.minReplicas <= clamped.maxReplicas
       ) {
         return s;
