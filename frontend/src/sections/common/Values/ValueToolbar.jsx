@@ -154,7 +154,7 @@ const ValueToolbar = ({
               }}
               sx={{ ...itemSx, "&.Mui-disabled": { opacity: 1 } }}
             >
-              <ListItemIcon sx={{ minWidth: "24px !important" }}>
+              <ListItemIcon>
                 {m === view && <Iconify icon="solar:check-linear" width={16} />}
               </ListItemIcon>
               <ListItemText
@@ -179,7 +179,7 @@ const ValueToolbar = ({
           }}
           sx={itemSx}
         >
-          <ListItemIcon sx={{ minWidth: "24px !important" }}>
+          <ListItemIcon>
             {wrap && <Iconify icon="solar:check-linear" width={16} />}
           </ListItemIcon>
           <ListItemText
@@ -195,7 +195,7 @@ const ValueToolbar = ({
             }}
             sx={itemSx}
           >
-            <ListItemIcon sx={{ minWidth: "24px !important" }}>
+            <ListItemIcon>
               <Iconify icon="solar:full-screen-linear" width={16} />
             </ListItemIcon>
             <ListItemText

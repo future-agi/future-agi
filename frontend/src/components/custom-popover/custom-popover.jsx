@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 
 import Popover from "@mui/material/Popover";
 import { menuItemClasses } from "@mui/material/MenuItem";
+import { listItemIconClasses } from "@mui/material/ListItemIcon";
 
 import { getPosition } from "./utils";
 import { StyledArrow } from "./styles";
@@ -33,9 +34,10 @@ export default function CustomPopover({
             ...style,
             [`& .${menuItemClasses.root}`]: {
               "& svg": {
-                mr: 2,
+                mr: 0.75,
                 flexShrink: 0,
               },
+              [`& .${listItemIconClasses.root} svg`]: { mr: 0 },
             },
             ...sx,
           },

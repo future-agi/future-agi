@@ -125,8 +125,7 @@ function SkillsNavigation() {
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
             slotProps={{ paper: { sx: { mt: 1 } } }}
           >
-            {/* 16px icon + 12px gap (MenuItem's own icon rule outranks an sx on ListItemIcon). */}
-            {more.map(([path, label, icon]) => <MenuItem key={path} component={NavLink} to={path} selected={selected === path} onClick={closeMenu} sx={{ '& .MuiListItemIcon-root': { minWidth: 28, mr: 0 } }}>
+            {more.map(([path, label, icon]) => <MenuItem key={path} component={NavLink} to={path} selected={selected === path} onClick={closeMenu}>
               <ListItemIcon><Iconify icon={icon} width={16} /></ListItemIcon>{label}
             </MenuItem>)}
           </Menu>

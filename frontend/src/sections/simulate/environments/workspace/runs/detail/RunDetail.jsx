@@ -122,10 +122,6 @@ import {
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
 
-const EXPORT_MENU_ITEM_SX = {
-  "& .MuiListItemIcon-root": { minWidth: 0, mr: 1.5 },
-};
-
 const EXPORT_MENU_TEXT_PROPS = {
   primaryTypographyProps: { typography: "s2", fontWeight: 500 },
   secondaryTypographyProps: {
@@ -827,7 +823,9 @@ export default function RunDetail({
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={15} />
               }
-              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+              endIcon={
+                <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+              }
             >
               {exporting ? "Exporting…" : "Export"}
             </Button>
@@ -840,10 +838,7 @@ export default function RunDetail({
             transformOrigin={{ vertical: "top", horizontal: "right" }}
             slotProps={{ paper: { sx: { mt: 0.5, width: 300 } } }}
           >
-            <MenuItem
-              sx={EXPORT_MENU_ITEM_SX}
-              onClick={() => exportResults("csv")}
-            >
+            <MenuItem onClick={() => exportResults("csv")}>
               <ListItemIcon>
                 <Iconify icon="solar:document-text-linear" width={16} />
               </ListItemIcon>
@@ -854,10 +849,7 @@ export default function RunDetail({
               />
             </MenuItem>
             {showTrajectoryExports && (
-              <MenuItem
-                sx={EXPORT_MENU_ITEM_SX}
-                onClick={() => exportResults("rlds_jsonl")}
-              >
+              <MenuItem onClick={() => exportResults("rlds_jsonl")}>
                 <ListItemIcon>
                   <Iconify icon="solar:database-linear" width={16} />
                 </ListItemIcon>
@@ -869,10 +861,7 @@ export default function RunDetail({
               </MenuItem>
             )}
             {showTrajectoryExports && (
-              <MenuItem
-                sx={EXPORT_MENU_ITEM_SX}
-                onClick={() => exportResults("sft_jsonl")}
-              >
+              <MenuItem onClick={() => exportResults("sft_jsonl")}>
                 <ListItemIcon>
                   <Iconify icon="solar:chat-square-code-linear" width={16} />
                 </ListItemIcon>
