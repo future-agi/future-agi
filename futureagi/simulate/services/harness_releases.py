@@ -39,6 +39,7 @@ from simulate.constants.harness_environment import (
     ADAPTATION_APPROVAL_PREFIX,
     ADAPTATION_APPROVALS,
 )
+from simulate.constants.hosted_harness import PROVIDER_IMPORT_CONNECTORS
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -96,9 +97,7 @@ MCP_CLIENT = "mcp_client"
 CODE_AGENT = "code_agent"
 HTTP_CHAT_CONNECTORS = frozenset({"http", "chat_endpoint"})
 COMPOSABLE = {
-    ("retell_chat", "provider_import"),
-    ("retell", "provider_import"),
-    ("vapi", "provider_import"),
+    *((connector, "provider_import") for connector in PROVIDER_IMPORT_CONNECTORS),
     ("http", "connect_only"),
     ("chat_endpoint", "connect_only"),
     ("http", None),

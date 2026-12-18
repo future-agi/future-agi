@@ -30,7 +30,11 @@ from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
-from simulate.constants.hosted_harness import EGRESS_BLOCKED, blocked_hosts_from
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    PROVIDER_IMPORT_CONNECTORS,
+    blocked_hosts_from,
+)
 from simulate.models import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
@@ -877,12 +881,10 @@ def _cached_files(bundle: HarnessAssembledBundle) -> dict[str, bytes] | None:
     return kept
 
 
+# The records whose loss leaves a call without its provider target.
+_PROVIDER_TARGET_KEYS = ("provider_import", "provider_lifecycle")
 # What a build records in a sealed manifest's metadata about a provider agent: each is carried over by a certify.
-_PROVIDER_MANIFEST_METADATA_KEYS = (
-    "provider_import",
-    "provider_lifecycle",
-    "provider_connect_only",
-)
+_PROVIDER_MANIFEST_METADATA_KEYS = (*_PROVIDER_TARGET_KEYS, "provider_connect_only")
 
 
 def _same_provider_agent(job: HostedHarnessJob, environment: HostedHarnessJob) -> bool:
@@ -915,15 +917,13 @@ def _same_provider_agent(job: HostedHarnessJob, environment: HostedHarnessJob) -
     return reached[0] == reached[1]
 
 
-# The connectors whose agent a provider hosts: only their bundles record a provider target.
-_PROVIDER_CONNECTORS = ("vapi", "retell", "retell_chat")
 # How many earlier bundles of an environment are read for a provider record its own copies lost.
 _PROVIDER_SOURCE_BUNDLES = 5
 
 
 def _provider_agent_run(job: HostedHarnessJob) -> bool:
     connector = ((job.payload or {}).get("agent") or {}).get("connector")
-    return str(connector or "").strip().lower() in _PROVIDER_CONNECTORS
+    return str(connector or "").strip().lower() in PROVIDER_IMPORT_CONNECTORS
 
 
 def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
@@ -957,6 +957,7 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
         earlier = HarnessAssembledBundle._base_manager.filter(
             job_id=environment.id,
             state=HarnessAssembledBundle.State.READY,
+            deleted=False,
             object_key__isnull=False,
             agent_version_id__in=[
                 job.agent_version_id,
@@ -967,7 +968,7 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
             earlier = earlier.exclude(id=job.assembled_bundle_id)
         sources.extend(
             key
-            for key in earlier.order_by("-updated_at").values_list(
+            for key in earlier.order_by("-created_at").values_list(
                 "object_key", flat=True
             )[:_PROVIDER_SOURCE_BUNDLES]
             if key
@@ -998,33 +999,102 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
     return None
 
 
+# How long the harness version an organization's runs use now is remembered.
+_HARNESS_VERSION_TTL_SECONDS = 600
+
+
+def current_harness_version(organization_id: Any) -> str | None:
+    """The harness version the organization's runs use now: the one its newest
+    certificate was made with, from any finished check or build. ``None`` until a
+    certificate records one. Remembered for ten minutes."""
+    key = f"harness-current-version:{organization_id}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached or None
+    found = (
+        HarnessAssembledBundle._base_manager.filter(
+            organization_id=organization_id,
+            state=HarnessAssembledBundle.State.READY,
+            certificate__runtime__harness_version__isnull=False,
+        )
+        .order_by("-updated_at", "-id")
+        .values_list("certificate__runtime__harness_version", flat=True)
+        .first()
+    )
+    current = str(found) if found else None
+    # An empty string remembers that none was found.
+    cache.set(key, current or "", timeout=_HARNESS_VERSION_TTL_SECONDS)
+    return current
+
+
 # On a row's certificate: when it was last certified again for the provider records it lost, and that a hit found
 # none lost.
 _PROVIDER_HEAL_TRIED = "provider_heal_tried"
-_PROVIDER_CHECKED = "provider_checked_2"
-# The records whose loss leaves a call without its provider target.
-_PROVIDER_TARGET_KEYS = ("provider_import", "provider_lifecycle")
-# A certify that could not restore them (an older harness) is tried again only after this long.
+_PROVIDER_CHECKED = "provider_checked"
+PROVIDER_LAUNCH_NOTES = (_PROVIDER_HEAL_TRIED, _PROVIDER_CHECKED)
+# A certify that could not restore them (an older harness) is tried again only after this long, up to a cap
+# per harness version.
 _PROVIDER_HEAL_RETRY = timedelta(hours=6)
+_PROVIDER_HEAL_MAX_ATTEMPTS = 2
+
+
+def _parse_heal_tried(raw: Any) -> tuple[datetime | None, int, str | None]:
+    """Decode the stored provider_heal_tried stamp into (last_tried_at, attempts, harness_version)."""
+    if not isinstance(raw, Mapping):
+        return None, 0, None
+    try:
+        attempts = int(raw.get("attempts") or 0)
+    except (TypeError, ValueError):
+        attempts = 0
+    at_raw = raw.get("at")
+    try:
+        tried_at = datetime.fromisoformat(str(at_raw)) if at_raw else None
+    except ValueError:
+        tried_at = None
+    harness = raw.get("harness")
+    return tried_at, attempts, str(harness) if harness else None
+
+
+def _next_heal_tried(
+    certificate: Mapping[str, Any], harness: str | None
+) -> dict[str, Any]:
+    _, attempts, tried_harness = _parse_heal_tried(
+        certificate.get(_PROVIDER_HEAL_TRIED)
+    )
+    if harness and harness != tried_harness:
+        attempts = 0
+    return {
+        "at": timezone.now().isoformat(),
+        "attempts": attempts + 1,
+        **({"harness": harness} if harness else {}),
+    }
 
 
 def _check_provider_records(
     bundle: HarnessAssembledBundle, job: HostedHarnessJob
-) -> bool:
-    """Whether a cached bundle was sealed without a provider target record its environment's kept manifest holds
-    for the run's agent (`_provider_manifest`), as a certify before the records were carried over left it:
-    replayed, its calls have no provider target. A row found whole is marked so and never read again; one
-    certified again for them is left alone for `_PROVIDER_HEAL_RETRY`, then checked again, so a certify that
-    cannot restore them is not repeated on every launch."""
+) -> tuple[bool, dict[str, bytes] | None, bool]:
+    """Check whether a provider run's cached bundle lost a provider target record its environment's kept manifest
+    holds, and mark whole or untryable rows on the certificate.
+
+    Returns ``(lost, cached_files, without_records)`` so a non-built hit reuses the archive already read and a
+    row whose heal attempts are exhausted on the current harness surfaces a notice on the run. Non-provider
+    runs return immediately with no storage reads and no certificate writes."""
+    if not _provider_agent_run(job):
+        return False, None, False
     certificate = bundle.certificate or {}
     if certificate.get(_PROVIDER_CHECKED):
-        return False
-    try:
-        tried = datetime.fromisoformat(str(certificate.get(_PROVIDER_HEAL_TRIED)))
-    except ValueError:
-        tried = None
+        return False, None, False
+    tried, attempts, tried_harness = _parse_heal_tried(
+        certificate.get(_PROVIDER_HEAL_TRIED)
+    )
+    harness = current_harness_version(job.organization_id)
+    if harness and harness != tried_harness:
+        # A harness upgrade re-arms the heal even if the old harness hit its cap.
+        tried, attempts = None, 0
+    if attempts >= _PROVIDER_HEAL_MAX_ATTEMPTS:
+        return False, None, True
     if tried is not None and timezone.now() - tried < _PROVIDER_HEAL_RETRY:
-        return False
+        return False, None, False
     kept = (_json_object(_provider_manifest(job)) or {}).get("metadata") or {}
     files = _cached_files(bundle) if kept else None
     sealed = (_json_object((files or {}).get(SEALED_MANIFEST)) or {}).get("metadata")
@@ -1034,17 +1104,24 @@ def _check_provider_records(
         for name in _PROVIDER_TARGET_KEYS
     )
     if not lost:
-        # A provider agent's row with no record kept anywhere is not called whole: it is looked at again later.
-        found: dict[str, str | bool] = (
-            {_PROVIDER_HEAL_TRIED: timezone.now().isoformat()}
-            if not kept and _provider_agent_run(job)
-            else {_PROVIDER_CHECKED: True}
-        )
+        # A provider agent's row with no record kept anywhere is not called whole: it is looked at again later,
+        # without counting toward the recertify attempt cap.
+        if not kept:
+            stamp_harness = harness or tried_harness
+            found: dict[str, Any] = {
+                _PROVIDER_HEAL_TRIED: {
+                    "at": timezone.now().isoformat(),
+                    "attempts": attempts,
+                    **({"harness": stamp_harness} if stamp_harness else {}),
+                }
+            }
+        else:
+            found = {_PROVIDER_CHECKED: True}
         bundle.certificate = {**certificate, **found}
         HarnessAssembledBundle._base_manager.filter(
             id=bundle.id, object_key=bundle.object_key
-        ).update(certificate=bundle.certificate, updated_at=timezone.now())
-    return lost
+        ).update(certificate=bundle.certificate)
+    return lost, files, False
 
 
 def _predates_cast(
@@ -1072,7 +1149,7 @@ def _predates_cast(
     }
     HarnessAssembledBundle._base_manager.filter(
         id=bundle.id, object_key=bundle.object_key
-    ).update(certificate=bundle.certificate, updated_at=timezone.now())
+    ).update(certificate=bundle.certificate)
     return cast if lacks else None
 
 
@@ -1118,7 +1195,7 @@ def _fallback_predates_cast(
         if bundle.certificate is None
         else rows.filter(certificate=bundle.certificate)
     )
-    if rows.update(certificate=seen, updated_at=timezone.now()):
+    if rows.update(certificate=seen):
         bundle.certificate = seen
     return cast if lacks else None
 
@@ -1127,6 +1204,8 @@ def _fallback_predates_cast(
 WITHOUT_ACTORS = (
     "This run used a build without the environment's actors, so none of them came in."
 )
+# Said on a run that replayed a build whose Vapi/Retell connection records could not be restored.
+WITHOUT_PROVIDER_RECORDS = "This run used a build without its Vapi/Retell connection records; rebuild this environment to restore them."
 
 
 def note_without_actors(job: HostedHarnessJob) -> None:
@@ -1526,10 +1605,16 @@ def _recertify(
     """Send a ready row back to be certified, for ``cast`` or (``heals``) for the provider records it lost, once:
     of launches racing on one row, only the one whose update lands certifies it. What it was certified again for
     stays on the row through its fill, so it is never certified again for it."""
-    kept = {
-        **({"recast": cast} if cast else {}),
-        **({_PROVIDER_HEAL_TRIED: timezone.now().isoformat()} if heals else {}),
-    }
+    certificate = bundle.certificate or {}
+    kept: dict[str, Any] = {}
+    if cast:
+        kept["recast"] = cast
+    if heals:
+        kept[_PROVIDER_HEAL_TRIED] = _next_heal_tried(
+            certificate, current_harness_version(job.organization_id)
+        )
+    elif (existing_heal := certificate.get(_PROVIDER_HEAL_TRIED)) is not None:
+        kept[_PROVIDER_HEAL_TRIED] = existing_heal
     sent = (
         HarnessAssembledBundle._base_manager.filter(
             id=bundle.id,
@@ -1681,7 +1766,6 @@ def _hit_source_digest(
                 id=bundle.id, object_key=bundle.object_key
             ).update(
                 certificate={**certificate, "source_digest": found},
-                updated_at=timezone.now(),
             )
     except Exception:  # noqa: BLE001 - the run checks against it either way
         logger.warning(
@@ -1700,6 +1784,82 @@ def assembly_unavailable() -> HostedHarnessError:
         "and building it is turned off; start a new run",
         status_code=422,
     )
+
+
+def _claim_or_reload(
+    bundle_id: Any, job: HostedHarnessJob, log: dict[str, Any]
+) -> tuple[HarnessAssembledBundle, bool, bool] | None:
+    reloaded = _acquire_or_wait_certify(bundle_id, job, log)
+    if reloaded is None:
+        return None
+    ready = reloaded.state == HarnessAssembledBundle.State.READY and bool(
+        reloaded.object_key
+    )
+    return reloaded, ready, not ready
+
+
+def _heal_provider_records(
+    bundle: HarnessAssembledBundle, job: HostedHarnessJob, log: dict[str, Any]
+) -> tuple[HarnessAssembledBundle, bool, bool, dict[str, bytes] | None, bool] | None:
+    """Check and optionally recertify a READY bundle for lost provider records.
+
+    Returns ``(bundle, hit, claimed, checked_files, without_provider_records)`` or ``None`` if
+    another launch holds the certify claim and this launch must wait."""
+    lost_records, checked_files, without_provider_records = _check_provider_records(
+        bundle, job
+    )
+    if not lost_records:
+        return bundle, True, False, checked_files, without_provider_records
+    _recertify(bundle, (bundle.certificate or {}).get("recast"), job, heals=True)
+    step = _claim_or_reload(bundle.id, job, log)
+    if step is None:
+        return None
+    reloaded, ready, just_claimed = step
+    return reloaded, ready, just_claimed, None, False
+
+
+def _assembly_notice(
+    without_actors: bool, without_provider_records: bool
+) -> dict[str, str]:
+    if without_actors:
+        return {"notice": WITHOUT_ACTORS}
+    if without_provider_records:
+        return {"notice": WITHOUT_PROVIDER_RECORDS}
+    return {}
+
+
+def _record_launch_assembly(
+    bundle: HarnessAssembledBundle,
+    job: HostedHarnessJob,
+    plan: LaunchAssembly,
+    object_key: str,
+    notice: dict[str, str],
+) -> None:
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        metadata["authoring_object_key"] = object_key
+        metadata["assembly"] = {
+            **(metadata.get("assembly") or {}),
+            "cached": plan.hit,
+            "outcome": plan.outcome,
+            "archive_key": object_key,
+            "source_digest": plan.source_digest,
+            "bundle_object_key": bundle.object_key if plan.hit else None,
+            **notice,
+        }
+        payload["metadata"] = metadata
+        locked.payload = payload
+        update_fields = ["payload", "updated_at"]
+        if plan.hit and bundle.bundle_digest:
+            locked.bundle_digest = bundle.bundle_digest
+            update_fields.append("bundle_digest")
+        locked.save(update_fields=update_fields)
+    job.payload = locked.payload
+    job.bundle_digest = locked.bundle_digest
 
 
 def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
@@ -1753,22 +1913,17 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
     hit = bundle.state == HarnessAssembledBundle.State.READY and bool(bundle.object_key)
     claimed = False
     if not hit and certifies:
-        claimed_bundle = _acquire_or_wait_certify(bundle.id, job, log)
-        if claimed_bundle is None:
+        step = _claim_or_reload(bundle.id, job, log)
+        if step is None:
             return None
-        bundle = claimed_bundle
-        hit = bundle.state == HarnessAssembledBundle.State.READY and bool(
-            bundle.object_key
-        )
-        if not hit:
-            claimed = True
-            if memoised and assembly["outcome"] == "miss":
-                return LaunchAssembly(
-                    outcome="miss",
-                    key=str(assembly.get("key") or ""),
-                    bundle_id=str(assembly.get("bundle_id") or ""),
-                    source_digest=assembly.get("source_digest"),
-                )
+        bundle, hit, claimed = step
+        if not hit and memoised and assembly["outcome"] == "miss":
+            return LaunchAssembly(
+                outcome="miss",
+                key=str(assembly.get("key") or ""),
+                bundle_id=str(assembly.get("bundle_id") or ""),
+                source_digest=assembly.get("source_digest"),
+            )
     try:
         environment_version = HarnessEnvironmentVersion._base_manager.get(
             id=job.environment_version_id
@@ -1803,21 +1958,14 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
             else:
                 # Replayed as sealed, without the environment's actors: said on the run.
                 without_actors = True
-        # Sealed without the provider records its environment keeps: sent back to be certified with them, by
-        # this launch or one racing it, then claimed as any miss is, so the other waits for the new seal and
-        # never replays this one.
-        if hit and certify_enabled() and _check_provider_records(bundle, job):
-            _recertify(
-                bundle, (bundle.certificate or {}).get("recast"), job, heals=True
-            )
-            claimed_bundle = _acquire_or_wait_certify(bundle.id, job, log)
-            if claimed_bundle is None:
+        checked_files: dict[str, bytes] | None = None
+        without_provider_records = False
+        if hit and certify_enabled():
+            healed = _heal_provider_records(bundle, job, log)
+            if healed is None:
                 return None
-            bundle = claimed_bundle
-            hit = bundle.state == HarnessAssembledBundle.State.READY and bool(
-                bundle.object_key
-            )
-            if not hit:
+            bundle, hit, just_claimed, checked_files, without_provider_records = healed
+            if just_claimed:
                 claimed, certifies = True, True
 
         @functools.cache
@@ -1840,9 +1988,10 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
 
         object_key = key_for(bundle if hit else None)
         built = archives.archive_exists(object_key)
-        cached = None
+        cached = checked_files if hit and not built else None
         if hit and not built:
-            cached = _cached_files(bundle)
+            if cached is None:
+                cached = _cached_files(bundle)
             if cached is None:
                 hit = False
                 if not certifies:
@@ -1850,16 +1999,14 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
                         return fallback()
                     certifies = True
                 else:
-                    claimed_bundle = _acquire_or_wait_certify(bundle.id, job, log)
-                    if claimed_bundle is None:
+                    step = _claim_or_reload(bundle.id, job, log)
+                    if step is None:
                         return None
-                    bundle = claimed_bundle
-                    if bundle.state == HarnessAssembledBundle.State.READY and bool(
-                        bundle.object_key
-                    ):
+                    bundle, ready, just_claimed = step
+                    if ready:
                         cached = _cached_files(bundle)
                         hit = cached is not None
-                    else:
+                    elif just_claimed:
                         claimed = True
                 object_key = key_for(bundle if hit else None)
                 built = archives.archive_exists(object_key)
@@ -1885,35 +2032,17 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
             bundle_id=str(bundle.id),
             source_digest=source_digest,
         )
-        with transaction.atomic():
-            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=job.id
-            )
-            payload = dict(locked.payload or {})
-            metadata = dict(payload.get("metadata") or {})
-            metadata["authoring_object_key"] = object_key
-            metadata["assembly"] = {
-                **(metadata.get("assembly") or {}),
-                "cached": plan.hit,
-                "outcome": plan.outcome,
-                "archive_key": object_key,
-                "source_digest": source_digest,
-                "bundle_object_key": bundle.object_key if hit else None,
-                **({"notice": WITHOUT_ACTORS} if without_actors else {}),
-            }
-            payload["metadata"] = metadata
-            locked.payload = payload
-            update_fields = ["payload", "updated_at"]
-            if hit and bundle.bundle_digest:
-                locked.bundle_digest = bundle.bundle_digest
-                update_fields.append("bundle_digest")
-            locked.save(update_fields=update_fields)
+        _record_launch_assembly(
+            bundle,
+            job,
+            plan,
+            object_key,
+            _assembly_notice(without_actors, without_provider_records and hit),
+        )
     except BaseException:
         if claimed:
             release_certify_claim_best_effort(job)
         raise
-    job.payload = locked.payload
-    job.bundle_digest = locked.bundle_digest
     logger.info("harness_bundle_cache", outcome=plan.outcome, composed=not built, **log)
     return plan
 
@@ -2463,12 +2592,18 @@ def fill_bundle(
             job.organization_id, bundle.job_id, bundle.assembly_key, body
         )
         archives.put_archive(object_key, body)
-        # What a row was certified again for stays on it.
-        again = {
+        # What a row was certified again for stays on it, stamped with the harness that built it.
+        again: dict[str, Any] = {
             name: value
             for name in ("recast", _PROVIDER_HEAL_TRIED)
             if (value := (bundle.certificate or {}).get(name))
         }
+        produced_harness = (certificate.get("runtime") or {}).get("harness_version")
+        if produced_harness and isinstance(again.get(_PROVIDER_HEAL_TRIED), Mapping):
+            again[_PROVIDER_HEAL_TRIED] = {
+                **again[_PROVIDER_HEAL_TRIED],
+                "harness": str(produced_harness),
+            }
         filled = (
             HarnessAssembledBundle._base_manager.filter(id=bundle.id)
             .exclude(state=HarnessAssembledBundle.State.READY)
@@ -2488,6 +2623,8 @@ def fill_bundle(
             )
         )
         if filled:
+            if (certificate.get("runtime") or {}).get("harness_version"):
+                cache.delete(f"harness-current-version:{job.organization_id}")
             logger.info("harness_bundle_cache", outcome="filled", **log)
             return
         current = (
