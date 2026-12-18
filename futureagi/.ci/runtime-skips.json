@@ -231,16 +231,6 @@
   },
   {
     "files": {
-      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 3
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.managed_tool_price_rate':\\ No\\ module\\ named\\ 'agentcc\\.models\\.managed_tool_price_rate'$",
-    "why": "Deferred managed-credits slice: agentcc.models.managed_tool_price_rate has not landed yet on release/2026-12-11. 3 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
       "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 2
     },
     "reason": "^Skipped:\\ this\\ build\\ serves\\ price\\ cards\\ from\\ code;\\ no\\ URL\\ or\\ file\\ loader$",
@@ -253,8 +243,8 @@
     "files": {
       "ee/usage/tests/test_ledger_openapi_contract.py": 1
     },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.serializers\\.managed_credits':\\ No\\ module\\ named\\ 'agentcc\\.serializers\\.managed_credits'$",
-    "why": "Deferred managed-credits slice: agentcc.serializers.managed_credits has not landed yet on release/2026-12-11. 1 test measured in Backend CI job 150775349404.",
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.serializers\\.managed_models':\\ No\\ module\\ named\\ 'agentcc\\.serializers\\.managed_models'$",
+    "why": "Deferred managed-models slice: agentcc.serializers.managed_models has not landed yet on dev (agentcc.serializers.managed_credits is now present). 1 test measured in Backend CI.",
     "issue": "TH-13800",
     "owner": "ee usage",
     "expires": "2027-01-06"

@@ -17,7 +17,7 @@ import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { LEVELS } from "src/pages/dashboard/settings/UserManagementV2/constant";
 
@@ -701,7 +701,7 @@ function matchingSetup(setup, { appId, orgId, server, provider }) {
 function hasSharedStartRoute(serverId) {
   try {
     return Boolean(
-      uncontractedApiPath("/agentcc/mcp/connect/{server_id}/start/", {
+      apiPath("/agentcc/mcp/connect/{server_id}/start/", {
         server_id: serverId,
       }),
     );
