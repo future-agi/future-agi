@@ -244,10 +244,14 @@ def catalog_from_sample(sample, eval_items=()) -> list[dict]:
 
 def _reserved_prop(prop: dict) -> bool:
     """Whether a property's values are stored under a key whose values are
-    never read back (skill file-read evidence and its containers). An eval is
-    read from the fact's evals, never from its attributes."""
+    never read back (skill file-read evidence and its containers). Only a
+    property read from the span attributes under its key can be: an eval is
+    read from the fact's evals and an annotation from its own
+    ``annotation.`` keys (split's ``_read_spec``), so neither is refused
+    here."""
     key = str(prop.get("key") or "")
-    return prop.get("type") != "eval" and reserved_value_key(key)
+    kind = str(prop.get("type") or "attribute").lower()
+    return kind not in ("eval", "annotation") and reserved_value_key(key)
 
 
 def default_keys(catalog: list[dict]) -> list[str]:
@@ -730,7 +734,9 @@ def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, in
     """Units per group across every topic, for the falls-short ratio: a
     grouped count on the attribute; number groups count their cut. Other is
     what is left after the listed groups and the unset ones. A key whose
-    values are never read back (``reserved_value_key``) has no groups."""
+    values are never read back (``reserved_value_key``) has no groups, and a
+    value that reads empty without skill file-read evidence is not set, as
+    split reads it."""
     facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
     total = facts.count()
     key = prop["key"]
@@ -738,6 +744,7 @@ def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, in
         return {}, total
     values = res.get("values") or []
     totals: dict = {}
+    emptied = 0
     bucketed = (res.get("property") or {}).get("kind") == "buckets"
     if bucketed:
         typed = facts.annotate(
@@ -776,13 +783,17 @@ def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, in
         for row in rows.annotate(n=Count("id")):
             if row["hurt_val"] is not None:
                 # A value is grouped as split reads it, without skill
-                # file-read evidence; values that read the same add up.
+                # file-read evidence; values that read the same add up, and
+                # one that reads empty is not set (split's _norm).
                 text = stored_attribute_value(str(row["hurt_val"]), key=key)
+                if not text:
+                    emptied += row["n"]
+                    continue
                 counts[text] = counts.get(text, 0) + row["n"]
         for val in values:
             if not (val.get("is_other") or val.get("is_unset")):
                 totals[vkey(val.get("v"))] = counts.get(vkey(val.get("v")), 0)
-    unset = facts.exclude(attrs__has_key=key).count()
+    unset = facts.exclude(attrs__has_key=key).count() + emptied
     listed = sum(totals.values())
     for val in values:
         if val.get("is_unset"):

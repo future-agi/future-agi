@@ -2,7 +2,7 @@
 
 The catalog, candidate, ranking and wording helpers are pure; ``compute``
 runs with split, stats, the catalog and the topic list faked, so no database
-is needed.
+is needed. ``value_totals`` reads real facts.
 """
 
 from __future__ import annotations
@@ -172,6 +172,78 @@ def test_prop_for_types():
         "value_type": "string",
         "label": "Plan tier",
     }
+
+
+def test_only_a_span_attribute_property_can_be_reserved():
+    assert hurt._reserved_prop({"key": "fi.skill", "type": "attribute"})
+    assert hurt._reserved_prop({"key": "fi", "type": "system"})
+    # Eval and annotation values are read from their own keys.
+    assert not hurt._reserved_prop({"key": "fi.skill", "type": "annotation"})
+    assert not hurt._reserved_prop({"key": "fi.skill", "type": "eval"})
+
+
+def _fact(project, at, attrs):
+    from tracer.models.topics import TopicSessionFact
+
+    return TopicSessionFact.objects.create(
+        project=project,
+        unit="sessions",
+        unit_id=str(uuid.uuid4()),
+        user_id="",
+        started_at=at,
+        last_seen_at=at,
+        summary="",
+        lens_readings={},
+        outcome="resolved",
+        sentiment=None,
+        feeling="",
+        failure_present=False,
+        failure_mode="",
+        signals={},
+        no_tool=False,
+        silent_failure=False,
+        language="",
+        quotes=[],
+        broke_turn=None,
+        metrics={},
+        attrs=attrs,
+        evals={},
+        embeddings={},
+        embed_model="hash-v1",
+        reading_mode="model",
+        reads=1,
+        read_at=at,
+    )
+
+
+@pytest.mark.django_db
+def test_a_value_that_reads_empty_without_evidence_is_not_set(observe_project):
+    at = datetime(2026, 12, 3, tzinfo=UTC)
+    # Cut short, so nothing of it can be shown free of evidence.
+    cut_short = '{"files_read": {"path": "/srv/skills/pdf-tools/SKILL.md"'
+    rows = [{"plan": "business"}] * 3 + [{"plan": cut_short}] * 2
+    for attrs in [*rows, {"plan": "free"}, {}]:
+        _fact(observe_project, at, attrs)
+    res = {
+        "values": [
+            {"v": "business"},
+            {"v": "Other", "is_other": True},
+            {"v": "Not set", "is_unset": True},
+        ]
+    }
+
+    totals, total = hurt.value_totals(
+        observe_project,
+        SimpleNamespace(unit="sessions"),
+        WEEK,
+        None,
+        {"key": "plan"},
+        res,
+    )
+
+    assert total == 7
+    # The two cut-short values join the unit without a plan, not Other.
+    assert totals == {"business": 3, "Not set": 3, "Other": 1}
 
 
 # --------------------------------------------------------------------------

@@ -268,8 +268,11 @@ def _catalog_items(catalog) -> list[dict]:
 def known_measure(project, lens: str, measure_id: str) -> bool:
     """Whether ``measure_id`` names a measure of the lens: one of the
     catalog's (when measures.py is installed), a built-in one, or an
-    ``eval:`` / ``attr:`` measure."""
+    ``eval:`` / ``attr:`` measure. An ``attr:`` measure of a key whose values
+    are never read back (``reserved_value_key``) names none."""
     if not measure_id:
+        return False
+    if measure_id.startswith("attr:") and reserved_value_key(measure_id[5:]):
         return False
     for prefix in ("eval:", "attr:"):
         if measure_id.startswith(prefix) and len(measure_id) > len(prefix):

@@ -214,6 +214,17 @@ def test_a_skill_file_read_key_cannot_be_the_split_key(key):
     assert serializer.errors == {"key": [RESERVED_KEY_MESSAGE]}
 
 
+@pytest.mark.parametrize("kind", ["annotation", "eval"])
+def test_an_annotation_or_eval_named_fi_skill_is_accepted(kind):
+    # Its values are read from its own keys, never from a span attribute.
+    serializer = SplitPropertySerializer(
+        data={**PLAN_TIER, "key": "fi.skill", "type": kind}
+    )
+
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["key"] == "fi.skill"
+
+
 @pytest.mark.parametrize("key", ["fi.skill.files_read.path", "fi.skill"])
 def test_a_split_by_a_skill_file_read_key_is_refused(
     auth_client, observe_project, canned, key

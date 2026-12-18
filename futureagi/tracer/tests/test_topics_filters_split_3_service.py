@@ -293,6 +293,16 @@ def test_a_skill_file_read_key_cannot_split(prop):
     assert split_service.eligible(prop) == (False, RESERVED_KEY_MESSAGE)
 
 
+@pytest.mark.parametrize("key", ["fi.skill", "fi.skill.files_read.dropped_count"])
+def test_a_skill_file_read_measure_reads_no_attribute(key):
+    # Handled as any id split does not know: measures.value() refuses it.
+    measure = split_service._measure(f"attr:{key}", split_service.LIVE)
+    assert measure.fallback is True
+    assert measure.needs is None
+    plain = split_service._measure("attr:retries", split_service.LIVE)
+    assert plain.needs == ("attrs", "retries")
+
+
 def test_split_values_are_read_without_skill_file_read_evidence():
     path = "/srv/skills/pdf-tools/SKILL.md"
     read = split_service._read_spec({"key": "agent.fi.skill", "type": "attribute"})

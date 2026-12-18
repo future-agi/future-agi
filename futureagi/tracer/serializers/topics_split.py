@@ -5,14 +5,15 @@ from rest_framework import serializers
 
 from tfc.utils.api_serializers import StrictInputSerializer
 from tracer.serializers.filters import SessionFilterListField
-from tracer.services.clickhouse.attribute_reads import (
-    ReservedAttributeKey,
-    validate_value_attribute_key,
-)
-from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
+from tracer.services.clickhouse.attribute_reads import validate_attribute_key
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 SOURCES = ("live", "insights_report")
 PROPERTY_TYPES = ("system", "attribute", "eval", "annotation")
+# Property types whose keys name no span attribute: an eval is read from the
+# fact's evals and an annotation from its own ``annotation.`` keys. Any other
+# type is read from the span attributes under its key.
+OWN_KEY_TYPES = ("eval", "annotation")
 VALUE_TYPES = ("string", "number", "bool")
 SPLIT_KINDS = ("enum", "topN", "buckets")
 SPLIT_RULES = ("last_root_span", "most_called", "session")
@@ -37,14 +38,20 @@ class SplitPropertySerializer(StrictInputSerializer):
     )
 
     def validate_key(self, value):
-        # The key's values are read: names of skill file-read evidence and the
-        # fi and fi.skill containers that hold it are refused.
         try:
-            return validate_value_attribute_key(value)
-        except ReservedAttributeKey as exc:
-            raise serializers.ValidationError(RESERVED_KEY_MESSAGE) from exc
+            return validate_attribute_key(value)
         except ValueError as exc:
             raise serializers.ValidationError(CHOOSE_PROPERTY) from exc
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # A System field or span attribute is read under its key: names of
+        # skill file-read evidence and the fi and fi.skill containers that
+        # hold it are refused. Eval and annotation keys are not span keys.
+        kind, key = attrs.get("type"), attrs.get("key")
+        if kind not in OWN_KEY_TYPES and reserved_value_key(key):
+            raise serializers.ValidationError({"key": RESERVED_KEY_MESSAGE})
+        return attrs
 
 
 class _SplitScopeSerializer(StrictInputSerializer):

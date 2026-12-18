@@ -348,7 +348,14 @@ def _measure(measure_id: str, source: str) -> _Measure:
             per_unit=_eval_measure,
             needs=("evals", measure_id[5:]),
         )
-    if measure_id.startswith("attr:") and len(measure_id) > 5:
+    # An attribute whose values are never read back (reserved_value_key) has
+    # no reading here: it is the fallback measure, as an unknown id is, and
+    # measures.value() refuses it (parse_id).
+    if (
+        measure_id.startswith("attr:")
+        and len(measure_id) > 5
+        and not reserved_value_key(measure_id[5:])
+    ):
         return _Measure(
             measure_id,
             unit,

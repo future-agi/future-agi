@@ -47,7 +47,7 @@ from django.db.models.functions import Cast
 from django.db.models.lookups import Exact
 from django.utils import timezone
 
-from tracer.utils.skill_files_read import reserved_value_key
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
 logger = structlog.get_logger(__name__)
 
@@ -327,7 +327,10 @@ SHORT_ORDER = (
 def parse_id(measure_id) -> str:
     """The canonical id of a measure, or ValueError for an unknown or
     malformed one. ``eval:<uuid>`` and ``attr:<key>`` (span-style keys only)
-    are accepted for any project; the catalog says which apply."""
+    are accepted for any project; the catalog says which apply. An ``attr:``
+    id of a key whose values are never read back (``reserved_value_key``:
+    skill file-read evidence and its containers) is refused with
+    ``RESERVED_KEY_MESSAGE``."""
     if not isinstance(measure_id, str):
         raise ValueError("Choose a measure of this project.")
     text = measure_id.strip()
@@ -338,6 +341,8 @@ def parse_id(measure_id) -> str:
         return EVAL_PREFIX + text[len(EVAL_PREFIX) :].lower()
     if text.startswith(ATTR_PREFIX):
         key = text[len(ATTR_PREFIX) :]
+        if reserved_value_key(key):
+            raise ValueError(RESERVED_KEY_MESSAGE)
         if _ATTR_KEY.match(key) and key.strip() and "--" not in key:
             return text
     raise ValueError("Choose a measure of this project.")
@@ -696,11 +701,9 @@ def _unit_value(measure_id: str, fact: dict):
         flag = 1.0 if passed is True else 0.0 if passed is False else None
         return (flag, _finite(entry.get("score")))
     if measure_id.startswith(ATTR_PREFIX):
-        key = measure_id[len(ATTR_PREFIX) :]
-        # Values stored under a reserved key are never read back.
-        if reserved_value_key(key):
-            return None
-        raw = (fact.get("attrs") or {}).get(key)
+        # Every caller passes an id parse_id accepted (or thumbs_key's key),
+        # so the key is never one whose values are not read back.
+        raw = (fact.get("attrs") or {}).get(measure_id[len(ATTR_PREFIX) :])
         if isinstance(raw, bool):
             return 1.0 if raw else 0.0
         return _finite(raw)

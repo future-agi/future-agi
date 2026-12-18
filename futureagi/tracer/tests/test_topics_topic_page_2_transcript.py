@@ -192,14 +192,18 @@ def test_chips_never_show_skill_file_read_evidence():
         "agent.fi.skill": json.dumps(
             {"files_read": {"path": "/srv/skills/pdf-tools/SKILL.md"}}
         ),
+        # A container with no evidence in it is still never a chip.
+        "fi": json.dumps({"skill": {"name": "pdf-tools"}}),
         "plan": "business",
     }
 
     chips = transcript.chips_for(attrs)
+    keys = [chip["key"] for chip in chips]
 
     assert "/srv/skills" not in json.dumps(chips)
     assert all("files_read" not in chip["value"] for chip in chips)
-    assert "fi.skill.files_read.path" not in [chip["key"] for chip in chips]
+    assert "fi.skill.files_read.path" not in keys
+    assert "fi" not in keys and "fi.skill" not in keys
     assert chips[0] == {"key": "model", "label": "Model", "value": "gpt-5.1-mini"}
     assert {"key": "plan", "label": "Plan", "value": "business"} in chips
 

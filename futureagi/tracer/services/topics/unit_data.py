@@ -18,7 +18,11 @@ from typing import Any
 import structlog
 
 from tracer.services.topics import change_dimensions as versions
-from tracer.utils.skill_files_read import stored_file_attributes
+from tracer.utils.skill_files_read import (
+    reserved_value_key,
+    stored_attribute_value,
+    stored_file_attributes,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -170,16 +174,58 @@ def _content_key(key: str) -> bool:
     return any(key.startswith(prefix) for prefix in _CONTENT_PREFIXES)
 
 
+def _cleaned(attrs, keep) -> dict:
+    """The entries of one span attribute map that ``scalar_attrs`` can keep,
+    read without skill file-read evidence (``stored_file_attributes``).
+
+    The conversation (``_content_key``), keys whose values are never read back
+    (``reserved_value_key``: skill file-read evidence, its counts, and the
+    ``fi`` and ``fi.skill`` containers) and values ``keep`` refuses are left
+    out before the map is cleaned, so their text is never decoded or walked.
+    Each top-level value is cleaned on its own, so what is left out changes
+    nothing for the rest.
+
+    A span attribute named ``eval_attributes`` is a value like any other: it
+    is cleaned on its own as the value of its key (``stored_attribute_value``)
+    and kept unless that reads empty."""
+    if not isinstance(attrs, dict):
+        return {}
+    wanted = {
+        key: value
+        for key, value in attrs.items()
+        if not _content_key(key) and not reserved_value_key(key) and keep(value)
+    }
+    # stored_file_attributes would read a top-level eval_attributes as an
+    # attribute map of its own, so it is cleaned apart from the map.
+    has_legacy = "eval_attributes" in wanted
+    legacy = wanted.pop("eval_attributes", None)
+    cleaned = stored_file_attributes(wanted)
+    if has_legacy:
+        value = stored_attribute_value(legacy, key="eval_attributes")
+        if value != "":
+            cleaned = {**cleaned, "eval_attributes": value}
+    return cleaned
+
+
 def scalar_attrs(span) -> dict:
     """A span's string, number and bool attributes that are values (not the
-    conversation): strings up to VALUE_CHARS. Each map is read without skill
-    file-read evidence (``stored_file_attributes``); only its bounded counts
-    stay."""
-    strings = stored_file_attributes(getattr(span, "attrs_string", None) or {})
-    numbers = stored_file_attributes(
-        getattr(span, "attrs_number", None) or {}, ch_numbers=True
+    conversation): strings up to VALUE_CHARS. A key whose values are never
+    read back (``reserved_value_key``) is never kept, and every value is read
+    without skill file-read evidence (``_cleaned``)."""
+    # Each map is cleaned with only the values its loop below can keep. Text
+    # longer than VALUE_CHARS is still cleaned: cleaning can shorten it.
+    strings = _cleaned(
+        getattr(span, "attrs_string", None),
+        lambda value: isinstance(value, str) and value != "",
     )
-    bools = stored_file_attributes(getattr(span, "attrs_bool", None) or {})
+    numbers = _cleaned(
+        getattr(span, "attrs_number", None),
+        lambda value: isinstance(value, int | float) and not isinstance(value, bool),
+    )
+    bools = _cleaned(
+        getattr(span, "attrs_bool", None),
+        lambda value: value is not None and not isinstance(value, dict | list),
+    )
     found: dict = {}
     for key, value in strings.items():
         if _content_key(key) or not isinstance(value, str):
