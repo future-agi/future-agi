@@ -77,6 +77,7 @@ import {
   topicCostNote,
 } from "./insightsScope";
 import NewReportTune from "./NewReportTune";
+import { compareGroups, compareText, withCompare } from "./insightsCompare";
 import SampleSizePicker from "./SampleSizePicker";
 import { CreditLimit, ErrorText } from "./parts";
 import { useTopicsConfig } from "src/sections/topics/explore/api/configApi";
@@ -321,6 +322,9 @@ export default function NewReport({
     [seed],
   );
   const fixed = fixedPopulation.length > 0;
+  // A before/after report from a change explanation compares two groups of
+  // its units: the days after the change against the days before.
+  const compare = useMemo(() => compareGroups(seed?.compare), [seed]);
   const [draft, setDraft] = useState(() => initialDraft(seed, initialLens));
   const [touched, setTouched] = useState(() => ({
     unit: Boolean(UNITS[seed?.unit]),
@@ -603,7 +607,8 @@ export default function NewReport({
         buildRunPayload({
           projectId,
           draft: { ...draft, name: draft.name.trim() || namePlaceholder },
-          scope,
+          // The report keeps the groups it compares with its scope.
+          scope: withCompare(scope, compare),
           population: rows,
         }),
       );
@@ -751,6 +756,19 @@ export default function NewReport({
 
       <Step number={2} title="Which data">
         <Stack spacing={2}>
+          {compare && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={1}
+              data-testid="report-groups"
+            >
+              <Iconify icon="solar:transfer-horizontal-linear" width={18} />
+              <Typography variant="body2">
+                Compares {compareText(compare)}
+              </Typography>
+            </Stack>
+          )}
           {fixed ? (
             <Section
               variant="plain"

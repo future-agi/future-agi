@@ -21,13 +21,24 @@ const explanation = (extra = {}) => ({
 });
 
 describe("the hub's New report banner", () => {
-  // The report reads one population: the banner promises no comparison.
+  // A report that reads one population: the banner promises no comparison.
   it("names the explanation and the way back, and no comparison", () => {
     expect(seedBanner(explanation(), "p1")).toEqual({
       text: "From Why did Refund status drop?",
       label: "Back to the explanation",
       href: "/dashboard/insights/p1/reports/why/e1",
     });
+  });
+
+  // A report that compares the two sides as groups says so.
+  it("names the two groups a before/after report compares", () => {
+    const compare = {
+      a: { label: "Prompt v2.4", window: explanation().windows.after },
+      b: { label: "earlier versions", window: explanation().windows.before },
+    };
+    expect(seedBanner(explanation({ compare }), "p1").text).toBe(
+      "From Why did Refund status drop? · compares Prompt v2.4 with earlier versions",
+    );
   });
 
   it("compares the days after the change with the days before without a split", () => {

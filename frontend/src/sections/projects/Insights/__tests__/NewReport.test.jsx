@@ -340,6 +340,42 @@ describe("NewReport in the Insights hub", () => {
     expect(screen.queryByText("Add a question to run the report")).toBeNull();
   });
 
+  it("runs a before/after report with the two groups it compares", async () => {
+    const compare = {
+      a: {
+        label: "Prompt v2.4",
+        window: ["2026-11-25T00:00:00.000Z", "2026-11-28T00:00:00.000Z"],
+      },
+      b: {
+        label: "earlier versions",
+        window: ["2026-11-22T00:00:00.000Z", "2026-11-25T00:00:00.000Z"],
+      },
+    };
+    renderForm({
+      seed: {
+        unit: "sessions",
+        source: "Change explanation",
+        title: "Why did Refund status drop?",
+        question:
+          "What do Prompt v2.4 sessions do differently from earlier versions?",
+        dateOption: "Custom",
+        window: ["2026-11-22T00:00:00.000Z", "2026-11-28T00:00:00.000Z"],
+        compare,
+      },
+    });
+    expect(await screen.findByTestId("report-groups")).toHaveTextContent(
+      /^Compares Prompt v2\.4 \(.+\) with earlier versions \(.+\)$/,
+    );
+    const run = screen.getByRole("button", { name: "Run report" });
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    await waitFor(() =>
+      expect(postsTo("/tracer/insights/runs/")).toHaveLength(1),
+    );
+    const [[, body]] = postsTo("/tracer/insights/runs/");
+    expect(body.scope.compare).toEqual(compare);
+  });
+
   it("keeps Run report off, saying why, where reports can't run", async () => {
     const reason =
       "Insights couldn't use Future AGI's managed models: they need an Enterprise license.";

@@ -157,6 +157,48 @@ def normalize_scope(scope) -> dict:
     return scope
 
 
+def _group_time(value):
+    """An ISO time as an aware datetime (UTC when it names no zone), or
+    None when it can't be read."""
+    from datetime import UTC
+
+    from django.utils.dateparse import parse_datetime
+
+    try:
+        moment = parse_datetime(str(value).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment is None:
+        return None
+    return moment if timezone.is_aware(moment) else moment.replace(tzinfo=UTC)
+
+
+class InsightCompareGroupSerializer(serializers.Serializer):
+    # "Prompt v2.4", "earlier versions", "After the change"…
+    label = serializers.CharField(max_length=80)
+    # The group's [start, end) as ISO times: a unit belongs to it by when it
+    # started.
+    window = serializers.ListField(
+        child=serializers.CharField(max_length=64), min_length=2, max_length=2
+    )
+
+    def validate_window(self, value):
+        start, end = (_group_time(item) for item in value)
+        if start is None or end is None:
+            raise serializers.ValidationError("Use ISO times for a group's days.")
+        if start >= end:
+            raise serializers.ValidationError("A group's days end before they start.")
+        return [start.isoformat(), end.isoformat()]
+
+
+class InsightCompareSerializer(serializers.Serializer):
+    """Two groups of a report's units it compares (a change explanation's
+    before/after report): the days after the change and the days before."""
+
+    a = InsightCompareGroupSerializer()
+    b = InsightCompareGroupSerializer()
+
+
 class InsightScopeSerializer(serializers.Serializer):
     filters = serializers.ListField(child=serializers.JSONField(), required=False)
     label = serializers.CharField(max_length=300, required=False, allow_blank=True)
@@ -167,6 +209,9 @@ class InsightScopeSerializer(serializers.Serializer):
     )
     # The Users view's search text, for a report on users.
     search = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # The two groups a before/after report compares; its page shows each
+    # category's share in either group.
+    compare = InsightCompareSerializer(required=False)
 
     def validate_preset(self, value):
         value = LEGACY_PRESETS.get(value, value)
