@@ -16,6 +16,7 @@ import ChangeMarkers, {
   changeMarkers,
   placeLabels,
   plotRightGap,
+  projectChanges,
 } from "../ChangeMarkers";
 import {
   MODEL_EVENT,
@@ -629,6 +630,136 @@ describe("All changes", () => {
       expect(
         screen.getByRole("button", { name: "All changes (5)" }),
       ).toHaveAttribute("aria-expanded", "false");
+    } finally {
+      row.remove();
+    }
+  });
+});
+
+describe("All changes from the project's two weeks", () => {
+  // The events read What changed this week lists: the version the run named
+  // as the cause, seen at another id; a label moved onto it; a change the
+  // run never saw.
+  const VERSION = "prompt:3f1c9a52-0000-4000-8000-000000000024:20261124T2300";
+  const RECENT = {
+    events: [
+      {
+        id: "kb:9:20261120T0000",
+        kind: "kb",
+        at: "2026-11-20T00:00:00+00:00",
+        label: "Shipping FAQ",
+        origin: "from marked changes",
+      },
+      {
+        id: "prompt:label-7:20261125T0100",
+        kind: "prompt",
+        at: "2026-11-25T01:00:00+00:00",
+        label: "Production → v2.4",
+        ref: "3f1c9a52-0000-4000-8000-000000000024",
+        origin: "from Prompts",
+      },
+      {
+        id: VERSION,
+        kind: "prompt",
+        at: "2026-11-24T23:00:00+00:00",
+        label: "support prompt v2.4",
+        ref: "3f1c9a52-0000-4000-8000-000000000024",
+        origin: "from Prompts",
+      },
+      {
+        id: MODEL_EVENT,
+        kind: "model",
+        at: "2026-11-26T09:00:00+00:00",
+        label: "claude-haiku-5-5",
+        origin: "from span model and provider",
+      },
+    ],
+    range: {
+      start: "2026-11-18T00:00:00.000Z",
+      end: "2026-12-02T00:00:00.000Z",
+    },
+  };
+
+  it("lists every change of the two weeks with what this run found", () => {
+    const rows = projectChanges(explanation().result, RECENT.events);
+    expect(rows.map((row) => row.label)).toEqual([
+      "Shipping FAQ",
+      "support prompt v2.4",
+      "Production → v2.4",
+      "claude-haiku-5-5",
+    ]);
+    // The version is the run's cause, under the id the run saved it at.
+    expect(rows[1]).toMatchObject({
+      id: PROMPT_EVENT,
+      key: VERSION,
+      state: "Cause",
+    });
+    // A label moved onto it is a change of its own.
+    expect(rows[2]).toMatchObject({ id: rows[2].key, state: "" });
+    expect(rows[3].state).toBe("Not it");
+    expect(rows[0].state).toBe("");
+    expect(projectChanges(explanation().result, null)).toBeNull();
+  });
+
+  it("counts and lists the two weeks, its days in the title, and opens a row", () => {
+    const onOpenRow = vi.fn();
+    const row = document.createElement("div");
+    row.setAttribute("data-testid", "why-ruled-out-row");
+    row.setAttribute("data-event", MODEL_EVENT);
+    document.body.appendChild(row);
+    try {
+      render(
+        <ThemeProvider theme={theme}>
+          <ChangeMarkers
+            result={explanation().result}
+            from={FROM}
+            to={TO}
+            recent={RECENT}
+            onOpenRow={onOpenRow}
+          />
+        </ThemeProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "All changes (4)" }));
+      const dialog = screen.getByRole("dialog", {
+        name: "All changes · Last 14 days",
+      });
+      expect(
+        within(dialog).getByTestId("why-all-changes-days"),
+      ).toHaveTextContent(/^Nov 18 – Dec 1$/);
+      const rows = within(dialog).getAllByTestId("why-all-changes-row");
+      expect(rows).toHaveLength(4);
+      // The ruled-out model has its row on the page: it opens there.
+      expect(rows[3]).toHaveAttribute("data-goes", "row");
+      fireEvent.click(rows[3]);
+      expect(onOpenRow).toHaveBeenCalledWith(MODEL_EVENT);
+    } finally {
+      row.remove();
+    }
+  });
+
+  it("opens the dot's row through the page, so it expands", () => {
+    const onOpenRow = vi.fn();
+    const row = document.createElement("div");
+    row.setAttribute("data-testid", "why-cause-row");
+    row.setAttribute("data-event", PROMPT_EVENT);
+    document.body.appendChild(row);
+    try {
+      render(
+        <ThemeProvider theme={theme}>
+          <ChangeMarkers
+            result={explanation().result}
+            from={FROM}
+            to={TO}
+            onOpenRow={onOpenRow}
+          />
+        </ThemeProvider>,
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Prompt v2.4, Nov 24, 22:10 UTC, Cause",
+        }),
+      );
+      expect(onOpenRow).toHaveBeenCalledWith(PROMPT_EVENT);
     } finally {
       row.remove();
     }

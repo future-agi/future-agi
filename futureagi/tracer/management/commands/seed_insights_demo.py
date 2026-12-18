@@ -351,7 +351,9 @@ CHAT_AFTER: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, str]]] 
     ),
 }
 PROMPT_NAME = "support-agent system prompt"
-PROMPT_ORIGIN = "Saved prompt version"
+# Where the explainer's prompt lane reads a saved version from, in its own
+# words (collectors.prompt.FROM_PROMPTS), so the seeded change says it too.
+PROMPT_ORIGIN = "from Prompts"
 PROMPT_TEXT = {
     "v2.3": (
         "You are the support assistant for an online store. Look up the refund "

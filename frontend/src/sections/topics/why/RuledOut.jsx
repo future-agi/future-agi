@@ -95,6 +95,7 @@ function RuledOutRow({
     <Box
       ref={ref}
       data-testid="why-ruled-out-row"
+      data-event={row.eventId ?? undefined}
       data-lane={row.lane}
       data-state={row.state ?? STATE.NOT_IT}
       data-flash={flash ? "true" : undefined}

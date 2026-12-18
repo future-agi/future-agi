@@ -133,6 +133,7 @@ export default function Hero({
   transition,
   onTransition,
   releases,
+  recent = null,
   actions = null,
 }) {
   const wide = useMediaQuery("(min-width: 1800px)");
@@ -238,6 +239,10 @@ export default function Hero({
           metric={explanation?.request?.metric ?? null}
           marked={marked}
           releases={releases}
+          recent={recent}
+          onOpenRow={
+            onFocusLead ? (eventId) => onFocusLead({ eventId }) : undefined
+          }
         />
       </Box>
       {factors ? (
@@ -282,6 +287,8 @@ Hero.propTypes = {
   onFocusLead: PropTypes.func,
   /** The project's releases in the window, drawn on the chart. */
   releases: PropTypes.array,
+  /** The project's changes of the last two weeks (useRecentChanges). */
+  recent: PropTypes.object,
   /**
    * The answer's actions (its one primary button, Mark as expected and the
    * ⋯ menu), on the right of the headline's row.

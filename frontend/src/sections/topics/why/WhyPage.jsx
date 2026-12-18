@@ -67,6 +67,7 @@ import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
 import { useReleaseMarkers } from "./releaseMarkers";
+import { useRecentChanges } from "./whatChanged";
 import {
   MONITOR_TYPE,
   alertOnOffer,
@@ -1217,6 +1218,11 @@ export default function WhyPage() {
   const releases = useReleaseMarkers(projectId, explanation?.request?.window, {
     enabled: completed && !preview && !elsewhere,
   });
+  // The project's changes of the last two weeks: "All changes (N)" lists
+  // the same changes What changed this week counts.
+  const recent = useRecentChanges(projectId, {
+    enabled: completed && !preview && !elsewhere,
+  });
   // The open popover and drawer belong to the project and explanation they
   // were opened on; moving to another one closes them.
   const shown = `${observeId ?? ""}:${explanationId ?? ""}`;
@@ -1641,6 +1647,7 @@ export default function WhyPage() {
           onOpenChip={openChip}
           onFocusLead={focusLead}
           releases={releases}
+          recent={recent}
           actions={heroActions}
         />
         <Box className="transition-details">

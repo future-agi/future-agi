@@ -1384,6 +1384,8 @@ export default function ForkChart({
   transition = 0,
   onTransition,
   releases = NO_RELEASES,
+  recent = null,
+  onOpenRow,
 }) {
   const theme = useTheme();
   // The marker row lines up with the plot once the chart has drawn.
@@ -1772,6 +1774,8 @@ export default function ForkChart({
           from={model.from}
           to={model.to}
           plot={plot}
+          recent={recent}
+          onOpenRow={onOpenRow}
         />
       </Box>
       {/* The legend names the lines with no end label. */}
@@ -1862,4 +1866,8 @@ ForkChart.propTypes = {
   releases: PropTypes.arrayOf(
     PropTypes.shape({ name: PropTypes.string, t: PropTypes.number }),
   ),
+  /** The project's changes of the last two weeks, for "All changes (N)". */
+  recent: PropTypes.object,
+  /** (eventId) opens a change's row on the page. */
+  onOpenRow: PropTypes.func,
 };
