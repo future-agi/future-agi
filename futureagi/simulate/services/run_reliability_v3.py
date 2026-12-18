@@ -381,7 +381,9 @@ def scenario_rollup(
     verdict_outcomes: Sequence[str | None] | None = None,
 ) -> ScenarioRollup:
     outcomes = [trial["outcome"] for trial in trials]
-    scored_outcomes = outcomes if verdict_outcomes is None else list(verdict_outcomes)
+    scored_outcomes: Sequence[str | None] = (
+        outcomes if verdict_outcomes is None else list(verdict_outcomes)
+    )
     passed = scored_outcomes.count("passed")
     failed = sum(outcome in FAILED_SCENARIO_OUTCOMES for outcome in scored_outcomes)
     return {
