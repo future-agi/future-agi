@@ -43,6 +43,7 @@ from simulate.temporal.constants import (
     RERUN_CALL_EXECUTION_WORKFLOW_ID_PREFIX,
     RERUN_COORDINATOR_WORKFLOW_ID_PREFIX,
 )
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 from simulate.utils.recording_visibility import (
     call_recording_source,
     call_recordings_kept,
@@ -55,7 +56,13 @@ logger = structlog.get_logger(__name__)
 
 # What an earlier attempt's worker answer and its trial view read, kept per attempt (`keep_attempt`); the receipt and
 # the world's actions only in the fields they read.
-_ATTEMPT_KEYS = (WORKERS_KEY, READ_KEY, TRIAL_STATE_KEY, "sub_goals")
+_ATTEMPT_KEYS = (
+    WORKERS_KEY,
+    READ_KEY,
+    TRIAL_STATE_KEY,
+    "sub_goals",
+    HARNESS_VERDICT_WITHHELD_KEY,
+)
 _RECEIPT_FIELDS = ("sub_goals", "failure")
 _WORLD_ACTION_FIELDS = ("actor_id", "action", "name", "refusal_code", "handoff")
 EVAL_ONLY_CLAIM_KEY = "eval_only_rerun_claim"
@@ -74,6 +81,7 @@ _ATTEMPT_LIVE_KEYS = (
     READ_KEY,
     TRIAL_STATE_KEY,
     WORLD_ACTIONS_KEY,
+    HARNESS_VERDICT_WITHHELD_KEY,
     "hosted_harness_receipt",
     "provider_end_reason",
     "ttfw_ms",
@@ -809,6 +817,7 @@ def clear_call_for_rerun(
         )
         snapshot.save()
         call_execution.transcripts.all().delete()
+        call_execution.chat_messages.all().delete()
         SDKPromptChatSend.objects.filter(call_execution=call_execution).delete()
         from tracer.services.simulation_investigation import retire_call_investigations
 

@@ -148,6 +148,10 @@ WRITERS = {
     "simulate/services/alk_simulate_ingestion.py::_apply_harness_evaluation_outputs": Filed(
         GRADES, "the harness's own verdicts, arriving with the call's result"
     ),
+    "simulate/services/alk_simulate_ingestion.py::_skip_harness_evals_without_agent": Filed(
+        GRADES,
+        "withholds passing harness verdicts into skipped payloads when the agent never answered",
+    ),
     "simulate/services/hosted_harness_ingestion.py::_apply_receipt_to_call": Filed(
         GRADES,
         "saves the harness's own verdicts that _apply_harness_evaluation_outputs "

@@ -51,6 +51,300 @@ class TestDetectProvider:
             is True
         )
 
+    @pytest.mark.parametrize("bucket", [{}, None])
+    def test_livekit_key_with_an_empty_bucket_is_still_livekit(self, bucket):
+        from unittest.mock import patch
+
+        with patch("simulate.utils.speaker_roles.logger") as resolver_log:
+            assert (
+                SpeakerRoleResolver.detect_provider({"livekit": bucket})
+                == ProviderChoices.LIVEKIT
+            )
+        resolver_log.error.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "call_metadata",
+        [
+            {"call_channel": "livekit"},
+            {"external_runner": "alk"},
+            {"hosted_harness_receipt": {"status": "passed"}},
+        ],
+    )
+    @pytest.mark.parametrize("provider_call_data", [None, {}])
+    def test_hosted_or_livekit_metadata_resolves_livekit_without_bucket(
+        self, provider_call_data, call_metadata
+    ):
+        from unittest.mock import patch
+
+        with patch("simulate.utils.speaker_roles.logger") as resolver_log:
+            assert (
+                SpeakerRoleResolver.detect_provider(
+                    provider_call_data, call_metadata=call_metadata
+                )
+                == ProviderChoices.LIVEKIT
+            )
+        resolver_log.error.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("provider_call_data", "expected"),
+        [
+            ({"vapi": {"id": "v1"}}, ProviderChoices.VAPI),
+            ({"bland": {"id": "b1"}}, ProviderChoices.BLAND),
+            ({"retell": {"id": "r1"}}, ProviderChoices.RETELL),
+            ({"twilio": {"sid": "t1"}}, ProviderChoices.TWILIO),
+            ({"vapi": {}}, ProviderChoices.VAPI),
+        ],
+    )
+    def test_explicit_non_livekit_bucket_overrides_hosted_metadata(
+        self, provider_call_data, expected
+    ):
+        assert (
+            SpeakerRoleResolver.detect_provider(
+                provider_call_data,
+                call_metadata={
+                    "call_channel": "livekit",
+                    "external_runner": "alk",
+                    "hosted_harness_receipt": {"status": "passed"},
+                },
+            )
+            == expected
+        )
+
+    @pytest.mark.parametrize(
+        "call_metadata",
+        [
+            {"call_direction": "inbound", "call_channel": "livekit"},
+            {"call_direction": "inbound", "external_runner": "alk"},
+            {
+                "call_direction": "inbound",
+                "hosted_harness_receipt": {"status": "passed"},
+            },
+        ],
+    )
+    def test_inbound_hosted_voice_without_tool_calls_does_not_invert_roles(
+        self, call_metadata
+    ):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+
+        from simulate.services.test_executor import TestExecutor
+
+        transcripts = MagicMock()
+        transcripts.values_list.return_value = [
+            ("user", "Hello? Is anyone there?"),
+            ("user", "Hello?"),
+        ]
+        call_execution = SimpleNamespace(
+            simulation_call_type="voice",
+            call_type="inboundPhoneCall",
+            provider_call_data={},
+            call_metadata=call_metadata,
+            transcripts=transcripts,
+        )
+
+        executor = TestExecutor(initialize_voice_service=False)
+        with patch("simulate.utils.speaker_roles.logger") as resolver_log:
+            message_count, has_agent_message, has_customer_message = (
+                executor._get_conversation_presence_signals(call_execution)
+            )
+
+        resolver_log.error.assert_not_called()
+        assert message_count == 2
+        assert has_agent_message is False
+        assert has_customer_message is True
+
+    def test_inbound_hosted_voice_serializers_keep_roles_and_stereo_channels(
+        self, monkeypatch
+    ):
+        import uuid
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from simulate.serializers.test_execution import (
+            CallExecutionDetailSerializer,
+            CallExecutionSerializer,
+        )
+
+        monkeypatch.setattr(
+            "simulate.serializers.test_execution.call_recordings_kept",
+            lambda *_args, **_kwargs: True,
+        )
+        rows = [
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                speaker_role="user",
+                speaker_name="",
+                actor_id=None,
+                content="Hello? Is anyone there?",
+                start_time_ms=0,
+                end_time_ms=1000,
+                confidence_score=1.0,
+                created_at=None,
+            ),
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                speaker_role="assistant",
+                speaker_name="",
+                actor_id=None,
+                content="Hi, how can I help?",
+                start_time_ms=1000,
+                end_time_ms=2000,
+                confidence_score=1.0,
+                created_at=None,
+            ),
+        ]
+        call_execution = SimpleNamespace(
+            simulation_call_type="voice",
+            call_type="inboundPhoneCall",
+            provider_call_data={},
+            call_metadata={
+                "call_direction": "inbound",
+                "call_channel": "livekit",
+            },
+            recording_url=None,
+            stereo_recording_url="https://media.example/stereo.mp4",
+            visible_transcripts=rows,
+        )
+
+        with patch("simulate.utils.speaker_roles.logger") as resolver_log:
+            detail_serializer = CallExecutionDetailSerializer(
+                context={"detail_mode": True}
+            )
+            recordings = detail_serializer.get_recordings(call_execution)
+            detail_transcript = detail_serializer.get_transcript(call_execution)
+            list_transcripts = CallExecutionSerializer().get_transcripts(call_execution)
+
+        resolver_log.error.assert_not_called()
+        assert recordings == {
+            "stereo": "https://media.example/stereo.mp4",
+            "stereo_channels": {"left": "customer", "right": "assistant"},
+        }
+        assert [row["speaker_role"] for row in detail_transcript] == [
+            "user",
+            "assistant",
+        ]
+        assert [row["speaker_role"] for row in list_transcripts] == [
+            "user",
+            "assistant",
+        ]
+
+    def test_inbound_hosted_voice_transcript_views_and_temporal_keep_roles(self):
+        import uuid
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+
+        from simulate.temporal.activities.xl import _build_transcript_data
+        from simulate.views import call_transcript as call_transcript_views
+
+        class _TranscriptQuerySet(list):
+            def annotate(self, **_fields):
+                return self
+
+            def order_by(self, *_args):
+                return self
+
+            def exists(self):
+                return bool(self)
+
+        rows = [
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                speaker_role="user",
+                speaker_name="",
+                actor_id=None,
+                content="Hello? Is anyone there?",
+                start_time_ms=0,
+                end_time_ms=1000,
+                confidence_score=1.0,
+                created_at=None,
+            ),
+            SimpleNamespace(
+                id=uuid.uuid4(),
+                speaker_role="assistant",
+                speaker_name="",
+                actor_id=None,
+                content="Hi, how can I help?",
+                start_time_ms=1000,
+                end_time_ms=2000,
+                confidence_score=1.0,
+                created_at=None,
+            ),
+        ]
+        transcripts_manager = MagicMock()
+        transcripts_manager.all.return_value = _TranscriptQuerySet(rows)
+        call_execution = SimpleNamespace(
+            id=uuid.uuid4(),
+            phone_number=None,
+            status="completed",
+            scenario=None,
+            simulation_call_type="voice",
+            call_type="inboundPhoneCall",
+            provider_call_data={},
+            call_metadata={
+                "call_direction": "inbound",
+                "call_channel": "livekit",
+            },
+            recording_url=None,
+            stereo_recording_url=None,
+            transcripts=transcripts_manager,
+        )
+        call_transcript_model = MagicMock()
+        call_transcript_model.objects.filter.return_value = _TranscriptQuerySet(rows)
+        call_execution_model = MagicMock()
+        filtered_calls = call_execution_model.objects.filter.return_value
+        filtered_calls.prefetch_related.return_value = [call_execution]
+
+        with (
+            patch("simulate.utils.speaker_roles.logger") as resolver_log,
+            patch.object(
+                call_transcript_views,
+                "get_request_organization",
+                return_value=object(),
+            ),
+            patch.object(
+                call_transcript_views,
+                "run_test_workspace_filter",
+                return_value=MagicMock(),
+            ),
+            patch.object(
+                call_transcript_views,
+                "get_object_or_404",
+                return_value=call_execution,
+            ),
+            patch.object(
+                call_transcript_views,
+                "CallTranscript",
+                call_transcript_model,
+            ),
+            patch.object(
+                call_transcript_views,
+                "CallExecution",
+                call_execution_model,
+            ),
+            patch.object(call_transcript_views, "Prefetch", MagicMock()),
+        ):
+            single_resp = call_transcript_views.CallTranscriptView().get(
+                SimpleNamespace(), str(call_execution.id)
+            )
+            exec_resp = call_transcript_views.TestExecutionTranscriptsView().get(
+                SimpleNamespace(), str(uuid.uuid4())
+            )
+            eval_data = _build_transcript_data(call_execution)
+
+        resolver_log.error.assert_not_called()
+        assert single_resp.status_code == 200
+        assert [row["speaker_role"] for row in single_resp.data["transcripts"]] == [
+            "user",
+            "assistant",
+        ]
+        assert exec_resp.status_code == 200
+        assert [
+            row["speaker_role"] for row in exec_resp.data["calls"][0]["transcripts"]
+        ] == ["user", "assistant"]
+        assert eval_data["transcript"] == (
+            "customer: Hello? Is anyone there?\nagent: Hi, how can I help?"
+        )
+
 
 # -------------------------------------------------------------------
 # is_tested_agent
