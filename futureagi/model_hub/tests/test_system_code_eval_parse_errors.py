@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from typing import Any
 
@@ -74,3 +75,25 @@ def test_code_complexity_raises_value_error_on_unparseable_code() -> None:
     with pytest.raises(ValueError, match="Cannot parse code"):
         evaluate("", "def broken(:\n", "", "")
     assert evaluate("", "def ok(x):\n    return x + 1\n", "", "")["score"] == 1.0
+
+
+def test_seed_system_evals_version_bumped_past_48() -> None:
+    seed_cmd_path = (
+        Path(__file__).resolve().parents[1]
+        / "management"
+        / "commands"
+        / "seed_system_evals.py"
+    )
+    tree = ast.parse(seed_cmd_path.read_text(encoding="utf-8"))
+    version: int | None = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if (
+                    isinstance(target, ast.Name)
+                    and target.id == "SYSTEM_EVALS_VERSION"
+                    and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, int)
+                ):
+                    version = node.value.value
+    assert version is not None and version >= 49
