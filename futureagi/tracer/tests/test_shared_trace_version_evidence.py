@@ -55,6 +55,10 @@ from tracer.models.trace import Trace
 from tracer.services import simulation_recordings
 from tracer.services.clickhouse.v2 import trace_detail_reads
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans
 from tracer.tests.test_recording_trace_evidence import _client_on, _Driver
 from tracer.tests.test_simulation_call_recordings import (
@@ -498,7 +502,11 @@ def test_a_shared_trace_is_unavailable_on_a_client_with_server_read_only_mode(
     driver = _Driver(project_id, trace_id)
     client = _client_on(monkeypatch, driver, server_enforced_readonly=True)
     assert client.server_enforced_readonly is True
-    resolved = _open(api_client, path)
+    # Readers off, as this release ships them: the trajectory read-state probe
+    # is not part of this read, and whether it ran here would depend on what
+    # an earlier test left in the process-wide state cache.
+    with pinned_read_state(TrajectoryReadState.NOT_READY):
+        resolved = _open(api_client, path)
 
     # Nothing reached the store: neither the size probe nor the evidence
     # statement.

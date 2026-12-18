@@ -84,6 +84,7 @@ interface LockedVersionCardProps {
   onGo?: (tab: string) => void;
   // Shows the RL training row; a ready-made release has its own on BenchmarkReleaseCard.
   rlRow?: boolean;
+  rlBlockedReason?: string | null;
 }
 
 interface UnlockButtonProps {
@@ -136,6 +137,7 @@ export default function LockedVersionCard({
   envId,
   onGo,
   rlRow = false,
+  rlBlockedReason = null,
 }: LockedVersionCardProps) {
   const { data } = useEnvironmentVersions(envId);
   const { data: lock } = useLockPreview(envId);
@@ -404,7 +406,9 @@ export default function LockedVersionCard({
         )}
       </Stack>
 
-      {rlRow && <RlTrainingRow envId={envId} />}
+      {rlRow && (
+        <RlTrainingRow envId={envId} disabledReason={rlBlockedReason} />
+      )}
 
       {earlier.length > 0 && (
         <Box sx={{ borderTop: 1, borderColor: "divider", px: 1.5, py: 1.25 }}>
