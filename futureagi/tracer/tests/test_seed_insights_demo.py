@@ -351,7 +351,8 @@ def test_the_prompt_release_is_found_on_the_units_by_its_prompt_version(
     facts = TopicSessionFact.no_workspace_objects.filter(project=project)
     assert not facts.filter(attrs__has_key="service_version").exists()
     assert facts.filter(attrs__prompt_version="v2.4").exists()
-    marker = ChangeMarker.no_workspace_objects.get(project=project)
+    # The project's release; the changes marked by hand are not releases.
+    marker = ChangeMarker.no_workspace_objects.get(project=project, kind="release")
     assert marker.metadata["version"] == "v2.4"
     window = (end - timedelta(days=7), end)
     found = release_attribution.markers_in(project, window)
@@ -466,7 +467,7 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     )
     assert refs["refund"]["explanation_id"] == str(explanation.pk)
 
-    marker = ChangeMarker.no_workspace_objects.get(project=project)
+    marker = ChangeMarker.no_workspace_objects.get(project=project, kind="release")
     assert (marker.kind, marker.name) == ("release", "Prompt v2.4")
     assert end - timedelta(days=7) <= marker.at < end
 

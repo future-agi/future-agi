@@ -573,15 +573,16 @@ class MarkedChange:
 CACHE_RELEASE = "Concierge 3.2"
 CACHE_PREVIOUS = "Concierge 3.1"
 CACHE_DAY, CACHE_HOUR = 8, 9.0
-CACHE_RAMP = (0.5, 0.8, 0.9)
+CACHE_RAMP = (0.5, 0.65, 0.75)
 CACHE_COST = 0.85
 
 MARKED = (
     # Landed the evening before coding-agent's Agent 1.9 and never checked.
     MarkedChange("coding", "model", "Default model: claude-sonnet-5-5", 6, 22.5),
-    # Two changes to how coding-agent fixes tests, twenty minutes apart.
-    MarkedChange("coding", "model", "gpt-5.2-codex for test fixes", 8, 9.0),
-    MarkedChange("coding", "prompt", "Test-fix prompt v7", 8, 9 + 1 / 3),
+    # Two changes to how support-agent answers product questions, twenty
+    # minutes apart.
+    MarkedChange("support", "model", "gpt-5.1 for product answers", 9, 10.0),
+    MarkedChange("support", "prompt", "Product answers prompt v3", 9, 10 + 1 / 3),
     MarkedChange(
         "voice",
         "release",
@@ -628,8 +629,8 @@ class CostStep:
 
 
 COST_STEPS = (
-    # The two test-fix changes made those runs a quarter dearer.
-    CostStep("coding", "fix-test", 8, 9.0, 1.25),
+    # The two product-answer changes made those sessions a quarter dearer.
+    CostStep("support", "product-questions", 9, 10.0, 1.25),
 )
 
 
@@ -709,8 +710,8 @@ STORIES = (
     ),
     Story(
         "overlap",
-        "coding",
-        "fix-test",
+        "support",
+        "product-questions",
         "cost_per_session",
         "two changes landed together",
         ("overlap",),
