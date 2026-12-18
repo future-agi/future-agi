@@ -7589,11 +7589,22 @@ def _create_rerun_call_execution(call_execution):
     """Create new CreateCallExecution for rerun"""
 
     # Get the original call data from metadata
+    from simulate.services.call_metadata_prompts import resolve_call_metadata_prompt
+
     call_metadata = call_execution.call_metadata or {}
-    phone_number = call_execution.phone_number
-    system_prompt = call_metadata.get("dynamic_prompt") or call_metadata.get(
-        "base_prompt", ""
+    exec_meta = (
+        getattr(call_execution.test_execution, "execution_metadata", None)
+        if call_execution.test_execution_id
+        else None
     )
+    phone_number = call_execution.phone_number
+    resolved_base_prompt = resolve_call_metadata_prompt(
+        call_metadata, "base_prompt", execution_metadata=exec_meta
+    )
+    resolved_dynamic_prompt = resolve_call_metadata_prompt(
+        call_metadata, "dynamic_prompt", execution_metadata=exec_meta
+    )
+    system_prompt = resolved_dynamic_prompt or resolved_base_prompt or ""
     voice_settings = call_metadata.get("voice_settings", {})
 
     metadata = {
@@ -7606,8 +7617,8 @@ def _create_rerun_call_execution(call_execution):
         "row_id": str(call_execution.row_id) if call_execution.row_id else None,
         "row_data": call_metadata.get("row_data", {}),
         "dataset_id": call_metadata.get("dataset_id"),
-        "base_prompt": call_metadata.get("base_prompt"),
-        "dynamic_prompt": call_metadata.get("dynamic_prompt"),
+        "base_prompt": resolved_base_prompt,
+        "dynamic_prompt": resolved_dynamic_prompt,
         "call_direction": call_metadata.get("call_direction", "inbound"),
         "user_assistant_id": call_metadata.get("user_assistant_id"),
         "user_phone_number": call_metadata.get("user_phone_number"),
