@@ -13,6 +13,19 @@ from decimal import Decimal
 from typing import Any, cast
 
 import structlog
+from django.conf import settings
+from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.db.models import Exists, F, OuterRef, Q, QuerySet, TextField
+from django.db.models.fields.json import KeyTransform
+from django.db.models.functions import Cast
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework import status as drf_status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
 from accounts.authentication import workspace_read_only
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.embeddings.serving_client import (
@@ -28,15 +41,6 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     UnavailableModelError,
     provider_key_error_message,
 )
-from django.conf import settings
-from django.db import DatabaseError, IntegrityError, connection, transaction
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, TextField
-from django.db.models.fields.json import KeyTransform
-from django.db.models.functions import Cast
-from django.shortcuts import get_object_or_404
-from django.utils import timezone
-from django.utils.dateparse import parse_datetime
-from drf_yasg.utils import swagger_auto_schema
 from model_hub.constants import (
     EVAL_PLAYGROUND_CURL_CODE,
     EVAL_PLAYGROUND_JS_CODE,
@@ -134,6 +138,7 @@ from model_hub.serializers.eval_runner import (
     UpdateColumnConfigSerializer,
     UpdateEvalTemplateSerializer,
 )
+from model_hub.services import composite_versions, eval_template_audit
 from model_hub.services.composite_versions import (
     CompositeVersionNotRestorable,
     _resolve_child_pinned_versions,
@@ -189,9 +194,6 @@ from model_hub.views.utils.evals import (
     run_eval_func,
     run_eval_func_task,
 )
-from rest_framework import status as drf_status
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
 from sdk.serializers.contracts import SDKEvaluationDenialResponseSerializer
 from simulate.utils.recording_visibility import normalised_text, recording_url_key
 from tfc.constants.api_calls import APICallStatusChoices
@@ -229,8 +231,6 @@ from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
 )
 from tracer.utils.sdk_urls import sdk_api_url, sdk_base_url_export
-
-from model_hub.services import composite_versions, eval_template_audit
 
 logger = structlog.get_logger(__name__)
 
@@ -3038,6 +3038,7 @@ class EvalTemplateListView(APIView):
 
             # Prefetch evaluators + user and versions + user to avoid N+1 in get_created_by_name
             from django.db.models import Prefetch
+
             from model_hub.models.evals_metric import EvalTemplateVersion, Evaluator
 
             qs = qs.prefetch_related(
@@ -7146,6 +7147,7 @@ class GroundTruthDeleteView(APIView):
     )
     def delete(self, request, ground_truth_id, *args, **kwargs):
         from django.db import transaction
+
         from model_hub.models.evals_metric import EvalGroundTruth
 
         try:

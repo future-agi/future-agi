@@ -10,6 +10,16 @@ from types import SimpleNamespace
 from typing import Any
 
 import structlog
+
+# from ee.agenthub.feedback_agent_updated.utils import RAG
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db import Error as DjangoDbError
+from django.db import close_old_connections, models, transaction
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework.generics import CreateAPIView
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
+
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.utils.functions import detect_input_type, is_uuid
 from agentic_eval.core.utils.model_config import ModelConfigs
@@ -24,12 +34,6 @@ from analytics.utils import (
     track_mixpanel_event,
 )
 from common.utils.data_injection import normalize as _di_normalize
-
-# from ee.agenthub.feedback_agent_updated.utils import RAG
-from django.core.exceptions import ObjectDoesNotExist, ValidationError
-from django.db import Error as DjangoDbError
-from django.db import close_old_connections, models, transaction
-from drf_yasg.utils import swagger_auto_schema
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
@@ -69,6 +73,7 @@ from model_hub.serializers.eval_runner import (
     EvalTemplateSerializer,
     EvalUserTemplateSerializer,
 )
+from model_hub.services import eval_template_audit
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.http_evaluation_fence import (  # noqa: E402
     fence_http_evaluation_write,
@@ -92,9 +97,6 @@ from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
     resolve_json_path,
 )
-from rest_framework.generics import CreateAPIView
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
 from sdk.utils.helpers import (
     _emit_jev_usage,
     _get_api_call_type,
@@ -115,8 +117,6 @@ from tfc.utils.error_codes import (
 from tfc.utils.functions import get_eval_stats
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.safe_traceback import sanitized_exception_traceback
-
-from model_hub.services import eval_template_audit
 
 logger = structlog.get_logger(__name__)
 _UNSET = object()

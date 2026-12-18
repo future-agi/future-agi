@@ -1626,6 +1626,7 @@ async def _acompletion(kwargs):
 def guarded_image_generation(**kwargs):
     """``litellm.image_generation``, guarded like ``guarded_completion``."""
     import litellm
+
     from model_hub.services.model_route import (
         ManagedRouteUnsupported,
         managed_binding_in,
@@ -1696,6 +1697,7 @@ def audio_model_kwargs(provider, configuration):
 def guarded_transcription(**kwargs):
     """Audio transcription under the same final guard and scope as chat."""
     import litellm
+
     from model_hub.services.model_route import (
         ManagedRouteUnsupported,
         managed_binding_in,
@@ -1713,6 +1715,7 @@ def guarded_transcription(**kwargs):
 def guarded_speech(**kwargs):
     """Audio speech under the same final guard and scope as chat."""
     import litellm
+
     from model_hub.services.model_route import (
         ManagedRouteUnsupported,
         managed_binding_in,
@@ -1730,6 +1733,7 @@ def guarded_speech(**kwargs):
 async def guarded_aspeech(**kwargs):
     """Async speech with an async guarded client and the tenant scope."""
     import litellm
+
     from model_hub.services.model_route import (
         ManagedRouteUnsupported,
         managed_binding_in,

@@ -725,6 +725,8 @@ def conversation_presence_signals(
                 has_customer_message = True
 
     return message_count, has_agent_message, has_customer_message
+
+
 MAX_TOOL_CALLS_PER_EVALUATION = 25
 MAX_TOOL_EVAL_CONTEXT_CHARS = 12_000
 MAX_TOOL_EVAL_NEIGHBOR_CALLS = 10

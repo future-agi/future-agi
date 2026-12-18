@@ -1,4 +1,6 @@
 from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+
 from model_hub.views.ai_eval_writer import AIEvalWriterView
 from model_hub.views.ai_filter import AIFilterView
 from model_hub.views.annotation_queues import (
@@ -112,6 +114,12 @@ from model_hub.views.dynamic_columns import (
 from model_hub.views.eval_agreement import EvalAgreementView
 from model_hub.views.eval_group import EvalGroupView
 from model_hub.views.eval_improve import EvalImproveView
+from model_hub.views.eval_runner import (
+    CustomEvalTemplateCreateView,
+    DatasetEvalStatsView,
+    EvalTemplateCreateView,
+    EvalUserTemplateCreateView,
+)
 from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
@@ -246,26 +254,6 @@ from model_hub.views.run_prompt import (
 )
 from model_hub.views.scores import ScoreViewSet
 from model_hub.views.secrets import SecretViewSet
-from model_hub.views.task_comparison import (
-    ResultsMatchView,
-    TaskCompareView,
-    TaskReviewView,
-)
-from model_hub.views.tools import ToolsViewSet
-from model_hub.views.tts_voices import TTSVoiceViewSet
-from model_hub.views.workspace_tags import (
-    ExperimentTagsView,
-    WorkspaceTagDetailView,
-    WorkspaceTagsView,
-)
-from rest_framework.routers import DefaultRouter
-
-from model_hub.views.eval_runner import (
-    CustomEvalTemplateCreateView,
-    DatasetEvalStatsView,
-    EvalTemplateCreateView,
-    EvalUserTemplateCreateView,
-)
 from model_hub.views.separate_evals import (
     CellErrorLocalizerView,
     CompositeEvalAdhocExecuteView,
@@ -307,6 +295,18 @@ from model_hub.views.separate_evals import (
 )
 from model_hub.views.separate_evals import (
     EvalTemplateUpdateView as EvalTemplateUpdateViewV2,
+)
+from model_hub.views.task_comparison import (
+    ResultsMatchView,
+    TaskCompareView,
+    TaskReviewView,
+)
+from model_hub.views.tools import ToolsViewSet
+from model_hub.views.tts_voices import TTSVoiceViewSet
+from model_hub.views.workspace_tags import (
+    ExperimentTagsView,
+    WorkspaceTagDetailView,
+    WorkspaceTagsView,
 )
 
 # isort: split
@@ -354,6 +354,7 @@ from model_hub.views.external_metrics import ExternalMetricsView
 from model_hub.views.http_endpoint_test import HttpEndpointTestView
 from model_hub.views.mcp_tool_test import McpToolCallView, McpToolListView
 from model_hub.views.run_paths import RunPathsView
+from model_hub.views.separate_evals import VersionCompareView
 from model_hub.views.version_evaluations import (
     EndpointOriginView,
     VersionEvaluationCancelView,
@@ -361,8 +362,6 @@ from model_hub.views.version_evaluations import (
     VersionEvaluationDetailView,
     VersionEvaluationVerdictsView,
 )
-
-from model_hub.views.separate_evals import VersionCompareView
 
 router = DefaultRouter()
 router.register(r"kb", KnowledgeBaseViewSet, basename="knowledge-base")

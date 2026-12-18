@@ -32,6 +32,7 @@ from typing import Any
 import structlog
 from django.db import OperationalError, connection, transaction
 from django.db.models import Q
+
 from model_hub.models.dataset_imports import ImportImageSlotClaim
 
 logger = structlog.get_logger(__name__)
@@ -685,6 +686,7 @@ def _target_gone(horizon):
     soft-deleted before ``horizon``. A soft-deleted target with no deletion
     time is treated as deleted now: it is kept."""
     from django.db.models import Exists, OuterRef, Q
+
     from model_hub.models.develop_dataset import Column, Dataset, Row
 
     gone: Any = Q()

@@ -8,6 +8,8 @@ from uuid import UUID
 
 from django.apps import apps
 from django.db.models import Q
+
+from model_hub.services import dataset_share as sharing
 from model_hub.utils.workspace_scope import (
     request_organization,
     request_workspace,
@@ -15,8 +17,6 @@ from model_hub.utils.workspace_scope import (
 )
 from tfc.constants.levels import Level
 from tfc.permissions.utils import get_effective_workspace_level
-
-from model_hub.services import dataset_share as sharing
 
 
 def _is_persisted_user(user) -> bool:
@@ -258,6 +258,7 @@ _SCORE_SOURCE_PROJECT_FIELDS = (
 def _scores_in_their_own_organization(queryset):
     """Exclude scores whose source project belongs to another organization."""
     from django.db.models import Exists, OuterRef
+
     from tracer.models.project import Project
 
     return queryset.filter(

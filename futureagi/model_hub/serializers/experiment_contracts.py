@@ -1,9 +1,10 @@
+from rest_framework import serializers
+
 from model_hub.serializers.contracts import JsonColumnSchemaEntrySerializer
 from model_hub.serializers.experiments import (
     ExperimentDetailV2Serializer,
     ExperimentsTableSerializer,
 )
-from rest_framework import serializers
 
 
 class ExperimentStringResultResponseSerializer(serializers.Serializer):

@@ -471,6 +471,8 @@ class AgentccEEVirtualServerAdmin(admin.ModelAdmin):
     list_filter = ("mode",)
     search_fields = ("vs_id", "slug", "connection_id", "organization__name")
     readonly_fields = ("id", "created_at", "updated_at", "detached_at")
+
+
 # --- Platform OAuth Apps & Managed Tool Pricing Admin Console -----------------
 
 
