@@ -14,6 +14,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='graph',
             name='max_concurrent_nodes',
-            field=models.PositiveSmallIntegerField(default=10, help_text='How many nodes of this agent may run at the same time within one run (1-50, default 10). Each nesting level of the run gets this limit, and nested agents use the value of the agent being run. It is not a global or per-organization cap.', validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(50)]),
+            field=models.PositiveSmallIntegerField(db_default=10, default=10, help_text='How many nodes of this agent may run at the same time within one run (1-50, default 10). Each nesting level of the run gets this limit, and nested agents use the value of the agent being run. It is not a global or per-organization cap.', validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(50)]),
         ),
     ]

@@ -51,6 +51,7 @@ class Graph(BaseModel):
     is_template = models.BooleanField(default=False)
     max_concurrent_nodes = models.PositiveSmallIntegerField(
         default=MAX_CONCURRENT_NODES_DEFAULT,
+        db_default=MAX_CONCURRENT_NODES_DEFAULT,
         validators=[
             MinValueValidator(MAX_CONCURRENT_NODES_MIN),
             MaxValueValidator(MAX_CONCURRENT_NODES_MAX),
