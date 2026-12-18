@@ -24,10 +24,6 @@ import {
   REDACTED_LOCAL_SERVER,
   SHARE_TOKEN_RULE,
 } from "src/sections/omega/embed/telemetry/guard";
-import {
-  POSTHOG_AUTH_FAST_CHECK,
-  POSTHOG_AUTH_URL_RULES,
-} from "src/sections/omega/embed/telemetry/auth-url-rules";
 import { POSTHOG_AUTOCAPTURED_EVENTS } from "src/sections/omega/embed/telemetry/sdk-guards";
 import {
   analyticsUrl,
@@ -377,8 +373,8 @@ const CIRCULAR_PLACEHOLDER = "[circular]";
 // the address of a server on this computer (a local Studio or Console). The
 // Studio connect link's connect= and t= values are already one-time secret
 // parameters (analytics-url.js).
-const redactOmegaLinks = (text) => {
-  const base = text
+const redactOmegaLinks = (text) =>
+  text
     .replace(SHARE_TOKEN_RULE.regex, SHARE_TOKEN_RULE.replacement)
     .replace(LOCAL_SERVER_ORIGIN, (origin) =>
       typeof window !== "undefined" &&
@@ -386,12 +382,6 @@ const redactOmegaLinks = (text) => {
         ? origin
         : REDACTED_LOCAL_SERVER,
     );
-  if (!POSTHOG_AUTH_FAST_CHECK.test(base)) return base;
-  return POSTHOG_AUTH_URL_RULES.reduce(
-    (current, { regex, replacement }) => current.replace(regex, replacement),
-    base,
-  );
-};
 
 // A replaced code reads as a placeholder that matches again and is replaced
 // by itself, so text that was already replaced comes back unchanged.
