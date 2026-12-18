@@ -2215,6 +2215,33 @@ describe("live topic conversations", () => {
     expect(within(drawer).queryByText("Conversation unavailable")).toBeNull();
   });
 
+  it("says a conversation whose text can't be read can't be shown", () => {
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "unresolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        turns: [],
+        timeline: [],
+        summary: "Asked where a refund is",
+        text_missing: true,
+        content_unavailable: true,
+        links: {},
+      },
+    });
+    mount({ example: "u1" });
+    const drawer = screen.getByRole("dialog", { name: "Session u1" });
+    expect(
+      within(drawer).getByText("This conversation's text can't be shown."),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByText("Asked where a refund is"),
+    ).toBeInTheDocument();
+    // Its text is stored, not gone, and there is nothing to retry.
+    expect(within(drawer).queryByText("No retained transcript")).toBeNull();
+    expect(within(drawer).queryByRole("button", { name: /Retry/ })).toBeNull();
+  });
+
   it("keeps Retry for a conversation that failed to load", () => {
     const refetch = vi.fn();
     h.transcript.mockReturnValue({

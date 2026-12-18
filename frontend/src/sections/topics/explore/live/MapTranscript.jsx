@@ -29,6 +29,10 @@ const OUTCOME_TONE = {
   unresolved: "error",
 };
 const HEADING = { fontWeight: 600, mb: 0.5 };
+// A conversation whose text is stored but can't be read in full
+// (`content_unavailable`): it says so and shows no part of it, only what
+// its reading quoted.
+const UNAVAILABLE_TEXT = "This conversation's text can't be shown.";
 
 // A section of the drawer: its heading on a line of its own.
 function Section({ title, children }) {
@@ -101,6 +105,27 @@ export default function MapTranscript({
         title="Conversation unavailable"
         onRetry={() => query.refetch()}
       />
+    );
+  else if (data?.content_unavailable)
+    conversation = (
+      <Stack gap={1}>
+        <Typography variant="s1" color="text.secondary">
+          {UNAVAILABLE_TEXT}
+        </Typography>
+        {quotes.length > 0 && (
+          <Typography variant="s1" color="text.secondary">
+            Quoted from it when it was read:
+          </Typography>
+        )}
+        {quotes.map((quote) => (
+          <Box
+            key={quote}
+            sx={{ p: 1.5, borderRadius: 1, bgcolor: "action.hover" }}
+          >
+            <Typography variant="s1">{`“${quote}”`}</Typography>
+          </Box>
+        ))}
+      </Stack>
     );
   else if (data?.text_missing)
     conversation = (
