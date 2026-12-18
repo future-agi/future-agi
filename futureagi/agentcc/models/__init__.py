@@ -14,6 +14,7 @@ from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.mcp_approval import AgentccMCPApproval
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
 from agentcc.models.mcp_tool_call import AgentccToolCall
@@ -27,6 +28,7 @@ from agentcc.models.routing_policy import AgentccRoutingPolicy
 from agentcc.models.session import AgentccSession
 from agentcc.models.shadow_experiment import AgentccShadowExperiment
 from agentcc.models.shadow_result import AgentccShadowResult
+from agentcc.models.siem import AgentccSIEMDelivery, AgentccSIEMDestination
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 
 __all__ = [
@@ -39,6 +41,7 @@ __all__ = [
     "AgentccRequestMetricBucket",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
+    "AgentccMCPApproval",
     "AgentccMCPCredential",
     "AgentccMCPRegistryEntry",
     "AgentccToolCall",
@@ -53,6 +56,8 @@ __all__ = [
     "AgentccEmailAlert",
     "AgentccShadowExperiment",
     "AgentccShadowResult",
+    "AgentccSIEMDelivery",
+    "AgentccSIEMDestination",
     "AgentccProviderCredential",
     "AgentccAutoReloadConsent",
     "AgentccCapActivation",

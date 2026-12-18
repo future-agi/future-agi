@@ -771,3 +771,29 @@ class SpendSummaryResultSerializer(serializers.Serializer):
 class SpendSummaryResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = SpendSummaryResultSerializer()
+
+
+class AgentccDecisionModelPricingSerializer(serializers.Serializer):
+    input_per_mtok = serializers.FloatField(help_text="USD per million input tokens.")
+    output_per_mtok = serializers.FloatField(help_text="USD per million output tokens.")
+
+
+class AgentccDecisionModelSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    object = serializers.CharField()
+    provider = serializers.CharField(help_text=PROVIDER_KEY_HELP_TEXT)
+    format = serializers.CharField()
+    pricing = AgentccDecisionModelPricingSerializer(
+        required=False,
+        help_text="Absent when the gateway has no price for the model.",
+    )
+
+
+class AgentccDecisionModelListSerializer(serializers.Serializer):
+    object = serializers.CharField()
+    data = AgentccDecisionModelSerializer(many=True)  # type: ignore[assignment]
+
+
+class AgentccDecisionModelListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccDecisionModelListSerializer()

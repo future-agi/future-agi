@@ -2776,3 +2776,18 @@ def push_all_org_configs_activity():
     pushing every organization's config while the user's request waits.
     """
     push_all_org_configs()
+
+
+def field_input_names(contract_model, field_name):
+    """Every spelling the contract accepts for one field (snake and camel)."""
+    field = contract_model.model_fields[field_name]
+    names = {field_name}
+    if field.alias:
+        names.add(field.alias)
+    validation_alias = field.validation_alias
+    if validation_alias is not None:
+        choices = getattr(validation_alias, "choices", (validation_alias,))
+        for choice in choices:
+            if isinstance(choice, str):
+                names.add(choice)
+    return names
