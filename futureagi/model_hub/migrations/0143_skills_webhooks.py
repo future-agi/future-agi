@@ -13,7 +13,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         # accounts tables are already required by earlier Skills migrations.
-        ("model_hub", "0141_merge_r10_model_hub"),
+        ("model_hub", "0142_merge_0135_backfill_api_column_failed_cells_and_0141"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
