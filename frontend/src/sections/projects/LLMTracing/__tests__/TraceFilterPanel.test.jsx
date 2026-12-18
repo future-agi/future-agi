@@ -6385,6 +6385,44 @@ describe("exact manual attribute fallback", () => {
 });
 
 describe("filter-value picker bounded-read UX", () => {
+  it("asks to select values until the list has read none", () => {
+    const { anchorEl } = renderPanel({
+      source: "traces",
+      propertyNamespace: "traces",
+      projectId: "project-trace-values",
+      properties: [
+        {
+          id: "model",
+          name: "Model",
+          category: "system",
+          type: "string",
+          apiColType: "SYSTEM_METRIC",
+        },
+      ],
+      currentFilters: [
+        {
+          field: "model",
+          fieldName: "Model",
+          fieldCategory: "system",
+          fieldType: "string",
+          apiColType: "SYSTEM_METRIC",
+          operator: "in",
+          value: [],
+        },
+      ],
+    });
+    const trigger = document.querySelector(
+      '[data-filter-value-trigger="model"]',
+    );
+    // Not opened yet: its values are not read, so none are missing.
+    expect(trigger).toHaveTextContent("Select values...");
+    fireEvent.click(trigger);
+    // Opened, and the read found none: an exact value is what is left.
+    expect(trigger).toHaveTextContent("Search or enter an exact value");
+
+    document.body.removeChild(anchorEl);
+  });
+
   it.each([
     [
       "system",

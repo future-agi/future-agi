@@ -4253,6 +4253,12 @@ function ValuePicker({
   singleSelect = false,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
+  // Whether the list has been opened, so its values asked for: until then
+  // an empty list is not yet read, never "no values".
+  const [valuesAsked, setValuesAsked] = useState(false);
+  useEffect(() => {
+    if (anchorEl) setValuesAsked(true);
+  }, [anchorEl]);
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, FILTER_VALUE_SEARCH_DEBOUNCE_MS);
   const valueOptionsListRef = useRef(null);
@@ -4340,6 +4346,14 @@ function ValuePicker({
   const isIdOnlyField =
     !hasStaticChoices &&
     isNativeIdField(propertyId, property?.apiColType || propertyCategory);
+  // A field whose values are read from the server once its list opens (not
+  // an ID, which takes typed values only, nor free text).
+  const listsValuesOnOpen =
+    readsRemoteFilterValues(source) &&
+    !hasStaticChoices &&
+    !isSkillField &&
+    !isSessionFreeTextField &&
+    !isIdOnlyField;
 
   // Backend search: every non-static cursor-backed vocabulary. A real
   // annotation, annotator, or dynamic eval value outside page one cannot be
@@ -4663,7 +4677,7 @@ function ValuePicker({
           <Typography sx={{ fontSize: 12, color: "text.disabled", flex: 1 }}>
             {isLoading
               ? "Loading..."
-              : options.length === 0
+              : options.length === 0 && (valuesAsked || !listsValuesOnOpen)
                 ? noValuesText ||
                   (readState === "error" || readState === "degraded"
                     ? "Enter an exact value or retry"
