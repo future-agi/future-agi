@@ -1,5 +1,8 @@
 import json
 import os
+from collections.abc import Mapping
+from datetime import datetime
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -37,11 +40,21 @@ def resolve_gateway_internal_url():
     )
 
 
+def resolve_gateway_admin_url():
+    # Admin routes (/-/*) are served on a dedicated internal listener when
+    # AGENTCC_ADMIN_URL is configured; otherwise fall back to the internal
+    # gateway URL for backwards compatibility.
+    return os.environ.get("AGENTCC_ADMIN_URL") or resolve_gateway_internal_url()
+
+
 # Default gateway address — set via env vars in docker-compose / .env
 AGENTCC_GATEWAY_URL = resolve_gateway_public_url()
 # Internal URL for container-to-container communication (e.g. http://agentcc-gateway:8080)
 AGENTCC_GATEWAY_INTERNAL_URL = resolve_gateway_internal_url()
+# Optional dedicated internal URL for gateway admin API calls (e.g. http://agentcc-gateway:8081)
+AGENTCC_ADMIN_URL = os.environ.get("AGENTCC_ADMIN_URL", "")
 AGENTCC_ADMIN_TOKEN = os.environ.get("AGENTCC_ADMIN_TOKEN", "")
+AGENTCC_ADMIN_TOKEN_PREVIOUS = os.environ.get("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
 
 
 def _note_missing_admin_token(token):
@@ -59,16 +72,29 @@ _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
 class GatewayClientError(Exception):
-    def __init__(self, message, status_code=None):
+    def __init__(
+        self, message, status_code=None, error_code=None, plain_error_code=None
+    ):
         super().__init__(message)
         self.status_code = status_code
+        self.error_code = error_code or "gateway_error"
+        self.plain_error_code = plain_error_code
+
+    @property
+    def code(self):
+        return self.error_code
+
+    @property
+    def public_message(self):
+        return "The gateway service is temporarily unavailable."
 
 
 class GatewayClient:
     """HTTP client for communicating with the Agentcc Go gateway admin API."""
 
-    def __init__(self, base_url, admin_token=""):
+    def __init__(self, base_url, admin_token="", admin_base_url=None):
         self.base_url = base_url.rstrip("/")
+        self.admin_base_url = (admin_base_url or base_url).rstrip("/")
         self.admin_token = admin_token
 
     def _headers(self):
@@ -77,10 +103,19 @@ class GatewayClient:
             headers["Authorization"] = f"Bearer {self.admin_token}"
         return headers
 
-    def _request(self, method, path, params=None, json_body=None, extra_headers=None):
-        url = f"{self.base_url}{path}"
+    def _request(
+        self,
+        method,
+        path,
+        params=None,
+        json_body=None,
+        extra_headers=None,
+        timeout=DEFAULT_TIMEOUT,
+    ):
+        target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
+        url = f"{target_base}{path}"
         try:
-            with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
+            with httpx.Client(timeout=timeout) as client:
                 resp = client.request(
                     method,
                     url,
@@ -89,9 +124,27 @@ class GatewayClient:
                     json=json_body,
                 )
             if resp.status_code >= 400:
+                error_code = None
+                plain_error_code = None
+                try:
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        err_obj = payload.get("error")
+                        if isinstance(err_obj, dict) and isinstance(
+                            err_obj.get("code"), str
+                        ):
+                            error_code = err_obj["code"]
+                        elif isinstance(err_obj, str):
+                            plain_error_code = err_obj
+                        if error_code is None and isinstance(payload.get("code"), str):
+                            error_code = payload["code"]
+                except (ValueError, TypeError):
+                    pass
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
+                    error_code=error_code,
+                    plain_error_code=plain_error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -123,13 +176,27 @@ class GatewayClient:
     def list_keys(self):
         return self._request("GET", "/-/keys")
 
-    def create_key(self, name, owner="", models=None, providers=None, metadata=None):
+    def create_key(
+        self,
+        name,
+        owner="",
+        models=None,
+        providers=None,
+        metadata=None,
+        metadata_enforcement="off",
+        expires_at=None,
+    ):
+        """Create a gateway key. ``expires_at`` (a timezone-aware datetime or
+        an RFC 3339 string) makes the gateway refuse the key from that time
+        on, even if it is never revoked; None creates a key with no expiry."""
         body = CreateKeyRequest(
             name=name,
             owner=owner or None,
             models=models or None,
             providers=providers or None,
             metadata=_stringify_metadata(metadata) if metadata else None,
+            metadata_enforcement=metadata_enforcement,
+            expires_at=_expires_at_for_gateway(expires_at),
         ).model_dump(exclude_none=True)
         return self._request("POST", "/-/keys", json_body=body)
 
@@ -146,7 +213,14 @@ class GatewayClient:
 
     def update_key(self, key_id, **kwargs):
         body = {}
-        for field in ("name", "owner", "models", "providers", "metadata"):
+        for field in (
+            "name",
+            "owner",
+            "models",
+            "providers",
+            "metadata",
+            "metadata_enforcement",
+        ):
             if field in kwargs:
                 body[field] = (
                     _stringify_metadata(kwargs[field])
@@ -187,7 +261,14 @@ class GatewayClient:
     # --- Chat Completions (for playground testing) ---
 
     def send_chat_completion(
-        self, prompt, model, api_key, system_prompt=None, cache_control=None
+        self,
+        prompt,
+        model,
+        api_key,
+        system_prompt=None,
+        cache_control=None,
+        tools=None,
+        tool_choice=None,
     ):
         """Send a real chat completion request through the gateway.
 
@@ -199,7 +280,11 @@ class GatewayClient:
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
-        body = {"model": model, "messages": messages}
+        body: dict = {"model": model, "messages": messages}
+        if tools:
+            body["tools"] = tools
+        if tool_choice is not None:
+            body["tool_choice"] = tool_choice
         headers = {
             "Content-Type": "application/json",
             "Authorization": f"Bearer {api_key}",
@@ -235,31 +320,49 @@ class GatewayClient:
             extra_headers=self._batch_owner_headers(owner),
         )
 
-    def get_batch(self, batch_id, owner=None):
+    @staticmethod
+    def _batch_lookup_params(batch_id, org_id):
+        # The admin token reads and cancels a batch as the organization named
+        # by org_id; the gateway finds only a batch of exactly that
+        # organization. Without one it finds only batches of no organization.
+        params = {"batch_id": batch_id}
+        if org_id:
+            params["org_id"] = str(org_id)
+        return params
+
+    def get_batch(self, batch_id, org_id=None):
         return self._request(
             "GET",
-            f"/-/batches/{batch_id}",
-            params={"batch_id": batch_id},
-            extra_headers=self._batch_owner_headers(owner),
+            f"/-/batches/{quote(batch_id, safe='')}",
+            params=self._batch_lookup_params(batch_id, org_id),
         )
 
-    def cancel_batch(self, batch_id, owner=None):
+    def cancel_batch(self, batch_id, org_id=None):
         return self._request(
             "POST",
-            f"/-/batches/{batch_id}/cancel",
-            params={"batch_id": batch_id},
-            extra_headers=self._batch_owner_headers(owner),
+            f"/-/batches/{quote(batch_id, safe='')}/cancel",
+            params=self._batch_lookup_params(batch_id, org_id),
         )
 
     # --- MCP ---
 
-    def mcp_status(self):
+    def mcp_status(self, org_id=None):
         """Get MCP gateway status: enabled, sessions, tools, servers."""
-        return self._request("GET", "/-/mcp/status")
+        params = {"org_id": str(org_id)} if org_id else None
+        return self._request("GET", "/-/mcp/status", params=params)
 
-    def mcp_tools(self):
-        """Get all registered MCP tools with stats."""
-        return self._request("GET", "/-/mcp/tools")
+    def mcp_probe(self, payload):
+        """Probe an upstream MCP server through the gateway egress guard."""
+        return self._request("POST", "/-/mcp/probe", json_body=payload)
+
+    def mcp_tools(self, org_id=None, vs=None):
+        """Get registered MCP tools for an organization and optional virtual server."""
+        params = {}
+        if org_id is not None:
+            params["org_id"] = str(org_id)
+        if vs:
+            params["vs"] = vs
+        return self._request("GET", "/-/mcp/tools", params=params or None)
 
     def mcp_test_tool(self, name, arguments=None):
         """Execute an MCP tool call in the playground."""
@@ -269,6 +372,32 @@ class GatewayClient:
             json_body={"name": name, "arguments": arguments or {}},
         )
 
+    def mcp_call_tool(
+        self,
+        *,
+        org_id: str,
+        name: str,
+        arguments: Mapping[str, object] | None = None,
+        vs: str | None = None,
+        timeout: float = 30.0,
+    ) -> dict[str, object]:
+        """Execute an org-scoped MCP tool call through the gateway."""
+        normalized_org_id = str(org_id or "").strip()
+        normalized_name = str(name or "").strip()
+        if not normalized_org_id:
+            raise ValueError("org_id is required")
+        if not normalized_name:
+            raise ValueError("tool name is required")
+        body: dict[str, object] = {
+            "org_id": normalized_org_id,
+            "name": normalized_name,
+            "arguments": dict(arguments) if arguments else {},
+        }
+        if vs:
+            body["vs"] = vs
+        result = self._request("POST", "/-/mcp/test", json_body=body, timeout=timeout)
+        return result if isinstance(result, dict) else {}
+
     def mcp_resources(self):
         """Get all registered MCP resources."""
         return self._request("GET", "/-/mcp/resources")
@@ -277,17 +406,138 @@ class GatewayClient:
         """Get all registered MCP prompts."""
         return self._request("GET", "/-/mcp/prompts")
 
+    def mcp_read_resource(self, org_id, uri):
+        """Read an MCP resource via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/resources/read",
+            json_body={"org_id": str(org_id), "uri": uri},
+        )
+
+    def mcp_get_prompt(self, org_id, name, arguments=None):
+        """Render an MCP prompt via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/prompts/get",
+            json_body={
+                "org_id": str(org_id),
+                "name": name,
+                "arguments": arguments or {},
+            },
+        )
+
+    def get_run_guard(self, org_id: str, run_id: str):
+        """Read run-guard state for ``run_id`` under ``org_id``."""
+        return self._request(
+            "GET",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/guard",
+        )
+
+    def stop_run(self, org_id: str, run_id: str, *, reason: str | None = None):
+        """Stop ``run_id`` under ``org_id`` with an optional operator reason."""
+        body = {"reason": reason} if reason is not None else {}
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/stop",
+            json_body=body,
+        )
+
+    def resume_run(self, org_id: str, run_id: str):
+        """Resume ``run_id`` under ``org_id`` with a fresh tool-call allowance."""
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/resume",
+            json_body={},
+        )
+
+    # --- Account Pools (Connected Accounts) ---
+
+    def account_pools_request(
+        self,
+        method,
+        path,
+        *,
+        headers=None,
+        params=None,
+        json_body=None,
+        timeout=20.0,
+    ):
+        """Forward a Connected Accounts request to the gateway admin route."""
+        if not self.admin_token:
+            raise GatewayClientError(
+                "Gateway admin token is not configured.",
+                status_code=503,
+                error_code="gateway_unavailable",
+            )
+        url = f"{self.base_url}{path}"
+        request_headers = self._headers()
+        request_headers["X-Gateway-Admin-Token"] = self.admin_token
+        for name, value in (headers or {}).items():
+            if name.lower() not in ("authorization", "x-gateway-admin-token"):
+                request_headers[name] = value
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                resp = client.request(
+                    method,
+                    url,
+                    headers=request_headers,
+                    params=params,
+                    json=json_body,
+                )
+            try:
+                body = resp.json() if resp.content else {}
+            except ValueError:
+                body = None
+            return resp.status_code, body
+        except httpx.TimeoutException as e:
+            raise GatewayClientError(
+                f"Gateway request timed out: {e}",
+                status_code=504,
+                error_code="timeout",
+            ) from e
+        except httpx.HTTPError as e:
+            raise GatewayClientError(
+                f"Gateway request failed: {e}",
+                status_code=502,
+                error_code="gateway_unavailable",
+            ) from e
+
     # --- Metrics ---
 
     def get_metrics(self):
         return self._request("GET", "/-/metrics")
 
+    def get_org_models(self, org_id):
+        """GET /-/orgs/{org_id}/models -- enriched models visible to the org."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/models")
+
+    def get_catalog(self):
+        return self._request("GET", "/-/catalog")
+
+    def get_org_credits(self, org_id):
+        encoded_org = quote(str(org_id), safe="")
+        return self._request("GET", f"/-/orgs/{encoded_org}/credits")
+
+    def get_cap_daily(self, org_id, day):
+        """GET /-/orgs/{org_id}/caps/daily?day=YYYY-MM-DD -- read-only daily cap counters."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request(
+            "GET", f"/-/orgs/{encoded_org}/caps/daily", params={"day": str(day)}
+        )
+
 
 def get_gateway_client():
     """Factory: create a GatewayClient from environment variables."""
+    admin_url = (
+        os.environ.get("AGENTCC_ADMIN_URL")
+        or AGENTCC_ADMIN_URL
+        or AGENTCC_GATEWAY_INTERNAL_URL
+    )
     return GatewayClient(
         base_url=AGENTCC_GATEWAY_INTERNAL_URL,
         admin_token=AGENTCC_ADMIN_TOKEN,
+        admin_base_url=admin_url,
     )
 
 
@@ -311,3 +561,22 @@ def _stringify_metadata(metadata):
         else:
             normalized[str(key)] = str(value)
     return normalized
+
+
+def _expires_at_for_gateway(expires_at):
+    """``expires_at`` as the gateway's key create takes it: an RFC 3339
+    string, or None for a key with no expiry.
+
+    A datetime must carry a timezone: without one its ISO form names no
+    instant, and the gateway refuses it. A string is sent as given; the
+    gateway refuses one that is not RFC 3339 or is already past.
+    """
+    if expires_at is None:
+        return None
+    if isinstance(expires_at, datetime):
+        if expires_at.utcoffset() is None:
+            raise ValueError("expires_at must be a timezone-aware datetime")
+        return expires_at.isoformat()
+    if isinstance(expires_at, str):
+        return expires_at
+    raise TypeError("expires_at must be a datetime or an ISO 8601 string")

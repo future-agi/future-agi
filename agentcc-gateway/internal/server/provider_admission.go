@@ -2,9 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -41,7 +45,10 @@ func (h *Handlers) admitProvider(ctx context.Context, registry *routing.CircuitB
 // configurations opting in acquire a lease or contribute direct breaker results.
 func (h *Handlers) admitDirectProvider(ctx context.Context, registry *routing.CircuitBreakerRegistry, rc *models.RequestContext, id string, p providers.Provider) (*routing.ProbeLease, error) {
 	if !registry.GatesDirectCalls() {
-		registry = nil
+		if !providerAllowedByLock(rc, id) {
+			return nil, routing.ProvidersUnavailableError("provider does not match the accepted provider lock")
+		}
+		return nil, nil
 	}
 	return h.admitProvider(ctx, registry, rc, id, p)
 }
@@ -53,18 +60,12 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 	}
 	defer lease.Abandon()
 	err = call()
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		rc.SetMetadata("call_end", "client_cancelled")
+		err = context.Canceled
+	}
 	lease.Complete(ctx, err)
 	return err
-}
-
-func (h *Handlers) modelFallbackChain(rc *models.RequestContext) []string {
-	if len(rc.OrgModelFallbacks) > 0 {
-		return rc.OrgModelFallbacks[rc.Model]
-	}
-	if mf := h.modelFallbacks.Load(); mf != nil {
-		return mf.GetChain(rc.Model)
-	}
-	return nil
 }
 
 // isGatewayToolRequestError reports a 400 the gateway raised itself, before any
@@ -77,15 +78,54 @@ func isGatewayToolRequestError(err error) bool {
 	return routing.IsGatewayToolRefusal(err)
 }
 
+// isProviderPrefixedModel reports whether upstream is simply model with its
+// matching "<provider>/" prefix stripped, rather than an alias to another model.
+func isProviderPrefixedModel(model, providerID, upstream string) bool {
+	prefix, bare, ok := strings.Cut(model, "/")
+	return ok && strings.EqualFold(prefix, providerID) && bare == upstream
+}
+
+// admitTargetModel applies the key's model list and the pipeline's model
+// admission checks (role and team permissions, per-model budgets) to a target
+// model selected by routing, conditional routes or failover.
+func (h *Handlers) admitTargetModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
+	if model == "" {
+		return nil
+	}
+	if !middleware.IsLicenseAuthorized(ctx) {
+		if key, refusal := scheduledCurrentKey(ctx); refusal != nil {
+			return refusal
+		} else if key != nil {
+			if !key.CanAccessModel(model) {
+				return models.ErrForbidden("API key does not have access to model: " + model)
+			}
+		} else if key := h.lookupRequestKey(rc); key != nil && !key.CanAccessModel(model) {
+			return models.ErrForbidden("API key does not have access to model: " + model)
+		}
+	}
+	return h.engine.AdmitModel(ctx, rc, model)
+}
+
 // fallbackModelAllowed applies to a fallback model the model checks the
 // requested model passed: the key's model list and access groups, and the
 // pipeline's model checks (role and team permissions, budgets). It is called
 // after the pre-plugins have run, whose results those checks read.
 func (h *Handlers) fallbackModelAllowed(ctx context.Context, rc *models.RequestContext, model string) bool {
-	if h.keyModelAllowed(rc, model) != nil {
+	if err := h.keyModelAllowed(rc, model); err != nil {
+		slog.Warn("fallback model refused",
+			"error", rc.RedactForLog(err.Error()),
+			"request_id", rc.RequestID,
+		)
 		return false
 	}
-	return h.engine.AdmitModel(ctx, rc, model) == nil
+	if err := h.engine.AdmitModel(ctx, rc, model); err != nil {
+		slog.Warn("fallback model refused",
+			"error", rc.RedactForLog(err.Message),
+			"request_id", rc.RequestID,
+		)
+		return false
+	}
+	return true
 }
 
 // fallbackProviderAllowed applies to the provider a fallback model resolved to
@@ -94,9 +134,22 @@ func (h *Handlers) fallbackModelAllowed(ctx context.Context, rc *models.RequestC
 // pre-plugins have run, whose results those checks read.
 func (h *Handlers) fallbackProviderAllowed(ctx context.Context, rc *models.RequestContext, id string) bool {
 	if !h.keyProviderAllowed(rc, id) {
+		slog.Warn("fallback provider refused",
+			"provider", id,
+			"reason", "api key does not allow provider",
+			"request_id", rc.RequestID,
+		)
 		return false
 	}
-	return h.engine.AdmitProvider(ctx, rc, id) == nil
+	if err := h.engine.AdmitProvider(ctx, rc, id); err != nil {
+		slog.Warn("fallback provider refused",
+			"provider", id,
+			"error", rc.RedactForLog(err.Message),
+			"request_id", rc.RequestID,
+		)
+		return false
+	}
+	return true
 }
 
 // keyProviderAllowed applies the key's own provider list to a provider. It
@@ -108,9 +161,10 @@ func (h *Handlers) keyProviderAllowed(rc *models.RequestContext, id string) bool
 
 // requestedKeyProviderAllowed is keyProviderAllowed for a provider serving the
 // requested model itself, whether resolved or chosen by failover. Internal
-// service keys are not held to a provider list there.
+// keys with an explicit provider list are held to it; unrestricted internal
+// keys pass because CanAccessProvider allows all providers when the list is empty.
 func (h *Handlers) requestedKeyProviderAllowed(rc *models.RequestContext, id string) bool {
-	return rc.Metadata["key_type"] == "internal" || h.keyProviderAllowed(rc, id)
+	return h.keyProviderAllowed(rc, id)
 }
 
 // fallbackCandidates lists the fallback models after the one chosen while the
@@ -120,7 +174,7 @@ func (h *Handlers) fallbackCandidates(rc *models.RequestContext) []string {
 	if rc.FallbackModel == "" {
 		return nil
 	}
-	chain := h.modelFallbackChain(rc)
+	chain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
 	at := slices.Index(chain, rc.FallbackModel)
 	if at < 0 {
 		return nil
@@ -157,6 +211,15 @@ func refusedFallbackError(rc *models.RequestContext) error {
 // point's ordinary-error policy, independently of admission. A fallback
 // model's own tool refusal ends the chain: the next model would not make the
 // request valid, and one that ignored the setting would answer 200.
+//
+// A scheduled job's key, read again as it is now, is checked against every
+// candidate before it is dispatched: one whose provider, or whose model (both
+// the logical name and the name to be sent), the key does not grant is skipped.
+// Skipping a candidate is not a refusal of the job: when no granted candidate
+// serves it, the primary's own error is returned, so a transient primary
+// failure stays retryable. Only a primary the key does not grant is refused,
+// and that arrives here already as a dispatch rejection; a key that is gone,
+// changed or inactive by the time a candidate is checked refuses the job too.
 func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, originalModel string, firstErr error, ordinaryEligible bool, call func(providers.Provider) error) error {
 	if rejected := routing.DispatchRejection(firstErr); rejected != nil {
 		return rejected
@@ -164,10 +227,19 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	if ctx.Err() != nil || (!routing.IsAdmissionRefusal(firstErr) && !ordinaryEligible) {
 		return firstErr
 	}
+	chain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
+	if len(chain) == 0 {
+		return firstErr
+	}
+	if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+		return refusal
+	}
 	originalProvider := rc.Provider
 	originalMatch := rc.Metadata["org_provider_model_match"]
+	originalOverride := rc.Flags.UpstreamOverride
+	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	originalFallback := rc.FallbackModel
-	for _, model := range h.modelFallbackChain(rc) {
+	for _, model := range chain {
 		if !h.fallbackModelAllowed(ctx, rc, model) {
 			continue
 		}
@@ -182,13 +254,35 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			if !ok || ctx.Err() != nil {
 				break
 			}
+			// Check the candidate against the key as it is now, before anything
+			// is put on the request or sent; an ungranted one is skipped and the
+			// next provider or model tried. A key that is gone, changed or
+			// inactive ends the run with nothing sent.
+			refusal, stop := h.scheduledCandidateRefusal(ctx, rc, model, resolvedModel, id)
+			if stop {
+				return refusal // as a dispatch rejection of the primary is returned above
+			}
+			if refusal != nil {
+				excluded[id] = true
+				continue
+			}
 			// A provider the request may not use is skipped like an open
 			// circuit, so another provider for the same model can serve it.
 			if !h.fallbackProviderAllowed(ctx, rc, id) {
 				excluded[id] = true
 				continue
 			}
+			// A fallback target that overrides the candidate to another model
+			// must pass the same model permissions before it is dispatched.
+			if resolvedModel != model && !isProviderPrefixedModel(model, id, resolvedModel) && !h.fallbackModelAllowed(ctx, rc, resolvedModel) {
+				excluded[id] = true
+				continue
+			}
 			rc.Provider, rc.Request.Model = id, resolvedModel
+			// The upstream name serves the candidate's own logical model, which
+			// the key was just checked against.
+			rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: model, Upstream: resolvedModel}
+			rc.Flags.FallbackAccessGroupModel = model
 			err := call(p)
 			if err == nil {
 				rc.Flags.FallbackUsed = true
@@ -212,6 +306,8 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	}
 	rc.Request.Model, rc.Provider = originalModel, originalProvider
 	rc.Metadata["org_provider_model_match"] = originalMatch
+	rc.Flags.UpstreamOverride = originalOverride
+	rc.Flags.FallbackAccessGroupModel = originalGroupModel
 	rc.FallbackModel = originalFallback
 	return firstErr
 }

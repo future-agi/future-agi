@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "webmethods-io"
+version: "1.0.1"
+name: "webMethods.io"
+description: "Enterprise hybrid iPaaS orchestrating cloud workflows, B2B EDI, and API gateways."
+vendor:
+  name: "IBM"
+  domains:
+    - "webmethods.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "enterprise-ipaas"
+  - "b2b-integration"
+  - "api-gateway"
+tags:
+  - "webmethods"
+  - "ipaas"
+  - "b2b"
+  - "integration"
+docsUrl: "https://docs.webmethods.io"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.webmethods.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

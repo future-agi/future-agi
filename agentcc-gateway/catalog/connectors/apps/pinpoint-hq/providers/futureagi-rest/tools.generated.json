@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.pinpointhq.com",
+    "sha256": "6a86f3e9b1cfb1758e903dba323c788081ffb6f29e636d2ec9d6faa7b6b8a572"
+  },
+  "tools": [
+    {
+      "name": "list_pp_jobs",
+      "title": "List Pinpoint pp jobs",
+      "description": "Retrieve a paginated list of pp jobs from Pinpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_job",
+      "title": "Get Pinpoint pp job",
+      "description": "Fetch full details for one Pinpoint pp job by pp_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/jobs/{pp_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pp_job_id": {
+            "type": "string",
+            "description": "Pinpoint pp job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "pp_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_job",
+      "title": "Create Pinpoint pp job",
+      "description": "Create a new pp job record in Pinpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, closed, or draft"
+          },
+          "department_id": {
+            "type": "string",
+            "description": "Department ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "title",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_job",
+      "title": "Update Pinpoint pp job",
+      "description": "Update fields on an existing Pinpoint pp job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/jobs/{pp_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pp_job_id": {
+            "type": "string",
+            "description": "Pinpoint pp job identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Job title"
+          },
+          "status": {
+            "type": "string",
+            "description": "open, closed, or draft"
+          },
+          "department_id": {
+            "type": "string",
+            "description": "Department ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "pp_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pp_job",
+      "title": "Delete Pinpoint pp job",
+      "description": "Permanently delete a pp job from Pinpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/jobs/{pp_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pp_job_id": {
+            "type": "string",
+            "description": "Pinpoint pp job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "pp_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_applications",
+      "title": "List Pinpoint pp applications",
+      "description": "Retrieve a paginated list of pp applications from Pinpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_application",
+      "title": "Get Pinpoint pp application",
+      "description": "Fetch full details for one Pinpoint pp application by pp_application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/{pp_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pp_application_id": {
+            "type": "string",
+            "description": "Pinpoint pp application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "pp_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_application",
+      "title": "Create Pinpoint pp application",
+      "description": "Create a new pp application record in Pinpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "email",
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_application",
+      "title": "Update Pinpoint pp application",
+      "description": "Update fields on an existing Pinpoint pp application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/applications/{pp_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pp_application_id": {
+            "type": "string",
+            "description": "Pinpoint pp application identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Email"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "pp_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_interviews",
+      "title": "List Pinpoint pp interviews",
+      "description": "Retrieve a paginated list of pp interviews from Pinpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp interviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_interview",
+      "title": "Get Pinpoint pp interview",
+      "description": "Fetch full details for one Pinpoint pp interview by pp_interview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/interviews/{pp_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pp_interview_id": {
+            "type": "string",
+            "description": "Pinpoint pp interview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "pp_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_interview",
+      "title": "Create Pinpoint pp interview",
+      "description": "Create a new pp interview record in Pinpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Start ISO timestamp"
+          },
+          "end_at": {
+            "type": "string",
+            "description": "End ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "application_id",
+          "start_at",
+          "end_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_interview",
+      "title": "Update Pinpoint pp interview",
+      "description": "Update fields on an existing Pinpoint pp interview.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/interviews/{pp_interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pp_interview_id": {
+            "type": "string",
+            "description": "Pinpoint pp interview identifier"
+          },
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Start ISO timestamp"
+          },
+          "end_at": {
+            "type": "string",
+            "description": "End ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "pp_interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_comments",
+      "title": "List Pinpoint pp comments",
+      "description": "Retrieve a paginated list of pp comments from Pinpoint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_comment",
+      "title": "Get Pinpoint pp comment",
+      "description": "Fetch full details for one Pinpoint pp comment by pp_comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/comments/{pp_comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pp_comment_id": {
+            "type": "string",
+            "description": "Pinpoint pp comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "pp_comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_comment",
+      "title": "Create Pinpoint pp comment",
+      "description": "Create a new pp comment record in Pinpoint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "body_text": {
+            "type": "string",
+            "description": "Comment text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "application_id",
+          "body_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "hire_pinpoint_applicant",
+      "title": "Mark Pinpoint applicant hired",
+      "description": "Accept offer and move a Pinpoint application into Hired onboarding.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications/{application_id}/hire"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "application_id",
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pinpoint_scorecards",
+      "title": "Fetch Pinpoint interview scorecards",
+      "description": "Retrieve interviewer feedback ratings for a candidate application.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/scorecards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "application_id": {
+            "type": "string",
+            "description": "Application ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinpointhq.com",
+        "required": [
+          "application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

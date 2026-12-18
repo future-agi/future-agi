@@ -38,6 +38,10 @@ class VariationsStep(StrEnum):
 @dataclass(frozen=True)
 class AgentFixInput:
     fix_run_id: str
+    # Segment counter for in-place continued Epochs; defaults to 0 for Temporal replay compatibility.
+    segment: int = 0
+    # Optional launch queue override; defaults to None (QUEUE_RUNNER) for Temporal replay compatibility.
+    launch_task_queue: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,17 +75,31 @@ class AgentFixLaunch:
     observation: Observation
     # The engine process in its sandbox, when one was started.
     command_id: str = ""
+    # True when waiting on shared platform sandbox capacity rather than Epoch-internal caps.
+    capacity_wait: bool = False
 
 
 @dataclass(frozen=True)
 class AgentFixWatchInput:
     fix_run_id: str
     command_id: str
+    segment: int = 0
 
 
 @dataclass(frozen=True)
 class AgentFixWatch:
     observation: Observation
+
+
+@dataclass(frozen=True)
+class AgentFixEndedSignal:
+    """Sent after a terminal AgentFixRun state commits so the workflow wakes immediately."""
+
+    # Segment counter for in-place continued Epochs; stale signals for earlier
+    # segments are ignored by newer workflow runs.
+    segment: int = 0
+    # Terminal AgentFixRun.State value that closed this segment.
+    state: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,6 +116,7 @@ class AgentFixCloseInput:
     state: str
     code: str = ""
     message: str = ""
+    segment: int = 0
 
 
 @dataclass(frozen=True)

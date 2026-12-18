@@ -70,7 +70,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
 
   return (
     <Section
-      title="Get started with Agent Command Center Gateway"
+      title="Get started with AI Gateway"
       sx={{ mb: 3 }}
       actions={
         <>

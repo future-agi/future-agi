@@ -81,11 +81,33 @@ export const UNIT_READS = {
 
 export const readsFor = (unit) => UNIT_READS[unit] || UNIT_READS.traces;
 
-export const readOption = (unit, reads) => {
+// The kinds of project whose reads are worded in their own terms.
+export const PROJECT_KINDS = { VOICE: "voice" };
+
+// A voice project's calls are traces: the same reads, named for a call. Only
+// reads whose payload is what the words say are renamed. The trace tree is
+// each step's input and output, which needn't hold the call's transcript, so
+// it is the call's steps, not the whole call.
+const VOICE_READS = {
+  trace_tree: {
+    label: "The call's steps",
+    hint: "Every step of the call: LLM calls, tool calls and results, errors",
+  },
+  transcript: {
+    label: "The transcript only",
+    hint: "What the caller and the agent said, without tool calls",
+  },
+};
+
+export const readOption = (unit, reads, kind) => {
   const base = READS[reads] || READS.input_output;
-  return unit === "spans" && SPAN_READS[reads]
-    ? { ...base, ...SPAN_READS[reads] }
-    : base;
+  const own =
+    unit === "spans" && SPAN_READS[reads]
+      ? { ...base, ...SPAN_READS[reads] }
+      : base;
+  return kind === PROJECT_KINDS.VOICE && unit !== "spans" && VOICE_READS[reads]
+    ? { ...own, ...VOICE_READS[reads] }
+    : own;
 };
 
 const VARIABLE_LABELS = {
@@ -134,6 +156,28 @@ export const cleanDefinitions = (definitions = {}, labels = []) =>
       ])
       .filter(([, definition]) => definition),
   );
+
+// Drafts in one run share their unit and read mode. Match their remaining
+// evaluator inputs just as saved-question reuse does, keeping the first draft.
+export function uniqueQuestionDrafts(questions) {
+  const seen = new Set();
+  return questions.filter((question) => {
+    const text = question.question.trim();
+    // Empty editors still need their usual validation.
+    if (!text) return true;
+    const labels = answerLabels(question);
+    const definitions = cleanDefinitions(question.definitions, labels);
+    const key = JSON.stringify([
+      text.toLowerCase(),
+      question.answerType,
+      labels,
+      labels.map((label) => definitions[label] || ""),
+    ]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 export function validateInstantEval(
   { question, answerType, categories },

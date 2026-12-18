@@ -14,6 +14,7 @@ from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.filters import (
     ClickHouseFilterBuilder,
     build_literal_text_predicate,
+    canonicalize_native_trace_tag_filter,
     normalize_filter_op,
 )
 from tracer.utils.attribute_suggestion_contract import (
@@ -254,7 +255,7 @@ _TRACE_ROOT_COLUMNS = {
     "session_id": ("trace_session_id", "text", True),
     "trace_session_id": ("trace_session_id", "text", True),
     "name": ("name", "text", False),
-    "trace_name": ("trace_name", "text", False),
+    "trace_name": ("trace_name", "text", True),
     "latency": ("latency_ms", "number", True),
     "latency_ms": ("latency_ms", "number", True),
     "cost": ("cost", "number", True),
@@ -689,6 +690,7 @@ def _comparison(
     coerce: Callable[[object], object],
     value_type: str,
     index: int,
+    case_insensitive: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     operation, value = _normalize_value(config, coerce)
     if operation == "is_null":
@@ -697,7 +699,11 @@ def _comparison(
         return (exists_alias or f"{alias} IS NOT NULL"), {}
 
     lhs = alias
-    if value_type == "text" and operation in {"equals", "not_equals", "in", "not_in"}:
+    if (
+        case_insensitive
+        and value_type == "text"
+        and operation in {"equals", "not_equals", "in", "not_in"}
+    ):
         lhs = f"lowerUTF8(toString({alias}))"
         if isinstance(value, tuple):
             value = tuple(str(item).lower() for item in value)
@@ -723,7 +729,7 @@ def _comparison(
             alias,
             param,
             operation,
-            case_insensitive=True,
+            case_insensitive=case_insensitive,
         )
     elif operation in {"between", "not_between"}:
         low_param = f"{param}_low"
@@ -794,6 +800,7 @@ def _attribute_plan(
     scope: str,
     group_nulls: bool = False,
     allow_negative_presence_witness: bool = False,
+    project_ids: Any = None,
 ) -> LatestFilterPredicate:
     raw_key, config = _parts(item)
     key = _validate_attribute_key(raw_key)
@@ -806,7 +813,9 @@ def _attribute_plan(
         # corresponding positive key-presence predicate. Building that
         # predicate through the same compiler keeps scalar and structured
         # attributes on one semantic path.
-        row_plan = _attribute_plan(item, index=index, scope=scope)
+        row_plan = _attribute_plan(
+            item, index=index, scope=scope, project_ids=project_ids
+        )
         presence_item = {
             **item,
             "filter_config": {
@@ -819,6 +828,7 @@ def _attribute_plan(
             presence_item,
             index=index,
             scope=scope,
+            project_ids=project_ids,
         )
         if (
             row_plan.aggregates != presence_plan.aggregates
@@ -856,6 +866,7 @@ def _attribute_plan(
             config=config,
             index=index,
             scope=scope,
+            project_ids=project_ids,
         )
     if filter_type == "map":
         return _json_map_attribute_plan(
@@ -863,6 +874,7 @@ def _attribute_plan(
             config=config,
             index=index,
             scope=scope,
+            project_ids=project_ids,
         )
     try:
         map_column, coerce = _MAP_BY_TYPE[filter_type]
@@ -1418,15 +1430,37 @@ def _json_array_membership_predicate(
     raise AssertionError(f"membership predicate received {operation!r}")
 
 
+def _refuse_promoted_json_attribute(key: str, *, project_ids: Any = None) -> None:
+    """A JSON-overflow filter on a promoted content key (or a sentinel) has
+    no logical SQL: on items_v1 rows the value lives in trajectory items.
+
+    Refuse while the store is readable and the filter's project scope can
+    hold compacted rows, instead of silently missing rows. A scope whose
+    projects have no stored items keeps the stored JSON, which is exact
+    there. A missing or empty scope is treated as compacted and refuses."""
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+        scope_project_ids,
+    )
+
+    refuse_promoted_attribute_sql(
+        key,
+        surface="json_attribute_filter",
+        project_ids=scope_project_ids(project_ids),
+    )
+
+
 def _json_array_attribute_plan(
     *,
     key: str,
     config: dict[str, Any],
     index: int,
     scope: str,
+    project_ids: Any = None,
 ) -> LatestFilterPredicate:
     """Compile a latest-state array membership predicate over JSON overflow."""
 
+    _refuse_promoted_json_attribute(key, project_ids=project_ids)
     operation, values = _normalize_json_array_values(config)
     exists_alias = f"latest_json_array_exists_{index}"
     value_alias = f"latest_json_array_value_{index}"
@@ -1567,6 +1601,7 @@ def _json_map_attribute_plan(
     config: dict[str, Any],
     index: int,
     scope: str,
+    project_ids: Any = None,
 ) -> LatestFilterPredicate:
     """Compile bounded flat-object semantics over the JSON overflow column.
 
@@ -1577,6 +1612,7 @@ def _json_map_attribute_plan(
     behaviour where a missing or differently typed attribute is not a match.
     """
 
+    _refuse_promoted_json_attribute(key, project_ids=project_ids)
     operation, members = _normalize_json_map_values(config)
     exists_alias = f"latest_json_map_exists_{index}"
     value_alias = f"latest_json_map_value_{index}"
@@ -1628,7 +1664,7 @@ def _json_map_attribute_plan(
 
 
 def compile_span_attribute_row_predicate(
-    item: dict[str, Any], *, index: int = 0
+    item: dict[str, Any], *, index: int = 0, project_ids: Any = None
 ) -> tuple[str, dict[str, Any]]:
     """Compile one canonical span-attribute filter for a physical span row.
 
@@ -1638,6 +1674,10 @@ def compile_span_attribute_row_predicate(
     that row rather than aggregate aliases. Keeping this compiler beside the
     latest-state compiler prevents text/number/bool and overflow JSON filters
     from drifting between the two API surfaces.
+
+    ``project_ids`` is the caller's project scope (one id or several). A JSON
+    filter on a promoted content key refuses only when that scope can hold
+    compacted rows; without a scope it refuses whenever the store is readable.
     """
 
     key, config = _parts(item)
@@ -1649,9 +1689,10 @@ def compile_span_attribute_row_predicate(
     )
 
     if filter_type not in {"array", "map"}:
-        plan = _attribute_plan(item, index=index, scope="span")
+        plan = _attribute_plan(item, index=index, scope="span", project_ids=project_ids)
         return plan.seed_predicate, dict(plan.params)
 
+    _refuse_promoted_json_attribute(key, project_ids=project_ids)
     key_param = f"latest_filter_key_{index}"
     bound_key = f"%({key_param})s"
     source_exists = (
@@ -1846,6 +1887,7 @@ def compile_exact_graph_filter_predicates(
         row_clause, row_params = compile_span_attribute_row_predicate(
             item,
             index=index,
+            project_ids=project_id,
         )
         row_clause = rewrite_v1_sql_to_v2(row_clause)
         if not row_clause:
@@ -2134,6 +2176,113 @@ def _expression_plan(
     )
 
 
+# Environment and release are planned in the latest-state election with the
+# v2 filter builder's read expressions: the stored column when it holds a
+# value, else the OTEL attributes (rows stored with the 028 constants keep
+# matching after 039).
+_ENVIRONMENT_RELEASE_SYSTEM_METRICS = frozenset({"environment", "release"})
+
+
+def _reads_v2_spans(
+    filter_builder_cls: type[ClickHouseFilterBuilder], *, trace_mode: bool
+) -> bool:
+    """Whether the plan's SQL runs against the v2 spans table.
+
+    Span plans are consumed only by v2 readers (the Observe span list always
+    builds SpanListQueryBuilderV2; exact graph reads rewrite to v2). Trace
+    plans carry the caller's filter builder, so a legacy (v1) trace reader
+    keeps the legacy single-key fallback rather than a v2 column it does not
+    have.
+    """
+    if not trace_mode:
+        return True
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ClickHouseFilterBuilderV2,
+    )
+
+    return issubclass(filter_builder_cls, ClickHouseFilterBuilderV2)
+
+
+def _environment_release_column_plan(
+    item: dict[str, Any],
+    *,
+    index: int,
+    column: str,
+    trace_mode: bool,
+) -> LatestFilterPredicate:
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ENVIRONMENT_READ_SQL,
+        RELEASE_READ_SQL,
+    )
+
+    expression = ENVIRONMENT_READ_SQL if column == "environment" else RELEASE_READ_SQL
+    _, config = _parts(item)
+    filter_type = str(
+        config.get("filter_type") or config.get("filterType") or ""
+    ).lower()
+    if filter_type not in {"text", "string", "categorical"}:
+        raise UnsupportedFilterShapeError("text column requires a text filter")
+    alias = f"latest_column_value_{index}"
+    operation = normalize_filter_op(
+        str(config.get("filter_op") or config.get("filterOp") or "")
+    )
+    if operation == "is_null":
+        # As in the filter builder, an unset value is "" (and "default" for
+        # environment); a comparison still sees "default" as a value.
+        if column == "environment":
+            predicate = f"({alias} = '' OR {alias} = 'default')"
+            seed_predicate = f"({expression} = '' OR {expression} = 'default')"
+        else:
+            predicate = f"({alias} = '')"
+            seed_predicate = f"({expression} = '')"
+        params: dict[str, Any] = {}
+    elif operation == "is_not_null":
+        if column == "environment":
+            predicate = f"({alias} != '' AND {alias} != 'default')"
+            seed_predicate = f"({expression} != '' AND {expression} != 'default')"
+        else:
+            predicate = f"({alias} != '')"
+            seed_predicate = f"({expression} != '')"
+        params = {}
+    else:
+        predicate, params = _comparison(
+            alias=alias,
+            exists_alias=None,
+            config=config,
+            coerce=str,
+            value_type="text",
+            index=index,
+            case_insensitive=False,
+        )
+        seed_predicate, seed_params = _comparison(
+            alias=expression,
+            exists_alias=None,
+            config=config,
+            coerce=str,
+            value_type="text",
+            index=index,
+            case_insensitive=False,
+        )
+        if seed_params != params:
+            raise AssertionError("latest and seed predicates must share bound values")
+    return LatestFilterPredicate(
+        aggregates=(f"argMax({expression}, _peerdb_version) AS {alias}",),
+        predicate=predicate,
+        seed_predicate=seed_predicate,
+        params=params,
+        scope="any" if trace_mode else "span",
+        raw_witness_predicate=(
+            seed_predicate if operation in _POSITIVE_RAW_WITNESS_OPS else None
+        ),
+        raw_witness_rank=(
+            {"equals": 0, "in": 0}.get(operation, 10)
+            if operation in _POSITIVE_RAW_WITNESS_OPS
+            else None
+        ),
+        source_metric=column,
+    )
+
+
 _NUMERIC_SYSTEM_COLUMNS = {
     "latency_ms",
     "cost",
@@ -2150,6 +2299,7 @@ def _system_metric_plan(
     index: int,
     trace_mode: bool,
     filter_builder_cls: type[ClickHouseFilterBuilder] = ClickHouseFilterBuilder,
+    project_ids: Any = None,
 ) -> LatestFilterPredicate:
     """Preserve legacy SYSTEM_METRIC aliases with latest-version semantics.
 
@@ -2164,6 +2314,12 @@ def _system_metric_plan(
     if key in filter_builder_cls._ENDUSER_STRING_COLUMNS:
         raise UnsupportedFilterShapeError(
             "end-user string metric needs residual lookup"
+        )
+    if key in _ENVIRONMENT_RELEASE_SYSTEM_METRICS and _reads_v2_spans(
+        filter_builder_cls, trace_mode=trace_mode
+    ):
+        return _environment_release_column_plan(
+            item, index=index, column=key, trace_mode=trace_mode
         )
 
     filter_type = str(
@@ -2213,6 +2369,7 @@ def _system_metric_plan(
             mapped,
             index=index,
             scope="any" if trace_mode else "span",
+            project_ids=project_ids,
         )
 
     if key in filter_builder_cls.VOICE_SYSTEM_METRIC_EXPRS:
@@ -2242,6 +2399,7 @@ def _system_metric_plan(
             item,
             index=index,
             scope="any" if trace_mode else "span",
+            project_ids=project_ids,
         )
 
     if column in _NUMERIC_SYSTEM_COLUMNS:
@@ -2280,7 +2438,14 @@ def compile_trace_filter_plans(
     filters: list[dict[str, Any]],
     *,
     filter_builder_cls: type[ClickHouseFilterBuilder] = ClickHouseFilterBuilder,
+    project_ids: Any = None,
+    use_display_trace_name: bool = False,
 ) -> list[LatestFilterPredicate]:
+    """Compile trace-list leaves into latest-state predicates.
+
+    ``project_ids`` is the caller's project scope (one id or several); it
+    decides whether a JSON filter on a promoted content key refuses (see
+    :func:`compile_span_attribute_row_predicate`)."""
     plans: list[LatestFilterPredicate] = []
     for item in filters:
         key, config = _parts(item)
@@ -2292,7 +2457,13 @@ def compile_trace_filter_plans(
             # Explicit source family precedes every native-name alias. Each
             # trace leaf may still be witnessed by a different latest child.
             plans.append(
-                _attribute_plan(item, index=index, scope="any", group_nulls=True)
+                _attribute_plan(
+                    item,
+                    index=index,
+                    scope="any",
+                    group_nulls=True,
+                    project_ids=project_ids,
+                )
             )
         elif is_internal_trace_root_filter(item):
             plans.append(
@@ -2307,6 +2478,9 @@ def compile_trace_filter_plans(
             )
         elif key in _TRACE_ROOT_COLUMNS:
             column, value_type, nullable = _TRACE_ROOT_COLUMNS[key]
+            if key == "trace_name" and use_display_trace_name:
+                column = "coalesce(nullIf(trace_name, ''), name, '')"
+                nullable = False
             plans.append(
                 _column_plan(
                     item,
@@ -2339,6 +2513,7 @@ def compile_trace_filter_plans(
                     index=index,
                     trace_mode=True,
                     filter_builder_cls=filter_builder_cls,
+                    project_ids=project_ids,
                 )
             )
         elif col_type in {"SYSTEM_METRIC", "TRACE_END_USER"}:
@@ -2348,6 +2523,7 @@ def compile_trace_filter_plans(
                     index=index,
                     trace_mode=True,
                     filter_builder_cls=filter_builder_cls,
+                    project_ids=project_ids,
                 )
             )
         else:
@@ -2359,7 +2535,13 @@ def compile_span_filter_plans(
     filters: list[dict[str, Any]],
     *,
     group_attribute_nulls: bool = False,
+    project_ids: Any = None,
 ) -> list[LatestFilterPredicate]:
+    """Compile span-list leaves into latest-state predicates.
+
+    ``project_ids`` is the caller's project scope (one id or several); it
+    decides whether a JSON filter on a promoted content key refuses (see
+    :func:`compile_span_attribute_row_predicate`)."""
     plans: list[LatestFilterPredicate] = []
     for item in filters:
         key, config = _parts(item)
@@ -2374,6 +2556,7 @@ def compile_span_filter_plans(
                 scope="span",
                 group_nulls=group_attribute_nulls,
                 allow_negative_presence_witness=not group_attribute_nulls,
+                project_ids=project_ids,
             )
             if (
                 not group_attribute_nulls
@@ -2404,9 +2587,17 @@ def compile_span_filter_plans(
             *ClickHouseFilterBuilder.VOICE_NORMALIZED_SYSTEM_METRIC_EXPRS,
             *ClickHouseFilterBuilder.VOICE_PUBLIC_ROOT_SYSTEM_METRIC_EXPRS,
         } and col_type in {"", "NORMAL"}:
-            plans.append(_system_metric_plan(item, index=index, trace_mode=False))
+            plans.append(
+                _system_metric_plan(
+                    item, index=index, trace_mode=False, project_ids=project_ids
+                )
+            )
         elif col_type in {"SYSTEM_METRIC", "TRACE_END_USER"}:
-            plans.append(_system_metric_plan(item, index=index, trace_mode=False))
+            plans.append(
+                _system_metric_plan(
+                    item, index=index, trace_mode=False, project_ids=project_ids
+                )
+            )
         else:
             raise UnsupportedFilterShapeError(f"unsupported span filter {key!r}")
     return plans
@@ -2439,8 +2630,12 @@ def partition_trace_filter_plans(
     filters: list[dict[str, Any]],
     *,
     filter_builder_cls: type[ClickHouseFilterBuilder] = ClickHouseFilterBuilder,
+    project_ids: Any = None,
+    use_display_trace_name: bool = False,
 ) -> tuple[list[LatestFilterPredicate], list[dict[str, Any]]]:
-    """Split scalar latest predicates from candidate-scoped relational ones."""
+    """Split scalar latest predicates from candidate-scoped relational ones.
+
+    ``project_ids`` is the caller's project scope, passed to every compile."""
 
     from tracer.services.clickhouse.query_builders.filters import (
         is_skill_filter,
@@ -2457,6 +2652,8 @@ def partition_trace_filter_plans(
         validate_skill_filter_groups(filters)
     except ValueError as exc:
         raise UnsupportedFilterShapeError(str(exc)) from exc
+    # The panel's scalar native ``tag`` leaf shares the ``tags`` residual.
+    filters = [canonicalize_native_trace_tag_filter(item) for item in filters]
     supported: list[dict[str, Any]] = []
     residual: list[dict[str, Any]] = []
     for item in filters:
@@ -2468,10 +2665,20 @@ def partition_trace_filter_plans(
         else:
             # Validate each leaf before combining it so malformed payloads do
             # not get mislabeled as a relational residual.
-            compile_trace_filter_plans([item], filter_builder_cls=filter_builder_cls)
+            compile_trace_filter_plans(
+                [item],
+                filter_builder_cls=filter_builder_cls,
+                project_ids=project_ids,
+                use_display_trace_name=use_display_trace_name,
+            )
             supported.append(item)
     return (
-        compile_trace_filter_plans(supported, filter_builder_cls=filter_builder_cls),
+        compile_trace_filter_plans(
+            supported,
+            filter_builder_cls=filter_builder_cls,
+            project_ids=project_ids,
+            use_display_trace_name=use_display_trace_name,
+        ),
         residual,
     )
 
@@ -2480,6 +2687,7 @@ def partition_span_filter_plans(
     filters: list[dict[str, Any]],
     *,
     group_attribute_nulls: bool = False,
+    project_ids: Any = None,
 ) -> tuple[list[LatestFilterPredicate], list[dict[str, Any]]]:
     """Span equivalent of :func:`partition_trace_filter_plans`."""
 
@@ -2491,6 +2699,8 @@ def partition_span_filter_plans(
         validate_skill_filter_groups(filters)
     except ValueError as exc:
         raise UnsupportedFilterShapeError(str(exc)) from exc
+    # The panel's scalar native ``tag`` leaf shares the ``tags`` residual.
+    filters = [canonicalize_native_trace_tag_filter(item) for item in filters]
     supported: list[dict[str, Any]] = []
     residual: list[dict[str, Any]] = []
     for item in filters:
@@ -2503,28 +2713,34 @@ def partition_span_filter_plans(
             compile_span_filter_plans(
                 [item],
                 group_attribute_nulls=group_attribute_nulls,
+                project_ids=project_ids,
             )
             supported.append(item)
     return (
         compile_span_filter_plans(
             supported,
             group_attribute_nulls=group_attribute_nulls,
+            project_ids=project_ids,
         ),
         residual,
     )
 
 
-def supports_trace_filters(filters: list[dict[str, Any]]) -> bool:
+def supports_trace_filters(
+    filters: list[dict[str, Any]], *, project_ids: Any = None
+) -> bool:
     try:
-        partition_trace_filter_plans(filters)
+        partition_trace_filter_plans(filters, project_ids=project_ids)
     except (TypeError, ValueError):
         return False
     return True
 
 
-def supports_span_filters(filters: list[dict[str, Any]]) -> bool:
+def supports_span_filters(
+    filters: list[dict[str, Any]], *, project_ids: Any = None
+) -> bool:
     try:
-        partition_span_filter_plans(filters)
+        partition_span_filter_plans(filters, project_ids=project_ids)
     except (TypeError, ValueError):
         return False
     return True

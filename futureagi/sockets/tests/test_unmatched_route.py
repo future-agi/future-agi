@@ -42,12 +42,14 @@ def test_unmatched_route_is_the_last_route():
     "path",
     [
         "/ws/no-such-route/",
+        "/ws/graphs/",
         # The Falcon route requires the trailing slash the frontend sends.
         "/ws/falcon-ai",
         "/ws/falcon-ai/extra/",
     ],
 )
-def test_unmatched_path_rejects_the_handshake_cleanly(path):
+def test_unmatched_path_rejects_the_handshake_cleanly(settings, path):
+    settings.WS_ALLOW_QUERY_TOKEN_AUTH = True
     _, owner, _, _ = create_organization()
 
     async def run():

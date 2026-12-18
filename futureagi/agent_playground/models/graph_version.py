@@ -12,6 +12,10 @@ from agent_playground.models.choices import (
 from agent_playground.models.graph import Graph
 from tfc.utils.base_model import BaseModel
 
+# Text for two exposed output ports sharing a display name when either one
+# mirrors a graph its node's graph may not use.
+SHARED_EXPOSED_NAME_MESSAGE = "Two exposed output ports share a display name"
+
 
 class GraphVersion(BaseModel):
     """
@@ -58,12 +62,18 @@ class GraphVersion(BaseModel):
         from agent_playground.models.edge import Edge
         from agent_playground.models.port import Port
         from agent_playground.templates.conditional import is_conditional_node
+        from agent_playground.utils.reference_locks import port_reference_unusable
 
         output_ports = list(
             Port.no_workspace_objects.filter(
                 node__graph_version=self,
                 direction=PortDirection.OUTPUT,
-            ).select_related("node__node_template")
+            ).select_related(
+                "node__graph_version__graph",
+                "node__ref_graph_version__graph",
+                "ref_port__node",
+                "node__node_template",
+            )
         )
         if not output_ports:
             return
@@ -74,20 +84,28 @@ class GraphVersion(BaseModel):
             )
         )
 
-        seen: dict[str, str] = {}  # display_name -> node name
+        seen: dict[str, Port] = {}  # display_name -> first port with it
+        checks: dict = {}
         for port in output_ports:
             # Unconnected branch ports of an If/Else are not graph outputs.
-            if port.id not in connected_output_port_ids and not is_conditional_node(
-                port.node
-            ):
-                if port.display_name in seen:
-                    raise ValidationError(
-                        f"Duplicate exposed output port display name "
-                        f"'{port.display_name}' found on nodes "
-                        f"'{seen[port.display_name]}' and '{port.node.name}'. "
-                        f"All exposed output port display names must be unique "
-                    )
-                seen[port.display_name] = port.node.name
+            if port.id in connected_output_port_ids or is_conditional_node(port.node):
+                continue
+            first = seen.get(port.display_name)
+            if first is None:
+                seen[port.display_name] = port
+                continue
+            hidden = port_reference_unusable(first, checks)
+            hidden = hidden or port_reference_unusable(port, checks)
+            if hidden:
+                # A port that mirrors a graph its node's graph may not use is
+                # not described, so the message names no port or node.
+                raise ValidationError(SHARED_EXPOSED_NAME_MESSAGE)
+            raise ValidationError(
+                f"Duplicate exposed output port display name "
+                f"'{port.display_name}' found on nodes "
+                f"'{first.node.name}' and '{port.node.name}'. "
+                f"All exposed output port display names must be unique "
+            )
 
     def _validate_single_active_version(self) -> None:
         """Validate that there's at most one active version per graph."""

@@ -6,6 +6,10 @@ import path from "path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import checker from "vite-plugin-checker";
+import { publicBundleIsolationPlugin } from "./scripts/public-bundle-plugin.mjs";
+import { localMonacoPlugin } from "./scripts/local-monaco-plugin.mjs";
+import { offlineVendorPlugin } from "./scripts/offline-vendor-plugin.mjs";
+import { offlineIconPlugin } from "./scripts/offline-icon-plugin.mjs";
 
 // ----------------------------------------------------------------------
 
@@ -68,7 +72,10 @@ const VENDOR_CHUNKS = {
   ],
   // @sentry/browser re-exports Replay. Claim its modules separately so the
   // sentry group's automatic dependency collection cannot pull them into startup.
-  "sentry-replay": ["@sentry-internal/replay", "@sentry-internal/replay-canvas"],
+  "sentry-replay": [
+    "@sentry-internal/replay",
+    "@sentry-internal/replay-canvas",
+  ],
   grid: ["ag-grid-enterprise", "ag-grid-community", "ag-grid-react"],
 };
 const VENDOR_CHUNK_BY_PACKAGE = Object.fromEntries(
@@ -82,6 +89,23 @@ const VENDOR_CHUNK_BY_PACKAGE = Object.fromEntries(
 const NODE_MODULES_PACKAGE_RE =
   /.*[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/;
 
+function notistackGatePlugin() {
+  const gate = path.join(
+    process.cwd(),
+    "src/components/snackbar/notistack-gate.js",
+  );
+  return {
+    name: "fa-notistack-gate",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (source !== "notistack") return null;
+      if (importer && path.resolve(importer.split("?")[0]) === gate)
+        return null;
+      return gate;
+    },
+  };
+}
+
 export const vendorChunkFor = (id) => {
   // Vite's lazy-import helper is needed by every page: keep it with React.
   if (id.includes("vite/preload-helper")) return "vendor";
@@ -91,15 +115,29 @@ export const vendorChunkFor = (id) => {
 };
 
 export default defineConfig({
+  define: { __DSX_CENSUS_B_TEST_BUILD__: "false" },
   base: "/",
   plugins: [
+    notistackGatePlugin(),
     react(),
-    checker({
-      overlay: false,
-      eslint: {
-        lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',
-      },
-    }),
+    publicBundleIsolationPlugin(),
+    localMonacoPlugin(),
+    offlineVendorPlugin(),
+    offlineIconPlugin(),
+    // Vitest starts a Vite server per run and Frontend Develop lints separately;
+    // keep the ESLint checker on dev serve only so production/E2E builds do not
+    // run full-repo ESLint in parallel with Vite bundling.
+    ...(process.env.VITEST
+      ? []
+      : [
+          checker({
+            enableBuild: false,
+            overlay: false,
+            eslint: {
+              lintCommand: 'eslint "./src/**/*.{js,jsx,ts,tsx}"',
+            },
+          }),
+        ]),
     sentryVitePlugin({
       org: "future-agi",
       project: "frontend",
@@ -108,6 +146,13 @@ export default defineConfig({
   ],
   resolve: {
     alias: [
+      {
+        find: /^@iconify\/react$/,
+        replacement: path.join(
+          process.cwd(),
+          "src/components/iconify/offline.jsx",
+        ),
+      },
       {
         find: /^~(.+)/,
         replacement: path.join(process.cwd(), "node_modules/$1"),
@@ -119,11 +164,22 @@ export default defineConfig({
     ],
   },
   build: {
-    // Don't preload all chunks — let the browser fetch them on demand.
-    // Vite's default injects <link rel="modulepreload"> for every chunk in the
-    // entry graph, which forces the browser to download 5MB+ of JS upfront
-    // (including AG Grid 2.1MB, charts 543KB) even if the page doesn't need them.
-    modulePreload: false,
+    // Preload only lightweight entry/route dependencies, never heavy optional
+    // feature chunks (AG Grid, OpenAPI contracts, Sentry Replay, editors,
+    // charts, or the dashboard shell).
+    modulePreload: {
+      polyfill: true,
+      resolveDependencies: (_filename, deps) =>
+        deps.filter(
+          (dep) =>
+            !/(?:grid|openapi-contract|sentry-replay|pdfjs|monaco|echarts|apexcharts|livekit|three|DashboardLayout|CommandPalette)/i.test(
+              dep,
+            ),
+        ),
+    },
+    // Skip per-chunk gzip reporting (750+ chunks): nginx compresses at serve
+    // time and nothing reads Vite's terminal gzip column.
+    reportCompressedSize: false,
     // Enable file hashing for better caching
     rollupOptions: {
       output: {
@@ -144,8 +200,9 @@ export default defineConfig({
         // See VENDOR_CHUNKS above for which libraries get their own chunk.
         manualChunks: vendorChunkFor,
       },
-      // Reduce memory usage during build
-      maxParallelFileOps: 2,
+      // Bound concurrent file ops below Rollup's default (20) to cap peak
+      // memory on 16 GiB CI runners without starving SWC across 11k+ modules.
+      maxParallelFileOps: 10,
     },
     // Disable source maps in production to save memory unless needed for debugging
     sourcemap: false,
@@ -186,18 +243,22 @@ export default defineConfig({
       // Prevent Clickjacking
       "X-Frame-Options": "DENY",
 
-      // Comprehensive CSP - relaxed for development
-      // "Content-Security-Policy": [
-      //   "default-src 'self'",
-      //   "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-      //   "style-src 'self' 'unsafe-inline'",
-      //   "img-src 'self' data: https:",
-      //   "font-src 'self'",
-      //   "frame-ancestors 'none'",
-      //   "connect-src 'self' ws: wss:",
-      //   "base-uri 'self'",
-      //   "form-action 'self'",
-      // ].join("; "),
+      // Content Security Policy aligned with security-headers.conf (relaxed for Vite dev HMR)
+      "Content-Security-Policy": [
+        "default-src 'self'",
+        "base-uri 'self'",
+        "object-src 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self' https:",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.googletagmanager.com https://www.google-analytics.com https://www.google.com https://www.gstatic.com https://www.recaptcha.net https://challenges.cloudflare.com https://js.stripe.com https://cdn.jsdelivr.net",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net",
+        "img-src 'self' data: blob: https:",
+        "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net",
+        "media-src 'self' data: blob: https:",
+        "connect-src 'self' http: https: ws: wss:",
+        "worker-src 'self' blob:",
+        "frame-src 'self' https://www.loom.com https://www.youtube.com https://app.arcade.software https://www.google.com https://www.recaptcha.net https://challenges.cloudflare.com https://js.stripe.com",
+      ].join("; "),
 
       // Enable HSTS
       "Strict-Transport-Security":

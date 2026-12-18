@@ -45,8 +45,27 @@ func kafkaFromEnv(c KafkaConfig, getenv func(string) string) (KafkaConfig, error
 	if err := durationEnv(getenv, "KAFKA_TIMEOUT", &c.Timeout, 30*time.Second); err != nil {
 		return c, err
 	}
+	// Optional: the topic's retention.ms. Unset, 0 and -1 (unlimited) mean unknown.
+	if raw := getenv(envPrefix + "KAFKA_RETENTION_MS"); raw != "" {
+		ms, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || ms < -1 || ms > maxRetentionMS {
+			return c, fmt.Errorf("%sKAFKA_RETENTION_MS must be -1 or a non-negative integer of at most %d milliseconds", envPrefix, int64(maxRetentionMS))
+		}
+		c.Retention = time.Duration(max(ms, 0)) * time.Millisecond
+	}
+	// Optional: the topic's retention.bytes. Unset, 0 and -1 (unlimited) mean unknown.
+	if raw := getenv(envPrefix + "KAFKA_RETENTION_BYTES"); raw != "" {
+		bytes, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || bytes < -1 {
+			return c, fmt.Errorf("%sKAFKA_RETENTION_BYTES must be -1 or a non-negative integer", envPrefix)
+		}
+		c.RetentionBytes = max(bytes, 0)
+	}
 	return c.normalized()
 }
+
+// maxRetentionMS bounds the retention so its conversion to a duration cannot overflow.
+const maxRetentionMS = 1 << 40
 
 // LimitsFromEnv is shared by live ingestion and backfill. Eligibility does
 // not depend on independently configured transport or page byte limits.

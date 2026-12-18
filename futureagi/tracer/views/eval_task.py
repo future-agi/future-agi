@@ -35,6 +35,10 @@ from rest_framework.response import Response
 from rest_framework.utils.urls import replace_query_param
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.models.organization_membership import (
+    OrganizationMembership,
+    org_admin_q,
+)
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_input_validation import (
     PARTIAL_INPUT_MESSAGE,
@@ -50,7 +54,7 @@ from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, reads_every_workspace_of
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -67,6 +71,7 @@ from tracer.models.project import Project
 from tracer.selectors.eval_tasks.scope import (
     eval_tasks_in_scope,
     project_workspace_scope_q,
+    public_eval_config_scope,
 )
 from tracer.serializers.eval_task import (
     EVAL_TASK_USAGE_MAX_PAGE,
@@ -86,6 +91,7 @@ from tracer.serializers.eval_task import (
     EvalTaskUsageQuerySerializer,
     EvalTaskUsageResponseSerializer,
 )
+from tracer.services.analysis_retention import end_instant_runs
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.eval_tasks.edit_options import validate_edit_action
 from tracer.services.eval_tasks.entries import (
@@ -1466,6 +1472,137 @@ def _eval_task_list_orm_queryset(
     return candidate
 
 
+# Saved filter keys a continuous task's selection reads, and the ones it
+# ignores: it answers arrivals, so the editor's saved ``date_range`` and the
+# display-only ``date_preset`` don't narrow it. Any other key is unknown here.
+_CONTINUOUS_SCOPE_KEYS = frozenset(
+    {
+        "filters",
+        "span_attributes_filters",
+        "session_id",
+        "trace_id",
+        "span_id",
+        "observation_type",
+        "created_at",
+    }
+)
+_CONTINUOUS_SCOPE_IGNORED_KEYS = frozenset({"project_id", "date_range", "date_preset"})
+_LIVE_TASK_REUSE_BATCH = 100
+
+
+def _continuous_scope_key(filters, row_type):
+    """What a continuous task with these saved filters answers, as one value.
+
+    Built from the predicates its selection applies, in any order, with JSON
+    types kept: a filter on ``true`` and one on ``1`` select different rows.
+    None when the filters hold a key it doesn't know or can't be read.
+    """
+
+    from tracer.selectors.eval_tasks.row_resolver import _task_ui_filters
+
+    filters = {} if filters is None else filters
+    if not isinstance(filters, dict) or (
+        set(filters) - _CONTINUOUS_SCOPE_KEYS - _CONTINUOUS_SCOPE_IGNORED_KEYS
+    ):
+        return None
+    try:
+        items = _task_ui_filters(
+            filters,
+            row_type=row_type,
+            bounded_trace_root=True,
+            include_legacy_date_range=False,
+        )
+    except Exception:  # noqa: BLE001 - saved filters of any shape that cannot be read match nothing
+        # Unreadable saved filters match nothing; a new task is saved instead.
+        return None
+    return tuple(
+        sorted(json.dumps(item, sort_keys=True, default=str) for item in items)
+    )
+
+
+def _locked_matching_live_task(validated_data, *, can_see_project):
+    """The live task that already answers this create request, as
+    ``(id, status)``, or None.
+
+    Called inside the create transaction. The project row is locked first, so
+    two identical requests at once take turns: the second sees the first's
+    committed task and gets it back instead of saving (and billing) another.
+    Under that lock ``can_see_project`` checks again that the caller may use
+    the project, which can have moved since the request was validated.
+
+    A match has the same row type, evaluators and sampling, and its saved
+    filters select the same rows. A paused match is still returned, with its
+    status, so the caller can say so instead of saving a second task; a
+    running or pending match is preferred to it, whichever is older.
+    """
+
+    if validated_data.get("run_type") != RunType.CONTINUOUS:
+        return None
+    if validated_data.get("sampling_policy"):
+        return None
+    project_id = validated_data["project"].id
+    # The base manager adds no workspace filter, so no outer join: Postgres
+    # refuses to lock the nullable side of one.
+    locked = list(
+        Project._base_manager.using("default")
+        .select_for_update(no_key=True)
+        .filter(id=project_id, deleted=False)
+        .values_list("id", flat=True)
+    )
+    if not locked or not can_see_project(project_id):
+        raise ValidationError("Project not found")
+    row_type = validated_data.get("row_type", RowType.SPANS)
+    wanted = _continuous_scope_key(validated_data.get("filters"), row_type)
+    if wanted is None:
+        return None
+    eval_ids = {config.id for config in validated_data["evals"]}
+    # Only the requested sampling and exactly the requested evaluators reach
+    # Python; their saved filters are compared in bounded batches.
+    candidates = (
+        EvalTask.objects.using("default")
+        .filter(
+            project_id=project_id,
+            run_type=RunType.CONTINUOUS,
+            row_type=row_type,
+            sampling_rate=validated_data.get("sampling_rate"),
+        )
+        .filter(Q(sampling_policy__isnull=True) | Q(sampling_policy={}))
+        .exclude(status__in=[EvalTaskStatus.DELETED, EvalTaskStatus.FAILED])
+        .annotate(
+            eval_total=Count("evals", filter=Q(evals__deleted=False), distinct=True),
+            eval_wanted=Count(
+                "evals",
+                filter=Q(evals__deleted=False, evals__in=eval_ids),
+                distinct=True,
+            ),
+        )
+        .filter(eval_total=len(eval_ids), eval_wanted=len(eval_ids))
+        # A task already answering (running or pending) comes before a paused
+        # one, so a paused match is handed back only when none is answering.
+        .annotate(
+            reuse_rank=models.Case(
+                models.When(
+                    status__in=[EvalTaskStatus.RUNNING, EvalTaskStatus.PENDING],
+                    then=Value(0),
+                ),
+                default=Value(1),
+                output_field=models.IntegerField(),
+            )
+        )
+        .order_by("reuse_rank", "created_at", "id")
+        .values_list("id", "status", "filters")
+    )
+    offset = 0
+    while True:
+        batch = list(candidates[offset : offset + _LIVE_TASK_REUSE_BATCH])
+        for task_id, task_status, task_filters in batch:
+            if _continuous_scope_key(task_filters, row_type) == wanted:
+                return task_id, task_status
+        if len(batch) < _LIVE_TASK_REUSE_BATCH:
+            return None
+        offset += _LIVE_TASK_REUSE_BATCH
+
+
 def _serialize_eval_task_list_page(tasks, *, include_project_name):
     datetime_field = DateTimeField()
     result = []
@@ -1527,6 +1664,17 @@ def _eval_task_progress_by_id(tasks):
     return {
         task_id: progress_block(counts_by_task[task_id]) for task_id in historical_ids
     }
+
+
+def _eval_task_view_context(request):
+    # The contract check runs before the view body. Passing the view lets
+    # EvalTaskSerializer resolve project and evaluator ids in the same caller
+    # scope as the detail read, the create and the edit themselves.
+    return {"view": request.parser_context["view"]}
+
+
+def _eval_task_edit_preflight_context(request):
+    return {**_eval_task_view_context(request), "sampling_edit_preflight": True}
 
 
 class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
@@ -1721,50 +1869,94 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             return None
         return getattr(user, "organization", None)
 
-    def _project_workspace_scope_q(self, organization_id):
+    def _reads_every_workspace_for_request(self, organization) -> bool:
+        if organization is None:
+            return False
+        cache_key = (id(self.request), getattr(organization, "pk", None))
+        cached = getattr(self, "_cached_reads_every_workspace", None)
+        if cached is not None and cached[0] == cache_key:
+            return bool(cached[1])
+        allowed = reads_every_workspace_of(self.request, organization)
+        self._cached_reads_every_workspace = (cache_key, allowed)
+        return allowed
+
+    def _project_workspace_scope_q(
+        self, organization_id, *, organization=None, project_prefix="project__"
+    ):
+        workspace = getattr(self.request, "workspace", None)
+        if workspace is None:
+            target_org = (
+                organization
+                if organization is not None
+                else getattr(self.request, "organization", None)
+            )
+            reads_all = (
+                target_org is not None
+                and getattr(target_org, "id", None) == organization_id
+                and self._reads_every_workspace_for_request(target_org)
+            )
+        else:
+            reads_all = False
         return project_workspace_scope_q(
-            organization_id, getattr(self.request, "workspace", None)
+            organization_id,
+            workspace,
+            reads_every_workspace=reads_all,
+            project_prefix=project_prefix,
         )
 
     def _scope_eval_task_queryset(self, queryset):
         # Shared with the AI tool's Resume, so a task id resolves to the same
         # task, or to none, whichever surface asks.
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return queryset.none()
+        workspace = getattr(self.request, "workspace", None)
+        reads_all = (
+            self._reads_every_workspace_for_request(organization)
+            if workspace is None
+            else False
+        )
         return eval_tasks_in_scope(
             queryset,
-            organization=self._get_request_organization(),
-            workspace=getattr(self.request, "workspace", None),
+            organization=organization,
+            workspace=workspace,
+            reads_every_workspace=reads_all,
         )
 
     def _scope_project_queryset(self, queryset):
-        organization = self._get_request_organization()
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
         organization_id = organization.id
         workspace = getattr(self.request, "workspace", None)
-        queryset = queryset.filter(organization_id=organization_id, deleted=False)
-        if not workspace:
-            return queryset
-        if getattr(workspace, "is_default", False):
-            return queryset.filter(
-                Q(workspace=workspace)
-                | Q(
-                    workspace__is_default=True,
-                    workspace__organization_id=organization_id,
-                )
-                | Q(workspace__isnull=True, organization_id=organization_id)
+        reads_all = (
+            self._reads_every_workspace_for_request(organization)
+            if workspace is None
+            else False
+        )
+        return queryset.filter(organization_id=organization_id, deleted=False).filter(
+            project_workspace_scope_q(
+                organization_id,
+                workspace,
+                reads_every_workspace=reads_all,
+                project_prefix="",
             )
-        return queryset.filter(workspace=workspace)
+        )
 
     def _scope_custom_eval_config_queryset(self, queryset, project_id=None):
-        organization = self._get_request_organization()
+        organization = getattr(self.request, "organization", None)
         if organization is None:
             return queryset.none()
         organization_id = organization.id
         queryset = queryset.filter(
+            public_eval_config_scope(self.request),
             deleted=False,
-            project__organization_id=organization_id,
             project__deleted=False,
-        ).filter(self._project_workspace_scope_q(organization_id))
+        ).filter(
+            self._project_workspace_scope_q(
+                organization_id, organization=organization, project_prefix="project__"
+            )
+        )
         if project_id:
             queryset = queryset.filter(project_id=project_id)
         return queryset
@@ -1785,13 +1977,38 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         }
         return sorted(requested_ids - visible_ids)
 
-    def get_serializer(self, *args, **kwargs):
-        serializer = super().get_serializer(*args, **kwargs)
-        fields = getattr(serializer, "fields", None)
-        if fields is None and getattr(serializer, "child", None) is not None:
-            fields = getattr(serializer.child, "fields", None)
-        if not fields:
-            return serializer
+    def _attach_visible_evals(self, task):
+        """Show ``task`` with the evaluators visible in the caller's workspace.
+
+        The answer lists the same evaluators as the detail read, so each listed
+        id is one this request may see. Like the detail read, it reads at most
+        the relation limit and refuses a task linked to more.
+        """
+        # Primary: the answer reflects the edit saved in this request.
+        visible = list(
+            self._scope_custom_eval_config_queryset(
+                CustomEvalConfig.objects.using("default")
+            )
+            .filter(eval_tasks__id=task.pk)
+            .only("id", "name", "project_id", "created_at")
+            .order_by("-created_at", "id")[
+                : _EVAL_TASK_LIST_COMPATIBILITY_RELATION_LIMIT + 1
+            ]
+        )
+        if len(visible) > _EVAL_TASK_LIST_COMPATIBILITY_RELATION_LIMIT:
+            raise EvalTaskCompatibilityScopeTooBroad
+        task._prefetched_objects_cache = {
+            **getattr(task, "_prefetched_objects_cache", {}),
+            "evals": visible,
+        }
+        return task
+
+    def scope_eval_task_relations(self, fields):
+        """Resolve project and evaluator ids only within the caller's scope.
+
+        EvalTaskSerializer calls this from ``get_fields`` whenever this view is
+        in its context: every read and edit, and the edit's contract check.
+        """
         if "project" in fields:
             fields["project"].queryset = self._scope_project_queryset(
                 Project.objects.all()
@@ -1802,7 +2019,6 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             evals_field.queryset = self._scope_custom_eval_config_queryset(
                 CustomEvalConfig.objects.using("default")
             )
-        return serializer
 
     def get_queryset(self):
         eval_task_id = self.kwargs.get("pk")
@@ -1914,7 +2130,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     @primary_required
     @validated_request(
         request_serializer=EvalTaskSerializer,
-        serializer_context={"sampling_edit_preflight": True},
+        serializer_context=_eval_task_edit_preflight_context,
     )
     def update(self, request, *args, **kwargs):
         return self._locked_detail_edit(request, *args, **kwargs)
@@ -1922,27 +2138,72 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     def _locked_detail_edit(self, request, *args, **kwargs):
         # Validation resolves the pin and checks queued work against this exact
         # revision. A concurrent edit/freeze must not slip in before save.
-        with transaction.atomic():
-            self._locking_detail_edit = True
-            try:
-                return super().update(request, *args, **kwargs)
-            finally:
-                self._locking_detail_edit = False
+        try:
+            with transaction.atomic():
+                self._locking_detail_edit = True
+                try:
+                    return super().update(request, *args, **kwargs)
+                finally:
+                    self._locking_detail_edit = False
+        except EvalTaskCompatibilityScopeTooBroad:
+            # Raised by the answer read inside the block above: the edit rolls
+            # back, so an edit that cannot be answered saves nothing.
+            return self._eval_task_response_too_large()
+
+    def _require_evals_in_task_project(self, serializer):
+        """Accept only evaluators of the task's resulting project.
+
+        Create and update_eval_task apply the same rule. Evaluators sent in the
+        edit are checked. When the edit moves the task to another project, its
+        live stored links are checked against that project too. An edit that
+        keeps the project and leaves the evaluators alone keeps every link.
+        """
+        task = serializer.instance
+        data = serializer.validated_data
+        project = data.get("project")
+        project_id = project.pk if project is not None else task.project_id
+        if "evals" in data:
+            eval_ids = [config.pk for config in data["evals"]]
+        elif project_id != task.project_id:
+            eval_ids = list(
+                task.evals.through.objects.using("default")
+                .filter(evaltask_id=task.pk, customevalconfig__deleted=False)
+                .values_list("customevalconfig_id", flat=True)
+            )
+        else:
+            return
+        if self._invalid_eval_ids_for_project(eval_ids, project_id):
+            raise ValidationError(
+                {"evals": "Evaluators must belong to the task project."}
+            )
+
+    def perform_update(self, serializer):
+        # Runs under the task row lock taken by _locked_detail_edit.
+        self._require_evals_in_task_project(serializer)
+        super().perform_update(serializer)
+        # The detail edit answers with the evaluators the detail read shows:
+        # those visible in the caller's workspace. An edit that does not send
+        # evaluators keeps every stored link, including links to evaluators of
+        # other workspaces; an edit that sends them replaces the set.
+        self._attach_visible_evals(serializer.instance)
 
     @primary_required
     @validated_request(
         request_serializer=EvalTaskSerializer,
         partial_request_validation=True,
         strict_request_validation=False,
-        serializer_context={"sampling_edit_preflight": True},
+        serializer_context=_eval_task_edit_preflight_context,
     )
     def partial_update(self, request, *args, **kwargs):
         kwargs["partial"] = True
         return self._locked_detail_edit(request, *args, **kwargs)
 
+    @transaction.atomic
     def perform_destroy(self, instance):
         # Cascade soft-delete to the task's loggers and eval results so they
         # don't outlive the deleted task (mirrors mark_eval_tasks_deleted).
+        # Its Instant eval run ends with it; the workflow pauses on commit.
+        end_instant_runs([instance.id])
         now = timezone.now()
         EvalTaskLogger.objects.filter(eval_task_id=instance.id).update(
             deleted=True, deleted_at=now
@@ -1958,6 +2219,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
             400: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
+        serializer_context=_eval_task_view_context,
     )
     def create(self, request, *args, **kwargs):
         try:
@@ -1980,6 +2242,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 data["last_run"] = datetime.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
                 serializer = self.get_serializer(data=data)
                 serializer.is_valid(raise_exception=True)
+                reuse_existing = serializer.validated_data.pop("reuse_existing", False)
                 invalid_eval_ids = self._invalid_eval_ids_for_project(
                     [
                         eval_config.id
@@ -1992,9 +2255,50 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Eval configs not found for project: "
                         + ", ".join(invalid_eval_ids)
                     )
+
+                def can_see_project(locked_id):
+                    # Read again on the primary, under the project lock. A
+                    # request with no workspace is handed no existing task
+                    # unless its caller administers the organization.
+                    organization = self._get_request_organization()
+                    if organization is None:
+                        return False
+                    if not getattr(request, "workspace", None) and not (
+                        OrganizationMembership.no_workspace_objects.using("default")
+                        .filter(
+                            organization_id=organization.id,
+                            user_id=request.user.id,
+                            is_active=True,
+                        )
+                        .filter(org_admin_q())
+                        .exists()
+                    ):
+                        return False
+                    return (
+                        self._scope_project_queryset(Project.objects.using("default"))
+                        .filter(id=locked_id)
+                        .exists()
+                    )
+
                 # DRF saves the row before assigning its M2M relations. Both must
                 # roll back together if any part of persistence fails.
                 with transaction.atomic(using="default"):
+                    # Opt-in: a matching live task is handed back with its
+                    # status, not saved again, and its workflow is not started
+                    # a second time.
+                    existing = (
+                        _locked_matching_live_task(
+                            serializer.validated_data,
+                            can_see_project=can_see_project,
+                        )
+                        if reuse_existing
+                        else None
+                    )
+                    if existing is not None:
+                        existing_id, existing_status = existing
+                        return self._gm.success_response(
+                            {"id": existing_id, "matched_status": existing_status}
+                        )
                     eval_task = serializer.save()
 
         except ValidationError as exc:
@@ -2343,8 +2647,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "id", "project_id"
             )
             if query_data["include_summary"] and not is_aggregation:
-                configured_evals_qs = CustomEvalConfig.objects.select_related(
-                    "eval_template"
+                configured_evals_qs = self._scope_custom_eval_config_queryset(
+                    CustomEvalConfig.objects.select_related("eval_template")
                 ).only(
                     "id",
                     "name",
@@ -2852,16 +3156,21 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 str(task_id) for task_id in eval_tasks.values_list("id", flat=True)
             ]
 
-            eval_tasks.update(
-                deleted=True, deleted_at=timezone.now(), status=EvalTaskStatus.DELETED
-            )
+            with transaction.atomic():
+                # Their Instant eval runs end with them; workflows pause on commit.
+                end_instant_runs(scoped_task_ids)
+                eval_tasks.update(
+                    deleted=True,
+                    deleted_at=timezone.now(),
+                    status=EvalTaskStatus.DELETED,
+                )
 
-            EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
-                deleted=True, deleted_at=timezone.now()
-            )
-            soft_delete_eval_results(
-                EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
-            )
+                EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
+                    deleted=True, deleted_at=timezone.now()
+                )
+                soft_delete_eval_results(
+                    EvalLogger.objects.filter(eval_task_id__in=scoped_task_ids)
+                )
 
             return self._gm.success_response(
                 {"message": "Eval tasks marked as deleted successfully"}
@@ -3148,7 +3457,27 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Cannot update a deleted evaluation task."
                     )
 
-                original_evals = set(eval_task.evals.values_list("id", flat=True))
+                # Compare only the project's editable links. Preserve live
+                # links outside that set only within the task's organization.
+                original_evals = set(
+                    CustomEvalConfig.objects.using("default")
+                    .filter(
+                        eval_tasks=eval_task,
+                        deleted=False,
+                        project__deleted=False,
+                        project__organization_id=eval_task.project.organization_id,
+                    )
+                    .values_list("id", flat=True)
+                )
+                visible_original_evals = set(
+                    self._scope_custom_eval_config_queryset(
+                        CustomEvalConfig.objects.using("default"),
+                        project_id=eval_task.project_id,
+                    )
+                    .filter(eval_tasks=eval_task)
+                    .values_list("id", flat=True)
+                )
+                preserved_hidden_evals = original_evals - visible_original_evals
                 original_run_type = eval_task.run_type
                 update_fields = self._extract_update_fields(validated_data)
                 if edit_type == "fresh_run":
@@ -3174,10 +3503,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 new_evals = (
                     set(requested_evals)
                     if requested_evals is not None
-                    else original_evals
+                    else visible_original_evals
                 )
                 evals_changed = (
-                    requested_evals is not None and new_evals != original_evals
+                    requested_evals is not None and new_evals != visible_original_evals
                 )
                 # Resolve against the locked task once. The guard and save must use
                 # these very same values: a second wire parse can turn an implicit
@@ -3269,6 +3598,25 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     # validation on percentage-only tasks, as before.
                     task_serializer.is_valid(raise_exception=True)
                 eval_task = task_serializer.save()
+                if requested_evals is not None:
+                    if preserved_hidden_evals and eval_task.sampling_policy:
+                        # A sampling task may link only its own project's
+                        # evaluators; keeping a legacy cross-project link
+                        # would fail the serializer check on the next edit.
+                        preserved_hidden_evals = set(
+                            CustomEvalConfig.objects.using("default")
+                            .filter(
+                                id__in=preserved_hidden_evals,
+                                project_id=eval_task.project_id,
+                            )
+                            .values_list("id", flat=True)
+                        )
+                    if preserved_hidden_evals:
+                        eval_task.evals.add(*preserved_hidden_evals)
+                    kept_eval_ids = new_evals | preserved_hidden_evals
+                    EvalTask.evals.through.objects.using("default").filter(
+                        evaltask_id=eval_task.id
+                    ).exclude(customevalconfig_id__in=kept_eval_ids).delete()
 
                 effective_run_type = update_fields.get("run_type", original_run_type)
                 if effective_run_type == RunType.CONTINUOUS and (

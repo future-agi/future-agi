@@ -24,11 +24,25 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         description="Purge expired private Skills evidence",
     ),
     ScheduleConfig(
+        schedule_id="record-skill-label-consequences",
+        activity_name="record_skill_label_consequences",
+        interval_seconds=900,
+        queue="tasks_l",
+        description="Record outcomes of production and protected skill label moves",
+    ),
+    ScheduleConfig(
         schedule_id="eval-evaluation",
         activity_name="execute_evaluation",
         interval_seconds=10,
         queue="default",
         description="Execute pending evaluations",
+    ),
+    ScheduleConfig(
+        schedule_id="reconcile-pending-evaluations",
+        activity_name="reconcile_pending_evaluations",
+        interval_seconds=300,
+        queue="default",
+        description="Fail SDK evaluations left PENDING with no running workflow",
     ),
     ScheduleConfig(
         schedule_id="error-localizer",
@@ -90,5 +104,12 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=3600,
         queue="default",
         description="Daily annotation digest at user-local morning",
+    ),
+    ScheduleConfig(
+        schedule_id="dataset-import-preview-sweep",
+        activity_name="sweep_stale_import_previews",
+        interval_seconds=3600,  # 1 hour; previews expire after 24 hours
+        queue="default",
+        description="Delete dataset import previews never committed",
     ),
 ]

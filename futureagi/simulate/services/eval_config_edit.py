@@ -6,11 +6,20 @@ applied one way. Nothing here grades anything; each caller words its own
 answer to a refusal.
 """
 
+import uuid
+from typing import Any
+
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 
-from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.eval_groups import EvalGroup
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+from model_hub.utils.eval_knowledge_base import (
+    resolve_eval_knowledge_base,
+    validate_eval_config_knowledge_bases,
+)
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from model_hub.utils.function_eval_params import normalize_eval_runtime_config
 from simulate.models import SimulateEvalConfig
 
@@ -30,21 +39,61 @@ def has_own_mapping(eval_config) -> bool:
     return isinstance(mapping, dict) and bool(mapping)
 
 
-def visible_eval_template_query(user_organization, workspace):
-    """Templates available from the active workspace plus global system templates."""
-    template_query = Q(organization__isnull=True)
-    if workspace is None:
-        return template_query | Q(organization=user_organization)
+def visible_eval_template_query(user_organization: Any, workspace: Any) -> Q:
+    """Templates visible from the active workspace plus built-in system templates.
 
-    workspace_query = Q(organization=user_organization, workspace=workspace)
-    if getattr(workspace, "is_default", False):
-        workspace_query |= Q(
-            organization=user_organization,
-            workspace__is_default=True,
-            workspace__organization_id=user_organization.id,
-        ) | Q(organization=user_organization, workspace__isnull=True)
+    Built-in templates (``owner="system"``, no organization, no workspace) are
+    visible everywhere. With no organization, no workspace, or a workspace of
+    another organization, only built-in templates are visible. Otherwise the
+    caller's workspace templates are visible, and the default workspace also
+    sees legacy organization-level rows (``workspace=None``).
+    """
+    organization_id = getattr(
+        user_organization,
+        "pk",
+        getattr(user_organization, "id", user_organization),
+    )
+    return visible_eval_template_q(organization_id or None, workspace)
 
-    return template_query | workspace_query
+
+def resolve_eval_templates(
+    evaluations_config: Any,
+    user_organization: Any,
+    workspace: Any,
+) -> dict[str, EvalTemplate] | None:
+    """Map each ``template_id`` in ``evaluations_config`` to its visible template.
+
+    Only non-deleted templates from ``visible_eval_template_query`` resolve.
+    Returns ``None`` when any id is unknown, malformed, deleted, or outside
+    that scope, so the caller can answer before writing anything.
+    """
+    if not evaluations_config:
+        return {}
+    try:
+        template_ids = {
+            str(uuid.UUID(str(eval_config_data["template_id"])))
+            for eval_config_data in evaluations_config
+            if eval_config_data.get("template_id")
+        }
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if not template_ids:
+        return {}
+
+    try:
+        templates = {
+            str(template.id): template
+            for template in EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_query(user_organization, workspace),
+                id__in=template_ids,
+                deleted=False,
+            )
+        }
+    except (ValueError, ValidationError):
+        return None
+    if set(templates) != template_ids:
+        return None
+    return templates
 
 
 def visible_eval_group_query(user_organization, workspace):
@@ -103,6 +152,7 @@ def update_eval_config(
             new_template = EvalTemplate.no_workspace_objects.get(
                 visible_eval_template_query(organization, workspace),
                 id=template_id,
+                deleted=False,
             )
         except EvalTemplate.DoesNotExist as missing:
             raise EvalConfigEditRefused("Evaluation template not found") from missing
@@ -114,11 +164,21 @@ def update_eval_config(
             new_template.config if new_template else eval_config.eval_template.config
         )
         try:
-            eval_config.config = normalize_eval_runtime_config(
+            normalized_config = normalize_eval_runtime_config(
                 template_config, new_config
             )
         except ValueError as e:
             raise EvalConfigEditRefused(str(e)) from e
+        try:
+            validate_eval_config_knowledge_bases(
+                new_config, organization=organization, workspace=workspace
+            )
+            validate_eval_config_knowledge_bases(
+                normalized_config, organization=organization, workspace=workspace
+            )
+        except KnowledgeBaseUnavailable as missing:
+            raise EvalConfigEditRefused("Knowledge base not found") from missing
+        eval_config.config = normalized_config
     elif new_template:
         # Template changed without new config: re-normalize existing config
         # against the new template's schema so it stays valid after the switch.
@@ -163,10 +223,10 @@ def update_eval_config(
         kb_id = validated.get("kb_id")
         if kb_id:
             try:
-                eval_config.kb_id = KnowledgeBaseFile.objects.get(
-                    id=kb_id, organization=organization
+                eval_config.kb_id = resolve_eval_knowledge_base(
+                    kb_id, organization=organization, workspace=workspace
                 )
-            except KnowledgeBaseFile.DoesNotExist as missing:
+            except KnowledgeBaseUnavailable as missing:
                 raise EvalConfigEditRefused("Knowledge base not found") from missing
         else:
             eval_config.kb_id = None

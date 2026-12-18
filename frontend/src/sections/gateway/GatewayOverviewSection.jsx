@@ -17,7 +17,10 @@ import { useGatewayHealthCheck } from "./hooks/useGatewayHealthCheck";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useGatewayContext } from "./context/useGatewayContext";
-import { useProviderHealth } from "./providers/hooks/useGatewayConfig";
+import {
+  useGatewayConfig,
+  useProviderHealth,
+} from "./providers/hooks/useGatewayConfig";
 import { providerDisplayName } from "./providers/providerDisplayName";
 import { useAnalyticsOverview } from "./analytics/hooks/useAnalyticsOverview";
 
@@ -28,10 +31,14 @@ import PageHeader from "src/components/page-header";
 import MetricStrip from "src/components/metric-strip";
 import Section from "src/components/section";
 import PageErrorState from "./components/PageErrorState";
+import RequestLoggingOffBanner from "./components/RequestLoggingOffBanner";
 import GettingStartedCard from "./components/GettingStartedCard";
 import { useApiKeys } from "./keys/hooks/useApiKeys";
 import SvgColor from "src/components/svg-color";
 import StatusBadge from "src/components/status-badge/StatusBadge";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { resolveGatewayQuickstartUrl } from "./utils/gatewayUrl";
+import { GATEWAY_MONO } from "./utils/fonts";
 
 const QUICK_LINKS = [
   {
@@ -78,11 +85,15 @@ const QUICK_LINKS = [
 
 const GatewayOverviewSection = () => {
   const navigate = useNavigate();
+  const { isCloud } = useDeploymentMode();
   const { gateway, gatewayId, isLoading, error, refreshGateways } =
     useGatewayContext();
   const [copied, setCopied] = useState(false);
 
   const { data: providerHealth } = useProviderHealth(gatewayId);
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const now = useMemo(() => new Date().toISOString(), []);
   const dayAgo = useMemo(() => {
     const d = new Date();
@@ -185,7 +196,7 @@ const GatewayOverviewSection = () => {
   const errorRate = Number(val(overview?.error_rate) ?? 0);
 
   return (
-    <Box p={3}>
+    <Box sx={{ p: 3, pb: 9 }}>
       <PageHeader
         description="Route every LLM call through one endpoint, with fallbacks, caching, guardrails and budgets."
         title={gateway.name}
@@ -209,6 +220,11 @@ const GatewayOverviewSection = () => {
         }
       />
 
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        sx={{ mb: 3 }}
+      />
+
       <Section title="Gateway endpoint" variant="panel" sx={{ mb: 3 }}>
         <Stack
           direction="row"
@@ -218,7 +234,7 @@ const GatewayOverviewSection = () => {
           <Box sx={{ minWidth: 0 }}>
             <Typography
               sx={{
-                fontFamily: "monospace",
+                fontFamily: GATEWAY_MONO,
                 fontSize: 12,
                 color: "text.primary",
                 wordBreak: "break-all",
@@ -254,7 +270,7 @@ const GatewayOverviewSection = () => {
           <CodeBlock
             code={QUICKSTART_GATEWAY.snippets[0].code.replace(
               "https://gateway.futureagi.com/v1",
-              gateway.baseUrl || "https://gateway.futureagi.com/v1",
+              resolveGatewayQuickstartUrl(gateway.baseUrl, { isCloud }),
             )}
           />
           <Typography
@@ -331,7 +347,7 @@ const GatewayOverviewSection = () => {
                   <Iconify
                     icon={
                       healthCheckMutation.isPending
-                        ? "mdi:loading"
+                        ? "solar:refresh-linear"
                         : "solar:heart-pulse-linear"
                     }
                     width={16}

@@ -36,7 +36,13 @@ class SubgraphHandler(NodePortHandler):
         ports_data = data.get("ports", [])
         if not ref_graph_version:
             if ports_data:
-                _create_ports_from_fe_array(node, ports_data, skip_validation)
+                _create_ports_from_fe_array(
+                    node,
+                    ports_data,
+                    organization=organization,
+                    workspace=workspace,
+                    skip_validation=skip_validation,
+                )
             return
 
         input_mappings = data.get("input_mappings", [])
@@ -55,7 +61,13 @@ class SubgraphHandler(NodePortHandler):
         # Output ports
         if ports_data:
             _validate_subgraph_fe_ports(ports_data, ref_graph_version)
-            _create_ports_from_fe_array(node, ports_data, skip_validation)
+            _create_ports_from_fe_array(
+                node,
+                ports_data,
+                organization=organization,
+                workspace=workspace,
+                skip_validation=skip_validation,
+            )
         else:
             _create_subgraph_output_ports(node, ref_graph_version, skip_validation)
 

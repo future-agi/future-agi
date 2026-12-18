@@ -283,7 +283,7 @@ class TestGCPSignup:
 class TestTOTPSetup:
     path = "/accounts/2fa/totp/setup/"
 
-    def test_unexpected_value_error_gets_fixed_text(self, auth_client, user):
+    def test_unexpected_value_error_gets_fixed_text(self, signed_in_client, user):
         with (
             patch(
                 "accounts.views.two_factor_views.create_totp_device",
@@ -291,23 +291,26 @@ class TestTOTPSetup:
             ),
             capture_logs() as records,
         ):
-            response = auth_client.post(self.path)
+            response = signed_in_client.post(self.path)
 
         body = response.content.decode()
         assert response.status_code == 400
         assert "Could not complete the two-factor step." in body
         assert SYNTH_TOKEN not in body
         assert SYNTH_ADDRESS not in body
-        record = _assert_logged(records, "totp_setup_failed", "ValueError")
-        assert record["user_id"] == str(user.id)
+        from accounts.services.two_factor_challenge import hashed_user_id
 
-    def test_known_setup_message_still_reaches_the_caller(self, auth_client):
-        secret = auth_client.post(self.path).json()["secret"]
-        auth_client.post(
+        record = _assert_logged(records, "totp_setup_failed", "ValueError")
+        assert record["user_id_hash"] == hashed_user_id(user.id)
+        assert "user_id" not in record
+
+    def test_known_setup_message_still_reaches_the_caller(self, signed_in_client):
+        secret = signed_in_client.post(self.path).json()["secret"]
+        signed_in_client.post(
             "/accounts/2fa/totp/confirm/", {"code": pyotp.TOTP(secret).now()}
         )
 
-        response = auth_client.post(self.path)
+        response = signed_in_client.post(self.path)
 
         assert response.status_code == 400
         assert (
@@ -348,6 +351,9 @@ class TestPasskeyVerify:
         assert response.status_code == 400
         assert "Passkey verification failed." in body
         assert SYNTH_TOKEN not in body
+        from accounts.services.two_factor_challenge import hashed_user_id
+
         record = _assert_logged(records, "passkey_2fa_verification_failed")
-        assert record["user_id"] == str(user.id)
+        assert record["user_id_hash"] == hashed_user_id(user.id)
+        assert "user_id" not in record
         assert "error" not in record

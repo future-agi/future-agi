@@ -1,0 +1,760 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.anthology.com/portal/displayApi",
+    "sha256": "437e9b05929f61fa587c995ed1cff5a912f6bd43518d578beff4c3265d60ed43"
+  },
+  "tools": [
+    {
+      "name": "list_bb_courses",
+      "title": "List Blackboard Learn bb courses",
+      "description": "Retrieve a paginated list of bb courses from Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bb courses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bb_course",
+      "title": "Get Blackboard Learn bb course",
+      "description": "Fetch full details for one Blackboard Learn bb course by bb_course_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/courses/{bb_course_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bb_course_uid": {
+            "type": "string",
+            "description": "Blackboard Learn bb course identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "bb_course_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bb_course",
+      "title": "Create Blackboard Learn bb course",
+      "description": "Create a new bb course record in Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learn/api/public/v1/courses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Institutional course key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Course display title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bb_course",
+      "title": "Update Blackboard Learn bb course",
+      "description": "Update fields on an existing Blackboard Learn bb course.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/learn/api/public/v1/courses/{bb_course_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bb_course_uid": {
+            "type": "string",
+            "description": "Blackboard Learn bb course identifier"
+          },
+          "course_id": {
+            "type": "string",
+            "description": "Institutional course key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Course display title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "bb_course_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bb_course",
+      "title": "Delete Blackboard Learn bb course",
+      "description": "Permanently delete a bb course from Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/learn/api/public/v1/courses/{bb_course_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bb_course_uid": {
+            "type": "string",
+            "description": "Blackboard Learn bb course identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "bb_course_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gradebook_cols",
+      "title": "List Blackboard Learn gradebook cols",
+      "description": "Retrieve a paginated list of gradebook cols from Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/courses/{course_id}/gradebook/columns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gradebook cols per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gradebook_col",
+      "title": "Get Blackboard Learn gradebook col",
+      "description": "Fetch full details for one Blackboard Learn gradebook col by column_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/courses/{course_id}/gradebook/columns/{column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "column_id": {
+            "type": "string",
+            "description": "Blackboard Learn gradebook col identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gradebook_col",
+      "title": "Create Blackboard Learn gradebook col",
+      "description": "Create a new gradebook col record in Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learn/api/public/v1/courses/{course_id}/gradebook/columns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Graded exam or lab column title"
+          },
+          "score_possible": {
+            "type": "number",
+            "description": "Max points"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "name",
+          "score_possible"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gradebook_col",
+      "title": "Update Blackboard Learn gradebook col",
+      "description": "Update fields on an existing Blackboard Learn gradebook col.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/learn/api/public/v1/courses/{course_id}/gradebook/columns/{column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "column_id": {
+            "type": "string",
+            "description": "Blackboard Learn gradebook col identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Graded exam or lab column title"
+          },
+          "score_possible": {
+            "type": "number",
+            "description": "Max points"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gradebook_col",
+      "title": "Delete Blackboard Learn gradebook col",
+      "description": "Permanently delete a gradebook col from Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/learn/api/public/v1/courses/{course_id}/gradebook/columns/{column_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "column_id": {
+            "type": "string",
+            "description": "Blackboard Learn gradebook col identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "column_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_academic_terms",
+      "title": "List Blackboard Learn academic terms",
+      "description": "Retrieve a paginated list of academic terms from Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/terms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum academic terms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_academic_term",
+      "title": "Get Blackboard Learn academic term",
+      "description": "Fetch full details for one Blackboard Learn academic term by term_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/terms/{term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "term_id": {
+            "type": "string",
+            "description": "Blackboard Learn academic term identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_academic_term",
+      "title": "Create Blackboard Learn academic term",
+      "description": "Create a new academic term record in Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learn/api/public/v1/terms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Academic semester e.g. Fall 2026"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "SIS term code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "name",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_academic_term",
+      "title": "Delete Blackboard Learn academic term",
+      "description": "Permanently delete a academic term from Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/learn/api/public/v1/terms/{term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "term_id": {
+            "type": "string",
+            "description": "Blackboard Learn academic term identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_course_contents",
+      "title": "List Blackboard Learn course contents",
+      "description": "Retrieve a paginated list of course contents from Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/courses/{course_id}/contents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum course contents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_course_content",
+      "title": "Get Blackboard Learn course content",
+      "description": "Fetch full details for one Blackboard Learn course content by content_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/courses/{course_id}/contents/{content_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "content_id": {
+            "type": "string",
+            "description": "Blackboard Learn course content identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "content_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_course_content",
+      "title": "Create Blackboard Learn course content",
+      "description": "Create a new course content record in Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/learn/api/public/v1/courses/{course_id}/contents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Lecture folder or item title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_course_content",
+      "title": "Delete Blackboard Learn course content",
+      "description": "Permanently delete a course content from Blackboard Learn.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/learn/api/public/v1/courses/{course_id}/contents/{content_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Blackboard course ID"
+          },
+          "content_id": {
+            "type": "string",
+            "description": "Blackboard Learn course content identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "content_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_grade_attempt",
+      "title": "Grade Blackboard student attempt",
+      "description": "Record graded score and instructor comment on a Blackboard gradebook cell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/learn/api/public/v1/courses/{course_id}/gradebook/columns/{column_id}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Course ID"
+          },
+          "column_id": {
+            "type": "string",
+            "description": "Column ID"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Student user ID"
+          },
+          "score": {
+            "type": "number",
+            "description": "Earned grade score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id",
+          "column_id",
+          "user_id",
+          "score"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_attendance_records",
+      "title": "Fetch Blackboard attendance log",
+      "description": "Retrieve daily class attendance statuses for enrolled students.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/learn/api/public/v1/courses/{course_id}/meetings/attendance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "course_id": {
+            "type": "string",
+            "description": "Course ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://developer.anthology.com",
+        "required": [
+          "course_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

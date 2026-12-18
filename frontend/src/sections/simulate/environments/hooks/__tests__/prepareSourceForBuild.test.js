@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 
+import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
+
 const { prepareSourceForBuild, redactSource } = await import(
   "../prepareSourceForBuild"
 );
@@ -82,6 +84,18 @@ describe("prepareSourceForBuild", () => {
     });
     expect(JSON.stringify(draft)).not.toContain("sk-1");
     expect(credentialValues).toEqual({ OPENAI_API_KEY: "sk-1" });
+  });
+
+  it("sends a pasted multiline value as parsed and trims typed one-line values", async () => {
+    const pem = "-----BEGIN-----\nabc\n-----END-----\n";
+    const pasted = parseDotEnv(`PEM="${pem}"`);
+    expect(pasted.PEM).toBe(pem);
+    const { credentialValues } = await prepareSourceForBuild({
+      kind: "repo",
+      value: "acme/bot",
+      envValues: { ...pasted, TYPED_KEY: " sk-1 ", BLANK: "  \n " },
+    });
+    expect(credentialValues).toEqual({ PEM: pem, TYPED_KEY: "sk-1" });
   });
 
   it("has nothing to send when there are no credentials", async () => {

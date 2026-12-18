@@ -19,6 +19,7 @@ import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
+  TOOL_SHAPES_DOCS_HREF,
   factsOf,
   hostedConfigurationRows,
   identityRows,
@@ -27,12 +28,14 @@ import {
   storedAgentRows,
 } from "./definitionRows";
 import CodeCard from "./code/CodeCard";
+import AgentFlowSection from "./AgentFlowSection";
 import { ConnectTracesDrawer } from "./AgentNextSteps";
 import { observeProjectPath } from "./observeProject";
 import ParticipantsCard from "./ParticipantsCard";
 import ObservabilityToggle, {
   ObservabilityToggleSkeleton,
 } from "./ObservabilityToggle";
+import ToolBindingFlag from "./ToolBindingFlag";
 import AgentEnvValues from "./AgentEnvValues";
 import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
@@ -90,6 +93,7 @@ function DefinitionRow({ row }) {
                   height: 24,
                   display: "inline-flex",
                   alignItems: "center",
+                  gap: 0.5,
                   borderRadius: "4px",
                   bgcolor: "action.selected",
                 }}
@@ -104,6 +108,9 @@ function DefinitionRow({ row }) {
                 >
                   {item}
                 </Typography>
+                {row.flags?.[item] && (
+                  <ToolBindingFlag flag={row.flags[item]} />
+                )}
               </Box>
             ))}
           </Stack>
@@ -418,8 +425,12 @@ export default function AgentDefinitionTab() {
         </Typography>
         {isCode && (
           <CustomTooltip
-            show={!canEdit}
-            title="You don't have permission to link a project."
+            show={!canEdit || Boolean(agent?.managedByEnvironment)}
+            title={
+              agent?.managedByEnvironment
+                ? "An environment manages this agent; change it from there."
+                : "You don't have permission to link a project."
+            }
             size="small"
             arrow
           >
@@ -428,7 +439,7 @@ export default function AgentDefinitionTab() {
                 size="small"
                 variant="outlined"
                 color="inherit"
-                disabled={!canEdit}
+                disabled={!canEdit || Boolean(agent?.managedByEnvironment)}
                 onClick={() => setConnecting(true)}
               >
                 {traced
@@ -489,11 +500,16 @@ export default function AgentDefinitionTab() {
   // Prompt first, tools under it, everything else in one two-column table.
   const isPrompt = (row) => !!row.multiline;
   const isTools = (row) => String(row.label).startsWith("Tools");
+  const isFlow = (row) => !!row.flow;
   const promptRow = configRows.find(isPrompt);
+  const flowRow = configRows.find(isFlow);
   const toolsRow = configRows.find(isTools);
+  const flaggedToolsCount = Object.keys(toolsRow?.flags ?? {}).length;
   const seen = new Set();
   const detailRows = [
-    ...configRows.filter((row) => !isPrompt(row) && !isTools(row)),
+    ...configRows.filter(
+      (row) => !isPrompt(row) && !isTools(row) && !isFlow(row),
+    ),
     ...factRows(sourceRows(facts, { isCode })),
     // The name is the page title, so it isn't repeated here.
     ...factRows(identityRows(facts)).filter((row) => row.label !== "Name"),
@@ -539,9 +555,33 @@ export default function AgentDefinitionTab() {
           {configuration}
           {factsNote && <Note>{factsNote}</Note>}
           {promptRow && <PromptPanel row={promptRow} />}
+          {flowRow && (
+            <AgentFlowSection
+              key={versionId}
+              behaviour={flowRow.flow.behaviour}
+              gaps={flowRow.flow.gaps}
+              toolFlags={toolsRow?.flags}
+            />
+          )}
           {toolsRow && !isEmptyRow(toolsRow) && (
             <Box sx={{ mx: -1.5 }}>
               <DefinitionRow row={toolsRow} />
+              {flaggedToolsCount > 0 && (
+                <Note tone="warning">
+                  {flaggedToolsCount === 1
+                    ? "1 tool can't be bound to the test world. Builds that need it will stop at Validating environment."
+                    : `${flaggedToolsCount} tools can't be bound to the test world. Builds that need them will stop at Validating environment.`}{" "}
+                  <Link
+                    href={TOOL_SHAPES_DOCS_HREF}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    underline="hover"
+                    sx={{ fontWeight: 500 }}
+                  >
+                    Supported tool shapes
+                  </Link>
+                </Note>
+              )}
             </Box>
           )}
           {/* Every other field, as one dense two-column table. */}
@@ -606,7 +646,7 @@ export default function AgentDefinitionTab() {
           mode={traceMode}
           open={connecting}
           onClose={() => setConnecting(false)}
-          canEdit={canEdit}
+          canEdit={canEdit && !agent?.managedByEnvironment}
         />
       )}
     </Stack>

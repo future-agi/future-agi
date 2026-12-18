@@ -6,7 +6,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import (
     NotAuthenticated,
@@ -17,6 +17,7 @@ from rest_framework.exceptions import (
 )
 from rest_framework.permissions import IsAuthenticated
 
+from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
 from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.serializers.contracts import MODEL_HUB_TEXT_ERROR_RESPONSES
@@ -30,7 +31,8 @@ from model_hub.services.prompt_label import (
     label_event_actor_kind,
     record_label_changes,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.api_errors import ApiErrorCode
+from tfc.utils.base_viewset import BaseModelViewSetMixin, limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 prompt_label_errors = swagger_auto_schema(responses=MODEL_HUB_TEXT_ERROR_RESPONSES)
@@ -93,10 +95,22 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if isinstance(exc, NotAuthenticated):
             return self.gm.unauthorized_response()
         if isinstance(exc, PermissionDenied):
+            # The refusal of a caller with no workspace seat keeps the common
+            # envelope and its code, as on every other route
+            # (accounts.no_workspace_access).
+            if exc.get_codes() == NO_WORKSPACE_ACCESS_CODE:
+                return super().handle_exception(exc)
             return self.gm.forbidden_response(_exception_detail_to_text(exc.detail))
         if isinstance(exc, Http404):
             return self.gm.not_found("Prompt label resource not found")
         return super().handle_exception(exc)
+
+    def _duplicate_template_name_response(self):
+        return self.gm.custom_error_response(
+            status.HTTP_400_BAD_REQUEST,
+            "Multiple prompt templates match this name.",
+            code=ApiErrorCode.AMBIGUOUS_NAME.value,
+        )
 
     def perform_create(self, serializer):
         # Create custom label in caller's org
@@ -217,14 +231,21 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not name:
             return self.gm.bad_request("'name' is required")
 
-        template = get_object_or_404(
-            PromptTemplate.objects.filter(
-                name__exact=name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
+        organization = getattr(request, "organization", None)
+        try:
+            template = get_object_or_404(
+                limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        name__exact=name,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
+                )
             )
-        )
+        except PromptTemplate.MultipleObjectsReturned:
+            return self._duplicate_template_name_response()
 
         base_qs = PromptVersion.objects.filter(
             original_template=template,
@@ -387,14 +408,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         # Lock the parent template row so two set-default calls on one template
         # cannot each clear the other's default and leave two defaults.
-        template = get_object_or_404(
-            PromptTemplate.objects.filter(
-                name__exact=template_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
-            ).select_for_update(of=("self",))
-        )
+        try:
+            template = get_object_or_404(
+                PromptTemplate.objects.filter(
+                    name__exact=template_name,
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                    deleted=False,
+                ).select_for_update(of=("self",))
+            )
+        except PromptTemplate.MultipleObjectsReturned:
+            return self._duplicate_template_name_response()
 
         try:
             version_obj = PromptVersion.objects.get(
@@ -432,27 +456,36 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not template_name and not template_id:
             return self.gm.bad_request("'template_name' or 'template_id' is required")
 
-        tpl_qs = PromptTemplate.objects.filter(
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
-            deleted=False,
+        organization = getattr(request, "organization", None)
+        tpl_qs = limit_to_readable_workspace(
+            PromptTemplate.objects.filter(
+                organization=organization,
+                deleted=False,
+            ),
+            request,
+            organization=organization,
         )
         if template_id:
             template = get_object_or_404(tpl_qs, id=template_id)
         else:
-            template = get_object_or_404(tpl_qs, name__exact=template_name)
+            try:
+                template = get_object_or_404(tpl_qs, name__exact=template_name)
+            except PromptTemplate.MultipleObjectsReturned:
+                return self._duplicate_template_name_response()
 
         versions = PromptVersion.objects.filter(
             original_template=template,
-            original_template__organization=getattr(request, "organization", None)
-            or request.user.organization,
+            original_template__organization=organization,
             deleted=False,
         ).order_by("created_at")
-        allowed_label_filter = Q(
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
-            workspace=request.workspace,
-        ) | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value)
+        org_label_q = (
+            Q(organization=organization)
+            if getattr(request, "workspace", None) is None
+            else Q(organization=organization, workspace=request.workspace)
+        )
+        allowed_label_filter = org_label_q | Q(
+            organization__isnull=True, type=LabelTypeChoices.SYSTEM.value
+        )
         data = [
             {
                 "version": v.template_version,

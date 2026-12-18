@@ -132,9 +132,10 @@ func TestKeyPolicyEnforcementActualWire(t *testing.T) {
 							}
 						}
 						if blocked {
+							blocker := "block"
 							found := false
 							for _, r := range audit.results {
-								if r.PolicyID == "block" && r.Outcome == "blocked" {
+								if r.PolicyID == blocker && r.Outcome == "blocked" {
 									found = true
 								}
 							}

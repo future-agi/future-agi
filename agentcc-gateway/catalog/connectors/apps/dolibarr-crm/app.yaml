@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dolibarr-crm"
+version: "1.0.0"
+name: "Dolibarr CRM"
+description: "Open-source SMB CRM module managing third-party customer records, prospects, and proposals."
+vendor:
+  name: "Dolibarr Foundation"
+  domains:
+    - "dolibarr.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-crm"
+  - "smb-crm"
+  - "sales"
+tags:
+  - "dolibarr"
+  - "third-parties"
+  - "proposals"
+  - "open-source"
+docsUrl: "https://wiki.dolibarr.org/index.php/Module_Web_Services_API_REST"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://wiki.dolibarr.org/index.php/Module_Web_Services_API_REST"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -36,10 +36,13 @@ import useSimulationAccess from "../../hooks/useSimulationAccess";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import SourceReviewPanel from "./SourceReviewPanel";
 import { ProposalDrawerFrame } from "./ProposalsDrawer";
+import { BUILD_STATUS } from "../../myEnvironments.constants";
 import AddSourceMenu from "./AddSourceMenu";
 import KnowledgeBasePicker from "./KnowledgeBasePicker";
 import SourcesTable from "./SourcesTable";
 import {
+  isKbFileMissing,
+  KB_FILE_MISSING_COPY,
   missingSnapshotMessage,
   overUploadLimit,
   POLICY_LABEL,
@@ -70,7 +73,10 @@ export default function SourcesSection({ env, locked }) {
   const create = useCreateSourceReview();
   const summary = useEnvironmentSources(env.id);
   const capabilities = useSourceCapabilities(env.id);
-  const off = uploadOff(capabilities.data);
+  const off = uploadOff(
+    capabilities.data,
+    env.buildStatus === BUILD_STATUS.FAILED,
+  );
   const reduceMotion = usePrefersReducedMotion();
   const { data: activeReview } = useEnvironmentSourceReview(reviewId);
   const acceptedReview =
@@ -264,6 +270,38 @@ export default function SourcesSection({ env, locked }) {
               </span>
             </Tooltip>
           )}
+          {/* Up here, not in the body: its hidden file input would keep the header's line on an empty card. */}
+          {writable && (
+            <AddSourceMenu
+              anchorEl={anchor}
+              onClose={() => setAnchor(null)}
+              limits={
+                capabilities.data?.upload && {
+                  ...capabilities.data.upload,
+                  formats: BUILD_FILES_ACCEPT.split(",").map((extension) =>
+                    extension.slice(1),
+                  ),
+                }
+              }
+              onAddFiles={(files) => {
+                const errorText = overUploadLimit(
+                  files,
+                  capabilities.data?.upload,
+                );
+                if (errorText) {
+                  setLimitError(errorText);
+                  return;
+                }
+                begin();
+                sources.uploads.add(files);
+              }}
+              onAddKb={
+                capabilities.data?.knowledge_base?.enabled
+                  ? () => setKbOpen(true)
+                  : undefined
+              }
+            />
+          )}
         </Stack>
       }
     >
@@ -307,34 +345,6 @@ export default function SourcesSection({ env, locked }) {
         sources={sourceRows}
         generation={generation}
       />
-      {writable && (
-        <AddSourceMenu
-          anchorEl={anchor}
-          onClose={() => setAnchor(null)}
-          limits={
-            capabilities.data?.upload && {
-              ...capabilities.data.upload,
-              formats: BUILD_FILES_ACCEPT.split(",").map((extension) =>
-                extension.slice(1),
-              ),
-            }
-          }
-          onAddFiles={(files) => {
-            const errorText = overUploadLimit(files, capabilities.data?.upload);
-            if (errorText) {
-              setLimitError(errorText);
-              return;
-            }
-            begin();
-            sources.uploads.add(files);
-          }}
-          onAddKb={
-            capabilities.data?.knowledge_base?.enabled
-              ? () => setKbOpen(true)
-              : undefined
-          }
-        />
-      )}
       {kbOpen && (
         <KnowledgeBasePicker
           envId={env.id}
@@ -447,7 +457,24 @@ export default function SourcesSection({ env, locked }) {
                 Reading {item.label}…
               </Typography>
             ))}
-            {create.isError ? (
+            {create.isError && isKbFileMissing(create.error) ? (
+              <Alert
+                severity="error"
+                action={
+                  <Button
+                    onClick={() => {
+                      create.reset();
+                      closeReview();
+                      setKbOpen(true);
+                    }}
+                  >
+                    {KB_FILE_MISSING_COPY.chooseAnother}
+                  </Button>
+                }
+              >
+                {KB_FILE_MISSING_COPY.message(sources.knowledge, create.error)}
+              </Alert>
+            ) : create.isError ? (
               <Alert
                 severity="error"
                 action={
@@ -524,6 +551,9 @@ export default function SourcesSection({ env, locked }) {
   );
 }
 SourcesSection.propTypes = {
-  env: PropTypes.shape({ id: PropTypes.string.isRequired }).isRequired,
+  env: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    buildStatus: PropTypes.string,
+  }).isRequired,
   locked: PropTypes.bool,
 };
