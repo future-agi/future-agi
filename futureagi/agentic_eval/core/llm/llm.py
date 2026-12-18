@@ -671,6 +671,160 @@ class LLM:
             return False
         return DeploymentMode.is_ee() and is_managed_model(model or self.model_name)
 
+    def _resolve_org_byok_gateway_headers(self) -> dict[str, str] | None:
+        """Build headers for routing an org BYOK call through the AI Gateway.
+
+        Covers both key stores:
+        * AI Gateway > Providers BYOK rows (routed natively via org provider config)
+        * Settings > AI Providers keys (passed per-request via X-Agentcc-Provider-Key
+          over the internal gateway URL using the org-bound platform key)
+        """
+        org_id = getattr(self, "org_id", None)
+        if not org_id:
+            return None
+        from agentcc.services.platform_key import (
+            build_platform_gateway_headers,
+            extract_plain_provider_key,
+        )
+
+        plain_key = extract_plain_provider_key(getattr(self, "api_key", None))
+        has_gw_byok = False
+        gw_plain_key: str | None = None
+        provider = getattr(self, "provider", None)
+        if provider:
+            try:
+                from model_hub.services.gateway_provider_keys import (
+                    lookup_gateway_provider_credential,
+                )
+
+                gw_plain_key, gw_cfg = lookup_gateway_provider_credential(
+                    org_id,
+                    provider,
+                    workspace_id=getattr(self, "workspace_id", None),
+                )
+                has_gw_byok = bool(gw_plain_key or gw_cfg)
+            except Exception:
+                has_gw_byok = False
+
+        if not has_gw_byok and not plain_key:
+            return None
+
+        # Send the per-request provider key header when using a Settings/direct key
+        # (not already backed by an identical Gateway BYOK provider row).
+        header_provider_key: str | None = None
+        if plain_key and (not has_gw_byok or (gw_plain_key and plain_key != gw_plain_key)):
+            header_provider_key = plain_key
+
+        cfg = self.config if isinstance(getattr(self, "config", None), dict) else {}
+        source = str(cfg.get("source") or ("eval_judge" if getattr(self, "is_judge", False) else "platform_llm"))
+        return build_platform_gateway_headers(
+            organization_id=org_id,
+            source=source,
+            workspace_id=getattr(self, "workspace_id", None),
+            run_type=cfg.get("run_type"),
+            template_id=cfg.get("template_id"),
+            dataset_id=cfg.get("dataset_id"),
+            run_id=cfg.get("run_id") or cfg.get("experiment_id"),
+            provider_api_key=header_provider_key,
+            provider=provider,
+        )
+
+    def _try_org_byok_gateway_completion(
+        self,
+        payload: dict,
+        tools: list | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> Any | None:
+        """Route a BYOK LLM call through the org's AI Gateway with its platform key."""
+        org_id = getattr(self, "org_id", None)
+        if not org_id:
+            return None
+        extra_headers = self._resolve_org_byok_gateway_headers()
+        if extra_headers is None:
+            return None
+        from agentcc.services.platform_key import (
+            get_org_gateway_client,
+            is_gateway_policy_refusal,
+        )
+
+        client_pair = get_org_gateway_client(org_id, async_client=False)
+        if client_pair is None:
+            return None
+        gateway_client, _ = client_pair
+
+        kwargs = self._build_gateway_request_kwargs(
+            payload=payload,
+            extra_headers=extra_headers,
+        )
+        if tools:
+            kwargs["tools"] = tools
+        if deadline_monotonic is not None:
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise GatewayDeadlineExceeded("gateway completion deadline exceeded")
+            kwargs["timeout"] = remaining
+
+        try:
+            return gateway_client.chat.completions.create(**kwargs)
+        except Exception as gw_err:
+            if is_gateway_policy_refusal(gw_err):
+                raise
+            logger.warning(
+                "org_byok_gateway_fallback",
+                error_type=type(gw_err).__name__,
+                model=payload.get("model", self.model_name),
+                organization_id=str(org_id),
+            )
+            return None
+
+    async def _try_org_byok_gateway_completion_async(
+        self,
+        payload: dict,
+        tools: list | None = None,
+    ) -> Any | None:
+        """Async twin of ``_try_org_byok_gateway_completion``."""
+        org_id = getattr(self, "org_id", None)
+        if not org_id:
+            return None
+        from asgiref.sync import sync_to_async
+
+        extra_headers = await sync_to_async(
+            self._resolve_org_byok_gateway_headers, thread_sensitive=True
+        )()
+        if extra_headers is None:
+            return None
+        from agentcc.services.platform_key import (
+            get_org_gateway_client,
+            is_gateway_policy_refusal,
+        )
+
+        client_pair = await sync_to_async(
+            get_org_gateway_client, thread_sensitive=True
+        )(org_id, async_client=True)
+        if client_pair is None:
+            return None
+        gateway_client, _ = client_pair
+
+        kwargs = self._build_gateway_request_kwargs(
+            payload=payload,
+            extra_headers=extra_headers,
+        )
+        if tools:
+            kwargs["tools"] = tools
+
+        try:
+            return await gateway_client.chat.completions.create(**kwargs)
+        except Exception as gw_err:
+            if is_gateway_policy_refusal(gw_err):
+                raise
+            logger.warning(
+                "org_byok_async_gateway_fallback",
+                error_type=type(gw_err).__name__,
+                model=payload.get("model", self.model_name),
+                organization_id=str(org_id),
+            )
+            return None
+
     def _try_gateway_completion(
         self,
         payload: dict,
@@ -707,9 +861,11 @@ class LLM:
                 payload, tools=tools, deadline_monotonic=deadline_monotonic
             )
 
-        if not getattr(self, "_gateway_client", None):
-            return None
         if getattr(self, "api_key", None):
+            return self._try_org_byok_gateway_completion(
+                payload, tools=tools, deadline_monotonic=deadline_monotonic
+            )
+        if not getattr(self, "_gateway_client", None):
             return None
 
         extra_headers = {}
@@ -883,9 +1039,11 @@ class LLM:
         if managed_response is not None:
             return managed_response
 
-        if not getattr(self, "_async_gateway_client", None):
-            return None
         if getattr(self, "api_key", None):
+            return await self._try_org_byok_gateway_completion_async(
+                payload, tools=tools
+            )
+        if not getattr(self, "_async_gateway_client", None):
             return None
 
         extra_headers = {}

@@ -130,6 +130,146 @@ class LLMHandler(BaseModelHandler):
             return await self._regular_execution_async(payload, start_time)
 
     # -------------------------------------------------------------------------
+    # Org-Bound AI Gateway Routing (BYOK: Settings > AI Providers & Gateway BYOK)
+    # -------------------------------------------------------------------------
+
+    def _should_route_through_org_gateway(self, payload: dict[str, Any]) -> bool:
+        if not self.context.organization_id:
+            return False
+        if self._is_custom_model(payload):
+            return False
+        if self.context.uses_gateway_provider_key:
+            return True
+        if self.context.uses_saved_provider_key:
+            from agentcc.services.platform_key import extract_plain_provider_key
+
+            return extract_plain_provider_key(self.context.api_key) is not None
+        return False
+
+    def _gateway_extra_headers(self) -> dict[str, str]:
+        from agentcc.services.platform_key import (
+            build_platform_gateway_headers,
+            extract_plain_provider_key,
+        )
+
+        # Settings > AI Providers keys are sent over the internal URL via the
+        # per-request provider key header; Gateway BYOK rows already live in the
+        # gateway's org provider config so no raw key needs to cross the wire.
+        provider_api_key = None
+        if (
+            self.context.uses_saved_provider_key
+            and not self.context.uses_gateway_provider_key
+        ):
+            provider_api_key = extract_plain_provider_key(self.context.api_key)
+
+        source = self.context.source
+        if not source:
+            if self.context.run_type == "run_prompt" and self.context.template_id:
+                source = "prompt_playground"
+            else:
+                source = "run_prompt"
+
+        return build_platform_gateway_headers(
+            organization_id=self.context.organization_id,
+            source=source,
+            workspace_id=self.context.workspace_id,
+            run_type=self.context.run_type,
+            template_id=self.context.template_id,
+            dataset_id=self.context.dataset_id,
+            run_id=self.context.run_id,
+            provider_api_key=provider_api_key,
+            provider=self.context.provider,
+        )
+
+    def _build_gateway_kwargs(
+        self, payload: dict[str, Any], *, stream: bool = False
+    ) -> dict[str, Any]:
+        allowed = (
+            "model",
+            "messages",
+            "temperature",
+            "max_tokens",
+            "top_p",
+            "frequency_penalty",
+            "presence_penalty",
+            "response_format",
+            "tools",
+            "tool_choice",
+        )
+        kwargs: dict[str, Any] = {
+            k: payload[k] for k in allowed if k in payload and payload[k] is not None
+        }
+        if stream:
+            kwargs["stream"] = True
+            kwargs["stream_options"] = {"include_usage": True}
+        kwargs["extra_headers"] = self._gateway_extra_headers()
+        return kwargs
+
+    def _try_gateway_completion(
+        self, payload: dict[str, Any], *, stream: bool = False
+    ) -> Any:
+        if not self._should_route_through_org_gateway(payload):
+            return None
+        from agentcc.services.platform_key import (
+            get_org_gateway_client,
+            is_gateway_policy_refusal,
+        )
+
+        client_pair = get_org_gateway_client(
+            self.context.organization_id, async_client=False
+        )
+        if client_pair is None:
+            return None
+        client, _ = client_pair
+        try:
+            return client.chat.completions.create(
+                **self._build_gateway_kwargs(payload, stream=stream)
+            )
+        except Exception as gw_err:
+            if is_gateway_policy_refusal(gw_err):
+                raise
+            logger.warning(
+                "run_prompt_gateway_fallback",
+                error_type=type(gw_err).__name__,
+                model=payload.get("model"),
+                organization_id=str(self.context.organization_id),
+                stream=stream,
+            )
+            return None
+
+    async def _try_gateway_completion_async(
+        self, payload: dict[str, Any], *, stream: bool = False
+    ) -> Any:
+        if not self._should_route_through_org_gateway(payload):
+            return None
+        from agentcc.services.platform_key import (
+            get_org_gateway_client,
+            is_gateway_policy_refusal,
+        )
+
+        client_pair = await sync_to_async(
+            get_org_gateway_client, thread_sensitive=True
+        )(self.context.organization_id, async_client=True)
+        if client_pair is None:
+            return None
+        client, _ = client_pair
+        try:
+            return await client.chat.completions.create(
+                **self._build_gateway_kwargs(payload, stream=stream)
+            )
+        except Exception as gw_err:
+            if is_gateway_policy_refusal(gw_err):
+                raise
+            logger.warning(
+                "run_prompt_async_gateway_fallback",
+                error_type=type(gw_err).__name__,
+                model=payload.get("model"),
+                organization_id=str(self.context.organization_id),
+                stream=stream,
+            )
+            return None
+
+    # -------------------------------------------------------------------------
     # Regular (Non-Streaming) Execution
     # -------------------------------------------------------------------------
 
@@ -150,14 +290,17 @@ class LLMHandler(BaseModelHandler):
         if self._is_custom_model(payload):
             return self._execute_custom_model(payload, start_time)
 
-        response = None
-        with (
-            litellm_try_except(),
-            guarded_litellm_client(
-                payload, provider=self.context.provider
-            ) as client_kwargs,
-        ):
-            response = litellm.completion(**payload, drop_params=True, **client_kwargs)
+        response = self._try_gateway_completion(payload, stream=False)
+        if response is None:
+            with (
+                litellm_try_except(),
+                guarded_litellm_client(
+                    payload, provider=self.context.provider
+                ) as client_kwargs,
+            ):
+                response = litellm.completion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")
@@ -213,13 +356,15 @@ class LLMHandler(BaseModelHandler):
 
         # Note: litellm_try_except is a sync context manager, but we wrap just the call
         # since acompletion is atomic. For proper error handling, catch litellm exceptions.
-        with litellm_try_except():
-            async with async_guarded_litellm_client(
-                payload, provider=self.context.provider
-            ) as client_kwargs:
-                response = await litellm.acompletion(
-                    **payload, drop_params=True, **client_kwargs
-                )
+        response = await self._try_gateway_completion_async(payload, stream=False)
+        if response is None:
+            with litellm_try_except():
+                async with async_guarded_litellm_client(
+                    payload, provider=self.context.provider
+                ) as client_kwargs:
+                    response = await litellm.acompletion(
+                        **payload, drop_params=True, **client_kwargs
+                    )
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")
@@ -300,14 +445,15 @@ class LLMHandler(BaseModelHandler):
 
         guard_stack = ExitStack()
         try:
-            client_kwargs = guard_stack.enter_context(
-                guarded_litellm_client(payload, provider=self.context.provider)
-            )
-            response = None
-            with litellm_try_except():
-                response = litellm.completion(
-                    **payload, drop_params=True, **client_kwargs
+            response = self._try_gateway_completion(payload, stream=True)
+            if response is None:
+                client_kwargs = guard_stack.enter_context(
+                    guarded_litellm_client(payload, provider=self.context.provider)
                 )
+                with litellm_try_except():
+                    response = litellm.completion(
+                        **payload, drop_params=True, **client_kwargs
+                    )
 
             for i, chunk in enumerate(response):
                 # Check for stop signal
@@ -455,12 +601,14 @@ class LLMHandler(BaseModelHandler):
 
         guard_stack = AsyncExitStack()
         try:
-            client_kwargs = await guard_stack.enter_async_context(
-                async_guarded_litellm_client(payload, provider=self.context.provider)
-            )
-            response = await litellm.acompletion(
-                **payload, drop_params=True, **client_kwargs
-            )
+            response = await self._try_gateway_completion_async(payload, stream=True)
+            if response is None:
+                client_kwargs = await guard_stack.enter_async_context(
+                    async_guarded_litellm_client(payload, provider=self.context.provider)
+                )
+                response = await litellm.acompletion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
             async for chunk in response:
                 i += 1

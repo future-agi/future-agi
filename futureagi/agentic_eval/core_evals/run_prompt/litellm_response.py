@@ -161,6 +161,9 @@ class RunPrompt:
         ws_manager=None,
         run_prompt_config=None,
         workspace_id=None,
+        dataset_id=None,
+        run_id=None,
+        source=None,
     ):
         self.model = model
         self.messages = messages
@@ -199,6 +202,39 @@ class RunPrompt:
         self.organization_id = organization_id
         self.workspace_id = workspace_id
         self.ws_manager = ws_manager
+        self.dataset_id = (
+            str(dataset_id)
+            if dataset_id is not None
+            else (
+                str(self.run_prompt_config["dataset_id"])
+                if self.run_prompt_config.get("dataset_id")
+                else None
+            )
+        )
+        self.run_id = (
+            str(run_id)
+            if run_id is not None
+            else (
+                str(
+                    self.run_prompt_config.get("run_id")
+                    or self.run_prompt_config.get("experiment_id")
+                )
+                if (
+                    self.run_prompt_config.get("run_id")
+                    or self.run_prompt_config.get("experiment_id")
+                )
+                else None
+            )
+        )
+        self.source = (
+            str(source)
+            if source is not None
+            else (
+                str(self.run_prompt_config["source"])
+                if self.run_prompt_config.get("source")
+                else None
+            )
+        )
 
         # Extract reasoning parameters from run_prompt_config
         # Note: Config can have either camelCase (from frontend/DB) or snake_case (from converted requests)
@@ -3340,6 +3376,9 @@ class RunPrompt:
                 api_key=api_key,
             )
             context.uses_saved_provider_key = key_entry is not None
+            context.uses_gateway_provider_key = bool(
+                getattr(model_manager, "uses_gateway_provider_key", False)
+            )
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3461,6 +3500,9 @@ class RunPrompt:
                 api_key=api_key,
             )
             context.uses_saved_provider_key = key_entry is not None
+            context.uses_gateway_provider_key = bool(
+                getattr(model_manager, "uses_gateway_provider_key", False)
+            )
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
