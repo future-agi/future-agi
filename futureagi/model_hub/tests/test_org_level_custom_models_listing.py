@@ -45,11 +45,12 @@ EDIT_URL = "/model-hub/custom_models/edit/"
 DELETE_URL = "/model-hub/custom_models/delete/"
 
 TEST_PASSWORD = "Synthetic-Password-123!"
-ORG_OPENAI_CRED = "synth-org-openai-cred-alpha9876"
+# The last four characters of each fake key below hold a letter outside a-f.
+ORG_OPENAI_CRED = "synth-org-openai-cred-alpha9q76"
 ORG_CUSTOM_URL = "https://org-endpoint.example/v1/chat?token=org-query-secret-7777"
-ORG_CUSTOM_TOKEN = "Bearer org-custom-header-token-4321"
-ORG_PROVIDER_KEY = "synth-org-provider-key-charlie5678"
-WS_PROVIDER_KEY = "synth-ws-provider-key-echo6543"
+ORG_CUSTOM_TOKEN = "Bearer org-custom-header-token-4k21"
+ORG_PROVIDER_KEY = "synth-org-provider-key-charlie5w78"
+WS_PROVIDER_KEY = "synth-ws-provider-key-echo6m43"
 WS_OPENAI_CRED = "synth-ws-openai-cred-bravo1234"
 FOREIGN_ORG_CRED = "synth-foreign-org-cred-zulu8888"
 
@@ -397,21 +398,23 @@ def org_model_env():
 
 
 def _assert_no_org_credentials_in_payload(payload) -> None:
-    # A fragment must hold a letter or a dash: the ids in a payload are random
-    # hex, and a bare run of digits turns up in them by chance.
+    # The reply is masked to the last four characters of a key, so those four
+    # are what must not appear. Each key's last four hold a letter outside a-f
+    # (see the constants above): the ids in a payload are random hex and
+    # timestamps, and a tail of hex digits turns up in them by chance.
     serialized = json.dumps(payload)
     for secret_fragment in (
         ORG_OPENAI_CRED,
-        ORG_OPENAI_CRED[-8:],
+        ORG_OPENAI_CRED[-4:],
         ORG_CUSTOM_URL,
         "org-endpoint.example",
         "org-query-secret-7777",
         ORG_CUSTOM_TOKEN,
-        "token-4321",
+        ORG_CUSTOM_TOKEN[-4:],
         ORG_PROVIDER_KEY,
-        ORG_PROVIDER_KEY[-8:],
+        ORG_PROVIDER_KEY[-4:],
         WS_PROVIDER_KEY,
-        WS_PROVIDER_KEY[-8:],
+        WS_PROVIDER_KEY[-4:],
         "******",
         "********",
     ):
