@@ -5,7 +5,6 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from types import SimpleNamespace
-from typing import Any
 
 import structlog
 
@@ -37,7 +36,6 @@ from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
 )
-from evaluations.usage_step import log_unreadable_step
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -73,7 +71,6 @@ from model_hub.serializers.eval_runner import (
 )
 from model_hub.services import eval_template_audit
 from model_hub.services.eval_template_audit import audit_eval_template_change
-from model_hub.services.row_failures import EVALUATION_FAILED_MESSAGE  # noqa: E402
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,
     read_evaluation_column_types,
@@ -97,7 +94,6 @@ from tfc.middleware.workspace_context import get_current_workspace
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import no_workspace_q
-from tfc.utils.default_on import on_unless_turned_off
 from tfc.utils.error_codes import (
     UsageLimitDeclined,
     get_error_for_api_status,
