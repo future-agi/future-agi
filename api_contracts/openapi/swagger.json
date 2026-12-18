@@ -205833,6 +205833,12 @@
                     "type": "string",
                     "maxLength": 200,
                     "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1
                 }
             }
         },
@@ -206012,7 +206018,9 @@
                     "title": "Dedupe",
                     "type": "string",
                     "enum": [
-                        "none"
+                        "none",
+                        "source_session_id",
+                        "source_trace_id"
                     ]
                 }
             }
@@ -206118,6 +206126,16 @@
                     "items": {
                         "$ref": "#/definitions/DatasetImportTraceLink"
                     }
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -206241,6 +206259,29 @@
                 }
             }
         },
+        "DatasetImportSkippedItem": {
+            "required": [
+                "temp_id"
+            ],
+            "type": "object",
+            "properties": {
+                "temp_id": {
+                    "title": "Temp id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "session_id": {
+                    "title": "Session id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "DatasetImportPreviewResult": {
             "required": [
                 "columns"
@@ -206274,6 +206315,12 @@
                 },
                 "v1": {
                     "$ref": "#/definitions/DatasetImportNewDataset"
+                },
+                "skipped": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetImportSkippedItem"
+                    }
                 },
                 "estimate": {
                     "title": "Estimate",
@@ -206391,6 +206438,11 @@
                         },
                         "matched": {
                             "title": "Matched",
+                            "type": "integer",
+                            "minimum": 0
+                        },
+                        "skipped_duplicates": {
+                            "title": "Skipped duplicates",
                             "type": "integer",
                             "minimum": 0
                         }

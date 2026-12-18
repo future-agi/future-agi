@@ -14605,6 +14605,8 @@ export type ImportRequestApiDedupe =
 
 export const ImportRequestApiDedupe = {
   none: "none",
+  source_session_id: "source_session_id",
+  source_trace_id: "source_trace_id",
 } as const;
 
 export type SourceApiKind = (typeof SourceApiKind)[keyof typeof SourceApiKind];
@@ -14713,6 +14715,11 @@ export interface NewTargetApi {
    * @maxLength 200
    */
   name: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  kind?: string;
 }
 
 export interface TargetApi {
@@ -14822,6 +14829,10 @@ export interface DatasetImportPreviewItemApi {
   /** @minLength 1 */
   row_label?: string;
   traces?: DatasetImportTraceLinkApi[];
+  /** @minLength 1 */
+  session_id?: string;
+  /** @minLength 1 */
+  trace_id?: string;
 }
 
 export interface DatasetImportUnmatchedItemsApi {
@@ -14863,6 +14874,15 @@ export interface DatasetImportNewDatasetApi {
   note: string;
 }
 
+export interface DatasetImportSkippedItemApi {
+  /** @minLength 1 */
+  temp_id: string;
+  /** @minLength 1 */
+  session_id?: string;
+  /** @minLength 1 */
+  trace_id?: string;
+}
+
 export type DatasetImportPreviewResultApiEstimate =
   (typeof DatasetImportPreviewResultApiEstimate)[keyof typeof DatasetImportPreviewResultApiEstimate];
 
@@ -14889,6 +14909,7 @@ export interface DatasetImportPreviewResultApi {
   total?: number;
   summary?: DatasetImportPreviewSummaryApi;
   v1?: DatasetImportNewDatasetApi;
+  skipped?: DatasetImportSkippedItemApi[];
   estimate?: DatasetImportPreviewResultApiEstimate;
   supported_basis?: DatasetImportPreviewResultApiSupportedBasisItem[];
 }
@@ -14920,6 +14941,8 @@ export type DatasetImportJobResultApiResult = {
   rows_updated?: number;
   /** @minimum 0 */
   matched?: number;
+  /** @minimum 0 */
+  skipped_duplicates?: number;
 };
 
 export interface DatasetImportJobResultApi {
