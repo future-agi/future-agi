@@ -1,3 +1,4 @@
+import ctypes
 import json
 import threading
 import time
@@ -272,6 +273,7 @@ def _run_composite_eval(
     eval_config=None,
     *,
     organization=None,
+    timeout_seconds: float | None = None,
 ):
     """Execute a composite eval template via the shared synchronous composite runner.
 
@@ -313,22 +315,32 @@ def _run_composite_eval(
         else:
             _engine_runtime_config = dict(eval_config)
 
+    deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    )
+    remaining = _remaining_timeout(deadline)
     start_time = time.time()
     try:
-        outcome = execute_composite_children_sync(
-            parent=eval_template,
-            child_links=child_links,
-            mapping=dict(inputs) if inputs else {},
-            config=_engine_runtime_config,
-            org=organization,
-            workspace=workspace,
-            model=model,
-            source="standalone_v2",
-            prepared_children=prepared_children,
+        outcome = _run_eval_with_timeout(
+            lambda _unused: execute_composite_children_sync(
+                parent=eval_template,
+                child_links=child_links,
+                mapping=dict(inputs) if inputs else {},
+                config=_engine_runtime_config,
+                org=organization,
+                workspace=workspace,
+                model=model,
+                source="standalone_v2",
+                prepared_children=prepared_children,
+            ),
+            None,
+            remaining,
         )
-    except (EvaluationDenied, StandaloneEvalRequestError):
+    except (EvaluationDenied, StandaloneEvalRequestError, TimeoutError):
         raise
     except Exception as e:
+        if _is_timeout_exception(e):
+            raise TimeoutError("Evaluation timed out.") from e
         logger.error(
             "standalone_composite_eval_failed",
             user_id=str(user.id),
@@ -336,6 +348,7 @@ def _run_composite_eval(
             exception_traceback=sanitized_exception_traceback(e),
         )
         raise StandaloneEvaluationError(e) from e
+    _remaining_timeout(deadline)
 
     runtime_ms = int((time.time() - start_time) * 1000)
     if (
@@ -525,6 +538,29 @@ def _is_timeout_exception(exc: BaseException) -> bool:
     return False
 
 
+def _remaining_timeout(deadline: float | None) -> float | None:
+    """Return remaining seconds until ``deadline`` or raise ``TimeoutError``."""
+    if deadline is None:
+        return None
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Evaluation exceeded synchronous timeout.")
+    return remaining
+
+
+def _cancel_worker_thread(worker: threading.Thread, join_budget: float = 0.5) -> None:
+    """Interrupt a timed-out worker thread with ``TimeoutError`` and join it."""
+    ident = worker.ident
+    if ident is None or not worker.is_alive():
+        return
+    stop_at = time.monotonic() + join_budget
+    while worker.is_alive() and time.monotonic() < stop_at:
+        ctypes.pythonapi.PyThreadState_SetAsyncExc(
+            ctypes.c_ulong(ident), ctypes.py_object(TimeoutError)
+        )
+        worker.join(timeout=0.02)
+
+
 def _run_eval_with_timeout(
     eval_fn: Any, eval_request: Any, timeout_seconds: float | None
 ) -> Any:
@@ -535,22 +571,34 @@ def _run_eval_with_timeout(
         raise TimeoutError("Evaluation exceeded synchronous timeout.")
 
     done = threading.Event()
+    cancelled = threading.Event()
     outcome: dict[str, Any] = {}
 
     def _worker() -> None:
-        from django.db import close_old_connections
+        try:
+            from django.db import close_old_connections
+        except Exception:  # noqa: BLE001 - optional outside Django
+            close_old_connections = None
 
         try:
-            outcome["result"] = eval_fn(eval_request)
+            if cancelled.is_set():
+                return
+            result = eval_fn(eval_request)
+            if not cancelled.is_set():
+                outcome["result"] = result
         except BaseException as exc:  # noqa: BLE001 - propagated to caller thread
-            outcome["error"] = exc
+            if not cancelled.is_set():
+                outcome["error"] = exc
         finally:
-            close_old_connections()
+            if close_old_connections is not None:
+                close_old_connections()
             done.set()
 
     worker = threading.Thread(target=_worker, name="sdk-sync-eval", daemon=True)
     worker.start()
     if not done.wait(timeout=timeout_seconds):
+        cancelled.set()
+        _cancel_worker_thread(worker)
         raise TimeoutError(
             f"Evaluation exceeded synchronous timeout of {timeout_seconds:.2f}s."
         )
@@ -581,6 +629,10 @@ def _run_eval(
     from model_hub.services.eval_template_as_of import template_as_of_version
     from tfc.constants.api_calls import APICallTypeChoices
 
+    deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    )
+    _remaining_timeout(deadline)
     organization = _evaluation_organization(user, organization)
     if getattr(eval_template, "template_type", None) == "composite":
         return _run_composite_eval(
@@ -591,6 +643,7 @@ def _run_eval(
             workspace,
             eval_config=eval_config,
             organization=organization,
+            timeout_seconds=_remaining_timeout(deadline),
         )
     if build_from_version_enabled():
         resolved_version = eval_instance_module.resolve_version(
@@ -715,6 +768,7 @@ def _run_eval(
 
     # --- Run eval via unified engine ---
     try:
+        remaining = _remaining_timeout(deadline)
         result = _run_eval_with_timeout(
             run_eval,
             EvalRequest(
@@ -726,8 +780,9 @@ def _run_eval(
                 organization_id=str(organization.id),
                 workspace_id=str(workspace.id) if workspace else None,
             ),
-            timeout_seconds,
+            remaining,
         )
+        _remaining_timeout(deadline)
     except Exception as e:  # noqa: BLE001 - re-raised as StandaloneEvaluationError; class only
         from model_hub.views.utils.evals import failed_evaluation_reason
 
@@ -1052,6 +1107,9 @@ def _run_standalone_eval(
     workspace_unpinned: bool = False,
     timeout_seconds: float | None = None,
 ):
+    deadline = (
+        time.monotonic() + timeout_seconds if timeout_seconds is not None else None
+    )
     result = _run_eval(
         eval_template,
         inputs,
@@ -1060,12 +1118,13 @@ def _run_standalone_eval(
         workspace,
         eval_config,
         organization=organization,
-        timeout_seconds=timeout_seconds,
+        timeout_seconds=_remaining_timeout(deadline),
     )
     if on_charged is not None:
         # The run is logged as a success and its usage emitted; the
         # Idempotency-Key claim must not be freed after this point.
         on_charged()
+    _remaining_timeout(deadline)
     skipped_step = None
     eval_id = None
     try:
@@ -1083,6 +1142,8 @@ def _run_standalone_eval(
             on_created=on_evaluation_created,
             workspace_unpinned=workspace_unpinned,
         )
+    except TimeoutError:
+        raise
     except Exception:
         logger.exception(
             "standalone_eval_save_failed",
@@ -1091,11 +1152,14 @@ def _run_standalone_eval(
         )
         skipped_step = SKIPPED_STEP_NOT_STORED
     else:
+        _remaining_timeout(deadline)
         eval_id = evaluation.id
         if error_localizer_enabled and evaluation.error_localizer is None:
             skipped_step = SKIPPED_STEP_ERROR_LOCALIZATION_NOT_STARTED
         try:
             trigger_inline_eval(evaluation)
+        except TimeoutError:
+            raise
         except Exception:
             logger.exception(
                 "standalone_eval_inline_trigger_failed",
@@ -1103,6 +1167,7 @@ def _run_standalone_eval(
             )
             if skipped_step is None:
                 skipped_step = SKIPPED_STEP_NOT_ATTACHED_TO_SPAN
+        _remaining_timeout(deadline)
 
     return _format_standalone_eval_result(
         eval_template, result, eval_id, skipped_step=skipped_step

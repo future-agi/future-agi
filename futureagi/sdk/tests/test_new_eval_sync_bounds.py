@@ -429,3 +429,130 @@ def test_new_eval_maps_real_engine_timeout_exception_to_504_single_and_batch(
     assert batch_resp.data["code"] == SYNC_EVAL_TIMEOUT_CODE
     assert len(batch_resp.data["completed_results"]) == 1
     assert batch_resp.data["failed_index"] == 1
+
+
+@pytest.mark.unit
+def test_run_eval_with_timeout_cancels_and_joins_worker_before_returning():
+    import threading
+    import time
+
+    from sdk.utils.evaluations import _run_eval_with_timeout
+
+    reached_provider = threading.Event()
+
+    def slow_engine(_req):
+        time.sleep(0.3)
+        reached_provider.set()
+        return "should-not-complete"
+
+    with pytest.raises(TimeoutError):
+        _run_eval_with_timeout(slow_engine, object(), timeout_seconds=0.02)
+
+    time.sleep(0.05)
+    assert not reached_provider.is_set()
+
+
+@pytest.mark.unit
+def test_run_standalone_eval_enforces_deadline_across_pre_and_post_engine_steps():
+    import time
+
+    from sdk.utils.evaluations import _run_standalone_eval
+
+    eval_tmpl = SimpleNamespace(
+        id=uuid4(), name="groundedness", template_type="standard", config={}
+    )
+    user = SimpleNamespace(id=uuid4())
+    workspace = SimpleNamespace(id=uuid4())
+
+    def slow_create_evaluation(*_args, **_kwargs):
+        time.sleep(0.05)
+        return SimpleNamespace(id=uuid4(), error_localizer=None)
+
+    with (
+        patch(
+            "sdk.utils.evaluations._run_eval",
+            return_value={"output": "numeric", "value": 1.0, "runtime": 1},
+        ),
+        patch(
+            "sdk.utils.evaluations._create_evaluation",
+            side_effect=slow_create_evaluation,
+        ),
+        patch("sdk.utils.evaluations.trigger_inline_eval"),
+    ):
+        with pytest.raises(TimeoutError):
+            _run_standalone_eval(
+                eval_template=eval_tmpl,
+                inputs={"input": "a"},
+                model="gpt-4o-mini",
+                user=user,
+                workspace=workspace,
+                eval_config={},
+                error_localizer_enabled=False,
+                trace_eval=False,
+                custom_eval_name=None,
+                span_id=None,
+                timeout_seconds=0.01,
+            )
+
+
+@pytest.mark.unit
+def test_run_eval_enforces_deadline_for_composite_templates():
+    import threading
+    import time
+
+    from sdk.utils.evaluations import _run_composite_eval
+
+    child_provider_called = threading.Event()
+    eval_tmpl = SimpleNamespace(
+        id=uuid4(),
+        name="composite_guard",
+        template_type="composite",
+        config={},
+        aggregation_enabled=True,
+    )
+    user = SimpleNamespace(id=uuid4())
+    workspace = SimpleNamespace(id=uuid4())
+    org = SimpleNamespace(id=uuid4())
+    fake_link = SimpleNamespace(child_id=uuid4())
+
+    def slow_composite_children(**_kwargs):
+        time.sleep(0.3)
+        child_provider_called.set()
+        return SimpleNamespace(
+            aggregate_score=1.0,
+            aggregate_pass=True,
+            summary="ok",
+            child_results=[],
+        )
+
+    fake_qs = MagicMock()
+    fake_qs.select_related.return_value.order_by.return_value = [fake_link]
+
+    with (
+        patch(
+            "model_hub.models.evals_metric.CompositeEvalChild.objects.filter",
+            return_value=fake_qs,
+        ),
+        patch(
+            "model_hub.utils.composite_execution.prepare_composite_child",
+            return_value=(eval_tmpl, None),
+        ),
+        patch(
+            "model_hub.utils.composite_execution.execute_composite_children_sync",
+            side_effect=slow_composite_children,
+        ),
+    ):
+        with pytest.raises(TimeoutError):
+            _run_composite_eval(
+                eval_tmpl,
+                {"input": "a"},
+                "gpt-4o-mini",
+                user,
+                workspace,
+                eval_config={},
+                organization=org,
+                timeout_seconds=0.02,
+            )
+
+    time.sleep(0.05)
+    assert not child_provider_called.is_set()
