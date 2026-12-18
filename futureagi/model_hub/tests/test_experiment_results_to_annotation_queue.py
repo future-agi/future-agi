@@ -642,6 +642,7 @@ def test_server_output_and_scores_override_client_forged_values():
             "reason": "Verified server score",
         }
     }
+    assert qi.source_preview is not None
     assert qi.source_preview["output"] == a["run_item"].output
     assert qi.source_preview["input"] == a["run_item"].input
     assert qi.source_preview["scores"]["accuracy"]["value"] == 1.0
@@ -691,3 +692,128 @@ def test_cross_workspace_run_id_does_not_leak_output():
     assert qi.metadata.get("output") != secret_output
     assert (qi.source_preview or {}).get("output") != secret_output
     assert qi.metadata.get("kind") != "experiment_result"
+
+
+@pytest.mark.django_db
+def test_opaque_caller_binding_metadata_is_preserved_on_plain_dataset_row():
+    """Caller-supplied opaque experiment_id/run_id bindings are preserved when no run exists."""
+    org, workspace, user = _make_tenant("OpaqueBind")
+    client = _auth_client(user, workspace)
+    dataset = Dataset.objects.create(
+        name="OpaqueBind Dataset",
+        organization=org,
+        workspace=workspace,
+        user=user,
+        source=DatasetSourceChoices.BUILD.value,
+        column_order=[],
+        column_config={},
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    queue = AnnotationQueue.objects.create(
+        name="OpaqueBind Queue",
+        organization=org,
+        workspace=workspace,
+        created_by=user,
+    )
+    binding = {"experiment_id": str(uuid.uuid4()), "run_id": "run-xyz"}
+    resp = client.post(
+        f"/model-hub/annotation-queues/{queue.id}/items/add-items/",
+        {
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": str(row.id),
+                    "metadata": binding,
+                }
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qi = QueueItem.objects.get(queue=queue, dataset_row_id=row.id, deleted=False)
+    assert qi.metadata == binding
+    assert qi.metadata.get("kind") != "experiment_result"
+
+
+@pytest.mark.django_db
+def test_cross_workspace_bare_run_id_is_stripped_without_leaking():
+    """A foreign workspace ExperimentRun UUID passed alone as metadata.run_id is stripped."""
+    a = _make_scored_experiment_fixture("BareRunWsA", output={"answer": "ws-a-answer"})
+    ws_b, user_b = _make_second_workspace_in_org(a["org"], "BareRunWsB")
+    secret_output = {"secret": "workspace-B-bare-run-output"}
+    b = _make_scored_experiment_fixture(
+        "BareRunWsB",
+        org=a["org"],
+        workspace=ws_b,
+        user=user_b,
+        output=secret_output,
+    )
+
+    client_a = _auth_client(a["user"], a["workspace"])
+    queue_a = AnnotationQueue.objects.create(
+        name="BareRunWsA Queue",
+        organization=a["org"],
+        workspace=a["workspace"],
+        created_by=a["user"],
+    )
+    resp = client_a.post(
+        f"/model-hub/annotation-queues/{queue_a.id}/items/add-items/",
+        {
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": str(a["row"].id),
+                    "metadata": {"run_id": str(b["run"].id), "note": "keep"},
+                }
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qi = QueueItem.objects.get(queue=queue_a, dataset_row_id=a["row"].id, deleted=False)
+    assert qi.metadata == {"note": "keep"}
+    assert (qi.source_preview or {}).get("output") != secret_output
+
+
+@pytest.mark.django_db
+def test_unverified_experiment_result_payload_strips_reserved_keys_keeps_custom():
+    """Unverified kind=experiment_result payloads strip reserved keys while keeping custom fields."""
+    org, workspace, user = _make_tenant("UnverifiedExp")
+    client = _auth_client(user, workspace)
+    dataset = Dataset.objects.create(
+        name="UnverifiedExp Dataset",
+        organization=org,
+        workspace=workspace,
+        user=user,
+        source=DatasetSourceChoices.BUILD.value,
+        column_order=[],
+        column_config={},
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    queue = AnnotationQueue.objects.create(
+        name="UnverifiedExp Queue",
+        organization=org,
+        workspace=workspace,
+        created_by=user,
+    )
+    resp = client.post(
+        f"/model-hub/annotation-queues/{queue.id}/items/add-items/",
+        {
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": str(row.id),
+                    "metadata": {
+                        "kind": "experiment_result",
+                        "output": "FORGED",
+                        "scores": {"acc": {"value": 1.0}},
+                        "custom_note": "keep-me",
+                    },
+                }
+            ]
+        },
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    qi = QueueItem.objects.get(queue=queue, dataset_row_id=row.id, deleted=False)
+    assert qi.metadata == {"custom_note": "keep-me"}

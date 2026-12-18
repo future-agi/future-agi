@@ -9777,18 +9777,51 @@ def _parse_uuid_or_none(value):
         return None
 
 
-_EXPERIMENT_RESULT_RESERVED_KEYS = frozenset(
-    {"example_id", "run_id", "experiment_id", "input", "output", "scores"}
+_EXPERIMENT_RESULT_ENRICHMENT_KEYS = frozenset(
+    {"example_id", "input", "output", "scores"}
+)
+_EXPERIMENT_RESULT_TRIGGER_KEYS = _EXPERIMENT_RESULT_ENRICHMENT_KEYS | frozenset(
+    {"run_id"}
+)
+_EXPERIMENT_RESULT_RESERVED_KEYS = _EXPERIMENT_RESULT_TRIGGER_KEYS | frozenset(
+    {"experiment_id"}
 )
 
 
 def _strip_unverified_experiment_metadata(item_meta):
-    """Drop unverified client-supplied experiment fields when enrichment does not resolve."""
-    cleaned = {
-        k: v for k, v in item_meta.items() if k not in _EXPERIMENT_RESULT_RESERVED_KEYS
-    }
-    if cleaned.get("kind") == "experiment_result":
-        cleaned.pop("kind", None)
+    """Drop unverified experiment-result fields while preserving opaque caller metadata.
+
+    Callers may attach opaque ``experiment_id`` / ``run_id`` binding metadata on
+    plain dataset rows without a backing ``ExperimentRunItem``. When an explicit
+    experiment-result payload (``kind="experiment_result"`` or any of
+    ``example_id`` / ``input`` / ``output`` / ``scores``) fails tenant-scoped
+    enrichment, strip all reserved experiment keys so unverified or cross-tenant
+    references are never persisted. Also drop a UUID ``run_id`` if it references
+    an existing ``ExperimentRun`` that did not resolve for this tenant/row.
+    """
+    if not isinstance(item_meta, dict) or not item_meta:
+        return {}
+
+    has_enrichment_payload = item_meta.get("kind") == "experiment_result" or any(
+        k in item_meta for k in _EXPERIMENT_RESULT_ENRICHMENT_KEYS
+    )
+    if has_enrichment_payload:
+        cleaned = {
+            k: v
+            for k, v in item_meta.items()
+            if k not in _EXPERIMENT_RESULT_RESERVED_KEYS
+        }
+        if cleaned.get("kind") == "experiment_result":
+            cleaned.pop("kind", None)
+        return cleaned
+
+    cleaned = dict(item_meta)
+    run_uuid = _parse_uuid_or_none(cleaned.get("run_id"))
+    if run_uuid is not None:
+        from model_hub.models.experiments import ExperimentRun
+
+        if ExperimentRun.no_workspace_objects.filter(pk=run_uuid).exists():
+            cleaned.pop("run_id", None)
     return cleaned
 
 
@@ -9805,7 +9838,7 @@ def _enrich_experiment_result_metadata(
         return None
 
     has_explicit = (
-        any(k in item_meta for k in _EXPERIMENT_RESULT_RESERVED_KEYS)
+        any(k in item_meta for k in _EXPERIMENT_RESULT_TRIGGER_KEYS)
         or item_meta.get("kind") == "experiment_result"
     )
     alias_example_id = orig_source_id if str(orig_source_id) != str(row_pk) else None
