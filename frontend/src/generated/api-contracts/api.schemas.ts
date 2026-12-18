@@ -3477,6 +3477,7 @@ export interface ConnectorVirtualBundleSummaryApi {
   mode: string;
   require_approval_for_write: boolean;
   approval?: ConnectorVirtualBundleSummaryApiApproval;
+  allowed_groups?: string[];
 }
 
 export interface ConnectorVirtualBundleListResultApi {
@@ -3521,6 +3522,8 @@ export interface ConnectorVirtualBundleRequestApi {
   mode?: ConnectorVirtualBundleRequestApiMode;
   require_approval_for_write?: boolean;
   approval_policy?: ConnectorVirtualBundleRequestApiApprovalPolicy;
+  /** @maxItems 64 */
+  allowed_groups?: string[];
 }
 
 export type ConnectorVirtualBundleResultApiApproval = { [key: string]: string };
@@ -3540,6 +3543,7 @@ export interface ConnectorVirtualBundleResultApi {
   mode: string;
   require_approval_for_write: boolean;
   approval?: ConnectorVirtualBundleResultApiApproval;
+  allowed_groups?: string[];
   version: number;
   gateway_synced: boolean;
   /** @minLength 1 */

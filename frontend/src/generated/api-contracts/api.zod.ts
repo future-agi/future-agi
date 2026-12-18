@@ -6598,6 +6598,7 @@ export const AgentccConnectorsVirtualBundlesListResponse = zod.object({
         mode: zod.string().min(1),
         require_approval_for_write: zod.boolean(),
         approval: zod.record(zod.string(), zod.string()).optional(),
+        allowed_groups: zod.array(zod.string().min(1)).optional(),
       }),
     ),
   }),
@@ -6625,6 +6626,9 @@ export const agentccConnectorsVirtualBundlesCreateBodyConnectorsItemMax = 64;
 export const agentccConnectorsVirtualBundlesCreateBodyConnectorsMax = 32;
 
 export const agentccConnectorsVirtualBundlesCreateBodyModeDefault = `search`;
+export const agentccConnectorsVirtualBundlesCreateBodyAllowedGroupsItemMax = 128;
+
+export const agentccConnectorsVirtualBundlesCreateBodyAllowedGroupsMax = 64;
 
 export const AgentccConnectorsVirtualBundlesCreateBody = zod.object({
   slug: zod
@@ -6657,6 +6661,15 @@ export const AgentccConnectorsVirtualBundlesCreateBody = zod.object({
     .default(agentccConnectorsVirtualBundlesCreateBodyModeDefault),
   require_approval_for_write: zod.boolean().optional(),
   approval_policy: zod.record(zod.string(), zod.string()).optional(),
+  allowed_groups: zod
+    .array(
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsVirtualBundlesCreateBodyAllowedGroupsItemMax),
+    )
+    .max(agentccConnectorsVirtualBundlesCreateBodyAllowedGroupsMax)
+    .optional(),
 });
 
 export const AgentccConnectorsVirtualBundlesCreateResponse = zod.object({
@@ -6671,6 +6684,7 @@ export const AgentccConnectorsVirtualBundlesCreateResponse = zod.object({
     mode: zod.string().min(1),
     require_approval_for_write: zod.boolean(),
     approval: zod.record(zod.string(), zod.string()).optional(),
+    allowed_groups: zod.array(zod.string().min(1)).optional(),
     version: zod.number(),
     gateway_synced: zod.boolean(),
     gateway_warning: zod.string().min(1).optional(),
@@ -188436,6 +188450,48 @@ export const UsageAdminInvoicePreviewCreateResponse = zod.object({
 });
 
 /**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksReadParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksUpdateParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksPartialUpdateParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const UsageAdminPacksDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const UsageAdminPacksAssignCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const UsageAdminPacksAssignDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
  * List custom pricing tiers for an org.
  */
 
@@ -190809,6 +190865,41 @@ export const UsageV2NotificationsListResponse = zod.object({
       }),
     ),
   }),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDeleteParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.
+ */
+export const UsageV2PacksAttachCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDetachCreateParams = zod.object({
+  slug: zod.string(),
+});
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const UsageV2PacksDetachDeleteParams = zod.object({
+  slug: zod.string(),
 });
 
 /**

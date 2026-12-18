@@ -146549,6 +146549,181 @@
             },
             "parameters": []
         },
+        "/usage/admin/packs/": {
+            "get": {
+                "operationId": "usage_admin_packs_list",
+                "description": "GET / POST /usage/admin/packs/: list or create add-on pack definitions.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "post": {
+                "operationId": "usage_admin_packs_create",
+                "description": "GET / POST /usage/admin/packs/: list or create add-on pack definitions.",
+                "parameters": [],
+                "responses": {
+                    "201": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": []
+        },
+        "/usage/admin/packs/{slug}/": {
+            "get": {
+                "operationId": "usage_admin_packs_read",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "put": {
+                "operationId": "usage_admin_packs_update",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "patch": {
+                "operationId": "usage_admin_packs_partial_update",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_admin_packs_delete",
+                "description": "GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/admin/packs/{slug}/assign/": {
+            "post": {
+                "operationId": "usage_admin_packs_assign_create",
+                "description": "POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.",
+                "parameters": [],
+                "responses": {
+                    "201": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_admin_packs_assign_delete",
+                "description": "POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/usage/admin/pricing/": {
             "get": {
                 "operationId": "usage_admin_pricing_list",
@@ -153655,6 +153830,153 @@
                 ]
             },
             "parameters": []
+        },
+        "/usage/v2/packs/": {
+            "get": {
+                "operationId": "usage_v2_packs_list",
+                "description": "GET /usage/v2/packs/: list active add-on packs and resolved flags for caller org.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": []
+        },
+        "/usage/v2/packs/{slug}/": {
+            "post": {
+                "operationId": "usage_v2_packs_create",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "201": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_v2_packs_delete",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/v2/packs/{slug}/attach/": {
+            "post": {
+                "operationId": "usage_v2_packs_attach_create",
+                "description": "POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.",
+                "parameters": [],
+                "responses": {
+                    "201": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/usage/v2/packs/{slug}/detach/": {
+            "post": {
+                "operationId": "usage_v2_packs_detach_create",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "201": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "delete": {
+                "operationId": "usage_v2_packs_detach_delete",
+                "description": "POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.",
+                "parameters": [],
+                "responses": {
+                    "204": {
+                        "description": ""
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "usage"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "slug",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
         },
         "/usage/v2/payment-methods/": {
             "get": {
@@ -167493,6 +167815,13 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                },
+                "allowed_groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -167589,6 +167918,15 @@
                         "type": "string",
                         "x-nullable": true
                     }
+                },
+                "allowed_groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    },
+                    "maxItems": 64
                 }
             }
         },
@@ -167653,6 +167991,13 @@
                     "additionalProperties": {
                         "type": "string",
                         "x-nullable": true
+                    }
+                },
+                "allowed_groups": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
                     }
                 },
                 "version": {
