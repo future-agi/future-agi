@@ -99,26 +99,28 @@ def gather_data_for_optimization():
 
             # Every value reaches ClickHouse as a bound parameter; the SQL text
             # only carries placeholders whose names are derived from list indexes.
-            dataset_filter_query = []
-            params = {
+            query_params = {
                 "model_id": str(metric.model.id),
                 "org_id": str(metric.model.organization_id),
+                "status_key": f"optimized_{optimization_obj.id}_{metric.id}_status",
                 "start_date": str(start_date),
                 "end_date": str(end_date),
-                "status_key": f"optimized_{optimization_obj.id}_{metric.id}_status",
             }
+            dataset_filter_query = []
             for index, dataset in enumerate(datasets):
-                params[f"environment_{index}"] = OptimizeDataset.EnvTypes.events_number(
-                    dataset["environment"]
+                if not isinstance(dataset, dict):
+                    continue
+                env_key = f"env_{index}"
+                version_key = f"version_{index}"
+                query_params[env_key] = AIModel.EnvTypes.get_env_num_types(
+                    dataset.get("environment")
                 )
-                params[f"version_{index}"] = str(dataset["model_version"])
+                query_params[version_key] = str(dataset.get("model_version"))
                 dataset_filter_query.append(
-                    f"""
-                    ( Environment = %(environment_{index})s
-                    AND ModelVersion = %(version_{index})s
-                    AND EventDate>=%(start_date)s
-                    AND EventDate<=%(end_date)s)
-                """
+                    f"( Environment = %({env_key})s"
+                    f" AND ModelVersion = %({version_key})s"
+                    " AND EventDate >= %(start_date)s"
+                    " AND EventDate <= %(end_date)s )"
                 )
 
             if not dataset_filter_query:
@@ -149,9 +151,7 @@ def gather_data_for_optimization():
 
                 """
 
-                # print(filter_query)
-
-                clickhouse_data = client.execute_read(filter_query, params)
+                clickhouse_data = client.execute_read(filter_query, query_params)
 
                 node_ids = [d[0] for d in clickhouse_data]
                 uuids = [d[1] for d in clickhouse_data]
@@ -844,13 +844,40 @@ def _run_client(organization, workspace):
     from model_hub.services import model_route
 
     config, _temperature = PLATFORM_MODELS[PlatformFeature.CRITERIA_HELPER]
-    binding = model_route.bind_managed_route(
-        organization_id=str(organization.id),
-        workspace_id=str(workspace.id) if workspace is not None else None,
-        model_name=config.model_name,
-        provider=config.provider,
-        operation=credit_ledger.route_operation(credit_ledger.PURPOSE_LEGACY_OPTIMIZER),
-    )
+    org_id = str(organization.id)
+    ws_id = str(workspace.id) if workspace is not None else None
+    try:
+        binding = model_route.bind_managed_route(
+            organization_id=org_id,
+            workspace_id=ws_id,
+            model_name=config.model_name,
+            provider=config.provider,
+            operation=credit_ledger.route_operation(
+                credit_ledger.PURPOSE_LEGACY_OPTIMIZER
+            ),
+        )
+    except model_route.ModelRouteUnavailable:
+        # When no managed routing port is registered (e.g. OSS / dev without
+        # gateway managed routing), preserve dev behavior on the default LLM
+        # client while still enforcing workspace tenancy. When a managed
+        # routing port IS registered, an ineligible model/org stays refused.
+        if not isinstance(
+            model_route.get_managed_routing_port(),
+            model_route.UnavailableGatewayManagedRouting,
+        ):
+            raise
+        model_route._require_workspace_in_organization(org_id, ws_id)
+        return _MeteredRunClient(
+            LLM(
+                provider=config.provider,
+                model_name=config.model_name,
+                temperature=config.temperature,
+                max_tokens=config.max_tokens,
+                optimizer=True,
+                org_id=org_id,
+                workspace_id=ws_id,
+            )
+        )
     # PromptOptimizer's own client settings: the criteria helper's model is
     # the optimizer's default model (agent_task_v2.py).
     return _MeteredRunClient(
@@ -860,7 +887,7 @@ def _run_client(organization, workspace):
             temperature=config.temperature,
             max_tokens=config.max_tokens,
             optimizer=True,
-            model_route=binding,  # type: ignore[call-arg]
+            model_route=binding,
         )
     )
 

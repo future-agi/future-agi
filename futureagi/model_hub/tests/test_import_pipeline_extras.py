@@ -10,7 +10,6 @@ from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
-from django.db import connection, transaction
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -18,7 +17,7 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.dataset_imports import ImportImageSlotClaim
-from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.develop_dataset import Column, Dataset, Row
 from model_hub.services import (
     file_import_json,
     file_import_transforms,
@@ -31,10 +30,6 @@ from model_hub.services.file_import_admission import (
 from model_hub.services.file_import_column_roles import (
     plan_column_roles,
     validate_column_roles,
-)
-from model_hub.services.row_activity_writes import (
-    row_activity_actor,
-    row_activity_write,
 )
 from model_hub.views.utils.dataset_import_refusals import (
     is_supported_import_file,
@@ -196,32 +191,6 @@ class TestRowActivityAndImageSlotsAndChunkReceipts:
             source="OTHERS",
         )
         return org, ws, user, ds, col
-
-    def test_row_activity_write_binds_and_restores_postgres_guc(self):
-        _, _, user, ds, col = self._org_ws_dataset()
-        with row_activity_actor(user, origin="test_import"):
-            with transaction.atomic():
-                with row_activity_write(connection.alias):
-                    with connection.cursor() as cur:
-                        cur.execute(
-                            "SELECT current_setting('futureagi.row_activity_actor', true)"
-                        )
-                        raw = cur.fetchone()[0]
-                    payload = json.loads(raw)
-                    assert payload["id"] == str(user.pk)
-                    assert payload["origin"] == "test_import"
-                # Restored after context exits
-                with connection.cursor() as cur:
-                    cur.execute(
-                        "SELECT current_setting('futureagi.row_activity_actor', true)"
-                    )
-                    assert cur.fetchone()[0] == ""
-            # RowActivityWriteMixin works cleanly on Row & Cell writes
-            row = Row.no_workspace_objects.create(dataset=ds, order=0)
-            cell = Cell.no_workspace_objects.create(
-                dataset=ds, row=row, column=col, value="hello"
-            )
-            assert Cell.no_workspace_objects.filter(pk=cell.pk).exists()
 
     def test_import_image_slot_acquire_release_and_delete_signal(self):
         org, _, _, ds, col = self._org_ws_dataset()

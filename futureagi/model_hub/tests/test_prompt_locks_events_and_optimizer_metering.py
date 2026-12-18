@@ -4,6 +4,9 @@ and prompt template optimizer metering & retry-after-model-calls guards."""
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
+from decimal import Decimal
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -223,3 +226,220 @@ class TestPromptTemplateOptimizerMetering:
             optimizer._runner_inputs(
                 str(uuid.uuid4()), "Training", "v1", [], "2026-01-01", "2026-01-02"
             )
+
+    def test_run_client_managed_route_holds_and_settles_once_to_run_org(
+        self, monkeypatch
+    ):
+        from agentic_eval.core.llm import platform_model
+        from agentic_eval.core.llm.platform_model import PlatformFeature
+        from model_hub.services import credit_ledger_port as credit_ledger
+        from model_hub.services import model_route
+
+        org = Organization.objects.create(name=f"Org-{uuid.uuid4().hex[:8]}")
+        ws = Workspace.objects.create(name="Default", organization=org, is_default=True)
+        base_config, base_temp = platform_model.PLATFORM_MODELS[
+            PlatformFeature.CRITERIA_HELPER
+        ]
+        config = (
+            base_config
+            if base_config.model_name
+            else replace(base_config, model_name="anthropic/claude-sonnet-4-5")
+        )
+        monkeypatch.setattr(
+            platform_model,
+            "PLATFORM_MODELS",
+            {
+                **platform_model.PLATFORM_MODELS,
+                PlatformFeature.CRITERIA_HELPER: (config, base_temp),
+            },
+        )
+        expected_op = credit_ledger.route_operation(
+            credit_ledger.PURPOSE_LEGACY_OPTIMIZER
+        )
+        gateway_calls: list[dict] = []
+
+        class _FakeCompletions:
+            def __init__(self):
+                self.with_raw_response = self
+
+            def create(self, **kwargs):
+                gateway_calls.append(dict(kwargs))
+                response = SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(content='{"c1": "be clear"}'),
+                            finish_reason="stop",
+                        )
+                    ],
+                    usage=SimpleNamespace(
+                        prompt_tokens=12, completion_tokens=8, total_tokens=20
+                    ),
+                )
+                return SimpleNamespace(
+                    headers={
+                        "x-agentcc-request-id": kwargs["extra_headers"][
+                            "x-agentcc-request-id"
+                        ],
+                        "x-agentcc-cost": "0.05",
+                    },
+                    parse=lambda: response,
+                )
+
+        class _FakeGatewayClient:
+            def __init__(self):
+                self.chat = SimpleNamespace(completions=_FakeCompletions())
+
+            def with_options(self, **_kwargs):
+                return self
+
+        port = model_route.MockGatewayManagedRouting(
+            eligible={str(org.id): {config.model_name}},
+            client=_FakeGatewayClient(),
+        )
+        ledger = credit_ledger.MockCreditLedger(default_balance=Decimal("100"))
+        credit_ledger.reset_meter_safety()
+        monkeypatch.setattr(credit_ledger, "legacy_billing_installed", lambda: False)
+
+        try:
+            with (
+                model_route.managed_routing_port(port),
+                credit_ledger.use_credit_ledger(ledger),
+                patch("agentic_eval.core.llm.llm.log_to_clickhouse"),
+                patch("agentic_eval.core.llm.llm.litellm.completion") as direct_litellm,
+            ):
+                client = optimizer._run_client(org, ws)
+                assert isinstance(
+                    client.llm.model_route, model_route.ManagedRouteBinding
+                )
+                assert client.llm.org_id == str(org.id)
+                assert client.llm.workspace_id == str(ws.id)
+                assert port.authorize_calls == []
+
+                content = client._get_completion_content(
+                    messages=[{"role": "user", "content": "Refine prompt"}]
+                )
+
+                assert content == '{"c1": "be clear"}'
+                assert client.settled == 1
+                assert client.refusal is None
+                direct_litellm.assert_not_called()
+        finally:
+            credit_ledger.reset_meter_safety()
+
+        assert len(gateway_calls) == 1
+        assert gateway_calls[0]["model"] == config.model_name
+        assert gateway_calls[0]["extra_headers"]["X-Org-Id"] == str(org.id)
+        assert gateway_calls[0]["extra_headers"]["X-Workspace-Id"] == str(ws.id)
+
+        assert len(port.authorize_calls) == 1
+        assert port.authorize_calls[0]["organization_id"] == str(org.id)
+        assert port.authorize_calls[0]["workspace_id"] == str(ws.id)
+        assert port.authorize_calls[0]["model_name"] == config.model_name
+        assert port.authorize_calls[0]["operation"] == expected_op
+
+        hold_ops = [c for c in ledger.calls if c[0] == "hold"]
+        settle_ops = [c for c in ledger.calls if c[0] == "settle"]
+        assert len(hold_ops) == 1
+        assert len(settle_ops) == 1
+        assert len(ledger.holds) == 1
+        only_hold = next(iter(ledger.holds.values()))
+        assert only_hold.org_id == str(org.id)
+        assert only_hold.state == "settled"
+        assert only_hold.settled_amount > Decimal("0")
+
+    def test_run_client_managed_route_refuses_when_registered_and_ineligible_or_exhausted(
+        self, monkeypatch
+    ):
+        from agentic_eval.core.llm import platform_model
+        from agentic_eval.core.llm.platform_model import PlatformFeature
+        from model_hub.services import credit_ledger_port as credit_ledger
+        from model_hub.services import model_route
+
+        org = Organization.objects.create(name=f"Org-{uuid.uuid4().hex[:8]}")
+        ws = Workspace.objects.create(name="Default", organization=org, is_default=True)
+        base_config, base_temp = platform_model.PLATFORM_MODELS[
+            PlatformFeature.CRITERIA_HELPER
+        ]
+        config = (
+            base_config
+            if base_config.model_name
+            else replace(base_config, model_name="anthropic/claude-sonnet-4-5")
+        )
+        monkeypatch.setattr(
+            platform_model,
+            "PLATFORM_MODELS",
+            {
+                **platform_model.PLATFORM_MODELS,
+                PlatformFeature.CRITERIA_HELPER: (config, base_temp),
+            },
+        )
+
+        ineligible_port = model_route.MockGatewayManagedRouting(eligible={})
+        with model_route.managed_routing_port(ineligible_port):
+            with pytest.raises(model_route.ModelRouteUnavailable):
+                optimizer._run_client(org, ws)
+
+        eligible_port = model_route.MockGatewayManagedRouting(
+            eligible={str(org.id): {config.model_name}},
+            insufficient={str(org.id): (Decimal("1"), Decimal("0"))},
+        )
+        ledger = credit_ledger.MockCreditLedger(default_balance=Decimal("0"))
+        credit_ledger.reset_meter_safety()
+        monkeypatch.setattr(credit_ledger, "legacy_billing_installed", lambda: False)
+        try:
+            with (
+                model_route.managed_routing_port(eligible_port),
+                credit_ledger.use_credit_ledger(ledger),
+            ):
+                client = optimizer._run_client(org, ws)
+                with pytest.raises(model_route.InsufficientCreditError):
+                    client._get_completion_content(
+                        messages=[{"role": "user", "content": "Refine prompt"}]
+                    )
+                assert client.settled == 0
+                assert isinstance(client.refusal, model_route.InsufficientCreditError)
+                # Subsequent calls fail fast with the kept refusal without hitting port again
+                prev_auth_count = len(eligible_port.authorize_calls)
+                with pytest.raises(model_route.InsufficientCreditError):
+                    client._get_completion_content(
+                        messages=[{"role": "user", "content": "Second attempt"}]
+                    )
+                assert len(eligible_port.authorize_calls) == prev_auth_count
+        finally:
+            credit_ledger.reset_meter_safety()
+
+    def test_run_client_falls_back_to_default_llm_when_managed_routing_unregistered(
+        self,
+    ):
+        from agentic_eval.core.llm.llm import LLM
+        from model_hub.services import model_route
+
+        org = Organization.objects.create(name=f"Org-{uuid.uuid4().hex[:8]}")
+        ws = Workspace.objects.create(name="Default", organization=org, is_default=True)
+        other_org = Organization.objects.create(name=f"Other-{uuid.uuid4().hex[:8]}")
+        other_ws = Workspace.objects.create(
+            name="OtherWS", organization=other_org, is_default=True
+        )
+
+        with model_route.managed_routing_port(None):
+            with patch.object(LLM, "_init_client"):
+                client = optimizer._run_client(org, ws)
+                assert client.llm.model_route is None
+                assert client.llm.org_id == str(org.id)
+                assert client.llm.workspace_id == str(ws.id)
+                with patch.object(
+                    client.llm,
+                    "_get_completion_content",
+                    return_value="ok-dev-fallback",
+                ):
+                    assert (
+                        client._get_completion_content(
+                            messages=[{"role": "user", "content": "Hi"}]
+                        )
+                        == "ok-dev-fallback"
+                    )
+                    assert client.settled == 1
+
+            # Cross-org workspace is still refused even when managed routing is off
+            with pytest.raises(model_route.ModelRouteError):
+                optimizer._run_client(org, other_ws)
