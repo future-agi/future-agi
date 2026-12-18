@@ -588,7 +588,15 @@ def rank(
     qs = stats.bh([c["p"] for c in candidates])
     best: dict = {}
     for c, q in zip(candidates, qs, strict=True):
-        if q is None or q >= Q:
+        # Locked to Split by's attribute, the card flags what Split view
+        # flags (8 points, or 1.5x, on 30+ units), so the two never disagree;
+        # otherwise a gap must pass the test across every group checked.
+        split_rule = locked and (
+            (c.get("ratio") or 0) >= RATIO_CLEAR - 1e-9
+            if short
+            else c["mag"] >= WORSE_POINTS - 1e-9
+        )
+        if not split_rule and (q is None or q >= Q):
             continue
         # A significant gap still has to be big enough to be "hit hardest":
         # 5 points on a rate, 1.5x as often on falls short, however many

@@ -1300,20 +1300,31 @@ function ReadyDashboard({
   else if (filtering) body = loading;
   else if (editing && grid && source)
     body = (
-      <EditTopics
-        key={lensId}
-        projectId={projectId}
-        lens={lens}
-        topics={shown}
-        measure={model.measure}
-        units={counted}
-        labels={source.outcome_labels}
-        // An order needs every topic: none while a search or filters
-        // narrow the list.
-        canReorder={!topicQuery(query) && !filters.length}
-        onOrder={() => change({ sort: POSITION_SORT.id })}
-        onDone={finishEditing}
-      />
+      <>
+        <EditTopics
+          key={lensId}
+          projectId={projectId}
+          lens={lens}
+          topics={shown}
+          measure={model.measure}
+          units={counted}
+          labels={source.outcome_labels}
+          // An order needs every topic: none while a search or filters
+          // narrow the list.
+          canReorder={!topicQuery(query) && !filters.length}
+          onOrder={() => change({ sort: POSITION_SORT.id })}
+          onDone={finishEditing}
+        />
+        {/* Explore waits for the edit, and says so. */}
+        <Stack gap={1}>
+          <Typography variant="m3" component="h2" sx={{ fontWeight: 600 }}>
+            Explore
+          </Typography>
+          <Typography variant="s1" color="text.secondary">
+            Explore comes back when you finish editing.
+          </Typography>
+        </Stack>
+      </>
     );
   else if (map)
     body = (
@@ -1374,6 +1385,23 @@ function ReadyDashboard({
         }}
         onLens={chooseGrouping}
         canReport={Boolean(canWrite)}
+        lensNames={Object.fromEntries(lenses.map((l) => [l.id, l.name]))}
+        units={counted}
+        // A row's own sessions in Sessions (Trace for traces), filtered to
+        // its topic. With the page's filters on, the topic page keeps
+        // them, so the row opens that instead.
+        sessionsOf={(item) =>
+          narrowed
+            ? null
+            : topicSessionsLink({
+                projectId,
+                unit: config.unit,
+                lens: item.lens ?? lensId,
+                topicId: item.topic_id,
+                name: item.name,
+                back: topicPath({ ...item, lens: item.lens ?? lensId }),
+              })
+        }
       />
     );
   else if (!source && (overview.isError || !overview.isLoading))

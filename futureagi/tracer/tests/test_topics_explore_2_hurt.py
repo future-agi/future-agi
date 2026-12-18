@@ -370,8 +370,10 @@ def test_rank_rules(identity_bh):
     assert out[0]["gap"] == pytest.approx(-0.30)
     assert "p" not in out[0] and "mag" not in out[0]
     assert out[0]["q"] == pytest.approx(0.001)
+    # Locked: no per-attribute cap, and t4's 50 points pass Split view's rule
+    # although the test across groups does not.
     locked = hurt.rank(candidates, locked=True)
-    assert len(locked) == 4
+    assert len(locked) == 5
 
 
 def test_rank_clear_at_the_split_view_rule(identity_bh):
@@ -400,6 +402,15 @@ def test_rank_by_ratio_on_falls_short(identity_bh):
     )
     assert [i["ratio"] for i in out] == [4.1, 1.6]
     assert [i["clear"] for i in out] == [True, True]
+
+
+def test_a_locked_card_flags_what_split_view_flags(identity_bh):
+    # Not significant across the test, but 26 points on 30+ sessions: Split
+    # view marks it worse, so the card locked to that attribute lists it.
+    out = hurt.rank([cand("t1", "ide", 0.26, p=0.4)], locked=True)
+    assert [i["topic_id"] for i in out] == ["t1"]
+    assert out[0]["clear"] is True
+    assert hurt.rank([cand("t1", "ide", 0.26, p=0.4)]) == []
 
 
 def test_rank_leaves_out_gaps_under_5_points(identity_bh):
