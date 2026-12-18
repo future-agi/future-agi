@@ -3633,6 +3633,7 @@ class EvalTemplateCreateV2View(APIView):
                 choices_list = []
                 choices_map = {}
 
+            config: dict[str, Any]
             if req.eval_type == "code":
                 from model_hub.utils.code_eval_signature import (
                     derive_code_eval_signature,
