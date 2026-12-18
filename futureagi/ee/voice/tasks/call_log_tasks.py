@@ -18,6 +18,7 @@ from simulate.models import (
     TestExecution,
 )
 from tfc.temporal.drop_in import temporal_activity
+from tracer.models.observability_provider import ProviderChoices
 
 logger = structlog.get_logger(__name__)
 CHUNK_SIZE = 100
@@ -139,9 +140,8 @@ def _vapi_log_key(execution: TestExecution, version: AgentVersion) -> str | None
 
 def _resolve_log_provider(
     call_execution: CallExecution, provider: str | None = None
-) -> object:
+) -> ProviderChoices:
     """Resolve ProviderChoices for call-log ingestion (defaults to VAPI)."""
-    from tracer.models.observability_provider import ProviderChoices
 
     raw = (provider or "").strip().lower()
     if raw == "retell":
