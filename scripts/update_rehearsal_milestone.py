@@ -1,12 +1,12 @@
-"""Bounded, nonqualifying milestones: cold A snapshot, then guarded real B start.
+"""Standalone update rehearsal milestones and six-suite qualification dispatch.
 
-This is deliberately NOT the six-suite executor or a release-admission bypass.
-No release manifest/signature/qualification is invented. The source observation's
-manifest_sha256 names the labeled, local source descriptor below; the backup
-expectation names the milestone intent, NOT a candidate release. Neither can be
-used for automatic admission. Only run_quiesced's real BackupProof is emitted.
-Runtime mutations are restricted to a new owned native Actions fixture. Local
---dry-run is daemon-free. Do not import or execute historical archive contents.
+BOUNDED_MILESTONES are non-qualifying stage checks (cold A snapshot, guarded
+real B start, failure/interruption restore, backup integrity) that never emit
+qualification evidence or bypass release admission. MILESTONES also includes
+'qualification', which dispatches to scripts.update_rehearsal_qualification to
+plan and execute all six qualification suites against an exact digest-pinned
+native amd64 source/target pair. Local --dry-run is daemon-free. Do not import
+or execute historical archive contents.
 """
 from __future__ import annotations
 
@@ -72,7 +72,25 @@ def label(*, milestone='source_snapshot', **values):
                 eligible=False, completed_rows=0, **values)
 
 
-def plan(boot_timeout=4200, through='source_snapshot'):
+def plan(
+    boot_timeout=4200,
+    through='source_snapshot',
+    *,
+    source_ref=None,
+    target_ref=None,
+    platform=PLATFORM,
+):
+    if through == 'qualification':
+        from scripts.update_rehearsal_qualification import qualification_plan
+
+        return qualification_plan(
+            SimpleNamespace(
+                source_ref=source_ref,
+                target_ref=target_ref,
+                platform=platform,
+                boot_timeout=boot_timeout,
+            )
+        )
     producer().need(through in BOUNDED_MILESTONES, 'unknown bounded milestone')
     if through in BOUNDED_MILESTONES[2:]:
         result = plan(boot_timeout, 'target_readiness')

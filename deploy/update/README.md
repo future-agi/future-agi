@@ -519,7 +519,25 @@ The workflow is checked out at the exact release tag before signing, so an
 existing pre-fix tag cannot run new bootstrap logic. Bootstrap does not mutate
 or repair that old release: if recovery is needed, create a new patch release
 (for example, `v1.59.2`) whose tag contains this fix, build and publish that
-release's own images and chart, then run bootstrap from the new tag. The new
+release's own images and chart, then run bootstrap from the new tag:
+
+```bash
+gh workflow run release-update-manifest.yml \
+  --repo future-agi/future-agi \
+  --ref vX.Y.Z \
+  -f version=vX.Y.Z \
+  -f bootstrap=true
+```
+
+Approve the single `production` environment gate when prompted, then confirm both
+signed assets are attached and verifiable:
+
+```bash
+gh release view vX.Y.Z --repo future-agi/future-agi --json assets --jq '.assets[].name'
+./bin/update check
+```
+
+The new
 release carries the application fix forward; its signed manifest is the first
 manual baseline.
 

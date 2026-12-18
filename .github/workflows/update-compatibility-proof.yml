@@ -14,7 +14,11 @@ on:
       - scripts/rehearse_update_compatibility.py
       - scripts/update_rehearsal_shipping.py
       - scripts/update_rehearsal_milestone.py
+      - scripts/update_rehearsal_qualification.py
+      - scripts/update_rehearsal_resources.py
+      - scripts/update_rehearsal_spool.py
       - deploy/tests/test_update_qualify_assembly.py
+      - deploy/tests/test_update_qualification_*.py
       - deploy/standalone/**
       - deploy/update/high-volume-tables.json
       - .github/workflows/build-image-multiarch.yml
@@ -75,6 +79,7 @@ jobs:
           python3 -m unittest discover -s deploy/tests -p 'test_update*release*.py' -v
           python3 -m unittest discover -s deploy/tests -p 'test_update_rehearsal_driver.py' -v
           python3 -m unittest discover -s deploy/tests -p 'test_update_qualify_assembly.py' -v
+          python3 -m unittest discover -s deploy/tests -p 'test_update_qualification_*.py' -v
           python3 -m unittest deploy.tests.update_e2e.test_automatic_publisher -v
           python3 -m unittest deploy.tests.test_update_standalone_state -v
 
