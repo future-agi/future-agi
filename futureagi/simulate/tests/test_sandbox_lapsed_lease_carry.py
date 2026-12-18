@@ -374,6 +374,8 @@ def test_a_cancel_seen_by_a_rate_limit_deferral_fences_the_lapse(org):
     job = _lapsed_and_old(org)
     _cancel_flag(job, timezone.now())
     sandbox_admission.defer_slot_for_rate_limit(None, job=job)
+    # The deferral started a provider cooldown; the retry comes after it.
+    sandbox_admission.clear_provider_cooldown()
     _cancel_flag(job, None)
     _assert_starts_fresh(job)
 
