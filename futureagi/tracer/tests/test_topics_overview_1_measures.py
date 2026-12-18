@@ -274,6 +274,15 @@ def test_signals_are_hidden_when_only_basic_reading_ran(observe_project):
     ]
 
 
+def test_the_groups_read_in_the_designs_order(observe_project):
+    fact(observe_project, reading_mode="model")
+    catalog = measures.catalog(observe_project, "want")
+    labels = [group["label"] for group in catalog["groups"]]
+    assert labels[0] == "Built in"
+    assert labels[-1] == "Detected from behaviour"
+    assert "This grouping" not in labels
+
+
 def test_feelings_only_on_the_feel_lens_and_listed_first(observe_project):
     fact(observe_project)
     assert "feelings" not in group_ids(measures.catalog(observe_project, "want"))
@@ -286,13 +295,13 @@ def test_short_defaults_to_ended_badly_listed_first(observe_project):
     fact(observe_project)
     catalog = measures.catalog(observe_project, "short")
     assert catalog["default"] == "ended_badly"
+    # Falls short's own measure leads alone under This grouping; the rest
+    # are Built in (the design's Measure menu).
+    assert catalog["groups"][0]["label"] == "This grouping"
+    assert item_ids(catalog, "grouping") == ["ended_badly"]
     builtin = item_ids(catalog, "builtin")
-    assert builtin[:4] == [
-        "ended_badly",
-        "resolution_rate",
-        "escalation_rate",
-        "unresolved_rate",
-    ]
+    assert builtin[:3] == ["resolution_rate", "escalation_rate", "unresolved_rate"]
+    assert "ended_badly" not in builtin
     defaults = [i["id"] for g in catalog["groups"] for i in g["items"] if i["default"]]
     assert defaults == ["ended_badly"]
     assert (
