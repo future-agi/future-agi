@@ -249,12 +249,14 @@ def _cloud_catalog_v1_path():
 
     futureagi_root = Path(__file__).resolve().parents[3]
     candidates = []
-    configured = getattr(django_settings, "BILLING_PRICE_CATALOG_DIR", None) or os.environ.get(
-        "BILLING_PRICE_CATALOG_DIR"
-    )
+    configured = getattr(
+        django_settings, "BILLING_PRICE_CATALOG_DIR", None
+    ) or os.environ.get("BILLING_PRICE_CATALOG_DIR")
     if configured:
         candidates.append(Path(configured) / "price-catalog.v1.json")
-    candidates.append(futureagi_root / "ee" / "cloud" / "catalog" / "price-catalog.v1.json")
+    candidates.append(
+        futureagi_root / "ee" / "cloud" / "catalog" / "price-catalog.v1.json"
+    )
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -277,7 +279,14 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
 
 
 @pytest.mark.parametrize(
-    ("fn_name", "kwargs", "expected_event_type", "expected_dimension", "expected_unit", "expected_amount"),
+    (
+        "fn_name",
+        "kwargs",
+        "expected_event_type",
+        "expected_dimension",
+        "expected_unit",
+        "expected_amount",
+    ),
     [
         (
             "emit_memory_storage_gb_month",
@@ -321,7 +330,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_object_storage_gb_month",
-            {"org_id": "org-1", "gb_months": 4.5, "window_id": "2026-12-18T00", "scope": "artifacts"},
+            {
+                "org_id": "org-1",
+                "gb_months": 4.5,
+                "window_id": "2026-12-18T00",
+                "scope": "artifacts",
+            },
             "object_storage_gb_month",
             "object_storage_gb_month",
             "gb_month",
@@ -337,7 +351,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_deployment_edge_requests",
-            {"org_id": "org-1", "requests": 1500, "window_id": "2026-12-18T01", "deployment_id": "dep-1"},
+            {
+                "org_id": "org-1",
+                "requests": 1500,
+                "window_id": "2026-12-18T01",
+                "deployment_id": "dep-1",
+            },
             "deployment_edge_requests",
             "deployment_edge_requests",
             "request",
@@ -345,7 +364,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_deployment_vcpu_hours",
-            {"org_id": "org-1", "vcpu_hours": 3.25, "window_id": "2026-12-18T01", "deployment_id": "dep-1"},
+            {
+                "org_id": "org-1",
+                "vcpu_hours": 3.25,
+                "window_id": "2026-12-18T01",
+                "deployment_id": "dep-1",
+            },
             "deployment_vcpu_hours",
             "deployment_vcpu_hours",
             "vcpu_hour",
@@ -353,7 +377,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_deployment_ram_gib_hours",
-            {"org_id": "org-1", "ram_gib_hours": 6.5, "window_id": "2026-12-18T01", "deployment_id": "dep-1"},
+            {
+                "org_id": "org-1",
+                "ram_gib_hours": 6.5,
+                "window_id": "2026-12-18T01",
+                "deployment_id": "dep-1",
+            },
             "deployment_ram_gib_hours",
             "deployment_ram_gib_hours",
             "gib_hour",
@@ -361,7 +390,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_postgres_cu_hours",
-            {"org_id": "org-1", "cu_hours": 1.5, "window_id": "2026-12-18T01", "database_id": "db-1"},
+            {
+                "org_id": "org-1",
+                "cu_hours": 1.5,
+                "window_id": "2026-12-18T01",
+                "database_id": "db-1",
+            },
             "postgres_cu_hours",
             "postgres_cu_hours",
             "cu_hour",
@@ -369,7 +403,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_postgres_storage_gb_month",
-            {"org_id": "org-1", "gb_months": 12.0, "window_id": "2026-12-18T01", "database_id": "db-1"},
+            {
+                "org_id": "org-1",
+                "gb_months": 12.0,
+                "window_id": "2026-12-18T01",
+                "database_id": "db-1",
+            },
             "postgres_storage_gb_month",
             "postgres_storage_gb_month",
             "gb_month",
@@ -377,7 +416,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_kv_commands",
-            {"org_id": "org-1", "commands": 25000, "window_id": "2026-12-18T01", "store_id": "kv-1"},
+            {
+                "org_id": "org-1",
+                "commands": 25000,
+                "window_id": "2026-12-18T01",
+                "store_id": "kv-1",
+            },
             "kv_commands",
             "kv_commands",
             "command",
@@ -385,7 +429,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_kv_storage_gb_month",
-            {"org_id": "org-1", "gb_months": 0.5, "window_id": "2026-12-18T01", "store_id": "kv-1"},
+            {
+                "org_id": "org-1",
+                "gb_months": 0.5,
+                "window_id": "2026-12-18T01",
+                "store_id": "kv-1",
+            },
             "kv_storage_gb_month",
             "kv_storage_gb_month",
             "gb_month",
@@ -393,7 +442,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_sandbox_volume_gb_month",
-            {"org_id": "org-1", "gb_months": 8.25, "window_id": "2026-12-18T01", "volume_id": "vol-1"},
+            {
+                "org_id": "org-1",
+                "gb_months": 8.25,
+                "window_id": "2026-12-18T01",
+                "volume_id": "vol-1",
+            },
             "sandbox_volume_gb_month",
             "sandbox_volume_gb_month",
             "gb_month",
@@ -401,7 +455,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_sandbox_snapshot_gb_month",
-            {"org_id": "org-1", "gb_months": 2.1, "window_id": "2026-12-18T01", "snapshot_id": "snap-1"},
+            {
+                "org_id": "org-1",
+                "gb_months": 2.1,
+                "window_id": "2026-12-18T01",
+                "snapshot_id": "snap-1",
+            },
             "sandbox_snapshot_gb_month",
             "sandbox_snapshot_gb_month",
             "gb_month",
@@ -409,7 +468,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_sandbox_egress_gb",
-            {"org_id": "org-1", "egress_gb": 1.25, "window_id": "2026-12-18T01", "sandbox_id": "sbx-1"},
+            {
+                "org_id": "org-1",
+                "egress_gb": 1.25,
+                "window_id": "2026-12-18T01",
+                "sandbox_id": "sbx-1",
+            },
             "sandbox_egress_gb",
             "sandbox_egress_gb",
             "gb",
@@ -417,7 +481,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_sandbox_egress_bytes",
-            {"org_id": "org-1", "egress_bytes": 500_000_000, "window_id": "2026-12-18T01", "sandbox_id": "sbx-1"},
+            {
+                "org_id": "org-1",
+                "egress_bytes": 500_000_000,
+                "window_id": "2026-12-18T01",
+                "sandbox_id": "sbx-1",
+            },
             "sandbox_egress_bytes",
             "sandbox_egress_gb",
             "bytes",
@@ -425,7 +494,12 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_trigger_events",
-            {"org_id": "org-1", "events": 7, "event_key": "trig-batch-1", "trigger_id": "trig-1"},
+            {
+                "org_id": "org-1",
+                "events": 7,
+                "event_key": "trig-batch-1",
+                "trigger_id": "trig-1",
+            },
             "trigger_events",
             "trigger_events",
             "event",
@@ -433,7 +507,13 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_model_passthrough_usd",
-            {"org_id": "org-1", "usd": 0.0425, "request_id": "req-pt-1", "provider": "example-provider", "model": "example-model"},
+            {
+                "org_id": "org-1",
+                "usd": 0.0425,
+                "request_id": "req-pt-1",
+                "provider": "example-provider",
+                "model": "example-model",
+            },
             "model_passthrough_usd",
             "model_passthrough_usd",
             "usd",
@@ -441,7 +521,13 @@ def test_v2_producer_specs_cover_every_v2_event_type_with_unique_prefixes():
         ),
         (
             "emit_paid_tool_upstream_usd",
-            {"org_id": "org-1", "usd": 0.15, "tool_call_id": "tc-1", "server_id": "srv-1", "tool": "search"},
+            {
+                "org_id": "org-1",
+                "usd": 0.15,
+                "tool_call_id": "tc-1",
+                "server_id": "srv-1",
+                "tool": "search",
+            },
             "paid_tool_upstream_usd",
             "paid_tool_upstream_usd",
             "usd",
@@ -553,15 +639,56 @@ def test_v2_producers_fail_safe_guards_org_isolation_and_error_containment(monke
     monkeypatch.setattr(v2_producers.usage_emitter, "emit", emitted.append)
 
     # Empty identifiers, zero/negative/non-finite/bool/fractional-int values never emit.
-    assert v2_producers.emit_memory_storage_gb_month(org_id="", gb_months=1.0, window_id="w1") is None
-    assert v2_producers.emit_memory_storage_gb_month(org_id="org-1", gb_months=1.0, window_id="") is None
-    assert v2_producers.emit_memory_storage_gb_month(org_id="org-1", gb_months=0.0, window_id="w1") is None
-    assert v2_producers.emit_memory_storage_gb_month(org_id="org-1", gb_months=-1.0, window_id="w1") is None
-    assert v2_producers.emit_memory_storage_gb_month(org_id="org-1", gb_months=float("nan"), window_id="w1") is None
-    assert v2_producers.emit_memory_storage_gb_month(org_id="org-1", gb_months=float("inf"), window_id="w1") is None
-    assert v2_producers.emit_memory_storage_gb_month(org_id="org-1", gb_months=True, window_id="w1") is None
-    assert v2_producers.emit_trigger_events(org_id="org-1", events=1.5, event_key="k1") is None  # type: ignore[arg-type]
-    assert v2_producers.emit_setup_helper_run(org_id="org-1", run_id="r1", count=False) is None
+    assert (
+        v2_producers.emit_memory_storage_gb_month(
+            org_id="", gb_months=1.0, window_id="w1"
+        )
+        is None
+    )
+    assert (
+        v2_producers.emit_memory_storage_gb_month(
+            org_id="org-1", gb_months=1.0, window_id=""
+        )
+        is None
+    )
+    assert (
+        v2_producers.emit_memory_storage_gb_month(
+            org_id="org-1", gb_months=0.0, window_id="w1"
+        )
+        is None
+    )
+    assert (
+        v2_producers.emit_memory_storage_gb_month(
+            org_id="org-1", gb_months=-1.0, window_id="w1"
+        )
+        is None
+    )
+    assert (
+        v2_producers.emit_memory_storage_gb_month(
+            org_id="org-1", gb_months=float("nan"), window_id="w1"
+        )
+        is None
+    )
+    assert (
+        v2_producers.emit_memory_storage_gb_month(
+            org_id="org-1", gb_months=float("inf"), window_id="w1"
+        )
+        is None
+    )
+    assert (
+        v2_producers.emit_memory_storage_gb_month(
+            org_id="org-1", gb_months=True, window_id="w1"
+        )
+        is None
+    )
+    assert (
+        v2_producers.emit_trigger_events(org_id="org-1", events=1.5, event_key="k1")
+        is None
+    )  # type: ignore[arg-type]
+    assert (
+        v2_producers.emit_setup_helper_run(org_id="org-1", run_id="r1", count=False)
+        is None
+    )
     assert emitted == []
 
     # Org isolation & canonical property protection.
@@ -570,9 +697,16 @@ def test_v2_producers_fail_safe_guards_org_isolation_and_error_containment(monke
         gb_months=1.0,
         window_id="w1",
         workspace_id="ws-123",
-        extra_properties={"dimension": "spoofed", "unit": "spoofed", "product": "spoofed", "region": "us"},
+        extra_properties={
+            "dimension": "spoofed",
+            "unit": "spoofed",
+            "product": "spoofed",
+            "region": "us",
+        },
     )
-    ev_b = v2_producers.emit_memory_storage_gb_month(org_id="org-b", gb_months=1.0, window_id="w1")
+    ev_b = v2_producers.emit_memory_storage_gb_month(
+        org_id="org-b", gb_months=1.0, window_id="w1"
+    )
     assert ev_a is not None and ev_b is not None
     assert ev_a.event_id != ev_b.event_id
     assert ev_a.properties["dimension"] == "memory_storage_gb_month"
@@ -628,11 +762,16 @@ def test_build_v1_ledger_event_ingests_and_deduplicates_once(organization, tmp_p
         ],
         "event_types": [
             {"event_type": "kept_files_gb_month", "dimension": "kept_files_gb_month"},
-            {"event_type": "sandbox_gpu_h100_seconds", "dimension": "sandbox_gpu_h100_hours"},
+            {
+                "event_type": "sandbox_gpu_h100_seconds",
+                "dimension": "sandbox_gpu_h100_hours",
+            },
         ],
         "model_pricing": {"markup_bps": {"value": 0}},
     }
-    (tmp_path / "price-catalog.v0.json").write_text(json.dumps(catalog_doc), encoding="utf-8")
+    (tmp_path / "price-catalog.v0.json").write_text(
+        json.dumps(catalog_doc), encoding="utf-8"
+    )
 
     now = datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
     kept_ev = build_v1_ledger_event(
@@ -666,7 +805,9 @@ def test_build_v1_ledger_event_ingests_and_deduplicates_once(organization, tmp_p
             [kept_ev, gpu_ev], in_process_system="fa_platform", received_at=now
         )
         replay_batch = usage_ingest.ingest_events(
-            [dict(kept_ev), dict(gpu_ev)], in_process_system="fa_platform", received_at=now
+            [dict(kept_ev), dict(gpu_ev)],
+            in_process_system="fa_platform",
+            received_at=now,
         )
 
     assert [r.status for r in first_batch] == ["accepted", "accepted"]
@@ -691,7 +832,9 @@ def test_v2_producer_specs_match_cloud_price_catalog_v1():
     evs_by_type = {e["event_type"]: e for e in doc["event_types"]}
 
     for ev_type, spec in V2_PRODUCER_SPECS.items():
-        assert ev_type.value in evs_by_type, f"{ev_type.value} missing from price-catalog.v1.json"
+        assert ev_type.value in evs_by_type, (
+            f"{ev_type.value} missing from price-catalog.v1.json"
+        )
         cat_ev = evs_by_type[ev_type.value]
         cat_dim = dims_by_id[cat_ev["dimension"]]
         assert spec.dimension == cat_ev["dimension"]
@@ -706,7 +849,9 @@ def test_v2_producer_specs_match_cloud_price_catalog_v1():
         "gateway_cache_hits",
         "simulate_text_tokens",
     }
-    covered_dimensions = {spec.dimension for spec in V2_PRODUCER_SPECS.values()} | legacy_covered_dimensions
+    covered_dimensions = {
+        spec.dimension for spec in V2_PRODUCER_SPECS.values()
+    } | legacy_covered_dimensions
     billable_dimensions = {
         d["id"] for d in doc["dimensions"] if d.get("meter") != "informational"
     }

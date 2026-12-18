@@ -30,9 +30,7 @@ from ee.usage.services.usage_ingest import derive_event_id
 
 logger = structlog.get_logger(__name__)
 
-_UUID_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
-)
+_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _ATTR_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 _LEDGER_V1_PRODUCTS = frozenset(
     {"gateway", "agents", "sandboxes", "deployments", "evals", "platform"}
@@ -729,7 +727,12 @@ def build_v1_ledger_event(
     clean_org = _normalize_id(org_id).lower()
     clean_dedup = _normalize_id(dedup_key)
     clean_ref = _normalize_id(source_ref)[:_MAX_SOURCE_REF_LEN]
-    if not clean_org or not _UUID_RE.match(clean_org) or not clean_dedup or not clean_ref:
+    if (
+        not clean_org
+        or not _UUID_RE.match(clean_org)
+        or not clean_dedup
+        or not clean_ref
+    ):
         return None
 
     clean_ws = _normalize_id(workspace_id).lower() or None
