@@ -801,6 +801,7 @@ class RetellService(VoiceServiceBlueprint):
     ) -> Iterable[dict]:
         """Download and parse Retell's per-call public log file into log entries."""
         import gzip
+        import io
         import json
         from urllib.parse import urlparse
 
@@ -870,13 +871,24 @@ class RetellService(VoiceServiceBlueprint):
         raw_bytes = bytes(response.content)
         if raw_bytes[:2] == b"\x1f\x8b":
             try:
-                raw_bytes = gzip.decompress(raw_bytes)
+                with gzip.GzipFile(fileobj=io.BytesIO(raw_bytes)) as gz:
+                    decompressed = gz.read(MAX_AUDIO_FILE_SIZE + 1)
             except OSError as exc:
                 if raise_on_error:
                     raise CallLogFetchError(
                         "Provider returned a malformed compressed call log."
                     ) from exc
                 return
+            if len(decompressed) > MAX_AUDIO_FILE_SIZE:
+                logger.warning(
+                    "retell_call_logs_decompressed_too_large", call_id=call_id
+                )
+                if raise_on_error:
+                    raise CallLogFetchError(
+                        "Provider call log exceeded maximum supported size."
+                    )
+                return
+            raw_bytes = decompressed
 
         text = raw_bytes.decode("utf-8", errors="replace")
         for raw_line in text.splitlines():

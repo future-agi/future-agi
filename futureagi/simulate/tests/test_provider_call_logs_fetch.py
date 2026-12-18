@@ -170,3 +170,50 @@ def test_vapi_iter_parsed_call_log_records_parses_gzip_jsonl():
             )
         )
     assert records == [{"body": "vapi ok", "severityText": "INFO"}]
+
+
+def test_retell_iter_call_logs_rejects_oversized_gzip_payload():
+    payload = gzip.compress(b"A" * 256)
+    service = RetellService(api_key="test-key")
+    with (
+        patch("tfc.utils.ssrf_httpx.refuse_internal_name"),
+        patch(
+            "tfc.utils.ssrf_guard.safe_fetch",
+            return_value=_FakeResponse(200, payload),
+        ),
+        patch("tracer.utils.vapi_recording.MAX_AUDIO_FILE_SIZE", 64),
+        pytest.raises(CallLogFetchError, match="maximum supported size"),
+    ):
+        list(
+            service.iter_call_logs(
+                "https://retell-logs.example.com/call-big.log.gz",
+                verify_ssl=True,
+            )
+        )
+
+
+def test_vapi_fetch_and_parse_call_logs_supports_default_and_raise_on_error():
+    with patch(
+        "tracer.utils.vapi_recording.safe_fetch",
+        return_value=_FakeResponse(401, b"unauthorized"),
+    ):
+        assert (
+            VapiRecordingService.fetch_and_parse_call_logs(
+                call_id="vapi-fp-1",
+                api_key="bad-key",
+            )
+            is None
+        )
+
+    with (
+        patch(
+            "tracer.utils.vapi_recording.safe_fetch",
+            return_value=_FakeResponse(401, b"unauthorized"),
+        ),
+        pytest.raises(CallLogFetchError, match="credentials"),
+    ):
+        VapiRecordingService.fetch_and_parse_call_logs(
+            call_id="vapi-fp-2",
+            api_key="bad-key",
+            raise_on_error=True,
+        )

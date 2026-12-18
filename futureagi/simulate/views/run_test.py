@@ -4758,7 +4758,6 @@ class CallExecutionLogsView(APIView):
                                     "verify_ssl": False,
                                     "source": CallLogEntry.LogSource.CUSTOMER,
                                     "call_id": provider_call_id,
-                                    "provider": log_provider,
                                 },
                             )
                         except Exception:

@@ -139,7 +139,7 @@ def _vapi_log_key(execution: TestExecution, version: AgentVersion) -> str | None
 
 def _resolve_log_provider(
     call_execution: CallExecution, provider: str | None = None
-) -> Any:
+) -> object:
     """Resolve ProviderChoices for call-log ingestion (defaults to VAPI)."""
     from tracer.models.observability_provider import ProviderChoices
 
