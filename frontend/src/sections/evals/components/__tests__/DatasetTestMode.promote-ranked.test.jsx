@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
 import DatasetTestMode from "../DatasetTestMode";
+import DatasetPreviewRankNotice from "../DatasetPreviewRankNotice";
 import { EVAL_TASK_DATASET_SOURCE_URL } from "src/sections/tasks/datasetSourceApi";
 
 vi.mock("src/utils/axios", async (original) => {
@@ -348,6 +349,161 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
 
     const errorAlert = await screen.findByTestId("promote-preview-error");
     expect(errorAlert).toHaveTextContent(/workspace evaluation config/i);
+    expect(axios.post).not.toHaveBeenCalledWith(
+      EVAL_TASK_DATASET_SOURCE_URL,
+      expect.anything(),
+    );
+  });
+
+  it("refuses templateId-less and blank-templateId promotion without a workspace CustomEvalConfig and never posts to dataset-source", async () => {
+    axios.post.mockImplementation(async (url) => {
+      throw new Error(`Should not POST ${url}`);
+    });
+    axios.get.mockImplementation(async (url) => {
+      throw new Error(`Should not GET ${url}`);
+    });
+
+    const { rerender } = render(
+      <DatasetPreviewRankNotice
+        datasetId={DATASET_ID}
+        datasetName="Support QA"
+        result={{ output: 0.81 }}
+        mapping={{ input: "col-input" }}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("promote-preview-to-ranked-run"));
+
+    const errorAlert = await screen.findByTestId("promote-preview-error");
+    expect(errorAlert).toHaveTextContent(/workspace evaluation config/i);
+    expect(errorAlert).toHaveTextContent(/configure dataset task|dataset experiments/i);
+    expect(
+      screen.queryByTestId("promoted-ranked-run-confirmation"),
+    ).not.toBeInTheDocument();
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalledWith(
+      EVAL_TASK_DATASET_SOURCE_URL,
+      expect.anything(),
+    );
+    expect(axios.post).not.toHaveBeenCalled();
+
+    // Blank / whitespace-only templateId and customEvalConfigId must also abort without POSTing
+    rerender(
+      <DatasetPreviewRankNotice
+        datasetId={DATASET_ID}
+        datasetName="Support QA"
+        templateId="   "
+        customEvalConfigId="   "
+        result={{ output: 0.81 }}
+        mapping={{ input: "col-input" }}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("promote-preview-to-ranked-run"));
+
+    const blankErrorAlert = await screen.findByTestId("promote-preview-error");
+    expect(blankErrorAlert).toHaveTextContent(/workspace evaluation config/i);
+    expect(
+      screen.queryByTestId("promoted-ranked-run-confirmation"),
+    ).not.toBeInTheDocument();
+    expect(axios.get).not.toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it("blocks promotion in DatasetTestMode when rendered without templateId prop (e.g. imperative preview) and never posts to dataset-source", async () => {
+    axios.get.mockImplementation(baseGetMock());
+    axios.post.mockImplementation(async (url) => {
+      if (url === endpoints.develop.eval.evalPlayground) {
+        return {
+          data: { status: true, result: { output: 0.64, reason: "Preview only" } },
+        };
+      }
+      throw new Error(`Should not POST ${url}`);
+    });
+
+    const ref = React.createRef();
+    render(
+      <DatasetTestMode
+        ref={ref}
+        initialDatasetId={DATASET_ID}
+        variables={["input"]}
+      />,
+    );
+
+    await screen.findByTitle("Hello world");
+    await waitFor(() => expect(ref.current.isReady).toBe(true));
+    await act(async () => {
+      ref.current.runTest(TEMPLATE_ID);
+    });
+    await screen.findByTestId("eval-result-display");
+
+    fireEvent.click(screen.getByTestId("promote-preview-to-ranked-run"));
+
+    const errorAlert = await screen.findByTestId("promote-preview-error");
+    expect(errorAlert).toHaveTextContent(/workspace evaluation config/i);
+    expect(
+      screen.queryByTestId("promoted-ranked-run-confirmation"),
+    ).not.toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalledWith(
+      EVAL_TASK_DATASET_SOURCE_URL,
+      expect.anything(),
+    );
+  });
+
+  it("refuses promotion when workspace config creation returns no id and never posts to dataset-source", async () => {
+    axios.get.mockImplementation(
+      baseGetMock(async (url) => {
+        if (url === endpoints.project.createEvalTaskConfig()) {
+          return { data: { results: [] } };
+        }
+        if (url === endpoints.project.listProjects()) {
+          return {
+            data: {
+              status: true,
+              result: { projects: [{ id: PROJECT_ID, name: "Observe Main" }] },
+            },
+          };
+        }
+        return undefined;
+      }),
+    );
+
+    axios.post.mockImplementation(async (url) => {
+      if (url === endpoints.develop.eval.evalPlayground) {
+        return {
+          data: { status: true, result: { output: 0.72, reason: "Ok" } },
+        };
+      }
+      if (url === endpoints.project.createEvalTaskConfig()) {
+        return { data: { status: true, result: {} } };
+      }
+      throw new Error(`Should not POST ${url}`);
+    });
+
+    const ref = React.createRef();
+    render(
+      <DatasetTestMode
+        ref={ref}
+        templateId={TEMPLATE_ID}
+        initialDatasetId={DATASET_ID}
+        variables={["input"]}
+      />,
+    );
+
+    await screen.findByTitle("Hello world");
+    await waitFor(() => expect(ref.current.isReady).toBe(true));
+    await act(async () => {
+      ref.current.runTest();
+    });
+    await screen.findByTestId("eval-result-display");
+
+    fireEvent.click(screen.getByTestId("promote-preview-to-ranked-run"));
+
+    const errorAlert = await screen.findByTestId("promote-preview-error");
+    expect(errorAlert).toHaveTextContent(/workspace evaluation config/i);
+    expect(
+      screen.queryByTestId("promoted-ranked-run-confirmation"),
+    ).not.toBeInTheDocument();
     expect(axios.post).not.toHaveBeenCalledWith(
       EVAL_TASK_DATASET_SOURCE_URL,
       expect.anything(),

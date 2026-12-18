@@ -9,6 +9,18 @@ import {
   normalizeDatasetProgress,
 } from "src/sections/tasks/datasetSourceApi";
 
+function normalizeId(val) {
+  if (val === undefined || val === null) return null;
+  const trimmed = String(val).trim();
+  return trimmed || null;
+}
+
+function createSafePromotionError(message) {
+  const err = new Error(message);
+  err.isSafeUserMessage = true;
+  return err;
+}
+
 function formatScoreValue(val) {
   if (val === undefined || val === null || val === "") return null;
   return typeof val === "object" ? JSON.stringify(val) : String(val);
@@ -51,48 +63,49 @@ async function resolveWorkspaceCustomEvalConfig({
   datasetName,
   mapping,
 }) {
-  if (customEvalConfigId) {
+  const normalizedConfigId = normalizeId(customEvalConfigId);
+  const normalizedProjectId = normalizeId(projectId);
+  if (normalizedConfigId) {
     return {
-      evalConfigId: String(customEvalConfigId),
-      projectId: projectId ? String(projectId) : null,
+      evalConfigId: normalizedConfigId,
+      projectId: normalizedProjectId,
     };
   }
-  if (!templateId) {
-    return {
-      evalConfigId: null,
-      projectId: projectId ? String(projectId) : null,
-    };
+
+  const normalizedTemplateId = normalizeId(templateId);
+  if (!normalizedTemplateId) {
+    throw createSafePromotionError(
+      "Cannot promote preview to a ranked run without an evaluation template or workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
+    );
   }
 
   const configUrl = endpoints.project.createEvalTaskConfig();
   const listResp = await axios.get(configUrl, {
-    params: { eval_template_id: templateId },
+    params: { eval_template_id: normalizedTemplateId },
   });
   const existing = extractConfigList(listResp).find(
     (cfg) =>
       cfg &&
-      cfg.id &&
+      normalizeId(cfg.id) &&
       (!cfg.eval_template ||
-        String(cfg.eval_template) === String(templateId)),
+        normalizeId(cfg.eval_template) === normalizedTemplateId),
   );
   if (existing) {
     return {
-      evalConfigId: String(existing.id),
-      projectId: existing.project
-        ? String(existing.project)
-        : projectId
-          ? String(projectId)
-          : null,
+      evalConfigId: normalizeId(existing.id),
+      projectId: normalizeId(existing.project) || normalizedProjectId,
     };
   }
 
-  let resolvedProjectId = projectId ? String(projectId) : null;
+  let resolvedProjectId = normalizedProjectId;
   if (!resolvedProjectId) {
     const projectsResp = await axios.get(endpoints.project.listProjects(), {
       params: { project_type: "observe" },
     });
-    const firstProject = extractProjectsList(projectsResp).find((p) => p?.id);
-    resolvedProjectId = firstProject ? String(firstProject.id) : null;
+    const firstProject = extractProjectsList(projectsResp).find((p) =>
+      normalizeId(p?.id),
+    );
+    resolvedProjectId = firstProject ? normalizeId(firstProject.id) : null;
   }
 
   if (resolvedProjectId) {
@@ -100,29 +113,28 @@ async function resolveWorkspaceCustomEvalConfig({
       mapping && typeof mapping === "object" ? { ...mapping } : {};
     const createResp = await axios.post(configUrl, {
       project: resolvedProjectId,
-      eval_template: templateId,
+      eval_template: normalizedTemplateId,
       name: datasetName
-        ? `${datasetName} eval (${String(templateId).slice(0, 8)})`
-        : `Dataset preview eval (${String(templateId).slice(0, 8)})`,
+        ? `${datasetName} eval (${normalizedTemplateId.slice(0, 8)})`
+        : `Dataset preview eval (${normalizedTemplateId.slice(0, 8)})`,
       mapping: safeMapping,
       config: { mapping: safeMapping },
       error_localizer: false,
     });
-    const createdId =
-      createResp?.data?.result?.id || createResp?.data?.id || null;
+    const createdId = normalizeId(
+      createResp?.data?.result?.id ?? createResp?.data?.id,
+    );
     if (createResp?.data?.status !== false && createdId) {
       return {
-        evalConfigId: String(createdId),
+        evalConfigId: createdId,
         projectId: resolvedProjectId,
       };
     }
   }
 
-  const unresolvedErr = new Error(
+  throw createSafePromotionError(
     "Could not resolve or create a workspace evaluation config for this template. Open Configure dataset task or Dataset Experiments to attach the evaluator.",
   );
-  unresolvedErr.isSafeUserMessage = true;
-  throw unresolvedErr;
 }
 
 /**
@@ -147,9 +159,12 @@ export default function DatasetPreviewRankNotice({
 
   if (!datasetId) return null;
 
+  const normalizedTemplateId = normalizeId(templateId);
   const previewScore = formatPreviewScore(result);
   const experimentsHref = `/dashboard/develop/${encodeURIComponent(datasetId)}?tab=experiments${
-    templateId ? `&evalTemplateId=${encodeURIComponent(templateId)}` : ""
+    normalizedTemplateId
+      ? `&evalTemplateId=${encodeURIComponent(normalizedTemplateId)}`
+      : ""
   }`;
   const taskPrefillHref = buildDatasetTaskCreateUrl({
     datasetId,
@@ -159,41 +174,50 @@ export default function DatasetPreviewRankNotice({
   const handlePromote = async () => {
     setPromoting(true);
     setPromoteError(null);
+    setPromotedRun(null);
     try {
+      const normalizedConfigId = normalizeId(customEvalConfigId);
+      const normalizedProjectId = normalizeId(projectId);
+
       const resolved = onPromoteToRankedRun
         ? {
-            evalConfigId: customEvalConfigId
-              ? String(customEvalConfigId)
-              : null,
-            projectId: projectId ? String(projectId) : null,
+            evalConfigId: normalizedConfigId,
+            projectId: normalizedProjectId,
           }
         : await resolveWorkspaceCustomEvalConfig({
-            customEvalConfigId,
-            templateId,
-            projectId,
+            customEvalConfigId: normalizedConfigId,
+            templateId: normalizedTemplateId,
+            projectId: normalizedProjectId,
             datasetName,
             mapping,
           });
 
-      const payload = {
-        name: datasetName
-          ? `${datasetName} ranked run`
-          : `Dataset ${datasetId} ranked run`,
-        dataset_id: datasetId,
-        ...(datasetName ? { dataset_name: datasetName } : {}),
-        ...(resolved.projectId ? { project: resolved.projectId } : {}),
-        ...(resolved.evalConfigId ? { evals: [resolved.evalConfigId] } : {}),
-        ...(mapping && Object.keys(mapping).length > 0
-          ? { column_mapping: mapping }
-          : {}),
-        run_immediately: true,
-      };
+      const resolvedEvalConfigId = normalizeId(resolved?.evalConfigId);
+      const resolvedProjectId = normalizeId(resolved?.projectId);
 
       if (onPromoteToRankedRun) {
+        if (!resolvedEvalConfigId && !normalizedTemplateId) {
+          throw createSafePromotionError(
+            "Cannot promote preview to a ranked run without an evaluation template or workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
+          );
+        }
+        const payload = {
+          name: datasetName
+            ? `${datasetName} ranked run`
+            : `Dataset ${datasetId} ranked run`,
+          dataset_id: datasetId,
+          ...(datasetName ? { dataset_name: datasetName } : {}),
+          ...(resolvedProjectId ? { project: resolvedProjectId } : {}),
+          ...(resolvedEvalConfigId ? { evals: [resolvedEvalConfigId] } : {}),
+          ...(mapping && Object.keys(mapping).length > 0
+            ? { column_mapping: mapping }
+            : {}),
+          run_immediately: true,
+        };
         const created = await onPromoteToRankedRun({
           ...payload,
-          templateId,
-          customEvalConfigId: resolved.evalConfigId,
+          templateId: normalizedTemplateId,
+          customEvalConfigId: resolvedEvalConfigId,
           previewScore,
           previewResult: result,
         });
@@ -204,13 +228,37 @@ export default function DatasetPreviewRankNotice({
         setPromotedRun({
           id: created?.id || created?.task_id || created?.run_id || null,
           datasetId,
-          evalConfigId: created?.evalConfigId || resolved.evalConfigId,
-          templateId: templateId || null,
+          evalConfigId: created?.evalConfigId || resolvedEvalConfigId,
+          templateId: normalizedTemplateId,
           progress,
           persistedScore: extractPersistedScore(created),
           previewScore,
         });
       } else {
+        if (!resolvedEvalConfigId) {
+          throw createSafePromotionError(
+            "Cannot promote preview to a ranked run without a workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
+          );
+        }
+        const evals = [resolvedEvalConfigId];
+        const payload = {
+          name: datasetName
+            ? `${datasetName} ranked run`
+            : `Dataset ${datasetId} ranked run`,
+          dataset_id: datasetId,
+          ...(datasetName ? { dataset_name: datasetName } : {}),
+          ...(resolvedProjectId ? { project: resolvedProjectId } : {}),
+          evals,
+          ...(mapping && Object.keys(mapping).length > 0
+            ? { column_mapping: mapping }
+            : {}),
+          run_immediately: true,
+        };
+        if (!Array.isArray(payload.evals) || payload.evals.length === 0) {
+          throw createSafePromotionError(
+            "Cannot promote preview to a ranked run without a workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
+          );
+        }
         const resp = await axios.post(EVAL_TASK_DATASET_SOURCE_URL, payload);
         if (resp?.data?.status === false) {
           throw new Error("Could not create a persisted ranked run.");
@@ -225,8 +273,8 @@ export default function DatasetPreviewRankNotice({
         setPromotedRun({
           id: createdId,
           datasetId,
-          evalConfigId: resolved.evalConfigId,
-          templateId: templateId || null,
+          evalConfigId: resolvedEvalConfigId,
+          templateId: normalizedTemplateId,
           progress,
           persistedScore: extractPersistedScore(resultData),
           previewScore,
