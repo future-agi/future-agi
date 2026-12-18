@@ -30,6 +30,8 @@ from simulate.services.sandbox_relay import (
     RESPONSE_HEADERS_TO_SKIP,
     RelayDeadlineExceededError,
     RelayResponseTooLargeError,
+    get_cached_sandbox_preview,
+    invalidate_sandbox_preview,
     read_bounded_response,
     relay_deadline_guard,
     sandbox_preview,
@@ -43,6 +45,8 @@ _TOKEN_MAX_AGE_SECONDS = 86400
 _RELAY_TIMEOUT = (10.0, 30.0)
 _RELAY_DEADLINE_SECONDS = 60.0
 _DEFAULT_REQUESTS_REQUEST = requests.request
+_DEFAULT_SANDBOX_PREVIEW = sandbox_preview
+_STALE_PREVIEW_STATUS_CODES = frozenset({401, 403, 502})
 _CLOSED_STATES = frozenset(
     {
         HostedHarnessAttempt.State.CLEANING_UP,
@@ -366,28 +370,25 @@ def _request_headers(request, provider_headers) -> dict[str, str]:
     return headers
 
 
-def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpResponse:
-    grant = _grant_from_token(token)
-    attempt = _active_attempt(grant)
-    # Inspect one extra byte to detect overflow without buffering the full request.
-    body = request.read(MAX_REQUEST_BYTES + 1)
-    if len(body) > MAX_REQUEST_BYTES:
-        return HttpResponse("request body is too large", status=413)
+def _preview_identity(preview) -> tuple[str, dict[str, str]]:
+    return preview.url, dict(getattr(preview, "headers", None) or {})
 
+
+def _send_ingress_request(
+    request,
+    preview,
+    target_path: str,
+    body: bytes,
+    deadline: float,
+) -> tuple[int, dict[str, str], bytes]:
+    dest_url = target_url(
+        preview.url,
+        target_path,
+        request.META.get("QUERY_STRING", ""),
+    )
+    headers = _request_headers(request, preview.headers)
     upstream = None
     try:
-        preview = sandbox_preview(
-            str(attempt.provider_ref),
-            grant.port,
-            expires_in_seconds=max(60, int(grant.expires_at - time())),
-        )
-        deadline = monotonic() + _RELAY_DEADLINE_SECONDS
-        dest_url = target_url(
-            preview.url,
-            target_path,
-            request.META.get("QUERY_STRING", ""),
-        )
-        headers = _request_headers(request, preview.headers)
         if requests.request is _DEFAULT_REQUESTS_REQUEST:
             with (
                 requests.Session() as http,
@@ -422,27 +423,109 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
                     aborted=aborted,
                     clock=monotonic,
                 )
-                status_code = upstream.status_code
-                upstream_headers = upstream.headers
+                return upstream.status_code, dict(upstream.headers), content
+
+        upstream = requests.request(
+            request.method,
+            dest_url,
+            headers=headers,
+            data=body,
+            timeout=_RELAY_TIMEOUT,
+            allow_redirects=False,
+            stream=True,
+        )
+        content = read_bounded_response(
+            upstream,
+            method=request.method,
+            max_bytes=MAX_RESPONSE_BYTES,
+            deadline=deadline,
+            clock=monotonic,
+        )
+        return upstream.status_code, dict(upstream.headers), content
+    finally:
+        if upstream is not None and callable(getattr(upstream, "close", None)):
+            upstream.close()
+
+
+def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpResponse:
+    grant = _grant_from_token(token)
+    attempt = _active_attempt(grant)
+    # Inspect one extra byte to detect overflow without buffering the full request.
+    body = request.read(MAX_REQUEST_BYTES + 1)
+    if len(body) > MAX_REQUEST_BYTES:
+        return HttpResponse("request body is too large", status=413)
+
+    provider_ref = str(attempt.provider_ref)
+    cache_scope = str(attempt.id)
+    expires_in_seconds = max(60, int(grant.expires_at - time()))
+
+    try:
+        from_cache = False
+        if sandbox_preview is _DEFAULT_SANDBOX_PREVIEW:
+            cached = get_cached_sandbox_preview(
+                provider_ref, grant.port, cache_scope=cache_scope
+            )
+            if cached is not None:
+                preview = cached
+                from_cache = True
+            else:
+                preview = sandbox_preview(
+                    provider_ref,
+                    grant.port,
+                    expires_in_seconds=expires_in_seconds,
+                    cache_scope=cache_scope,
+                    use_cache=False,
+                )
         else:
-            upstream = requests.request(
-                request.method,
-                dest_url,
-                headers=headers,
-                data=body,
-                timeout=_RELAY_TIMEOUT,
-                allow_redirects=False,
-                stream=True,
+            preview = sandbox_preview(
+                provider_ref,
+                grant.port,
+                expires_in_seconds=expires_in_seconds,
             )
-            content = read_bounded_response(
-                upstream,
-                method=request.method,
-                max_bytes=MAX_RESPONSE_BYTES,
-                deadline=deadline,
-                clock=monotonic,
+
+        deadline = monotonic() + _RELAY_DEADLINE_SECONDS
+        try:
+            status_code, upstream_headers, content = _send_ingress_request(
+                request, preview, target_path, body, deadline
             )
-            status_code = upstream.status_code
-            upstream_headers = upstream.headers
+        except requests.RequestException:
+            if not from_cache or monotonic() >= deadline:
+                raise
+            invalidate_sandbox_preview(
+                provider_ref, grant.port, cache_scope=cache_scope
+            )
+            fresh_preview = sandbox_preview(
+                provider_ref,
+                grant.port,
+                expires_in_seconds=expires_in_seconds,
+                cache_scope=cache_scope,
+                use_cache=False,
+            )
+            if _preview_identity(fresh_preview) == _preview_identity(preview):
+                raise
+            status_code, upstream_headers, content = _send_ingress_request(
+                request, fresh_preview, target_path, body, deadline
+            )
+        else:
+            if (
+                from_cache
+                and status_code in _STALE_PREVIEW_STATUS_CODES
+                and monotonic() < deadline
+            ):
+                invalidate_sandbox_preview(
+                    provider_ref, grant.port, cache_scope=cache_scope
+                )
+                fresh_preview = sandbox_preview(
+                    provider_ref,
+                    grant.port,
+                    expires_in_seconds=expires_in_seconds,
+                    cache_scope=cache_scope,
+                    use_cache=False,
+                )
+                if _preview_identity(fresh_preview) != _preview_identity(preview):
+                    status_code, upstream_headers, content = _send_ingress_request(
+                        request, fresh_preview, target_path, body, deadline
+                    )
     except RelayResponseTooLargeError:
         return HttpResponse("upstream response is too large", status=502)
     except RelayDeadlineExceededError:
@@ -476,9 +559,6 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
             status_code=502,
             retryable=True,
         ) from exc
-    finally:
-        if upstream is not None and callable(getattr(upstream, "close", None)):
-            upstream.close()
 
     response = HttpResponse(content, status=status_code)
     for name, value in upstream_headers.items():
