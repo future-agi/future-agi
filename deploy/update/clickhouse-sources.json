@@ -474,8 +474,8 @@
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
-      "reason": "Inspected PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL.",
-      "sha256": "4c13a5fce6b43c3be0c663400c8200b5fd3dd4ca312058e1b84ae6c3a3ec5ef1"
+      "reason": "Inspected old and new blobs: PostgreSQL PL/pgSQL function definitions using Django connections, not ClickHouse DDL. Re-pinned after updating the PostgreSQL SELECT CTEs in get_cells_pass_fail_rates to filter deleted rows/columns/cells and count error and unknown states; both existing PL/pgSQL CREATE FUNCTION definitions are unchanged and no ClickHouse statement was added or removed.",
+      "sha256": "cbcd3a12860d2733c15d1e03f645060899fc9491440745682b583507a391ea26"
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
