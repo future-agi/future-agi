@@ -308,7 +308,14 @@ def test_a_topic_cause_reads_how_the_agent_behaves_across_every_topics_runs(
 
     def summarise(project, start, end, candidate, run=None, **_):
         read.append(candidate)
-        return {"rows": [], "path": None, "traces": {"a": 40, "b": 40}}
+        return {
+            "rows": [],
+            "path": None,
+            "traces": {"a": 40, "b": 40},
+            "flips": {"worse": 3, "better": 1, "same": 36},
+            "example_pair": {"a": {"trace_id": "t1"}, "b": {"trace_id": "t2"}},
+            "pairs_reason": None,
+        }
 
     module = SimpleNamespace(
         prompt_candidate=lambda project, value: {"kind": "prompt", "value": value},
@@ -324,6 +331,10 @@ def test_a_topic_cause_reads_how_the_agent_behaves_across_every_topics_runs(
     assert part["reason"] is None
     # The runs keep their version, not their topic: the part says so.
     assert part["across"] == explanations.PROJECT_RUNS
+    # Single conversations may be another topic's: no pairs, no example.
+    summary = part["summary"]
+    assert summary["flips"] is None and summary["example_pair"] is None
+    assert summary["pairs_reason"] == explanations.SCOPE_NOT_SUPPORTED
 
 
 def test_a_percentile_keeps_why_it_was_not_compared(story):

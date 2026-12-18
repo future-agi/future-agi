@@ -31,11 +31,9 @@ from uuid import UUID
 
 from django.db.models import (
     Case,
-    CharField,
     Count,
     F,
     FloatField,
-    Func,
     IntegerField,
     Sum,
     Value,
@@ -272,8 +270,8 @@ MAX_LEVELS = 40
 # from on the page.
 MAX_KEYS = 8
 KEPT_SPLITS = 6
-# A fact keeps at most 64 attributes; this many distinct names are read.
-MAX_READ_KEYS = 200
+# The attribute names are read from this many of the newest sessions.
+KEY_SAMPLE = 2000
 # Attributes that are never a group of sessions: ids and the user.
 NOT_SPLIT = frozenset(
     {"user_id", "session_id", "trace_id", "span_id", "conversation_id", "status"}
@@ -295,18 +293,19 @@ def split_keys(project, metric, start, end, skip=frozenset()) -> list[str]:
     not those in ``skip``."""
     from tracer.services.topics import split as topic_split
 
-    found = (
+    # The names are read from the newest sessions only, a bounded sample, as
+    # the measures catalog reads its attributes.
+    sample = (
         topic_series._facts(project, metric, start, end)
-        .annotate(
-            attr_key=Func(
-                F("attrs"), function="jsonb_object_keys", output_field=CharField()
-            )
-        )
-        .values_list("attr_key", flat=True)
-        .distinct()[:MAX_READ_KEYS]
+        .order_by("-started_at")
+        .values_list("attrs", flat=True)[:KEY_SAMPLE]
     )
+    found: set[str] = set()
+    for attrs in sample:
+        if isinstance(attrs, dict):
+            found.update(str(key) for key in attrs)
     kept = []
-    for key in sorted(str(key) for key in found):
+    for key in sorted(found):
         if key in NOT_SPLIT or key in skip or key in topic_split.ID_KEYS:
             continue
         if topic_split.ID_RE.search(key):

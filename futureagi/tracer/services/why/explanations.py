@@ -1263,6 +1263,12 @@ def summarise_behaviour(explanation_id: str) -> None:
                 if not _unavailable(exc):
                     raise
                 reason = UNAVAILABLE
+    if is_topic and summary is not None:
+        # The rows and the path are every topic's runs, and say so. Matched
+        # pairs and their example are single conversations, which may be
+        # another topic's, so a topic's page shows none.
+        summary = {**summary, "flips": None, "example_pair": None}
+        summary["pairs_reason"] = SCOPE_NOT_SUPPORTED
     part: dict = {"event_id": lead, "summary": summary, "reason": reason}
     if is_topic and summary is not None:
         part["across"] = PROJECT_RUNS
