@@ -550,6 +550,43 @@ def test_a_derived_rate_reads_as_the_measures_own_aggregates_do(world):
         )
 
 
+def test_a_prefetch_runs_every_read_and_survives_a_failed_one(world):
+    ran = []
+
+    def boom():
+        ran.append("boom")
+        raise RuntimeError("down")
+
+    # In a transaction (as here) the reads run one after another; a failed
+    # one is only logged, and the caller reads it again by itself.
+    analytics.prefetch([lambda: ran.append("a"), boom, lambda: ran.append("b")])
+    assert ran == ["a", "boom", "b"]
+
+
+def test_the_first_read_is_the_same_after_a_prefetch(world):
+    # The prefetch fills the copies the overview then reads: the numbers are
+    # the ones a read with nothing kept gives.
+    first = overview(world)
+    cache.clear()
+    project = world["project"]
+    analytics.prefetch(
+        [
+            lambda: analytics.shared_users(
+                project,
+                "want",
+                window=WINDOW,
+                unit_ids=None,
+                stamp=analytics.data_stamp(
+                    analytics._latest_read(project),
+                    analytics._taxonomy_version(project, "want"),
+                    analytics.topics_stamp(project, "want"),
+                ),
+            )
+        ]
+    )
+    assert overview(world) == first
+
+
 def test_which_rates_are_read_off_the_shared_counts():
     assert analytics.derived_parts("resolution_rate") == ("o_resolved",)
     assert analytics.derived_parts("ended_badly") == ("o_escalated", "o_unresolved")

@@ -14,11 +14,13 @@ is imported lazily: without it these functions raise ImportError.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 
 import structlog
@@ -56,6 +58,8 @@ SHARED_CACHE_PREFIX = "topics-shared:v1"
 SHARED_WAIT_S = 30.0
 SHARED_POLL_S = 0.05
 SHARED_LOCK_S = 120
+# A first read's independent reads run at once in this many threads.
+PREFETCH_WORKERS = 5
 MAX_WHY_QUERIES = 50
 OTHER_LABEL = "Other"
 
@@ -207,6 +211,40 @@ def shared_read(
 
 def _pid_of(project) -> str:
     return str(getattr(project, "pk", project))
+
+
+def prefetch(calls) -> None:
+    """Runs independent shared reads (``shared_read``) at once, each in its
+    own thread and database connection with the request's context, so a
+    first read waits for the slowest of them rather than for their sum; the
+    reads that follow find their copies. Inside a transaction (a test, a
+    write) another connection could not see its rows, so they run here, one
+    after another. A read that fails is only logged: the caller reads it
+    again by itself."""
+    from django.db import connection, connections
+
+    def guarded(call):
+        try:
+            call()
+        except Exception:  # noqa: BLE001 - the caller reads it again
+            logger.warning("topics_prefetch_failed", exc_info=True)
+
+    if connection.in_atomic_block or len(calls) < 2:
+        for call in calls:
+            guarded(call)
+        return
+
+    def run(context, call):
+        try:
+            context.run(guarded, call)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=min(PREFETCH_WORKERS, len(calls))) as pool:
+        for future in [
+            pool.submit(run, contextvars.copy_context(), call) for call in calls
+        ]:
+            future.result()
 
 
 # ── Compare ─────────────────────────────────────────────────────────────────
@@ -478,6 +516,41 @@ def _users_by_topic(qs) -> dict:
     return {row["topic_id"]: int(row["users"] or 0) for row in rows}
 
 
+def _open_topics(project, lens: str):
+    """The lens's open top-level topics: the Topics list's rows."""
+    from tracer.models.topics import Topic
+
+    return Topic.objects.filter(
+        project=project,
+        lens=lens,
+        status__in=("active", "candidate"),
+        parent__isnull=True,
+    )
+
+
+def _aggregate_request(window, unit_ids, topic_ids) -> dict:
+    """What a grouped read's copy is kept under, besides its measure."""
+    return {
+        "window": [_iso(window[0]), _iso(window[1])],
+        "ids": ids_digest(unit_ids),
+        "topics": sorted(str(t) for t in topic_ids) if topic_ids else None,
+    }
+
+
+def shared_users(project, lens: str, *, window, unit_ids, stamp: str) -> dict:
+    """The lens's distinct users by topic in the window, kept as
+    ``topic_aggregates`` keeps them (so a prefetch serves it)."""
+    qs = _store().assignments(project, lens, window=window, unit_ids=unit_ids)
+    return shared_read(
+        "users",
+        project,
+        lens,
+        _aggregate_request(window, unit_ids, None),
+        lambda: _users_by_topic(qs),
+        stamp=stamp,
+    )
+
+
 def topic_aggregates(
     project,
     lens: str,
@@ -502,11 +575,7 @@ def topic_aggregates(
     qs = store.assignments(
         project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
     )
-    request = {
-        "window": [_iso(window[0]), _iso(window[1])],
-        "ids": ids_digest(unit_ids),
-        "topics": sorted(str(t) for t in topic_ids) if topic_ids else None,
-    }
+    request = _aggregate_request(window, unit_ids, topic_ids)
     # An outcome or behaviour rate is read off the counts every grouped read
     # holds, so the rows are the same for all of them.
     read_measure = None if derived_parts(measure_id) else measure_id
@@ -820,13 +889,15 @@ def topic_rows(
     agg_measure = resolved_measure(project, measure_id, window)
     hib = measures.higher_is_better(measure_id)
 
-    query = Topic.objects.filter(
-        project=project, lens=lens, status__in=("active", "candidate")
-    )
     if topic_ids:
-        query = query.filter(id__in=[str(t) for t in topic_ids])
+        query = Topic.objects.filter(
+            project=project,
+            lens=lens,
+            status__in=("active", "candidate"),
+            id__in=[str(t) for t in topic_ids],
+        )
     else:
-        query = query.filter(parent__isnull=True)
+        query = _open_topics(project, lens)
     topics = list(query)
     ids = [str(t.id) for t in topics]
     # A caller that keys its own copy on the lens's data stamp passes it, so
@@ -1347,6 +1418,78 @@ def _overview_body(
             return compute()
         return shared_read(kind, project, lens, payload, compute, stamp=stamp)
 
+    def prior_counts(prior, prior_ids):
+        """The prior window's counts, kept once for every derivable rate."""
+        prior_facts = store.facts(
+            project, unit=unit, window=prior, unit_ids=prior_ids
+        )
+        return shared(
+            "prior-counts",
+            {
+                "window": [_iso(prior[0]), _iso(prior[1])],
+                "ids": ids_digest(prior_ids),
+                "unit": unit,
+            },
+            lambda: prior_facts.order_by().aggregate(
+                _units=Count("id"), **_rate_counts("")
+            ),
+        )
+
+    if stamp is not None and unit_ids is None:
+        # A first read of the scope: its independent reads at once.
+        compared = compare_window(project, window, compare)
+        prior = (
+            (compared["start"], compared["end"])
+            if compared["start"] is not None
+            else None
+        )
+        topic_ids = [
+            str(t)
+            for t in _open_topics(project, lens).values_list("id", flat=True)
+        ]
+        calls = [
+            lambda: window_totals(
+                project, lens, unit, window, None, agg_measure, stamp=stamp
+            ),
+            lambda: topic_aggregates(
+                project,
+                lens,
+                window=window,
+                unit_ids=None,
+                measure_id=agg_measure,
+                with_users=False,
+                _stamp=stamp,
+            ),
+            lambda: shared_users(
+                project, lens, window=window, unit_ids=None, stamp=stamp
+            ),
+            lambda: daily(
+                project,
+                lens,
+                topic_ids,
+                window=window,
+                measure_id=measure_id,
+                unit_ids=None,
+                with_measure=bool(daily_measure),
+                _stamp=stamp,
+            ),
+        ]
+        if prior is not None:
+            calls.append(
+                lambda: topic_aggregates(
+                    project,
+                    lens,
+                    window=prior,
+                    unit_ids=None,
+                    measure_id=agg_measure,
+                    with_users=False,
+                    _stamp=stamp,
+                )
+            )
+            if agg_measure and derived_parts(agg_measure):
+                calls.append(lambda: prior_counts(prior, None))
+        prefetch(calls)
+
     totals = window_totals(
         project, lens, unit, window, unit_ids, agg_measure, stamp=stamp
     )
@@ -1397,18 +1540,7 @@ def _overview_body(
         )
         if derived_parts(agg_measure):
             # The prior window's counts, kept once for every derivable rate.
-            counts = shared(
-                "prior-counts",
-                {
-                    "window": [_iso(prior[0]), _iso(prior[1])],
-                    "ids": ids_digest(prior_ids),
-                    "unit": unit,
-                },
-                lambda: prior_facts.order_by().aggregate(
-                    _units=Count("id"), **_rate_counts("")
-                ),
-            )
-            row = dict(counts)
+            row = dict(prior_counts(prior, prior_ids))
             _derive([row], agg_measure, units="_units")
             total_prev = measures.from_aggregates(agg_measure, row)
         else:
