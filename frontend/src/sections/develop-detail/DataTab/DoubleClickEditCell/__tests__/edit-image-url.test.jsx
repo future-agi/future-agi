@@ -146,4 +146,43 @@ describe("EditImageZoom URL replacement", () => {
     );
     expect(screen.getByRole("button", { name: "Save image" })).toBeDisabled();
   });
+
+  it("keeps an empty image cell free of a text field until Use image URL is clicked", async () => {
+    const onCellValueChanged = vi.fn();
+    render(
+      <EditImageZoom
+        setImageZoomModal={vi.fn()}
+        onClose={vi.fn()}
+        onCellValueChanged={onCellValueChanged}
+        params={{ value: "" }}
+      />,
+    );
+
+    expect(screen.getByTestId("edit-image-dropzone")).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use image URL" }));
+    fireEvent.change(screen.getByTestId("edit-image-url-input"), {
+      target: { value: "https://cdn.example.com/from-empty.png" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("edit-image-url-apply"));
+    });
+
+    const img = await screen.findByAltText("Editable");
+    expect(img).toHaveAttribute(
+      "src",
+      "https://cdn.example.com/from-empty.png",
+    );
+
+    const saveBtn = screen.getByRole("button", { name: "Save image" });
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
+
+    expect(onCellValueChanged).toHaveBeenCalledWith(
+      expect.objectContaining({
+        newValue: "https://cdn.example.com/from-empty.png",
+      }),
+    );
+  });
 });

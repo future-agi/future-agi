@@ -158,6 +158,7 @@ const EditImageZoom = ({
     setImageUrl("");
     setSelectedFile("");
     setUrlInput("");
+    setShowUrlEditor(false);
     setError("");
     setIsDeleteDialogOpen(false);
   };
@@ -211,6 +212,7 @@ const EditImageZoom = ({
           });
           setImageUrl(base64String);
           setIsLoading(false);
+          setShowUrlEditor(false);
         };
         // A file the browser cannot draw is not a usable image either:
         // saving it would fail, so say so instead of keeping it.
@@ -504,7 +506,24 @@ const EditImageZoom = ({
               </ShowComponent>
             </Box>
           </Box>
-          {(showUrlEditor || isEmpty) && (
+          {isEmpty && !showUrlEditor && (
+            <Box sx={{ display: "flex", justifyContent: "flex-end", mt: 0.75 }}>
+              <Button
+                type="button"
+                size="small"
+                variant="text"
+                onClick={() => {
+                  setShowUrlEditor(true);
+                  setError("");
+                }}
+                data-testid="edit-image-url-toggle"
+                sx={buttonStyles}
+              >
+                Use image URL
+              </Button>
+            </Box>
+          )}
+          {showUrlEditor && (
             <Stack
               direction="row"
               spacing={1}
