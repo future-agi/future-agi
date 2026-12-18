@@ -32,6 +32,7 @@ import { canonicalEntries } from "src/utils/utils";
 import { useDebounce } from "src/hooks/use-debounce";
 import CellMarkdown from "src/sections/common/CellMarkdown";
 import EvalResultDisplay from "./EvalResultDisplay";
+import DatasetPreviewRankNotice from "./DatasetPreviewRankNotice";
 import { buildCompositeRuntimeConfig } from "../Helpers/compositeRuntimeConfig";
 import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import { useExecuteCompositeEvalAdhoc } from "../hooks/useCompositeEval";
@@ -694,6 +695,7 @@ const DatasetTestMode = React.forwardRef(
       sourceColumns,
       extraColumns,
       useWorkingCopy = false,
+      onPromoteToRankedRun,
     },
     ref,
   ) => {
@@ -1938,6 +1940,18 @@ const DatasetTestMode = React.forwardRef(
           />
         )}
 
+        {/* Non-rankable preview notice & promote-to-ranked-run path */}
+        {!isWorkbenchMode && selectedDatasetId && (
+          <DatasetPreviewRankNotice
+            datasetId={selectedDatasetId}
+            datasetName={selectedDataset?.name || ""}
+            templateId={templateId}
+            result={!isRunning ? result : null}
+            mapping={idMapping}
+            onPromoteToRankedRun={onPromoteToRankedRun}
+          />
+        )}
+
         {/* Error */}
         {error && !isRunning && (
           <Box
@@ -1977,6 +1991,7 @@ DatasetTestMode.propTypes = {
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   useWorkingCopy: PropTypes.bool,
+  onPromoteToRankedRun: PropTypes.func,
 };
 
 export default DatasetTestMode;

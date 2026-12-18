@@ -164,42 +164,122 @@ export function runningTooltip(exp, rows, { now } = {}) {
   return `Experiment #${exp.ordinal}${started}${progress}. Click to open it.`;
 }
 
+const countOf = (item, keys) => {
+  for (const key of keys) {
+    const val = item?.[key];
+    if (Array.isArray(val)) return val.length;
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+  return 0;
+};
+
+/**
+ * Summarize all downstream dependencies affected by deleting dataset(s):
+ * experiments, versions, leaderboards, and stored results.
+ */
+export function datasetDeleteDependencies(items, overrides = {}) {
+  const list = items ?? [];
+  const experiments =
+    overrides.experiments ??
+    list.reduce((n, d) => n + (Number(d?.numberOfExperiments) || 0), 0);
+  const versions =
+    overrides.versions ??
+    list.reduce((n, d) => n + (Number(d?.latest_version?.number) || 0), 0);
+  const leaderboards =
+    overrides.leaderboards ??
+    list.reduce(
+      (n, d) =>
+        n +
+        countOf(d, [
+          "numberOfLeaderboards",
+          "leaderboardCount",
+          "leaderboard_count",
+          "leaderboards",
+        ]),
+      0,
+    );
+  const results =
+    overrides.results ??
+    list.reduce(
+      (n, d) =>
+        n +
+        countOf(d, [
+          "numberOfResults",
+          "resultsCount",
+          "results_count",
+          "storedResultsCount",
+          "stored_results_count",
+          "numberOfRuns",
+          "runsCount",
+          "runs_count",
+          "storedResults",
+        ]),
+      0,
+    );
+  return { experiments, versions, leaderboards, results };
+}
+
+function joinList(parts) {
+  if (parts.length <= 1) return parts[0] || "";
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+}
+
 /**
  * Delete confirm copy (DL#16, DL#45): title names the object, body states
- * what else goes, typed confirm only when experiments use the dataset.
+ * what else goes (experiments, versions, leaderboards, and stored results),
+ * and surfaces safe recovery / export guidance.
  */
-export function deleteConfirmCopy(items) {
+export function deleteConfirmCopy(items, options = {}) {
   const list = items ?? [];
-  const experiments = list.reduce(
-    (n, d) => n + (Number(d.numberOfExperiments) || 0),
-    0,
-  );
-  const versions = list.reduce(
-    (n, d) => n + (Number(d.latest_version?.number) || 0),
-    0,
-  );
+  const dependencies = datasetDeleteDependencies(list, options);
+  const { experiments, versions, leaderboards, results } = dependencies;
   const names = list.map((d) => d.name);
   const confirmLabel = list.length > 1 ? `Delete ${list.length}` : "Delete";
+  const single = list.length === 1;
+  const hasLeaderboardOrResults = leaderboards > 0 || results > 0;
+  const downstreamParts = [
+    leaderboards > 0 ? fmtCount(leaderboards, "leaderboard") : null,
+    results > 0 ? fmtCount(results, "stored result") : null,
+  ].filter(Boolean);
+  const downstreamSentence = hasLeaderboardOrResults
+    ? `Deleting ${single ? "this dataset" : "these datasets"} will stop ${joinList(downstreamParts)} from working. Export the ${single ? "dataset" : "datasets"} or results first to keep a backup.`
+    : "";
+
   // A dataset that experiments use can't be deleted (the server refuses with
   // dataset_in_use); say so before sending anything.
   if (experiments > 0) {
+    const baseBlocked = `${single ? "This dataset is" : "These datasets are"} used by ${fmtCount(experiments, "experiment")}. Delete ${experiments === 1 ? "that experiment" : "those experiments"} first, then delete the ${single ? "dataset" : "datasets"}.`;
     return {
-      title:
-        list.length === 1
-          ? `Can't delete "${list[0].name}"`
-          : `Can't delete ${fmtCount(list.length, "dataset")}`,
-      body: `${list.length === 1 ? "This dataset is" : "These datasets are"} used by ${fmtCount(experiments, "experiment")}. Delete ${experiments === 1 ? "that experiment" : "those experiments"} first, then delete the ${list.length === 1 ? "dataset" : "datasets"}.`,
+      title: single
+        ? `Can't delete "${list[0].name}"`
+        : `Can't delete ${fmtCount(list.length, "dataset")}`,
+      body: downstreamSentence
+        ? `${baseBlocked} ${downstreamSentence}`
+        : baseBlocked,
       typedConfirm: undefined,
       confirmLabel,
       blocked: true,
       names,
+      dependencies,
+      exportRecommended: hasLeaderboardOrResults || experiments > 0,
     };
   }
-  const title =
-    list.length === 1
-      ? `Delete "${list[0].name}"?`
-      : `Delete ${fmtCount(list.length, "dataset")}?`;
-  const body = `${versions ? `This also removes ${fmtCount(versions, "version")}. ` : ""}You can undo for 10 seconds.`;
+  const title = single
+    ? `Delete "${list[0].name}"?`
+    : `Delete ${fmtCount(list.length, "dataset")}?`;
+  const removedParts = [
+    versions > 0 ? fmtCount(versions, "version") : null,
+    leaderboards > 0 ? fmtCount(leaderboards, "leaderboard") : null,
+    results > 0 ? fmtCount(results, "stored result") : null,
+  ].filter(Boolean);
+  const impactText = hasLeaderboardOrResults
+    ? `This also affects ${joinList(removedParts)}. Affected leaderboards and stored results will stop working. Export before deleting to keep a copy. `
+    : versions
+      ? `This also removes ${fmtCount(versions, "version")}. `
+      : "";
+  const body = `${impactText}You can undo for 10 seconds.`;
   return {
     title,
     body,
@@ -207,6 +287,8 @@ export function deleteConfirmCopy(items) {
     confirmLabel,
     blocked: false,
     names,
+    dependencies,
+    exportRecommended: hasLeaderboardOrResults || versions > 0,
   };
 }
 
