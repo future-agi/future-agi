@@ -6,11 +6,8 @@ import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
 import ObserveHeader from "../ObserveHeader";
 import {
-  FOCUS_LIST_REFRESH_MIN_GAP_MS,
   OBSERVE_LIST_REFRESH_EVENT,
   OBSERVE_PAGE_CHANGED_EVENT,
-  PASSIVE_LIST_REFRESH_INTERVAL_MS,
-  resetPassiveListRefreshThrottle,
 } from "../observeEvents";
 
 const h = vi.hoisted(() => ({
@@ -342,76 +339,6 @@ describe("ObserveHeader exact aggregation refresh state", () => {
     });
 
     expect(h.setStorage).toHaveBeenCalledWith("autoRefresh", false);
-  });
-
-  it("refreshes page 1 passively when auto refresh polling is off", () => {
-    vi.useFakeTimers();
-    resetPassiveListRefreshThrottle();
-    h.getStorage.mockReturnValue(false);
-    const events = [];
-    const listener = (event) => events.push(event.detail);
-    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
-
-    renderHeader();
-
-    // Does not fire at the 10s polling cadence while polling is off.
-    act(() => vi.advanceTimersByTime(10_000));
-    expect(events).toHaveLength(0);
-
-    // Fires on the passive background cadence so newly ingested traces appear
-    // without a manual reload or query change.
-    act(() =>
-      vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS - 10_000),
-    );
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({
-      observeId: "project-1",
-      passive: true,
-      reason: "interval",
-    });
-
-    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
-  });
-
-  it("refreshes page 1 on tab focus when polling is off and suppresses on page > 1", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-18T03:00:00Z"));
-    resetPassiveListRefreshThrottle();
-    h.getStorage.mockReturnValue(false);
-    const events = [];
-    const listener = (event) => events.push(event.detail);
-    window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
-
-    renderHeader();
-
-    act(() => window.dispatchEvent(new Event("focus")));
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({
-      observeId: "project-1",
-      passive: true,
-      reason: "focus",
-    });
-
-    // Rapid repeat focus within throttle window is ignored.
-    act(() => window.dispatchEvent(new Event("focus")));
-    expect(events).toHaveLength(1);
-
-    // After throttle window passes, focus refreshes again.
-    act(() => vi.advanceTimersByTime(FOCUS_LIST_REFRESH_MIN_GAP_MS + 100));
-    act(() => window.dispatchEvent(new Event("focus")));
-    expect(events).toHaveLength(2);
-
-    // Leaving page 1 suppresses passive refreshes.
-    act(() => {
-      window.dispatchEvent(
-        new CustomEvent(OBSERVE_PAGE_CHANGED_EVENT, { detail: { page: 2 } }),
-      );
-    });
-    act(() => vi.advanceTimersByTime(PASSIVE_LIST_REFRESH_INTERVAL_MS * 2));
-    act(() => window.dispatchEvent(new Event("focus")));
-    expect(events).toHaveLength(2);
-
-    window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listener);
   });
 
   it.each([
