@@ -375,3 +375,24 @@ def test_missing_row_logs_warning_and_still_creates_call_with_empty_row_data():
         "persona": "not-json-or-dict"
     }
     assert by_row[missing_id].call_metadata["row_data"] == {}
+
+
+def test_mid_loop_chunk_failure_propagates_and_retry_recovers_all_calls():
+    row_ids = [str(uuid.uuid4()) for _ in range(700)]
+    # Chunk 1 fails during the in-loop 500-row flush; error must propagate.
+    state = _build_harness(row_ids, fail_on_chunk=1)
+
+    first = _run_activity(state, row_ids)
+
+    assert first.error is not None
+    assert len(state.stored_calls) == 0
+    assert len(state.stored_creates) == 0
+
+    # Temporal retry persists all 700 calls cleanly across [500, 200] chunks.
+    second = _run_activity(state, row_ids)
+
+    assert second.error is None
+    assert second.total_created == 700
+    assert len(second.call_ids) == 700
+    assert len(state.stored_calls) == 700
+    assert len(state.stored_creates) == 700

@@ -658,14 +658,14 @@ async def create_call_execution_records(
                         pending_call_executions.append(call_execution)
                         pending_create_calls.append(create_call_execution)
 
-                        if len(pending_call_executions) >= _CALL_RECORD_BATCH_SIZE:
-                            await _flush_pending(heartbeater)
-
                     except Exception as e:
                         activity.logger.error(
                             f"Failed to create call record for row {row_id}: {str(e)}"
                         )
                         # Continue with other records
+
+                    if len(pending_call_executions) >= _CALL_RECORD_BATCH_SIZE:
+                        await _flush_pending(heartbeater)
 
             await _flush_pending(heartbeater)
 
