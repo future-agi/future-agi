@@ -451,7 +451,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   const [launchImage, setLaunchImage] = useState(null);
   const [sdkOpen, setSdkOpen] = useState(false);
   const pythonSdkReleased = useOmegaPart(OMEGA_PART.SDK_PYTHON);
-  const cliReleased = useOmegaPart(OMEGA_PART.DEPLOY_CLI);
+  const cliReleased = pythonSdkReleased;
   const [activeSurface, setActiveSurface] = useState("fleet");
   const [openedSetupFor, setOpenedSetupFor] = useState(null);
   const [dismissedCheck, setDismissedCheck] = useState(null);
@@ -670,7 +670,8 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
   // An older marker-free Query result cannot reopen submit on a refusal.
   const acceptedMarker = answer?.caps?.createRefusal;
   const drawerCaps =
-    explicitCanCreate || (usableDrawerList && (!acceptedMarker || marker !== null))
+    explicitCanCreate ||
+    (usableDrawerList && (!acceptedMarker || marker !== null))
       ? caps
       : undefined;
   const newButton = (
@@ -740,7 +741,10 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     content = (
       <SandboxErrorState error={listError} onRetry={() => list.refetch()} />
     );
-  else if (activeSurface === "images" && isSandboxRouteEnabled(caps, "images")) {
+  else if (
+    activeSurface === "images" &&
+    isSandboxRouteEnabled(caps, "images")
+  ) {
     content = (
       <ImageRegistryView
         caps={caps}
@@ -897,26 +901,29 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
         ref={frameFocus}
         sx={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}
       >
-        {!off && !listError && data && isSandboxRouteEnabled(caps, "images") && (
-          <SegmentedTabs
-            value={activeSurface}
-            onChange={(_e, next) => next && setActiveSurface(next)}
-            aria-label="Sandboxes surface"
-            data-testid="sandboxes-surface-switch"
-            sx={{ mb: 1.5 }}
-          >
-            <Tab
-              value="fleet"
-              label="Fleet"
-              data-testid="surface-tab-fleet"
-            />
-            <Tab
-              value="images"
-              label="Images & templates"
-              data-testid="surface-tab-images"
-            />
-          </SegmentedTabs>
-        )}
+        {!off &&
+          !listError &&
+          data &&
+          isSandboxRouteEnabled(caps, "images") && (
+            <SegmentedTabs
+              value={activeSurface}
+              onChange={(_e, next) => next && setActiveSurface(next)}
+              aria-label="Sandboxes surface"
+              data-testid="sandboxes-surface-switch"
+              sx={{ mb: 1.5 }}
+            >
+              <Tab
+                value="fleet"
+                label="Fleet"
+                data-testid="surface-tab-fleet"
+              />
+              <Tab
+                value="images"
+                label="Images & templates"
+                data-testid="surface-tab-images"
+              />
+            </SegmentedTabs>
+          )}
         {!off && !creating && visibleCheck && recovery.model?.check.outcome && (
           <RecoveryCheckResult recovery={recovery} />
         )}
