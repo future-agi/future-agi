@@ -755,12 +755,12 @@ def test_the_credential_check_ignores_digits_that_ids_contain_by_chance():
 @pytest.mark.parametrize(
     "leaked",
     [
-        ORG_OPENAI_CRED[-8:],
-        ORG_PROVIDER_KEY[-8:],
-        WS_PROVIDER_KEY[-8:],
-        "token-4321",
+        ORG_OPENAI_CRED[-4:],
+        ORG_PROVIDER_KEY[-4:],
+        WS_PROVIDER_KEY[-4:],
+        ORG_CUSTOM_TOKEN[-4:],
     ],
 )
-def test_the_credential_check_still_sees_the_end_of_a_key(leaked):
+def test_the_credential_check_still_sees_a_masked_key_tail(leaked):
     with pytest.raises(AssertionError):
         _assert_no_org_credentials_in_payload({"api_key": f"****{leaked}"})
