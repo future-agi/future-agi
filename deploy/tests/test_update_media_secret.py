@@ -103,11 +103,13 @@ class UpdateMediaSecretTests(UpdaterCase):
         self.assertEqual(read_env(self.env_path)[KEY], value)
         self.assertNotIn([KEY], self.writes())
 
-    def test_the_secret_is_written_before_the_backup(self):
+    def test_the_secret_is_written_after_the_backup_and_before_up(self):
         self.with_lines("")
         self.apply()
         kinds = [row[0] for row in self.log]
-        self.assertLess(kinds.index("env_write"), kinds.index("backup"))
+        self.assertLess(kinds.index("backup"), kinds.index("env_write"))
+        ups = [i for i, row in enumerate(self.log) if row[0] == "compose" and row[1][0] == "up"]
+        self.assertTrue(ups and kinds.index("env_write") < ups[0])
 
     def test_dry_run_writes_nothing(self):
         self.with_lines("")

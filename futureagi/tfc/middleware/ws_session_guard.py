@@ -26,6 +26,7 @@ disconnect the server would have delivered.
 """
 
 import asyncio
+from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
@@ -44,16 +45,6 @@ def recheck_seconds():
         if isinstance(value, (int, float)) and value > 0
         else DEFAULT_RECHECK_SECONDS
     )
-
-
-def session_token_id(token):
-    """The access token row id inside an encrypted access token, or None."""
-    from accounts.authentication import decrypt_message
-
-    try:
-        return decrypt_message(token).get("id")
-    except Exception:
-        return None
 
 
 def session_is_live(token_id, user_id, organization_id=None):
@@ -78,8 +69,9 @@ def session_is_live(token_id, user_id, organization_id=None):
     if organization_id is None:
         return sessions.exists()
 
-    from accounts.models.organization_membership import OrganizationMembership
     from django.db.models import Exists
+
+    from accounts.models.organization_membership import OrganizationMembership
 
     # The base manager: no workspace context or soft-delete filter applies.
     memberships = OrganizationMembership._base_manager.filter(user_id=user_id)
@@ -128,11 +120,14 @@ class SessionGuard:
             return self.is_live(self.token_id, self.user_id)
         return self.is_live(self.token_id, self.user_id, self.organization_id)
 
+    def _is_closed(self) -> bool:
+        return self.closed
+
     async def run(self, app, scope, receive, send):
         # The app finds this guard here to name the organization it serves.
         scope = {**scope, "session_guard": self}
-        inbox = asyncio.Queue()
-        reader = {}
+        inbox: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        reader: dict[str, asyncio.Future[Any]] = {}
         disconnected = asyncio.Event()
 
         async def pump():
@@ -169,9 +164,9 @@ class SessionGuard:
             await send(message)
 
         async def watch():
-            while not self.closed:
+            while not self._is_closed():
                 await asyncio.sleep(self.interval)
-                if self.closed:
+                if self._is_closed():
                     return
                 try:
                     live = await self._check()

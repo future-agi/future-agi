@@ -8,13 +8,21 @@ from unittest import mock
 
 from django.db import migrations
 from django.db.migrations.state import ProjectState
+
 from tfc.migration_bridge import LEGACY_APPLIED_NAMES, SkipDatabaseIfLegacyApplied
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class _RecordingOp(migrations.operations.base.Operation):
-    def __init__(self, label: str, *, reversible: bool = True, reduces_to_sql: bool = True, atomic: bool = True):
+    def __init__(
+        self,
+        label: str,
+        *,
+        reversible: bool = True,
+        reduces_to_sql: bool = True,
+        atomic: bool = True,
+    ):
         self.label = label
         self._reversible = reversible
         self._reduces_to_sql = reduces_to_sql

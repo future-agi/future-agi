@@ -1599,12 +1599,12 @@ class Updater:
             with signals_as_interrupt():
                 envfile.write_changes(path, literal, recovery=recovery)
         except envfile.EnvCommitError as exc:
-            where = "before the backup" if before_backup else "and nothing else was changed"
+            where = "before the rollout" if before_backup else "and nothing else was changed"
             raise UpdateError(f"{exc}. Setting {media_secret.NAME} stopped {where}") from exc
         self.installation.reload_env()
         self.state.secrets = secret_values(self.installation.env)
         if before_backup:
-            self.say(f"Generated {media_secret.NAME} in its own env commit before the backup")
+            self.say(f"Generated {media_secret.NAME} in its own env commit before the rollout")
         else:
             self.say(f"Generated {media_secret.NAME} in its own env commit; the collector uses it from its "
                      "next restart")
@@ -1637,10 +1637,10 @@ class Updater:
             with signals_as_interrupt():
                 envfile.write_changes(path, literal, recovery=recovery)
         except envfile.EnvCommitError as exc:
-            raise UpdateError(f"{exc}. Setting {mcp_state_keys.NAME} stopped before the backup") from exc
+            raise UpdateError(f"{exc}. Setting {mcp_state_keys.NAME} stopped before the rollout") from exc
         self.installation.reload_env()
         self.state.secrets = secret_values(self.installation.env)
-        self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the backup")
+        self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the rollout")
         return True
 
     def _pepper_refusal(self, *, stage: bool = False) -> None:
@@ -2457,9 +2457,6 @@ class Updater:
             if dry_run:
                 self.say(self._dry_run_text(plan, resumed, stage))
                 return None
-            if not stage:
-                self._set_mcp_state_keys()
-                self._set_media_secret()
             if self.automation_guard is not None and not stage:
                 self._prepare_automatic_pepper()
             self._guard('before_backup')
@@ -2484,6 +2481,8 @@ class Updater:
                 else:
                     backup = self._backup(backup_command, allow_no_backup, context)
             self._guard('after_backup')
+            wrote_secrets = self._set_mcp_state_keys()
+            wrote_secrets = self._set_media_secret() or wrote_secrets
             if not stage and self.automation_guard is None:
                 self._set_pepper()
             env_changes = dict(plan["env_changes"])
@@ -2516,6 +2515,13 @@ class Updater:
             }
             # An empty mapping is the host adapter's "nothing to bind" (an ordinary apply): it writes no metadata,
             # while the staged-resume check above still ran for any non-None binding.
+            if release_binding and wrote_secrets and not resumed:
+                from .install import VERSION_VARIABLES
+                from .orchestrator import fingerprints
+                fresh = self.installation.fresh()
+                fresh.overlay_env({key: 'stage-binding-pin' for key in VERSION_VARIABLES})
+                config_fp, profile_fp, _ = fingerprints(fresh)
+                release_binding = dict(release_binding, config_fingerprint=config_fp, profile_fingerprint=profile_fp)
             if release_binding:
                 saved_binding = (self.state.read_private('stage', resumed['run_id'])
                                  if resumed and resumed.get('run_id') else None)

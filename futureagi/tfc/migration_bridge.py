@@ -14,39 +14,50 @@ from django.db.migrations.recorder import MigrationRecorder
 LEGACY_APPLIED_NAMES = {
     ("prism", "0085_dispatch_claim"): ("prism", "0075_dispatch_claim"),
     ("prism", "0086_merge_dispatch_claim_webhook_at_rest"): (
-        "prism", "0078_merge_dispatch_claim_webhook_at_rest"
+        "prism",
+        "0078_merge_dispatch_claim_webhook_at_rest",
     ),
     ("prism", "0083_managed_credit_checkout_binding"): (
-        "prism", "0079_managed_credit_checkout_binding"
+        "prism",
+        "0079_managed_credit_checkout_binding",
     ),
     ("prism", "0084_checkout_actor_identifier"): (
-        "prism", "0080_checkout_actor_identifier"
+        "prism",
+        "0080_checkout_actor_identifier",
     ),
     ("simulate", "0102_agent_definition_encrypted_api_key"): (
-        "simulate", "0100_agent_definition_encrypted_api_key"
+        "simulate",
+        "0100_agent_definition_encrypted_api_key",
     ),
     ("simulate", "0102_prompt_optimizer_tenant_lineage"): (
-        "simulate", "0100_prompt_optimizer_tenant_lineage"
+        "simulate",
+        "0100_prompt_optimizer_tenant_lineage",
     ),
     ("simulate", "0103_encrypt_agent_definition_api_key"): (
-        "simulate", "0101_encrypt_agent_definition_api_key"
+        "simulate",
+        "0101_encrypt_agent_definition_api_key",
     ),
     ("simulate", "0104_remove_agent_definition_api_key"): (
-        "simulate", "0102_remove_agent_definition_api_key"
+        "simulate",
+        "0102_remove_agent_definition_api_key",
     ),
     ("simulate", "0105_merge_api_key_at_rest_tenant_lineage"): (
-        "simulate", "0103_merge_api_key_at_rest_tenant_lineage"
+        "simulate",
+        "0103_merge_api_key_at_rest_tenant_lineage",
     ),
     ("simulate", "0103_merge_sandbox_harness_job"): (
-        "simulate", "0104_merge_sandbox_harness_job"
+        "simulate",
+        "0104_merge_sandbox_harness_job",
     ),
     ("accounts", "0038_organizationmembership_removed_at"): (
-        "accounts", "0037_organizationmembership_removed_at"
+        "accounts",
+        "0037_organizationmembership_removed_at",
     ),
     # Legacy add-on migration twin bridged the same way so databases with the
     # legacy row skip its database step.
     ("prism", "0089_normalize_two_key_org_period"): (
-        "prism", "0081_normalize_two_key_org_period"
+        "prism",
+        "0081_normalize_two_key_org_period",
     ),
 }
 
@@ -69,19 +80,19 @@ class SkipDatabaseIfLegacyApplied(Operation):
         self.operations = list(operations)
 
     @property
-    def reversible(self):
+    def reversible(self) -> bool:  # type: ignore[override]
         return all(operation.reversible for operation in self.operations)
 
     @property
-    def reduces_to_sql(self):
+    def reduces_to_sql(self) -> bool:  # type: ignore[override]
         # Never execute a RunPython while collecting SQL. A mixed wrapper is
         # represented by Django's non-SQL comment, not incomplete runnable SQL.
         return all(operation.reduces_to_sql for operation in self.operations)
 
     @property
-    def atomic(self):
+    def atomic(self) -> bool:  # type: ignore[override]
         if len(self.operations) == 1:
-            return self.operations[0].atomic
+            return bool(self.operations[0].atomic)
         return False
 
     def deconstruct(self):
@@ -103,9 +114,10 @@ class SkipDatabaseIfLegacyApplied(Operation):
             operation.state_forwards(app_label, state)
 
     def _legacy_applied(self, schema_editor):
-        return self.legacy in MigrationRecorder(
-            schema_editor.connection
-        ).applied_migrations()
+        return (
+            self.legacy
+            in MigrationRecorder(schema_editor.connection).applied_migrations()
+        )
 
     def database_forwards(self, app_label, schema_editor, from_state, to_state):
         if self._legacy_applied(schema_editor):
@@ -113,9 +125,7 @@ class SkipDatabaseIfLegacyApplied(Operation):
         for operation in self.operations:
             to_state = from_state.clone()
             operation.state_forwards(app_label, to_state)
-            operation.database_forwards(
-                app_label, schema_editor, from_state, to_state
-            )
+            operation.database_forwards(app_label, schema_editor, from_state, to_state)
             from_state = to_state
 
     def database_backwards(self, app_label, schema_editor, from_state, to_state):
@@ -129,6 +139,4 @@ class SkipDatabaseIfLegacyApplied(Operation):
         for operation, previous_state in reversed(to_states):
             from_state = to_state
             to_state = previous_state
-            operation.database_backwards(
-                app_label, schema_editor, from_state, to_state
-            )
+            operation.database_backwards(app_label, schema_editor, from_state, to_state)

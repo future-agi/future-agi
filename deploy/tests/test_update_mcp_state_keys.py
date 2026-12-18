@@ -72,7 +72,7 @@ class UpdateMcpStateKeysTests(UpdaterCase):
         self.assertEqual((self.writes(), self.hook.calls), ([], []))
         self.assertIsNone(self.journal())
 
-    def test_absent_and_empty_journaled_before_backup_and_up(self):
+    def test_absent_and_empty_journaled_after_backup_and_before_up(self):
         for extra in ("", f"{KEY}=\n", f"{KEY}=''\n"):
             self.with_lines(extra)
             self.apply()
@@ -81,13 +81,13 @@ class UpdateMcpStateKeysTests(UpdaterCase):
             self.assertEqual([sorted(write) for write in self.writes()], [[KEY], ["FUTURE_AGI_VERSION"]])
             self.assertTrue(bool(self.env_write_kwargs[-2].get("recovery")), "key write bypassed recovery")
             kinds = [row[0] for row in self.log]
-            self.assertLess(kinds.index("env_write"), kinds.index("backup"))
+            self.assertLess(kinds.index("backup"), kinds.index("env_write"))
             ups = [i for i, row in enumerate(self.log) if row[0] == "compose" and row[1][0] == "up"]
-            self.assertTrue(ups and kinds.index("backup") < ups[0])
+            self.assertTrue(ups and kinds.index("env_write") < ups[0])
             observed = self.hook.observed[0]["env"]
-            self.assertTrue(value.encode() in observed, "backup did not see persisted key")
+            self.assertEqual(observed, self.original, "backup saw mutated env before backup completed")
             snapshot = json.loads(self.state.journal_texts[0])["env_recovery"]
-            self.assertEqual(snapshot["before_sha256"], hashlib.sha256(observed).hexdigest())
+            self.assertNotEqual(snapshot["before_sha256"], hashlib.sha256(observed).hexdigest())
             self.assertTrue(value not in self.out.getvalue() and value not in self.state_text(), "key leaked")
 
     def test_second_apply_keeps_generated_key_and_env_bytes(self):
@@ -140,9 +140,22 @@ class UpdateMcpStateKeysTests(UpdaterCase):
             self.refused_unchanged()
 
     def test_generator_bad_output_refuses(self):
-        # Absent policy on base still fails the apply outcome assertion, not collection.
+        # Generator runs after backup succeeds; bad generator output still refuses with env untouched.
         with self.generator(return_value="synthetic-invalid"):
-            self.refused_unchanged()
+            exc = self.assertRaisesExactly(Blocked, self.apply)
+        self.assertIn(KEY, str(exc))
+        self.assertEqual(self.env_bytes(), self.original)
+        self.assertEqual(self.writes(), [])
+        self.assertIsNone(self.journal())
+
+    def test_failing_backup_hook_never_mutates_env(self):
+        from deploy.update.apply import FailedBeforeRollout
+
+        self.with_lines("")
+        self.hook.returncode = 1
+        self.assertRaisesExactly(FailedBeforeRollout, self.apply)
+        self.assertEqual(self.env_bytes(), self.original)
+        self.assertEqual(self.writes(), [])
 
     def test_valid_list_does_not_generate(self):
         self.with_lines(f"{KEY}='{CURRENT},{PREVIOUS}'\n")
