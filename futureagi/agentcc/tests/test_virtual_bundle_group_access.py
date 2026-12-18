@@ -7,7 +7,7 @@ from django.db import connection
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.contracts.gateway_admin import MCPVirtualServerConfig
 from agentcc.models.org_config import AgentccOrgConfig
@@ -17,12 +17,15 @@ from agentcc.services.connector_virtual_bundles import (
     can_teammate_access_bundle,
     extract_allowed_groups,
     normalize_allowed_groups,
+    sync_virtual_bundle_group_access,
 )
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
 VIRTUAL_BUNDLES_URL = "/agentcc/connectors/virtual-bundles/"
+MEMBER_REMOVE_URL = "/accounts/organization/members/remove/"
+MEMBER_REACTIVATE_URL = "/accounts/organization/members/reactivate/"
 
 
 def test_group_principals_validate_against_gateway_contract_and_round_trip():
@@ -369,3 +372,234 @@ class TestVirtualBundleGroupAccessEndToEnd:
             "direct-user-1",
             f"{GROUP_PRINCIPAL_PREFIX}{ws_eng.id}",
         ]
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_member_remove_endpoint_managed_workspace_resyncs_group_bundle_access(
+        self, gateway_request, auth_client, user, django_capture_on_commit_callbacks
+    ):
+        """Removing a member from workspace A via MemberRemoveAPIView bulk update
+        must resync gateway group:A access on commit even while workspace B stays active."""
+        gateway_request.return_value = {}
+        org = user.organization
+        self._seed_connected_org(org)
+
+        ws_a = Workspace.objects.create(name="Workspace A Group", organization=org)
+        ws_b = Workspace.objects.create(name="Workspace B Group", organization=org)
+
+        alice, alice_ws_a, _ = _create_member_client(
+            org, f"remove-a-alice-{org.id}@example.com", ws_a
+        )
+        alice_org_membership = OrganizationMembership.no_workspace_objects.get(
+            user=alice, organization=org
+        )
+        alice_org_membership.role = OrganizationRoles.MEMBER_VIEW_ONLY.value
+        alice_org_membership.level = Level.VIEWER
+        alice_org_membership.save(update_fields=["role", "level"])
+        alice_ws_b = WorkspaceMembership.no_workspace_objects.create(
+            workspace=ws_b,
+            user=alice,
+            organization_membership=alice_org_membership,
+            role=OrganizationRoles.WORKSPACE_MEMBER.value,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+        key_a = OrgApiKey.no_workspace_objects.create(
+            organization=org,
+            workspace=ws_a,
+            user=alice,
+            type="user",
+            name="ws-a-key",
+            enabled=True,
+        )
+        key_b = OrgApiKey.no_workspace_objects.create(
+            organization=org,
+            workspace=ws_b,
+            user=alice,
+            type="user",
+            name="ws-b-key",
+            enabled=True,
+        )
+
+        # Workspace Admin managing ONLY ws_a (below org Admin) triggers
+        # MemberRemoveAPIView._remove_from_managed_workspaces queryset .update().
+        ws_admin = User.objects.create_user(
+            email=f"ws-admin-a-{org.id}@example.com",
+            password="testpassword123",
+            name="ws-admin-a",
+            organization=org,
+            organization_role=OrganizationRoles.MEMBER.value,
+        )
+        ws_admin_org_membership, _ = (
+            OrganizationMembership.no_workspace_objects.update_or_create(
+                user=ws_admin,
+                organization=org,
+                defaults={
+                    "role": OrganizationRoles.MEMBER.value,
+                    "level": Level.MEMBER,
+                    "is_active": True,
+                },
+            )
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=ws_a,
+            user=ws_admin,
+            organization_membership=ws_admin_org_membership,
+            role=OrganizationRoles.WORKSPACE_ADMIN.value,
+            level=Level.WORKSPACE_ADMIN,
+            is_active=True,
+        )
+        ws_admin_client = WorkspaceAwareAPIClient()
+        ws_admin_client.force_authenticate(user=ws_admin)
+        ws_admin_client.set_workspace(ws_a)
+
+        resp_bundle = auth_client.post(
+            VIRTUAL_BUNDLES_URL,
+            {
+                "slug": "group-a-bundle",
+                "title": "Workspace A Bundle",
+                "connectors": ["github"],
+                "mode": "direct",
+                "allowed_groups": [str(ws_a.id)],
+            },
+            format="json",
+        )
+        assert resp_bundle.status_code == 200, resp_bundle.json()
+        initial_users = _last_pushed_mcp(gateway_request)["virtual_servers"][
+            "group-a-bundle"
+        ]["access"]["users"]
+        assert str(alice.id) in initial_users
+        assert str(ws_admin.id) in initial_users
+
+        gateway_request.reset_mock()
+        with (
+            patch(
+                "agentcc.services.connector_virtual_bundles.sync_virtual_bundle_group_access",
+                wraps=sync_virtual_bundle_group_access,
+            ) as sync_spy,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            remove_resp = ws_admin_client.delete(
+                MEMBER_REMOVE_URL,
+                {"user_id": str(alice.id)},
+                format="json",
+            )
+        assert remove_resp.status_code == 200, remove_resp.json()
+
+        alice_ws_a.refresh_from_db()
+        alice_ws_b.refresh_from_db()
+        key_a.refresh_from_db()
+        key_b.refresh_from_db()
+        assert alice_ws_a.is_active is False
+        assert alice_ws_b.is_active is True
+        assert key_a.enabled is False
+        assert key_b.enabled is True
+
+        assert sync_spy.called
+        assert any(
+            call.kwargs.get("org_id") == str(org.id)
+            and str(ws_a.id) in (call.kwargs.get("workspace_ids") or ())
+            for call in sync_spy.call_args_list
+        )
+        pushed_users_after = _last_pushed_mcp(gateway_request)["virtual_servers"][
+            "group-a-bundle"
+        ]["access"]["users"]
+        assert f"{GROUP_PRINCIPAL_PREFIX}{ws_a.id}" in pushed_users_after
+        assert str(ws_admin.id) in pushed_users_after
+        assert str(alice.id) not in pushed_users_after
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_member_remove_org_level_and_reactivate_endpoints_resync_group_bundle_access(
+        self, gateway_request, auth_client, user, django_capture_on_commit_callbacks
+    ):
+        """Org-level MemberRemoveAPIView and MemberReactivateAPIView bulk updates
+        must resync gateway group access on commit."""
+        gateway_request.return_value = {}
+        org = user.organization
+        self._seed_connected_org(org)
+
+        ws_a = Workspace.objects.create(name="Org Remove Group A", organization=org)
+        ws_b = Workspace.objects.create(name="Org Remove Group B", organization=org)
+
+        alice, _, _ = _create_member_client(
+            org, f"org-remove-alice-{org.id}@example.com", ws_a
+        )
+        alice_org_membership = OrganizationMembership.no_workspace_objects.get(
+            user=alice, organization=org
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=ws_b,
+            user=alice,
+            organization_membership=alice_org_membership,
+            role=OrganizationRoles.WORKSPACE_MEMBER.value,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+
+        resp_bundle = auth_client.post(
+            VIRTUAL_BUNDLES_URL,
+            {
+                "slug": "org-group-a-bundle",
+                "title": "Org Workspace A Bundle",
+                "connectors": ["github"],
+                "mode": "direct",
+                "allowed_groups": [str(ws_a.id)],
+            },
+            format="json",
+        )
+        assert resp_bundle.status_code == 200, resp_bundle.json()
+        assert (
+            str(alice.id)
+            in _last_pushed_mcp(gateway_request)["virtual_servers"][
+                "org-group-a-bundle"
+            ]["access"]["users"]
+        )
+
+        # Org-level MemberRemoveAPIView disables seats via queryset .update().
+        gateway_request.reset_mock()
+        with (
+            patch(
+                "agentcc.services.connector_virtual_bundles.sync_virtual_bundle_group_access",
+                wraps=sync_virtual_bundle_group_access,
+            ) as sync_spy,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            remove_resp = auth_client.delete(
+                MEMBER_REMOVE_URL,
+                {"user_id": str(alice.id)},
+                format="json",
+            )
+        assert remove_resp.status_code == 200, remove_resp.json()
+        assert any(
+            call.kwargs.get("org_id") == str(org.id)
+            and str(ws_a.id) in (call.kwargs.get("workspace_ids") or ())
+            for call in sync_spy.call_args_list
+        )
+        users_after_remove = _last_pushed_mcp(gateway_request)["virtual_servers"][
+            "org-group-a-bundle"
+        ]["access"]["users"]
+        assert str(alice.id) not in users_after_remove
+
+        # MemberReactivateAPIView restores seats via queryset .update().
+        gateway_request.reset_mock()
+        with (
+            patch(
+                "agentcc.services.connector_virtual_bundles.sync_virtual_bundle_group_access",
+                wraps=sync_virtual_bundle_group_access,
+            ) as sync_spy,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            reactivate_resp = auth_client.post(
+                MEMBER_REACTIVATE_URL,
+                {"user_id": str(alice.id)},
+                format="json",
+            )
+        assert reactivate_resp.status_code == 200, reactivate_resp.json()
+        assert any(
+            call.kwargs.get("org_id") == str(org.id)
+            and str(ws_a.id) in (call.kwargs.get("workspace_ids") or ())
+            for call in sync_spy.call_args_list
+        )
+        users_after_reactivate = _last_pushed_mcp(gateway_request)["virtual_servers"][
+            "org-group-a-bundle"
+        ]["access"]["users"]
+        assert str(alice.id) in users_after_reactivate

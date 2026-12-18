@@ -752,11 +752,31 @@ def save_virtual_bundle(
     return result
 
 
-def sync_virtual_bundle_group_access(org_id: Any, *, workspace_id: Any = None) -> bool:
-    """Re-push active org gateway config when a referenced workspace group changes."""
+def sync_virtual_bundle_group_access(
+    org_id: Any,
+    *,
+    workspace_id: Any = None,
+    workspace_ids: Iterable[Any] | None = None,
+) -> bool:
+    """Re-push active org gateway config when referenced workspace groups change."""
     org_uuid = _parse_uuid(org_id)
     if org_uuid is None:
         return False
+    filter_ids: set[str] | None = None
+    if workspace_id is not None or workspace_ids is not None:
+        filter_ids = set()
+        if workspace_id is not None:
+            wid_str = str(workspace_id).strip()
+            if wid_str:
+                filter_ids.add(wid_str)
+        if workspace_ids is not None:
+            for wid in workspace_ids:
+                if wid is not None:
+                    wid_str = str(wid).strip()
+                    if wid_str:
+                        filter_ids.add(wid_str)
+        if not filter_ids:
+            return False
     active = (
         AgentccOrgConfig.no_workspace_objects.filter(
             organization_id=org_uuid, is_active=True, deleted=False
@@ -769,84 +789,21 @@ def sync_virtual_bundle_group_access(org_id: Any, *, workspace_id: Any = None) -
     referenced_groups = _collect_mcp_group_ids(active.mcp)
     if not referenced_groups:
         return False
-    if workspace_id is not None and str(workspace_id) not in referenced_groups:
+    if filter_ids is not None and filter_ids.isdisjoint(referenced_groups):
         return False
     try:
         return bool(push_org_config(str(org_uuid), active))
     except Exception:
         logger.warning(
             "virtual_bundle_group_resync_failed",
-            extra={"org_id": str(org_uuid), "workspace_id": str(workspace_id or "")},
+            extra={
+                "org_id": str(org_uuid),
+                "workspace_id": str(workspace_id or ""),
+                "workspace_ids": sorted(filter_ids) if filter_ids is not None else [],
+            },
             exc_info=True,
         )
         return False
-
-
-def _schedule_group_resync(org_id: Any, workspace_id: Any) -> None:
-    if not org_id or not workspace_id:
-        return
-    oid = str(org_id)
-    wid = str(workspace_id)
-
-    def _resync() -> None:
-        sync_virtual_bundle_group_access(oid, workspace_id=wid)
-
-    transaction.on_commit(_resync)
-
-
-def _on_workspace_membership_changed(sender, instance, **kwargs) -> None:
-    workspace_id = getattr(instance, "workspace_id", None)
-    if not workspace_id:
-        return
-    org_id = None
-    workspace_cache = getattr(instance, "_state", None)
-    if workspace_cache is not None and "workspace" in getattr(
-        workspace_cache, "fields_cache", {}
-    ):
-        ws_obj = workspace_cache.fields_cache["workspace"]
-        org_id = getattr(ws_obj, "organization_id", None)
-    if org_id is None:
-        from accounts.models.workspace import Workspace
-
-        org_id = (
-            Workspace.no_workspace_objects.filter(pk=workspace_id)
-            .values_list("organization_id", flat=True)
-            .first()
-        )
-    _schedule_group_resync(org_id, workspace_id)
-
-
-def _on_workspace_changed(sender, instance, **kwargs) -> None:
-    _schedule_group_resync(
-        getattr(instance, "organization_id", None),
-        getattr(instance, "pk", None),
-    )
-
-
-def register_workspace_group_sync_signals() -> None:
-    """Register signal handlers to keep gateway virtual-bundle group access in sync."""
-    from django.db.models.signals import post_delete, post_save
-
-    post_save.connect(
-        _on_workspace_membership_changed,
-        sender="accounts.WorkspaceMembership",
-        dispatch_uid="agentcc_virtual_bundle_ws_membership_post_save",
-    )
-    post_delete.connect(
-        _on_workspace_membership_changed,
-        sender="accounts.WorkspaceMembership",
-        dispatch_uid="agentcc_virtual_bundle_ws_membership_post_delete",
-    )
-    post_save.connect(
-        _on_workspace_changed,
-        sender="accounts.Workspace",
-        dispatch_uid="agentcc_virtual_bundle_ws_post_save",
-    )
-    post_delete.connect(
-        _on_workspace_changed,
-        sender="accounts.Workspace",
-        dispatch_uid="agentcc_virtual_bundle_ws_post_delete",
-    )
 
 
 __all__ = [
@@ -869,7 +826,6 @@ __all__ = [
     "has_virtual_server_group_principals",
     "list_virtual_bundles",
     "normalize_allowed_groups",
-    "register_workspace_group_sync_signals",
     "resolve_group_member_user_ids",
     "save_virtual_bundle",
     "sync_virtual_bundle_group_access",

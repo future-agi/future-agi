@@ -8,6 +8,7 @@ Django signals for membership lifecycle events.
 Registered in accounts/apps.py ready().
 """
 
+from collections.abc import Iterable
 from typing import Any
 
 import structlog
@@ -221,20 +222,51 @@ def workspace_post_save_audit(sender, instance, created, **kwargs):
         logger.exception("Error creating audit log in workspace_post_save_audit")
 
 
-def _schedule_virtual_bundle_group_resync(org_id, workspace_id):
-    if not org_id or not workspace_id:
+def schedule_virtual_bundle_group_resync(
+    org_id: Any,
+    *,
+    workspace_id: Any = None,
+    workspace_ids: Iterable[Any] | None = None,
+) -> None:
+    """Schedule a post-commit gateway virtual-bundle group resync.
+
+    Used by Workspace/WorkspaceMembership model signals as well as queryset
+    ``.update()`` paths that bypass Django model signals.
+    """
+    if not org_id:
+        return
+    oid = str(org_id)
+    normalized_ids: list[str] = []
+    seen: set[str] = set()
+    if workspace_id is not None:
+        wid = str(workspace_id).strip()
+        if wid and wid not in seen:
+            seen.add(wid)
+            normalized_ids.append(wid)
+    if workspace_ids is not None:
+        for raw_wid in workspace_ids:
+            if raw_wid is None:
+                continue
+            wid = str(raw_wid).strip()
+            if wid and wid not in seen:
+                seen.add(wid)
+                normalized_ids.append(wid)
+    if not normalized_ids:
         return
     from django.db import transaction
 
-    oid = str(org_id)
-    wid = str(workspace_id)
+    wids_tuple = tuple(normalized_ids)
+    single_id_only = workspace_ids is None and len(wids_tuple) == 1
 
     def _resync() -> None:
         from agentcc.services.connector_virtual_bundles import (
             sync_virtual_bundle_group_access,
         )
 
-        sync_virtual_bundle_group_access(oid, workspace_id=wid)
+        if single_id_only:
+            sync_virtual_bundle_group_access(org_id=oid, workspace_id=wids_tuple[0])
+        else:
+            sync_virtual_bundle_group_access(org_id=oid, workspace_ids=wids_tuple)
 
     transaction.on_commit(_resync)
 
@@ -258,14 +290,14 @@ def ws_membership_virtual_bundle_group_sync(sender, instance, **kwargs):
             .values_list("organization_id", flat=True)
             .first()
         )
-    _schedule_virtual_bundle_group_resync(org_id, workspace_id)
+    schedule_virtual_bundle_group_resync(org_id, workspace_id=workspace_id)
 
 
 @receiver(post_save, sender="accounts.Workspace")
 @receiver(post_delete, sender="accounts.Workspace")
 def workspace_virtual_bundle_group_sync(sender, instance, **kwargs):
     """Keep gateway virtual-bundle group access aligned when a workspace changes."""
-    _schedule_virtual_bundle_group_resync(
+    schedule_virtual_bundle_group_resync(
         getattr(instance, "organization_id", None),
-        getattr(instance, "pk", None),
+        workspace_id=getattr(instance, "pk", None),
     )
