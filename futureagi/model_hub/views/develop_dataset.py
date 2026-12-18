@@ -2422,7 +2422,16 @@ class GetDatasetTableView(APIView):
     permission_classes = [IsAuthenticated]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
-    def _apply_filters(self, all_cells, rows, filters, error_messages, columns_map):
+    def _apply_filters(
+        self,
+        all_cells,
+        rows,
+        filters,
+        error_messages,
+        columns_map,
+        *,
+        strict: bool = False,
+    ):
         # Apply filters if any
         for filter_item in filters:
             try:
@@ -2430,7 +2439,12 @@ class GetDatasetTableView(APIView):
                 filter_config = filter_item.get("filter_config") or {}
 
                 if not column_id or not filter_config:
+                    if strict:
+                        raise ValueError("Invalid filter item.")
                     continue
+
+                if strict and str(column_id) not in columns_map:
+                    raise ValueError(f"Unknown filter column: {column_id}")
 
                 filter_type = filter_config.get("filter_type")
                 filter_op = filter_config.get("filter_op")
@@ -2597,6 +2611,8 @@ class GetDatasetTableView(APIView):
                                 datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
                             ]
                         except Exception:
+                            if strict:
+                                raise
                             pass  # Silently skip invalid format
 
                     elif isinstance(filter_value, list):
@@ -2607,6 +2623,8 @@ class GetDatasetTableView(APIView):
                                         datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
                                     )
                                 except Exception:
+                                    if strict:
+                                        raise
                                     continue  # Silently skip invalid format or type
 
                     # No valid datetime to filter on
@@ -2618,6 +2636,8 @@ class GetDatasetTableView(APIView):
                         "greater_than_or_equal",
                         "less_than_or_equal",
                     ]:
+                        if strict:
+                            raise ValueError("Invalid datetime filter value.")
                         return rows  # skip filtering
 
                     # Determine filter kwargs
@@ -2626,6 +2646,8 @@ class GetDatasetTableView(APIView):
                         end = valid_dates[1] if len(valid_dates) > 1 else None
 
                         if start is None and end is None:
+                            if strict:
+                                raise ValueError("Invalid datetime filter range.")
                             return rows  # nothing to filter
 
                         elif start is None:
@@ -2656,6 +2678,13 @@ class GetDatasetTableView(APIView):
                                 cells = cells.filter(~Q(**filter_kwargs), deleted=False)
                             else:
                                 cells = cells.filter(**filter_kwargs, deleted=False)
+                        elif strict:
+                            raise ValueError(
+                                f"Invalid datetime filter operation: {filter_op}"
+                            )
+
+                elif strict:
+                    raise ValueError(f"Unsupported filter type: {filter_type}")
 
                 # Filter the rows based on matching cell row IDs
                 rows = rows.filter(
@@ -2664,6 +2693,8 @@ class GetDatasetTableView(APIView):
                 # return
 
             except Exception as e:
+                if strict:
+                    raise
                 logger.exception(f"error in filter : {e}")
         return rows
 

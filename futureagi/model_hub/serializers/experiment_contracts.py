@@ -60,6 +60,28 @@ class ExperimentCreateV2ResponseSerializer(serializers.Serializer):
     result = ExperimentCreateV2ResultSerializer()
 
 
+class ExperimentCarryOverVariantSerializer(serializers.Serializer):
+    variant_id = serializers.UUIDField()
+    carried = serializers.IntegerField()
+    to_run = serializers.IntegerField()
+    reason = serializers.CharField(allow_null=True)
+
+
+class ExperimentCarryOverSerializer(serializers.Serializer):
+    carried = serializers.IntegerField()
+    to_run = serializers.IntegerField()
+    variants = ExperimentCarryOverVariantSerializer(many=True)
+
+
+class ExperimentCarryOverPreviewResultSerializer(serializers.Serializer):
+    carry_over = ExperimentCarryOverSerializer()
+
+
+class ExperimentCarryOverPreviewResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = ExperimentCarryOverPreviewResultSerializer()
+
+
 class ExperimentLegacyDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ExperimentsTableSerializer()

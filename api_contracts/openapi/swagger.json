@@ -36820,6 +36820,183 @@
                 }
             ]
         },
+        "/model-hub/datasets/{dataset_id}/corrections/": {
+            "get": {
+                "operationId": "dataset_corrections_list",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 0,
+                        "maximum": 10000,
+                        "minimum": 0
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "default": 100,
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "queue_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "suggested",
+                            "applied",
+                            "dismissed"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "dataset_corrections_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/datasets/{dataset_id}/corrections/{correction_id}/": {
+            "patch": {
+                "operationId": "dataset_corrections_decide",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionPatch"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionError"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/CorrectionError"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "correction_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/derived-metrics/": {
             "get": {
                 "operationId": "dataset_derived_metrics_read",
@@ -40354,10 +40531,220 @@
                 }
             ]
         },
+        "/model-hub/datasets/{dataset_id}/translate/": {
+            "get": {
+                "operationId": "dataset_translate_info",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "include_statistics",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": true
+                    },
+                    {
+                        "name": "row_id",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "version",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 36,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TranslationInfoResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "dataset_translate",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/TranslationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TranslationResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "413": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/datasets/{dataset_id}/versions/": {
             "get": {
                 "operationId": "model-hub_datasets_versions_list",
-                "description": "List immutable versions for one visible dataset.",
+                "description": "Create and list immutable versions for one visible dataset.",
                 "parameters": [
                     {
                         "name": "limit",
@@ -40383,6 +40770,75 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/DatasetVersionListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "dataset_versions_create",
+                "description": "Save operations or restore_from against base_version_id (409 on a stale base), returning result.version and result.row_id_map. New or restored live rows require ROW_ADD admission (429 on refusal). Alternatively, create a snapshot from an explicit items list of at most 10,000 entries and a JSON request body at most 10 MiB (10,485,760 bytes). Oversized bodies return 400 before JSON parsing. An empty list creates an empty version; the explicit-items branch never reads mutable rows. Requires workspace write access. Parent versions must belong to the same visible dataset. Returns version metadata; read items through the detail endpoint. Explicit-items retries create a fresh version; row-change retries with the previous base_version_id return 409.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DatasetVersionCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetVersionCreateResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
                         }
                     },
                     "400": {
@@ -49216,6 +49672,72 @@
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ExperimentCreateV2Response"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/model-hub/experiments/v2/carry-over-preview/": {
+            "post": {
+                "operationId": "model-hub_experiments_v2_carry-over-preview_create",
+                "description": "What carrying over from an earlier experiment would copy. Writes nothing.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentCarryOverPreview"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExperimentCarryOverPreviewResponse"
                         }
                     },
                     "400": {
@@ -205194,6 +205716,309 @@
                 }
             }
         },
+        "CorrectionPerson": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "Correction": {
+            "required": [
+                "id",
+                "dataset_id",
+                "row_id",
+                "row_label",
+                "column_id",
+                "column_name",
+                "reviewer",
+                "before",
+                "after",
+                "current",
+                "reason",
+                "source",
+                "status",
+                "stale",
+                "in_dataset",
+                "applied_version",
+                "created_at",
+                "updated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_label": {
+                    "title": "Row label",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "column_name": {
+                    "title": "Column name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "reviewer": {
+                    "$ref": "#/definitions/CorrectionPerson"
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "after": {
+                    "title": "After",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "current": {
+                    "title": "Current",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "object"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "suggested",
+                        "applied",
+                        "dismissed"
+                    ]
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "boolean"
+                },
+                "in_dataset": {
+                    "title": "In dataset",
+                    "type": "boolean"
+                },
+                "applied_version": {
+                    "title": "Applied version",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "CorrectionListResult": {
+            "required": [
+                "corrections",
+                "can_apply",
+                "total",
+                "page",
+                "page_size",
+                "has_more"
+            ],
+            "type": "object",
+            "properties": {
+                "corrections": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Correction"
+                    }
+                },
+                "can_apply": {
+                    "title": "Can apply",
+                    "type": "boolean"
+                },
+                "total": {
+                    "title": "Total",
+                    "type": "integer"
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                },
+                "page_size": {
+                    "title": "Page size",
+                    "type": "integer"
+                },
+                "has_more": {
+                    "title": "Has more",
+                    "type": "boolean"
+                }
+            }
+        },
+        "CorrectionListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/CorrectionListResult"
+                }
+            }
+        },
+        "CorrectionError": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "details": {
+                    "title": "Details",
+                    "type": "object"
+                }
+            }
+        },
+        "CorrectionSource": {
+            "required": [
+                "queue_id"
+            ],
+            "type": "object",
+            "properties": {
+                "queue_id": {
+                    "title": "Queue id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "queue_name": {
+                    "title": "Queue name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "item_id": {
+                    "title": "Item id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "CorrectionCreate": {
+            "required": [
+                "row_id",
+                "column_id",
+                "value",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "string",
+                    "maxLength": 100000,
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "maxLength": 2000,
+                    "minLength": 1
+                },
+                "source": {
+                    "$ref": "#/definitions/CorrectionSource"
+                }
+            }
+        },
+        "CorrectionResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/Correction"
+                }
+            }
+        },
+        "CorrectionPatch": {
+            "required": [
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "applied",
+                        "dismissed"
+                    ]
+                }
+            }
+        },
         "ModelHubDerivedMetricResult": {
             "required": [
                 "id",
@@ -210423,6 +211248,320 @@
                 }
             }
         },
+        "TranslationLimits": {
+            "required": [
+                "max_fields",
+                "max_characters"
+            ],
+            "type": "object",
+            "properties": {
+                "max_fields": {
+                    "title": "Max fields",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "max_characters": {
+                    "title": "Max characters",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "TranslationOtherRows": {
+            "required": [
+                "count",
+                "row_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                }
+            }
+        },
+        "TranslationLanguage": {
+            "required": [
+                "code",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "code": {
+                    "title": "Code",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "TranslationField": {
+            "required": [
+                "column_id",
+                "name",
+                "role",
+                "character_count",
+                "language",
+                "language_name",
+                "available"
+            ],
+            "type": "object",
+            "properties": {
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "role": {
+                    "title": "Role",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "character_count": {
+                    "title": "Character count",
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "language": {
+                    "title": "Language",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "language_name": {
+                    "title": "Language name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "available": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }
+            }
+        },
+        "TranslationInfo": {
+            "required": [
+                "statistics_included",
+                "limits",
+                "dataset_language",
+                "dataset_language_name",
+                "other_language_rows",
+                "languages",
+                "model",
+                "fields"
+            ],
+            "type": "object",
+            "properties": {
+                "statistics_included": {
+                    "title": "Statistics included",
+                    "type": "boolean"
+                },
+                "limits": {
+                    "$ref": "#/definitions/TranslationLimits"
+                },
+                "dataset_language": {
+                    "title": "Dataset language",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "dataset_language_name": {
+                    "title": "Dataset language name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "other_language_rows": {
+                    "$ref": "#/definitions/TranslationOtherRows"
+                },
+                "languages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TranslationLanguage"
+                    }
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "fields": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TranslationField"
+                    }
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "read_only": {
+                    "title": "Read only",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "TranslationInfoResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/TranslationInfo"
+                }
+            }
+        },
+        "TranslationRequest": {
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "column_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "default": [],
+                    "maxItems": 16
+                },
+                "target": {
+                    "title": "Target",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 32,
+                    "minLength": 1
+                }
+            }
+        },
+        "TranslationItem": {
+            "required": [
+                "column_id",
+                "name",
+                "source_language",
+                "text",
+                "cached"
+            ],
+            "type": "object",
+            "properties": {
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_language": {
+                    "title": "Source language",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "text": {
+                    "title": "Text",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "cached": {
+                    "title": "Cached",
+                    "type": "boolean"
+                }
+            }
+        },
+        "TranslationResult": {
+            "required": [
+                "target",
+                "target_name",
+                "model",
+                "translations",
+                "cost_usd"
+            ],
+            "type": "object",
+            "properties": {
+                "target": {
+                    "title": "Target",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "target_name": {
+                    "title": "Target name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "translations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/TranslationItem"
+                    }
+                },
+                "cost_usd": {
+                    "title": "Cost usd",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            }
+        },
+        "TranslationResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/TranslationResult"
+                }
+            }
+        },
         "DatasetVersionRead": {
             "type": "object",
             "properties": {
@@ -210617,6 +211756,693 @@
                 },
                 "result": {
                     "$ref": "#/definitions/DatasetVersionListResult"
+                }
+            }
+        },
+        "DatasetVersionOperation": {
+            "type": "object",
+            "properties": {
+                "op": {
+                    "type": "string",
+                    "enum": [
+                        "add_row",
+                        "update_cell",
+                        "delete_rows",
+                        "restore_rows",
+                        "set_row_metadata",
+                        "set_splits",
+                        "set_tags",
+                        "set_status",
+                        "set_environment"
+                    ]
+                },
+                "temp_id": {
+                    "type": "string"
+                },
+                "row_id": {
+                    "type": "string"
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "column_id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "value": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "cells": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "x-json-value": true,
+                        "x-nullable": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "cells_by_column_id": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "x-json-value": true,
+                        "x-nullable": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "metadata": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "x-json-value": true,
+                        "x-nullable": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "split_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "split_names": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "from_version": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "add": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "remove": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "needs_review",
+                        "approved",
+                        "archived"
+                    ]
+                },
+                "reason": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "selection": {
+                    "type": "object",
+                    "properties": {
+                        "filters": {
+                            "type": "array",
+                            "items": {
+                                "type": "object"
+                            }
+                        },
+                        "exclude_row_ids": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "format": "uuid"
+                            }
+                        },
+                        "search": {
+                            "type": "object"
+                        },
+                        "selected_all_rows": {
+                            "type": "boolean",
+                            "enum": [
+                                true
+                            ],
+                            "default": true,
+                            "description": "Select every persisted live row matching filters/search, minus exclude_row_ids. Must be literal true when present. Omitted remains supported for legacy selection payloads; false requires explicit row_ids instead of selection."
+                        },
+                        "mode": {
+                            "x-json-value": true,
+                            "x-nullable": true,
+                            "description": "Legacy UI selection hint; does not change the matching-row semantics."
+                        }
+                    },
+                    "additionalProperties": false,
+                    "description": "Use selection OR row_ids. Resolve filters against the tenant-scoped live readable columns, including evaluation columns, system:row_failed and system:row_failed_in. Hidden/deleted/foreign columns are refused as in live reads. Search uses only readable cells. Predicates resolve persisted rows at the checked base, not newly staged additions or edits. Exclusions are applied after filtering. Evaluation cells are never added to the writable snapshot."
+                },
+                "source": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "kind": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "status_reason": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "expected_source": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "For add_row only: null, a nonempty string kind (at most 64 characters), or an object with that kind and arbitrary JSON context keys. String input is normalized to {kind: value}; live reads return the object at row.expected_source."
+                },
+                "production": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "x-json-value": true,
+                        "x-nullable": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true,
+                    "description": "Imported failure context, not trusted provenance. When present, outcome, criterion, reason, reply and template_id are text or null; failing_turn is a positive integer or null. Other context keys are preserved."
+                },
+                "content": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "x-json-value": true,
+                        "x-nullable": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true,
+                    "description": "Imported row content, preserved independently of column values."
+                },
+                "image": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "resources": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "mcp": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "reset_command": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "suite_checks": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "env_vars": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "setup_commands": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "timeout_seconds": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "network": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "description": {
+                    "x-json-value": true,
+                    "x-nullable": true,
+                    "description": "Any valid JSON value."
+                },
+                "description_hint": {
+                    "type": "string",
+                    "description": "Optional UI description suggestion on any operation. Validated as text, then discarded; only the top-level description is stored."
+                }
+            },
+            "required": [
+                "op"
+            ],
+            "additionalProperties": false,
+            "description": "Each op accepts only its operation-specific fields plus op and optional description_hint. Hints may be mixed with operations without hints."
+        },
+        "DatasetVersionItemCreate": {
+            "required": [
+                "input"
+            ],
+            "type": "object",
+            "properties": {
+                "input": {
+                    "title": "Input",
+                    "type": "object",
+                    "x-json-value": true,
+                    "x-nullable": false,
+                    "description": "Any non-null JSON value; nested nulls are allowed."
+                },
+                "expected": {
+                    "title": "Expected",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "example_id": {
+                    "title": "Example id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "external_id": {
+                    "title": "External id",
+                    "type": "string",
+                    "maxLength": 500,
+                    "x-nullable": true
+                },
+                "source_trace_id": {
+                    "title": "Source trace id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "source_span_id": {
+                    "title": "Source span id",
+                    "type": "string",
+                    "maxLength": 255,
+                    "x-nullable": true
+                },
+                "legacy_row_id": {
+                    "title": "Legacy row id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            },
+            "additionalProperties": false
+        },
+        "DatasetVersionCreate": {
+            "type": "object",
+            "properties": {
+                "base_version_id": {
+                    "title": "Base version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetVersionOperation"
+                    },
+                    "maxItems": 10000
+                },
+                "restore_from": {
+                    "title": "Restore from",
+                    "type": "object",
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "tag": {
+                    "title": "Tag",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetVersionItemCreate"
+                    },
+                    "maxItems": 10000
+                },
+                "parent_version_id": {
+                    "title": "Parent version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-nullable": true,
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "source_revision": {
+                    "title": "Source revision",
+                    "type": "string",
+                    "maxLength": 255
+                }
+            },
+            "additionalProperties": false,
+            "x-oneOf": [
+                {
+                    "type": "object",
+                    "required": [
+                        "items"
+                    ],
+                    "properties": {
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/DatasetVersionItemCreate"
+                            },
+                            "maxItems": 10000
+                        },
+                        "parent_version_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "x-nullable": true
+                        },
+                        "description": {
+                            "type": "string"
+                        },
+                        "metadata": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "x-json-value": true,
+                                "x-nullable": true
+                            }
+                        },
+                        "source_revision": {
+                            "type": "string",
+                            "maxLength": 255
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "required": [
+                        "base_version_id",
+                        "operations"
+                    ],
+                    "properties": {
+                        "base_version_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "x-nullable": true
+                        },
+                        "description": {
+                            "type": "string"
+                        },
+                        "tag": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$"
+                        },
+                        "operations": {
+                            "type": "array",
+                            "maxItems": 10000,
+                            "items": {
+                                "$ref": "#/definitions/DatasetVersionOperation"
+                            }
+                        }
+                    },
+                    "additionalProperties": false
+                },
+                {
+                    "type": "object",
+                    "required": [
+                        "base_version_id",
+                        "restore_from"
+                    ],
+                    "properties": {
+                        "base_version_id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "x-nullable": true
+                        },
+                        "description": {
+                            "type": "string"
+                        },
+                        "tag": {
+                            "type": "string",
+                            "minLength": 1,
+                            "pattern": "^[a-z0-9][a-z0-9._-]{0,29}$"
+                        },
+                        "restore_from": {
+                            "x-json-value": true,
+                            "x-nullable": false
+                        }
+                    },
+                    "additionalProperties": false
+                }
+            ]
+        },
+        "DatasetVersionCreateResult": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "dataset": {
+                    "title": "Dataset",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "parent_version": {
+                    "title": "Parent version",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_by": {
+                    "title": "Created by",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "content_hash": {
+                    "title": "Content hash",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "readOnly": true
+                },
+                "source_revision": {
+                    "title": "Source revision",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "item_count": {
+                    "title": "Item count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true
+                },
+                "number": {
+                    "title": "Number",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "is_latest": {
+                    "title": "Is latest",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "row_count": {
+                    "title": "Row count",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "counts": {
+                    "title": "Counts",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "x-nullable": true
+                    },
+                    "readOnly": true
+                },
+                "labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    },
+                    "readOnly": true
+                },
+                "environment_labels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "readOnly": true,
+                    "default": []
+                },
+                "label_moves": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    },
+                    "readOnly": true
+                },
+                "version": {
+                    "$ref": "#/definitions/DatasetVersionRead"
+                },
+                "row_id_map": {
+                    "title": "Row id map",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "readOnly": true
+                }
+            },
+            "x-oneOf": [
+                {
+                    "type": "object",
+                    "required": [
+                        "version",
+                        "row_id_map"
+                    ],
+                    "properties": {
+                        "version": {
+                            "$ref": "#/definitions/DatasetVersionRead"
+                        },
+                        "row_id_map": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string",
+                                "format": "uuid"
+                            }
+                        }
+                    }
+                },
+                {
+                    "type": "object",
+                    "required": [
+                        "id",
+                        "dataset",
+                        "content_hash",
+                        "created_at"
+                    ],
+                    "properties": {
+                        "id": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "dataset": {
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "created_by": {
+                            "type": "string",
+                            "format": "uuid",
+                            "x-nullable": true
+                        },
+                        "content_hash": {
+                            "type": "string"
+                        },
+                        "created_at": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    }
+                }
+            ]
+        },
+        "DatasetVersionCreateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetVersionCreateResult"
                 }
             }
         },
@@ -221841,6 +223667,170 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ExperimentCreateV2Result"
+                }
+            }
+        },
+        "ExperimentCarryOverPreview": {
+            "required": [
+                "dataset_id",
+                "prompt_config",
+                "carry_over_from_experiment_id"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "experiment_type": {
+                    "title": "Experiment type",
+                    "type": "string",
+                    "enum": [
+                        "llm",
+                        "tts",
+                        "stt",
+                        "image"
+                    ],
+                    "default": "llm"
+                },
+                "prompt_config": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/PromptConfigEntry"
+                    }
+                },
+                "user_eval_metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/EvalMetricEntry"
+                    },
+                    "default": []
+                },
+                "dataset_version_id": {
+                    "title": "Dataset version id",
+                    "description": "Optional saved dataset version to preview carrying over onto.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "carry_over_from_experiment_id": {
+                    "title": "Carry over from experiment id",
+                    "description": "The earlier experiment on this dataset to carry results over from.",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "error_policy": {
+                    "title": "Error policy",
+                    "type": "string",
+                    "enum": [
+                        "zero",
+                        "exclude"
+                    ]
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "maximum": 10,
+                    "minimum": 1
+                },
+                "max_concurrency": {
+                    "title": "Max concurrency",
+                    "type": "integer",
+                    "maximum": 50,
+                    "minimum": 1
+                }
+            }
+        },
+        "ExperimentCarryOverVariant": {
+            "required": [
+                "variant_id",
+                "carried",
+                "to_run",
+                "reason"
+            ],
+            "type": "object",
+            "properties": {
+                "variant_id": {
+                    "title": "Variant id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "carried": {
+                    "title": "Carried",
+                    "type": "integer"
+                },
+                "to_run": {
+                    "title": "To run",
+                    "type": "integer"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ExperimentCarryOver": {
+            "required": [
+                "carried",
+                "to_run",
+                "variants"
+            ],
+            "type": "object",
+            "properties": {
+                "carried": {
+                    "title": "Carried",
+                    "type": "integer"
+                },
+                "to_run": {
+                    "title": "To run",
+                    "type": "integer"
+                },
+                "variants": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ExperimentCarryOverVariant"
+                    }
+                }
+            }
+        },
+        "ExperimentCarryOverPreviewResult": {
+            "required": [
+                "carry_over"
+            ],
+            "type": "object",
+            "properties": {
+                "carry_over": {
+                    "$ref": "#/definitions/ExperimentCarryOver"
+                }
+            }
+        },
+        "ExperimentCarryOverPreviewResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExperimentCarryOverPreviewResult"
                 }
             }
         },
