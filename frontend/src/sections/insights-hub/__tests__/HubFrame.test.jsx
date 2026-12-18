@@ -574,25 +574,31 @@ describe("the header's inert scope controls", () => {
     vi.unstubAllGlobals();
   });
 
-  // The design keeps the same two controls, the same size and words, on
-  // every screen, so the header never moves; Topics' own controls take this
-  // place once its view mounts.
   it.each([
-    ["Ask", "/dashboard/insights/p1/ask", "p1", "ask"],
-    ["a report", "/dashboard/insights/p1/reports", "p1", "reports"],
-    ["an explanation", "/dashboard/insights/p1/reports/why/e1", "p1", "topics"],
-    ["Topics", "/dashboard/insights/p1/topics", "p1", "topics"],
-    ["the pick page", "/dashboard/insights/ask", null, "ask"],
+    ["Ask", "/dashboard/insights/p1/ask", "ask"],
+    ["a report", "/dashboard/insights/p1/reports", "reports"],
+    ["an explanation", "/dashboard/insights/p1/reports/why/e1", "topics"],
   ])(
-    "keeps Topics' Past 7D and Filter, muted, on %s",
-    (_label, url, projectId, activeTab) => {
-      renderFrame({ url, projectId, activeTab });
-      const date = screen.getByText("Past 7D").closest("button");
+    "names no date range on %s, whose own scope is the one that counts",
+    (_label, url, activeTab) => {
+      renderFrame({ url, activeTab });
+      const date = screen.getByText("Date range").closest("button");
       expect(date).toBeDisabled();
       expect(screen.getByText("Filter").closest("button")).toBeDisabled();
-      expect(screen.queryByText("Date range")).toBeNull();
+      expect(screen.queryByText("Past 7D")).toBeNull();
     },
   );
+
+  // Topics' own controls take this place once its view mounts; until then
+  // (and with no project picked) the placeholder keeps Topics' range.
+  it.each([
+    ["Topics", "/dashboard/insights/p1/topics", "p1"],
+    ["the pick page", "/dashboard/insights/ask", null],
+  ])("keeps Topics' range on %s", (_label, url, projectId) => {
+    renderFrame({ url, projectId, activeTab: projectId ? "topics" : "ask" });
+    expect(screen.getByText("Past 7D").closest("button")).toBeDisabled();
+    expect(screen.queryByText("Date range")).toBeNull();
+  });
 
   // The changes list reads this week against last; an explanation reads the
   // change it explains.
@@ -611,7 +617,7 @@ describe("the header's inert scope controls", () => {
   ])("says why they rest on %s", async (_label, url, tip) => {
     renderFrame({ url, activeTab: url.includes("/ask") ? "ask" : "reports" });
     fireEvent.mouseOver(
-      screen.getByText("Past 7D").closest("button").parentElement,
+      screen.getByText("Date range").closest("button").parentElement,
     );
     expect(await screen.findByText(tip)).toBeInTheDocument();
   });

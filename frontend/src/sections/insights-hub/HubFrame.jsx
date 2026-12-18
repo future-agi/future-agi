@@ -706,11 +706,14 @@ function AssistantButton() {
 
 // Keep a stable header when the displayed report or question owns its scope.
 // The live date and filter controls replace this slot once a Topics view
-// mounts. As the design has it, the same two controls stay on every Insights
-// screen, the same size and words as Topics' own (Past 7D with its chevron,
-// Filter), muted and inert, so the picker and pills never move; the tooltip
-// says where this page sets its range instead.
+// mounts. The same two controls stay on every Insights screen, in the shape
+// of Topics' own (an icon, the words and a chevron, Filter beside it), muted
+// and inert, so the picker and pills barely move; the tooltip says where
+// this page sets its range instead. Where the page owns its scope the inert
+// date names no range: the page's own (a question's Past 30D, a report's
+// week) is the one that counts, and a range named here could contradict it.
 const TOPICS_DATE_LABEL = "Past 7D";
+const OWN_SCOPE_DATE_LABEL = "Date range";
 // The live pills' shape (topics/explore/TopicsScope.jsx), so the inert ones
 // take the same room.
 const PILL_SX = {
@@ -732,6 +735,9 @@ const WHY_LIST_PATH = /\/reports\/why\/?$/;
 function InactiveScope({ tab, projectId }) {
   const { pathname } = useLocation();
   const explaining = pathname.includes("/reports/why");
+  const ownScope =
+    Boolean(projectId) &&
+    (explaining || tab === HUB_TABS.ASK || tab === HUB_TABS.REPORTS);
   const tip = !projectId
     ? "Pick a project first"
     : explaining
@@ -752,7 +758,7 @@ function InactiveScope({ tab, projectId }) {
             width={15}
             sx={{ color: "text.disabled" }}
           />
-          {TOPICS_DATE_LABEL}
+          {ownScope ? OWN_SCOPE_DATE_LABEL : TOPICS_DATE_LABEL}
           <Iconify
             icon="solar:alt-arrow-down-linear"
             width={12}
