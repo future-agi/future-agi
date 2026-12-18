@@ -9,19 +9,28 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
 from django.conf import settings as django_settings
 
 if not django_settings.configured:
-    django_settings.configure(
-        E2B_API_KEY="test-key",
-        ALK_E2B_TEMPLATE_REFERENCE="tmpl:build123",
-        ALK_E2B_TEMPLATE_BUILD_ID="build123",
-        ALK_E2B_MAX_TTL_SECONDS=86400,
-        ALK_E2B_LEASE_TTL_SECONDS=1800,
-        ALK_E2B_TEMPLATE_CPU_UNITS=4,
-        ALK_E2B_TEMPLATE_MEMORY_MB=8192,
-        ALK_E2B_TEMPLATE_DISK_GB=10,
-    )
+    django_settings.configure()
+
+_E2B_TEST_SETTINGS: dict[str, Any] = {
+    "E2B_API_KEY": "test-key",
+    "ALK_E2B_TEMPLATE_REFERENCE": "tmpl:build123",
+    "ALK_E2B_TEMPLATE_BUILD_ID": "build123",
+    "ALK_E2B_MAX_TTL_SECONDS": 86400,
+    "ALK_E2B_LEASE_TTL_SECONDS": 1800,
+    "ALK_E2B_TEMPLATE_CPU_UNITS": 4,
+    "ALK_E2B_TEMPLATE_MEMORY_MB": 8192,
+    "ALK_E2B_TEMPLATE_DISK_GB": 10,
+}
+
+
+@pytest.fixture(autouse=True)
+def _e2b_test_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key, value in _E2B_TEST_SETTINGS.items():
+        monkeypatch.setattr(django_settings, key, value, raising=False)
 
 
 def _install_fake_e2b(sandbox_cls: Any) -> dict[str, Any]:
