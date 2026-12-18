@@ -1,5 +1,4 @@
 from typing import Any
-from urllib.parse import urlparse
 
 from django.core.exceptions import ObjectDoesNotExist
 from rest_framework import serializers
@@ -28,18 +27,16 @@ from simulate.services.connected_agent_config import (
     ConnectionFieldError,
     validate_connection,
 )
+from simulate.services.livekit_url_policy import (
+    LiveKitUrlRefused,
+    validate_livekit_save_url,
+)
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
 from tracer.models.observability_provider import ProviderChoices
 
 _E164_ERROR = (
     "Enter a valid phone number in E.164 format with country code (e.g. +14155550199)."
 )
-_LIVEKIT_URL_ERROR = (
-    "LiveKit URL must start with wss:// or https:// (for example,"
-    " wss://your-project.livekit.cloud)."
-)
-_LIVEKIT_LEGACY_SCHEMES = ("wss", "https", "ws", "http")
-_LIVEKIT_STRICT_SCHEMES = ("wss", "https")
 
 
 def validate_livekit_url_value(
@@ -50,18 +47,43 @@ def validate_livekit_url_value(
     raw = str(value).strip()
     if not raw:
         return value
-    parsed = urlparse(raw)
-    schemes = (
-        _LIVEKIT_LEGACY_SCHEMES if allow_legacy_schemes else _LIVEKIT_STRICT_SCHEMES
-    )
-    if (
-        parsed.scheme.lower() not in schemes
-        or not parsed.hostname
-        or parsed.username
-        or parsed.password
-    ):
-        raise serializers.ValidationError(_LIVEKIT_URL_ERROR)
-    return raw
+    try:
+        return validate_livekit_save_url(
+            raw,
+            allow_legacy_schemes=allow_legacy_schemes,
+        )
+    except LiveKitUrlRefused as exc:
+        raise serializers.ValidationError(exc.message) from exc
+
+
+def _has_unstorable_json_text(value: object) -> bool:
+    """Return whether any string in ``value`` contains NUL or a lone surrogate."""
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            if "\x00" in item:
+                return True
+            if not item.isascii():
+                try:
+                    item.encode("utf-8")
+                except UnicodeEncodeError:
+                    return True
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+    return False
+
+
+def validate_storable_json_text(value: Any, *, field_name: str) -> Any:
+    """Reject NUL characters and unpaired Unicode surrogates in a JSON value."""
+    if value is not None and _has_unstorable_json_text(value):
+        raise serializers.ValidationError(
+            f"{field_name} must not contain null characters or invalid Unicode."
+        )
+    return value
 
 
 def stored_livekit_url(instance: Any) -> str:
@@ -80,28 +102,39 @@ def stored_livekit_url(instance: Any) -> str:
 
 
 def validate_contact_number_value(contact_number: str) -> str:
+    from simulate.services.phone_telephony import (
+        PHONE_DESTINATION_NOT_ALLOWED,
+        dial_destination_error,
+    )
+
     cleaned = contact_number.strip()
     if not E164_PATTERN.fullmatch(cleaned):
         raise serializers.ValidationError({"contact_number": _E164_ERROR})
+    if destination_error := dial_destination_error(cleaned):
+        raise serializers.ValidationError(
+            {"contact_number": destination_error},
+            code=PHONE_DESTINATION_NOT_ALLOWED,
+        )
     return cleaned
 
 
 def validate_agent_edit_changes(agent: Any, validated: dict[str, Any]) -> None:
     if "livekit_url" in validated:
         cleaned_url = str(validated.get("livekit_url") or "").strip()
-        if cleaned_url and (agent is None or cleaned_url != stored_livekit_url(agent)):
+        if cleaned_url:
+            existing_url = stored_livekit_url(agent)
+            is_unchanged = agent is not None and cleaned_url == existing_url
             try:
-                validate_livekit_url_value(cleaned_url)
+                validate_livekit_url_value(
+                    cleaned_url,
+                    allow_legacy_schemes=is_unchanged,
+                )
             except serializers.ValidationError as exc:
-                raise serializers.ValidationError({"livekit_url": exc.detail}) from exc
+                raise serializers.ValidationError(
+                    {"livekit_url": exc.detail},
+                ) from exc
 
-    effective_provider = str(
-        validated.get("provider") or getattr(agent, "provider", "") or ""
-    ).strip()
-    if (
-        effective_provider not in ("livekit", "livekit_bridge")
-        and "contact_number" in validated
-    ):
+    if "contact_number" in validated:
         cleaned_phone = str(validated.get("contact_number") or "").strip()
         stored_phone = str(getattr(agent, "contact_number", "") or "").strip()
         if cleaned_phone and (agent is None or cleaned_phone != stored_phone):
@@ -169,6 +202,14 @@ def validate_connect_fields(attrs: Any, *, prompt_field: str = "system_prompt") 
     except ConnectionFieldError as exc:
         field = connection_request_field(exc.field, prompt_field=prompt_field)
         raise serializers.ValidationError({field: str(exc)}) from exc
+
+
+def _validate_credential_input(value: Any) -> Any:
+    from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
+
+    if has_encrypted_prefix(value):
+        raise serializers.ValidationError(STORED_PREFIX_ERROR)
+    return value
 
 
 class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
@@ -283,6 +324,15 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         min_value=1,
         max_value=DEFAULT_ORG_LIMIT,
     )
+    # Vapi public key: write-only. Absent or blank keeps/leaves unset;
+    # explicit null removes. Never returned.
+    vapi_public_key = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default=None,
+        max_length=500,
+    )
 
     # -- Field-level validators --
 
@@ -291,6 +341,15 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         if not value or not value.strip():
             raise serializers.ValidationError("Agent name is required")
         return value
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)
 
     def validate_commit_message(self, value):
         """Ensure commit_message is not empty or whitespace-only."""
@@ -331,6 +390,12 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
         if value is not None and not isinstance(value, dict):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     def validate_livekit_url(self, value):
         return validate_livekit_url_value(value)
@@ -384,10 +449,6 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                         }
                     )
 
-                # Validate contact number format when provided
-                if contact_number and contact_number.strip():
-                    validate_contact_number_value(contact_number)
-
                 # Authentication method requirements
                 should_require_auth = provider != "others" and (
                     observability_enabled or not inbound
@@ -421,6 +482,11 @@ class AgentDefinitionCreateRequestSerializer(ProductionProjectFieldsMixin):
                                 )
                             }
                         )
+
+            # Validate contact number format and dial policy whenever non-blank,
+            # regardless of provider (including LiveKit).
+            if contact_number and contact_number.strip():
+                validate_contact_number_value(contact_number)
 
         # Observability enabled requires api_key and assistant_id
         # (only for non-"others" and non-livekit providers)
@@ -467,9 +533,7 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     agent_type = serializers.ChoiceField(
         choices=AgentTypeChoices.choices, required=False
     )
-    description = serializers.CharField(
-        required=False, allow_blank=True, allow_null=True
-    )
+    description = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     api_key = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     assistant_id = serializers.CharField(
@@ -520,6 +584,10 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
     livekit_max_concurrency = serializers.IntegerField(
         required=False, allow_null=True, min_value=1, max_value=DEFAULT_ORG_LIMIT
     )
+    # Vapi public key: write-only. Absent or blank keeps; null removes. Never returned.
+    vapi_public_key = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=500
+    )
     epoch_constraints = AgentEpochConstraintsPatchSerializer(
         required=False, allow_null=True
     )
@@ -529,6 +597,15 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
         if value is not None and not value.strip():
             raise serializers.ValidationError("Agent name cannot be empty")
         return value
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)
 
     def validate_language(self, value):
         """Ensure language is a valid choice."""
@@ -561,6 +638,12 @@ class AgentDefinitionEditRequestSerializer(ProductionProjectFieldsMixin):
         if value is not None and not isinstance(value, dict):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     def validate_livekit_url(self, value):
         return validate_livekit_url_value(value, allow_legacy_schemes=True)
@@ -655,3 +738,6 @@ class FetchAssistantRequestSerializer(serializers.Serializer):
         default=ProviderChoices.VAPI,
         help_text="Voice provider. One of: vapi, retell, eleven_labs, bland, others.",
     )
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)

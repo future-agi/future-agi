@@ -277,6 +277,32 @@ class TestHalfOpenCustomRange:
         assert result["stats"]["runs_period"] == 1
         assert _chart_calls(result) == 1
 
+    def test_366_local_date_pick_with_offsets_three_hours_apart_is_accepted(
+        self, auth_client, project, organization, workspace, observation_span
+    ):
+        # 2027-01-01 through 2028-01-01, each bound in its own offset: 366
+        # days and three hours elapse.
+        task = self._task_with_runs_at(
+            project,
+            organization,
+            workspace,
+            observation_span,
+            [datetime(2027, 6, 1, 12, tzinfo=UTC)],
+        )
+
+        result = _result(
+            _get(
+                auth_client,
+                task,
+                start_date="2027-01-01T00:00:00+11:00",
+                end_date="2028-01-02T00:00:00+08:00",
+            )
+        )
+
+        assert result["period_used"] == "custom"
+        assert result["stats"]["runs_period"] == 1
+        assert _chart_calls(result) == 1
+
 
 # ── Predefined period bounds ───────────────────────────────────────────
 

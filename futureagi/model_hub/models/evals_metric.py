@@ -2,7 +2,7 @@ import copy
 import re
 import uuid
 from functools import partial
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import structlog
 from django.contrib.postgres.fields import ArrayField
@@ -26,6 +26,10 @@ from model_hub.models.eval_groups import (  # Commented out to avoid circular im
 from tfc.utils.base_model import BaseModel as ModelBaseModel
 
 logger = structlog.get_logger(__name__)
+
+# Evaluator type whose scores the caller (the SDK) computes and uploads as run
+# score_refs. The server never executes it.
+EXTERNAL_EVAL_TYPE = "external"
 
 
 def validate_eval_name(value):
@@ -150,9 +154,20 @@ class EvalTemplate(ModelBaseModel):
     # --- Eval Type ---
     eval_type = models.CharField(
         max_length=10,
-        choices=[("agent", "Agent"), ("llm", "LLM"), ("code", "Code")],
+        choices=[
+            ("agent", "Agent"),
+            ("llm", "LLM"),
+            ("code", "Code"),
+            (EXTERNAL_EVAL_TYPE, "External"),
+            ("dag", "Decision tree"),
+            ("remote", "Remote scorer"),
+        ],
         default="llm",
-        help_text="Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), code (custom code)",
+        help_text=(
+            "Evaluator type: agent (Falcon AI powered), llm (LLM-as-a-judge), "
+            "code (custom code), dag (decision tree), external (scored by the "
+            "caller, e.g. the SDK; never executed by the server)"
+        ),
     )
 
     # --- Permissions ---
@@ -411,6 +426,14 @@ class UserEvalMetric(ModelBaseModel):
         blank=True,
         related_name="pinned_user_metrics",
         help_text="Pin to a specific template version for runtime.",
+    )
+
+    # Dataset evals preselected in the dataset's new experiments ("Use in new
+    # experiments"). Written only by model_hub.services.experiment_defaults.
+    is_experiment_default = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text="Preselect this dataset eval in the dataset's new experiments.",
     )
 
     def clean(self):
@@ -700,6 +723,22 @@ class EvalTemplateVersionManager(models.Manager):
         if version is None:
             version = versions.order_by("-version_number").first()
         return version
+
+    def get_defaults(self, eval_templates):
+        """``get_default`` for each of many templates, in one query: the version
+        flagged default, else the highest version number, among the live ones.
+        Returns ``{template id: version}``; a template with no live version is
+        absent."""
+        ids = [template.id for template in eval_templates]
+        if not ids:
+            return {}
+        # The flagged version sorts first, then the newest; one row a template.
+        rows = (
+            self.filter(eval_template_id__in=ids, deleted=False)
+            .order_by("eval_template_id", "-is_default", "-version_number")
+            .distinct("eval_template_id")
+        )
+        return {cast("EvalTemplateVersion", row).eval_template_id: row for row in rows}
 
     def resolve_for_metric(self, user_eval_metric):
         """Version that will actually run for a UserEvalMetric.

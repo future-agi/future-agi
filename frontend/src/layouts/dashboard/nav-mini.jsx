@@ -12,33 +12,46 @@ import { NavSectionMini } from "src/components/nav-section";
 import { NAV } from "../config-layout";
 import {
   useNavDashBoardData,
-  useNavData,
+  useNavGatewayData,
   useNavSettingsData,
   useNavUpgradeData,
   useWorkspaceSettingsNav,
 } from "./config-navigation";
-import { IconButton, Typography } from "@mui/material";
+import { IconButton, Tooltip, Typography } from "@mui/material";
 import SvgColor from "src/components/svg-color";
-import Logo from "src/components/logo";
+import ProductSwitcher from "src/sections/omega/shell/ProductSwitcher";
+import { isGatewayPath } from "src/sections/omega/shell/products";
+import GatewayRail from "src/sections/gateway/shell/GatewayRail";
 import { useSettingsContext } from "src/components/settings";
 import WorkspaceSwitcher from "./WorkspaceSwitcher/WorkspaceSwitcher";
-import { useSettingsOpen } from "./states";
+import { useSettingsOpen, syncSettingsOpen } from "./states";
 import { useNavigate } from "react-router";
+import { useShellNavData } from "./useShellNavData";
+import SearchCommandsButton from "src/sections/common/CommandPalette/SearchCommandsButton";
 
 // ----------------------------------------------------------------------
+
+const PANEL_LIST_SX = {
+  flex: 1,
+  minHeight: 0,
+  overflowX: "hidden",
+  ...hideScroll.y,
+};
 
 export default function NavMini() {
   const { user } = useAuthContext();
   const settings = useSettingsContext();
-  const navData = useNavData();
+  const navData = useShellNavData();
   const navUpgradeData = useNavUpgradeData();
 
   const navDashboardData = useNavDashBoardData();
 
   const navSettingsData = useNavSettingsData();
+  const navGatewayData = useNavGatewayData();
   const { settingOpen, setSettingOpen } = useSettingsOpen();
   const navigate = useNavigate();
   const pathname = usePathname();
+  const onGateway = isGatewayPath(pathname);
 
   // Detect workspace-specific settings route
   const wsMatch = pathname.match(
@@ -47,9 +60,13 @@ export default function NavMini() {
   const activeWorkspaceId = wsMatch ? wsMatch[1] : null;
   const workspaceNav = useWorkspaceSettingsNav(activeWorkspaceId);
 
-  // Settings sidebar follows the URL, so a redirect out of settings closes it.
+  // Keep the gateway rail; elsewhere the settings panel follows the URL both ways.
   useEffect(() => {
-    setSettingOpen(pathname.includes("/settings/"));
+    if (isGatewayPath(pathname)) {
+      setSettingOpen(false);
+    } else {
+      syncSettingsOpen(pathname, setSettingOpen);
+    }
   }, [pathname, setSettingOpen]);
 
   return (
@@ -82,44 +99,56 @@ export default function NavMini() {
             4px between header rows, 24px rows, a hairline in place of each
             group label, and the bottom block under a subtle top border. */}
         <Stack sx={{ pt: "8px", width: 1 }} gap="4px" alignItems="center">
-          <Logo collapsed />
-          <IconButton
-            onClick={() =>
-              settings.onUpdate(
-                "themeLayout",
-                settings.themeLayout === "vertical" ? "mini" : "vertical",
-              )
-            }
-            size="small"
-            sx={{
-              color: "text.secondary",
-              width: 36,
-              p: 0,
-              "&:hover": { bgcolor: "action.hover" },
-            }}
-          >
-            <SvgColor
-              sx={{ height: "14px", width: "14px" }}
-              src="/assets/icons/navbar/ic_nav_close_toggle.svg"
-            />
-          </IconButton>
+          <ProductSwitcher collapsed />
+          <Tooltip title="Expand sidebar" placement="right">
+            <IconButton
+              aria-label="Expand sidebar"
+              onClick={() =>
+                settings.onUpdate(
+                  "themeLayout",
+                  settings.themeLayout === "vertical" ? "mini" : "vertical",
+                )
+              }
+              size="small"
+              sx={{
+                color: "text.secondary",
+                width: 36,
+                p: 0,
+                "&:hover": { bgcolor: "action.hover" },
+              }}
+            >
+              <SvgColor
+                sx={{ height: "18px", width: "18px" }}
+                src="/assets/icons/navbar/ic_nav_expand.svg"
+              />
+            </IconButton>
+          </Tooltip>
           <WorkspaceSwitcher collapsed />
+          <Box sx={{ pt: "12px" }}>
+            <SearchCommandsButton collapsed />
+          </Box>
+          {!onGateway && (
+            <NavSectionMini
+              data={navDashboardData}
+              slotProps={{
+                currentRole: user?.role,
+                gap: 0,
+              }}
+            />
+          )}
+        </Stack>
+
+        {onGateway ? (
+          <GatewayRail groups={navGatewayData} collapsed />
+        ) : (
           <NavSectionMini
-            data={navDashboardData}
+            data={navData}
             slotProps={{
               currentRole: user?.role,
               gap: 0,
             }}
           />
-        </Stack>
-
-        <NavSectionMini
-          data={navData}
-          slotProps={{
-            currentRole: user?.role,
-            gap: 0,
-          }}
-        />
+        )}
         <Box sx={{ flexGrow: 1 }} />
 
         <Stack
@@ -202,7 +231,7 @@ export default function NavMini() {
                 {workspaceNav.name}
               </Typography>
             </Box>
-            <Box sx={{ flex: 1, overflow: "hidden" }}>
+            <Box sx={PANEL_LIST_SX}>
               <NavSectionMini
                 data={workspaceNav.data}
                 slotProps={{
@@ -251,7 +280,7 @@ export default function NavMini() {
                 </IconButton>
               </Box>
             </Box>
-            <Box sx={{ flex: 1, overflow: "hidden" }}>
+            <Box sx={PANEL_LIST_SX}>
               <NavSectionMini
                 data={navSettingsData}
                 slotProps={{

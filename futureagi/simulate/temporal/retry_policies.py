@@ -25,6 +25,10 @@ DB_RETRY_POLICY = RetryPolicy(
     # Don't retry on validation errors
     non_retryable_error_types=[
         "ValueError",
+        # A catalog miss and a missing provider key are ValueError
+        # subclasses; the names match exactly.
+        "ModelNotInCatalog",
+        "MissingProviderKeyError",
         "ValidationError",
         "HostedRunnerBuildError",
     ],
@@ -50,6 +54,10 @@ PROVIDER_RETRY_POLICY = RetryPolicy(
         "ProviderValidationError",
         "InsufficientBalanceError",
         "ValueError",
+        # A catalog miss and a missing provider key are ValueError
+        # subclasses; the names match exactly.
+        "ModelNotInCatalog",
+        "MissingProviderKeyError",
     ],
 )
 
@@ -112,4 +120,27 @@ NO_RETRY_POLICY = RetryPolicy(
     # Single attempt - for activities that handle their own retries
     # or where retries don't make sense (e.g., monitoring loops)
     maximum_attempts=1,
+)
+
+
+# =============================================================================
+# Provider Call Result Reads
+# =============================================================================
+
+RESULT_READ_RETRY_POLICY = RetryPolicy(
+    # No attempt cap: the read's schedule-to-close timeout bounds the window.
+    # Each attempt makes one GET, so rate limiting is ridden out by backoff.
+    maximum_attempts=0,
+    # Start with 5 second delay (provider rate limits)
+    initial_interval=timedelta(seconds=5),
+    # Cap at 1 minute between retries
+    maximum_interval=timedelta(minutes=1),
+    # Exponential backoff
+    backoff_coefficient=2.0,
+    # A permanent answer (a wrong or missing call id, a redirect, a 4xx other
+    # than 408 and 429) cannot change on a retry.
+    non_retryable_error_types=[
+        "VapiPermanentCallDataFetchError",
+        "VapiCallIdentityError",
+    ],
 )

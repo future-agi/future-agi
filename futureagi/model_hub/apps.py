@@ -12,6 +12,11 @@ logger = structlog.get_logger(__name__)
 STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
     {
         "check",
+        # Pricing V2 go-live environment and Stripe read-only check; writes nothing.
+        "check_billing_v2_env",
+        # Read-only deployment summary (mode, Stripe key mode, webhook signing
+        # secret status); reads settings and the environment, writes nothing.
+        "deployment_status",
         "collectstatic",
         # First-account bootstrap and account recovery that self-hosted
         # installs tell an operator to run ("Forgot password" without email
@@ -21,6 +26,13 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "create_user",
         "createsuperuser",
         "reset_password",
+        # Operator CLI for Omega product rollout grants and org/workspace
+        # admission (audited, requires --actor / --by superuser).
+        "omega_rollout",
+        # Lists the staff accounts the admin code step would refuse, before
+        # ADMIN_REQUIRE_2FA is turned on; reads users and writes nothing.
+        "admin_staff_without_authenticator",
+        "omega_hub_maintainer",
         "generate_swagger",
         "provision_sql_reader",
         "provision_sql_service",
@@ -29,7 +41,19 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         # Read the migration table and the migration files; write nothing.
         "showmigrations",
         "sqlmigrate",
+        "rl_ready_roster",
+        # RL billing lane preflight: reads settings and writes nothing.
+        "rl_billing_preflight",
+        "run_standalone_temporal_worker",
         "start_temporal_worker",
+        # Trajectory store checks (tracer/management/commands). Neither writes
+        # Postgres, ClickHouse or Redis.
+        # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
+        # writes only the --snapshot file the operator names.
+        "trajectory_store_preflight",
+        # SELECT-only (trajectory_lifecycle); opens no Redis connection and
+        # writes no file.
+        "trajectory_audit",
     }
 )
 
@@ -40,17 +64,39 @@ HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
 # mutation hooks during AppConfig initialization.
 OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
     {
+        "migrate_simulate_credit_caps",
+        "sync_billing_config",
         "ch25_apply_schema",
         "ch25_remove_pg",
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        "ingest_alk_local_run",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
+        # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
+        "bootstrap_postgres",
         "createcachetable",
+        # Explicit unreleased media cutover; command also requires the feature
+        # disabled, quiescence acknowledgement and a fixed legacy cutoff.
+        "cutover_attachment_media_sessions",
         "drop_legacy_observation_span",
+        # Converts plaintext agent provider keys to ciphertext after a deploy.
+        "encrypt_agent_api_keys",
+        "encrypt_provider_credentials",
         "harness_versions_backfill",
+        "integrations_reencrypt",
         "migrate",
+        "seal_org_api_keys",
+        "omega_hub_import_official",
+        "omega_hub_ensure_official_publisher",
+        "omega_hub_outbox",
+        "omega_hub_retention",
+        "omega_hub_rules_notify",
+        "omega_hub_storage",
+        # Delivers (or with --status reports) the Omega host-events outbox.
+        "drain_omega_host_events",
+        "sync_v2_security_entitlements",
         "provision_grouping_features",
         "enable_sampled_grouping",
         "requeue_budget_grouping",
@@ -58,13 +104,36 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "requeue_investigations",
         "register_harness_release",
         "register_temporal_schedules",
+        "reconcile_oss_upgrade_data",
         "seed_system_evals",
+        # Pricing V2 / ee.cloud billing operator commands (hosted bootstrap/operator mode).
+        "backfill_usage_summary",
+        "create_stripe_products",
+        "generate_invoices",
+        "grandfather_autoreload_consent",
+        "ledger_legacy_backfill_repair",
+        "provision_billing_v2_stripe",
+        "reconcile_usage_from_event_log",
+        "run_contract_invoicing",
+        "start_usage_consumer",
+        "sync_v2_retention",
+        "update_usage_entries",
         "seed_system_personas",
         "seed_ready_environments",
         "purge_sql_results",
         "erase_metric_data",
+        "topics_erase",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
+        # Trajectory store operations on the collectors' Redis: the gate sets or
+        # deletes fi:trajectory:dedup_allowed (--status reads it); the seen
+        # reset sets traj:epoch and unlinks every traj:seen:* key.
+        "trajectory_store_gate",
+        "trajectory_seen_reset",
+        # Reads ClickHouse with readonly=2, but unless --no-state it keeps the
+        # collector scrape in Redis (SET traj:canary:collectors with a TTL),
+        # and it posts alerts to Slack.
+        "trajectory_canary_report",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
@@ -73,6 +142,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
 LOCAL_DEVELOPER_COMMANDS = frozenset({"makemigrations", "shell"})
 OPERATOR_STARTUP_MUTATION_MODE = "operator"
 OPERATOR_STARTUP_SERVICE_TYPE = "bootstrap"
+OPERATOR_SHELL_ENV_VAR = "ALLOW_OPERATOR_SHELL"
 
 # Temporal schedules are not database state, so every deploy may sync them
 # without the operator's database authority. The registrar may run only the
@@ -180,6 +250,28 @@ def search_attribute_registration_authorized(argv: list[str]) -> bool:
     )
 
 
+def operator_shell_authorized(argv: list[str]) -> bool:
+    """Authorize an explicit self-hosted operator recovery ``manage.py shell``.
+
+    Standalone installs default to ``ENV_TYPE=production``, which treats the
+    process as hosted and denies ``LOCAL_DEVELOPER_COMMANDS``. Self-hosted
+    operators still need a break-glass recovery shell without weakening
+    ordinary pods, the bootstrap job, or Future AGI Cloud:
+
+    - Never authorized on Future AGI Cloud (``is_cloud_env()``).
+    - Only authorizes ``shell`` (never ``makemigrations`` or arbitrary commands).
+    - Requires both ``NO_STARTUP_DB_MUTATIONS=false`` and
+      ``ALLOW_OPERATOR_SHELL=true``.
+    """
+    if is_cloud_env():
+        return False
+    return (
+        _management_command(argv) == "shell"
+        and os.getenv("NO_STARTUP_DB_MUTATIONS") == "false"
+        and os.getenv(OPERATOR_SHELL_ENV_VAR) == "true"
+    )
+
+
 def explicit_management_mutation_authorized(argv: list[str]) -> bool:
     """Authorize one allowlisted explicit command, never an AppConfig hook.
 
@@ -187,7 +279,10 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
     each Temporal registrar's bare registration. Local and self-hosted
     entrypoints preserve their documented migration workflow only when they
     explicitly export ``NO_STARTUP_DB_MUTATIONS=false``; that explicit local
-    mode also runs the ``LOCAL_DEVELOPER_COMMANDS``.
+    mode also runs the ``LOCAL_DEVELOPER_COMMANDS``. On self-hosted installs
+    running under ``ENV_TYPE=production``, ``manage.py shell`` may additionally
+    be opened for operator recovery with ``NO_STARTUP_DB_MUTATIONS=false`` and
+    ``ALLOW_OPERATOR_SHELL=true`` (never on Cloud).
     """
 
     if os.getenv("SERVICE_TYPE") == SEARCH_ATTRIBUTE_REGISTRAR_SERVICE_TYPE:
@@ -199,6 +294,8 @@ def explicit_management_mutation_authorized(argv: list[str]) -> bool:
         and not hosted_startup_environment()
     )
     if command in LOCAL_DEVELOPER_COMMANDS:
+        if command == "shell" and operator_shell_authorized(argv):
+            return True
         return explicit_local_mode
     if command not in OPERATOR_STARTUP_MUTATION_COMMANDS:
         return False
@@ -214,6 +311,27 @@ def _is_uuid(value: str) -> bool:
         uuid.UUID(value)
     except ValueError:
         return False
+    return True
+
+
+def _seal_org_api_keys_read_only(options: list[str]) -> bool:
+    """Permit read-only ``seal_org_api_keys --status`` / ``--dry-run`` inspections."""
+    if not any(tok in {"--status", "--dry-run"} for tok in options):
+        return False
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"--status", "--dry-run"}:
+            index += 1
+        elif (
+            token in {"--database", "--batch-size"}
+            and following
+            and not following.startswith("-")
+        ):
+            index += 2
+        else:
+            return False
     return True
 
 
@@ -241,6 +359,45 @@ def _harness_backfill_check_only(options: list[str]) -> bool:
     return True
 
 
+def _ledger_legacy_backfill_repair_read_only(options: list[str]) -> bool:
+    """Permit read-only ``ledger_legacy_backfill_repair`` dry runs (no ``--apply``).
+
+    Only exact non-mutating options pass so argparse abbreviations (such as
+    ``--ap`` for ``--apply``) and unknown future flags stay blocked unless
+    explicitly authorized as an operator mutation.
+    """
+    index = 0
+    while index < len(options):
+        token = options[index]
+        following = options[index + 1] if index + 1 < len(options) else ""
+        if token in {"-h", "--help", "--json", "--fail-on-skipped"}:
+            index += 1
+        elif token == "--phase" and following in {
+            "all",
+            "buckets",
+            "payment-intents",
+        }:
+            index += 2
+        elif token in {"--org-id", "--cursor"} and _is_uuid(following):
+            index += 2
+        elif (
+            token
+            in {
+                "--batch-size",
+                "--limit",
+                "--lock-timeout-ms",
+                "--statement-timeout-ms",
+            }
+            and following.isdigit()
+        ):
+            index += 2
+        elif token == "--database" and following and not following.startswith("-"):
+            index += 2
+        else:
+            return False
+    return True
+
+
 def guarded_management_command(argv: list[str]) -> str | None:
     """Return a Django command forbidden during mutation-free startup."""
 
@@ -250,8 +407,17 @@ def guarded_management_command(argv: list[str]) -> str | None:
         return command
     if command is None or command in STARTUP_SAFE_MANAGEMENT_COMMANDS:
         return None
+    if command == "seal_org_api_keys" and _seal_org_api_keys_read_only(
+        argv[argv.index(command) + 1 :]
+    ):
+        return None
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]
+    ):
+        return None
+    if (
+        command == "ledger_legacy_backfill_repair"
+        and _ledger_legacy_backfill_repair_read_only(argv[argv.index(command) + 1 :])
     ):
         return None
     if command == "migrate":
@@ -275,13 +441,14 @@ def guarded_management_command(argv: list[str]) -> str | None:
 
 
 def _seed_prompt_labels_after_migrate(sender, **kwargs):
-    """Auto-seed the global Production/Staging/Development prompt labels
-    after every migrate (TH-7261).
+    """Auto-seed global default prompt labels and starter prompt templates
+    after every migrate.
 
-    Nothing else ever creates these rows — the only other caller is an API
-    action the frontend never hits — so a fresh database shows "No labels
-    found" in the Add Tags modal. Mirrors the node-template seeding in
-    agent_playground.apps. Idempotent via get_or_create.
+    Fresh databases had neither the Production/Staging/Development system
+    labels (TH-7261) nor starter sample PromptBaseTemplate rows for the
+    "Start with a template" library. Both seeds are idempotent and run only
+    under the authorized migrate hook, keeping application startup
+    mutation-free.
     """
     try:
         from model_hub.models.prompt_label import PromptLabel
@@ -294,6 +461,29 @@ def _seed_prompt_labels_after_migrate(sender, **kwargs):
             )
     except Exception:
         logger.exception("default_prompt_label_seed_failed")
+
+    try:
+        from model_hub.models.prompt_base_template import PromptBaseTemplate
+
+        created_templates = PromptBaseTemplate.create_default_sample_templates()
+        if created_templates:
+            logger.info(
+                "default_prompt_base_templates_seeded",
+                created=[template.name for template in created_templates],
+            )
+    except Exception:
+        logger.exception("default_prompt_base_template_seed_failed")
+
+    try:
+        from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
+
+        using = kwargs.get("using") or "default"
+        summary = reconcile_all(using=using)
+        logger.info("oss_upgrade_data_reconciled", summary=summary)
+    except Exception:
+        logger.exception("oss_upgrade_data_reconcile_failed")
+        if sender is not None:
+            raise
 
 
 class ModelHubConfig(AppConfig):
@@ -324,7 +514,13 @@ class ModelHubConfig(AppConfig):
                     "STARTUP_DB_MUTATION_MODE=operator, or via the explicit "
                     "local migration mode (NO_STARTUP_DB_MUTATIONS=false outside "
                     "a hosted deployment, as ./bin/dev manage runs), which also "
-                    f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}"
+                    f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}. "
+                    "For operator account and rollout tasks without a shell, "
+                    "use `manage.py create_user --staff --superuser` and "
+                    "`manage.py omega_rollout`. "
+                    "For break-glass self-hosted operator recovery (never allowed on Cloud), "
+                    "run `manage.py shell` with NO_STARTUP_DB_MUTATIONS=false and "
+                    "ALLOW_OPERATOR_SHELL=true."
                 )
             if command == "migrate":
                 post_migrate.connect(
@@ -334,8 +530,12 @@ class ModelHubConfig(AppConfig):
                 )
         logger.info("Mutation-free startup; no implicit seed or schema setup")
         from evaluations.engine.version_switch import log_eval_version_switch_state
+        from model_hub.utils.bedrock_auth_guard import (
+            install_bedrock_bearer_auth_guard,
+        )
 
         log_eval_version_switch_state()
+        install_bedrock_bearer_auth_guard()
 
 
 ##################################################

@@ -720,6 +720,116 @@ def test_debug_groups_a_run_once_every_call_is_read(
     # The whole run is one cohort, so a failure shared across calls meets its peers.
     assert len(claim["pending_snapshots"]) == 2
 
+    from simulate.services.call_rerun import clear_call_for_rerun
+    from tracer.models.trace_grouping import GroupingWorkState, TraceGroupingWork
+
+    job = TraceInvestigationJob.objects.get(pk=first["job_id"])
+    clear_call_for_rerun(job.call_execution, clear_metadata=False)
+    assert (
+        TraceGroupingWork.objects.get(report_id=job.current_report_id).state
+        == GroupingWorkState.SUPERSEDED
+    )
+
+
+@override_settings(
+    ERROR_FEED_GROUPING_ENABLED=True,
+    ERROR_FEED_GROUPING_ALL_PROJECTS=True,
+    ERROR_FEED_GROUPING_DEBOUNCE_SECONDS=0,
+    ERROR_FEED_GROUPING_PROJECT_BUDGET_USD="10",
+    ERROR_FEED_GROUPING_WORK_BUDGET_USD="10",
+    ERROR_FEED_GROUPING_TENANT_BUDGET_USD="10",
+)
+def test_claim_grouping_work_defers_settling_run_in_one_batch_and_skips_active_scope(
+    auth_client, organization, workspace, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from tracer.models.trace_grouping import GroupingWorkState, TraceGroupingWork
+
+    monkeypatch.setattr(grouping_context, "GroupingFeatureStore", FakeFeatureStore)
+    scenario = Scenarios.objects.create(
+        name="Refund",
+        source="Refund policy",
+        organization=organization,
+        workspace=workspace,
+    )
+
+    # Settling simulation run: 5 completed reports + 1 call still running.
+    settling_exec, _ = _execution(
+        organization,
+        workspace,
+        scenario,
+        "settling",
+        CallExecution.CallStatus.COMPLETED,
+    )
+    for idx in range(5):
+        CallExecution.objects.create(
+            test_execution=settling_exec,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            call_summary=f"settling {idx}",
+        )
+    auth_client.post(f"/simulate/test-executions/{settling_exec.id}/debug-analysis/")
+    settling_claims = claim_due_investigations(
+        worker_id="test-worker", engine_version="omega-v1", limit=6
+    )["claims"]
+    for claim in settling_claims[:5]:
+        _publish(claim)
+    _ready_features()
+
+    # First, with ONLY the 5-work settling run due, verify all 5 works defer in
+    # one O(1) batch (bounded query count, no N+1 row-by-row deferral).
+    before = timezone.now()
+    with CaptureQueriesContext(connection) as settle_queries:
+        empty = claim_grouping_work(worker_id="test-f6-worker", limit=1)
+    assert empty == {"claims": []}
+    assert len(settle_queries) < 15
+    deferred = list(
+        TraceGroupingWork.no_workspace_objects.filter(
+            report__test_execution_id=settling_exec.id,
+            state=GroupingWorkState.PENDING,
+        ).values_list("not_before", flat=True)
+    )
+    assert len(deferred) == 5
+    assert all(ts > before for ts in deferred)
+
+    # Ready simulation run #2: all calls completed, ready to claim immediately
+    # even when settling_exec's works are due again.
+    TraceGroupingWork.no_workspace_objects.filter(
+        report__test_execution_id=settling_exec.id,
+        state=GroupingWorkState.PENDING,
+    ).update(not_before=before - timedelta(seconds=5))
+    ready_exec, _ = _execution(
+        organization, workspace, scenario, "ready", CallExecution.CallStatus.COMPLETED
+    )
+    auth_client.post(f"/simulate/test-executions/{ready_exec.id}/debug-analysis/")
+    (ready_claim,) = claim_due_investigations(
+        worker_id="test-worker", engine_version="omega-v1", limit=1
+    )["claims"]
+    _publish(ready_claim)
+    _ready_features()
+
+    result = claim_grouping_work(worker_id="test-f6-worker", limit=1)
+    assert len(result["claims"]) == 1
+    assert result["claims"][0]["project_id"] == str(ready_claim["project_id"])
+
+    # Now create a second ready run while ready_exec holds a live CLAIMED attempt;
+    # the busy scope must be skipped without blocking the new ready scope.
+    third_exec, _ = _execution(
+        organization, workspace, scenario, "third", CallExecution.CallStatus.COMPLETED
+    )
+    auth_client.post(f"/simulate/test-executions/{third_exec.id}/debug-analysis/")
+    (third_claim,) = claim_due_investigations(
+        worker_id="test-worker", engine_version="omega-v1", limit=1
+    )["claims"]
+    _publish(third_claim)
+    _ready_features()
+
+    next_result = claim_grouping_work(worker_id="test-f6-worker", limit=1)
+    assert len(next_result["claims"]) == 1
+    assert next_result["claims"][0]["project_id"] == str(third_claim["project_id"])
+
 
 def _unreadable_result(claim, call):
     """An Omega attempt that could not read the call (e.g. unparseable output)."""
@@ -1244,6 +1354,80 @@ def test_debug_diagnosis_counts_broken_goals_from_the_evals(
     assert body["summary"]["measured_call_count"] == 3
     assert body["summary"]["broken_call_count"] == 2
     assert body["summary"]["unanalyzed_call_ids"] == []
+
+
+@override_settings(INTERNAL_API_SECRET="test-secret")
+def test_debug_diagnosis_shows_one_way_per_unclustered_kind(
+    auth_client, organization, workspace
+):
+    scenario = Scenarios.objects.create(
+        name="Guest rides",
+        source="Guest booking",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution, first = _execution(
+        organization, workspace, scenario, "run", CallExecution.CallStatus.COMPLETED
+    )
+    second, third, fourth, fifth = [
+        CallExecution.objects.create(
+            test_execution=execution, scenario=scenario, status="completed"
+        )
+        for _ in range(4)
+    ]
+    findings = {
+        first.id: ("added_preamble", "It opened with a recording notice."),
+        second.id: ("added_preamble", "It opened with a legal disclaimer."),
+        third.id: ("skipped_offer", "It skipped the booking offer."),
+        fourth.id: ("", "It disconnected before finishing the greeting."),
+        fifth.id: ("", "It cut off after saying hello."),
+    }
+    for call in (first, second, third, fourth, fifth):
+        call.call_metadata = {
+            "harness_scenario_key": "pin-booking",
+            "hosted_harness_receipt": {
+                "sub_goals": [{"name": "exact_greeting", "held": False, "judged": True}]
+            },
+        }
+        call.save(update_fields=["call_metadata"])
+    _hosted_run(organization, workspace, execution)
+    url = f"/simulate/test-executions/{execution.id}/debug-analysis/"
+    auth_client.post(url)
+    published = 0
+    while published < len(findings):
+        claims = claim_due_investigations(
+            worker_id="test-worker", engine_version="omega-v1", limit=5
+        )["claims"]
+        assert claims
+        for claim in claims:
+            call = TraceInvestigationJob.no_workspace_objects.get(
+                id=claim["job_id"]
+            ).call_execution
+            kind, statement = findings[call.id]
+            result = _failure_result(claim, call)
+            result["findings"][0].update(
+                kind=kind, statement=statement, requirement_id="exact_greeting"
+            )
+            result["requirement_checks"][0]["requirement_id"] = "exact_greeting"
+            result["result_digest"] = canonical_wire_result_digest(result)
+            publish_investigation(
+                idempotency_key=str(claim["attempt_id"]),
+                lease_token=claim["lease_token"],
+                result=result,
+                wire_result_digest=result["result_digest"],
+            )
+            published += 1
+
+    (greeting,) = auth_client.get(url).json()["goals"]
+    # Two unclustered findings of one kind collapse into one way; empty kinds stay separate.
+    assert [(way["phrase"], way["call_ids"]) for way in greeting["ways"]] == [
+        ("added preamble", [str(first.id), str(second.id)]),
+        ("skipped offer", [str(third.id)]),
+        ("", [str(fourth.id)]),
+        ("", [str(fifth.id)]),
+    ]
+    assert greeting["ways"][0]["id"] == "kind:added_preamble"
+    assert greeting["unexplained_call_ids"] == []
 
 
 @pytest.mark.parametrize(

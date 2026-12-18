@@ -116,6 +116,18 @@ def check(text):
     return checker.check_text(text, "wf.yml")
 
 
+def pinned_image_lines(text):
+    """Lines that set image=LOCAL_TAG: in a `driver-opts: |` block, or as a
+    one-line `driver-opts: image=...`."""
+    count = 0
+    for line in text.split("\n"):
+        match = checker.KEY.match(line.strip())
+        if match and checker.scalar(match["key"]).lower() == "driver-opts":
+            line = checker.scalar(match["value"])
+        count += line.strip() == IMAGE
+    return count
+
+
 def check_repo(actions, workflows=None):
     """main() on a temporary repository root with the real pull action plus
     `actions` ({directory name: action.yml text}) and `workflows` ({file name:
@@ -166,6 +178,12 @@ class Checker(unittest.TestCase):
         # Dashes at the indent of `steps:`.
         flush = workflow(PULL, buildx([IMAGE])).replace("\n      ", "\n    ")
         self.assertPasses(flush, 1, 1)
+
+    def test_an_anchored_steps_list_is_checked_and_its_alias_adds_none(self):
+        anchored = workflow(CHECKOUT, RECLAIM, PULL, buildx([MIRROR])).replace("    steps:\n", "    steps: &image_steps\n")
+        self.assertFails(anchored, "driver-opts sets")
+        good = workflow(CHECKOUT, RECLAIM, PULL, buildx([IMAGE])).replace("    steps:\n", "    steps: &image_steps\n")
+        self.assertPasses(good + "\n  other:\n    runs-on: ubuntu-latest\n    steps: *image_steps\n", 1, 1)
 
     def test_setup_buildx_without_an_image_is_not_checked(self):
         endpoint = """\
@@ -246,6 +264,34 @@ class Checker(unittest.TestCase):
         capitalised = buildx([MIRROR], "Docker/setup-buildx-action@v3")
         self.assertFails(workflow(PULL, capitalised), "driver-opts sets image=mirror.gcr.io")
 
+    def test_a_capitalised_driver_opts_key_is_checked(self):
+        # Action inputs are case-insensitive: Driver-Opts reaches setup-buildx as driver-opts.
+        capitalised = buildx([MIRROR]).replace("driver-opts:", "Driver-Opts:")
+        self.assertFails(workflow(PULL, capitalised), "driver-opts sets image=mirror.gcr.io")
+        self.assertPasses(workflow(PULL, buildx([IMAGE]).replace("driver-opts:", "DRIVER-OPTS:")), 1, 1)
+
+    def test_an_aliased_setup_buildx_step_is_checked_where_it_stands(self):
+        pull = PULL.replace("      - name:", "      - &pull\n        name:")
+        setup = buildx([IMAGE]).replace("      - uses:", "      - &buildx\n        uses:")
+        second = "  second:\n    runs-on: ubuntu-latest\n    steps:\n"
+        self.assertPasses(workflow(pull, setup) + second + "      - *pull\n      - *buildx\n", 1, 1)
+        self.assertPasses(workflow(pull, setup) + second + "      - *pull  # the pinned pull\n" + buildx([IMAGE]), 2, 2)
+        self.assertFails(workflow(pull, setup) + second + CHECKOUT + "      - *buildx\n", "must use")
+        self.assertFails(workflow(pull, setup) + second + "      - *buildx\n", "must use")
+
+    def test_an_alias_no_step_anchor_names_fails(self):
+        self.assertFails(workflow(PULL, buildx([IMAGE]), "      - *buildx\n"), "names no step anchored before it")
+
+    def test_the_repository_count_reads_both_driver_opts_forms(self):
+        one_line = f"""\
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: {IMAGE}  # the local tag
+"""
+        text = workflow(PULL, buildx([IMAGE]), PULL, one_line)
+        self.assertEqual(check(text), ([], 2, 2))
+        self.assertEqual(pinned_image_lines(text), 2)
+
     def test_a_composite_action_is_checked(self):
         bad = composite(buildx(["image=mirror.gcr.io/moby/buildkit@sha256:abc"]))
         code, out = check_repo({"bad": bad})
@@ -297,7 +343,7 @@ class Checker(unittest.TestCase):
         for path in sorted((checker.ROOT / ".github/workflows").glob("*.y*ml")):
             text = path.read_text(encoding="utf-8")
             images += checker.check_text(text, path.name)[2]
-            pinned += sum(1 for line in text.split("\n") if line.strip() == IMAGE)
+            pinned += pinned_image_lines(text)
         self.assertGreater(images, 0)
         self.assertEqual(images, pinned)
 

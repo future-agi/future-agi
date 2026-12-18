@@ -13,8 +13,8 @@
 //  3. Environment overrides (FI_CH_URL, FI_GRPC_ADDR, FI_HTTP_ADDR,
 //     FI_INGEST_BUDGET_MIB, FI_OTLP_MAX_BODY_MIB, FI_GRPC_MAX_RECV_MIB,
 //     FI_OTLP_MAX_CONNECTIONS, FI_INGEST_MAX_WAIT, FI_INSERT_CONCURRENCY,
-//     FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE, FI_ADMIN_ADDR,
-//     FI_PII_SCRUB, ...)
+//     FI_INGEST_BATCH_SIZE, FI_SHUTDOWN_DRAIN_TIMEOUT, FI_DEAD_LETTER_FILE,
+//     FI_ADMIN_ADDR, FI_PII_SCRUB, ID_TOKEN_SECRET, FI_REQUIRE_ID_TOKEN_SECRET, ...)
 //
 // Health surfaces (admin listener, default :9464):
 //   - /healthz (HTTP 200 unless writer dead-letter rate > threshold)
@@ -35,6 +35,7 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"syscall"
@@ -98,7 +99,7 @@ func main() {
 	defer writer.Close()
 
 	authEnabled := cfg.Auth.IsEnabled()
-	piiOption, err := startupPIIScrubOption(log, authEnabled)
+	piiOption, err := server.StartupPIIScrubOption(log, authEnabled, os.Getenv)
 	if err != nil {
 		log.Error("invalid PII scrub configuration", "err", err)
 		os.Exit(1)
@@ -366,6 +367,7 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		{"FI_OTLP_MAX_BODY_MIB", &c.Server.MaxBodyMiB},
 		{"FI_OTLP_MAX_CONNECTIONS", &c.Server.MaxConnections},
 		{"FI_INSERT_CONCURRENCY", &c.Server.InsertConcurrency},
+		{"FI_INGEST_BATCH_SIZE", &c.Server.BatchMaxRows},
 	} {
 		if v := os.Getenv(o.env); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -391,6 +393,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 			c.Server.ShutdownDrainTimeout = d
 		} else {
 			log.Warn("ignoring invalid FI_SHUTDOWN_DRAIN_TIMEOUT (want a duration such as 5s)", "value", v)
+		}
+	}
+	// FI_BATCH_MAX_AGE: a Go duration ("200ms", "5s"), how long an unfilled
+	// batch waits before flushing to ClickHouse. Production default stays 5s.
+	if v := os.Getenv("FI_BATCH_MAX_AGE"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			c.Server.BatchMaxAge = d
+		} else {
+			log.Warn("ignoring invalid FI_BATCH_MAX_AGE (want a duration such as 5s)", "value", v)
 		}
 	}
 	// FI_GZIP_INFLIGHT_MIB bounded gzip requests only. One budget now bounds
@@ -482,6 +493,15 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
 	}
+	if v, ok := os.LookupEnv("FI_API_SECRET_PEPPER"); ok {
+		c.Auth.APISecretPepper = v
+	}
+	if v, ok := os.LookupEnv("FI_API_SECRET_PEPPERS_RETIRED"); ok {
+		c.Auth.APISecretPeppersRetired = v
+	}
+	if err := c.Auth.ValidateAPISecretPeppers(); err != nil {
+		return err
+	}
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
 	}
@@ -506,35 +526,6 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 	// gate and the rest of the enable path stay wired (trajectoryOptions) for
 	// the release that lifts this.
 	return c.Trajectory.RequireDormant()
-}
-
-// piiScrubConfig reads the authenticated project's scrub mode. Enforce is
-// the default; a mistyped setting is an error and never turns redaction off.
-func piiScrubConfig(getenv func(string) string) (server.PIIScrubConfig, error) {
-	mode, err := server.ParsePIIScrubMode(getenv("FI_PII_SCRUB"))
-	if err != nil {
-		return server.PIIScrubConfig{}, err
-	}
-	return server.PIIScrubConfig{Mode: mode}, nil
-}
-
-// startupPIIScrubOption logs the effective mode and wires it into the server.
-func startupPIIScrubOption(log *slog.Logger, authEnabled bool) (server.Option, error) {
-	cfg, err := piiScrubConfig(os.Getenv)
-	if err != nil {
-		return server.Option{}, err
-	}
-	switch {
-	case !authEnabled:
-		cfg.Mode = server.PIIScrubOff
-		log.Warn("PII scrub is off (authentication disabled)", "pii_scrub", cfg.Mode.String())
-	case cfg.Mode == server.PIIScrubOff:
-		log.Warn("PII scrub is off (FI_PII_SCRUB=off): span content is stored as sent for every project",
-			"pii_scrub", cfg.Mode.String())
-	default:
-		log.Info("PII scrub", "pii_scrub", cfg.Mode.String())
-	}
-	return server.WithPIIScrub(cfg), nil
 }
 
 // authWatchers is the part of the authenticator that runs in the background.
@@ -663,43 +654,107 @@ type admissionReporter interface {
 	Admission() server.Admission
 }
 
+// trajectoryReporter is the part of the server the /healthz trajectory
+// section reads.
+type trajectoryReporter interface {
+	TrajectoryStats() (server.TrajectoryStats, bool)
+}
+
+// trajectoryHealth is the /healthz "trajectory" section: the store's
+// cumulative counters, the Go runtime's mapped memory next to its limit, and
+// the dead-letter file's size. wired is false while the store is not wired
+// (dedup off), and the section is then left out, so the body is unchanged.
+func trajectoryHealth(traj trajectoryReporter, w *chwriter.Writer) (section map[string]any, wired bool) {
+	stats, ok := traj.TrajectoryStats()
+	if !ok {
+		return nil, false
+	}
+	section = map[string]any{
+		"stats":                 stats,
+		"process_start_unix":    processStart.Unix(),
+		"go_memory_total_bytes": goMappedMemoryBytes(),
+		"dead_letter_bytes":     w.DeadLetterBytes(),
+	}
+	if limit := debug.SetMemoryLimit(-1); limit != math.MaxInt64 {
+		section["go_memory_limit_bytes"] = limit
+	}
+	return section, true
+}
+
+// goMappedMemoryBytes is the memory the Go runtime has mapped and not
+// returned to the OS: what GOMEMLIMIT bounds, and close to the RSS of a
+// collector, which has no cgo.
+func goMappedMemoryBytes() int64 {
+	samples := []metrics.Sample{
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"},
+	}
+	metrics.Read(samples)
+	if samples[0].Value.Kind() != metrics.KindUint64 || samples[1].Value.Kind() != metrics.KindUint64 {
+		return -1
+	}
+	return int64(samples[0].Value.Uint64() - samples[1].Value.Uint64())
+}
+
 type usageReporter interface {
 	UsageSnapshot() auth.UsageSnapshot
 }
 
-// adminHandler serves /healthz: writer statistics and insert policy, the
-// simulation routing counters, the build the binary identifies as, its CPU and
-// memory limits, the admission limits in force and the current backlog
-// (buffered rows), which a benchmark samples over time. It also serves
-// /metrics, the span writer's dead-letter loss counters and the usage event
-// counters in Prometheus text format (metrics.go).
-func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+// authReporter is the part of the authenticator /metrics reads: the auth
+// refusal counters. *auth.Authenticator answers it even when nil (auth
+// disabled).
+type authReporter interface {
+	AuthSnapshot() auth.AuthSnapshot
+}
+
+func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) {
+	s := w.Snapshot()
+	code, status := healthStatus(s)
+	body := withIngest(healthBody(status, s, router), admission)
+	body["build"] = buildInfo(os.Getenv)
+	body["runtime"] = runtimeInfo()
+	body["writer"] = w.Policy()
+	if usage != nil {
+		body["usage"] = usage.UsageSnapshot()
+	}
+	if admission != nil {
+		body["limits"] = admission.Limits()
+		body["admission"] = admission.Admission()
+	}
+	if traj, ok := admission.(trajectoryReporter); ok {
+		if section, wired := trajectoryHealth(traj, w); wired {
+			body["trajectory"] = section
+		}
+	}
+	rw.WriteHeader(code)
+	_ = json.NewEncoder(rw).Encode(body)
+}
+
+// newAdminMux enforces Bearer token authentication on /metrics and detailed
+// /healthz output, returning minimal probe status for unauthenticated /healthz
+// checks so container and Kubernetes probes keep working without credentials.
+func newAdminMux(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, token string) http.Handler {
+	authStats, _ := router.(authReporter)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
+		if isAdminAuthorized(r, token) {
+			writeFullHealthz(rw, w, router, admission, usage)
+			return
+		}
 		s := w.Snapshot()
 		code, status := healthStatus(s)
-		body := withIngest(healthBody(status, s, router), admission)
-		body["build"] = buildInfo(os.Getenv)
-		body["runtime"] = runtimeInfo()
-		body["writer"] = w.Policy()
-		if usage != nil {
-			body["usage"] = usage.UsageSnapshot()
-		}
-		if admission != nil {
-			body["limits"] = admission.Limits()
-			body["admission"] = admission.Admission()
-		}
+		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(code)
-		_ = json.NewEncoder(rw).Encode(body)
+		_ = json.NewEncoder(rw).Encode(map[string]string{"status": status})
 	})
-	mux.HandleFunc("/metrics", metricsHandler(w, usage, admission))
+	mux.Handle("/metrics", withAdminAuth(metricsHandler(w, authStats, usage, admission), token))
 	return mux
 }
 
 // runAdmin serves /healthz for container health checks and /metrics for
 // scrapes.
 func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
-	mux := adminHandler(w, router, admission, usage)
+	mux := newAdminMux(w, router, admission, usage, os.Getenv(adminTokenEnv))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)

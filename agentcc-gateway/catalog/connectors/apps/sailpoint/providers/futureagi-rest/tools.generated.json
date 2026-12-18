@@ -1,0 +1,688 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.sailpoint.com/docs/api/v3/",
+    "sha256": "29b707275d8edb4b75880d1ea4f56e1315acc366ae6681b37ed9a5419cbea7f7"
+  },
+  "tools": [
+    {
+      "name": "list_sp_identities",
+      "title": "List SailPoint IdentityNow sp identities",
+      "description": "Retrieve a paginated list of sp identities from SailPoint IdentityNow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/identities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lifecycle_state": {
+            "type": "string",
+            "description": "Filter by lifecycle state"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp identities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_identity",
+      "title": "Get SailPoint IdentityNow sp identity",
+      "description": "Fetch full details for one SailPoint IdentityNow sp identity by sp_identity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/identities/{sp_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lifecycle_state": {
+            "type": "string",
+            "description": "Filter by lifecycle state"
+          },
+          "sp_identity_id": {
+            "type": "string",
+            "description": "SailPoint IdentityNow sp identity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "sp_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sp_identities",
+      "title": "Search SailPoint IdentityNow sp identities",
+      "description": "Search and filter SailPoint IdentityNow sp identities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/identities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lifecycle_state": {
+            "type": "string",
+            "description": "Filter by lifecycle state"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for sp identities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sp_entitlements",
+      "title": "List SailPoint IdentityNow sp entitlements",
+      "description": "Retrieve a paginated list of sp entitlements from SailPoint IdentityNow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/entitlements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp entitlements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_entitlement",
+      "title": "Get SailPoint IdentityNow sp entitlement",
+      "description": "Fetch full details for one SailPoint IdentityNow sp entitlement by sp_entitlement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/entitlements/{sp_entitlement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sp_entitlement_id": {
+            "type": "string",
+            "description": "SailPoint IdentityNow sp entitlement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "sp_entitlement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_entitlement",
+      "title": "Create SailPoint IdentityNow sp entitlement",
+      "description": "Create a new sp entitlement record in SailPoint IdentityNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/entitlements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Entitlement name"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Connected source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "name",
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sp_entitlement",
+      "title": "Update SailPoint IdentityNow sp entitlement",
+      "description": "Update fields on an existing SailPoint IdentityNow sp entitlement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/entitlements/{sp_entitlement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sp_entitlement_id": {
+            "type": "string",
+            "description": "SailPoint IdentityNow sp entitlement identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Entitlement name"
+          },
+          "source_id": {
+            "type": "string",
+            "description": "Connected source ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "sp_entitlement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sp_access_profiles",
+      "title": "List SailPoint IdentityNow sp access profiles",
+      "description": "Retrieve a paginated list of sp access profiles from SailPoint IdentityNow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/access-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requestable": {
+            "type": "boolean",
+            "description": "Filter requestable profiles"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp access profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_access_profile",
+      "title": "Get SailPoint IdentityNow sp access profile",
+      "description": "Fetch full details for one SailPoint IdentityNow sp access profile by sp_access_profile_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/access-profiles/{sp_access_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requestable": {
+            "type": "boolean",
+            "description": "Filter requestable profiles"
+          },
+          "sp_access_profile_id": {
+            "type": "string",
+            "description": "SailPoint IdentityNow sp access profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "sp_access_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_access_profile",
+      "title": "Create SailPoint IdentityNow sp access profile",
+      "description": "Create a new sp access profile record in SailPoint IdentityNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/access-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requestable": {
+            "type": "boolean",
+            "description": "Filter requestable profiles"
+          },
+          "name": {
+            "type": "string",
+            "description": "Access profile title"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Profile owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "name",
+          "owner_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sp_access_profile",
+      "title": "Delete SailPoint IdentityNow sp access profile",
+      "description": "Permanently delete a sp access profile from SailPoint IdentityNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/access-profiles/{sp_access_profile_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "requestable": {
+            "type": "boolean",
+            "description": "Filter requestable profiles"
+          },
+          "sp_access_profile_id": {
+            "type": "string",
+            "description": "SailPoint IdentityNow sp access profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "sp_access_profile_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sp_cert_campaigns",
+      "title": "List SailPoint IdentityNow sp cert campaigns",
+      "description": "Retrieve a paginated list of sp cert campaigns from SailPoint IdentityNow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by campaign status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sp cert campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sp_cert_campaign",
+      "title": "Get SailPoint IdentityNow sp cert campaign",
+      "description": "Fetch full details for one SailPoint IdentityNow sp cert campaign by sp_cert_campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaigns/{sp_cert_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by campaign status"
+          },
+          "sp_cert_campaign_id": {
+            "type": "string",
+            "description": "SailPoint IdentityNow sp cert campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "sp_cert_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sp_cert_campaign",
+      "title": "Create SailPoint IdentityNow sp cert campaign",
+      "description": "Create a new sp cert campaign record in SailPoint IdentityNow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by campaign status"
+          },
+          "name": {
+            "type": "string",
+            "description": "Certification campaign name"
+          },
+          "campaign_type": {
+            "type": "string",
+            "description": "Manager or search campaign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "name",
+          "campaign_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sp_cert_campaign",
+      "title": "Update SailPoint IdentityNow sp cert campaign",
+      "description": "Update fields on an existing SailPoint IdentityNow sp cert campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/campaigns/{sp_cert_campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by campaign status"
+          },
+          "sp_cert_campaign_id": {
+            "type": "string",
+            "description": "SailPoint IdentityNow sp cert campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Certification campaign name"
+          },
+          "campaign_type": {
+            "type": "string",
+            "description": "Manager or search campaign"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "sp_cert_campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_sp_access_request",
+      "title": "Submit SailPoint Access Request",
+      "description": "Request an access profile or role grant for an identity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/access-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "description": "Recipient identity ID"
+          },
+          "item_id": {
+            "type": "string",
+            "description": "Requested role or profile ID"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Business justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "identity_id",
+          "item_id",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_sp_aggregation",
+      "title": "Trigger Source Aggregation",
+      "description": "Start an account aggregation task for a SailPoint source.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/sources/{source_id}/load-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Source identifier"
+          },
+          "disable_optimization": {
+            "type": "boolean",
+            "description": "Force full aggregation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "activate_sp_campaign",
+      "title": "Activate Certification Campaign",
+      "description": "Launch a staged access review campaign for reviewers.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/campaigns/{campaign_id}/activate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.identitynow.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

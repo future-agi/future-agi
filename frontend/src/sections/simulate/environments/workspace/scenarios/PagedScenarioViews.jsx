@@ -185,6 +185,8 @@ export default function PagedScenarioViews({
   // This box is the ONE scroll container for the table — both axes — so the
   // sticky column/group headers pin to it.
   const scrollSx = { flex: 1, minHeight: 0, overflow: "auto" };
+  // As wide as the table, so batch rows and their lines span every column.
+  const batchStackSx = { p: 0, width: "max-content", minWidth: "100%" };
 
   // Header checkbox toggles the whole page. When the page is already fully
   // selected via an escalated "all matching", un-checking clears the predicate.
@@ -247,7 +249,7 @@ export default function PagedScenarioViews({
             </Typography>
           </Box>
         ) : view === "table" && hasPerScenarioBatches ? (
-          <Stack spacing={0} sx={{ p: 0 }}>
+          <Stack spacing={0} sx={batchStackSx}>
             <Box
               sx={{
                 position: "sticky",
@@ -343,7 +345,7 @@ export default function PagedScenarioViews({
           </Stack>
         ) : view === "table" ? (
           versionLevelBatch ? (
-            <Stack spacing={0} sx={{ p: 0 }}>
+            <Stack spacing={0} sx={batchStackSx}>
               <Box
                 sx={{
                   position: "sticky",
@@ -391,6 +393,7 @@ export default function PagedScenarioViews({
                   lockTooltip={lockTooltip}
                   rowHeight={rowHeight}
                   envId={env?.id}
+                  worldSurface={env?.worldSurface || null}
                   batch={batch}
                   hideBatchRow
                   showHeader={false}
@@ -421,6 +424,7 @@ export default function PagedScenarioViews({
               lockTooltip={lockTooltip}
               rowHeight={rowHeight}
               envId={env?.id}
+              worldSurface={env?.worldSurface || null}
               batch={batch}
               total={total}
               isValidating={isValidating}

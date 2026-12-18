@@ -1,11 +1,27 @@
 /* eslint-disable react/prop-types */
 import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { act, render, screen, userEvent } from "src/utils/test-utils";
 import VoiceDetailDrawerV2 from "../VoiceDetailDrawerV2";
 
+const mocks = vi.hoisted(() => ({
+  savedViews: [],
+  toolbarProps: vi.fn(),
+  imagineProps: vi.fn(),
+}));
+
 vi.mock("src/components/traceDetail/DrawerToolbar", () => ({
-  default: () => <div data-testid="drawer-toolbar" />,
+  default: (props) => {
+    mocks.toolbarProps(props);
+    return <div data-testid="drawer-toolbar" />;
+  },
+}));
+
+vi.mock("src/components/imagine/ImagineTab", () => ({
+  default: (props) => {
+    mocks.imagineProps(props);
+    return <div data-testid="imagine-tab" />;
+  },
 }));
 
 vi.mock("../VoiceLeftPanel", () => ({
@@ -46,7 +62,7 @@ vi.mock("src/components/share-dialog", () => ({
 }));
 
 vi.mock("src/api/project/saved-views", () => ({
-  useGetSavedViews: () => ({ data: { custom_views: [] } }),
+  useGetSavedViews: () => ({ data: { custom_views: mocks.savedViews } }),
   useDeleteSavedView: () => ({ mutate: vi.fn() }),
   useReorderSavedViews: () => ({ mutate: vi.fn() }),
 }));
@@ -178,5 +194,118 @@ describe("VoiceDetailDrawerV2 share resource", () => {
     const dialog = screen.getByTestId("share-dialog");
     expect(dialog).toHaveAttribute("data-resource-type", "call_execution");
     expect(dialog).toHaveAttribute("data-resource-id", "call-execution-1");
+  });
+});
+
+describe("VoiceDetailDrawerV2 load error", () => {
+  const callData = {
+    module: "project",
+    id: "trace-1",
+    trace_id: "trace-1",
+    project_id: "project-1",
+  };
+
+  const renderDrawer = (props) => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const ui = (nextProps) => (
+      <QueryClientProvider client={queryClient}>
+        <VoiceDetailDrawerV2 data={callData} onClose={vi.fn()} {...nextProps} />
+      </QueryClientProvider>
+    );
+    const view = render(ui(props));
+    return {
+      ...view,
+      rerenderWith: (nextProps) => view.rerender(ui(nextProps)),
+    };
+  };
+
+  it("shows an error with a Retry in place of the call panels", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const onClose = vi.fn();
+    const onNext = vi.fn();
+
+    renderDrawer({ loadError: true, onRetry, onClose, onNext, hasNext: true });
+
+    expect(screen.getByTestId("voice-detail-load-error")).toBeInTheDocument();
+    expect(screen.getByText("Couldn't load call details")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Something went wrong while loading this call. Please try again.",
+      ),
+    ).toBeInTheDocument();
+    // The panels are stubbed in this file, so their absence is what shows the
+    // list row's recording fields are not rendered.
+    expect(screen.queryByTestId("voice-left-panel")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Open queue action" }),
+    ).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+
+    // The header stays usable while the error shows.
+    await user.click(screen.getByRole("button", { name: "Next call (↓)" }));
+    expect(onNext).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the skeleton while a retry loads, then the call once it loads", () => {
+    const { rerenderWith } = renderDrawer({
+      loadError: true,
+      onRetry: vi.fn(),
+    });
+    expect(screen.getByTestId("voice-detail-load-error")).toBeInTheDocument();
+
+    rerenderWith({ loadError: true, isLoading: true, onRetry: vi.fn() });
+    expect(screen.getByLabelText("Loading call")).toBeInTheDocument();
+    expect(screen.queryByTestId("voice-detail-load-error")).toBeNull();
+
+    rerenderWith({ loadError: false, isLoading: false, onRetry: vi.fn() });
+    expect(screen.queryByTestId("voice-detail-load-error")).toBeNull();
+    expect(screen.queryByLabelText("Loading call")).toBeNull();
+    expect(screen.getByTestId("voice-left-panel")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Open queue action" }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("VoiceDetailDrawerV2 Imagine views", () => {
+  it("opens the view an Imagine tab just saved", () => {
+    mocks.savedViews = [];
+    renderWithClient(
+      <VoiceDetailDrawerV2
+        data={{
+          module: "project",
+          id: "trace-1",
+          trace_id: "trace-1",
+          project_id: "project-1",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+    act(() => mocks.toolbarProps.mock.lastCall[0].onCreateImagineTab());
+    expect(mocks.imagineProps.mock.lastCall[0].savedViewId).toBeNull();
+
+    // The save adds the view to the list before telling the tab
+    mocks.savedViews = [
+      {
+        id: "view-new",
+        name: "Latency",
+        tab_type: "imagine",
+        config: { widgets: [], conversation_id: "conv-1" },
+      },
+    ];
+    act(() => mocks.imagineProps.mock.lastCall[0].onSaved("view-new"));
+
+    expect(mocks.toolbarProps.mock.lastCall[0].activeTabId).toBe("view-new");
+    const imagine = mocks.imagineProps.mock.lastCall[0];
+    expect(imagine.savedViewId).toBe("view-new");
+    expect(imagine.readOnly).toBe(true);
+    expect(imagine.savedConversationId).toBe("conv-1");
   });
 });

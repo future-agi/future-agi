@@ -11,6 +11,7 @@ DOCKERFILES = {
     "frontend": "frontend/Dockerfile",
     "fi-collector": "fi-collector/Dockerfile",
     "agentcc-gateway": "agentcc-gateway/Dockerfile",
+    "code-executor": "futureagi/code-executor/Dockerfile",
 }
 ARG = re.compile(r"""--build-arg['",\s]+([A-Za-z_][A-Za-z0-9_]*)=""")
 RECIPE = re.compile(

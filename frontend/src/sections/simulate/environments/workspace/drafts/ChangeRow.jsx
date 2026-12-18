@@ -3,6 +3,7 @@ import { useState } from "react";
 import {
   Box,
   Button,
+  Checkbox,
   Collapse,
   IconButton,
   Stack,
@@ -10,15 +11,17 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { REVIEW_COPY as COPY } from "../workspace.constants";
-import ChangeDecision from "./ChangeDecision";
+import { rowText, sourceText } from "./sourceText";
 import {
   diffLines,
   rejectBlock,
   restoreBlock,
-  sourceLine,
+  signOf,
   sourceLink,
+  titleOf,
 } from "./reviewView";
 
 const DIFF_LINES_SHOWN = 12;
@@ -29,28 +32,6 @@ const SIGN_COLOR = {
   "+": "status.success.fg",
   "−": "status.danger.fg",
   "~": "text.secondary",
-};
-
-const clock = (iso) =>
-  iso
-    ? new Date(iso).toLocaleTimeString("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
-      })
-    : "";
-
-const rowText = (row) => (Number.isInteger(row) ? COPY.fileRow(row) : null);
-
-const sourceText = (source) => {
-  if (!source) return COPY.noSource;
-  const line = sourceLine(source);
-  const from = {
-    chat: COPY.fromChat,
-    file: COPY.fromFile(line.file),
-    hand: COPY.byHand,
-    update: COPY.fromUpdate,
-  }[line.kind];
-  return [from, rowText(line.row), clock(line.at)].filter(Boolean).join(" · ");
 };
 
 const linkText = (link) => {
@@ -120,22 +101,35 @@ DiffLine.propTypes = {
   }).isRequired,
 };
 
-/** One unsaved change: what it is, where it came from, its diff and its Undo. */
+/**
+ * One unsaved change. Its checkbox says whether it goes in: ticked is included, unticked is rejected, and a rejected
+ * one stays listed, struck through, to tick again until the save. Open in chat shows on hover or focus.
+ */
 export default function ChangeRow({
   change,
   changes,
   canEdit,
+  disabled = false,
+  showSource = true,
   onDecide,
   onOpen,
 }) {
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [expanded, setExpanded] = useState(false);
-  const lines = diffLines(change);
+  const title = titleOf(change);
+  // An added item's line only repeats its title; a diff is worth opening when it says more than that.
+  const lines = diffLines(change).filter(
+    (line) => !(line.sign === "+" && !line.before && line.text === title),
+  );
   const source = change.sources?.[0];
   const heldFromReject = rejectBlock(change, changes);
   const heldFromRestore = restoreBlock(change, changes);
   const rejected = change.decision === "rejected";
   const link = sourceLink(source);
+  // Why this one can't change now: a kept change needs it, or it needs one that is out.
+  const held = rejected
+    ? heldFromRestore && COPY.restoreBlocked(heldFromRestore.by)
+    : heldFromReject && COPY.rejectBlocked(heldFromReject.by);
   return (
     <Box
       data-testid={`change-${change.id}`}
@@ -145,29 +139,52 @@ export default function ChangeRow({
         direction="row"
         alignItems="center"
         spacing={1}
-        sx={{ px: 1.5, minHeight: 44, py: 0.5 }}
+        sx={{
+          px: 1.5,
+          minHeight: showSource ? 44 : 38,
+          py: 0.5,
+          // Quiet until reached for: Open in chat shows on hover or focus.
+          "& .row-hover": { opacity: 0 },
+          "&:hover .row-hover, &:focus-within .row-hover": { opacity: 1 },
+          "@media (hover: none)": { "& .row-hover": { opacity: 1 } },
+        }}
       >
-        <IconButton
+        <CustomTooltip
+          show={Boolean(held)}
           size="small"
-          aria-label={expanded ? COPY.hideChange : COPY.showChange}
-          aria-expanded={expanded}
-          disabled={!lines.length}
-          onClick={() => setExpanded((open) => !open)}
-          sx={{ flexShrink: 0, ml: -0.5 }}
+          arrow
+          title={held || ""}
         >
-          <Iconify
-            icon="solar:alt-arrow-right-linear"
-            width={14}
+          <span>
+            <Checkbox
+              size="small"
+              checked={!rejected}
+              disabled={!canEdit || disabled}
+              onChange={() =>
+                !held && !disabled && onDecide(rejected ? "accepted" : "rejected")
+              }
+              inputProps={{
+                "aria-label": COPY.includeChange(change.summary),
+                "aria-disabled": held ? true : undefined,
+              }}
+              sx={{ p: 0.5, ml: -0.75, flexShrink: 0, opacity: held ? 0.5 : 1 }}
+            />
+          </span>
+        </CustomTooltip>
+        {signOf(change) !== "+" && (
+          <Typography
+            aria-hidden
             sx={{
-              color: "text.tertiary",
-              transition: (theme) => theme.transitions.create("transform"),
-              transform: expanded ? "rotate(90deg)" : "none",
-              "@media (prefers-reduced-motion: reduce)": {
-                transition: "none",
-              },
+              typography: "code_sm",
+              fontWeight: 600,
+              width: 10,
+              flexShrink: 0,
+              color: rejected ? "text.disabled" : SIGN_COLOR[signOf(change)],
             }}
-          />
-        </IconButton>
+          >
+            {signOf(change)}
+          </Typography>
+        )}
         <Box flex={1} minWidth={0}>
           <OverflowTooltip title={change.summary}>
             <Typography
@@ -181,19 +198,22 @@ export default function ChangeRow({
                 }),
               }}
             >
-              {change.summary}
+              {title}
             </Typography>
           </OverflowTooltip>
-          <OverflowTooltip title={sourceText(source)}>
-            <Typography
-              noWrap
-              sx={{ typography: "s3", color: "text.tertiary" }}
-            >
-              {sourceText(source)}
-            </Typography>
-          </OverflowTooltip>
+          {showSource && (
+            <OverflowTooltip title={sourceText(source)}>
+              <Typography
+                noWrap
+                sx={{ typography: "s3", color: "text.tertiary" }}
+              >
+                {sourceText(source)}
+              </Typography>
+            </OverflowTooltip>
+          )}
         </Box>
         <Button
+          className="row-hover"
           size="small"
           color="inherit"
           onClick={() => onOpen(link)}
@@ -213,17 +233,27 @@ export default function ChangeRow({
             </Box>
           </OverflowTooltip>
         </Button>
-        {canEdit && (
-          <ChangeDecision
-            decision={change.decision}
-            rejectReason={
-              heldFromReject ? COPY.rejectBlocked(heldFromReject.by) : null
-            }
-            restoreReason={
-              heldFromRestore ? COPY.restoreBlocked(heldFromRestore.by) : null
-            }
-            onDecide={onDecide}
-          />
+        {lines.length > 0 && (
+          <IconButton
+            size="small"
+            aria-label={expanded ? COPY.hideChange : COPY.showChange}
+            aria-expanded={expanded}
+            onClick={() => setExpanded((open) => !open)}
+            sx={{ flexShrink: 0, mr: -0.5 }}
+          >
+            <Iconify
+              icon="solar:alt-arrow-right-linear"
+              width={14}
+              sx={{
+                color: "text.tertiary",
+                transition: (theme) => theme.transitions.create("transform"),
+                transform: expanded ? "rotate(90deg)" : "none",
+                "@media (prefers-reduced-motion: reduce)": {
+                  transition: "none",
+                },
+              }}
+            />
+          </IconButton>
         )}
       </Stack>
       <Collapse
@@ -231,7 +261,7 @@ export default function ChangeRow({
         timeout={reduceMotion ? 0 : undefined}
         unmountOnExit
       >
-        <Stack spacing={0.25} sx={{ px: 1.5, pb: 1.25, pl: 5.5 }}>
+        <Stack spacing={0.25} sx={{ px: 1.5, pb: 1.25, pl: 10 }}>
           {lines.slice(0, DIFF_LINES_SHOWN).map((line, index) => (
             // eslint-disable-next-line react/no-array-index-key
             <DiffLine key={index} line={line} />
@@ -252,7 +282,10 @@ ChangeRow.propTypes = {
   // Every change in the review, to see which kept one needs this.
   changes: PropTypes.arrayOf(PropTypes.object).isRequired,
   canEdit: PropTypes.bool,
-  // (decision or null): decide this change, or clear its decision.
+  disabled: PropTypes.bool,
+  // False where the whole group shares one source, shown once on its heading.
+  showSource: PropTypes.bool,
+  // ("accepted" | "rejected"): include this change, or leave it out.
   onDecide: PropTypes.func,
   // (source link): go to where the change came from.
   onOpen: PropTypes.func,

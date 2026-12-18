@@ -17,6 +17,7 @@ interface EpochEndingProps {
   // Sandbox log for an infrastructure-failed epoch: shows the error excerpt.
   fixLog?: Record<string, unknown> | null;
   onOpenLogs?: () => void;
+  diagnosis?: ReactNode;
   children?: ReactNode;
 }
 
@@ -32,13 +33,14 @@ export default function EpochEnding({
   primary,
   fixLog = null,
   onOpenLogs,
+  diagnosis,
   children,
 }: EpochEndingProps) {
   return (
     <Box
       data-testid="epoch-ending"
       sx={{
-        mb: 2,
+        mb: 3,
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "8px",
@@ -60,7 +62,7 @@ export default function EpochEnding({
           />
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ typography: "s2", color: "text.primary" }}>
+          <Typography sx={{ typography: "s1", color: "text.primary" }}>
             {sentence}
           </Typography>
           {spent && (
@@ -83,6 +85,18 @@ export default function EpochEnding({
           }}
         >
           <LogExcerpt log={fixLog} onViewAll={onOpenLogs} />
+        </Box>
+      )}
+      {diagnosis && (
+        <Box
+          sx={{
+            px: 2,
+            py: 1.25,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          {diagnosis}
         </Box>
       )}
       {children && (

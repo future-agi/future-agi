@@ -1,0 +1,1054 @@
+"""The demo seed's ClickHouse rows, without a ClickHouse: which units get
+spans, what each span holds, how they are published, and how a rerun with
+``--reset`` replaces them. ``FakeClickHouse`` keeps what it is sent and
+answers the publication's reads as ReplacingMergeTree ``FINAL`` would; the
+app's tombstone helper and the Ask sampler are replaced at their seams.
+``test_seed_insights_demo_ch25`` runs the same seed on a real ClickHouse."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from io import StringIO
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.utils import timezone
+
+from tracer.management.commands import _insights_demo_spans as demo_spans
+from tracer.management.commands import seed_insights_demo as seed
+from tracer.models.eval_task import EvalTask
+from tracer.models.insights import InsightRun
+from tracer.models.instant_eval import InstantEvalRow
+from tracer.models.observation_span import EvalLogger
+from tracer.models.project import Project
+from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
+from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS, adapt
+from tracer.services.topics import transcript
+from tracer.tests.test_seed_insights_demo import _end
+from tracer.views.topics.sessions import EXAMPLE_POOL, pick_examples
+
+pytestmark = pytest.mark.django_db
+
+SCALE = 0.01
+SPAN_UNITS = 150
+SUPPORT_ATTRS = {
+    "channel",
+    "plan_tier",
+    "country",
+    "language",
+    "model",
+    "prompt_version",
+}
+# Each table's key, version column and the time its window is read by.
+TABLES = {
+    "spans": (("trace_id", "id"), "_version", "start_time"),
+    "traces": (("id",), "_version", "created_at"),
+    "trace_sessions": (("trace_session_id",), "version", "first_seen"),
+    "end_users": (("end_user_id",), "version", "first_seen"),
+}
+SELECTED = re.compile(r"^SELECT (.*?) FROM (\w+) FINAL", re.S)
+HOUR = timedelta(hours=1)
+
+
+def _micros(value: datetime) -> int:
+    return round(value.astimezone(UTC).timestamp() * 1_000_000)
+
+
+class FakeClickHouse:
+    """Keeps every row it is sent, by table, and answers the publication's
+    reads from the newest live version of each key."""
+
+    def __init__(self):
+        self.tables: dict[str, list[dict]] = defaultdict(list)
+        self.inserts: list[SimpleNamespace] = []
+        self.queries: list[tuple[str, dict]] = []
+        self.tombstoned: list[tuple[str, list[str]]] = []
+        self.refuse: Exception | None = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def close(self):
+        pass
+
+    def insert(self, table, rows, column_names, **kwargs):
+        if self.refuse is not None:
+            raise self.refuse
+        rows = [dict(zip(column_names, row, strict=True)) for row in rows]
+        self.inserts.append(
+            SimpleNamespace(
+                table=table, rows=rows, columns=list(column_names), kwargs=kwargs
+            )
+        )
+        self.tables[table].extend(rows)
+
+    def live(self, table: str) -> list[dict]:
+        keys, version, _ = TABLES[table]
+        newest: dict[tuple, dict] = {}
+        for row in self.tables[table]:
+            key = tuple(str(row[name]) for name in keys)
+            if key not in newest or row[version] >= newest[key][version]:
+                newest[key] = row
+        return [row for row in newest.values() if not row.get("is_deleted")]
+
+    def query(self, sql, parameters=None):
+        params = dict(parameters or {})
+        self.queries.append((sql, params))
+        if sql.startswith("DESCRIBE TABLE spans"):
+            names = [*CH_INSERT_COLUMNS, "trace_name", "_version"]
+            columns = [{"name": name, "type": "String"} for name in names]
+            return SimpleNamespace(named_results=lambda: columns)
+        found = SELECTED.match(sql)
+        assert found, sql
+        selected, table = found.group(1), found.group(2)
+        keys, _, since = TABLES[table]
+        mine = [
+            row
+            for row in self.live(table)
+            if str(row["project_id"]) == params["project"]
+        ]
+        if "ids" in params:
+            wanted = set(params["ids"])
+            columns = [column.strip() for column in selected.split(",")]
+            rows = [
+                tuple(row[column] for column in columns)
+                for row in mine
+                if str(row[keys[-1]]) in wanted
+            ]
+            return SimpleNamespace(result_rows=rows)
+        inside = [
+            row for row in mine if params["lo"] <= _micros(row[since]) < params["hi"]
+        ]
+        if table == "spans":
+            rows = [
+                (
+                    row["trace_id"],
+                    row["id"],
+                    row["observation_type"],
+                    row["service_name"],
+                    demo_spans._hour(row["start_time"]),
+                    row["_version"],
+                )
+                for row in inside
+            ]
+        else:
+            rows = [(str(row[keys[-1]]),) for row in inside]
+        return SimpleNamespace(result_rows=rows)
+
+    def tombstone(self, project_id, trace_ids, live):
+        """Stands in for ``collector_tombstones.tombstone_spans``: a newer
+        deleted version of every live span of these traces."""
+        self.tombstoned.append((project_id, list(trace_ids)))
+        wanted = set(trace_ids)
+        written = 0
+        for row in self.live("spans"):
+            if str(row["project_id"]) == project_id and row["trace_id"] in wanted:
+                self.tables["spans"].append(
+                    {**row, "is_deleted": 1, "_version": row["_version"] + 1}
+                )
+                written += 1
+        return written
+
+    def written(self, table: str) -> list[dict]:
+        return [
+            row for done in self.inserts if done.table == table for row in done.rows
+        ]
+
+    def project_rows(self, table: str, project_id: str) -> list[dict]:
+        return [row for row in self.live(table) if row["project_id"] == project_id]
+
+
+def _hash(row_id: str) -> int:
+    return int(hashlib.sha256(row_id.encode()).hexdigest()[:15], 16)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _jev_allowed():
+    """Jev runs on every self-hosted install; the seed's questions are saved
+    as one there saves them."""
+    with patch("tfc.ee_gates._jev_denied_off_cloud", return_value=False):
+        yield
+
+
+@pytest.fixture
+def clickhouse():
+    fake = FakeClickHouse()
+    with (
+        patch("clickhouse_connect.get_client", return_value=fake) as connect,
+        patch.object(demo_spans, "_tombstone", side_effect=fake.tombstone),
+    ):
+        fake.connect = connect
+        yield fake
+
+
+@pytest.fixture
+def sampler(clickhouse):
+    """The Ask runs' sampler over the fake's spans, in hash order, as the
+    session list's pick reads it, and the facets of what it picked."""
+
+    def sessions(project_id):
+        roots: dict[str, list[dict]] = defaultdict(list)
+        for row in clickhouse.live("spans"):
+            if (
+                str(row["project_id"]) == str(project_id)
+                and row["trace_session_id"]
+                and not row["parent_span_id"]
+            ):
+                roots[row["trace_session_id"]].append(row)
+        return roots
+
+    def pick_rows(project_id, unit, filters, *, n, after, **_):
+        ranked = sorted((_hash(sid), sid) for sid in sessions(project_id))
+        if after is not None:
+            ranked = [pair for pair in ranked if pair[0] > after]
+        return [(sid, h) for h, sid in ranked[:n]]
+
+    def read_facets(project_id, row_type, ids, **_):
+        roots = sessions(project_id)
+        out = {}
+        for sid in ids:
+            if sid not in roots:
+                continue
+            first = min(roots[sid], key=lambda row: row["start_time"])
+            out[sid] = {
+                "time": first["start_time"],
+                "source_created_at": first["created_at"],
+                "source_session_ids": [sid],
+                "end_user_id": first["end_user_id"],
+                "user_label": "",
+                "model": first["model"],
+                "turns": len(roots[sid]),
+                "duration_ms": None,
+                "error": any(row["status"] == "ERROR" for row in roots[sid]),
+                "excerpt": first["input"][:280],
+                "trace_id": None,
+            }
+        return out
+
+    with (
+        patch(
+            "tracer.services.instant_eval_rows.pick_rows", side_effect=pick_rows
+        ) as picked,
+        patch("tracer.services.instant_eval_rows.read_facets", side_effect=read_facets),
+    ):
+        yield picked
+
+
+def _seed(organization, workspace, **options) -> str:
+    out = StringIO()
+    options.setdefault("scale", SCALE)
+    options.setdefault("end", _end())
+    options.setdefault("span_units", SPAN_UNITS)
+    call_command(
+        "seed_insights_demo",
+        org_id=str(organization.id),
+        workspace_id=str(workspace.id),
+        stdout=out,
+        **options,
+    )
+    return out.getvalue()
+
+
+def _project_ids(organization, workspace) -> dict[str, str]:
+    return {
+        spec.key: str(seed.project_id(organization.id, workspace.id, spec.key))
+        for spec in seed.PROJECTS
+    }
+
+
+def _roots(fake: FakeClickHouse, project_id: str) -> list[dict]:
+    return [
+        row
+        for row in fake.live("spans")
+        if row["project_id"] == project_id and not row["parent_span_id"]
+    ]
+
+
+# ── The report's text and the turns the spans are built from ───────────────
+def _entry(**changes) -> dict:
+    entry = {
+        "ask": "Where is my order?",
+        "reply": "",
+        "failed": False,
+        "bucket": "resolved",
+        "outcome": "resolved",
+        "broke_turn": None,
+        "pushback": "",
+        "answer": "It arrives Thursday.",
+        "metrics": {"turns": 3},
+    }
+    entry.update(changes)
+    return entry
+
+
+def test_the_report_transcript_is_unchanged_by_the_turns_it_now_reads():
+    # Written out from the transcript as it was before the turns were
+    # factored out of it, byte for byte.
+    assert seed._transcript(_entry()) == (
+        "[Turn 1] Customer: Where is my order?\n"
+        "Agent: Happy to help. Let me look into that.\n\n"
+        "[Turn 2] Customer: Thanks.\n"
+        "Agent: It arrives Thursday.\n\n"
+        "[Turn 3] Customer: That's what I needed, thanks.\n"
+        "Agent: Happy to help. Anything else?"
+    )
+    failed = _entry(
+        failed=True,
+        bucket="unresolved",
+        outcome="unresolved",
+        reply="Done, it's refunded.",
+        broke_turn=2,
+        pushback="It still shows as pending.",
+        metrics={"turns": 5},
+    )
+    assert seed._transcript(failed) == (
+        "[Turn 1] Customer: Where is my order?\n"
+        "Agent: Happy to help. Let me look into that.\n\n"
+        "[Turn 2] Customer: Thanks.\n"
+        "Agent: Done, it's refunded.\n\n"
+        "[Turn 3] Customer: It still shows as pending.\n"
+        "Agent: Done, it's refunded.\n\n"
+        "[Turn 4] Customer: That doesn't help.\n"
+        "Agent: I understand. Let me check that again.\n\n"
+        "[Turn 5] Customer: Forget it, I'll sort it out myself.\n"
+        "Agent: Sorry I couldn't help with that."
+    )
+    assert len(seed._conversation(failed)) == 5
+
+
+# ── What one session's spans hold ───────────────────────────────────────────
+END = datetime(2026, 12, 1, 15, 30, tzinfo=UTC)
+RELEASE = seed.SUPPORT.release
+
+
+def _release_unit() -> tuple[demo_spans.Plan, demo_spans.SpanUnit, dict]:
+    project = SimpleNamespace(
+        id=uuid.uuid4(), organization_id=uuid.uuid4(), workspace_id=uuid.uuid4()
+    )
+    started = END - timedelta(hours=3)
+    entry = {
+        "unit_id": str(uuid.uuid4()),
+        "index": 7,
+        "user_id": "customer-000042",
+        "time": started,
+        "last_seen": started + timedelta(minutes=3),
+        "topic": "refund-status",
+        "topic_name": "Refund status",
+        "sub": 0,
+        "bucket": "unresolved",
+        "outcome": "unresolved",
+        "on_release": True,
+        "release_failure": True,
+        "sentiment": 2,
+        "failed": True,
+        "attrs": {
+            "channel": "web",
+            "plan_tier": "plus",
+            "country": "US",
+            "language": "English",
+            "model": "gpt-5.1-mini",
+            "prompt_version": "v2.4",
+        },
+        "metrics": {
+            "cost_usd": 0.07123,
+            "latency_ms": 2400,
+            "tokens": 5321,
+            "error_count": 2,
+            "traces": 5,
+            "turns": 5,
+            "duration_ms": 150_000,
+        },
+        "ask": "Has my refund for RO-57318 been issued?",
+        "reply": RELEASE.broke,
+        "summary": RELEASE.failure_summary,
+        "broke_turn": 2,
+        "pushback": RELEASE.pushback,
+        "answer": "",
+        "error_count": 2,
+        "handoff": False,
+        "short_key": "tool-failed",
+        "no_tool": False,
+    }
+    unit = demo_spans.SpanUnit(entry, project, seed.SUPPORT)
+    plan = demo_spans.Plan(project, seed.SUPPORT, [unit])
+    prompt = {"template": uuid.uuid4(), "v2.3": uuid.uuid4(), "v2.4": uuid.uuid4()}
+    demo_spans.build(plan, unit, prompt, END)
+    return plan, unit, prompt
+
+
+def test_a_release_failure_session_is_built_from_its_own_reading():
+    plan, unit, prompt = _release_unit()
+    entry = unit.entry
+    roots = [span for span in plan.spans if not span["parent_span_id"]]
+    llms = [span for span in plan.spans if span["observation_type"] == "llm"]
+    tools = [span for span in plan.spans if span["observation_type"] == "tool"]
+
+    # One trace per turn, in order, each in the unit's session.
+    assert len(roots) == entry["metrics"]["turns"] == len(plan.traces)
+    assert [root["start_time"] for root in roots] == sorted(
+        root["start_time"] for root in roots
+    )
+    assert {root["trace_session_id"] for root in roots} == {entry["unit_id"]}
+    assert [str(session.id) for session in plan.sessions] == [entry["unit_id"]]
+    assert roots[0]["input"] == entry["ask"]
+    assert roots[entry["broke_turn"] - 1]["output"] == RELEASE.broke
+    assert [root["output"] for root in roots] == [
+        agent for _, agent in seed._conversation(entry)
+    ]
+
+    # The root carries the fact's attributes; the prompt version is a string
+    # under the fact's own key (the adapters keep llm.prompt* keys whole in
+    # the overflow JSON).
+    for root in roots:
+        row = adapt(root)
+        for key, value in entry["attrs"].items():
+            assert row.attrs_string[key] == value
+        assert demo_spans.PROMPT_TEMPLATE_VERSION not in row.attrs_string
+        extra = json.loads(row.attributes_extra)
+        assert extra[demo_spans.PROMPT_TEMPLATE_VERSION] == "v2.4"
+        assert row.model == "gpt-5.1-mini" and row.provider == "openai"
+        assert row.trace_session_id == entry["unit_id"]
+        assert row.end_user_id == str(plan.end_users["customer-000042"].id)
+        assert row.service_name == "support-agent"
+
+    # Cost and tokens sit on the LLM spans and add up to the fact's.
+    assert len(llms) == len(roots)
+    assert {span["prompt_version_id"] for span in llms} == {prompt["v2.4"]}
+    assert all(span["span_attributes"]["prompt_version"] == "v2.4" for span in llms)
+    assert sum(span["total_tokens"] for span in llms) == entry["metrics"]["tokens"]
+    assert sum(span["cost"] for span in llms) == pytest.approx(
+        entry["metrics"]["cost_usd"]
+    )
+    assert all(not root["cost"] and not root["total_tokens"] for root in roots)
+
+    # The fact's errors are turns whose lookup timed out; the turn it broke on
+    # called the refund tool, which still says pending.
+    failed = [root for root in roots if root["status"] == "ERROR"]
+    assert len(failed) == entry["error_count"]
+    assert all(root["status_message"] == demo_spans.TIMED_OUT for root in failed)
+    broke_trace = roots[entry["broke_turn"] - 1]["trace_id"]
+    assert roots[entry["broke_turn"] - 1]["status"] == "OK"
+    refund = next(span for span in tools if span["name"] == "refund.create")
+    assert refund["trace_id"] == broke_trace
+    assert json.loads(refund["output"]) == {"status": "pending_settlement"}
+    assert sum(span["status"] == "ERROR" for span in tools) == entry["error_count"]
+
+    for span in plan.spans:
+        assert span["start_time"] < END
+        assert span["created_at"] == span["updated_at"] == span["start_time"]
+        assert len(span["id"]) == 16
+    for trace in plan.traces:
+        assert trace.metadata["seeded_by"] == seed.SEED_MARK
+
+
+def test_span_ids_are_the_same_for_the_same_unit():
+    first, _, _ = _release_unit()
+    project = first.project
+    unit = first.units[0]
+    again = demo_spans.Plan(project, seed.SUPPORT, [unit])
+    demo_spans.build(again, unit, {"v2.4": None}, END)
+    assert [span["id"] for span in again.spans] == [span["id"] for span in first.spans]
+    assert [demo_spans.span_key(span) for span in again.spans] == [
+        demo_spans.span_key(span) for span in first.spans
+    ]
+
+
+# ── Which units get spans ───────────────────────────────────────────────────
+def test_quotas_add_up_and_every_topic_gets_its_floor():
+    volumes = seed.daily_volumes(seed.SUPPORT, 1.0)
+    week = {key: sum(days[seed.WEEK :]) for key, days in volumes.items()}
+    found = demo_spans.quotas(seed.SUPPORT, volumes, 2000)
+    assert sum(found.values()) == 2000
+    assert set(found) == {topic.key for topic in seed.SUPPORT.want}
+    for key, quota in found.items():
+        assert min(demo_spans.FLOOR, week[key]) <= quota <= week[key]
+    # Larger topics get more.
+    assert found["track-order"] > found["gift-cards"]
+
+    small = seed.daily_volumes(seed.SUPPORT, SCALE)
+    small_week = {key: sum(days[seed.WEEK :]) for key, days in small.items()}
+    few = demo_spans.quotas(seed.SUPPORT, small, SPAN_UNITS)
+    assert sum(few.values()) == SPAN_UNITS
+    assert all(few[key] <= small_week[key] for key in few)
+    # More than the week holds is the whole week.
+    everything = demo_spans.quotas(seed.SUPPORT, small, 10**6)
+    assert everything == small_week
+
+
+def test_the_picker_keeps_each_topics_newest_units():
+    picker = demo_spans.Picker({"a": 2, "b": 1})
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    offered = [("a", 1), ("a", 5), ("a", 3), ("b", 2), ("b", 4), ("c", 9)]
+    entries = [
+        {"unit_id": f"u{i}", "index": i, "topic": topic, "time": base + hours * HOUR}
+        for i, (topic, hours) in enumerate(offered)
+    ]
+    for entry in entries:
+        picker.offer(entry)
+    kept = [entry["unit_id"] for entry in picker.chosen()]
+    assert kept == ["u2", "u4", "u1"]
+    # Cited units are added once, in time order.
+    cited = picker.chosen([entries[0], entries[1]])
+    assert [entry["unit_id"] for entry in cited] == ["u0", "u2", "u4", "u1"]
+
+
+def test_the_picker_adds_the_cards_the_topic_page_picks():
+    # A pool of three, as the topic page reads its newest EXAMPLE_POOL.
+    picker = demo_spans.Picker({"a": 1}, pool=3)
+    base = datetime(2026, 12, 1, tzinfo=UTC)
+    readings = [
+        ("unresolved", 2, {"channel": "web"}),
+        ("resolved", None, {"channel": "web"}),
+        ("escalated", 2, {"prompt_version": "v2.4"}),
+        ("resolved", None, {"channel": "iOS"}),
+        ("unresolved", 3, {"prompt_version": "v2.4"}),
+    ]
+    entries = [
+        {
+            "unit_id": f"u{i}",
+            "index": i,
+            "topic": "a",
+            "time": base + i * HOUR,
+            "outcome": outcome,
+            "broke_turn": broke,
+            "attrs": attrs,
+        }
+        for i, (outcome, broke, attrs) in enumerate(readings)
+    ]
+    for entry in entries:
+        picker.offer(entry)
+    # The newest failing unit that broke at a known turn, a failing one
+    # unlike it, then the newest resolved one, all from the newest three:
+    # the older failing u0 is never a card.
+    examples = picker.examples()
+    assert [entry["unit_id"] for entry in examples] == ["u4", "u2", "u3"]
+    assert [entry["unit_id"] for entry in picker.chosen()] == ["u4"]
+    chosen = picker.chosen(examples)
+    assert [entry["unit_id"] for entry in chosen] == ["u2", "u3", "u4"]
+    # The rule is the topic page's own, over the same pool.
+    newest = picker.newest("a", 3)
+    assert [entry["unit_id"] for entry in newest] == ["u4", "u3", "u2"]
+    picked = pick_examples([demo_spans._Card(entry) for entry in newest])
+    assert [card.entry for card in picked] == examples
+
+
+def test_no_spans_for_voice_and_none_at_zero():
+    project = SimpleNamespace(id=uuid.uuid4())
+    line = seed.Timeline(END)
+    voice = seed.ProjectSeed(
+        seed.VOICE, project, line, scale=SCALE, batch=seed.DEFAULT_BATCH, user=None
+    )
+    support = seed.ProjectSeed(
+        seed.SUPPORT, project, line, scale=SCALE, batch=seed.DEFAULT_BATCH, user=None
+    )
+    coding = seed.ProjectSeed(
+        seed.CODING, project, line, scale=SCALE, batch=seed.DEFAULT_BATCH, user=None
+    )
+    assert demo_spans.picker_for(voice, 2000) is None
+    assert demo_spans.picker_for(support, 0) is None
+    support_quotas = demo_spans.picker_for(support, 2000).quotas
+    coding_quotas = demo_spans.picker_for(coding, 2000).quotas
+    assert sum(support_quotas.values()) == min(2000, support.week_total)
+    assert sum(coding_quotas.values()) == min(500, coding.week_total)
+
+
+def test_spans_change_no_fact_and_cite_what_the_report_cites(
+    organization, workspace, clickhouse, sampler
+):
+    end = _end()
+    _seed(organization, workspace, end=end, span_units=0)
+    ids = _project_ids(organization, workspace)
+    facts = TopicSessionFact._base_manager.filter(project_id__in=list(ids.values()))
+
+    def snapshot():
+        return {
+            str(fact.pk): (
+                fact.unit_id,
+                fact.started_at,
+                fact.outcome,
+                fact.attrs,
+                fact.metrics,
+                fact.quotes,
+                fact.broke_turn,
+                fact.signals,
+            )
+            for fact in facts.order_by("pk")
+        }
+
+    before = snapshot()
+    assert not clickhouse.inserts
+    _seed(organization, workspace, end=end, reset=True)
+    assert snapshot() == before
+
+    support = ids["support"]
+    spanned = {row["trace_session_id"] for row in _roots(clickhouse, support)}
+    facts_spanned = facts.filter(project_id=support, unit_id__in=spanned)
+    assert facts_spanned.count() == len(spanned)
+    # Every topic with units this week has its cards open real conversations
+    # (at this scale "Other" can have none left over).
+    volumes = seed.daily_volumes(seed.SUPPORT, SCALE)
+    with_units = {
+        topic.name
+        for topic in seed.SUPPORT.want
+        if sum(volumes[topic.key][seed.WEEK :])
+    }
+    assert len(with_units) >= len(seed.SUPPORT.want) - 1
+    assert {_label(fact) for fact in facts_spanned} == with_units
+    # The root causes' evidence and the report's picks are among them.
+    causes = Topic._base_manager.filter(project_id=support, root_cause__has_key="text")
+    assert causes.exists()
+    for topic in causes:
+        assert topic.root_cause["evidence"]
+        for evidence in topic.root_cause["evidence"]:
+            assert evidence["unit_id"] in spanned
+    run = InsightRun._base_manager.get(pk=seed.report_run_id(support))
+    for highlight in run.result["summary"]["highlights"]:
+        assert highlight["unit_id"] in spanned
+
+
+def _label(fact) -> str:
+    return fact.lens_readings["want"]["label"]
+
+
+def test_every_topics_example_cards_open_units_with_spans(
+    organization, workspace, clickhouse, sampler
+):
+    end = _end()
+    _seed(organization, workspace, end=end)
+    ids = _project_ids(organization, workspace)
+    for spec, column in (
+        (seed.SUPPORT, "trace_session_id"),
+        (seed.CODING, "trace_id"),
+    ):
+        project_id = ids[spec.key]
+        spanned = {row[column] for row in _roots(clickhouse, project_id)}
+        volumes = seed.daily_volumes(spec, SCALE)
+        checked = 0
+        for topic in spec.want:
+            # The cards' pool as the topic page reads it: the topic's newest
+            # units this week, newest first.
+            rows = TopicAssignment._base_manager.filter(
+                project_id=project_id,
+                lens="want",
+                topic_id=seed.seed_id(project_id, "topic", "want", topic.key),
+                started_at__gte=end - timedelta(days=7),
+            ).select_related("fact")
+            pool = rows.order_by("-started_at", "-id")[:EXAMPLE_POOL]
+            picks = pick_examples([row.fact for row in pool])
+            # Every topic with units this week has cards.
+            assert bool(picks) == bool(sum(volumes[topic.key][seed.WEEK :]))
+            assert {fact.unit_id for fact in picks} <= spanned, topic.key
+            checked += len(picks)
+        assert checked
+
+
+# ── Publication ─────────────────────────────────────────────────────────────
+def test_publication_writes_matching_rows_as_the_onboarding_publisher_does(
+    organization, workspace, clickhouse, sampler
+):
+    out = _seed(organization, workspace)
+    ids = _project_ids(organization, workspace)
+    assert {done.table for done in clickhouse.inserts} >= {
+        "traces",
+        "trace_sessions",
+        "end_users",
+        "spans",
+    }
+    spans = clickhouse.written("spans")
+    traces = {row["id"] for row in clickhouse.written("traces")}
+    sessions = {row["trace_session_id"] for row in clickhouse.written("trace_sessions")}
+    users = {row["end_user_id"] for row in clickhouse.written("end_users")}
+    assert {row["trace_id"] for row in spans} == traces
+    assert {row["end_user_id"] for row in spans} == users
+    assert {
+        row["trace_session_id"] for row in spans if row["project_id"] == ids["support"]
+    } == sessions
+    # Coding runs are traces: no session.
+    assert not any(
+        row["trace_session_id"] for row in spans if row["project_id"] == ids["coding"]
+    )
+    # Every span names its trace, as the onboarding publisher sends it.
+    names = {row["trace_id"]: row["trace_name"] for row in spans}
+    assert set(names.values()) == {"support_agent", "coding_agent"}
+    for done in clickhouse.inserts:
+        if done.table == "spans":
+            assert done.kwargs["settings"] == {
+                "insert_allow_materialized_columns": 1,
+                "async_insert": 0,
+            }
+            assert not {"environment", "release"} & set(done.columns)
+            assert len(done.kwargs["column_type_names"]) == len(done.columns)
+            assert len(done.rows) <= demo_spans.INSERT_BATCH
+        else:
+            assert done.kwargs["settings"] == {"async_insert": 0}
+    # Every span starts before --end, so the Topics sweep never reads one.
+    end = _end()
+    assert all(row["start_time"] < end for row in spans)
+    assert "ClickHouse got" in out
+    assert out.count("fi-observed-catalog-backfill --source spans") == 2
+    assert f"--project {ids['support']}" in out
+    assert "Jev key" in out
+
+
+def test_support_roots_carry_the_fact_attributes_and_chip_labels(
+    organization, workspace, clickhouse, sampler
+):
+    _seed(organization, workspace)
+    support = _project_ids(organization, workspace)["support"]
+    facts = {
+        fact.unit_id: fact
+        for fact in TopicSessionFact._base_manager.filter(project_id=support)
+    }
+    roots = _roots(clickhouse, support)
+    assert roots
+    for root in roots:
+        fact = facts[root["trace_session_id"]]
+        assert set(fact.attrs) == SUPPORT_ATTRS
+        assert {key: root["attrs_string"][key] for key in SUPPORT_ATTRS} == fact.attrs
+    # The drawer's chips name the plan as designed.
+    first = facts[roots[0]["trace_session_id"]]
+    labels = [chip["label"] for chip in transcript.chips_for(first.attrs)]
+    assert "Plan tier" in labels
+
+
+def test_trace_units_read_as_one_exchange(organization, workspace, clickhouse, sampler):
+    _seed(organization, workspace)
+    ids = _project_ids(organization, workspace)
+    for key in ("coding", "voice"):
+        facts = TopicSessionFact._base_manager.filter(project_id=ids[key])
+        assert facts.exists()
+        for fact in facts:
+            assert fact.broke_turn in (None, 1)
+            assert {quote["turn"] for quote in fact.quotes} == {1}
+            assert fact.metrics["turns"] == fact.metrics["traces"] == 1
+            assert 2 <= fact.metrics["steps"] <= 9
+            # Each error counted is a tool call, and a run's first step is a
+            # model call.
+            errors = fact.metrics["error_count"]
+            assert 0 <= errors <= min(2, fact.metrics["steps"] - 1)
+    coding = {
+        fact.unit_id: fact
+        for fact in TopicSessionFact._base_manager.filter(project_id=ids["coding"])
+    }
+    roots = _roots(clickhouse, ids["coding"])
+    assert roots
+    for root in roots:
+        fact = coding[root["trace_id"]]
+        children = [
+            row
+            for row in clickhouse.live("spans")
+            if row["trace_id"] == root["trace_id"] and row["parent_span_id"]
+        ]
+        assert len(children) == fact.metrics["steps"]
+        # Every error the fact counts is a tool call that timed out.
+        timed_out = [row for row in children if row["status"] == "ERROR"]
+        assert len(timed_out) == fact.metrics["error_count"]
+        assert {row["observation_type"] for row in timed_out} <= {"tool"}
+        assert (root["status"] == "ERROR") == bool(timed_out)
+        assert root["input"] == _ask(fact)
+        if fact.broke_turn == 1:
+            # Its final reply is the quote it broke on, on its only turn.
+            assert root["output"] == fact.quotes[1]["quote"]
+            turns = transcript.parse_turns(
+                f"User: {root['input']}\nAssistant: {root['output']}",
+                unit="traces",
+                broke_turn=fact.broke_turn,
+            )
+            assert [m["role"] for m in turns if m["broke"]] == ["agent"]
+        else:
+            assert root["output"] == demo_spans.CODING_DONE
+    # voice-concierge gets no ClickHouse row at all.
+    assert not any(
+        row["project_id"] == ids["voice"]
+        for done in clickhouse.inserts
+        for row in done.rows
+    )
+
+
+def _ask(fact) -> str:
+    return fact.lens_readings["want"]["answer"]
+
+
+def test_a_clickhouse_refusal_keeps_the_topics_rows_and_says_how_to_finish(
+    organization, workspace, clickhouse, sampler
+):
+    clickhouse.refuse = RuntimeError("Code: 60. Table spans does not exist")
+    end = _end()
+    with pytest.raises(CommandError, match="--reset --end") as refused:
+        _seed(organization, workspace, end=end)
+    assert "Topics rows are saved" in str(refused.value)
+    assert end.isoformat() in str(refused.value)
+    support = _project_ids(organization, workspace)["support"]
+    assert TopicSessionFact._base_manager.filter(project_id=support).exists()
+    # No Ask run is seeded over spans that were never written.
+    assert not EvalTask._base_manager.filter(project_id=support).exists()
+    # The run is recorded with the Topics rows, so the rerun the message asks
+    # for finds whatever it left in ClickHouse.
+    project = Project._base_manager.get(pk=support)
+    assert demo_spans.live_runs(project) == [end]
+
+
+def test_no_span_units_never_opens_a_client(organization, workspace, clickhouse):
+    out = _seed(organization, workspace, span_units=0)
+    clickhouse.connect.assert_not_called()
+    assert "nothing written (--span-units 0)" in out
+    with pytest.raises(CommandError, match="--span-units"):
+        _seed(organization, workspace, reset=True, span_units=seed.MAX_SPAN_UNITS + 1)
+
+
+# ── Reruns ──────────────────────────────────────────────────────────────────
+def test_a_rerun_with_the_same_end_writes_nothing_twice(
+    organization, workspace, clickhouse, sampler
+):
+    end = _end()
+    _seed(organization, workspace, end=end)
+    first = len(clickhouse.inserts)
+    spans = len(clickhouse.written("spans"))
+    assert spans
+    again = _seed(organization, workspace, end=end, reset=True)
+    assert len(clickhouse.inserts) == first
+    assert not clickhouse.tombstoned
+    assert "ClickHouse got 0 spans" in again
+
+
+def test_a_new_end_replaces_every_trace_of_the_run_before(
+    organization, workspace, clickhouse, sampler
+):
+    end = _end()
+    _seed(organization, workspace, end=end)
+    ids = _project_ids(organization, workspace)
+    old = {
+        key: {row["trace_id"] for row in clickhouse.project_rows("spans", ids[key])}
+        for key in ("support", "coding")
+    }
+    old_sessions = {
+        row["trace_session_id"] for row in clickhouse.live("trace_sessions")
+    }
+    first = len(clickhouse.inserts)
+
+    _seed(organization, workspace, end=end - timedelta(days=1), reset=True)
+    tombstoned: dict[str, set[str]] = defaultdict(set)
+    for project_id, trace_ids in clickhouse.tombstoned:
+        tombstoned[project_id].update(trace_ids)
+    for key, trace_ids in old.items():
+        assert trace_ids and tombstoned[ids[key]] == trace_ids
+    # The new run's ids are its own, every one of its spans was inserted, and
+    # nothing of the run before is live.
+    written = {
+        row["trace_id"]
+        for done in clickhouse.inserts[first:]
+        if done.table == "spans"
+        for row in done.rows
+    }
+    live = {row["trace_id"] for row in clickhouse.live("spans")}
+    assert live == written
+    assert not live & set().union(*old.values())
+    live_sessions = {
+        row["trace_session_id"] for row in clickhouse.live("trace_sessions")
+    }
+    assert live_sessions and not live_sessions & old_sessions
+    live_traces = {row["id"] for row in clickhouse.live("traces")}
+    assert live_traces == written
+    # Each project now records only the run that is live.
+    for key in ("support", "coding"):
+        project = Project._base_manager.get(pk=ids[key])
+        assert demo_spans.live_runs(project) == [end - timedelta(days=1)]
+        assert project.metadata["seeded_by"] == seed.SEED_MARK
+    voice = Project._base_manager.get(pk=ids["voice"])
+    assert demo_spans.RUNS_KEY not in (voice.metadata or {})
+
+
+def _seeded_rows(fake: FakeClickHouse, project_ids) -> dict[str, list[dict]]:
+    """The live rows of these projects, by table."""
+    wanted = {str(project_id) for project_id in project_ids}
+    return {
+        table: [row for row in fake.live(table) if str(row["project_id"]) in wanted]
+        for table in TABLES
+    }
+
+
+def test_a_reset_to_no_spans_takes_the_earlier_rows_out(
+    organization, workspace, clickhouse, sampler
+):
+    end = _end()
+    _seed(organization, workspace, end=end)
+    ids = _project_ids(organization, workspace)
+    spanned = (ids["support"], ids["coding"])
+    assert all(_seeded_rows(clickhouse, spanned).values())
+
+    out = _seed(
+        organization,
+        workspace,
+        end=end - timedelta(days=1),
+        reset=True,
+        span_units=0,
+    )
+    assert "nothing written (--span-units 0)" in out
+    assert "tombstoned" in out
+    # No span, trace, session or end user outlives the facts it was built
+    # from, and nothing is recorded as live any more.
+    assert not any(_seeded_rows(clickhouse, spanned).values())
+    for key in spanned:
+        project = Project._base_manager.get(pk=key)
+        assert demo_spans.RUNS_KEY not in project.metadata
+        assert project.metadata["seeded_by"] == seed.SEED_MARK
+    # So the next reset to no spans has nothing to take out and opens no
+    # client.
+    opened = clickhouse.connect.call_count
+    out = _seed(organization, workspace, end=end, reset=True, span_units=0)
+    assert clickhouse.connect.call_count == opened
+    assert "nothing written (--span-units 0)." in out
+
+
+def test_a_project_left_without_spans_loses_its_earlier_rows(
+    organization, workspace, clickhouse, sampler
+):
+    end = _end()
+    _seed(organization, workspace, end=end)
+    ids = _project_ids(organization, workspace)
+    old = {row["trace_id"] for row in clickhouse.project_rows("spans", ids["support"])}
+    before = _seeded_rows(clickhouse, [ids["coding"]])
+    assert before["spans"] and before["traces"] and before["end_users"]
+
+    # Two sessions: coding-agent's quarter of them is none.
+    out = _seed(
+        organization,
+        workspace,
+        end=end - timedelta(days=1),
+        reset=True,
+        span_units=2,
+    )
+    assert not any(_seeded_rows(clickhouse, [ids["coding"]]).values())
+    assert "coding-agent: no spans, so no observed-catalog backfill." in out
+    coding = Project._base_manager.get(pk=ids["coding"])
+    assert demo_spans.RUNS_KEY not in coding.metadata
+    support = {
+        row["trace_id"] for row in clickhouse.project_rows("spans", ids["support"])
+    }
+    assert support and not support & old
+
+
+def test_a_reset_finds_the_run_before_after_the_sweep_moved_on(
+    organization, workspace, clickhouse, sampler
+):
+    first = _end() - timedelta(days=10)
+    _seed(organization, workspace, end=first)
+    ids = _project_ids(organization, workspace)
+    spanned = (ids["support"], ids["coding"])
+    old = _seeded_rows(clickhouse, spanned)
+    old_traces = {row["trace_id"] for row in old["spans"]}
+    assert old_traces
+    # The live Topics sweep moves each config's last sweep on to its own
+    # time; the run before is still found where it was written.
+    TopicConfig._base_manager.filter(project_id__in=list(ids.values())).update(
+        last_swept_at=timezone.now()
+    )
+
+    _seed(organization, workspace, end=_end(), reset=True)
+    live = _seeded_rows(clickhouse, spanned)
+    assert live["spans"]
+    assert not {row["trace_id"] for row in live["spans"]} & old_traces
+    assert not {row["id"] for row in live["traces"]} & old_traces
+    old_sessions = {row["trace_session_id"] for row in old["trace_sessions"]}
+    new_sessions = {row["trace_session_id"] for row in live["trace_sessions"]}
+    assert new_sessions and not new_sessions & old_sessions
+
+
+def test_the_rerun_after_a_refusal_finds_the_run_before(
+    organization, workspace, clickhouse, sampler
+):
+    # Ten days apart: further than the look-back of the new run alone reaches.
+    first = _end() - timedelta(days=10)
+    _seed(organization, workspace, end=first)
+    ids = _project_ids(organization, workspace)
+    spanned = (ids["support"], ids["coding"])
+    old = _seeded_rows(clickhouse, spanned)
+    old_traces = {row["trace_id"] for row in old["spans"]}
+    assert old_traces
+
+    end = _end()
+    clickhouse.refuse = RuntimeError("Code: 241. Memory limit exceeded")
+    with pytest.raises(CommandError, match="--reset --end"):
+        _seed(organization, workspace, end=end, reset=True)
+    # The facts are this run's now, and both runs may have rows live.
+    for key in spanned:
+        project = Project._base_manager.get(pk=key)
+        assert demo_spans.live_runs(project) == [first, end]
+
+    # The rerun the message asks for takes out everything of the run before.
+    clickhouse.refuse = None
+    _seed(organization, workspace, end=end, reset=True)
+    live = _seeded_rows(clickhouse, spanned)
+    assert live["spans"]
+    assert not {row["trace_id"] for row in live["spans"]} & old_traces
+    assert not {row["id"] for row in live["traces"]} & old_traces
+    old_sessions = {row["trace_session_id"] for row in old["trace_sessions"]}
+    new_sessions = {row["trace_session_id"] for row in live["trace_sessions"]}
+    assert new_sessions and not new_sessions & old_sessions
+    for key in spanned:
+        project = Project._base_manager.get(pk=key)
+        assert demo_spans.live_runs(project) == [end]
+
+
+def test_reset_rebuilds_the_ask_runs_once(organization, workspace, clickhouse, sampler):
+    end = _end()
+    _seed(organization, workspace, end=end)
+    support = _project_ids(organization, workspace)["support"]
+    tasks = [seed.ask_id(support, key, "task") for key in seed.ASK_KEYS]
+
+    def counts():
+        return (
+            EvalTask._base_manager.filter(pk__in=tasks).count(),
+            InstantEvalRow.objects.filter(task_id__in=tasks).count(),
+            EvalLogger._base_manager.filter(
+                eval_task_id__in=[str(task) for task in tasks]
+            ).count(),
+        )
+
+    first = counts()
+    assert first[0] == 2 and first[1] > 0 and first[2] == first[1]
+    _seed(organization, workspace, end=end, reset=True)
+    assert counts() == first
+
+
+def test_only_the_seeded_projects_are_read(
+    organization, workspace, clickhouse, sampler
+):
+    from model_hub.models.ai_model import AIModel
+
+    other = Project.no_workspace_objects.create(
+        name="My own agent",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    end = _end()
+    _seed(organization, workspace, end=end)
+    _seed(organization, workspace, end=end - timedelta(days=1), reset=True)
+    seeded = set(_project_ids(organization, workspace).values())
+    read = {
+        params["project"] for _, params in clickhouse.queries if "project" in params
+    }
+    assert read and read <= seeded
+    assert str(other.pk) not in read
+    assert {project for project, _ in clickhouse.tombstoned} <= seeded

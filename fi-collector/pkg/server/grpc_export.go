@@ -171,9 +171,12 @@ func (sl *grpcSlot) moveTo(pool *semaphore.Weighted) bool {
 func (s *Server) grpcTap(ctx context.Context, info *tap.Info) (context.Context, error) {
 	if s.requireCreds && !auth.HasGRPCCredentials(info.Header) {
 		s.tapRefused(ctx)
+		// The interceptor never sees this call: count it with the auth
+		// refusals for /metrics too.
+		s.auth.CountMissingGRPCCredentials()
 		r := &rejection{reason: "no_credentials"}
 		if ok, held := s.countRejection("grpc", codes.Unauthenticated.String(), r); ok {
-			s.logRejection("grpc", codes.Unauthenticated.String(), r, held)
+			s.logRejection("grpc", codes.Unauthenticated.String(), r, held, auth.MissingGRPCCredentialsHint(info.Header)...)
 		}
 		return nil, status.Error(codes.Unauthenticated, "missing X-Api-Key or X-Secret-Key")
 	}
@@ -219,7 +222,7 @@ func (h *otlpHandler) exportStream(stream grpc.ServerStream) error {
 		return s.rejectGRPC(rejectStreams)
 	}
 	if check, ok := s.checkUsage(ctx); !ok {
-		return s.rejectGRPC(quotaRejection(check.Reason))
+		return s.rejectGRPC(usageRejection(check))
 	}
 	if s.heap.overLimit(time.Now()) {
 		return s.rejectGRPC(rejectHeap)
@@ -265,7 +268,7 @@ var errRecvTimeout = errors.New("request message not received in time")
 // and reads it with RecvMsg instead (TestGRPCLeasesTheMessageItReads fails
 // if a grpc-go upgrade loses it).
 type transportMsgReader interface {
-	ReadHeader(header []byte) error
+	ReadMessageHeader(header []byte) error
 	Read(n int) (mem.BufferSlice, error)
 }
 
@@ -281,7 +284,7 @@ func (s *Server) recvGRPCMessage(ctx context.Context, stream grpc.ServerStream) 
 		return s.recvGRPCMessageAtCap(ctx, stream, deadline)
 	}
 	var hdr [5]byte
-	if err := readWithin(deadline, func() error { return tr.ReadHeader(hdr[:]) }, nil); err != nil {
+	if err := readWithin(deadline, func() error { return tr.ReadMessageHeader(hdr[:]) }, nil); err != nil {
 		return nil, nil, s.recvError(err)
 	}
 	n := int64(binary.BigEndian.Uint32(hdr[1:]))

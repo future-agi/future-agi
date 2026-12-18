@@ -30,7 +30,9 @@ class DefaultHandler(NodePortHandler):
         _create_ports_from_fe_array(
             node,
             _merge_template_ports(node, data.get("ports", [])),
-            skip_validation,
+            organization=organization,
+            workspace=workspace,
+            skip_validation=skip_validation,
         )
 
     def handle_update(
@@ -45,4 +47,6 @@ class DefaultHandler(NodePortHandler):
             _replace_output_ports(
                 node,
                 _merge_template_ports(node, data["ports"], PortDirection.OUTPUT),
+                organization,
+                workspace,
             )

@@ -8,6 +8,8 @@ views; only synthetic account setup uses the ORM directly.
 import asyncio
 import json
 import types
+from unittest.mock import patch
+from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
@@ -37,6 +39,8 @@ PASSWORD = "Synthetic-socket-membership-password"
 # The close code for a socket whose organization no longer authorizes the user;
 # the frontend does not reconnect after it.
 MEMBERSHIP_CLOSE_CODE = 4002
+# The close code for a socket opened with an access token that was retired.
+TOKEN_CLOSE_CODE = 4003
 APPLICATION = JWTAuthMiddleware(URLRouter(websocket_urlpatterns))
 
 
@@ -94,6 +98,20 @@ def add_membership(user, org, workspace, *, role="Member", level=Level.MEMBER):
         is_active=True,
     )
     return membership
+
+
+def create_template(org, workspace):
+    """Return the id of a prompt template the workspace's members may follow."""
+
+    from model_hub.models.run_prompt import PromptTemplate
+
+    return str(
+        PromptTemplate.no_workspace_objects.create(
+            name=f"Synthetic socket template {uuid4().hex}",
+            organization=org,
+            workspace=workspace,
+        ).pk
+    )
 
 
 def create_member(org, workspace):
@@ -173,7 +191,9 @@ def deactivate_member(owner, member):
 async def open_socket(user, org, target=None):
     token = await sync_to_async(lambda: issue_tokens(user)["access"])()
     socket = WebsocketCommunicator(
-        APPLICATION, f"/ws/connect/?token={token}&organization_id={org.pk}"
+        APPLICATION,
+        f"/ws/connect/?organization_id={org.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
     )
     connected, code = await socket.connect(timeout=10)
     assert connected, code
@@ -213,12 +233,20 @@ def test_relay_reaches_only_the_sending_organization(targeted):
     org, owner, workspace, key = create_organization()
     other_org, other_owner, _, _ = create_organization()
     member = create_member(org, workspace)
-    target = str(uuid4()) if targeted else None
+    target = create_template(org, workspace) if targeted else None
 
     async def run():
         own = await open_socket(owner, org, target)
         peer = await open_socket(member, org, target)
-        other = await open_socket(other_owner, other_org, target)
+        other = await open_socket(other_owner, other_org)
+        if target:
+            # Another tenant cannot subscribe to this organization's template.
+            await other.send_json_to({"type": "subscribe", "uuid": target})
+            denied = await other.receive_json_from(timeout=10)
+            assert (denied["type"], denied["reason"]) == (
+                "subscription_denied",
+                "unknown_target",
+            )
         try:
             message = await sync_to_async(relay)(key, target)
             assert await own.receive_json_from(timeout=10) == message
@@ -232,14 +260,15 @@ def test_relay_reaches_only_the_sending_organization(targeted):
 
 def test_open_socket_closes_when_membership_is_removed():
     org, owner, workspace, key = create_organization()
-    other_org, other_owner, _, other_key = create_organization()
+    other_org, other_owner, other_workspace, other_key = create_organization()
     member = create_member(org, workspace)
-    target = str(uuid4())
+    target = create_template(org, workspace)
+    other_target = create_template(other_org, other_workspace)
 
     async def run():
         own = await open_socket(owner, org, target)
         removed = await open_socket(member, org, target)
-        other = await open_socket(other_owner, other_org, target)
+        other = await open_socket(other_owner, other_org, other_target)
         try:
             before = await sync_to_async(relay)(key)
             assert await removed.receive_json_from(timeout=10) == before
@@ -255,8 +284,8 @@ def test_open_socket_closes_when_membership_is_removed():
                 assert await own.receive_json_from(timeout=10) == message
             events = await outputs(removed)
             assert (frames(events), closed(events)) == ([], [MEMBERSHIP_CLOSE_CODE])
-            # Another tenant's socket on the same target is unaffected.
-            other_message = await sync_to_async(relay)(other_key, target)
+            # Another tenant's targeted socket is unaffected.
+            other_message = await sync_to_async(relay)(other_key, other_target)
             assert await other.receive_json_from(timeout=10) == other_message
         finally:
             await disconnect(own, removed, other)
@@ -271,7 +300,7 @@ def test_open_socket_closes_when_member_is_deactivated_in_bulk():
     # A membership elsewhere keeps the account active, so only the
     # organization's membership rows change.
     add_membership(member, elsewhere, elsewhere_workspace)
-    target = str(uuid4())
+    target = create_template(org, workspace)
 
     async def run():
         own = await open_socket(owner, org, target)
@@ -293,25 +322,118 @@ def test_open_socket_closes_when_member_is_deactivated_in_bulk():
     assert User.objects.get(pk=member.pk).is_active
 
 
-def test_socket_for_a_remaining_membership_stays_open():
+def test_removal_closes_the_users_socket_in_another_organization_at_once(settings):
+    # Removal retires every access token of the user. The socket bound to the
+    # organization the user stays in closes as signed out, not for membership,
+    # when the removal commits. No client frame is sent and pushes reuse the
+    # connect-time check for the whole test, so only the removal's notice can
+    # close it.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 3600
     org, owner, workspace, _ = create_organization()
     elsewhere, _, elsewhere_workspace, elsewhere_key = create_organization()
     member = create_member(org, workspace)
     add_membership(member, elsewhere, elsewhere_workspace)
-    target = str(uuid4())
+    target = create_template(elsewhere, elsewhere_workspace)
 
     async def run():
         remaining = await open_socket(member, elsewhere, target)
         try:
             await sync_to_async(remove_member)(owner, member)
-            assert await remaining.receive_nothing(timeout=0.5)
+            events = await outputs(remaining)
+            assert (frames(events), closed(events)) == ([], [TOKEN_CLOSE_CODE])
+            # Nothing is delivered to it afterwards.
             for message_target in (None, target):
-                message = await sync_to_async(relay)(elsewhere_key, message_target)
-                assert await remaining.receive_json_from(timeout=10) == message
+                await sync_to_async(relay)(elsewhere_key, message_target)
+            assert await remaining.receive_nothing(timeout=0.5)
         finally:
             await disconnect(remaining)
 
     asyncio.run(run())
+    # The membership that remains is still active; only the sign-in ended.
+    assert organization_membership_is_active(member.pk, elsewhere.pk)
+    assert not access_tokens_active(member)
+
+
+def access_tokens_active(user) -> bool:
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    return AuthToken.objects.filter(
+        user=user, auth_type=AuthTokenType.ACCESS.value, is_active=True
+    ).exists()
+
+
+def invite_pending(user, org, inviter):
+    """Invite ``user`` to ``org``: an open offer and its waiting, inactive
+    membership, as an invite to an existing account leaves them."""
+
+    from accounts.models.organization_invite import OrganizationInvite
+
+    OrganizationMembership.no_workspace_objects.create(
+        user=user, organization=org, role="Member", level=Level.MEMBER, is_active=False
+    )
+    OrganizationInvite.no_workspace_objects.create(
+        organization=org,
+        target_email=user.email,
+        level=Level.MEMBER,
+        invited_by=inviter,
+        accepted_by=user,
+    )
+
+
+def test_removing_a_pending_invite_leaves_the_users_other_sign_ins_alone(settings):
+    # MemberRemove reads the target row with ``OrganizationMembership.objects``,
+    # which skips only deleted rows, so it finds and removes the invite's
+    # inactive membership. Pushes recheck the token every time, so a retired
+    # token would close the socket at the first push below.
+    settings.SOCKET_TOKEN_REVALIDATE_SECONDS = 0
+    org, owner, _, _ = create_organization()
+    elsewhere, _, elsewhere_workspace, elsewhere_key = create_organization()
+    member = create_member(elsewhere, elsewhere_workspace)
+
+    async def run():
+        # Opened first: issuing a token accepts the user's open invites.
+        socket = await open_socket(member, elsewhere)
+        try:
+            await sync_to_async(invite_pending)(member, org, owner)
+            await sync_to_async(remove_member)(owner, member)
+            message = await sync_to_async(relay)(elsewhere_key)
+            assert await socket.receive_json_from(timeout=10) == message
+            await socket.send_json_to({"type": "ping"})
+            assert await socket.receive_json_from(timeout=10) == {"type": "pong"}
+        finally:
+            await disconnect(socket)
+
+    asyncio.run(run())
+    assert access_tokens_active(member)
+    assert organization_membership_is_active(member.pk, elsewhere.pk)
+
+
+def test_removal_notifies_sockets_only_after_the_users_tokens_are_retired(monkeypatch):
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+    from sockets import membership
+
+    org, owner, workspace, _ = create_organization()
+    member = create_member(org, workspace)
+    issue_tokens(member)
+    active_tokens = AuthToken.objects.filter(
+        user=member, auth_type=AuthTokenType.ACCESS.value, is_active=True
+    )
+    assert active_tokens.exists()
+    notify = membership._notify_user_sockets
+    tokens_active_at_notice = []
+
+    def record(user_id, organization_id):
+        if user_id == str(member.pk):
+            tokens_active_at_notice.append(active_tokens.exists())
+        notify(user_id, organization_id)
+
+    monkeypatch.setattr(membership, "_notify_user_sockets", record)
+    remove_member(owner, member)
+
+    # Each notice makes the user's sockets recheck their tokens; a recheck
+    # that ran before the tokens were retired would keep a socket open.
+    assert tokens_active_at_notice
+    assert not any(tokens_active_at_notice)
 
 
 @pytest.mark.parametrize("targeted", [False, True], ids=["broadcast", "targeted"])
@@ -319,7 +441,7 @@ def test_delivery_revalidates_membership_without_a_notification(settings, target
     settings.SOCKET_MEMBERSHIP_REVALIDATE_SECONDS = 0
     org, owner, workspace, key = create_organization()
     member = create_member(org, workspace)
-    target = str(uuid4()) if targeted else None
+    target = create_template(org, workspace) if targeted else None
 
     def deactivate_rows():
         # A queryset update sends no model signal.
@@ -344,13 +466,16 @@ def test_delivery_revalidates_membership_without_a_notification(settings, target
         finally:
             await disconnect(own, socket)
 
-    asyncio.run(run())
+    # A template subscription reuses a positive check for a few frames; check
+    # every delivery here as well.
+    with patch("sockets.membership.TEMPLATE_REVALIDATE_FRAMES", 1):
+        asyncio.run(run())
 
 
 def test_client_frames_are_not_relayed_to_subscribers():
     org, owner, workspace, _ = create_organization()
     member = create_member(org, workspace)
-    target = str(uuid4())
+    target = create_template(org, workspace)
 
     async def run():
         own = await open_socket(owner, org, target)
@@ -622,8 +747,8 @@ async def open_simulation_socket(user, org, test_id):
     token = await sync_to_async(lambda: issue_tokens(user)["access"])()
     socket = WebsocketCommunicator(
         APPLICATION,
-        f"/ws/simulation-updates/?token={token}&test_id={test_id}"
-        f"&organization_id={org.pk}",
+        f"/ws/simulation-updates/?test_id={test_id}&organization_id={org.pk}",
+        subprotocols=["fi.auth.v1", f"bearer.{quote(token, safe='')}"],
     )
     connected, code = await socket.connect(timeout=10)
     assert connected, code

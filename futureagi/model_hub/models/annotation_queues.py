@@ -91,6 +91,14 @@ class AnnotationQueue(BaseModel):
     name = models.CharField(max_length=255)
     description = models.TextField(null=True, blank=True)
     instructions = models.TextField(null=True, blank=True)
+    # Written only by the scoped result-review endpoint, never generic queue CRUD.
+    metadata = models.JSONField(default=dict, db_default={}, blank=True)
+    mode = models.CharField(
+        max_length=20,
+        choices=[("standard", "Standard"), ("pairwise", "Pairwise")],
+        default="standard",
+        db_default="standard",
+    )
     status = models.CharField(
         max_length=20,
         choices=AnnotationQueueStatusChoices.get_choices(),
@@ -228,6 +236,64 @@ class AnnotationQueue(BaseModel):
         )
 
 
+class ReviewInvite(models.Model):
+    """A bounded capability; the bearer is returned once and never persisted."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    queue = models.ForeignKey(
+        AnnotationQueue, on_delete=models.CASCADE, related_name="review_invites"
+    )
+    email = models.EmailField()
+    token_hash = models.CharField(max_length=64, unique=True)
+    item_ids = models.JSONField(default=list)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+
+
+class ReviewResultItem(models.Model):
+    """Server-owned snapshot: generic item metadata is not an authority."""
+
+    item = models.OneToOneField(
+        "QueueItem",
+        primary_key=True,
+        on_delete=models.CASCADE,
+        related_name="review_result",
+    )
+    run = models.ForeignKey(
+        "ExperimentRun", on_delete=models.CASCADE, related_name="review_items"
+    )
+    # Pairwise reviews compare ``run`` (side A) with ``pair_run`` (side B).
+    pair_run = models.ForeignKey(
+        "ExperimentRun",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="review_pair_items",
+    )
+    example_id = models.UUIDField()
+    content = models.JSONField(default=dict)
+
+
+class ReviewAnswer(models.Model):
+    invite = models.ForeignKey(
+        ReviewInvite, on_delete=models.CASCADE, related_name="answers"
+    )
+    item = models.ForeignKey(
+        "QueueItem", on_delete=models.CASCADE, related_name="outside_answers"
+    )
+    values = models.JSONField(default=list)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["invite", "item"], name="unique_review_invite_item"
+            )
+        ]
+
+
 class AnnotationQueueLabel(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     queue = models.ForeignKey(
@@ -309,8 +375,10 @@ def user_has_annotation_queue_admin_access(queue, user):
         return False
 
     from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.workspace import WorkspaceMembership
-    from tfc.constants.levels import Level
+    from accounts.models.workspace import (
+        WorkspaceMembership,
+        seat_admits_workspace_admin,
+    )
 
     # A workspace row counts only alongside an active membership of the
     # workspace's organization, as in the central RBAC helpers.
@@ -329,7 +397,7 @@ def user_has_annotation_queue_admin_access(queue, user):
         .order_by("-updated_at")
         .first()
     )
-    return bool(membership and membership.level_or_legacy >= Level.WORKSPACE_ADMIN)
+    return seat_admits_workspace_admin(membership)
 
 
 def annotation_queue_scope_users(queue):
@@ -466,8 +534,12 @@ class QueueItem(BaseModel):
     )
     source_type = models.CharField(
         max_length=50,
-        choices=QueueItemSourceType.get_choices(),
+        choices=QueueItemSourceType.get_choices() + [("pairwise", "Pairwise")],
     )
+    # Validated source references, not snapshots. Each holds source_type/source_id
+    # and, for collector sources, the resolved project_id to disambiguate IDs.
+    source_a = models.JSONField(null=True, blank=True)
+    source_b = models.JSONField(null=True, blank=True)
     status = models.CharField(
         max_length=20,
         choices=QueueItemStatus.get_choices(),
@@ -687,6 +759,45 @@ class QueueItemAssignment(BaseModel):
 
     def __str__(self):
         return f"QueueItemAssignment: {self.queue_item_id} - {self.user_id}"
+
+
+class PairwiseAnnotation(BaseModel):
+    """One editable A/B/tie vote per pair and reviewer, separate from label scores."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    queue_item = models.ForeignKey(
+        QueueItem, on_delete=models.CASCADE, related_name="pairwise_annotations"
+    )
+    annotator = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name="pairwise_annotations"
+    )
+    choice = models.CharField(
+        max_length=3, choices=[("A", "A"), ("B", "B"), ("tie", "Tie")]
+    )
+    comment = models.TextField(blank=True, default="")
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="pairwise_annotations"
+    )
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="pairwise_annotations",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["queue_item", "annotator"],
+                condition=Q(deleted=False),
+                name="unique_active_pairwise_vote",
+            ),
+            models.CheckConstraint(
+                condition=Q(choice__in=["A", "B", "tie"]),
+                name="valid_pairwise_vote_choice",
+            ),
+        ]
 
 
 class ItemAnnotation(BaseModel):

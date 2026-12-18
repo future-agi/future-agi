@@ -6,10 +6,47 @@ from datetime import datetime
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import NIL_UUID, BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.trace_usage import (
+    SUMMARY_NAME,
+    usage_aggregate_sql,
+    usage_coverage_sql,
+)
 from tracer.services.clickhouse.v2.id_remap_sql import (
     resolved_id_expr,
     survivor_map_subquery,
 )
+
+_USAGE_COVERAGE = usage_coverage_sql(attrs="attrs_string", include_summary=True)
+
+
+def _latest_usage_state_sql() -> str:
+    """Latest-version span usage fields packed into one argMax state."""
+    return f"""
+                argMax(
+                    tuple(
+                        ifNull(parent_span_id, ''),
+                        if(
+                            ifNull(name, '') = '{SUMMARY_NAME}',
+                            '{SUMMARY_NAME}',
+                            ''
+                        ),
+                        ifNull(observation_type, ''),
+                        ifNull(cost, 0),
+                        ifNull(total_tokens, 0),
+                        ifNull(prompt_tokens, 0),
+                        ifNull(completion_tokens, 0),
+                        {_USAGE_COVERAGE}
+                    ),
+                    _version
+                ) AS latest_usage_state,
+                tupleElement(latest_usage_state, 1) AS latest_parent_span_id,
+                tupleElement(latest_usage_state, 2) AS latest_name,
+                tupleElement(latest_usage_state, 3) AS latest_observation_type,
+                tupleElement(latest_usage_state, 4) AS latest_cost,
+                tupleElement(latest_usage_state, 5) AS latest_total_tokens,
+                tupleElement(latest_usage_state, 6) AS latest_prompt_tokens,
+                tupleElement(latest_usage_state, 7) AS latest_completion_tokens,
+                tupleElement(latest_usage_state, 8) AS latest_usage_coverage"""
 
 
 class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
@@ -63,6 +100,8 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         time_scope = self._time_scope(params)
         ts_map = survivor_map_subquery("trace_session_id_remap")
         resolved_session = resolved_id_expr("latest_trace_session_id", "ts_remap")
+        usage_state = _latest_usage_state_sql()
+        usage_agg = usage_aggregate_sql(coverage="usage_coverage", materialized=True)
         query = f"""
         WITH
         ts_survivor_map AS ({ts_map}),
@@ -86,9 +125,7 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
                 start_time,
                 argMax(tuple(trace_session_id), _version).1
                     AS latest_trace_session_id,
-                argMax(tuple(end_time), _version).1 AS latest_end_time,
-                argMax(total_tokens, _version) AS latest_total_tokens,
-                argMax(cost, _version) AS latest_cost,
+                argMax(tuple(end_time), _version).1 AS latest_end_time,{usage_state},
                 argMax(is_deleted, _version) AS latest_is_deleted
             FROM {self.TABLE}
             PREWHERE {self.project_filter_sql()}{time_scope}
@@ -101,27 +138,63 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         resolved_spans AS (
             SELECT
                 {resolved_session} AS trace_session_id,
+                project_id,
                 trace_id,
+                id,
                 start_time,
                 latest_end_time AS end_time,
+                latest_parent_span_id AS parent_span_id,
+                latest_name AS name,
+                latest_observation_type AS observation_type,
+                latest_cost AS cost,
                 latest_total_tokens AS total_tokens,
-                latest_cost AS cost
+                latest_prompt_tokens AS prompt_tokens,
+                latest_completion_tokens AS completion_tokens,
+                latest_usage_coverage AS usage_coverage
             FROM latest_spans
             LEFT JOIN ts_survivor_map AS ts_remap
                 ON latest_trace_session_id = ts_remap.any_id
             WHERE latest_is_deleted = 0
               AND {resolved_session} IN %(session_ids)s
+        ),
+        trace_usage AS (
+            SELECT
+                trace_session_id,
+                project_id,
+                trace_id,
+                min(start_time) AS trace_start_time,
+                max(start_time) AS trace_last_start_time,
+                max(coalesce(end_time, start_time)) AS trace_end_time,
+                {usage_agg}
+            FROM resolved_spans
+            GROUP BY trace_session_id, project_id, trace_id
+        ),
+        trace_metrics AS (
+            SELECT
+                trace_session_id,
+                trace_id,
+                trace_start_time,
+                trace_last_start_time,
+                trace_end_time,
+                usage_metrics.2 AS usage_cost,
+                usage_metrics.3 AS usage_total_tokens
+            FROM trace_usage
+            ARRAY JOIN trace_usage_metrics AS usage_metrics
         )
         SELECT
             trace_session_id,
-            min(start_time) AS first_trace_time,
-            max(start_time) AS last_trace_time,
+            min(trace_start_time) AS first_trace_time,
+            max(trace_last_start_time) AS last_trace_time,
             uniqExact(trace_id) AS trace_count,
-            sum(total_tokens) AS total_tokens,
-            sum(cost) AS total_cost,
-            min(start_time) AS started_at,
-            max(coalesce(end_time, start_time)) AS ended_at
-        FROM resolved_spans
+            sum(usage_total_tokens) AS total_tokens,
+            if(
+                countIf(isNull(usage_cost)) > 0,
+                CAST(NULL, 'Nullable(Float64)'),
+                coalesce(sum(usage_cost), 0)
+            ) AS total_cost,
+            min(trace_start_time) AS started_at,
+            max(trace_end_time) AS ended_at
+        FROM trace_metrics
         GROUP BY trace_session_id
         """
         return query, params
@@ -133,6 +206,8 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         ts_map = survivor_map_subquery("trace_session_id_remap")
         resolved_user = resolved_id_expr("latest_end_user_id", "eu_remap")
         resolved_session = resolved_id_expr("latest_trace_session_id", "ts_remap")
+        usage_state = _latest_usage_state_sql()
+        usage_agg = usage_aggregate_sql(coverage="usage_coverage", materialized=True)
         query = f"""
         WITH
         eu_survivor_map AS ({eu_map}),
@@ -157,9 +232,7 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
                 start_time,
                 argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
                 argMax(tuple(trace_session_id), _version).1
-                    AS latest_trace_session_id,
-                argMax(total_tokens, _version) AS latest_total_tokens,
-                argMax(cost, _version) AS latest_cost,
+                    AS latest_trace_session_id,{usage_state},
                 argMax(is_deleted, _version) AS latest_is_deleted
             FROM {self.TABLE}
             PREWHERE {self.project_filter_sql()}{time_scope}
@@ -173,33 +246,74 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
             SELECT
                 {resolved_user} AS end_user_id,
                 {resolved_session} AS trace_session_id,
+                project_id,
+                trace_id,
+                id,
                 start_time,
+                latest_parent_span_id AS parent_span_id,
+                latest_name AS name,
+                latest_observation_type AS observation_type,
+                latest_cost AS cost,
                 latest_total_tokens AS total_tokens,
-                latest_cost AS cost
+                latest_prompt_tokens AS prompt_tokens,
+                latest_completion_tokens AS completion_tokens,
+                latest_usage_coverage AS usage_coverage
             FROM latest_spans
             LEFT JOIN eu_survivor_map AS eu_remap
                 ON latest_end_user_id = eu_remap.any_id
             LEFT JOIN ts_survivor_map AS ts_remap
                 ON latest_trace_session_id = ts_remap.any_id
             WHERE latest_is_deleted = 0
+              AND {resolved_user} = %(user_id)s
+        ),
+        trace_usage AS (
+            SELECT
+                project_id,
+                trace_id,
+                min(start_time) AS trace_first_seen,
+                max(start_time) AS trace_last_seen,
+                uniqExactIfState(
+                    trace_session_id,
+                    isNotNull(trace_session_id)
+                    AND trace_session_id != toUUID('{NIL_UUID}')
+                ) AS session_count_state,
+                {usage_agg}
+            FROM resolved_spans
+            GROUP BY project_id, trace_id
+        ),
+        trace_metrics AS (
+            SELECT
+                trace_first_seen,
+                trace_last_seen,
+                session_count_state,
+                usage_metrics.2 AS usage_cost,
+                usage_metrics.3 AS usage_total_tokens
+            FROM trace_usage
+            ARRAY JOIN trace_usage_metrics AS usage_metrics
         )
         SELECT
-            uniqExactIf(
-                trace_session_id,
-                isNotNull(trace_session_id)
-                AND trace_session_id != toUUID('{NIL_UUID}')
-            ) AS session_count,
-            sum(total_tokens) AS total_tokens,
-            sum(cost) AS total_cost,
-            min(start_time) AS first_seen,
-            max(start_time) AS last_seen
-        FROM resolved_spans
-        WHERE end_user_id = %(user_id)s
+            uniqExactIfMerge(session_count_state) AS session_count,
+            sum(usage_total_tokens) AS total_tokens,
+            if(
+                countIf(isNull(usage_cost)) > 0,
+                CAST(NULL, 'Nullable(Float64)'),
+                coalesce(sum(usage_cost), 0)
+            ) AS total_cost,
+            min(trace_first_seen) AS first_seen,
+            max(trace_last_seen) AS last_seen
+        FROM trace_metrics
         """
         return query, params
 
-    def build_session_navigation_query(self) -> tuple[str, dict[str, Any]]:
-        """Return latest-live session aggregates and root messages in one read."""
+    def build_session_navigation_query(
+        self, *, message_refs: bool = True
+    ) -> tuple[str, dict[str, Any]]:
+        """Return latest-live session aggregates and root messages in one read.
+
+        ``message_refs=False`` (the navigation's filters and sorts read no
+        message) keeps the stored column even while the store is readable:
+        nothing reads the messages, so no row carries a content ref.
+        """
 
         params = dict(self.params)
         time_scope = self._time_scope(params)
@@ -207,10 +321,24 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
         eu_map = survivor_map_subquery("end_user_id_remap")
         resolved_session = resolved_id_expr("latest_trace_session_id", "ts_remap")
         resolved_user = resolved_id_expr("latest_end_user_id", "eu_remap")
+        usage_state = _latest_usage_state_sql()
+        usage_agg = usage_aggregate_sql(coverage="usage_coverage", materialized=True)
         user_predicate = ""
         if self.end_user_ids:
             params["end_user_ids"] = self.end_user_ids
             user_predicate = f"AND {resolved_user} IN %(end_user_ids)s"
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            trajectory_read_state,
+        )
+
+        # While the store is readable, each root's message is a content ref
+        # (``trajectory_refs``): the caller hydrates the ones it reads under
+        # the read state this SQL was built with (one snapshot for both).
+        message_value = "input"
+        if message_refs and trajectory_read_state().projects_pointers:
+            from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
+
+            message_value = content_ref_sql("input")
 
         query = f"""
         WITH
@@ -232,11 +360,8 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
                 argMax(tuple(trace_session_id), _version).1
                     AS latest_trace_session_id,
                 argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
-                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
                 argMax(tuple(end_time), _version).1 AS latest_end_time,
-                argMax(tuple(input), _version).1 AS latest_input,
-                argMax(total_tokens, _version) AS latest_total_tokens,
-                argMax(cost, _version) AS latest_cost,
+                argMax(tuple({message_value}), _version).1 AS latest_input,{usage_state},
                 argMax(is_deleted, _version) AS latest_is_deleted
             FROM {self.TABLE}
             PREWHERE {self.project_filter_sql()}{time_scope}
@@ -250,13 +375,20 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
             SELECT
                 {resolved_session} AS trace_session_id,
                 {resolved_user} AS end_user_id,
+                project_id,
                 trace_id,
+                id,
                 start_time,
                 latest_end_time AS end_time,
                 latest_parent_span_id AS parent_span_id,
                 latest_input AS input,
+                latest_name AS name,
+                latest_observation_type AS observation_type,
+                latest_cost AS cost,
                 latest_total_tokens AS total_tokens,
-                latest_cost AS cost
+                latest_prompt_tokens AS prompt_tokens,
+                latest_completion_tokens AS completion_tokens,
+                latest_usage_coverage AS usage_coverage
             FROM latest_spans
             LEFT JOIN ts_survivor_map AS ts_remap
                 ON latest_trace_session_id = ts_remap.any_id
@@ -266,17 +398,57 @@ class SessionAnalyticsQueryBuilderV2(BaseQueryBuilder):
               AND isNotNull({resolved_session})
               AND {resolved_session} != toUUID('{NIL_UUID}')
               {user_predicate}
+        ),
+        trace_usage AS (
+            SELECT
+                trace_session_id,
+                project_id,
+                trace_id,
+                min(start_time) AS trace_start_time,
+                max(coalesce(end_time, start_time)) AS trace_end_time,
+                argMinIf(input, start_time, parent_span_id = '')
+                    AS trace_first_message,
+                minIf(start_time, parent_span_id = '') AS trace_first_root_time,
+                argMaxIf(input, start_time, parent_span_id = '')
+                    AS trace_last_message,
+                maxIf(start_time, parent_span_id = '') AS trace_last_root_time,
+                countIf(parent_span_id = '') > 0 AS has_root,
+                {usage_agg}
+            FROM resolved_spans
+            GROUP BY trace_session_id, project_id, trace_id
+        ),
+        trace_metrics AS (
+            SELECT
+                trace_session_id,
+                trace_id,
+                trace_start_time,
+                trace_end_time,
+                trace_first_message,
+                trace_first_root_time,
+                trace_last_message,
+                trace_last_root_time,
+                has_root,
+                usage_metrics.2 AS usage_cost,
+                usage_metrics.3 AS usage_total_tokens
+            FROM trace_usage
+            ARRAY JOIN trace_usage_metrics AS usage_metrics
         )
         SELECT
             trace_session_id,
-            min(start_time) AS started_at,
-            max(coalesce(end_time, start_time)) AS ended_at,
+            min(trace_start_time) AS started_at,
+            max(trace_end_time) AS ended_at,
             uniqExact(trace_id) AS trace_count,
-            sum(total_tokens) AS total_tokens,
-            sum(cost) AS total_cost,
-            argMinIf(input, start_time, parent_span_id = '') AS first_message,
-            argMaxIf(input, start_time, parent_span_id = '') AS last_message
-        FROM resolved_spans
+            sum(usage_total_tokens) AS total_tokens,
+            if(
+                countIf(isNull(usage_cost)) > 0,
+                CAST(NULL, 'Nullable(Float64)'),
+                coalesce(sum(usage_cost), 0)
+            ) AS total_cost,
+            argMinIf(trace_first_message, trace_first_root_time, has_root)
+                AS first_message,
+            argMaxIf(trace_last_message, trace_last_root_time, has_root)
+                AS last_message
+        FROM trace_metrics
         GROUP BY trace_session_id
         ORDER BY started_at DESC, trace_session_id DESC
         """

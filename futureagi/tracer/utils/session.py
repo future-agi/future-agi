@@ -294,9 +294,23 @@ def _try_session_navigation_ch(
             end_user_ids=end_user_ids,
         )
 
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            lazy_read_state_snapshot,
+        )
+
         # Latest-live session metrics and first/last root messages are returned
         # together, avoiding the legacy raw-RMT scan and two extra round trips.
-        nav_query, nav_params = builder.build_session_navigation_query()
+        # One read state for the navigation SQL and the hydration of its
+        # messages below: a second read could differ (a READY from the
+        # fallback probe or a true flag is not latched), and a NOT_READY at
+        # hydration time would read the stored previews of messages selected
+        # as content refs as their content. The state is read when first
+        # needed, so a navigation that reads no message probes nothing.
+        reads_messages = _navigation_reads_messages(filters, sort_params)
+        with lazy_read_state_snapshot() as nav_read_state:
+            nav_query, nav_params = builder.build_session_navigation_query(
+                message_refs=reads_messages
+            )
 
         nav_result = service.execute_ch_query(
             nav_query,
@@ -306,6 +320,26 @@ def _try_session_navigation_ch(
 
         if not nav_result.data:
             return None
+        # The state the navigation SQL was built under, never a second read.
+        with lazy_read_state_snapshot(nav_read_state):
+            hydrated = _hydrate_navigation_messages(
+                nav_result.data,
+                service,
+                filters=filters,
+                sort_params=sort_params,
+                deadline=deadline,
+            )
+        if not hydrated:
+            logger.warning(
+                "ch_session_navigation_message_hydration_too_large",
+                project_id=str(project_id),
+                sessions=len(nav_result.data),
+            )
+            return None
+
+        from tracer.services.clickhouse.v2.query_builders.session_list import (
+            SESSION_MESSAGES_UNAVAILABLE_KEY,
+        )
 
         # Build result list matching PG format
         result = []
@@ -330,13 +364,17 @@ def _try_session_navigation_ch(
                     "session_id": sid,
                     "created_at": started_at,
                     "user_id": None,
+                    # The messages whose full content could not be read
+                    # (None above, never their previews).
+                    SESSION_MESSAGES_UNAVAILABLE_KEY: list(
+                        row.get(SESSION_MESSAGES_UNAVAILABLE_KEY) or ()
+                    ),
                 }
             )
 
         # Apply filters and sorting
         if filters:
-            filter_engine = FilterEngine(result)
-            result = filter_engine.apply_filters(filters)
+            result = _filter_navigation_rows(result, filters)
 
         if sort_params:
             for sort_param in reversed(sort_params):
@@ -372,6 +410,141 @@ def _try_session_navigation_ch(
             project_id=str(project_id),
         )
         return None
+
+
+_NAVIGATION_MESSAGE_COLUMNS = ("first_message", "last_message")
+# The most items queries a message-reading navigation spends rebuilding its
+# sessions' messages (each query reads a bounded batch of stored items).
+# Above it the navigation has no arrows rather than spend its deadline
+# rebuilding every session's messages. The navigation query itself still
+# returns one ref per session; this bounds the item reads.
+NAVIGATION_MAX_ITEMS_QUERIES = 2
+
+
+def _navigation_reads_messages(filters, sort_params) -> bool:
+    """Whether the navigation's own filters or sorts read a message."""
+    for item in [*(filters or []), *(sort_params or [])]:
+        if not isinstance(item, dict):
+            continue
+        if (item.get("column_id") or item.get("columnId")) in (
+            _NAVIGATION_MESSAGE_COLUMNS
+        ):
+            return True
+    return False
+
+
+def _navigation_items_queries(values, state) -> int:
+    """How many items queries hydrating ``values`` needs (the refs
+    ``hydrate_refs`` sends to the items table; inline refs read none)."""
+    from tracer.services.clickhouse.v2 import trajectory_hydration as th
+    from tracer.services.clickhouse.v2.trajectory_refs import is_content_ref
+
+    if not state.projects_pointers:
+        return 0
+    refs = []
+    for value in values:
+        if not (is_content_ref(value) and value[2] == th.ENCODING_ITEMS_V1):
+            continue
+        project, scope = str(value[1] or ""), str(value[4] or "")
+        for item_hash in (*(value[5] or ()), *(value[6] or ())):
+            refs.append(
+                (
+                    project,
+                    *th._resolve_scope_and_hash(th._normalize_hash(item_hash), scope),
+                )
+            )
+    return len(th._chunk_project_refs(refs))
+
+
+def _hydrate_navigation_messages(rows, service, *, filters, sort_params, deadline):
+    """Replace the navigation rows' message refs with text, in place.
+
+    The rows only order and filter sessions; their messages are never shown.
+    When a filter or sort reads a message, every ref is hydrated so the
+    navigation orders sessions by the content an inline row holds; otherwise
+    each ref is replaced by its stored text, which nothing reads. Plain
+    values (dev rows) are left as they are.
+
+    A hydrated message whose full content could not be read is set to None
+    (never its preview) and its column is listed under
+    ``SESSION_MESSAGES_UNAVAILABLE_KEY``: such a row is never matched by a
+    text filter on that column and sorts with the empty values.
+
+    Call it under the read state the rows were selected with
+    (``_try_session_navigation_ch`` keeps one snapshot for both): under a
+    state that projects no pointers, ``hydrate_refs`` answers each ref's
+    stored preview as inline content.
+
+    Returns False, reading no item, when the refs need more than
+    ``NAVIGATION_MAX_ITEMS_QUERIES`` items queries: the navigation then has
+    no arrows instead of ordering sessions by previews.
+    """
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SESSION_MESSAGES_UNAVAILABLE_KEY,
+    )
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        trajectory_read_state,
+    )
+    from tracer.services.clickhouse.v2.trajectory_refs import (
+        analytics_items_query,
+        hydrate_refs,
+        is_content_ref,
+        ref_text,
+    )
+
+    slots = [
+        (row, column)
+        for row in rows
+        for column in _NAVIGATION_MESSAGE_COLUMNS
+        if is_content_ref(row.get(column))
+    ]
+    if not slots:
+        return True
+    if not _navigation_reads_messages(filters, sort_params):
+        for row, column in slots:
+            row[column] = ref_text(row[column])
+        return True
+    values = [row[column] for row, column in slots]
+    state = trajectory_read_state()
+    if _navigation_items_queries(values, state) > NAVIGATION_MAX_ITEMS_QUERIES:
+        return False
+    hydrated = hydrate_refs(
+        values,
+        column="input",
+        query_fn=analytics_items_query(service, timeout_ms=deadline.remaining_ms),
+        state=state,
+        surface="session_navigation",
+    )
+    for (row, column), side in zip(slots, hydrated, strict=True):
+        if side.missing:
+            row[column] = None
+            row.setdefault(SESSION_MESSAGES_UNAVAILABLE_KEY, []).append(column)
+            continue
+        row[column] = side.text if side.text is not None else ""
+    return True
+
+
+def _filter_navigation_rows(result, filters):
+    """``FilterEngine`` over the navigation rows, except that a row whose
+    message is unavailable (only a preview was stored and its full content
+    could not be read) is never matched by a filter on that message: it
+    neither matches nor fails to match a text it cannot be compared with."""
+    from tracer.services.clickhouse.v2.query_builders.session_list import (
+        SESSION_MESSAGES_UNAVAILABLE_KEY,
+    )
+
+    filtered_columns = {
+        item.get("column_id") or item.get("columnId")
+        for item in filters
+        if isinstance(item, dict)
+    } & set(_NAVIGATION_MESSAGE_COLUMNS)
+    if filtered_columns:
+        result = [
+            row
+            for row in result
+            if not filtered_columns & set(row.get(SESSION_MESSAGES_UNAVAILABLE_KEY, ()))
+        ]
+    return FilterEngine(result).apply_filters(filters)
 
 
 def get_session_navigation(

@@ -20,6 +20,20 @@ from tfc.utils.evaluation_denials import EvaluationDenied
 # =============================================================================
 
 
+def _failure_message(error: BaseException) -> str:
+    """The reason a failed run records and returns, never the judge's text.
+
+    The SDK wraps the run's error as its first argument; a setup error or a
+    missing input inside it keeps its own text, anything else the fixed reason.
+    """
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    cause = error.args[0] if error.args else None
+    return failed_evaluation_reason(
+        cause if isinstance(cause, BaseException) else error
+    )
+
+
 def _run_single_evaluation_sync(evaluation_id: str) -> dict:
     """
     Synchronous implementation of running a single Evaluation.
@@ -42,15 +56,25 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             "user", "eval_template", "workspace", "organization"
         ).get(id=evaluation_id)
 
-        # Skip a run that is already settled (e.g. a retry after the result
-        # was saved). This is a read-then-act check, not an atomic claim.
-        if evaluation.status in (StatusChoices.COMPLETED, StatusChoices.FAILED):
-            settled, evaluation = evaluation.status, None  # nothing to save
-            return {"evaluation_id": evaluation_id, "status": settled}
-
-        # Mark as processing
+        # Mark as processing, unless the row was already settled (a retry after
+        # the result was saved) or failed (start-failure handling or the
+        # PENDING reconciler): a conditional update keeps us from resurrecting
+        # a row that pollers have treated as final.
+        moved = Evaluation.no_workspace_objects.filter(
+            id=evaluation_id,
+            status__in=[StatusChoices.PENDING, StatusChoices.PROCESSING],
+        ).update(status=StatusChoices.PROCESSING)
+        if not moved:
+            # Leave the row untouched (no save in finally).
+            settled, evaluation = evaluation.status, None
+            if settled in (StatusChoices.COMPLETED, StatusChoices.FAILED):
+                return {"evaluation_id": evaluation_id, "status": settled}
+            return {
+                "evaluation_id": evaluation_id,
+                "status": "skipped",
+                "error": "evaluation is no longer pending",
+            }
         evaluation.status = StatusChoices.PROCESSING
-        evaluation.save(update_fields=["status"])
 
         # Run the actual evaluation
         eval_result = _run_eval(
@@ -60,6 +84,10 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
             user=evaluation.user,
             workspace=evaluation.workspace,
             eval_config=evaluation.eval_config,
+            # The organization stored with the evaluation, the request's when
+            # it was queued: a worker has no request to resolve one from.
+            organization=evaluation.organization,
+            evaluation_id=str(evaluation.id),
         )
 
         # Update evaluation with results
@@ -68,10 +96,15 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         evaluation.runtime = eval_result.get("runtime")
         evaluation.model = eval_result.get("model")
         evaluation.metrics = eval_result.get("metrics")
-        evaluation.metadata = eval_result.get("metadata")
+        result_meta = eval_result.get("metadata")
+        if isinstance(result_meta, dict):
+            evaluation.metadata = {**result_meta, "_charged": True}
+        else:
+            evaluation.metadata = result_meta
         evaluation.output_type = eval_result.get("output")
         evaluation.value = eval_result.get("value")
         evaluation.status = StatusChoices.COMPLETED
+        evaluation.error_message = None
 
         # NB: the engine's `failure` flag is a verdict indicator
         # (e.g. "this eval returned a Fail choice"), not an execution
@@ -128,7 +161,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         elif described:
             code, message = described["code"], described["message"]
         else:
-            code, message = None, str(e)
+            code, message = None, _failure_message(e)
         evaluation.status = StatusChoices.FAILED
         evaluation.error_message = message
         if code and isinstance(evaluation.metadata, (dict, type(None))):
@@ -137,7 +170,7 @@ def _run_single_evaluation_sync(evaluation_id: str) -> dict:
         return {
             "evaluation_id": evaluation_id,
             "status": "FAILED",
-            "error": str(e),
+            "error": message,
         }
 
     finally:
@@ -188,14 +221,17 @@ async def run_single_evaluation_activity(
         )
 
     except Exception as e:
-        activity.logger.exception(
-            f"Error running evaluation {input.evaluation_id}: {e}"
+        # The error class only: the text can quote a judge's reply.
+        activity.logger.error(
+            "Error running evaluation %s: %s",
+            input.evaluation_id,
+            type(e).__name__,
         )
 
         return RunSingleEvaluationOutput(
             evaluation_id=input.evaluation_id,
             status="FAILED",
-            error=str(e),
+            error=_failure_message(e),
         )
 
 

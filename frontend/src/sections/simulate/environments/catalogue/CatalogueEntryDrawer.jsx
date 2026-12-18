@@ -16,8 +16,11 @@ import ReadyEnvironmentPanel from "../buildDrawer/starts/ReadyEnvironmentPanel";
 import { StartCard } from "../buildDrawer/starts/startBits";
 import { worldItem } from "../buildDrawer/starts/startItems";
 import InterestAction from "./InterestAction";
+import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
 import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
+
+const ENTRY_DRAWER_WIDTH = { xs: "100vw", md: 760 };
 
 const HEADER_SX = {
   px: 2.5,
@@ -91,16 +94,33 @@ export default function CatalogueEntryDrawer({
   onRequestInterest,
   requestingKey = null,
   canEdit = true,
+  canPublish = false,
 }) {
   const [busy, setBusy] = useState(false);
+  const [installChoice, setInstallChoice] = useState({
+    entryKey: null,
+    install: null,
+  });
 
-  const world = useMemo(
-    () =>
-      entry?.can_run && entry?.release
-        ? readyEnvironmentFrom(entry.release)
-        : null,
-    [entry],
-  );
+  const selectedInstall =
+    installChoice.entryKey === entry?.entry_key ? installChoice.install : null;
+  const activeRelease = selectedInstall?.release || entry?.release || null;
+  const world = useMemo(() => {
+    if (!activeRelease) return null;
+    const runnable = selectedInstall
+      ? selectedInstall.can_run !== false
+      : Boolean(entry?.can_run);
+    if (!runnable) return null;
+    return readyEnvironmentFrom(activeRelease, {
+      versionNumber: selectedInstall?.version ?? null,
+    });
+  }, [activeRelease, entry?.can_run, selectedInstall]);
+  const panelTab =
+    selectedInstall != null
+      ? "start"
+      : initialTab === "use"
+        ? "start"
+        : initialTab || "world";
 
   const handleClose = () => {
     if (busy) return;
@@ -126,7 +146,7 @@ export default function CatalogueEntryDrawer({
     <SideDrawer
       open={Boolean(entry)}
       onClose={handleClose}
-      width={760}
+      width={ENTRY_DRAWER_WIDTH}
       hideClose
     >
       {entry && (
@@ -186,10 +206,30 @@ export default function CatalogueEntryDrawer({
           </Stack>
 
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2.5, py: 2 }}>
+            {entry.release && !entry.release.system && (
+              <Box
+                sx={{
+                  mb: 2,
+                  pb: 2,
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                }}
+              >
+                <ReleasePublishingPanel
+                  release={entry.release}
+                  activeReleaseId={world?.id || null}
+                  onUseInstall={(install) =>
+                    setInstallChoice({ entryKey: entry.entry_key, install })
+                  }
+                  canEdit={canEdit}
+                  canPublish={canPublish}
+                />
+              </Box>
+            )}
             {world ? (
               <ReadyEnvironmentPanel
-                key={`${entry.entry_key}:${initialTab}`}
-                item={worldItem(world, initialTab)}
+                key={`${entry.entry_key}:${world.id}:${panelTab}`}
+                item={worldItem(world, panelTab)}
                 onBusyChange={setBusy}
                 onOtherWorld={handleClose}
               />
@@ -284,6 +324,7 @@ export default function CatalogueEntryDrawer({
                   )}
                 </StartCard>
 
+
                 <Stack
                   direction="row"
                   spacing={1}
@@ -339,4 +380,5 @@ CatalogueEntryDrawer.propTypes = {
   onRequestInterest: PropTypes.func.isRequired,
   requestingKey: PropTypes.string,
   canEdit: PropTypes.bool,
+  canPublish: PropTypes.bool,
 };

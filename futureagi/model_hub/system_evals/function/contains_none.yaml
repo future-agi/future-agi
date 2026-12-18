@@ -1,5 +1,6 @@
 eval_id: 28
 name: contains_none
+display_name: "Contains None"
 description: Verifies text contains none of specified terms
 eval_tags:
 - Output Validation
