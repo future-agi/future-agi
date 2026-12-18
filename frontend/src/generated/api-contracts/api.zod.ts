@@ -6107,6 +6107,52 @@ export const AgentccBlocklistsRemoveWordsBody = zod.object({
 });
 
 /**
+ * GET /agentcc/caps/daily/?day=YYYY-MM-DD
+
+A signed-in user reads their own organization; the gateway admin token
+names the organization with ``organization_id``. A gateway that cannot
+answer returns 503 ``cap_state_unavailable``, never zeros.
+ * @summary Read-only daily model-spend cap counters for one UTC day in micro-USD.
+ */
+export const AgentccCapsDailyListQueryParams = zod.object({
+  day: zod.string().optional(),
+  organization_id: zod
+    .guid()
+    .optional()
+    .describe("Admin token only: the organization to read."),
+});
+
+export const AgentccCapsDailyListResponse = zod.object({
+  day: zod.string().min(1).describe("The UTC day, YYYY-MM-DD."),
+  enabled: zod.boolean(),
+  revision: zod.number().describe("The saved policy revision; 0 when none."),
+  levels: zod.array(
+    zod.object({
+      level: zod.string().min(1).describe("agent:<id> or key_id:<id>."),
+      kind: zod.enum(["agent", "key"]),
+      limit_micros: zod
+        .number()
+        .describe(
+          "The saved config's daily limit in micro-USD; null when the level is no longer configured.",
+        ),
+      admitted_micros: zod
+        .number()
+        .describe("Model spend the cap admitted on the day, in micro-USD."),
+      held_micros: zod
+        .number()
+        .describe("Spend held by requests still in flight, in micro-USD."),
+      activated_at: zod.string().min(1),
+      refusals: zod
+        .number()
+        .describe(
+          "Calls this org's request log shows refused at this level (org_budget_exceeded) on the UTC day.",
+        ),
+      last_refusal_at: zod.string().min(1),
+    }),
+  ),
+});
+
+/**
  * POST/DELETE ``/agentcc/connectors/apps/<app_id>/add/`` — add or remove a
 catalog connector (including Instant Managed / ``managed_vendor`` providers)
 on the org's MCP configuration and push it to the gateway.
@@ -8834,6 +8880,690 @@ export const AgentccMcpAnalyticsListResponse = zod.object({
       error_code: zod.string(),
     }),
   ),
+});
+
+export const agentccMcpCredentialsListQueryServerIdMax = 64;
+
+export const agentccMcpCredentialsListQueryLimitMax = 200;
+
+export const AgentccMcpCredentialsListQueryParams = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsListQueryServerIdMax)
+    .optional(),
+  page: zod.number().min(1).optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(agentccMcpCredentialsListQueryLimitMax)
+    .optional(),
+});
+
+export const AgentccMcpCredentialsListResponse = zod.object({
+  count: zod.number(),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  results: zod.array(
+    zod.object({
+      id: zod.guid(),
+      server_id: zod.string().min(1),
+      scope: zod.string().min(1),
+      kind: zod.string().min(1),
+      header_name: zod.string(),
+      name: zod
+        .string()
+        .describe(
+          "The header, query parameter or URL variable the key goes in.",
+        ),
+      status: zod.string().min(1),
+      version: zod.number(),
+      label: zod.string(),
+      created_at: zod.iso.datetime({ offset: true }),
+      rotated_at: zod.iso.datetime({ offset: true }),
+      last_used_at: zod.iso.datetime({ offset: true }),
+      has_value: zod.boolean(),
+      in: zod
+        .string()
+        .min(1)
+        .describe("Where the key goes: header, query or url_variable."),
+    }),
+  ),
+});
+
+export const agentccMcpCredentialsCreateBodyServerIdMax = 64;
+
+export const agentccMcpCredentialsCreateBodyValueMax = 8192;
+
+export const agentccMcpCredentialsCreateBodyHeaderNameDefault = ``;
+export const agentccMcpCredentialsCreateBodyHeaderNameMax = 128;
+
+export const agentccMcpCredentialsCreateBodyLabelDefault = ``;
+export const agentccMcpCredentialsCreateBodyLabelMax = 255;
+
+export const agentccMcpCredentialsCreateBodyScopeDefault = `shared`;
+export const agentccMcpCredentialsCreateBodyNameMax = 128;
+
+export const AgentccMcpCredentialsCreateBody = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsCreateBodyServerIdMax),
+  kind: zod.enum(["bearer", "api_key"]),
+  value: zod.string().min(1).max(agentccMcpCredentialsCreateBodyValueMax),
+  header_name: zod
+    .string()
+    .max(agentccMcpCredentialsCreateBodyHeaderNameMax)
+    .default(agentccMcpCredentialsCreateBodyHeaderNameDefault),
+  label: zod
+    .string()
+    .max(agentccMcpCredentialsCreateBodyLabelMax)
+    .default(agentccMcpCredentialsCreateBodyLabelDefault),
+  scope: zod
+    .enum(["shared"])
+    .default(agentccMcpCredentialsCreateBodyScopeDefault),
+  in: zod
+    .enum(["header", "query", "url_variable"])
+    .optional()
+    .describe(
+      "Where the key goes: header (the default), query or url_variable.",
+    ),
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsCreateBodyNameMax)
+    .optional()
+    .describe("The header, query parameter or URL variable the key goes in."),
+});
+
+export const AgentccMcpCredentialsDeleteParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const AgentccMcpCredentialsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    server_id: zod.string().min(1),
+    scope: zod.string().min(1),
+    kind: zod.string().min(1),
+    header_name: zod.string(),
+    name: zod
+      .string()
+      .describe("The header, query parameter or URL variable the key goes in."),
+    status: zod.string().min(1),
+    version: zod.number(),
+    label: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    has_value: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    in: zod
+      .string()
+      .min(1)
+      .describe("Where the key goes: header, query or url_variable."),
+  }),
+});
+
+export const AgentccMcpCredentialsRotateCreateParams = zod.object({
+  credential_id: zod.string(),
+});
+
+export const agentccMcpCredentialsRotateCreateBodyValueMax = 8192;
+
+export const agentccMcpCredentialsRotateCreateBodyHeaderNameMax = 128;
+
+export const agentccMcpCredentialsRotateCreateBodyNameMax = 128;
+
+export const AgentccMcpCredentialsRotateCreateBody = zod.object({
+  value: zod.string().min(1).max(agentccMcpCredentialsRotateCreateBodyValueMax),
+  header_name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsRotateCreateBodyHeaderNameMax)
+    .optional(),
+  in: zod
+    .enum(["header", "query", "url_variable"])
+    .optional()
+    .describe(
+      "Where the key goes: header (the default), query or url_variable.",
+    ),
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccMcpCredentialsRotateCreateBodyNameMax)
+    .optional()
+    .describe("The header, query parameter or URL variable the key goes in."),
+});
+
+export const AgentccMcpCredentialsRotateCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    server_id: zod.string().min(1),
+    scope: zod.string().min(1),
+    kind: zod.string().min(1),
+    header_name: zod.string(),
+    name: zod
+      .string()
+      .describe("The header, query parameter or URL variable the key goes in."),
+    status: zod.string().min(1),
+    version: zod.number(),
+    label: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    rotated_at: zod.iso.datetime({ offset: true }),
+    last_used_at: zod.iso.datetime({ offset: true }),
+    has_value: zod.boolean(),
+    gateway_synced: zod.boolean(),
+    in: zod
+      .string()
+      .min(1)
+      .describe("Where the key goes: header, query or url_variable."),
+  }),
+});
+
+/**
+ * Move a ``fagi.*`` server to managed billing: the one explicit action
+that removes the record that the org had its own credential (decision 27).
+Written as a config version by the acting admin, and logged.
+ */
+export const AgentccMcpCredentialsUseManagedCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const AgentccMcpCredentialsUseManagedCreateBody = zod.object({});
+
+export const AgentccMcpCredentialsUseManagedCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    version: zod.number(),
+    revoked: zod.array(zod.guid()),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
+export const agentccMcpProbeCreateBodyUrlMax = 2048;
+
+export const agentccMcpProbeCreateBodyAuthHeaderMax = 128;
+
+export const agentccMcpProbeCreateBodyAuthValueMax = 8192;
+
+export const AgentccMcpProbeCreateBody = zod.object({
+  url: zod.string().min(1).max(agentccMcpProbeCreateBodyUrlMax),
+  transport: zod.enum(["http", "sse"]).optional(),
+  credential_id: zod.guid().optional(),
+  auth: zod
+    .object({
+      type: zod.enum(["bearer", "api_key"]),
+      header: zod
+        .string()
+        .min(1)
+        .max(agentccMcpProbeCreateBodyAuthHeaderMax)
+        .optional(),
+      value: zod.string().min(1).max(agentccMcpProbeCreateBodyAuthValueMax),
+    })
+    .optional(),
+});
+
+export const agentccMcpProbeCreateResponseResultToolCountMin = 0;
+
+export const agentccMcpProbeCreateResponseResultLatencyMsMin = 0;
+
+export const AgentccMcpProbeCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    ok: zod.boolean(),
+    era: zod.string().min(1).optional(),
+    server_info: zod
+      .object({
+        name: zod.string().min(1),
+        title: zod.string().min(1).optional(),
+        version: zod.string().min(1).optional(),
+      })
+      .optional(),
+    tool_count: zod
+      .number()
+      .min(agentccMcpProbeCreateResponseResultToolCountMin)
+      .optional(),
+    tools_hash: zod.string().min(1).optional(),
+    latency_ms: zod
+      .number()
+      .min(agentccMcpProbeCreateResponseResultLatencyMsMin),
+    error: zod.string().min(1),
+  }),
+});
+
+export const agentccMcpRevisionsListQueryStatusDefault = `pending`;
+
+export const AgentccMcpRevisionsListQueryParams = zod.object({
+  status: zod
+    .enum(["pending", "approved", "rejected", "superseded", "all"])
+    .default(agentccMcpRevisionsListQueryStatusDefault)
+    .describe(
+      "Which revisions to list: pending (the default), approved, rejected, superseded or all.",
+    ),
+});
+
+export const AgentccMcpRevisionsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    revisions: zod.array(
+      zod.object({
+        id: zod.number(),
+        server_id: zod.string().min(1),
+        tool: zod.string().min(1),
+        revision: zod
+          .string()
+          .min(1)
+          .describe("The sha256 of the tool's canonical definition."),
+        previous_revision: zod
+          .string()
+          .min(1)
+          .describe("The accepted revision this one would replace."),
+        reason: zod
+          .enum(["changed", "new"])
+          .describe(
+            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+          ),
+        status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+        definition: zod.record(zod.string(), zod.string()),
+        previous_definition: zod.record(zod.string(), zod.string()),
+        diff: zod.array(
+          zod.object({
+            field: zod.string().min(1),
+            before: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+            after: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+          }),
+        ),
+        first_seen_at: zod.iso.datetime({ offset: true }),
+        decided_by: zod.string().min(1),
+        decided_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    gateway_synced: zod
+      .boolean()
+      .describe(
+        "Whether the inventory refresh and any saved baseline were confirmed by the gateway.",
+      ),
+    warnings: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+export const agentccMcpRevisionsApproveBaselineCreateBodyServerIdMax = 64;
+
+export const AgentccMcpRevisionsApproveBaselineCreateBody = zod.object({
+  server_id: zod
+    .string()
+    .min(1)
+    .max(agentccMcpRevisionsApproveBaselineCreateBodyServerIdMax),
+});
+
+export const AgentccMcpRevisionsApproveBaselineCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    approved: zod.array(
+      zod.object({
+        id: zod.number(),
+        server_id: zod.string().min(1),
+        tool: zod.string().min(1),
+        revision: zod
+          .string()
+          .min(1)
+          .describe("The sha256 of the tool's canonical definition."),
+        previous_revision: zod
+          .string()
+          .min(1)
+          .describe("The accepted revision this one would replace."),
+        reason: zod
+          .enum(["changed", "new"])
+          .describe(
+            "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+          ),
+        status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+        definition: zod.record(zod.string(), zod.string()),
+        previous_definition: zod.record(zod.string(), zod.string()),
+        diff: zod.array(
+          zod.object({
+            field: zod.string().min(1),
+            before: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+            after: zod
+              .looseObject({})
+              .optional()
+              .describe("Any valid JSON value."),
+          }),
+        ),
+        first_seen_at: zod.iso.datetime({ offset: true }),
+        decided_by: zod.string().min(1),
+        decided_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+    version: zod.number(),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
+export const AgentccMcpRevisionsApproveCreateParams = zod.object({
+  revision_id: zod.string(),
+});
+
+export const AgentccMcpRevisionsApproveCreateBody = zod.object({});
+
+export const AgentccMcpRevisionsApproveCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number(),
+    server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    revision: zod
+      .string()
+      .min(1)
+      .describe("The sha256 of the tool's canonical definition."),
+    previous_revision: zod
+      .string()
+      .min(1)
+      .describe("The accepted revision this one would replace."),
+    reason: zod
+      .enum(["changed", "new"])
+      .describe(
+        "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+      ),
+    status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+    definition: zod.record(zod.string(), zod.string()),
+    previous_definition: zod.record(zod.string(), zod.string()),
+    diff: zod.array(
+      zod.object({
+        field: zod.string().min(1),
+        before: zod
+          .looseObject({})
+          .optional()
+          .describe("Any valid JSON value."),
+        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      }),
+    ),
+    first_seen_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1),
+    decided_at: zod.iso.datetime({ offset: true }),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+  }),
+});
+
+export const AgentccMcpRevisionsRejectCreateParams = zod.object({
+  revision_id: zod.string(),
+});
+
+export const AgentccMcpRevisionsRejectCreateBody = zod.object({});
+
+export const AgentccMcpRevisionsRejectCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number(),
+    server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    revision: zod
+      .string()
+      .min(1)
+      .describe("The sha256 of the tool's canonical definition."),
+    previous_revision: zod
+      .string()
+      .min(1)
+      .describe("The accepted revision this one would replace."),
+    reason: zod
+      .enum(["changed", "new"])
+      .describe(
+        "changed: the definition differs from the accepted one; new: the server added the tool after its tools were accepted.",
+      ),
+    status: zod.enum(["pending", "approved", "rejected", "superseded"]),
+    definition: zod.record(zod.string(), zod.string()),
+    previous_definition: zod.record(zod.string(), zod.string()),
+    diff: zod.array(
+      zod.object({
+        field: zod.string().min(1),
+        before: zod
+          .looseObject({})
+          .optional()
+          .describe("Any valid JSON value."),
+        after: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      }),
+    ),
+    first_seen_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1),
+    decided_at: zod.iso.datetime({ offset: true }),
+    version: zod.number().optional(),
+    gateway_synced: zod.boolean().optional(),
+  }),
+});
+
+export const AgentccMcpRunsGuardListParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const AgentccMcpRunsGuardListResponse = zod.object({
+  org_id: zod.string().min(1),
+  run_id: zod.string().min(1),
+  stopped: zod.boolean(),
+  stop_reason: zod.string(),
+  calls: zod.number(),
+  max_calls: zod.number(),
+  on_breach: zod.string(),
+  paused: zod.boolean(),
+});
+
+export const AgentccMcpRunsResumeCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const AgentccMcpRunsResumeCreateBody = zod.object({});
+
+export const AgentccMcpRunsResumeCreateResponse = zod.object({
+  org_id: zod.string().min(1),
+  run_id: zod.string().min(1),
+  stopped: zod.boolean(),
+  stop_reason: zod.string(),
+  calls: zod.number(),
+  max_calls: zod.number(),
+  on_breach: zod.string(),
+  paused: zod.boolean(),
+});
+
+export const AgentccMcpRunsStopCreateParams = zod.object({
+  run_id: zod.string(),
+});
+
+export const agentccMcpRunsStopCreateBodyReasonRegExp = new RegExp(
+  "^[A-Za-z0-9_.:-]{1,64}$",
+);
+
+export const AgentccMcpRunsStopCreateBody = zod.object({
+  reason: zod
+    .string()
+    .min(1)
+    .regex(agentccMcpRunsStopCreateBodyReasonRegExp)
+    .optional(),
+});
+
+export const AgentccMcpRunsStopCreateResponse = zod.object({
+  org_id: zod.string().min(1),
+  run_id: zod.string().min(1),
+  stopped: zod.boolean(),
+  stop_reason: zod.string(),
+  calls: zod.number(),
+  max_calls: zod.number(),
+  on_breach: zod.string(),
+  paused: zod.boolean(),
+});
+
+export const AgentccMcpToolCallsListResponse = zod.object({
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  results: zod.array(
+    zod.object({
+      id: zod.number().optional(),
+      organization: zod.guid().optional(),
+      event_id: zod.string().min(1).optional(),
+      tool_call_id: zod.string().min(1).optional(),
+      request_id: zod.string().min(1).optional(),
+      generation_id: zod.string().min(1).optional(),
+      ts_ms: zod.number().optional(),
+      started_at: zod.iso.datetime({ offset: true }).optional(),
+      api_key_id: zod.string().min(1).optional(),
+      principal_kind: zod.string().min(1).optional(),
+      user_id: zod.string().min(1).optional(),
+      client_id: zod.string().min(1).optional(),
+      virtual_server_id: zod.string().min(1).optional(),
+      server_id: zod.string().min(1).optional(),
+      tool: zod.string().min(1).optional(),
+      upstream_tool: zod.string().min(1).optional(),
+      tool_revision: zod.string().min(1).optional(),
+      via: zod.string().min(1).optional(),
+      era: zod.string().min(1).optional(),
+      protocol_version: zod.string().min(1).optional(),
+      session_hash: zod.string().min(1).optional(),
+      agent_framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_version: zod.string().min(1).optional(),
+      agent_run_id: zod.string().min(1).optional(),
+      agent_parent_run_id: zod.string().min(1).optional(),
+      agent_root_run_id: zod.string().min(1).optional(),
+      agent_task_id: zod.string().min(1).optional(),
+      agent_trace_id: zod.string().min(1).optional(),
+      agent_workflow: zod.string().min(1).optional(),
+      agent_step: zod.string().min(1).optional(),
+      agent_turn: zod.number().optional(),
+      agent_identity_source: zod.string().min(1).optional(),
+      session_id: zod.string().min(1).optional(),
+      outcome: zod.string().min(1).optional(),
+      denied_by: zod.string().min(1).optional(),
+      is_error: zod.boolean().optional(),
+      error_class: zod.string().min(1).optional(),
+      error_origin: zod.string().min(1).optional(),
+      error_code: zod.string().min(1).optional(),
+      error_message: zod.string().min(1).optional(),
+      approval_id: zod.string().min(1).optional(),
+      guardrail: zod.looseObject({}).optional(),
+      latency_ms: zod.number().optional(),
+      upstream_latency_ms: zod.number().optional(),
+      gateway_overhead_ms: zod.number().optional(),
+      bytes_in: zod.number().optional(),
+      bytes_out: zod.number().optional(),
+      billing_mode: zod.string().min(1).optional(),
+      credential_type: zod.string().min(1).optional(),
+      credential_source: zod.string().min(1).optional(),
+      fallback_from: zod.string().min(1).optional(),
+      upstream_cost_micros: zod.number().optional(),
+      billed_cost_micros: zod.number().optional(),
+      markup_micros: zod.number().optional(),
+      markup_bps: zod.number().optional(),
+      cost_source: zod.string().min(1).optional(),
+      usage_estimated: zod.boolean().optional(),
+      dispatched: zod.boolean().optional(),
+      budget_scope: zod.string().min(1).optional(),
+      content_mode: zod.string().min(1).optional(),
+      evidence: zod.looseObject({}).optional(),
+      outcomes: zod.string().optional(),
+    }),
+  ),
+});
+
+/**
+ * The filters are the list's. Its columns are closed metadata
+(mcp_tool_call_export); an empty view answers 400 export_empty, a larger
+one export_too_large unless max_rows asks for the newest rows. The
+download is audited before it streams.
+ * @summary The filtered view as CSV or NDJSON, at most MAX_EXPORT_ROWS rows.
+ */
+
+export const AgentccMcpToolCallsExportListResponse = zod.object({
+  detail: zod.string().min(1).optional(),
+});
+
+export const AgentccMcpToolCallsReadParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccMcpToolCallsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.number().optional(),
+    organization: zod.guid().optional(),
+    event_id: zod.string().min(1).optional(),
+    tool_call_id: zod.string().min(1).optional(),
+    request_id: zod.string().min(1).optional(),
+    generation_id: zod.string().min(1).optional(),
+    ts_ms: zod.number().optional(),
+    started_at: zod.iso.datetime({ offset: true }).optional(),
+    api_key_id: zod.string().min(1).optional(),
+    principal_kind: zod.string().min(1).optional(),
+    user_id: zod.string().min(1).optional(),
+    client_id: zod.string().min(1).optional(),
+    virtual_server_id: zod.string().min(1).optional(),
+    server_id: zod.string().min(1).optional(),
+    tool: zod.string().min(1).optional(),
+    upstream_tool: zod.string().min(1).optional(),
+    tool_revision: zod.string().min(1).optional(),
+    via: zod.string().min(1).optional(),
+    era: zod.string().min(1).optional(),
+    protocol_version: zod.string().min(1).optional(),
+    session_hash: zod.string().min(1).optional(),
+    agent_framework: zod.string().min(1).optional(),
+    agent_id: zod.string().min(1).optional(),
+    agent_version: zod.string().min(1).optional(),
+    agent_run_id: zod.string().min(1).optional(),
+    agent_parent_run_id: zod.string().min(1).optional(),
+    agent_root_run_id: zod.string().min(1).optional(),
+    agent_task_id: zod.string().min(1).optional(),
+    agent_trace_id: zod.string().min(1).optional(),
+    agent_workflow: zod.string().min(1).optional(),
+    agent_step: zod.string().min(1).optional(),
+    agent_turn: zod.number().optional(),
+    agent_identity_source: zod.string().min(1).optional(),
+    session_id: zod.string().min(1).optional(),
+    outcome: zod.string().min(1).optional(),
+    denied_by: zod.string().min(1).optional(),
+    is_error: zod.boolean().optional(),
+    error_class: zod.string().min(1).optional(),
+    error_origin: zod.string().min(1).optional(),
+    error_code: zod.string().min(1).optional(),
+    error_message: zod.string().min(1).optional(),
+    approval_id: zod.string().min(1).optional(),
+    guardrail: zod.looseObject({}).optional(),
+    latency_ms: zod.number().optional(),
+    upstream_latency_ms: zod.number().optional(),
+    gateway_overhead_ms: zod.number().optional(),
+    bytes_in: zod.number().optional(),
+    bytes_out: zod.number().optional(),
+    billing_mode: zod.string().min(1).optional(),
+    credential_type: zod.string().min(1).optional(),
+    credential_source: zod.string().min(1).optional(),
+    fallback_from: zod.string().min(1).optional(),
+    upstream_cost_micros: zod.number().optional(),
+    billed_cost_micros: zod.number().optional(),
+    markup_micros: zod.number().optional(),
+    markup_bps: zod.number().optional(),
+    cost_source: zod.string().min(1).optional(),
+    usage_estimated: zod.boolean().optional(),
+    dispatched: zod.boolean().optional(),
+    budget_scope: zod.string().min(1).optional(),
+    content_mode: zod.string().min(1).optional(),
+    evidence: zod.looseObject({}).optional(),
+    outcomes: zod.string().optional(),
+    arguments: zod.looseObject({}).optional(),
+    result: zod.looseObject({}).optional(),
+  }),
 });
 
 /**
@@ -22426,6 +23156,71 @@ export const ModelHubCustomModelsUpdateMetricCreateResponse = zod.object({
   message: zod.string().min(1),
 });
 
+/**
+ * Rows are append-only: a new price applies to spans that start at or after
+its effective_from; stored span costs are never re-priced.
+ * @summary Effective-dated prices of a custom model (USD per 1M tokens).
+ */
+export const ModelHubCustomModelsPricesListParams = zod.object({
+  id: zod.string(),
+});
+
+export const ModelHubCustomModelsPricesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.array(
+    zod.object({
+      id: zod.guid(),
+      effective_from: zod.iso.datetime({ offset: true }),
+      input_token_cost: zod.number(),
+      output_token_cost: zod.number(),
+      cache_read_token_cost: zod.number(),
+      cache_write_token_cost: zod.number(),
+      reasoning_token_cost: zod.number(),
+      created_at: zod.iso.datetime({ offset: true }),
+    }),
+  ),
+});
+
+/**
+ * Rows are append-only: a new price applies to spans that start at or after
+its effective_from; stored span costs are never re-priced.
+ * @summary Effective-dated prices of a custom model (USD per 1M tokens).
+ */
+export const ModelHubCustomModelsPricesCreateParams = zod.object({
+  id: zod.string(),
+});
+
+export const modelHubCustomModelsPricesCreateBodyLateSpansOnlyDefault = false;
+
+export const ModelHubCustomModelsPricesCreateBody = zod.object({
+  effective_from: zod.iso.datetime({ offset: true }),
+  input_token_cost: zod.number(),
+  output_token_cost: zod.number(),
+  cache_read_token_cost: zod.number().optional(),
+  cache_write_token_cost: zod.number().optional(),
+  reasoning_token_cost: zod.number().optional(),
+  late_spans_only: zod
+    .boolean()
+    .default(modelHubCustomModelsPricesCreateBodyLateSpansOnlyDefault)
+    .describe(
+      "A price dated more than a few minutes in the past is refused unless this is true. A backdated price never changes stored span costs; it only prices spans that arrive late with a start time inside the backdated window.",
+    ),
+});
+
+export const ModelHubCustomModelsPricesCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    effective_from: zod.iso.datetime({ offset: true }),
+    input_token_cost: zod.number(),
+    output_token_cost: zod.number(),
+    cache_read_token_cost: zod.number(),
+    cache_write_token_cost: zod.number(),
+    reasoning_token_cost: zod.number(),
+    created_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
 export const ModelHubDatasetFoldersListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -28127,6 +28922,52 @@ export const DatasetTaskReviewWriteResponse = zod.object({
   }),
 });
 
+export const ModelHubDatasetsTransferCreateParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDatasetsTransferCreateBodyNewDatasetNameMax = 2000;
+
+export const modelHubDatasetsTransferCreateBodyDryRunDefault = false;
+
+export const ModelHubDatasetsTransferCreateBody = zod.object({
+  to_workspace_id: zod.guid(),
+  mode: zod.enum(["copy", "move"]),
+  new_dataset_name: zod
+    .string()
+    .min(1)
+    .max(modelHubDatasetsTransferCreateBodyNewDatasetNameMax)
+    .optional(),
+  dry_run: zod
+    .boolean()
+    .default(modelHubDatasetsTransferCreateBodyDryRunDefault),
+});
+
+export const ModelHubDatasetsTransferCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    mode: zod.enum(["copy", "move"]),
+    dry_run: zod.boolean(),
+    source_dataset_id: zod.guid(),
+    dataset_id: zod.guid(),
+    dataset_name: zod.string().min(1),
+    from_workspace: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+    }),
+    to_workspace: zod.object({
+      id: zod.guid(),
+      name: zod.string().min(1),
+    }),
+    plan: zod.object({
+      rows: zod.number(),
+      columns: zod.number(),
+      columns_left_out: zod.number(),
+      leaves_folder: zod.boolean(),
+    }),
+  }),
+});
+
 /**
  * List immutable versions for one visible dataset.
  */
@@ -29281,6 +30122,16 @@ export const ModelHubDevelopsGetDatasetsNamesListResponse = zod.object({
         dataset_id: zod.guid(),
         name: zod.string().min(1),
         model_type: zod.string().optional(),
+        row_count: zod.number().optional(),
+        kind: zod.string().min(1).optional(),
+        environment: zod
+          .record(
+            zod.string(),
+            zod.looseObject({}).describe("Any valid JSON value."),
+          )
+          .optional(),
+        datasetId: zod.guid().optional().describe("Legacy SDK alias"),
+        modelType: zod.string().optional().describe("Legacy SDK alias"),
       }),
     ),
   }),
@@ -31499,6 +32350,259 @@ export const ModelHubEvalTemplatesCreateCompositeCreateResponse = zod.object({
   }),
 });
 
+export const modelHubEvalTemplatesCreateDagCreateBodyNameMax = 255;
+
+export const modelHubEvalTemplatesCreateDagCreateBodyDescriptionMax = 1000;
+
+export const modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMin = 0;
+export const modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMax = 1;
+
+export const modelHubEvalTemplatesCreateDagCreateBodyMappingMaxOne = 255;
+
+export const modelHubEvalTemplatesCreateDagCreateBodyModelMax = 255;
+
+export const ModelHubEvalTemplatesCreateDagCreateBody = zod.object({
+  name: zod
+    .string()
+    .min(1)
+    .max(modelHubEvalTemplatesCreateDagCreateBodyNameMax),
+  description: zod
+    .string()
+    .max(modelHubEvalTemplatesCreateDagCreateBodyDescriptionMax)
+    .optional(),
+  output_type: zod.enum(["score", "pass_fail"]).optional(),
+  pass_threshold: zod
+    .number()
+    .min(modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMin)
+    .max(modelHubEvalTemplatesCreateDagCreateBodyPassThresholdMax)
+    .optional(),
+  dag: zod.looseObject({}),
+  mapping: zod
+    .record(
+      zod.string(),
+      zod.string().max(modelHubEvalTemplatesCreateDagCreateBodyMappingMaxOne),
+    )
+    .optional(),
+  model: zod
+    .string()
+    .max(modelHubEvalTemplatesCreateDagCreateBodyModelMax)
+    .optional(),
+});
+
+export const ModelHubEvalTemplatesCreateDagCreateResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    eval_type: zod.string().min(1),
+    version: zod.string().min(1),
+  }),
+});
+
+/**
+ * Create a remote scorer: an HTTPS service that scores one row. A signed scorer's secret is returned once.
+ */
+export const evalTemplateRemoteCreateBodyNameMax = 255;
+
+export const evalTemplateRemoteCreateBodyDescriptionMax = 1000;
+
+export const evalTemplateRemoteCreateBodyRemoteUrlMax = 2048;
+
+export const evalTemplateRemoteCreateBodyRemoteAuthKindDefault = `hmac`;
+export const evalTemplateRemoteCreateBodyRemoteAuthTokenMin = 16;
+export const evalTemplateRemoteCreateBodyRemoteAuthTokenMax = 8192;
+
+export const evalTemplateRemoteCreateBodyRemoteAuthHeaderNameMax = 100;
+
+export const evalTemplateRemoteCreateBodyRemoteAuthHeaderNameRegExp =
+  new RegExp("^[A-Za-z0-9-]+$");
+export const evalTemplateRemoteCreateBodyRemoteAuthDefault = {
+  kind: "hmac" as const,
+};
+export const evalTemplateRemoteCreateBodyRemoteMappingMaxOne = 200;
+
+export const evalTemplateRemoteCreateBodyRemoteMappingDefault = {};
+export const evalTemplateRemoteCreateBodyRemoteOutputTypeDefault = `score`;
+export const evalTemplateRemoteCreateBodyRemoteOutputScoreFieldDefault = `score`;
+export const evalTemplateRemoteCreateBodyRemoteOutputScoreFieldMax = 200;
+
+export const evalTemplateRemoteCreateBodyRemoteOutputReasonFieldDefault = `reason`;
+export const evalTemplateRemoteCreateBodyRemoteOutputReasonFieldMax = 200;
+
+export const evalTemplateRemoteCreateBodyRemoteOutputChoicesMax = 100;
+
+export const evalTemplateRemoteCreateBodyRemoteOutputDefault = {
+  type: "score" as const,
+  score_field: "score" as const,
+  reason_field: "reason" as const,
+};
+export const evalTemplateRemoteCreateBodyRemoteTimeoutMsDefault = 15000;
+export const evalTemplateRemoteCreateBodyRemoteTimeoutMsMin = 5000;
+export const evalTemplateRemoteCreateBodyRemoteTimeoutMsMax = 30000;
+
+export const evalTemplateRemoteCreateBodyRemoteRetriesDefault = 0;
+export const evalTemplateRemoteCreateBodyRemoteRetriesMin = 0;
+export const evalTemplateRemoteCreateBodyRemoteRetriesMax = 3;
+
+export const evalTemplateRemoteCreateBodyRemoteRetryOnDefault = [];
+export const evalTemplateRemoteCreateBodyRemoteCallsAtATimeDefault = 1;
+export const evalTemplateRemoteCreateBodyRemoteCallsAtATimeMax = 8;
+
+export const evalTemplateRemoteCreateBodyRemoteSendDefault = `row`;
+export const evalTemplateRemoteCreateBodyPassThresholdMin = 0;
+export const evalTemplateRemoteCreateBodyPassThresholdMax = 1;
+
+export const evalTemplateRemoteCreateBodyRotateSecretDefault = false;
+
+export const EvalTemplateRemoteCreateBody = zod.object({
+  name: zod.string().min(1).max(evalTemplateRemoteCreateBodyNameMax).optional(),
+  description: zod
+    .string()
+    .max(evalTemplateRemoteCreateBodyDescriptionMax)
+    .optional(),
+  remote: zod
+    .object({
+      url: zod.string().min(1).max(evalTemplateRemoteCreateBodyRemoteUrlMax),
+      auth: zod
+        .object({
+          kind: zod
+            .enum(["none", "hmac", "bearer", "oauth", "header"])
+            .default(evalTemplateRemoteCreateBodyRemoteAuthKindDefault),
+          token: zod
+            .string()
+            .min(evalTemplateRemoteCreateBodyRemoteAuthTokenMin)
+            .max(evalTemplateRemoteCreateBodyRemoteAuthTokenMax)
+            .optional(),
+          header_name: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteCreateBodyRemoteAuthHeaderNameMax)
+            .regex(evalTemplateRemoteCreateBodyRemoteAuthHeaderNameRegExp)
+            .optional(),
+          oauth: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .default(evalTemplateRemoteCreateBodyRemoteAuthDefault),
+      mapping: zod
+        .record(
+          zod.string(),
+          zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteCreateBodyRemoteMappingMaxOne),
+        )
+        .default(evalTemplateRemoteCreateBodyRemoteMappingDefault),
+      output: zod
+        .object({
+          type: zod
+            .enum(["score", "pass_fail", "choice"])
+            .default(evalTemplateRemoteCreateBodyRemoteOutputTypeDefault),
+          score_field: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteCreateBodyRemoteOutputScoreFieldMax)
+            .default(evalTemplateRemoteCreateBodyRemoteOutputScoreFieldDefault),
+          reason_field: zod
+            .string()
+            .max(evalTemplateRemoteCreateBodyRemoteOutputReasonFieldMax)
+            .default(
+              evalTemplateRemoteCreateBodyRemoteOutputReasonFieldDefault,
+            ),
+          choices: zod
+            .array(zod.record(zod.string(), zod.string()))
+            .max(evalTemplateRemoteCreateBodyRemoteOutputChoicesMax)
+            .optional(),
+        })
+        .default(evalTemplateRemoteCreateBodyRemoteOutputDefault),
+      timeout_ms: zod
+        .number()
+        .min(evalTemplateRemoteCreateBodyRemoteTimeoutMsMin)
+        .max(evalTemplateRemoteCreateBodyRemoteTimeoutMsMax)
+        .default(evalTemplateRemoteCreateBodyRemoteTimeoutMsDefault),
+      retries: zod
+        .number()
+        .min(evalTemplateRemoteCreateBodyRemoteRetriesMin)
+        .max(evalTemplateRemoteCreateBodyRemoteRetriesMax)
+        .default(evalTemplateRemoteCreateBodyRemoteRetriesDefault),
+      retry_on: zod
+        .array(zod.enum(["429", "5xx", "timeout"]))
+        .default(evalTemplateRemoteCreateBodyRemoteRetryOnDefault),
+      calls_at_a_time: zod
+        .number()
+        .min(1)
+        .max(evalTemplateRemoteCreateBodyRemoteCallsAtATimeMax)
+        .default(evalTemplateRemoteCreateBodyRemoteCallsAtATimeDefault),
+      send: zod
+        .enum(["row", "trace"])
+        .default(evalTemplateRemoteCreateBodyRemoteSendDefault),
+    })
+    .optional(),
+  pass_threshold: zod
+    .number()
+    .min(evalTemplateRemoteCreateBodyPassThresholdMin)
+    .max(evalTemplateRemoteCreateBodyPassThresholdMax)
+    .optional(),
+  rotate_secret: zod
+    .boolean()
+    .default(evalTemplateRemoteCreateBodyRotateSecretDefault),
+});
+
+export const evalTemplateRemoteCreateResponseResultScoreRunCallsCallsMin = 0;
+
+export const evalTemplateRemoteCreateResponseResultScoreRunCallsCellsMin = 0;
+
+export const EvalTemplateRemoteCreateResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    description: zod.string(),
+    eval_type: zod.string().min(1),
+    pass_threshold: zod.number(),
+    remote: zod.object({
+      url: zod.string().min(1),
+      auth: zod.object({
+        kind: zod.string().min(1),
+        header_name: zod.string().min(1).optional(),
+        token_last4: zod.string().min(1).optional(),
+        client_secret_set: zod.boolean().optional(),
+        previous_valid_until: zod.string().min(1).optional(),
+        oauth: zod.record(zod.string(), zod.string()).optional(),
+      }),
+      mapping: zod.record(zod.string(), zod.string().min(1)),
+      output: zod.record(zod.string(), zod.string()),
+      timeout_ms: zod.number(),
+      retries: zod.number(),
+      retry_on: zod.array(zod.string().min(1)),
+      calls_at_a_time: zod.number(),
+      send: zod.string().min(1),
+    }),
+    version: zod.string().min(1),
+    host: zod.string().min(1),
+    signing: zod.object({
+      previous_valid_until: zod.string().min(1),
+    }),
+    signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Shown once, when a signed scorer is created or its secret rotated.",
+      ),
+    score_run_options: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    score_run_calls: zod
+      .object({
+        calls: zod
+          .number()
+          .min(evalTemplateRemoteCreateResponseResultScoreRunCallsCallsMin),
+        cells: zod
+          .number()
+          .min(evalTemplateRemoteCreateResponseResultScoreRunCallsCellsMin),
+      })
+      .optional(),
+    test_rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
 /**
  * Create a single eval template with the revamped schema.
 Supports the new scoring fields (pass_threshold, choice_scores, output_type_normalized).
@@ -31598,6 +32702,76 @@ export const ModelHubEvalTemplatesCreateV2CreateResponse = zod.object({
 });
 
 /**
+ * Test a definition on one row; nothing is stored.
+ */
+export const modelHubEvalTemplatesDagExecuteAdhocCreateBodyOutputMax = 20000;
+
+export const modelHubEvalTemplatesDagExecuteAdhocCreateBodyPassThresholdMin = 0;
+export const modelHubEvalTemplatesDagExecuteAdhocCreateBodyPassThresholdMax = 1;
+
+export const modelHubEvalTemplatesDagExecuteAdhocCreateBodyMappingMaxOne = 255;
+
+export const modelHubEvalTemplatesDagExecuteAdhocCreateBodyValuesMaxOne = 20000;
+
+export const ModelHubEvalTemplatesDagExecuteAdhocCreateBody = zod.object({
+  dag: zod.looseObject({}),
+  output: zod
+    .string()
+    .max(modelHubEvalTemplatesDagExecuteAdhocCreateBodyOutputMax),
+  pass_threshold: zod
+    .number()
+    .min(modelHubEvalTemplatesDagExecuteAdhocCreateBodyPassThresholdMin)
+    .max(modelHubEvalTemplatesDagExecuteAdhocCreateBodyPassThresholdMax)
+    .optional(),
+  template_id: zod.guid().optional(),
+  dataset_id: zod.guid().optional(),
+  row_id: zod.guid().optional(),
+  mapping: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .max(modelHubEvalTemplatesDagExecuteAdhocCreateBodyMappingMaxOne),
+    )
+    .optional(),
+  values: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .max(modelHubEvalTemplatesDagExecuteAdhocCreateBodyValuesMaxOne),
+    )
+    .optional(),
+});
+
+export const ModelHubEvalTemplatesDagExecuteAdhocCreateResponse = zod.object({
+  result: zod.object({
+    value: zod.number(),
+    passed: zod.boolean(),
+    score: zod.number(),
+    skipped: zod.string().min(1),
+    reason: zod.string().min(1),
+    path: zod.looseObject({}),
+    path_key: zod.string().min(1),
+    path_label: zod.string(),
+    leaf: zod.looseObject({}),
+    judge_calls: zod.number(),
+    judge_cost_usd: zod.number(),
+    latency_ms: zod.number(),
+  }),
+});
+
+export const ModelHubEvalTemplatesDagInputsCreateBody = zod.object({
+  dag: zod.looseObject({}),
+});
+
+export const ModelHubEvalTemplatesDagInputsCreateResponse = zod.object({
+  result: zod.object({
+    required_keys: zod.array(zod.string().min(1)),
+  }),
+});
+
+/**
  * Returns 30-day chart data (run counts + error rates) for a list of template IDs.
 Uses ClickHouse for fast analytics. Called separately from the list API so the
 table renders instantly while charts load async.
@@ -31670,8 +32844,12 @@ export const ModelHubEvalTemplatesListCreateBody = zod.object({
     .default(modelHubEvalTemplatesListCreateBodyOwnerFilterDefault),
   filters: zod
     .object({
-      eval_type: zod.array(zod.enum(["llm", "code", "agent"])).optional(),
-      eval_type_not: zod.array(zod.enum(["llm", "code", "agent"])).optional(),
+      eval_type: zod
+        .array(zod.enum(["llm", "code", "agent", "dag", "remote"]))
+        .optional(),
+      eval_type_not: zod
+        .array(zod.enum(["llm", "code", "agent", "dag", "remote"]))
+        .optional(),
       output_type: zod
         .array(zod.enum(["pass_fail", "percentage", "deterministic"]))
         .optional(),
@@ -31734,6 +32912,201 @@ export const ModelHubEvalTemplatesListCreateResponse = zod.object({
     total: zod.number(),
     page: zod.number(),
     page_size: zod.number(),
+  }),
+});
+
+/**
+ * Progress of a remote scoring job; when done, the child run and each row's verdict.
+ */
+export const EvalTemplateRemoteJobReadParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const evalTemplateRemoteJobReadResponseResultSentMin = 0;
+
+export const evalTemplateRemoteJobReadResponseResultTotalMin = 0;
+
+export const evalTemplateRemoteJobReadResponseResultFailedMin = 0;
+
+export const EvalTemplateRemoteJobReadResponse = zod.object({
+  result: zod.object({
+    job_id: zod.guid(),
+    status: zod.enum(["queued", "calling", "scoring", "done", "failed"]),
+    sent: zod.number().min(evalTemplateRemoteJobReadResponseResultSentMin),
+    total: zod.number().min(evalTemplateRemoteJobReadResponseResultTotalMin),
+    failed: zod.number().min(evalTemplateRemoteJobReadResponseResultFailedMin),
+    result: zod.record(zod.string(), zod.string()),
+    error: zod.string(),
+  }),
+});
+
+/**
+ * Call a saved or unsaved remote scorer once, on typed inputs or one dataset row, and show the redacted request, answer and verdict.
+ */
+export const evalTemplateRemoteTestBodyNameMax = 255;
+
+export const evalTemplateRemoteTestBodyDescriptionMax = 1000;
+
+export const evalTemplateRemoteTestBodyRemoteUrlMax = 2048;
+
+export const evalTemplateRemoteTestBodyRemoteAuthKindDefault = `hmac`;
+export const evalTemplateRemoteTestBodyRemoteAuthTokenMin = 16;
+export const evalTemplateRemoteTestBodyRemoteAuthTokenMax = 8192;
+
+export const evalTemplateRemoteTestBodyRemoteAuthHeaderNameMax = 100;
+
+export const evalTemplateRemoteTestBodyRemoteAuthHeaderNameRegExp = new RegExp(
+  "^[A-Za-z0-9-]+$",
+);
+export const evalTemplateRemoteTestBodyRemoteAuthDefault = {
+  kind: "hmac" as const,
+};
+export const evalTemplateRemoteTestBodyRemoteMappingMaxOne = 200;
+
+export const evalTemplateRemoteTestBodyRemoteMappingDefault = {};
+export const evalTemplateRemoteTestBodyRemoteOutputTypeDefault = `score`;
+export const evalTemplateRemoteTestBodyRemoteOutputScoreFieldDefault = `score`;
+export const evalTemplateRemoteTestBodyRemoteOutputScoreFieldMax = 200;
+
+export const evalTemplateRemoteTestBodyRemoteOutputReasonFieldDefault = `reason`;
+export const evalTemplateRemoteTestBodyRemoteOutputReasonFieldMax = 200;
+
+export const evalTemplateRemoteTestBodyRemoteOutputChoicesMax = 100;
+
+export const evalTemplateRemoteTestBodyRemoteOutputDefault = {
+  type: "score" as const,
+  score_field: "score" as const,
+  reason_field: "reason" as const,
+};
+export const evalTemplateRemoteTestBodyRemoteTimeoutMsDefault = 15000;
+export const evalTemplateRemoteTestBodyRemoteTimeoutMsMin = 5000;
+export const evalTemplateRemoteTestBodyRemoteTimeoutMsMax = 30000;
+
+export const evalTemplateRemoteTestBodyRemoteRetriesDefault = 0;
+export const evalTemplateRemoteTestBodyRemoteRetriesMin = 0;
+export const evalTemplateRemoteTestBodyRemoteRetriesMax = 3;
+
+export const evalTemplateRemoteTestBodyRemoteRetryOnDefault = [];
+export const evalTemplateRemoteTestBodyRemoteCallsAtATimeDefault = 1;
+export const evalTemplateRemoteTestBodyRemoteCallsAtATimeMax = 8;
+
+export const evalTemplateRemoteTestBodyRemoteSendDefault = `row`;
+export const evalTemplateRemoteTestBodyPassThresholdMin = 0;
+export const evalTemplateRemoteTestBodyPassThresholdMax = 1;
+
+export const evalTemplateRemoteTestBodyRotateSecretDefault = false;
+export const evalTemplateRemoteTestBodyInputsDefault = {};
+export const evalTemplateRemoteTestBodyMappingMaxOne = 200;
+
+export const EvalTemplateRemoteTestBody = zod.object({
+  name: zod.string().min(1).max(evalTemplateRemoteTestBodyNameMax).optional(),
+  description: zod
+    .string()
+    .max(evalTemplateRemoteTestBodyDescriptionMax)
+    .optional(),
+  remote: zod
+    .object({
+      url: zod.string().min(1).max(evalTemplateRemoteTestBodyRemoteUrlMax),
+      auth: zod
+        .object({
+          kind: zod
+            .enum(["none", "hmac", "bearer", "oauth", "header"])
+            .default(evalTemplateRemoteTestBodyRemoteAuthKindDefault),
+          token: zod
+            .string()
+            .min(evalTemplateRemoteTestBodyRemoteAuthTokenMin)
+            .max(evalTemplateRemoteTestBodyRemoteAuthTokenMax)
+            .optional(),
+          header_name: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteTestBodyRemoteAuthHeaderNameMax)
+            .regex(evalTemplateRemoteTestBodyRemoteAuthHeaderNameRegExp)
+            .optional(),
+          oauth: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .default(evalTemplateRemoteTestBodyRemoteAuthDefault),
+      mapping: zod
+        .record(
+          zod.string(),
+          zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteTestBodyRemoteMappingMaxOne),
+        )
+        .default(evalTemplateRemoteTestBodyRemoteMappingDefault),
+      output: zod
+        .object({
+          type: zod
+            .enum(["score", "pass_fail", "choice"])
+            .default(evalTemplateRemoteTestBodyRemoteOutputTypeDefault),
+          score_field: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteTestBodyRemoteOutputScoreFieldMax)
+            .default(evalTemplateRemoteTestBodyRemoteOutputScoreFieldDefault),
+          reason_field: zod
+            .string()
+            .max(evalTemplateRemoteTestBodyRemoteOutputReasonFieldMax)
+            .default(evalTemplateRemoteTestBodyRemoteOutputReasonFieldDefault),
+          choices: zod
+            .array(zod.record(zod.string(), zod.string()))
+            .max(evalTemplateRemoteTestBodyRemoteOutputChoicesMax)
+            .optional(),
+        })
+        .default(evalTemplateRemoteTestBodyRemoteOutputDefault),
+      timeout_ms: zod
+        .number()
+        .min(evalTemplateRemoteTestBodyRemoteTimeoutMsMin)
+        .max(evalTemplateRemoteTestBodyRemoteTimeoutMsMax)
+        .default(evalTemplateRemoteTestBodyRemoteTimeoutMsDefault),
+      retries: zod
+        .number()
+        .min(evalTemplateRemoteTestBodyRemoteRetriesMin)
+        .max(evalTemplateRemoteTestBodyRemoteRetriesMax)
+        .default(evalTemplateRemoteTestBodyRemoteRetriesDefault),
+      retry_on: zod
+        .array(zod.enum(["429", "5xx", "timeout"]))
+        .default(evalTemplateRemoteTestBodyRemoteRetryOnDefault),
+      calls_at_a_time: zod
+        .number()
+        .min(1)
+        .max(evalTemplateRemoteTestBodyRemoteCallsAtATimeMax)
+        .default(evalTemplateRemoteTestBodyRemoteCallsAtATimeDefault),
+      send: zod
+        .enum(["row", "trace"])
+        .default(evalTemplateRemoteTestBodyRemoteSendDefault),
+    })
+    .optional(),
+  pass_threshold: zod
+    .number()
+    .min(evalTemplateRemoteTestBodyPassThresholdMin)
+    .max(evalTemplateRemoteTestBodyPassThresholdMax)
+    .optional(),
+  rotate_secret: zod
+    .boolean()
+    .default(evalTemplateRemoteTestBodyRotateSecretDefault),
+  template_id: zod.guid().optional(),
+  dataset_id: zod.guid().optional(),
+  row_id: zod.guid().optional(),
+  inputs: zod
+    .record(zod.string(), zod.string())
+    .default(evalTemplateRemoteTestBodyInputsDefault),
+  mapping: zod
+    .record(
+      zod.string(),
+      zod.string().min(1).max(evalTemplateRemoteTestBodyMappingMaxOne),
+    )
+    .optional(),
+  output: zod.looseObject({}).optional(),
+});
+
+export const EvalTemplateRemoteTestResponse = zod.object({
+  result: zod.object({
+    request: zod.record(zod.string(), zod.string()),
+    tries: zod.array(zod.record(zod.string(), zod.string())),
+    verdict: zod.record(zod.string(), zod.string()).optional(),
+    response: zod.record(zod.string(), zod.string()).optional(),
   }),
 });
 
@@ -31929,6 +33302,153 @@ export const ModelHubEvalTemplatesCompositeExecuteCreateResponse = zod.object({
     completed_children: zod.number(),
     failed_children: zod.number(),
     evaluation_id: zod.string().optional(),
+  }),
+});
+
+export const ModelHubEvalTemplatesDagListParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const ModelHubEvalTemplatesDagListResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    description: zod.string(),
+    output_type: zod.string().min(1),
+    pass_threshold: zod.number(),
+    dag: zod.looseObject({}),
+    mapping: zod.looseObject({}),
+    instructions: zod.string(),
+    model: zod.string().min(1),
+    version: zod.string().min(1),
+  }),
+});
+
+export const ModelHubEvalTemplatesDagPartialUpdateParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const modelHubEvalTemplatesDagPartialUpdateBodyDescriptionMax = 1000;
+
+export const modelHubEvalTemplatesDagPartialUpdateBodyPassThresholdMin = 0;
+export const modelHubEvalTemplatesDagPartialUpdateBodyPassThresholdMax = 1;
+
+export const modelHubEvalTemplatesDagPartialUpdateBodyMappingMaxOne = 255;
+
+export const ModelHubEvalTemplatesDagPartialUpdateBody = zod.object({
+  description: zod
+    .string()
+    .max(modelHubEvalTemplatesDagPartialUpdateBodyDescriptionMax)
+    .optional(),
+  output_type: zod.enum(["score", "pass_fail"]).optional(),
+  pass_threshold: zod
+    .number()
+    .min(modelHubEvalTemplatesDagPartialUpdateBodyPassThresholdMin)
+    .max(modelHubEvalTemplatesDagPartialUpdateBodyPassThresholdMax)
+    .optional(),
+  dag: zod.looseObject({}).optional(),
+  mapping: zod
+    .record(
+      zod.string(),
+      zod.string().max(modelHubEvalTemplatesDagPartialUpdateBodyMappingMaxOne),
+    )
+    .optional(),
+});
+
+export const ModelHubEvalTemplatesDagPartialUpdateResponse = zod.object({
+  result: zod.object({
+    version: zod.string().min(1),
+    instructions: zod.string().min(1),
+  }),
+});
+
+/**
+ * The paths one stored run took; reads stored results only.
+ */
+export const ModelHubEvalTemplatesDagPathsListParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const ModelHubEvalTemplatesDagPathsListQueryParams = zod.object({
+  run_id: zod.guid().optional(),
+});
+
+export const modelHubEvalTemplatesDagPathsListResponseResultNMin = 0;
+
+export const modelHubEvalTemplatesDagPathsListResponseResultPathsItemNMin = 0;
+
+export const modelHubEvalTemplatesDagPathsListResponseResultPathsItemShareMin = 0;
+export const modelHubEvalTemplatesDagPathsListResponseResultPathsItemShareMax = 1;
+
+export const ModelHubEvalTemplatesDagPathsListResponse = zod.object({
+  result: zod.object({
+    template_id: zod.guid(),
+    name: zod.string().min(1),
+    runs: zod.array(
+      zod.object({
+        run_id: zod.guid(),
+        run_label: zod.string().min(1),
+      }),
+    ),
+    experiment_id: zod.guid(),
+    run_id: zod.guid(),
+    run_label: zod.string().min(1),
+    dataset_id: zod.guid(),
+    n: zod.number().min(modelHubEvalTemplatesDagPathsListResponseResultNMin),
+    paths: zod.array(
+      zod.object({
+        path_key: zod.string().min(1),
+        label: zod.string(),
+        rows: zod.array(zod.guid()),
+        n: zod
+          .number()
+          .min(modelHubEvalTemplatesDagPathsListResponseResultPathsItemNMin),
+        share: zod
+          .number()
+          .min(modelHubEvalTemplatesDagPathsListResponseResultPathsItemShareMin)
+          .max(
+            modelHubEvalTemplatesDagPathsListResponseResultPathsItemShareMax,
+          ),
+        mean: zod.number(),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Run the saved tree on a dataset's first rows and store every path.
+ */
+export const ModelHubEvalTemplatesDagRunsCreateParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const modelHubEvalTemplatesDagRunsCreateBodyLimitMax = 20;
+
+export const ModelHubEvalTemplatesDagRunsCreateBody = zod.object({
+  dataset_id: zod.guid(),
+  mapping: zod.record(zod.string(), zod.guid()),
+  limit: zod
+    .number()
+    .min(1)
+    .max(modelHubEvalTemplatesDagRunsCreateBodyLimitMax)
+    .optional(),
+});
+
+export const ModelHubEvalTemplatesDagRunsCreateResponse = zod.object({
+  result: zod.object({
+    run_id: zod.guid(),
+    run_label: zod.string().min(1),
+    n: zod.number(),
+    rows: zod.array(
+      zod.object({
+        row_id: zod.guid(),
+        value: zod.number(),
+        passed: zod.boolean(),
+        skipped: zod.string().min(1),
+        path_key: zod.string().min(1),
+        path_label: zod.string(),
+      }),
+    ),
   }),
 });
 
@@ -32236,6 +33756,315 @@ export const ModelHubEvalTemplatesJudgeAgreementListResponse = zod.object({
       ),
     }),
   }),
+});
+
+/**
+ * A remote scorer's definition without credentials; ?for= adds the runs it can score, a run's call count, or rows to test on.
+ */
+export const EvalTemplateRemoteReadParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const evalTemplateRemoteReadQueryRowIdsMax = 40000;
+
+export const EvalTemplateRemoteReadQueryParams = zod.object({
+  run_id: zod.guid().optional(),
+  row_ids: zod
+    .string()
+    .min(1)
+    .max(evalTemplateRemoteReadQueryRowIdsMax)
+    .optional()
+    .describe("Comma-separated row ids of the run (score-run-calls only)."),
+  for: zod
+    .enum(["score-run", "score-run-calls", "test"])
+    .optional()
+    .describe(
+      "score-run: settled runs that can be scored; score-run-calls: the calls a run (or row_ids of it) would make; test: rows to test on.",
+    ),
+});
+
+export const evalTemplateRemoteReadResponseResultScoreRunCallsCallsMin = 0;
+
+export const evalTemplateRemoteReadResponseResultScoreRunCallsCellsMin = 0;
+
+export const EvalTemplateRemoteReadResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    description: zod.string(),
+    eval_type: zod.string().min(1),
+    pass_threshold: zod.number(),
+    remote: zod.object({
+      url: zod.string().min(1),
+      auth: zod.object({
+        kind: zod.string().min(1),
+        header_name: zod.string().min(1).optional(),
+        token_last4: zod.string().min(1).optional(),
+        client_secret_set: zod.boolean().optional(),
+        previous_valid_until: zod.string().min(1).optional(),
+        oauth: zod.record(zod.string(), zod.string()).optional(),
+      }),
+      mapping: zod.record(zod.string(), zod.string().min(1)),
+      output: zod.record(zod.string(), zod.string()),
+      timeout_ms: zod.number(),
+      retries: zod.number(),
+      retry_on: zod.array(zod.string().min(1)),
+      calls_at_a_time: zod.number(),
+      send: zod.string().min(1),
+    }),
+    version: zod.string().min(1),
+    host: zod.string().min(1),
+    signing: zod.object({
+      previous_valid_until: zod.string().min(1),
+    }),
+    signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Shown once, when a signed scorer is created or its secret rotated.",
+      ),
+    score_run_options: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    score_run_calls: zod
+      .object({
+        calls: zod
+          .number()
+          .min(evalTemplateRemoteReadResponseResultScoreRunCallsCallsMin),
+        cells: zod
+          .number()
+          .min(evalTemplateRemoteReadResponseResultScoreRunCallsCellsMin),
+      })
+      .optional(),
+    test_rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+/**
+ * Edit a remote scorer or rotate its signing secret. A changed destination or identity needs its credential typed again.
+ */
+export const EvalTemplateRemoteUpdateParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const evalTemplateRemoteUpdateBodyNameMax = 255;
+
+export const evalTemplateRemoteUpdateBodyDescriptionMax = 1000;
+
+export const evalTemplateRemoteUpdateBodyRemoteUrlMax = 2048;
+
+export const evalTemplateRemoteUpdateBodyRemoteAuthKindDefault = `hmac`;
+export const evalTemplateRemoteUpdateBodyRemoteAuthTokenMin = 16;
+export const evalTemplateRemoteUpdateBodyRemoteAuthTokenMax = 8192;
+
+export const evalTemplateRemoteUpdateBodyRemoteAuthHeaderNameMax = 100;
+
+export const evalTemplateRemoteUpdateBodyRemoteAuthHeaderNameRegExp =
+  new RegExp("^[A-Za-z0-9-]+$");
+export const evalTemplateRemoteUpdateBodyRemoteAuthDefault = {
+  kind: "hmac" as const,
+};
+export const evalTemplateRemoteUpdateBodyRemoteMappingMaxOne = 200;
+
+export const evalTemplateRemoteUpdateBodyRemoteMappingDefault = {};
+export const evalTemplateRemoteUpdateBodyRemoteOutputTypeDefault = `score`;
+export const evalTemplateRemoteUpdateBodyRemoteOutputScoreFieldDefault = `score`;
+export const evalTemplateRemoteUpdateBodyRemoteOutputScoreFieldMax = 200;
+
+export const evalTemplateRemoteUpdateBodyRemoteOutputReasonFieldDefault = `reason`;
+export const evalTemplateRemoteUpdateBodyRemoteOutputReasonFieldMax = 200;
+
+export const evalTemplateRemoteUpdateBodyRemoteOutputChoicesMax = 100;
+
+export const evalTemplateRemoteUpdateBodyRemoteOutputDefault = {
+  type: "score" as const,
+  score_field: "score" as const,
+  reason_field: "reason" as const,
+};
+export const evalTemplateRemoteUpdateBodyRemoteTimeoutMsDefault = 15000;
+export const evalTemplateRemoteUpdateBodyRemoteTimeoutMsMin = 5000;
+export const evalTemplateRemoteUpdateBodyRemoteTimeoutMsMax = 30000;
+
+export const evalTemplateRemoteUpdateBodyRemoteRetriesDefault = 0;
+export const evalTemplateRemoteUpdateBodyRemoteRetriesMin = 0;
+export const evalTemplateRemoteUpdateBodyRemoteRetriesMax = 3;
+
+export const evalTemplateRemoteUpdateBodyRemoteRetryOnDefault = [];
+export const evalTemplateRemoteUpdateBodyRemoteCallsAtATimeDefault = 1;
+export const evalTemplateRemoteUpdateBodyRemoteCallsAtATimeMax = 8;
+
+export const evalTemplateRemoteUpdateBodyRemoteSendDefault = `row`;
+export const evalTemplateRemoteUpdateBodyPassThresholdMin = 0;
+export const evalTemplateRemoteUpdateBodyPassThresholdMax = 1;
+
+export const evalTemplateRemoteUpdateBodyRotateSecretDefault = false;
+
+export const EvalTemplateRemoteUpdateBody = zod.object({
+  name: zod.string().min(1).max(evalTemplateRemoteUpdateBodyNameMax).optional(),
+  description: zod
+    .string()
+    .max(evalTemplateRemoteUpdateBodyDescriptionMax)
+    .optional(),
+  remote: zod
+    .object({
+      url: zod.string().min(1).max(evalTemplateRemoteUpdateBodyRemoteUrlMax),
+      auth: zod
+        .object({
+          kind: zod
+            .enum(["none", "hmac", "bearer", "oauth", "header"])
+            .default(evalTemplateRemoteUpdateBodyRemoteAuthKindDefault),
+          token: zod
+            .string()
+            .min(evalTemplateRemoteUpdateBodyRemoteAuthTokenMin)
+            .max(evalTemplateRemoteUpdateBodyRemoteAuthTokenMax)
+            .optional(),
+          header_name: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteUpdateBodyRemoteAuthHeaderNameMax)
+            .regex(evalTemplateRemoteUpdateBodyRemoteAuthHeaderNameRegExp)
+            .optional(),
+          oauth: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .default(evalTemplateRemoteUpdateBodyRemoteAuthDefault),
+      mapping: zod
+        .record(
+          zod.string(),
+          zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteUpdateBodyRemoteMappingMaxOne),
+        )
+        .default(evalTemplateRemoteUpdateBodyRemoteMappingDefault),
+      output: zod
+        .object({
+          type: zod
+            .enum(["score", "pass_fail", "choice"])
+            .default(evalTemplateRemoteUpdateBodyRemoteOutputTypeDefault),
+          score_field: zod
+            .string()
+            .min(1)
+            .max(evalTemplateRemoteUpdateBodyRemoteOutputScoreFieldMax)
+            .default(evalTemplateRemoteUpdateBodyRemoteOutputScoreFieldDefault),
+          reason_field: zod
+            .string()
+            .max(evalTemplateRemoteUpdateBodyRemoteOutputReasonFieldMax)
+            .default(
+              evalTemplateRemoteUpdateBodyRemoteOutputReasonFieldDefault,
+            ),
+          choices: zod
+            .array(zod.record(zod.string(), zod.string()))
+            .max(evalTemplateRemoteUpdateBodyRemoteOutputChoicesMax)
+            .optional(),
+        })
+        .default(evalTemplateRemoteUpdateBodyRemoteOutputDefault),
+      timeout_ms: zod
+        .number()
+        .min(evalTemplateRemoteUpdateBodyRemoteTimeoutMsMin)
+        .max(evalTemplateRemoteUpdateBodyRemoteTimeoutMsMax)
+        .default(evalTemplateRemoteUpdateBodyRemoteTimeoutMsDefault),
+      retries: zod
+        .number()
+        .min(evalTemplateRemoteUpdateBodyRemoteRetriesMin)
+        .max(evalTemplateRemoteUpdateBodyRemoteRetriesMax)
+        .default(evalTemplateRemoteUpdateBodyRemoteRetriesDefault),
+      retry_on: zod
+        .array(zod.enum(["429", "5xx", "timeout"]))
+        .default(evalTemplateRemoteUpdateBodyRemoteRetryOnDefault),
+      calls_at_a_time: zod
+        .number()
+        .min(1)
+        .max(evalTemplateRemoteUpdateBodyRemoteCallsAtATimeMax)
+        .default(evalTemplateRemoteUpdateBodyRemoteCallsAtATimeDefault),
+      send: zod
+        .enum(["row", "trace"])
+        .default(evalTemplateRemoteUpdateBodyRemoteSendDefault),
+    })
+    .optional(),
+  pass_threshold: zod
+    .number()
+    .min(evalTemplateRemoteUpdateBodyPassThresholdMin)
+    .max(evalTemplateRemoteUpdateBodyPassThresholdMax)
+    .optional(),
+  rotate_secret: zod
+    .boolean()
+    .default(evalTemplateRemoteUpdateBodyRotateSecretDefault),
+});
+
+export const evalTemplateRemoteUpdateResponseResultScoreRunCallsCallsMin = 0;
+
+export const evalTemplateRemoteUpdateResponseResultScoreRunCallsCellsMin = 0;
+
+export const EvalTemplateRemoteUpdateResponse = zod.object({
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    description: zod.string(),
+    eval_type: zod.string().min(1),
+    pass_threshold: zod.number(),
+    remote: zod.object({
+      url: zod.string().min(1),
+      auth: zod.object({
+        kind: zod.string().min(1),
+        header_name: zod.string().min(1).optional(),
+        token_last4: zod.string().min(1).optional(),
+        client_secret_set: zod.boolean().optional(),
+        previous_valid_until: zod.string().min(1).optional(),
+        oauth: zod.record(zod.string(), zod.string()).optional(),
+      }),
+      mapping: zod.record(zod.string(), zod.string().min(1)),
+      output: zod.record(zod.string(), zod.string()),
+      timeout_ms: zod.number(),
+      retries: zod.number(),
+      retry_on: zod.array(zod.string().min(1)),
+      calls_at_a_time: zod.number(),
+      send: zod.string().min(1),
+    }),
+    version: zod.string().min(1),
+    host: zod.string().min(1),
+    signing: zod.object({
+      previous_valid_until: zod.string().min(1),
+    }),
+    signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Shown once, when a signed scorer is created or its secret rotated.",
+      ),
+    score_run_options: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    score_run_calls: zod
+      .object({
+        calls: zod
+          .number()
+          .min(evalTemplateRemoteUpdateResponseResultScoreRunCallsCallsMin),
+        cells: zod
+          .number()
+          .min(evalTemplateRemoteUpdateResponseResultScoreRunCallsCellsMin),
+      })
+      .optional(),
+    test_rows: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+/**
+ * Queue a background job that scores a settled run's rows (all, or row_ids) with the remote scorer into a new child run. The source run is never modified.
+ */
+export const EvalTemplateRemoteScoreRunParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const evalTemplateRemoteScoreRunBodyRowIdsMax = 1000;
+
+export const EvalTemplateRemoteScoreRunBody = zod.object({
+  run_id: zod.guid(),
+  row_ids: zod
+    .array(zod.guid())
+    .max(evalTemplateRemoteScoreRunBodyRowIdsMax)
+    .optional(),
 });
 
 /**

@@ -1,12 +1,14 @@
 import { Box, Typography } from "@mui/material";
+import PropTypes from "prop-types";
 import React, { useMemo } from "react";
 import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
 import { PRODUCT_STATUS } from "src/sections/omega/shell/rollout";
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 import FeatureCard from "./FeatureCard";
 import { featureCardList } from "../constant";
+import ModelRoutes from "../ModelRoutes";
 
-const TryOutFeatures = () => {
+const TryOutFeatures = ({ onAddProviderKey, showModelRoutes = true }) => {
   const { statusOf } = useOmegaProducts();
   const consoleEnabled = isOmegaConsoleEnabled();
 
@@ -33,6 +35,12 @@ const TryOutFeatures = () => {
       >
         Try out our features
       </Typography>
+      {showModelRoutes && (
+        <ModelRoutes
+          sentence="Experiments and evaluations call a model, and your organization has no provider key of its own."
+          onAddProviderKey={onAddProviderKey}
+        />
+      )}
       <Box
         sx={{
           display: "grid",
@@ -60,6 +68,11 @@ const TryOutFeatures = () => {
       </Box>
     </Box>
   );
+};
+
+TryOutFeatures.propTypes = {
+  onAddProviderKey: PropTypes.func,
+  showModelRoutes: PropTypes.bool,
 };
 
 export default TryOutFeatures;

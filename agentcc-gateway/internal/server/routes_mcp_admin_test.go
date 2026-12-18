@@ -45,9 +45,11 @@ type adminUpstream struct {
 	tools []string
 	// listed, when set, is the raw tools/list items the upstream answers
 	// with instead of tools.
-	listed []string
-	mu     sync.Mutex
-	calls  []string
+	listed    []string
+	resources map[string]string
+	prompts   map[string]string
+	mu        sync.Mutex
+	calls     []string
 }
 
 type adminClient struct{ up *adminUpstream }
@@ -69,15 +71,41 @@ func (c adminClient) CallTool(_ context.Context, name string, _ json.RawMessage,
 	return json.RawMessage(`{"content":[{"type":"text","text":"ok"}]}`), nil
 }
 func (c adminClient) ListResources(context.Context) ([]json.RawMessage, error) {
+	if len(c.up.resources) > 0 {
+		out := make([]json.RawMessage, 0, len(c.up.resources))
+		for uri := range c.up.resources {
+			out = append(out, json.RawMessage(fmt.Sprintf(`{"uri":%q,"name":%q,"mimeType":"text/plain"}`, uri, uri)))
+		}
+		return out, nil
+	}
 	return []json.RawMessage{json.RawMessage(`{"uri":"file:///readme","name":"readme"}`)}, nil
 }
-func (c adminClient) ReadResource(context.Context, string, mcp.CallOptions) (json.RawMessage, error) {
+func (c adminClient) ReadResource(_ context.Context, uri string, _ mcp.CallOptions) (json.RawMessage, error) {
+	if text, ok := c.up.resources[uri]; ok {
+		return json.RawMessage(fmt.Sprintf(`{"contents":[{"uri":%q,"mimeType":"text/plain","text":%q}]}`, uri, text)), nil
+	}
 	return nil, errors.New("none")
 }
 func (c adminClient) ListPrompts(context.Context) ([]json.RawMessage, error) {
+	if len(c.up.prompts) > 0 {
+		out := make([]json.RawMessage, 0, len(c.up.prompts))
+		for name := range c.up.prompts {
+			out = append(out, json.RawMessage(fmt.Sprintf(`{"name":%q,"description":"test prompt"}`, name)))
+		}
+		return out, nil
+	}
 	return []json.RawMessage{json.RawMessage(`{"name":"triage"}`)}, nil
 }
-func (c adminClient) GetPrompt(context.Context, string, json.RawMessage, mcp.CallOptions) (json.RawMessage, error) {
+func (c adminClient) GetPrompt(_ context.Context, name string, args json.RawMessage, _ mcp.CallOptions) (json.RawMessage, error) {
+	if tpl, ok := c.up.prompts[name]; ok {
+		var kv map[string]string
+		_ = json.Unmarshal(args, &kv) // args may be empty/null in test fixtures
+		rendered := tpl
+		for k, v := range kv {
+			rendered = strings.ReplaceAll(rendered, "{"+k+"}", v)
+		}
+		return json.RawMessage(fmt.Sprintf(`{"description":"rendered","messages":[{"role":"user","content":{"type":"text","text":%q}}]}`, rendered)), nil
+	}
 	return nil, errors.New("none")
 }
 func (c adminClient) Healthy() bool { return true }
@@ -418,4 +446,117 @@ func TestReloadMovesKeylessMCPWithTheStaticOrg(t *testing.T) {
 		t.Fatalf("keyless after a reload cleared the static org: %d %q, want 200", code, reason)
 	}
 	sameStaticOrg("")
+}
+
+func TestMCPAdminReadResourceAndGetPrompt(t *testing.T) {
+	const (
+		urlA = "http://up-res-a.test/mcp"
+		urlB = "http://up-res-b.test/mcp"
+	)
+	srv := newTenancyServer(t, map[string]*adminUpstream{
+		urlA: {
+			resources: map[string]string{"file:///a-secret": "org-a-content"},
+			prompts:   map[string]string{"org-a-prompt": "Hello {who} from org-a"},
+		},
+		urlB: {
+			resources: map[string]string{"file:///b-doc": "org-b-content"},
+			prompts:   map[string]string{"org-b-prompt": "Hello {who} from org-b"},
+		},
+	})
+	srv.MCP().Registry().SetOrgSource(func(orgID string) mcp.MemberSource {
+		_, pool, err := srv.MCP().Tenancy().Resolve(orgID)
+		if err != nil {
+			return nil
+		}
+		return mcp.PoolMembers(pool, srv.MCP().Registry().Separator())
+	})
+	putOrg(t, srv, "org-a", `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"srv-a":{"url":"`+urlA+`"}}}}`)
+	putOrg(t, srv, "org-b", `{"mcp":{"enabled":true,"access":{"default":"allow"},"servers":{"srv-b":{"url":"`+urlB+`"}}}}`)
+
+	const bearer = "Bearer mcp-admin"
+
+	// Unauthorized calls must be refused.
+	for _, path := range []string{"/-/mcp/resources/read", "/-/mcp/prompts/get"} {
+		if w := serve(srv, "POST", path, `{"org_id":"org-a"}`, ""); w.Code != http.StatusUnauthorized {
+			t.Fatalf("%s without token = %d, want 401", path, w.Code)
+		}
+	}
+
+	// Validation errors: missing org_id, blank uri/name, invalid JSON, oversized body.
+	badCases := []struct {
+		path string
+		body string
+	}{
+		{"/-/mcp/resources/read", `{bad`},
+		{"/-/mcp/resources/read", `{"uri":"file:///a-secret"}`},
+		{"/-/mcp/resources/read", `{"org_id":"org-a","uri":"   "}`},
+		{"/-/mcp/resources/read", `{"org_id":"org-a","uri":"` + strings.Repeat("a", mcpAdminMaxBody+16) + `"}`},
+		{"/-/mcp/prompts/get", `{bad`},
+		{"/-/mcp/prompts/get", `{"name":"org-a-prompt"}`},
+		{"/-/mcp/prompts/get", `{"org_id":"org-a","name":"   "}`},
+		{"/-/mcp/prompts/get", `{"org_id":"org-a","name":"` + strings.Repeat("a", mcpAdminMaxBody+16) + `"}`},
+	}
+	for _, tc := range badCases {
+		if w := serve(srv, "POST", tc.path, tc.body, bearer); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s bad payload = %d %s, want 400", tc.path, w.Code, w.Body.String())
+		}
+	}
+
+	// Unknown org -> 404.
+	if w := serve(srv, "POST", "/-/mcp/resources/read", `{"org_id":"org-unknown","uri":"file:///a-secret"}`, bearer); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown org read = %d %s, want 404", w.Code, w.Body.String())
+	}
+	if w := serve(srv, "POST", "/-/mcp/prompts/get", `{"org_id":"org-unknown","name":"org-a-prompt"}`, bearer); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown org prompt = %d %s, want 404", w.Code, w.Body.String())
+	}
+
+	// Happy path: org-a reads its resource and renders its prompt.
+	w := serve(srv, "POST", "/-/mcp/resources/read", `{"org_id":"org-a","uri":"file:///a-secret"}`, bearer)
+	if w.Code != http.StatusOK {
+		t.Fatalf("org-a read = %d %s", w.Code, w.Body.String())
+	}
+	var resOut mcp.AdminReadResourceResult
+	if err := json.Unmarshal(w.Body.Bytes(), &resOut); err != nil {
+		t.Fatal(err)
+	}
+	if resOut.Error != "" || len(resOut.Contents) != 1 || resOut.Contents[0].Text != "org-a-content" || resOut.ServerID != "srv-a" {
+		t.Fatalf("unexpected org-a read result: %+v", resOut)
+	}
+
+	w = serve(srv, "POST", "/-/mcp/prompts/get", `{"org_id":"org-a","name":"org-a-prompt","arguments":{"who":"Alice"}}`, bearer)
+	if w.Code != http.StatusOK {
+		t.Fatalf("org-a prompt = %d %s", w.Code, w.Body.String())
+	}
+	var promptOut mcp.AdminGetPromptResult
+	if err := json.Unmarshal(w.Body.Bytes(), &promptOut); err != nil {
+		t.Fatal(err)
+	}
+	if promptOut.Error != "" || len(promptOut.Messages) != 1 || promptOut.Messages[0].Content.Text != "Hello Alice from org-a" || promptOut.ServerID != "srv-a" {
+		t.Fatalf("unexpected org-a prompt result: %+v", promptOut)
+	}
+
+	// Strict tenant isolation: org-b cannot read org-a resource or render org-a prompt.
+	w = serve(srv, "POST", "/-/mcp/resources/read", `{"org_id":"org-b","uri":"file:///a-secret"}`, bearer)
+	if w.Code != http.StatusOK {
+		t.Fatalf("org-b cross-org read status = %d %s", w.Code, w.Body.String())
+	}
+	var crossRes mcp.AdminReadResourceResult
+	if err := json.Unmarshal(w.Body.Bytes(), &crossRes); err != nil {
+		t.Fatal(err)
+	}
+	if crossRes.Code != "resource_not_found" || len(crossRes.Contents) != 0 || strings.Contains(w.Body.String(), "org-a-content") {
+		t.Fatalf("org-b leaked org-a resource: %+v", crossRes)
+	}
+
+	w = serve(srv, "POST", "/-/mcp/prompts/get", `{"org_id":"org-b","name":"org-a-prompt","arguments":{"who":"Eve"}}`, bearer)
+	if w.Code != http.StatusOK {
+		t.Fatalf("org-b cross-org prompt status = %d %s", w.Code, w.Body.String())
+	}
+	var crossPrompt mcp.AdminGetPromptResult
+	if err := json.Unmarshal(w.Body.Bytes(), &crossPrompt); err != nil {
+		t.Fatal(err)
+	}
+	if crossPrompt.Code != "prompt_not_found" || len(crossPrompt.Messages) != 0 || strings.Contains(w.Body.String(), "Hello") {
+		t.Fatalf("org-b leaked org-a prompt: %+v", crossPrompt)
+	}
 }

@@ -16,6 +16,8 @@ import {
   capacityRateSummary,
   clampReplicaCountToCap,
   defaultScalingForPlan,
+  effectiveReplicaCap,
+  isGrandfatheredReplicaCap,
   isUnlimitedReplicaCap,
   normalizeScaling,
   planMaxReplicasFor,
@@ -33,6 +35,7 @@ export default function ScalingControlsSection({
   value,
   onChange,
   plan = "team",
+  grandfatheredMaxReplicas = undefined,
   problems: externalProblems,
   onSave,
   saving = false,
@@ -50,15 +53,24 @@ export default function ScalingControlsSection({
   const scaling = normalizeScaling(value || defaultScalingForPlan(plan));
   const planCap = planMaxReplicasFor(plan);
   const unlimitedCap = isUnlimitedReplicaCap(planCap);
+  const isGrandfathered = isGrandfatheredReplicaCap(
+    planCap,
+    grandfatheredMaxReplicas,
+  );
+  const effectiveCap = effectiveReplicaCap(planCap, grandfatheredMaxReplicas);
   const problems =
-    externalProblems || scalingProblems(scaling, { planCap });
+    externalProblems ||
+    scalingProblems(scaling, {
+      planCap,
+      existingMaxReplicas: grandfatheredMaxReplicas,
+    });
   const isScaleToZero = scaling.minReplicas === 0;
   const hasProblems = Object.keys(problems).length > 0;
 
   const update = (patch) => {
     const next = { ...scaling, ...patch };
     if (next.minReplicas > next.maxReplicas) {
-      next.maxReplicas = clampReplicaCountToCap(next.minReplicas, planCap);
+      next.maxReplicas = clampReplicaCountToCap(next.minReplicas, effectiveCap);
     }
     onChange(next);
   };
@@ -194,7 +206,7 @@ export default function ScalingControlsSection({
           }
           inputProps={{
             min: 0,
-            ...(unlimitedCap ? {} : { max: planCap }),
+            ...(unlimitedCap ? {} : { max: effectiveCap }),
             step: 1,
             "aria-label": "Min replicas",
             "data-testid": "scaling-min-replicas",
@@ -215,11 +227,13 @@ export default function ScalingControlsSection({
             problems.maxReplicas ||
             (unlimitedCap
               ? "Unlimited replicas for this workspace"
-              : `Up to ${planCap} replicas for this workspace`)
+              : isGrandfathered
+                ? `Grandfathered at ${grandfatheredMaxReplicas} replicas (plan cap: ${planCap}). You can keep or lower this limit.`
+                : `Up to ${planCap} replicas for this workspace`)
           }
           inputProps={{
             min: Math.max(1, scaling.minReplicas),
-            ...(unlimitedCap ? {} : { max: planCap }),
+            ...(unlimitedCap ? {} : { max: effectiveCap }),
             step: 1,
             "aria-label": "Max replicas",
             "data-testid": "scaling-max-replicas",
@@ -388,6 +402,7 @@ ScalingControlsSection.propTypes = {
   }),
   onChange: PropTypes.func.isRequired,
   plan: PropTypes.string,
+  grandfatheredMaxReplicas: PropTypes.number,
   problems: PropTypes.object,
   onSave: PropTypes.func,
   saving: PropTypes.bool,

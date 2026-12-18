@@ -6,7 +6,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("model_hub", "0140_merge_r9_model_hub"),
+        ("model_hub", "0141_merge_r10_model_hub"),
     ]
 
     operations = [
