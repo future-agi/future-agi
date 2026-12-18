@@ -35,7 +35,7 @@ from simulate.pydantic_schemas.evidence_import import (
     StoredTurn,
 )
 from simulate.selectors.dataset_evidence import dataset_evidence, text_evidence
-from simulate.utils.transcript_parse import ParsedTranscript
+from simulate.utils.transcript_parse import ParsedTranscript, ParsedTurn
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import (
@@ -900,7 +900,7 @@ def _pre_cut_transcript(
         trimmed = _trim_to_whitespace(turns[0].text, budget)
         return replace(parsed, turns=(replace(turns[0], text=trimmed),)), True, 0
     tail_room = budget // 2
-    tail = []
+    tail: list[ParsedTurn] = []
     end = len(turns)
     while end > 0 and tail_room > 0:
         turn = turns[end - 1]
@@ -915,7 +915,7 @@ def _pre_cut_transcript(
         tail_room -= len(turn.text)
         end -= 1
     head_room = budget - budget // 2 + tail_room
-    head = []
+    head: list[ParsedTurn] = []
     start = 0
     while start < end and head_room > 0:
         turn = turns[start]
