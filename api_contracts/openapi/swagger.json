@@ -16017,6 +16017,93 @@
             },
             "parameters": []
         },
+        "/agentcc/managed-models/": {
+            "get": {
+                "operationId": "agentcc_managed-models_list",
+                "description": "Whether managed models are offered, enabled for this org, and its balance.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagedModelsStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
+        "/agentcc/managed-models/catalog/": {
+            "get": {
+                "operationId": "agentcc_managed-models_catalog",
+                "summary": "Every managed model in the gateway's catalog, with its prices.",
+                "description": "On a gateway that offers no managed models the catalog is\n`available: false`, with no providers or models, as\nGET /agentcc/managed-models/ reports.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ManagedCatalogResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ]
+            },
+            "parameters": []
+        },
         "/agentcc/managed-tools/settings/": {
             "get": {
                 "operationId": "agentcc_managed_tools_settings_read",
@@ -172367,6 +172454,270 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ManagedCreditStatement"
+                }
+            }
+        },
+        "ManagedModelsStatusResult": {
+            "required": [
+                "available",
+                "enabled",
+                "balance_usd"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "description": "The gateway offers managed models (it has managed providers).",
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "title": "Enabled",
+                    "description": "This organization has enabled managed models on its usage balance.",
+                    "type": "boolean"
+                },
+                "balance_usd": {
+                    "title": "Balance usd",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "ManagedModelsStatusResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ManagedModelsStatusResult"
+                }
+            }
+        },
+        "ManagedCatalogProvider": {
+            "required": [
+                "provider",
+                "source",
+                "fetched_at",
+                "models"
+            ],
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "fetched_at": {
+                    "title": "Fetched at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "models": {
+                    "title": "Models",
+                    "type": "integer"
+                },
+                "endpoints": {
+                    "title": "Endpoints",
+                    "type": "integer"
+                }
+            }
+        },
+        "ManagedCatalogModel": {
+            "required": [
+                "id",
+                "provider",
+                "vendor"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "created": {
+                    "title": "Created",
+                    "type": "integer"
+                },
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "vendor": {
+                    "title": "Vendor",
+                    "type": "string"
+                },
+                "context_length": {
+                    "title": "Context length",
+                    "type": "integer"
+                },
+                "max_output_tokens": {
+                    "title": "Max output tokens",
+                    "type": "integer"
+                },
+                "input_modalities": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "output_modalities": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "supported_parameters": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "input_per_mtok": {
+                    "title": "Input per mtok",
+                    "type": "number"
+                },
+                "output_per_mtok": {
+                    "title": "Output per mtok",
+                    "type": "number"
+                },
+                "cache_read_per_mtok": {
+                    "title": "Cache read per mtok",
+                    "type": "number"
+                },
+                "billed_input_per_mtok": {
+                    "title": "Billed input per mtok",
+                    "type": "number"
+                },
+                "billed_output_per_mtok": {
+                    "title": "Billed output per mtok",
+                    "type": "number"
+                },
+                "dynamic_price": {
+                    "title": "Dynamic price",
+                    "type": "boolean"
+                }
+            }
+        },
+        "ManagedCatalogPriceCardExpiry": {
+            "description": "Freshness status for each loaded bundled provider price card so the console can warn before a card goes stale.",
+            "required": [
+                "provider",
+                "as_of",
+                "days_until_stale",
+                "near_stale",
+                "stale"
+            ],
+            "type": "object",
+            "properties": {
+                "provider": {
+                    "title": "Provider",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "as_of": {
+                    "title": "As of",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "days_until_stale": {
+                    "title": "Days until stale",
+                    "type": "integer"
+                },
+                "near_stale": {
+                    "title": "Near stale",
+                    "type": "boolean"
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "boolean"
+                },
+                "warning_banner": {
+                    "title": "Warning banner",
+                    "type": "string"
+                }
+            }
+        },
+        "ManagedCatalogResult": {
+            "required": [
+                "providers",
+                "models"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "description": "False when the gateway offers no managed models, as GET /agentcc/managed-models/ reports: providers and models are empty. Absent otherwise.",
+                    "type": "boolean"
+                },
+                "snapshot_id": {
+                    "title": "Snapshot id",
+                    "type": "string"
+                },
+                "stale": {
+                    "title": "Stale",
+                    "type": "boolean"
+                },
+                "age_seconds": {
+                    "title": "Age seconds",
+                    "type": "number"
+                },
+                "providers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManagedCatalogProvider"
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManagedCatalogModel"
+                    }
+                },
+                "price_card_expiry": {
+                    "description": "Freshness status for each loaded bundled provider price card so the console can warn before a card goes stale.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ManagedCatalogPriceCardExpiry"
+                    }
+                }
+            }
+        },
+        "ManagedCatalogResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ManagedCatalogResult"
                 }
             }
         },

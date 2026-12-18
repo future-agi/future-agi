@@ -9632,6 +9632,97 @@ export const AgentccManagedCreditsStatementListResponse = zod.object({
 });
 
 /**
+ * Whether managed models are offered, enabled for this org, and its balance.
+ */
+export const AgentccManagedModelsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    available: zod
+      .boolean()
+      .describe(
+        "The gateway offers managed models (it has managed providers).",
+      ),
+    enabled: zod
+      .boolean()
+      .describe(
+        "This organization has enabled managed models on its usage balance.",
+      ),
+    balance_usd: zod.number(),
+  }),
+});
+
+/**
+ * On a gateway that offers no managed models the catalog is
+`available: false`, with no providers or models, as
+GET /agentcc/managed-models/ reports.
+ * @summary Every managed model in the gateway's catalog, with its prices.
+ */
+
+export const AgentccManagedModelsCatalogResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    available: zod
+      .boolean()
+      .optional()
+      .describe(
+        "False when the gateway offers no managed models, as GET /agentcc/managed-models/ reports: providers and models are empty. Absent otherwise.",
+      ),
+    snapshot_id: zod.string().optional(),
+    stale: zod.boolean().optional(),
+    age_seconds: zod.number().optional(),
+    providers: zod.array(
+      zod.object({
+        provider: zod.string().min(1),
+        source: zod.string().min(1),
+        fetched_at: zod.string().min(1),
+        models: zod.number(),
+        endpoints: zod.number().optional(),
+      }),
+    ),
+    models: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().optional(),
+        description: zod.string().optional(),
+        created: zod.number().optional(),
+        provider: zod.string().min(1),
+        vendor: zod.string(),
+        context_length: zod.number().optional(),
+        max_output_tokens: zod.number().optional(),
+        input_modalities: zod.array(zod.string().min(1)).optional(),
+        output_modalities: zod.array(zod.string().min(1)).optional(),
+        supported_parameters: zod.array(zod.string().min(1)).optional(),
+        input_per_mtok: zod.number().optional(),
+        output_per_mtok: zod.number().optional(),
+        cache_read_per_mtok: zod.number().optional(),
+        billed_input_per_mtok: zod.number().optional(),
+        billed_output_per_mtok: zod.number().optional(),
+        dynamic_price: zod.boolean().optional(),
+      }),
+    ),
+    price_card_expiry: zod
+      .array(
+        zod
+          .object({
+            provider: zod.string().min(1),
+            as_of: zod.string().min(1),
+            days_until_stale: zod.number(),
+            near_stale: zod.boolean(),
+            stale: zod.boolean(),
+            warning_banner: zod.string().optional(),
+          })
+          .describe(
+            "Freshness status for each loaded bundled provider price card so the console can warn before a card goes stale.",
+          ),
+      )
+      .optional()
+      .describe(
+        "Freshness status for each loaded bundled provider price card so the console can warn before a card goes stale.",
+      ),
+  }),
+});
+
+/**
  * GET and PUT /agentcc/managed-tools/settings/?workspace=.
  */
 export const AgentccManagedToolsSettingsReadQueryParams = zod.object({

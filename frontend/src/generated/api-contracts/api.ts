@@ -1314,6 +1314,7 @@ import type {
   MCPToolGroupsResponseApi,
   MCPToolListResponseApi,
   MCPUseManagedResponseApi,
+  ManagedCatalogResponseApi,
   ManagedCreditAdjustRequestApi,
   ManagedCreditCheckoutRequestApi,
   ManagedCreditCheckoutResponseApi,
@@ -1328,6 +1329,7 @@ import type {
   ManagedCreditStatementResponseApi,
   ManagedCreditSummaryResponseApi,
   ManagedCreditWriteResponseApi,
+  ManagedModelsStatusResponseApi,
   ManagedToolSettingsResponseApi,
   ManagedToolSettingsUpdateRequestApi,
   ManagedToolUsageResponseApi,
@@ -21362,6 +21364,131 @@ export const agentccManagedCreditsStatementList = async (
 ): Promise<agentccManagedCreditsStatementListResponse> => {
   return apiMutator<agentccManagedCreditsStatementListResponse>(
     getAgentccManagedCreditsStatementListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedModelsListResponse200 = {
+  data: ManagedModelsStatusResponseApi;
+  status: 200;
+};
+
+export type agentccManagedModelsListResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedModelsListResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccManagedModelsListResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedModelsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 502 | 503>;
+};
+
+export type agentccManagedModelsListResponseSuccess =
+  agentccManagedModelsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedModelsListResponseError = (
+  | agentccManagedModelsListResponse400
+  | agentccManagedModelsListResponse502
+  | agentccManagedModelsListResponse503
+  | agentccManagedModelsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedModelsListResponse =
+  | agentccManagedModelsListResponseSuccess
+  | agentccManagedModelsListResponseError;
+
+export const getAgentccManagedModelsListUrl = () => {
+  return `/agentcc/managed-models/`;
+};
+
+/**
+ * Whether managed models are offered, enabled for this org, and its balance.
+ */
+export const agentccManagedModelsList = async (
+  options?: RequestInit,
+): Promise<agentccManagedModelsListResponse> => {
+  return apiMutator<agentccManagedModelsListResponse>(
+    getAgentccManagedModelsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccManagedModelsCatalogResponse200 = {
+  data: ManagedCatalogResponseApi;
+  status: 200;
+};
+
+export type agentccManagedModelsCatalogResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccManagedModelsCatalogResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccManagedModelsCatalogResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccManagedModelsCatalogResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 502 | 503>;
+};
+
+export type agentccManagedModelsCatalogResponseSuccess =
+  agentccManagedModelsCatalogResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccManagedModelsCatalogResponseError = (
+  | agentccManagedModelsCatalogResponse400
+  | agentccManagedModelsCatalogResponse502
+  | agentccManagedModelsCatalogResponse503
+  | agentccManagedModelsCatalogResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccManagedModelsCatalogResponse =
+  | agentccManagedModelsCatalogResponseSuccess
+  | agentccManagedModelsCatalogResponseError;
+
+export const getAgentccManagedModelsCatalogUrl = () => {
+  return `/agentcc/managed-models/catalog/`;
+};
+
+/**
+ * On a gateway that offers no managed models the catalog is
+`available: false`, with no providers or models, as
+GET /agentcc/managed-models/ reports.
+ * @summary Every managed model in the gateway's catalog, with its prices.
+ */
+export const agentccManagedModelsCatalog = async (
+  options?: RequestInit,
+): Promise<agentccManagedModelsCatalogResponse> => {
+  return apiMutator<agentccManagedModelsCatalogResponse>(
+    getAgentccManagedModelsCatalogUrl(),
     {
       ...options,
       method: "GET",

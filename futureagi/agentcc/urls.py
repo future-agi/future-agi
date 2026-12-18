@@ -31,6 +31,7 @@ from agentcc.views.gateway import AgentccGatewayViewSet
 from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
 from agentcc.views.guardrail_feedback import AgentccGuardrailFeedbackViewSet
 from agentcc.views.guardrail_policy import AgentccGuardrailPolicyViewSet
+from agentcc.views.managed_models import AgentccManagedModelsViewSet
 from agentcc.views.managed_tool_pricing import ManagedToolPriceCardsInternalView
 from agentcc.views.managed_tool_usage import (
     ManagedToolSettingsView,
@@ -107,6 +108,11 @@ router.register(
     r"provider-credentials",
     AgentccProviderCredentialViewSet,
     basename="agentcc-provider-credential",
+)
+router.register(
+    r"managed-models",
+    AgentccManagedModelsViewSet,
+    basename="agentcc-managed-models",
 )
 
 urlpatterns = [
