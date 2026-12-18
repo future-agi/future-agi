@@ -4,11 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEPLOYMENT_TIER_LIMITS } from "src/sections/settings/PricingV3/constants";
+import axios from "src/utils/axios";
 
 import DeploymentNewPage from "../DeploymentNewPage";
 import ObserveTracingSection from "../components/ObserveTracingSection";
+import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
 import { normalizeTracing } from "../lib/scalingTracing";
-import { fakeApi, renderDeployments } from "./helpers";
+import { detailView, fakeApi, realApi, renderDeployments } from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -119,6 +121,194 @@ describe("normalizeTracing captureContent preservation", () => {
         captureContent: false,
       }),
     );
+  });
+
+  it("preserves observeFallback boolean captureContent when primary tracing omits it", () => {
+    const linkedObserve = {
+      link: "linked",
+      projectId: "proj-1",
+      projectName: "deploy/greeter",
+      enabled: true,
+      captureContent: false,
+    };
+
+    expect(
+      normalizeTracing(
+        {
+          enabled: true,
+          projectId: "proj-1",
+          projectName: "deploy/greeter",
+          sampleRate: 1,
+        },
+        linkedObserve,
+      ),
+    ).toEqual({
+      enabled: true,
+      projectId: "proj-1",
+      projectName: "deploy/greeter",
+      sampleRate: 1,
+      captureContent: false,
+    });
+
+    // Also preserve fallback boolean even when observeFallback omits link/projectId.
+    expect(
+      normalizeTracing(
+        {
+          enabled: true,
+          projectId: "proj-1",
+          projectName: "deploy/greeter",
+          sampleRate: 0.1,
+        },
+        { enabled: true, captureContent: false },
+      ),
+    ).toEqual({
+      enabled: true,
+      projectId: "proj-1",
+      projectName: "deploy/greeter",
+      sampleRate: 0.1,
+      captureContent: false,
+    });
+
+    expect(
+      normalizeTracing(
+        { enabled: true, projectId: "proj-1", sampleRate: 1 },
+        { captureContent: true },
+      ),
+    ).toEqual({
+      enabled: true,
+      projectId: "proj-1",
+      projectName: "",
+      sampleRate: 1,
+      captureContent: true,
+    });
+
+    // Primary boolean takes precedence over observeFallback.
+    expect(
+      normalizeTracing(
+        { enabled: true, projectId: "proj-1", captureContent: true },
+        { captureContent: false },
+      ).captureContent,
+    ).toBe(true);
+    expect(
+      normalizeTracing(
+        { enabled: true, projectId: "proj-1", captureContent: false },
+        { captureContent: true },
+      ).captureContent,
+    ).toBe(false);
+
+    // Non-boolean primary falls back to boolean observeFallback; non-boolean fallback is omitted.
+    expect(
+      normalizeTracing(
+        { enabled: true, projectId: "proj-1", captureContent: "false" },
+        { captureContent: false },
+      ).captureContent,
+    ).toBe(false);
+    for (const nonBool of [undefined, null, "false", 0, 1]) {
+      const normalized = normalizeTracing(
+        { enabled: true, projectId: "proj-1" },
+        { captureContent: nonBool },
+      );
+      expect(normalized).not.toHaveProperty("captureContent");
+    }
+  });
+
+  it("preserves observeFallback captureContent=false across detail reload and sample-rate PUT", async () => {
+    vi.spyOn(axios, "get").mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          projects: [
+            {
+              id: "proj-existing",
+              name: "deploy/greeter",
+              project_type: "observe",
+            },
+          ],
+        },
+      },
+    });
+
+    const reloadedDeployment = detailView({
+      tracing: {
+        enabled: true,
+        projectId: "proj-existing",
+        projectName: "deploy/greeter",
+        sampleRate: 1,
+      },
+      observe: {
+        link: "linked",
+        projectId: "proj-existing",
+        projectName: "deploy/greeter",
+        enabled: true,
+        captureContent: false,
+      },
+    });
+
+    const puts = [];
+    let currentDeployment = reloadedDeployment;
+    const { api } = realApi((route, init) => {
+      if (
+        init?.method === "PUT" &&
+        route === `/workspace/deployments/${reloadedDeployment.id}/observe`
+      ) {
+        const body = JSON.parse(init.body);
+        puts.push({ route, method: init.method, body });
+        currentDeployment = {
+          ...currentDeployment,
+          tracing: {
+            enabled: body.enabled,
+            projectId: body.projectId,
+            projectName: body.projectName,
+            sampleRate: body.sampleRate,
+          },
+          observe: {
+            ...currentDeployment.observe,
+            captureContent: body.captureContent,
+          },
+        };
+        return [200, { deployment: currentDeployment }];
+      }
+      return [200, currentDeployment];
+    });
+
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={reloadedDeployment} />,
+      { api },
+    );
+
+    await userEvent.click(screen.getByTestId("tracing-sample-10%"));
+    const saveBtn = screen.getByTestId("tracing-save-btn");
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    await userEvent.click(saveBtn);
+
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({
+      route: `/workspace/deployments/${reloadedDeployment.id}/observe`,
+      method: "PUT",
+      body: {
+        enabled: true,
+        projectId: "proj-existing",
+        projectName: "deploy/greeter",
+        sampleRate: 0.1,
+        captureContent: false,
+      },
+    });
+
+    // After the PUT reloads state (with tracing omitting captureContent and
+    // observe carrying captureContent: false), a second sample-rate edit still
+    // preserves the opt-out.
+    await userEvent.click(screen.getByTestId("tracing-sample-1%"));
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    await userEvent.click(saveBtn);
+
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1].body).toEqual({
+      enabled: true,
+      projectId: "proj-existing",
+      projectName: "deploy/greeter",
+      sampleRate: 0.01,
+      captureContent: false,
+    });
   });
 });
 
