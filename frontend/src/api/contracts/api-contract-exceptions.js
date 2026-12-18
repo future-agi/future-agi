@@ -27,7 +27,7 @@ const GATEWAY_CONNECTORS = gatewayException(
   "AI Gateway connectors catalog and OAuth client API; backend Swagger regeneration pending.",
 );
 const GATEWAY_MODELS_LOGS = gatewayException(
-  "AI Gateway managed models, playground stream, account pools analytics, and request-log volume API; backend Swagger regeneration pending.",
+  "AI Gateway managed models, playground stream, and account pools analytics; backend Swagger regeneration pending.",
 );
 const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
@@ -73,7 +73,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
   "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
   "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,
-  "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,

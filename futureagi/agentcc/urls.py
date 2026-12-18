@@ -26,6 +26,7 @@ from agentcc.views.console_run import (
     ConsoleRunSignView,
 )
 from agentcc.views.custom_property import AgentccCustomPropertySchemaViewSet
+from agentcc.views.decision_models import DecisionModelsView
 from agentcc.views.email_alert import AgentccEmailAlertViewSet
 from agentcc.views.gateway import AgentccGatewayViewSet
 from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
@@ -169,7 +170,26 @@ urlpatterns = [
     *connector_oauth_clients_urlpatterns,
     *mcp_vendors_urlpatterns,
     *account_pools_urlpatterns,
+    path(
+        "decisions/models/",
+        DecisionModelsView.as_view(),
+        name="agentcc-decision-models",
+    ),
     *siem_urlpatterns,
     path("", include("agentcc.urls_billing")),
+    path("", include("agentcc.urls_catalog")),
+    path("", include("agentcc.urls_policy")),
+    path("", include("agentcc.urls_analytics_v2")),
+    path("", include("agentcc.urls_playground")),
+    path("", include("agentcc.urls_capabilities")),
+    path("", include("agentcc.urls_mcp_doctor")),
+    path("", include("agentcc.urls_mcp_review_pack")),
+    path("", include("agentcc.urls_mcp_policy")),
+    path("", include("agentcc.urls_run_envelope")),
+    path("", include("agentcc.urls_identity")),
+    path("", include("agentcc.urls_importers")),
+    path("", include("agentcc.urls_enterprise_evidence")),
+    path("", include("agentcc.urls_budgets")),
+    path("", include("agentcc.urls_memory")),
     *router.urls,
 ]

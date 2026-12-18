@@ -191221,66 +191221,83 @@ export const UsageV2RemoveAddonDeleteResponse = zod.object({
 });
 
 /**
- * POST /usage/v2/retention/preview/: the monthly cost change of a
-window or a gateway log storage mode; warns when shortening deletes data
-after the grace window. Writes nothing.
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
  */
-export const usageV2RetentionPreviewCreateBodyDaysMax = 3650;
 
-export const usageV2RetentionPreviewCreateBodyPeriodMax = 7;
+export const UsageV2RetentionPartialUpdateBody = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.looseObject({}).optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
+});
 
-export const UsageV2RetentionPreviewCreateBody = zod.object({
-  data_type: zod
-    .enum(["traces", "gateway_logs", "eval_results", "simulation_recordings"])
-    .optional(),
-  days: zod
-    .number()
-    .min(1)
-    .max(usageV2RetentionPreviewCreateBodyDaysMax)
-    .optional(),
-  period: zod
-    .string()
-    .min(1)
-    .max(usageV2RetentionPreviewCreateBodyPeriodMax)
-    .optional(),
-  gateway_log_storage_mode: zod
-    .enum(["off", "raw_050", "observe_100"])
-    .optional(),
+export const UsageV2RetentionPartialUpdateResponse = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.looseObject({}).optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
 });
 
 /**
- * POST /usage/v2/retention/update/: set a window (longer now; shorter
-after the grace, with ``confirm_days``) and/or the gateway log storage
-mode. Owner/Admin only; one billing change per org at a time.
+ * POST ``/usage/v2/retention/preview/`` — live incremental cost & shortening preview.
  */
-export const usageV2RetentionUpdateCreateBodyDaysMax = 3650;
 
-export const usageV2RetentionUpdateCreateBodyPeriodMax = 7;
+export const UsageV2RetentionPreviewCreateBody = zod.object({
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.looseObject({}).optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
+});
 
-export const usageV2RetentionUpdateCreateBodyConfirmDaysMax = 3650;
+/**
+ * POST ``/usage/v2/retention/update/`` — persist variable retention & log storage update.
+ */
 
 export const UsageV2RetentionUpdateCreateBody = zod.object({
-  data_type: zod
-    .enum(["traces", "gateway_logs", "eval_results", "simulation_recordings"])
-    .optional(),
-  days: zod
-    .number()
-    .min(1)
-    .max(usageV2RetentionUpdateCreateBodyDaysMax)
-    .optional(),
-  period: zod
-    .string()
-    .min(1)
-    .max(usageV2RetentionUpdateCreateBodyPeriodMax)
-    .optional(),
-  gateway_log_storage_mode: zod
-    .enum(["off", "raw_050", "observe_100"])
-    .optional(),
-  confirm_days: zod
-    .number()
-    .min(1)
-    .max(usageV2RetentionUpdateCreateBodyConfirmDaysMax)
-    .optional(),
+  data_type: zod.string().min(1).optional(),
+  stream: zod.string().min(1).optional(),
+  category: zod.string().min(1).optional(),
+  days: zod.number().min(1).optional(),
+  retention_days: zod.looseObject({}).optional(),
+  traces: zod.number().min(1).optional(),
+  gateway_logs: zod.number().min(1).optional(),
+  eval_results: zod.number().min(1).optional(),
+  simulation_recordings: zod.number().min(1).optional(),
+  sim_recordings: zod.number().min(1).optional(),
+  gateway_log_storage_mode: zod.string().min(1).optional(),
+  log_storage_mode: zod.string().min(1).optional(),
+  confirm_shortening: zod.boolean().optional(),
 });
 
 /**
@@ -193682,5 +193699,89 @@ export const WorkspaceConfigStateListResponse = zod.object({
         }),
       )
       .optional(),
+  }),
+});
+
+export const AgentccDecisionsModelsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    object: zod.string().min(1),
+    data: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        object: zod.string().min(1),
+        provider: zod
+          .string()
+          .min(1)
+          .describe(
+            "Provider key/name used by the gateway, not a database UUID.",
+          ),
+        format: zod.string().min(1),
+        pricing: zod
+          .object({
+            input_per_mtok: zod
+              .number()
+              .describe("USD per million input tokens."),
+            output_per_mtok: zod
+              .number()
+              .describe("USD per million output tokens."),
+          })
+          .optional()
+          .describe("Absent when the gateway has no price for the model."),
+      }),
+    ),
+  }),
+});
+
+/**
+ * Requests, errors and refusals per time bucket, under the list's own filters.
+ */
+export const agentccRequestLogsVolumeQueryTzMax = 64;
+
+export const AgentccRequestLogsVolumeQueryParams = zod.object({
+  start: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Window start; 24 hours before end by default."),
+  end: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Window end; now by default."),
+  granularity: zod
+    .enum(["minute", "hour", "day", "week", "month"])
+    .optional()
+    .describe("Bucket size; hour by default."),
+  tz: zod
+    .string()
+    .min(1)
+    .max(agentccRequestLogsVolumeQueryTzMax)
+    .optional()
+    .describe("IANA zone day buckets start in (the viewer's); UTC by default."),
+});
+
+export const AgentccRequestLogsVolumeResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    granularity: zod.string().min(1),
+    time_zone: zod
+      .string()
+      .min(1)
+      .describe("The zone day buckets start in: the tz asked for, or UTC."),
+    series: zod.array(
+      zod.object({
+        bucket: zod.iso.datetime({ offset: true }),
+        request_count: zod.number(),
+        error_count: zod
+          .number()
+          .describe(
+            "Errors in the bucket. A request the gateway refused is in refused_count, not here.",
+          ),
+        refused_count: zod
+          .number()
+          .describe(
+            "Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error.",
+          ),
+      }),
+    ),
   }),
 });
