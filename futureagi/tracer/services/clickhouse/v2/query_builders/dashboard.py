@@ -37,7 +37,11 @@ from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
     compile_span_attribute_row_predicate,
     compile_span_filter_plans,
 )
-from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
+from tracer.services.clickhouse.v2.adapter import (
+    _ENVIRONMENT_ATTR_KEYS,
+    _RELEASE_ATTR_KEYS,
+    CH_INSERT_COLUMNS,
+)
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     _append_v2_settings,
@@ -98,6 +102,8 @@ _EXACT_REPLAY_CANDIDATE_CTE = "dashboard_filter_candidate_identities"
 # compile against it — so it is packed on demand, never by default.
 _EXACT_REPLAY_OVERFLOW_COLUMN = "attributes_extra"
 _EXACT_REPLAY_OVERFLOW_TOKEN = "span_attributes_raw"
+_EXACT_REPLAY_ENVIRONMENT_ATTR_KEYS = _ENVIRONMENT_ATTR_KEYS
+_EXACT_REPLAY_RELEASE_ATTR_KEYS = _RELEASE_ATTR_KEYS
 _EXACT_REPLAY_UNPACKED_COLUMNS = frozenset(
     {
         "status_message",
@@ -342,6 +348,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         params: dict[str, object] | None,
         *,
         root_only: bool = False,
+        metric_name: str | None = None,
     ) -> str | None:
         """Narrow identities only; mutable conditions never constrain replay.
 
@@ -404,13 +411,20 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 )
         if not witnesses:
             return None
-        attribute_keys = self._exact_replay_attribute_keys(per_metric_filters)
+        env_rel_dims = self._exact_replay_environment_release_dimensions(
+            metric_name, per_metric_filters
+        )
+        attribute_keys = self._exact_replay_attribute_keys(
+            per_metric_filters,
+            env_rel_dims=env_rel_dims,
+        )
         if attribute_keys is None:
             return None
         witness = " AND ".join(f"({predicate})" for predicate in witnesses)
         packed = self._exact_replay_packed_columns(
             attribute_keys,
             overflow=self._exact_replay_reads_overflow_json(per_metric_filters),
+            env_rel_dims=env_rel_dims,
         )
         packed_sql = ",\n                        ".join(
             expression for _, expression in packed
@@ -552,9 +566,40 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         except UnsupportedFilterShapeError:
             return None
 
+    def _exact_replay_environment_release_dimensions(
+        self,
+        metric_name: str | None,
+        per_metric_filters: list[dict],
+    ) -> frozenset[str]:
+        """Return whichever of ``environment`` / ``release`` this query reads."""
+
+        dims: set[str] = set()
+        if metric_name and metric_name.lower() in {"environment", "release"}:
+            dims.add(metric_name.lower())
+        for breakdown in self.breakdowns:
+            if breakdown.get("type", "system_metric") != "system_metric":
+                continue
+            for raw_name in (breakdown.get("name"), breakdown.get("id")):
+                if raw_name and str(raw_name).lower() in {"environment", "release"}:
+                    dims.add(str(raw_name).lower())
+        for item in self.global_filters + (per_metric_filters or []):
+            item_type = item.get("metric_type") or item.get("type", "")
+            if item_type and item_type != "system_metric":
+                continue
+            for raw_name in (
+                item.get("metric_name"),
+                item.get("name"),
+                item.get("id"),
+            ):
+                if raw_name and str(raw_name).lower() in {"environment", "release"}:
+                    dims.add(str(raw_name).lower())
+        return frozenset(dims)
+
     def _exact_replay_attribute_keys(
         self,
         per_metric_filters: list[dict],
+        *,
+        env_rel_dims: frozenset[str] = frozenset(),
     ) -> tuple[str, ...] | None:
         """Every ``attrs_string`` key the outer statement can read, or None.
 
@@ -592,6 +637,10 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         metric_presence = getattr(self, "_exact_metric_presence", None)
         if metric_presence is not None:
             keys.append(metric_presence[1])
+        if "environment" in env_rel_dims:
+            keys.extend(_EXACT_REPLAY_ENVIRONMENT_ATTR_KEYS)
+        if "release" in env_rel_dims:
+            keys.extend(_EXACT_REPLAY_RELEASE_ATTR_KEYS)
         try:
             # This optimized source inlines keys into a Map expression below.
             # Arbitrary UTF-8 keys remain supported by the untouched FINAL
@@ -630,6 +679,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
         attribute_keys: tuple[str, ...],
         *,
         overflow: bool,
+        env_rel_dims: frozenset[str] = frozenset(),
     ) -> tuple[tuple[str, str], ...]:
         """The winner tuple: ``SELECT *`` minus identity minus fat payload.
 
@@ -655,7 +705,8 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
             if column in _EXACT_REPLAY_IDENTITY_COLUMNS:
                 continue
             if column in _EXACT_REPLAY_UNPACKED_COLUMNS and not (
-                overflow and column == _EXACT_REPLAY_OVERFLOW_COLUMN
+                (overflow and column == _EXACT_REPLAY_OVERFLOW_COLUMN)
+                or (env_rel_dims and column == "resource_attrs")
             ):
                 continue
             packed.append(
@@ -663,6 +714,9 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 if column == "attrs_string"
                 else (column, f"dashboard_candidate_source.{column}")
             )
+        for column in ("environment", "release"):
+            if column in env_rel_dims:
+                packed.append((column, f"dashboard_candidate_source.{column}"))
         return tuple(packed)
 
     def _spans_source(
@@ -689,6 +743,7 @@ class DashboardQueryBuilderV2(V2RewriteMixin, DashboardQueryBuilder):
                 alias,
                 params,
                 root_only=metric_name == "latency",
+                metric_name=metric_name,
             )
             if candidate_source is not None:
                 return candidate_source

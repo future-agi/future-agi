@@ -123,7 +123,11 @@ export function RunTrayDock({ sx }) {
         }}
       >
         <Iconify
-          icon={anyWaiting ? "solar:hourglass-linear" : "solar:hourglass-linear"}
+          icon={
+            anyWaiting
+              ? "solar:hourglass-line-linear"
+              : "solar:clock-circle-linear"
+          }
           width={14}
           sx={{
             color: anyWaiting ? "info.main" : "primary.main",
@@ -273,7 +277,11 @@ export default function RunTray() {
             })}
           >
             <Iconify
-              icon={waiting.length ? "solar:hourglass-linear" : "solar:hourglass-linear"}
+              icon={
+                waiting.length
+                  ? "solar:hourglass-line-linear"
+                  : "solar:clock-circle-linear"
+              }
               width={16}
               sx={{ color: waiting.length ? "info.main" : "primary.main" }}
             />

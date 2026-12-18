@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "gitea"
-version: "1.0.0"
+version: "1.0.1"
 name: "Gitea"
 description: "Manage Gitea self-hosted Git repositories, pull requests, issues, releases, and Actions runners."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.gitea.com/api/1.22/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-17"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.gitea.com/api/1.22/"

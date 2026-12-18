@@ -135,8 +135,15 @@ export const fieldsToProperties = (fields = []) =>
 /**
  * Category sidebar for the property picker. Fields in a single category get no
  * sidebar; several categories get one entry each (label from `categoryLabels`).
+ * `categoryIcons` ({ [key]: "solar:…" }, optional) gives an entry its own
+ * icon, as Tracing's categories have; "all" names the All entry. Without it
+ * every category shares one icon.
  */
-export const fieldsToCategories = (fields = [], categoryLabels = {}) => {
+export const fieldsToCategories = (
+  fields = [],
+  categoryLabels = {},
+  categoryIcons = {},
+) => {
   const keys = [];
   fields.forEach((field) => {
     const key = field.category || "system";
@@ -144,11 +151,15 @@ export const fieldsToCategories = (fields = [], categoryLabels = {}) => {
   });
   if (keys.length < 2) return [];
   return [
-    { key: "all", label: "All", icon: CATEGORY_ICONS.all },
+    {
+      key: "all",
+      label: "All",
+      icon: categoryIcons?.all || CATEGORY_ICONS.all,
+    },
     ...keys.map((key) => ({
       key,
-      label: categoryLabels[key] || key,
-      icon: CATEGORY_ICONS.default,
+      label: categoryLabels?.[key] || key,
+      icon: categoryIcons?.[key] || CATEGORY_ICONS.default,
     })),
   ];
 };
