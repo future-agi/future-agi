@@ -376,15 +376,20 @@ describe("Report header", () => {
       options,
     );
 
-  it("shows the unit as a chip in the hub", () => {
+  // The design's header has one unit chip; its lens and scope are the
+  // chip's tooltip, not text beside it.
+  it("shows the unit as one chip in the hub, its lens in the chip's tooltip", async () => {
     renderHeader({ hub: true });
     const unit = unitTitle(config.unit);
     const chip = screen.getByText(unit).closest(".MuiChip-root");
     expect(chip).not.toBeNull();
     const meta = screen.getByTestId("report-meta");
-    expect(meta.textContent.startsWith(unit)).toBe(false);
-    expect(meta).not.toHaveTextContent(`${unit} ·`);
-    expect(meta).toHaveTextContent("Usage");
+    expect(meta).not.toHaveTextContent(unit);
+    expect(meta).not.toHaveTextContent("Usage");
+    fireEvent.mouseOver(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /^What this report reads · Usage/,
+    );
   });
 
   it("keeps the unit in the meta line on the Observe page", () => {
@@ -535,5 +540,15 @@ describe("Edit report drawer", () => {
     renderDrawer();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(screen.queryByText("This run stays as it is.")).toBeNull();
+  });
+
+  // As the design warns under the question.
+  it("says a new question finds new categories", () => {
+    renderDrawer({ hub: true });
+    expect(
+      screen.getByText(
+        "Changing the question finds new categories on the next run.",
+      ),
+    ).toBeInTheDocument();
   });
 });

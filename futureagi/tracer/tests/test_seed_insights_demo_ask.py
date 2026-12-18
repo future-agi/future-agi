@@ -273,6 +273,19 @@ def test_two_completed_runs_are_saved_as_the_ask_page_saves_them(
     assert "Jev key" in out
 
 
+def test_the_runs_say_who_started_them(
+    organization, workspace, user, clickhouse, sampler
+):
+    """Seeded by organization (no --email), the runs name its owner as their
+    starter, so a run's header can say who started it."""
+    _seed(organization, workspace)
+    support = _project_ids(organization, workspace)["support"]
+    for task_id in _tasks(support).values():
+        run = InstantEvalRun.objects.get(eval_task_id=task_id)
+        assert run.created_by_id == user.id
+    assert demo_ask.run_starter(organization, user) is user
+
+
 def test_answers_follow_each_sampled_sessions_own_reading(
     organization, workspace, clickhouse, sampler
 ):

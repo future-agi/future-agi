@@ -12,6 +12,16 @@ import SetupTopics from "./customize/SetupTopics";
 import TopicsSettingsDrawer from "./customize/TopicsSettingsDrawer";
 
 const LiveDashboard = lazy(() => import("./LiveDashboard"));
+// Live Topics could not be read, with a retry.
+const unavailable = (onRetry) => (
+  <Alert
+    severity="warning"
+    sx={{ m: 3 }}
+    action={<Button onClick={onRetry}>Retry</Button>}
+  >
+    Live Topics unavailable
+  </Alert>
+);
 const pending = (
   <Skeleton
     variant="rounded"
@@ -26,7 +36,11 @@ const pending = (
 // what Topics would find and how to set it up. A project that is not live
 // but has a report keeps the report-based view (`children`), with a way to
 // set up live Topics.
-export default function LiveBoundary({ projectId, children }) {
+//
+// `preview` (?state=loading|error|empty) shows live Topics' own states: its
+// loading placeholder, its error, or the setup page a project without Topics
+// opens on, read-only (a preview starts nothing).
+export default function LiveBoundary({ projectId, children, preview = null }) {
   const [settings, setSettings] = useState(false);
   // Settings' "+ Add grouping" opens the New grouping drawer on the page.
   const [adding, setAdding] = useState(false);
@@ -73,7 +87,17 @@ export default function LiveBoundary({ projectId, children }) {
       },
       { replace: true },
     );
+  if (preview === "loading") return pending;
+  if (preview === "error") return unavailable(() => config.refetch());
   if (config.isLoading || (checkReports && reports.isLoading)) return pending;
+  if (preview === "empty")
+    return (
+      <SetupTopics
+        projectId={projectId}
+        config={item?.project_id === projectId ? item : {}}
+        canWrite={false}
+      />
+    );
   // A live selection never falls through to report data on its own.
   if (filtered && (!active || config.isError || item?.project_id !== projectId))
     return (
@@ -94,15 +118,7 @@ export default function LiveBoundary({ projectId, children }) {
     // project's settings on error. An active project keeps an explicit retry.
     if (!active && [403, 404].includes(errorStatus(config.error)))
       return children;
-    return (
-      <Alert
-        severity="warning"
-        sx={{ m: 3 }}
-        action={<Button onClick={() => config.refetch()}>Retry</Button>}
-      >
-        Live Topics unavailable
-      </Alert>
-    );
+    return unavailable(() => config.refetch());
   }
   return (
     <>
@@ -168,4 +184,5 @@ export default function LiveBoundary({ projectId, children }) {
 LiveBoundary.propTypes = {
   projectId: PropTypes.string.isRequired,
   children: PropTypes.node.isRequired,
+  preview: PropTypes.oneOf(["loading", "error", "empty"]),
 };

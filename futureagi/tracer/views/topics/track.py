@@ -92,6 +92,8 @@ except ImportError:
     start_resort = None
 
 TRACKS_PER_HOUR = 60
+# The lens's catch-all topic, as Topics names it (services/topics/analytics).
+OTHER_LABEL = "Other"
 # What an Ask answer is when it isn't one: the row failed or was skipped.
 NOT_ANSWERS = ("__error__", "__skipped__")
 # A source's units read to find the topic that already counts them.
@@ -271,9 +273,18 @@ def _unit_ids(project, source: dict) -> list[str]:
     return list(dict.fromkeys(_canonical(row) for row in rows if row))
 
 
+def _is_catch_all(topic: Topic) -> bool:
+    """The lens's catch-all ("Other", any case), as Topics names it. It
+    counts what no topic holds yet, so a group found inside it is new, not
+    already a topic."""
+    return str(topic.name or "").strip().casefold() == OTHER_LABEL.casefold()
+
+
 def _dominant_topic(project, lens: str, unit_ids: list[str]) -> Topic | None:
     """The open topic of the lens that most of these units are sorted into:
-    at least MATCH_MIN_UNITS of them and MATCH_SHARE of the sorted ones."""
+    at least MATCH_MIN_UNITS of them and MATCH_SHARE of the sorted ones.
+    Never the catch-all: units most of which sit in Other are what Other
+    promises to turn into new topics."""
     if topic_store is None or not unit_ids:
         return None
     by_unit = topic_store.topics_for_units(project, unit_ids, [lens]) or {}
@@ -304,6 +315,8 @@ def _dominant_topic(project, lens: str, unit_ids: list[str]) -> Topic | None:
     if topic is None:
         return None
     live = _resolve(topic)
+    if _is_catch_all(live):
+        return None
     return live if live.status in OPEN_TOPICS else None
 
 

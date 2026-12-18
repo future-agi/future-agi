@@ -184,7 +184,7 @@ export default function EditDrawer({
               multiline
               minRows={2}
               InputLabelProps={{ shrink: true }}
-              helperText="The report's heading and what its summary answers"
+              helperText="Changing the question finds new categories on the next run."
             />
             <Stack direction="row" spacing={1.5}>
               <TextField

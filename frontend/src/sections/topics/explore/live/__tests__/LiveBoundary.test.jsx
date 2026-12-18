@@ -1,6 +1,12 @@
 import React from "react";
 import { beforeEach, describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -51,7 +57,7 @@ const location = () => screen.getByTestId("location").textContent;
 // Whether Topics was turned on: the enable call, not a preview's.
 const enabled = () =>
   state.post.mock.calls.some(([url]) => url.endsWith("/setup/enable/"));
-const setup = (entry = "/") => {
+const setup = (entry = "/", preview = null) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, retryDelay: 0 } },
   });
@@ -59,7 +65,7 @@ const setup = (entry = "/") => {
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={[entry]}>
-          <LiveBoundary projectId="one">
+          <LiveBoundary projectId="one" preview={preview}>
             <div>Saved report data</div>
           </LiveBoundary>
           <LocationProbe />
@@ -203,6 +209,24 @@ describe("Topics first visit", () => {
     setup();
     expect(await screen.findByText("Saved report data")).toBeVisible();
     expect(screen.queryByText("Set up live Topics")).toBeNull();
+  });
+  // ?state= on a live project previews live Topics' own states, never the
+  // report-based view with its Run report.
+  it("previews live Topics' own empty, loading and error states", async () => {
+    state.config = { ...state.config, status: "live" };
+    const view = setup("/?state=empty", "empty");
+    expect(await screen.findByText(/Ask an admin/)).toBeVisible();
+    expect(screen.queryByText("Saved report data")).toBeNull();
+    expect(screen.queryByText("Run report")).toBeNull();
+    // A preview starts nothing.
+    expect(state.post).not.toHaveBeenCalled();
+    view.unmount();
+    setup("/?state=loading", "loading");
+    expect(screen.getByLabelText("Loading live Topics")).toBeInTheDocument();
+    cleanup();
+    setup("/?state=error", "error");
+    expect(screen.getByText("Live Topics unavailable")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   });
   it("keeps a viewer out of setup and shows no fabricated sample", async () => {
     state.canWrite = false;

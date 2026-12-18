@@ -399,6 +399,27 @@ def _window_item(start: datetime, end: datetime) -> dict:
 
 
 # ── The runs ────────────────────────────────────────────────────────────────
+def run_starter(organization, user):
+    """Who the seeded runs say started them: the user the seed was run for
+    (--email), else the organization's first active owner, so a run's
+    header can say "Started by …" as a run asked in the app does. None
+    when the organization has no active owner."""
+    if user is not None:
+        return user
+    from accounts.models.user import User
+    from tfc.constants.roles import OrganizationRoles
+
+    return (
+        User.objects.filter(
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+            is_active=True,
+        )
+        .order_by("created_at")
+        .first()
+    )
+
+
 def seed_asks(plans: list[Plan], timeline: seed.Timeline, user) -> list[str]:
     """Writes both Ask runs on the spanned sessions project, then the rest
     (``seed_more_asks``), all or nothing, and returns a line for each.

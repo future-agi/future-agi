@@ -4472,6 +4472,7 @@ class Command(BaseCommand):
         note = align_cause(support.project, prompt)
         if note:
             self.stdout.write(note)
-        for line in demo_ask.seed_asks(plans, timeline, user):
+        starter = demo_ask.run_starter(organization, user)
+        for line in demo_ask.seed_asks(plans, timeline, starter):
             self.stdout.write(line)
         self.stdout.write(demo_ask.KEY_NOTE)

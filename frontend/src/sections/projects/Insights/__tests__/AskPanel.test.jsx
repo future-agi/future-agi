@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -72,5 +72,18 @@ describe("the suggested questions", () => {
     expect(
       screen.getByRole("button", { name: "Which users are hit hardest?" }),
     ).toHaveStyle({ borderRadius: "6px" });
+  });
+});
+
+describe("the composer", () => {
+  // As the design's composer says: the answers come from the report alone.
+  it("says its answers come from this report only", async () => {
+    renderPanel(true);
+    fireEvent.mouseOver(
+      screen.getByRole("img", { name: "Where answers come from" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Answered from this report only. To check one thing in every session, use the Ask tab.",
+    );
   });
 });

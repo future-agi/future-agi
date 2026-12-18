@@ -10,8 +10,8 @@ import {
 /**
  * The hub's own "Auto refresh (10s)" switch: the same setting as Observe's
  * header (one `autoRefresh` in local storage), so Topics' counts update
- * every 10 seconds while it is on, here and on Observe. Turning it on says
- * so in a toast.
+ * every 10 seconds while it is on, here and on Observe. Turning it on or off
+ * says so in a toast.
  */
 export default function HubAutoRefresh() {
   const [on, setOn] = useState(isObserveAutoRefreshOn);
@@ -34,10 +34,13 @@ export default function HubAutoRefresh() {
     window.dispatchEvent(
       new StorageEvent("storage", { key: AUTO_REFRESH_KEY }),
     );
-    if (next)
-      enqueueSnackbar("Topic counts update every 10 seconds", {
-        variant: "info",
-      });
+    // Both ways, as the design says it.
+    enqueueSnackbar(
+      next
+        ? "Auto refresh on. Topic counts update every 10 seconds."
+        : "Auto refresh off",
+      { variant: "info" },
+    );
   };
   return (
     <Tooltip
@@ -51,7 +54,15 @@ export default function HubAutoRefresh() {
     >
       <FormControlLabel
         sx={{ mr: 0, ml: 0, gap: 0.5 }}
-        control={<Switch size="small" checked={on} onChange={toggle} />}
+        control={
+          <Switch
+            size="small"
+            checked={on}
+            onChange={toggle}
+            // A switch, read as one: on or off.
+            inputProps={{ role: "switch", "aria-checked": on }}
+          />
+        }
         label={
           <Typography variant="s1" sx={{ whiteSpace: "nowrap" }}>
             Auto refresh (10s)
