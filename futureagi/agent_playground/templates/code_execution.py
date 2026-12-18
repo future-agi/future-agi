@@ -5,7 +5,9 @@ from django.conf import settings
 from agent_playground.templates._registry import TemplateDefinition, register_template
 
 CODE_EXECUTION_TEMPLATE_NAME: Final = "code_execution"
-CODE_LANGUAGES: Final = ("python", "javascript")
+# Language -> display name; the single list of supported languages.
+CODE_LANGUAGE_LABELS: Final = {"python": "Python", "javascript": "JavaScript"}
+CODE_LANGUAGES: Final = tuple(CODE_LANGUAGE_LABELS)
 CODE_OUTPUT_KEY: Final = "result"
 MAX_CODE_CHARS: Final = 100_000
 CODE_NODE_DISABLED_MESSAGE: Final = (
