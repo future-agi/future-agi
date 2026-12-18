@@ -19428,6 +19428,8 @@ export const McpOauthAuthorizeListResponse = zod.object({
         enabled: zod.boolean().optional(),
       }),
     ),
+    code_challenge: zod.string().optional(),
+    code_challenge_method: zod.string().optional(),
   }),
 });
 
@@ -19437,6 +19439,9 @@ export const McpOauthAuthorizeListResponse = zod.object({
 
 export const mcpOauthConsentCreateBodyApprovedDefault = false;
 export const mcpOauthConsentCreateBodySelectedGroupsDefault = [];
+export const mcpOauthConsentCreateBodyCodeChallengeMax = 128;
+
+export const mcpOauthConsentCreateBodyCodeChallengeMethodMax = 16;
 
 export const McpOauthConsentCreateBody = zod.object({
   client_id: zod.string().min(1),
@@ -19446,6 +19451,14 @@ export const McpOauthConsentCreateBody = zod.object({
   selected_groups: zod
     .array(zod.string().min(1))
     .default(mcpOauthConsentCreateBodySelectedGroupsDefault),
+  code_challenge: zod
+    .string()
+    .max(mcpOauthConsentCreateBodyCodeChallengeMax)
+    .optional(),
+  code_challenge_method: zod
+    .string()
+    .max(mcpOauthConsentCreateBodyCodeChallengeMethodMax)
+    .optional(),
 });
 
 export const mcpOauthConsentCreateResponseStatusDefault = true;
@@ -19461,6 +19474,8 @@ export const McpOauthConsentCreateResponse = zod.object({
  * POST /mcp/oauth/token/ — Exchange code or refresh token for access token.
  */
 
+export const mcpOauthTokenCreateBodyCodeVerifierMax = 128;
+
 export const McpOauthTokenCreateBody = zod.object({
   grant_type: zod.enum(["authorization_code", "refresh_token"]),
   code: zod.string().min(1).optional(),
@@ -19468,6 +19483,10 @@ export const McpOauthTokenCreateBody = zod.object({
   client_id: zod.string().min(1),
   client_secret: zod.string().min(1),
   redirect_uri: zod.string().min(1).optional(),
+  code_verifier: zod
+    .string()
+    .max(mcpOauthTokenCreateBodyCodeVerifierMax)
+    .optional(),
 });
 
 export const McpOauthTokenCreateResponse = zod.object({

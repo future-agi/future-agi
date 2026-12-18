@@ -10712,6 +10712,8 @@ export interface MCPOAuthAuthorizeResponseResultApi {
   redirect_uri: string;
   state: string;
   available_groups: MCPToolGroupChoiceApi[];
+  code_challenge?: string;
+  code_challenge_method?: string;
 }
 
 export interface MCPOAuthAuthorizeResponseApi {
@@ -10727,6 +10729,10 @@ export interface MCPOAuthConsentRequestApi {
   state?: string;
   approved?: boolean;
   selected_groups?: string[];
+  /** @maxLength 128 */
+  code_challenge?: string;
+  /** @maxLength 16 */
+  code_challenge_method?: string;
 }
 
 export type MCPOAuthTokenRequestApiGrantType =
@@ -10749,6 +10755,8 @@ export interface MCPOAuthTokenRequestApi {
   client_secret: string;
   /** @minLength 1 */
   redirect_uri?: string;
+  /** @maxLength 128 */
+  code_verifier?: string;
 }
 
 export type MCPOAuthTokenResponseApiTokenType =

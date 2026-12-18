@@ -481,8 +481,16 @@ describe("EvalPickerCreateNew — simulation source forwarding", () => {
   it("forwards sourceId and sourceColumns to SimulationTestMode so runs without executions keep declared mapping options", () => {
     capturedProps.simulation = null;
     const declaredColumns = [
-      { field: "call.transcript", headerName: "call.transcript", dataType: "text" },
-      { field: "call.agent_prompt", headerName: "call.agent_prompt", dataType: "text" },
+      {
+        field: "call.transcript",
+        headerName: "call.transcript",
+        dataType: "text",
+      },
+      {
+        field: "call.agent_prompt",
+        headerName: "call.agent_prompt",
+        dataType: "text",
+      },
     ];
     renderWithSource("simulation", {
       sourceId: "run-test-empty-1",

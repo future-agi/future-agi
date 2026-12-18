@@ -320,7 +320,9 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
       const kind = params.column_config_only ? "columns" : "page";
       if (kind === "columns") {
         return Promise.resolve({
-          data: { result: { column_config: COLUMNS, is_processing_data: false } },
+          data: {
+            result: { column_config: COLUMNS, is_processing_data: false },
+          },
         });
       }
       return Promise.resolve({

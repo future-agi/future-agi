@@ -191921,6 +191921,14 @@
                     "items": {
                         "$ref": "#/definitions/MCPToolGroupChoice"
                     }
+                },
+                "code_challenge": {
+                    "title": "Code challenge",
+                    "type": "string"
+                },
+                "code_challenge_method": {
+                    "title": "Code challenge method",
+                    "type": "string"
                 }
             }
         },
@@ -191973,6 +191981,16 @@
                         "minLength": 1
                     },
                     "default": []
+                },
+                "code_challenge": {
+                    "title": "Code challenge",
+                    "type": "string",
+                    "maxLength": 128
+                },
+                "code_challenge_method": {
+                    "title": "Code challenge method",
+                    "type": "string",
+                    "maxLength": 16
                 }
             }
         },
@@ -192016,6 +192034,11 @@
                     "title": "Redirect uri",
                     "type": "string",
                     "minLength": 1
+                },
+                "code_verifier": {
+                    "title": "Code verifier",
+                    "type": "string",
+                    "maxLength": 128
                 }
             }
         },
