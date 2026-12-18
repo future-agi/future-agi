@@ -87,6 +87,25 @@ services:
           cpus: "1"
     restart: unless-stopped
 
+  omega-console-volume-init:
+    # Prepares the named `omega_console_static` volume so the non-root
+    # `omega-console-bundle` (uid 1000 / `node`) can unpack into `/out` and
+    # `omega-gateway` (uid 1000 / `node`) can read it read-only.
+    image: alpine:3.21
+    profiles: ["omega-console-bundle"]
+    user: "0:0"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - chown -R 1000:1000 /out && chmod -R u+rwX /out && chmod 0755 /out
+    volumes:
+      - omega_console_static:/out
+    restart: "no"
+
   omega-console-bundle:
     # Optional one-shot init container that unpacks a prebuilt Omega Console
     # static bundle image (`omega-console-static`) into the `omega_console_static`
@@ -94,8 +113,11 @@ services:
     # Enable with `--profile omega-console-bundle` and set OMEGA_CONSOLE_STATIC_IMAGE
     # to your registry reference (or set OMEGA_CONSOLE_STATIC_DIR to bind-mount a
     # local build instead).
-    image: ${OMEGA_CONSOLE_STATIC_IMAGE:-futureagi/omega-console-static:latest}
+    image: ${OMEGA_CONSOLE_STATIC_IMAGE:-futureagi/omega-console-static:local}
     profiles: ["omega-console-bundle"]
+    depends_on:
+      omega-console-volume-init:
+        condition: service_completed_successfully
     environment:
       OMEGA_CONSOLE_TARGET_DIR: /out
     volumes:
