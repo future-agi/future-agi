@@ -27,8 +27,14 @@ class _FakeQuerySet:
 
 
 def test_hosted_attempt_log_lines_redacts_call_log_entry_bodies(monkeypatch) -> None:
-    token = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-    bearer = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue12345"
+    token = "-".join(["sk", "ant", "api03", "A" * 40])
+    bearer = ".".join(
+        [
+            "eyJ" + "hbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "eyJ" + "zdWIiOiIxMjM0NTY3ODkwIn0",
+            "sig12345",
+        ]
+    )
     raw_body = f"Authorization: Bearer {bearer} api_key={token}"
     expected_redacted = redact_log_text(raw_body)
     assert token not in expected_redacted
@@ -73,7 +79,10 @@ def test_hosted_attempt_log_lines_falls_back_when_no_call_log_entries(
 ) -> None:
     filter_mock = MagicMock(return_value=_FakeQuerySet([]))
     monkeypatch.setattr(rl_ui.CallLogEntry.objects, "filter", filter_mock)
-    fallback = ([{"at": "12:00:00.000", "level": "info", "text": "sandbox line"}], True)
+    fallback = (
+        [{"at": "12:00:00.000", "level": "info", "text": "sandbox line"}],
+        True,
+    )
     monkeypatch.setattr(rl_ui, "_hosted_sandbox_log_lines", lambda _exec: fallback)
 
     execution: Any = SimpleNamespace(call_execution_id=uuid.uuid4())
