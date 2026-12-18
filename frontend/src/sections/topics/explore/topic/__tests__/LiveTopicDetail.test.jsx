@@ -2137,6 +2137,18 @@ describe("live topic scope controls", () => {
     );
   });
 
+  it("ends a new window on the next whole hour, so a repeat read is the server's copy", () => {
+    clockAt("2026-12-17T10:20:31.250Z");
+    mount();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Time range: Past 14D" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Past 7D" }));
+    const next = search();
+    expect(next.get("end")).toBe("2026-12-17T11:00:00.000Z");
+    expect(next.get("start")).toBe("2026-12-10T11:00:00.000Z");
+  });
+
   it("drops the list's goal when the window moves, as it was set for the old one", () => {
     mount({ goal: 0.9 });
     expect(h.plan.mock.calls.at(-1)[0].goal).toBe(0.9);
