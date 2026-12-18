@@ -133,11 +133,19 @@ def _short_marker(name: str) -> str:
     return name
 
 
-def _period_words(window) -> tuple[str, str]:
+def _period_words(window, compared: dict | None = None) -> tuple[str, str]:
+    """(this period, the period before) in words. A compare longer than the
+    window (the 30 days before a week) is named for what its counts are: a
+    stretch as long as this one, read off the 30 days before."""
     days = (window[1] - window[0]).total_seconds() / 86400
+    longer = analytics.count_scale(compared) != 1
     if 6.5 <= days <= 7.5:
-        return "this week", "the week before"
-    return "this period", "the period before"
+        return "this week", (
+            "a week in the 30 days before" if longer else "the week before"
+        )
+    return "this period", (
+        "as long in the 30 days before" if longer else "the period before"
+    )
 
 
 # ── Goals (overview.js:607-678) ─────────────────────────────────────────────
@@ -564,10 +572,23 @@ def _cards_body(
     # A worse change is a drop where higher is better, else a rise.
     move = "drop" if hib else "rise"
     start, end = window
-    this_period, period_before = _period_words(window)
-    store = _store()
 
-    context: dict[str, Any] = {"config": config, "stamp": stamp}
+    # The window's units and the measure over them, read once and kept beside
+    # the Topics list's (whose read is the same).
+    totals = analytics.window_totals(
+        project,
+        lens,
+        unit,
+        window,
+        unit_ids,
+        analytics.resolved_measure(project, measure_id, window),
+        stamp=stamp,
+    )
+    context: dict[str, Any] = {
+        "config": config,
+        "stamp": stamp,
+        "matched": totals["matched"],
+    }
     rows = analytics.topic_rows(
         project,
         lens,
@@ -583,6 +604,7 @@ def _cards_body(
     now, prev = context["now"], context["prev"]
     compared = context["compare"]
     agg_measure = context["agg_measure"]
+    this_period, period_before = _period_words(window, compared)
     by_id = {row["id"]: row for row in rows}
     topics = {
         str(t.id): t for t in Topic.objects.filter(project=project, id__in=list(by_id))
@@ -593,9 +615,8 @@ def _cards_body(
         tid for tid, t in topics.items() if getattr(t, "expected_handoff", False)
     }
 
-    facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
-    total = context.get("matched") or facts.count()
-    average = measures.value(agg_measure, facts) if agg_measure else None
+    total = totals["matched"]
+    average = totals["measure"] if agg_measure else None
     days = max(1.0, (end - start).total_seconds() / 86400)
     prev_days = days
     if compared["start"] is not None:
@@ -609,7 +630,11 @@ def _cards_body(
     goal_before = (
         f"before {compared_marker['name']}"
         if isinstance(compared_marker, dict) and compared_marker.get("name")
-        else f"of {period_before}"
+        else (
+            "of the 30 days before"
+            if analytics.count_scale(compared) != 1
+            else f"of {period_before}"
+        )
     )
 
     span = (end - timedelta(days=analytics.DAILY_DAYS), end)
@@ -918,11 +943,16 @@ def _cards_body(
                 volume=False,
             )
 
-    # Volume: the biggest change in units.
+    # Volume: the biggest change in units. A compare longer than the window
+    # (the 30 days before a week) is counted at the window's length.
+    scale = analytics.count_scale(compared)
     volume = []
     for tid in by_id:
-        n, n0 = n_of(tid), n_of(tid, prev)
-        if n0 < VOLUME_MIN_PREV:
+        n, n0_raw = n_of(tid), n_of(tid, prev)
+        if n0_raw < VOLUME_MIN_PREV:
+            continue
+        n0 = round(n0_raw * scale) if scale != 1 else n0_raw
+        if not n0:
             continue
         r = (n - n0) / n0
         if abs(r) >= VOLUME_CHANGE:

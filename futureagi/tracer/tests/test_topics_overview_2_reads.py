@@ -24,7 +24,13 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from tracer.models.topics import Topic, TopicStatus
-from tracer.services.topics import analytics, changes, store, topic_detail
+from tracer.services.topics import (
+    analytics,
+    changes,
+    measures,
+    store,
+    topic_detail,
+)
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -502,16 +508,54 @@ def test_a_new_order_is_read_from_the_copy(world):
     ]
 
 
-def test_a_new_measure_reads_its_rows_and_keeps_the_users(world):
+def test_a_switch_between_outcome_rates_reads_nothing_new(world):
     first = by_name(overview(world))
     with CaptureQueriesContext(connection) as switched:
-        rows = by_name(overview(world, measure="escalation_rate"))
+        result = overview(world, measure="escalation_rate")
+    rows = by_name(result)
 
+    # Only the newest read (which names the copy) and the measures' sample:
+    # the counts every outcome rate is read off are already kept.
+    assert fact_reads(switched) <= 2
     assert distinct_reads(switched) == 0
     assert {name: row["users"] for name, row in rows.items()} == {
         name: row["users"] for name, row in first.items()
     }
+    # Refunds: 1 of 6 escalated this week, 0 of 4 the week before.
     assert rows["Refunds"]["measure"]["value"] == pytest.approx(1 / 6)
+    assert rows["Refunds"]["measure"]["previous"] == pytest.approx(0.0)
+    # The totals: 2 escalated of 16 (Refunds, Old billing), 0 of 7 before.
+    assert result["totals"]["measure"]["value"] == pytest.approx(2 / 16)
+    assert result["totals"]["measure"]["previous"] == pytest.approx(0.0)
+
+
+def test_a_derived_rate_reads_as_the_measures_own_aggregates_do(world):
+    # The same numbers as a read of the measure's own aggregates, for a
+    # topic and for the window's units.
+    project, refunds = world["project"], world["refunds"]
+    asg = store.assignments(project, "want", window=WINDOW).filter(
+        topic_id=refunds.id
+    )
+    facts = store.facts(project, unit="sessions", window=WINDOW)
+    for measure in ("resolution_rate", "ended_badly", "signal_reasked"):
+        groups = analytics.topic_aggregates(
+            project, "want", window=WINDOW, unit_ids=None, measure_id=measure
+        )
+        own = asg.order_by().aggregate(**measures.aggregates(measure, "fact__"))
+        assert groups[str(refunds.id)]["value"] == pytest.approx(
+            measures.from_aggregates(measure, own)
+        )
+        assert analytics.measure_over(facts, measure) == pytest.approx(
+            measures.value(measure, facts)
+        )
+
+
+def test_which_rates_are_read_off_the_shared_counts():
+    assert analytics.derived_parts("resolution_rate") == ("o_resolved",)
+    assert analytics.derived_parts("ended_badly") == ("o_escalated", "o_unresolved")
+    assert analytics.derived_parts("signal_reasked") == ("s_reasked",)
+    for measure in ("cost_per_session", "latency_p95", "error_share", None):
+        assert analytics.derived_parts(measure) is None
 
 
 def test_the_change_cards_reuse_the_lists_grouped_reads(world):

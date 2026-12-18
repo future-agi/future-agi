@@ -370,6 +370,55 @@ def _annotations(measure_id: str | None, with_users: bool = True) -> dict:
     return annotations
 
 
+def derived_parts(measure_id: str | None) -> tuple[str, ...] | None:
+    """The counts a rate measure is the share of, when every grouped read
+    already holds them: the outcome buckets of an outcome rate (Resolution
+    rate is ``o_resolved``), or the signal of a behaviour rate, each out of
+    every unit. None for any other measure (it is read by itself). A switch
+    between these measures then reads nothing new, with the same numbers:
+    the counts are the same CASE sums over the same rows."""
+    if not measure_id:
+        return None
+    if measure_id in measures.SIGNAL_OF:
+        return (f"s_{measures.SIGNAL_OF[measure_id]}",)
+    outcomes = set(measures.RATE_OUTCOMES.get(measure_id) or ())
+    if not outcomes:
+        return None
+    parts = tuple(
+        f"o_{bucket}"
+        for bucket, members in measures.OUTCOME_BUCKETS.items()
+        if set(members) <= outcomes
+    )
+    covered = {
+        outcome for part in parts for outcome in measures.OUTCOME_BUCKETS[part[2:]]
+    }
+    return parts if covered == outcomes else None
+
+
+def _rate_counts(prefix: str) -> dict:
+    """The outcome buckets and signals every derivable rate reads."""
+    counts = {
+        f"o_{bucket}": measures.count_if(
+            Q(**{f"{prefix}outcome__in": list(outcomes)})
+        )
+        for bucket, outcomes in measures.OUTCOME_BUCKETS.items()
+    }
+    for signal in SIGNAL_KEYS:
+        counts[f"s_{signal}"] = measures.count_if(measures.signal_q(prefix, signal))
+    return counts
+
+
+def _derive(rows, measure_id: str | None, units: str = "n") -> None:
+    """Puts a derivable rate's ``m_k``/``m_n`` on each grouped row, from its
+    counts (``derived_parts``)."""
+    parts = derived_parts(measure_id)
+    if parts is None:
+        return
+    for row in rows:
+        row["m_k"] = sum(int(row.get(part) or 0) for part in parts)
+        row["m_n"] = int(row.get(units) or 0)
+
+
 ADDITIVE = (
     "n",
     "users",
@@ -456,12 +505,15 @@ def topic_aggregates(
         "ids": ids_digest(unit_ids),
         "topics": sorted(str(t) for t in topic_ids) if topic_ids else None,
     }
+    # An outcome or behaviour rate is read off the counts every grouped read
+    # holds, so the rows are the same for all of them.
+    read_measure = None if derived_parts(measure_id) else measure_id
 
     def grouped() -> list[dict]:
         return list(
             qs.order_by()
             .values("topic_id")
-            .annotate(**_annotations(measure_id, with_users=False))
+            .annotate(**_annotations(read_measure, with_users=False))
         )
 
     def users() -> dict:
@@ -475,7 +527,7 @@ def topic_aggregates(
             "rows",
             project,
             lens,
-            {**request, "measure": measure_id},
+            {**request, "measure": read_measure},
             grouped,
             stamp=_stamp,
         )
@@ -487,6 +539,7 @@ def topic_aggregates(
     if with_users:
         for row in rows:
             row["users"] = found_users.get(row["topic_id"], 0)
+    _derive(rows, measure_id)
     raw_ids = [r["topic_id"] for r in rows if r["topic_id"] is not None]
     alias = _merge_targets(project, lens, raw_ids)
     hidden = _hidden(project, [alias.get(str(t), str(t)) for t in raw_ids])
@@ -1096,6 +1149,16 @@ def _cache_key(project, lens, payload, last_sorted_at) -> str:
     return f"{OVERVIEW_CACHE_PREFIX}:{project.id}:{lens}:{digest}:{last_sorted_at}"
 
 
+def measure_over(facts, agg_measure: str) -> float | None:
+    """``measures.value`` over a queryset of facts; a derivable rate is read
+    off the same counts the totals read (``derived_parts``)."""
+    if not derived_parts(agg_measure):
+        return measures.value(agg_measure, facts)
+    row = facts.order_by().aggregate(_units=Count("id"), **_rate_counts(""))
+    _derive([row], agg_measure, units="_units")
+    return measures.from_aggregates(agg_measure, row)
+
+
 def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
     """One read of the window's facts for the overview's totals: how many
     units, the measure over all of them, the units the falls-short lens
@@ -1104,7 +1167,9 @@ def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
     gave, in one pass."""
     count_if = measures.count_if
     annotations: dict = {"_units": Count("id")}
-    if agg_measure:
+    if derived_parts(agg_measure):
+        annotations.update(_rate_counts(""))
+    elif agg_measure:
         annotations.update(measures.aggregates(agg_measure, ""))
     if lens == "short":
         annotations["_clean"] = count_if(Q(lens_readings__short__answer=""))
@@ -1112,12 +1177,60 @@ def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
         for feeling in FEELING_KEYS:
             annotations[f"_feel_{feeling}"] = count_if(Q(feeling=feeling))
     row = facts.order_by().aggregate(**annotations)
+    _derive([row], agg_measure, units="_units")
     return {
         "matched": int(row.get("_units") or 0),
         "measure": measures.from_aggregates(agg_measure, row) if agg_measure else None,
         "clean": int(row.get("_clean") or 0),
         "feelings": {f: int(row.get(f"_feel_{f}") or 0) for f in FEELING_KEYS},
+        # The counts a derivable rate is read off, so a copy serves them all.
+        "counts": {
+            key: int(row.get(key) or 0)
+            for key in _rate_counts("")
+            if derived_parts(agg_measure)
+        },
     }
+
+
+def _totals_measure(totals: dict, agg_measure: str) -> float | None:
+    """A derivable rate over the totals' counts (``_fact_totals``)."""
+    row = {**(totals.get("counts") or {}), "_units": totals.get("matched") or 0}
+    _derive([row], agg_measure, units="_units")
+    return measures.from_aggregates(agg_measure, row)
+
+
+def window_totals(
+    project, lens, unit, window, unit_ids, agg_measure, *, stamp=None
+) -> dict:
+    """``_fact_totals`` over the window's units, kept (``shared_read``) for
+    the Topics list and its change cards; the derivable rates share one
+    read."""
+    facts = _store().facts(project, unit=unit, window=window, unit_ids=unit_ids)
+    derivable = bool(derived_parts(agg_measure))
+
+    def compute():
+        return _fact_totals(facts, agg_measure, lens)
+
+    if stamp is None:
+        totals = compute()
+    else:
+        totals = shared_read(
+            "totals",
+            project,
+            lens,
+            {
+                "window": [_iso(window[0]), _iso(window[1])],
+                "ids": ids_digest(unit_ids),
+                "unit": unit,
+                "measure": "rate-counts" if derivable else agg_measure,
+            },
+            compute,
+            stamp=stamp,
+        )
+    if derivable:
+        # The copy may hold another derivable rate's total: read this one.
+        totals = {**totals, "measure": _totals_measure(totals, agg_measure)}
+    return totals
 
 
 def overview(
@@ -1225,9 +1338,16 @@ def _overview_body(
     store = _store()
     config = _config(project)
     unit = _unit(config)
-    facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
     agg_measure = resolved_measure(project, measure_id, window)
-    totals = _fact_totals(facts, agg_measure, lens)
+
+    def shared(kind: str, payload: dict, compute):
+        if stamp is None:
+            return compute()
+        return shared_read(kind, project, lens, payload, compute, stamp=stamp)
+
+    totals = window_totals(
+        project, lens, unit, window, unit_ids, agg_measure, stamp=stamp
+    )
     matched = totals["matched"]
     all_units = (
         matched
@@ -1270,10 +1390,36 @@ def _overview_body(
             prior_ids = _prev_unit_ids(project, config, filters, prior)
             if prior_ids is None:
                 prior_ids = set()
-        total_prev = measures.value(
-            agg_measure,
-            store.facts(project, unit=unit, window=prior, unit_ids=prior_ids),
+        prior_facts = store.facts(
+            project, unit=unit, window=prior, unit_ids=prior_ids
         )
+        if derived_parts(agg_measure):
+            # The prior window's counts, kept once for every derivable rate.
+            counts = shared(
+                "prior-counts",
+                {
+                    "window": [_iso(prior[0]), _iso(prior[1])],
+                    "ids": ids_digest(prior_ids),
+                    "unit": unit,
+                },
+                lambda: prior_facts.order_by().aggregate(
+                    _units=Count("id"), **_rate_counts("")
+                ),
+            )
+            row = dict(counts)
+            _derive([row], agg_measure, units="_units")
+            total_prev = measures.from_aggregates(agg_measure, row)
+        else:
+            total_prev = shared(
+                "prior-total",
+                {
+                    "window": [_iso(prior[0]), _iso(prior[1])],
+                    "ids": ids_digest(prior_ids),
+                    "unit": unit,
+                    "measure": agg_measure,
+                },
+                lambda: measures.value(agg_measure, prior_facts),
+            )
     filters_note = None
     if filters:
         try:
@@ -1365,7 +1511,11 @@ def daily(
         project, lens, window=span, unit_ids=unit_ids, topic_ids=topic_ids
     )
     annotations = {"n": Count("id")}
-    if agg_measure:
+    derived = derived_parts(agg_measure)
+    if derived:
+        # The counts every derivable rate reads, so one read serves them all.
+        annotations.update(_rate_counts("fact__"))
+    elif agg_measure:
         annotations.update(measures.aggregates(agg_measure, "fact__"))
 
     def grouped() -> list[dict]:
@@ -1386,11 +1536,12 @@ def daily(
                 "end": _iso(end),
                 "ids": ids_digest(unit_ids),
                 "topics": sorted(str(t) for t in topic_ids),
-                "measure": agg_measure,
+                "measure": "rate-counts" if derived else agg_measure,
             },
             grouped,
             stamp=_stamp,
         )
+    _derive(rows, agg_measure)
     alias = _merge_targets(
         project, lens, {r["topic_id"] for r in rows if r["topic_id"]}
     )
