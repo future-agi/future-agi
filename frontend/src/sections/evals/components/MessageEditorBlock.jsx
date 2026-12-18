@@ -116,6 +116,12 @@ const MessageEditorBlock = ({
         jinjaMode={jinjaMode}
         disabled={disabled}
         expandable
+        sx={{
+          border: "none",
+          borderTop: "1px solid",
+          borderTopColor: "divider",
+          borderRadius: 0,
+        }}
       />
     </Box>
   );
