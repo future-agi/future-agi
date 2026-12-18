@@ -5850,15 +5850,32 @@ class TestExecutor:
                     assistant_chat_transcript_text = []
 
                     # Add context information at the beginning for evaluation agent
+                    from simulate.services.call_metadata_prompts import (
+                        resolve_call_metadata_prompt,
+                    )
+
                     context_info = []
-                    if call_execution.call_metadata.get("agent_description"):
-                        context_info.append(
-                            f"AGENT PROMPT: {call_execution.call_metadata.get('agent_description')}"
+                    exec_meta = (
+                        getattr(
+                            call_execution.test_execution, "execution_metadata", None
                         )
-                    if call_execution.call_metadata.get("dynamic_prompt"):
-                        context_info.append(
-                            f"SIMULATOR AGENT PROMPT USED: {call_execution.call_metadata.get('dynamic_prompt')}"
-                        )
+                        if call_execution.test_execution_id
+                        else None
+                    )
+                    agent_desc = resolve_call_metadata_prompt(
+                        call_execution.call_metadata,
+                        "agent_description",
+                        execution_metadata=exec_meta,
+                    )
+                    if agent_desc:
+                        context_info.append(f"AGENT PROMPT: {agent_desc}")
+                    dyn_prompt = resolve_call_metadata_prompt(
+                        call_execution.call_metadata,
+                        "dynamic_prompt",
+                        execution_metadata=exec_meta,
+                    )
+                    if dyn_prompt:
+                        context_info.append(f"SIMULATOR AGENT PROMPT USED: {dyn_prompt}")
                     if call_execution.call_metadata.get("language"):
                         context_info.append(
                             f"LANGUAGE REQUESTED: {call_execution.call_metadata.get('language')}"
