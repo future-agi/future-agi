@@ -520,6 +520,12 @@ _AGENT_IMPORT_ERROR_RE = re.compile(r"\b(?:ImportError|ModuleNotFoundError):[ \t
 _SUBMITTED_COMMAND_EXITED_RE = re.compile(r"\bsubmitted command exited \d+: ")
 _GUEST_CAUSE_AGENT_SUFFIX = "; agent: "
 _ESCAPED_OR_REAL_NEWLINE_RE = re.compile(r"\n|\\n")
+_LOG_RECORD_START_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ (?:job|voice_run)=|"
+    r"(?:ProcessRuntimeError|RuntimeValidationError): |"
+    r"(?!(?:stdout|stderr): )[a-z][a-z0-9_.-]*(?: [a-z][a-z0-9_.-]*)?: |"
+    r".*/opt/alk-venv/"
+)
 
 # Processes added and owned by ALK itself (from ALK bundle_v2.DOOR_PROCESSES).
 _HARNESS_OWNED_PROCESSES: frozenset[str] = frozenset(
@@ -607,20 +613,27 @@ def _harness_process(name: str) -> bool:
     return name in _OWNED_PROCESSES or name in _HARNESS_OWNED_PROCESSES
 
 
-def _customer_output(text: str) -> tuple[list[str], list[str]]:
-    commands: list[str] = []
+def _customer_output(*texts: str) -> tuple[list[str], list[str]]:
+    blocks: list[list[str]] = []
     builds: list[str] = []
-    for raw in text.splitlines():
-        line = raw.split(_GUEST_CAUSE_AGENT_SUFFIX, 1)[0]
-        command = _SUBMITTED_COMMAND_EXITED_RE.search(line)
-        if command is not None:
-            commands.append(line[command.end() :])
-            continue
-        build = _BUILD_FAILED_PROCESS_RE.search(line)
-        process = build.group(1).strip() if build is not None else ""
-        if build is not None and process and not _harness_process(process):
-            builds.append(line[build.end() :])
-    return commands, builds
+    for text in texts:
+        open_block = False
+        for raw in _ESCAPED_OR_REAL_NEWLINE_RE.sub("\n", text).splitlines():
+            line, suffix, _ = raw.partition(_GUEST_CAUSE_AGENT_SUFFIX)
+            command = _SUBMITTED_COMMAND_EXITED_RE.search(line)
+            build = _BUILD_FAILED_PROCESS_RE.search(line)
+            if command is not None:
+                blocks.append([line[command.end() :]])
+            elif open_block and build is None and not _LOG_RECORD_START_RE.match(line):
+                blocks[-1].append(line)
+            else:
+                open_block = False
+                process = build.group(1).strip() if build is not None else ""
+                if build is not None and process and not _harness_process(process):
+                    builds.append(line[build.end() :])
+                continue
+            open_block = not suffix
+    return ["\n".join(block) for block in blocks], builds
 
 
 def provider_config_failure(
@@ -647,7 +660,7 @@ def provider_config_failure(
         return "credentials_rejected", {}
     if _LLM_KEY_REJECTED_RE.search(message):
         return "credentials_rejected", {}
-    commands, builds = _customer_output(f"{message}\n{log_tail or ''}")
+    commands, builds = _customer_output(message, log_tail or "")
     customer = [*commands, *builds]
     if any(
         _LLM_KEY_REJECTED_RE.search(part) or _LLM_MODEL_REFUSED_RE.search(part)

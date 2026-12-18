@@ -2606,6 +2606,63 @@ class TestExit78ValidationErrorAttribution:
         assert verdict.evidence_source == "guest"
 
     @pytest.mark.parametrize(
+        ("message", "code"),
+        [
+            (
+                "submitted command exited 1: stdout: starting\nstderr: Error code: "
+                '403 - model "gpt-4o-mini" is not available for this API key',
+                "credentials_rejected",
+            ),
+            (
+                "submitted command exited 1: stdout: starting\n\nstderr: Error code: "
+                '403 - model "gpt-4o-mini" is not available for this API key\n',
+                "credentials_rejected",
+            ),
+            (
+                "submitted command exited 1: stdout: starting\n"
+                "stderr: ModuleNotFoundError: No module named 'httpx'",
+                "agent_crashed_on_start",
+            ),
+            (
+                "submitted command exited 1: stderr: Traceback (most recent call last):\n"
+                '  File "agent.py", line 1\n'
+                "ModuleNotFoundError: No module named 'httpx'",
+                "agent_crashed_on_start",
+            ),
+            (
+                "submitted command exited 1: stderr: Traceback (most recent call last):\\n"
+                '  File "agent.py", line 1\\n'
+                "ModuleNotFoundError: No module named 'httpx'",
+                "agent_crashed_on_start",
+            ),
+            (
+                "submitted command exited 1: stderr: ModuleNotFoundError: "
+                "No module named 'httpx'",
+                "agent_crashed_on_start",
+            ),
+        ],
+        ids=[
+            "two-streams-model-refused",
+            "two-streams-blank-line-between",
+            "two-streams-import-error",
+            "traceback-real-newlines",
+            "traceback-escaped-newlines",
+            "single-line-import-error",
+        ],
+    )
+    def test_the_whole_command_block_is_the_agents_output(self, message, code):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=None,
+            preflight_reason=None,
+            message=message,
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == code
+        assert verdict.evidence_source == "guest"
+
+    @pytest.mark.parametrize(
         "log_tail",
         [
             "RuntimeValidationError: RuntimeError: submitted command exited 1: "
@@ -2677,6 +2734,25 @@ class TestExit78ValidationErrorAttribution:
                 "Error code: 404 - Unknown endpoint: /chat/completions",
                 None,
             ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "runtime validation: runtime: RuntimeError: submitted command "
+                "exited 1: stdout: ready\nsimulator: PermissionDeniedError: Error "
+                'code: 403 - model "claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "runtime validation: runtime: RuntimeError: submitted command "
+                "exited 1: stdout: ready\n2026-12-18 10:00:00,123 WARNING job=j1 "
+                "fi.alk.harness.simulator: ModuleNotFoundError: No module named 'x'",
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "runtime validation: runtime: RuntimeError: submitted command "
+                "exited 1: stdout: ready\nTraceback (most recent call last):\n"
+                '  File "/opt/alk-venv/lib/fi/alk/harness/simulator.py", line 3\n'
+                "ModuleNotFoundError: No module named 'fi.alk.harness.voice'",
+            ),
         ],
         ids=[
             "harness-gateway-model-unavailable",
@@ -2687,6 +2763,9 @@ class TestExit78ValidationErrorAttribution:
             "harness-import-error-after-the-command-block",
             "harness-import-error-in-the-agent-suffix",
             "harness-owned-build-line",
+            "harness-log-line-after-the-block",
+            "harness-worker-record-after-the-block",
+            "harness-traceback-after-the-block",
         ],
     )
     def test_platform_side_text_outside_the_agents_output_stays_internal(
