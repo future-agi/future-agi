@@ -360,6 +360,42 @@ def compute(
         lens_label=lens_label,
         units=units,
     )
+    _confirm_cheaper(project, rl, window, unit_ids, out["items"])
     if topic_id:
         out["items"] = [i for i in out["items"] if i["topic_id"] == str(topic_id)]
     return out
+
+
+def _confirm_cheaper(project, lens: str, window, unit_ids, items: list) -> None:
+    """The Could run cheaper tag by the topic page's own rule, so it always
+    lands on a plan with its Cheaper model step: a request topic resolved
+    85% or more, with 10% or more of the units, that a cheaper model
+    already serving it resolves as well for at least 20% less. Only the few
+    candidates the spend rule tags are checked, one read each."""
+    from tracer.services.topics import changes
+    from tracer.services.topics.topic_detail import ROUTE_MIN_SAVING
+
+    for item in items:
+        if not item.get("could_run_cheaper"):
+            continue
+        per_unit = item.get("per_unit") or 0
+        resolution = item.get("resolution_rate") or 0
+        cheaper = None
+        if (
+            lens == "want"
+            and per_unit > 0
+            and resolution >= changes.COST_RESOLUTION
+            and (item.get("session_share") or 0) >= changes.COST_SHARE
+        ):
+            cheaper = changes.cheaper_model(
+                project,
+                lens,
+                item["topic_id"],
+                window,
+                unit_ids,
+                resolution,
+                per_unit,
+            )
+        item["could_run_cheaper"] = bool(
+            cheaper and 1 - float(cheaper["cost"]) / per_unit >= ROUTE_MIN_SAVING
+        )

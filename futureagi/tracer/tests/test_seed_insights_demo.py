@@ -498,6 +498,42 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     assert categories["refund-status-1"]["parent_id"] == "refund-status"
 
 
+def test_track_an_order_has_a_cheaper_route(organization, workspace):
+    """The design's cheaper route (Cut the cost, the Cheaper model step,
+    Spend's Could run cheaper): on Track an order the smaller model already
+    serves part of the traffic as well as the rest, for far less a unit."""
+    from tracer.services.topics import changes
+
+    end = _end()
+    _run(organization, workspace, scale=STORY_SCALE, end=end)
+    project = _project(organization, workspace)
+    track = Topic._base_manager.get(
+        project=project, lens="want", name="Track an order", parent__isnull=True
+    )
+    window = (end - timedelta(days=30), end)
+    rows = TopicAssignment._base_manager.filter(
+        project=project,
+        lens="want",
+        topic=track,
+        started_at__gte=window[0],
+        started_at__lte=window[1],
+    )
+    n = rows.count()
+    resolution = rows.filter(fact__outcome="resolved").count() / n
+    costs = [float(c) for c in rows.values_list("fact__metrics__cost_usd", flat=True)]
+    per = sum(costs) / len(costs)
+
+    cheaper = changes.cheaper_model(
+        project, "want", str(track.id), window, None, resolution, per
+    )
+
+    assert cheaper is not None
+    assert cheaper["model"] == "claude-haiku-5-5"
+    assert cheaper["resolution"] >= resolution - changes.COST_GUARD
+    # About 60% lower than the topic's mix, well past the 20% a route needs.
+    assert 1 - cheaper["cost"] / per >= 0.5
+
+
 def test_a_topic_whose_rate_held_reads_as_normal_ups_and_downs(organization, workspace):
     _run(organization, workspace, scale=STORY_SCALE)
     project = _project(organization, workspace)
