@@ -17,7 +17,13 @@ import {
   eeError,
   headerOf,
 } from "../detail/actions/__tests__/actionFixtures";
-import { ID, detailView, realApi, renderDeployments, revisionView } from "./helpers";
+import {
+  ID,
+  detailView,
+  realApi,
+  renderDeployments,
+  revisionView,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -84,6 +90,10 @@ describe("Keyed deployment mutations and conflict handling", () => {
     await userEvent.click(await screen.findByTestId("deployment-redeploy-btn"));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Redeploy revision 2?");
+    // The switch stops the serving container first, so the dialog says so.
+    expect(within(dialog).getByTestId("switchover-note")).toHaveTextContent(
+      "The agent is without service for about 3 seconds while revision 2 starts",
+    );
 
     await userEvent.click(within(dialog).getByTestId("confirm-redeploy"));
 
@@ -254,7 +264,10 @@ describe("Keyed deployment mutations and conflict handling", () => {
         getCalls += 1;
         return [200, { deployment: refreshed }];
       }
-      if (route === `/workspace/deployments/${ID}/scaling` && method === "PUT") {
+      if (
+        route === `/workspace/deployments/${ID}/scaling` &&
+        method === "PUT"
+      ) {
         const body = JSON.parse(init.body);
         requests.push({
           route,
@@ -278,7 +291,9 @@ describe("Keyed deployment mutations and conflict handling", () => {
       return [404, { error: { code: "not_found", message: "Not found" } }];
     });
 
-    renderDeployments(<DeploymentEnvSecretsPane deployment={initial} />, { api });
+    renderDeployments(<DeploymentEnvSecretsPane deployment={initial} />, {
+      api,
+    });
 
     expect(screen.getByTestId("scaling-min-replicas")).toHaveValue(1);
     expect(screen.getByTestId("scaling-max-replicas")).toHaveValue(4);

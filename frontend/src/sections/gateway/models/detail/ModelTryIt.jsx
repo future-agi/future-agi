@@ -37,28 +37,28 @@ import { extractGatewayModelPricing } from "../orgServed";
 const STARTER_PROMPTS = [
   {
     id: "optimize-code",
-    label: "⚡ Explain & Optimize Code",
+    label: "Explain & optimize code",
     tools: false,
     prompt:
       "Optimize this Python function to O(n) and explain why in 3 concise bullet points:\n\ndef has_dup(nums):\n    for i in range(len(nums)):\n        for j in range(i + 1, len(nums)):\n            if nums[i] == nums[j]: return True\n    return False",
   },
   {
     id: "tool-call",
-    label: "🔧 Live JSON Tool Call",
+    label: "Live JSON tool call",
     tools: true,
     prompt:
       "What is the current weather in Tokyo in celsius? Call the get_weather tool with the right JSON arguments.",
   },
   {
     id: "reasoning",
-    label: "🧠 Multi-Step Reasoning",
+    label: "Multi-step reasoning",
     tools: false,
     prompt:
       "A distributed cache has 3 shards with 99.9% uptime each. A read needs 1 shard; a write needs a quorum of 2. Compare read vs write availability step-by-step.",
   },
   {
     id: "json-extract",
-    label: "📄 Structured JSON Extract",
+    label: "Structured JSON extract",
     tools: false,
     prompt:
       'Extract clean JSON with keys {customer, plan, mrr_usd, risk_level, next_action} from: "Acme Robotics (Enterprise Annual, $18,500/mo) flagged 502 latency spikes in us-central1 and wants an SRE review by Friday." Return JSON only.',
@@ -539,7 +539,7 @@ function ResponsePane({
                   }}
                 >
                   <Typography typography="s3" fontWeight={600} color="primary.main">
-                    🔧 Parsed tool_calls ({run.toolCalls.length})
+                    Parsed tool calls ({run.toolCalls.length})
                   </Typography>
                 </Box>
                 <Box
@@ -918,9 +918,9 @@ export default function ModelTryIt({
     !compareRun.error
   ) {
     if ((primaryRun.ttftMs ?? 99999) < (compareRun.ttftMs ?? 99999)) {
-      primaryBadge = "⚡ Lower TTFT";
+      primaryBadge = "Lower TTFT";
     } else if ((compareRun.ttftMs ?? 99999) < (primaryRun.ttftMs ?? 99999)) {
-      compareBadge = "⚡ Lower TTFT";
+      compareBadge = "Lower TTFT";
     }
   }
 
@@ -1226,7 +1226,7 @@ export default function ModelTryIt({
                 data-testid="try-run-btn"
                 sx={{ px: 2.5 }}
               >
-                {current.compareEnabled ? "Run Both Live →" : "Stream Live →"}
+                {current.compareEnabled ? "Run both live" : "Stream live"}
               </Button>
             )}
           </Box>

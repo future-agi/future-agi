@@ -166,6 +166,7 @@ export default function SettingsStep({
   value,
   checks,
   plan,
+  grandfatheredMaxReplicas,
   nameLocked,
   existing,
   onChange,
@@ -259,6 +260,7 @@ export default function SettingsStep({
       <ScalingControlsSection
         value={value.scaling || defaultScaling}
         plan={workspacePlan}
+        grandfatheredMaxReplicas={grandfatheredMaxReplicas}
         problems={checks.scalingProblems}
         editableReplicaPolicy={false}
         onChange={handleScalingChange}
@@ -323,6 +325,7 @@ SettingsStep.propTypes = {
   }).isRequired,
   checks: PropTypes.object.isRequired,
   plan: PropTypes.string,
+  grandfatheredMaxReplicas: PropTypes.number,
   nameLocked: PropTypes.bool,
   existing: PropTypes.object,
   onChange: PropTypes.func.isRequired,

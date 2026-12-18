@@ -2280,6 +2280,41 @@ class StandaloneRecoveryOwnershipE2E(StandaloneE2EHelpers, unittest.TestCase):
         self.assertEqual(co.env_bytes(), custom.read_bytes())
 
 
+    def test_legacy_install_without_pepper_skips_failed_backup_and_stage_then_rotates_on_apply(self):
+        r52 = release(V52)
+        failing = self.recording_hook("pepper-backup-fails", exit_code=7, message="backup failed")
+        co = self.checkout("legacy-pepper-e2e")
+        # Simulate a legacy pre-pepper .env with no FI_API_SECRET_PEPPER line.
+        legacy_env = re.sub(r"(?m)^FI_API_SECRET_PEPPER=.*\n", "", co.env_text())
+        self.assertNotIn("FI_API_SECRET_PEPPER", legacy_env)
+        co.env_path.write_text(legacy_env, encoding="utf-8")
+        co.install()
+        original = co.env_text()
+
+        # 1. Failing backup leaves .env byte-identical (no pepper written).
+        res_fail = co.bin_update("apply", *self.manifest_args(r52), "--backup-command", str(failing["hook"]))
+        self.assertNotEqual(res_fail.code, 0)
+        self.assertEqual(co.env_text(), original)
+
+        # 2. --stage writes only FUTURE_AGI_VERSION and does not write the pepper.
+        res_stage = co.bin_update("apply", "--stage", *self.manifest_args(r52), "--allow-no-backup")
+        self.assertExit(res_stage, 0, f"Staged {V52}")
+        self.assertEqual(co.env_text(), with_version(original, V52))
+        self.assertNotIn("FI_API_SECRET_PEPPER", co.env_text())
+
+        # 3. Finishing apply writes the new 64-hex pepper and retires the published default.
+        res_apply = co.bin_update("apply", *self.manifest_args(r52), "--acknowledge-stale-stage")
+        self.assertExit(res_apply, 0, f"Updated to {V52}")
+        from deploy.update.envfile import read_env
+
+        env_after = read_env(co.env_path)
+        self.assertRegex(env_after.get("FI_API_SECRET_PEPPER") or "", r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            env_after.get("FI_API_SECRET_PEPPERS_RETIRED"),
+            "local-dev-only-api-secret-pepper-replace-me",
+        )
+        self.assertEqual(co.running_version(), V52)
+
 class StandaloneBuildContextE2E(StandaloneE2EHelpers, unittest.TestCase):
     def test_retained_env_secrets_never_enter_root_or_backend_image_layers(self):
         from update_e2e.build_contexts import assert_private_contexts_excluded
