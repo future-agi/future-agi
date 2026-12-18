@@ -520,6 +520,23 @@ def test_every_writer_of_eval_outputs_is_filed():
     assert all(filed.reason for filed in WRITERS.values())
 
 
+def test_standalone_grader_guards_its_failure_row_fallback():
+    standalone_names = _names_used(_function(_XL, "_run_evaluations_standalone"))
+    assert {
+        "_can_write_standalone_failure_rows",
+        "_has_existing_eval_row",
+        "REASON_EVAL_GRADING_FAILED",
+        "REASON_EVAL_RESULT_NOT_SAVED",
+    } <= standalone_names
+    gate_names = _names_used(_function(_XL, "_can_write_standalone_failure_rows"))
+    assert {
+        "CANCELLING",
+        "CANCELLED",
+        "_CALL_PHASE_STATUSES",
+        "_staged_at_token",
+    } <= gate_names
+
+
 def test_every_path_that_replaces_a_verdict_keeps_it_through_the_one_function():
     missing = []
     for key, filed in WRITERS.items():

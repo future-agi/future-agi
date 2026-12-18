@@ -26,11 +26,10 @@ from simulate.models import (
     SimulatorAgent,
     TestExecution,
 )
+from simulate.services import scoring_status
 from simulate.services.call_rerun import EVAL_ONLY_STAGED_AT_KEY
 from simulate.services.harness_run_evals import stamp_eval_queued
 from simulate.services.scoring_status import (
-    REASON_EVAL_GRADING_FAILED,
-    REASON_EVAL_RESULT_NOT_SAVED,
     needs_write,
     normalize_eval_entry,
     scoring_due,
@@ -39,6 +38,19 @@ from simulate.services.scoring_status import (
 from simulate.temporal.activities import xl
 from simulate.utils.eval_summary import derive_kpi_output_type
 from simulate.utils.verdicts import pending_placeholder
+
+_EXPECTED_GRADING_FAILED_REASON = (
+    "Not scored: grading failed before this evaluator ran."
+)
+_EXPECTED_RESULT_NOT_SAVED_REASON = (
+    "Not scored: this evaluator failed before its result could be saved."
+)
+REASON_EVAL_GRADING_FAILED = getattr(
+    scoring_status, "REASON_EVAL_GRADING_FAILED", _EXPECTED_GRADING_FAILED_REASON
+)
+REASON_EVAL_RESULT_NOT_SAVED = getattr(
+    scoring_status, "REASON_EVAL_RESULT_NOT_SAVED", _EXPECTED_RESULT_NOT_SAVED_REASON
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -207,10 +219,6 @@ def test_standalone_whole_grading_error_writes_failed_rows_and_prevents_timeout(
     ):
         xl._run_evaluations_standalone(call)
 
-    assert (
-        REASON_EVAL_GRADING_FAILED
-        == "Not scored: grading failed before this evaluator ran."
-    )
     reloaded = CallExecution.objects.get(id=call.id)
     expected_output_type = derive_kpi_output_type(template)
     for cfg in (cfg1, cfg2):
@@ -223,6 +231,11 @@ def test_standalone_whole_grading_error_writes_failed_rows_and_prevents_timeout(
         assert row["name"] == cfg.name
         assert isinstance(row["timestamp"], str) and row["timestamp"]
         assert normalize_eval_entry(row) == "failed"
+
+    assert (
+        getattr(scoring_status, "REASON_EVAL_GRADING_FAILED", None)
+        == _EXPECTED_GRADING_FAILED_REASON
+    )
 
     assert reloaded.call_metadata["eval_completed"] is True
     assert reloaded.updated_at > stamped_at
@@ -518,14 +531,14 @@ def test_standalone_loop_pre_single_eval_error_batches_fallback_and_isolates_con
     assert mock_close_old_connections.call_count == 2
     reloaded = CallExecution.objects.get(id=call.id)
     assert reloaded.eval_outputs[str(cfg2.id)] == cfg2_verdict
-    assert (
-        REASON_EVAL_RESULT_NOT_SAVED
-        == "Not scored: this evaluator failed before its result could be saved."
-    )
     for cfg in (cfg1, cfg3):
         row = reloaded.eval_outputs[str(cfg.id)]
         assert row["status"] == StatusType.FAILED.value
         assert row["reason"] == REASON_EVAL_RESULT_NOT_SAVED
+    assert (
+        getattr(scoring_status, "REASON_EVAL_RESULT_NOT_SAVED", None)
+        == _EXPECTED_RESULT_NOT_SAVED_REASON
+    )
     assert (
         reloaded.eval_outputs[str(cfg1.id)]["timestamp"]
         == reloaded.eval_outputs[str(cfg3.id)]["timestamp"]
