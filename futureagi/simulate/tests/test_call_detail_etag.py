@@ -1,7 +1,7 @@
 """Tests for weak ETag and 304 Not Modified support on CallExecutionV3DetailView."""
 
 from contextlib import ExitStack
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -89,11 +89,12 @@ def _make_call(
     )
 
 
-def _make_qs_mock(agg_result: dict):
+def _make_qs_mock(agg_result: dict, *, values_list_result: list | None = None):
     qs = MagicMock()
     qs.filter.return_value = qs
     qs.exclude.return_value = qs
     qs.aggregate.return_value = agg_result
+    qs.values_list.return_value = list(values_list_result or [])
     return qs
 
 
@@ -114,6 +115,10 @@ def _call_get(
     earlier_attempts_agg: dict | None = None,
     recordings_kept: bool = True,
     error_localizer_rows: list[tuple] | None = None,
+    active_eval_ids: list[str] | None = None,
+    scenario_row_obj: object | None = None,
+    scenario_col_rows: list[tuple] | None = None,
+    scenario_cell_agg: dict | None = None,
 ):
     factory = APIRequestFactory()
     headers = {"HTTP_IF_NONE_MATCH": if_none_match} if if_none_match is not None else {}
@@ -131,7 +136,8 @@ def _call_get(
             "active": 2,
             "max_u": call_obj.updated_at,
             "max_d": None,
-        }
+        },
+        values_list_result=active_eval_ids,
     )
     graph_qs = _make_qs_mock(
         scenario_graph_agg
@@ -184,6 +190,34 @@ def _call_get(
                 return_value=_make_el_qs_mock(error_localizer_rows),
             )
         )
+        if (
+            scenario_row_obj is not None
+            or scenario_col_rows is not None
+            or scenario_cell_agg is not None
+        ):
+            row_qs = MagicMock()
+            row_qs.select_related.return_value = row_qs
+            row_qs.only.return_value = row_qs
+            row_qs.filter.return_value = row_qs
+            row_qs.first.return_value = scenario_row_obj
+            col_qs = MagicMock()
+            col_qs.filter.return_value = col_qs
+            col_qs.order_by.return_value = col_qs
+            col_qs.values_list.return_value = list(scenario_col_rows or [])
+            cell_qs = _make_qs_mock(
+                scenario_cell_agg
+                if scenario_cell_agg is not None
+                else {"n": 0, "max_u": None}
+            )
+            stack.enter_context(
+                patch("model_hub.models.develop_dataset.Row.all_objects", row_qs)
+            )
+            stack.enter_context(
+                patch("model_hub.models.develop_dataset.Column.all_objects", col_qs)
+            )
+            stack.enter_context(
+                patch("model_hub.models.develop_dataset.Cell.all_objects", cell_qs)
+            )
         response = view(request, call_execution_id=call_obj.id)
     return response, mock_build
 
@@ -550,3 +584,151 @@ class CallDetailETagTests(SimpleTestCase):
         self.assertEqual(second_resp.status_code, 200)
         self.assertNotEqual(second_resp["ETag"], etag_v1)
         mock_build.assert_called_once()
+
+    def test_non_terminal_scoring_clock_bucket_and_timeout_invalidate_etag(
+        self,
+    ) -> None:
+        t0 = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        pending_call = _make_call(
+            updated_at=t0,
+            completed_at=t0,
+            created_at=t0,
+            status_val="completed",
+            eval_outputs={"eval-1": {"status": "pending"}},
+            call_metadata={"eval_queued_at": t0.isoformat()},
+        )
+        with patch("simulate.views.run_results_v3.timezone.now", return_value=t0):
+            r0, _ = _call_get(pending_call, active_eval_ids=["eval-1"])
+        etag_t0 = r0["ETag"]
+
+        with patch(
+            "simulate.views.run_results_v3.timezone.now",
+            return_value=t0 + timedelta(minutes=2),
+        ):
+            r2, build_2 = _call_get(
+                pending_call, if_none_match=etag_t0, active_eval_ids=["eval-1"]
+            )
+        self.assertEqual(r2.status_code, 200)
+        self.assertNotEqual(r2["ETag"], etag_t0)
+        build_2.assert_called_once()
+
+        with patch(
+            "simulate.views.run_results_v3.timezone.now",
+            return_value=t0 + timedelta(minutes=35),
+        ):
+            r35, build_35 = _call_get(
+                pending_call, if_none_match=r2["ETag"], active_eval_ids=["eval-1"]
+            )
+        self.assertEqual(r35.status_code, 200)
+        self.assertNotEqual(r35["ETag"], r2["ETag"])
+        build_35.assert_called_once()
+
+        with patch(
+            "simulate.views.run_results_v3.timezone.now",
+            return_value=t0 + timedelta(minutes=45),
+        ):
+            r45, build_45 = _call_get(
+                pending_call, if_none_match=r35["ETag"], active_eval_ids=["eval-1"]
+            )
+        self.assertEqual(r45.status_code, 304)
+        build_45.assert_not_called()
+
+    def test_terminal_call_etag_remains_stable_across_clock_advance(self) -> None:
+        t0 = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        terminal_call = _make_call(
+            updated_at=t0,
+            completed_at=t0,
+            created_at=t0,
+            status_val="completed",
+            eval_outputs={"eval-1": {"score": 1.0, "status": "succeeded"}},
+            call_metadata={"outcome": "passed"},
+        )
+        with patch("simulate.views.run_results_v3.timezone.now", return_value=t0):
+            first, _ = _call_get(terminal_call, active_eval_ids=["eval-1"])
+        with patch(
+            "simulate.views.run_results_v3.timezone.now",
+            return_value=t0 + timedelta(hours=2),
+        ):
+            second, mock_build = _call_get(
+                terminal_call,
+                if_none_match=first["ETag"],
+                active_eval_ids=["eval-1"],
+            )
+        self.assertEqual(second.status_code, 304)
+        mock_build.assert_not_called()
+
+    def test_scenario_dataset_row_cell_and_column_changes_invalidate_etag(
+        self,
+    ) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        ts2 = datetime(2026, 12, 18, 6, 5, 0, tzinfo=UTC)
+        row_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        ds_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+        col1_id = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+        col2_id = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+
+        call = _make_call(updated_at=ts, row_id=row_id)
+        row_v1 = SimpleNamespace(
+            id=row_id,
+            updated_at=ts,
+            dataset=SimpleNamespace(
+                id=ds_id,
+                updated_at=ts,
+                column_order=[col1_id],
+            ),
+        )
+        cols_v1 = [(col1_id, "customer_intent", "text", ts)]
+        cells_v1 = {"n": 1, "max_u": ts}
+
+        r1, _ = _call_get(
+            call,
+            scenario_row_obj=row_v1,
+            scenario_col_rows=cols_v1,
+            scenario_cell_agg=cells_v1,
+        )
+        etag_v1 = r1["ETag"]
+
+        r1_repeat, repeat_build = _call_get(
+            call,
+            if_none_match=etag_v1,
+            scenario_row_obj=row_v1,
+            scenario_col_rows=cols_v1,
+            scenario_cell_agg=cells_v1,
+        )
+        self.assertEqual(r1_repeat.status_code, 304)
+        repeat_build.assert_not_called()
+
+        r2, build_2 = _call_get(
+            call,
+            if_none_match=etag_v1,
+            scenario_row_obj=row_v1,
+            scenario_col_rows=cols_v1,
+            scenario_cell_agg={"n": 1, "max_u": ts2},
+        )
+        self.assertEqual(r2.status_code, 200)
+        self.assertNotEqual(r2["ETag"], etag_v1)
+        build_2.assert_called_once()
+
+        row_v3 = SimpleNamespace(
+            id=row_id,
+            updated_at=ts,
+            dataset=SimpleNamespace(
+                id=ds_id,
+                updated_at=ts2,
+                column_order=[col1_id, col2_id],
+            ),
+        )
+        cols_v3 = [
+            (col1_id, "customer_intent_renamed", "text", ts2),
+            (col2_id, "tier", "text", ts2),
+        ]
+        r3, build_3 = _call_get(
+            call,
+            if_none_match=r2["ETag"],
+            scenario_row_obj=row_v3,
+            scenario_col_rows=cols_v3,
+            scenario_cell_agg={"n": 1, "max_u": ts2},
+        )
+        self.assertEqual(r3.status_code, 200)
+        self.assertNotEqual(r3["ETag"], r2["ETag"])
+        build_3.assert_called_once()
