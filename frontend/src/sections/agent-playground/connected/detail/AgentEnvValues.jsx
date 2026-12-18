@@ -17,6 +17,7 @@ import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-defin
 import {
   pollWhileChecking,
   toVersion,
+  useAgentVersion,
   useAgentVersionValues,
   useChangeVersion,
 } from "src/api/agents/agentDetail";
@@ -502,7 +503,9 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
     : newest?.label ?? "the newest version";
   const shownId = versionId ?? baseId;
   const onBase = !!shownId && shownId === baseId;
-  const shownVersion = recent.find((v) => v.id === shownId) ?? null;
+  const listed = recent.find((v) => v.id === shownId) ?? null;
+  const older = useAgentVersion(agentId, onBase || listed ? null : shownId);
+  const shownVersion = listed ?? older.data ?? null;
   const shownLabel = onBase ? baseLabel : shownVersion?.label ?? "this version";
   const promotes = !productionId || shownId === productionId;
   const values = useAgentVersionValues(agentId, shownId);
@@ -754,7 +757,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               row={row}
               draft={editable ? draft : emptyDraft()}
               editable={editable}
-              checkLabel={newest?.label ?? "the last"}
+              checkLabel={(onBase ? newest : shownVersion)?.label ?? "the last"}
               setDraft={setDraft}
               rejected={editable && stillRejected(rejected, draft, row.name)}
             />

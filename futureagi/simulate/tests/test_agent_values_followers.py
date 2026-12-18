@@ -1207,6 +1207,23 @@ def test_a_second_click_takes_the_version_the_first_click_made(world):
     assert world.version(first["version"]["id"]).status == "active"
 
 
+@pytest.mark.parametrize("check", ["failed", "discarded"])
+def test_a_second_click_on_a_production_set_aside_takes_the_first_clicks_version(
+    world, check
+):
+    HarnessAgentVersionRuntime.objects.filter(agent_version_id=world.base).update(
+        preflight_status=check
+    )
+
+    with world.committed(execute=True):
+        first = _set(world.client, world.agent, **CHANGES["change"])
+        second = _set(world.client, world.agent, **CHANGES["change"])
+
+    assert first["created"] is True
+    assert second["created"] is False
+    assert second["version"]["id"] == first["version"]["id"]
+
+
 def test_the_loser_of_a_race_is_not_what_a_later_save_takes(world):
     with world.committed(execute=True):
         loser = _set(world.client, world.agent, **CHANGES["change"])["version"]["id"]
@@ -2498,6 +2515,22 @@ def test_a_follower_that_is_not_left_behind_is_not_counted(world, left_out):
         body = _set(world.client, world.agent, **CHANGES["add"])
 
     assert body["followers_to_rebuild"] == 0
+
+
+def test_with_preparing_off_a_change_from_another_version_counts_no_follower(world):
+    world.settings.HARNESS_BUNDLE_CERTIFY_ENABLED = False
+    other = world.code(production=False)
+
+    with world.committed(execute=True):
+        from_production = _set(world.client, world.agent, **CHANGES["add"])
+        from_other = _set(
+            world.client, world.agent, source_version_id=other, **CHANGES["add"]
+        )
+
+    assert from_production["followers_to_rebuild"] == 1
+    assert from_other["created"] is True
+    assert from_other["followers_to_rebuild"] == 0
+    assert world.version(world.base).status == "active"
 
 
 # --- a rebuild and the environment's own panel ------------------------------------------

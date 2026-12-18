@@ -31,6 +31,7 @@ from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
     POLICY_PINNED,
+    _version_of,
     bound_environments,
     create_agent_version,
     discard_agent_version,
@@ -913,16 +914,11 @@ def credentials_version(
             "An environment manages this agent; change its values from there",
             status_code=409,
         )
-    if source_version_id is not None:
-        parent = AgentVersion.no_workspace_objects.filter(
-            id=source_version_id, agent_definition=definition
-        ).first()
-        if parent is None:
-            raise HostedHarnessError(
-                "version_not_found", "Agent version not found", status_code=404
-            )
-    else:
-        parent = _parent(definition)
+    parent = (
+        _parent(definition)
+        if source_version_id is None
+        else _version_of(definition.id, source_version_id)
+    )
     values_made_by_environment(secret_values, generated_value_names(parent.id))
     _refuse_rejected_values(parent, secret_values, remove_names)
     runtime = _runtime(parent)
@@ -1463,11 +1459,30 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
     }
 
 
+def _can_become_production(
+    version: AgentVersion, runtime: HarnessAgentVersionRuntime
+) -> bool:
+    production = production_version(version.agent_definition)
+    if (
+        production is None
+        or production.id == version.id
+        or _runtime(production) is None
+    ):
+        return True
+    made_from = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.parent_id)
+        .values_list("agent_version_id", flat=True)
+        .first()
+    )
+    return made_from == production.id
+
+
 def followers_to_rebuild(version: AgentVersion) -> int:
     """How many built environments following production keep their values although
     ``version`` becomes production: nothing is prepared for it there and preparing
-    is turned off, so each moves only when it is rebuilt. A number: the agent's
-    environments may be in workspaces the caller does not see."""
+    is turned off, so each moves only when it is rebuilt. 0 where ``version`` is
+    made from a version other than production, which stays where it is. A number:
+    the agent's environments may be in workspaces the caller does not see."""
     from simulate.services.harness_versioning.assembly import (
         bundle_ready,
         certify_enabled,
@@ -1475,7 +1490,11 @@ def followers_to_rebuild(version: AgentVersion) -> int:
     from simulate.services.hosted_harness import replays_default_pair
 
     runtime = _runtime(version)
-    if runtime is None or certify_enabled():
+    if (
+        runtime is None
+        or certify_enabled()
+        or not _can_become_production(version, runtime)
+    ):
         return 0
     left = 0
     for environment in bound_environments(version.agent_definition_id):

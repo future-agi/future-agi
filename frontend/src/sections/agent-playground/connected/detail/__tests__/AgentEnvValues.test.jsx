@@ -12,6 +12,10 @@ vi.mock("src/api/agents/agentDetail", async () => ({
     state.asked = args;
     return state.values;
   },
+  useAgentVersion: (...args) => {
+    state.versionAsked = args;
+    return { data: args[1] ? state.version : undefined };
+  },
   useChangeVersion: () => ({ mutate, isPending: false }),
 }));
 vi.mock("src/api/agent-definition/agent-definition-version", () => ({
@@ -43,6 +47,8 @@ beforeEach(() => {
   mutate.mockReset();
   snackbar.mockReset();
   state.versions = { data: { pages: [{ results: [] }] }, isLoading: false };
+  state.version = undefined;
+  state.versionAsked = undefined;
   state.values = {
     isLoading: false,
     data: {
@@ -404,5 +410,42 @@ describe("AgentEnvValues", () => {
     expect(
       screen.queryByText(/Once its check passes it becomes the production/),
     ).toBeNull();
+  });
+
+  it("names a version past the first page of versions and lists its failed check", () => {
+    state.versions = failedV4();
+    state.version = {
+      id: "v1",
+      label: "v1",
+      check: "failed",
+      checkFailure: { missing: ["SUPPORT_DB_URL"], invalid: [KEY] },
+    };
+    render(
+      <AgentEnvValues agentId="agent-1" agent={agent} versionId="v1" canEdit />,
+    );
+
+    expect(state.versionAsked).toEqual(["agent-1", "v1"]);
+    expect(
+      screen.getByText(
+        "Saving changes here makes a new version from v1 with these values.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("agent-env-row-SUPPORT_DB_URL")).getByRole(
+        "alert",
+      ),
+    ).toHaveTextContent("Missing in v1's check. Add a value.");
+    expect(
+      within(screen.getByTestId(`agent-env-row-${KEY}`)).getByRole("alert"),
+    ).toHaveTextContent("Rejected by the provider in v1's check.");
+  });
+
+  it("does not fetch a version the first page of versions already lists", () => {
+    state.versions = failedV4();
+    render(
+      <AgentEnvValues agentId="agent-1" agent={agent} versionId="v4" canEdit />,
+    );
+
+    expect(state.versionAsked).toEqual(["agent-1", null]);
   });
 });
