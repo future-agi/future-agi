@@ -167,6 +167,8 @@ describe("live topics table", () => {
     const added = rowOf("Late delivery");
     expect(added).toHaveAttribute("data-sorting", "true");
     expect(within(added).getByTestId("sorting-bar")).toBeInTheDocument();
+    // Its count stays empty until the sorting finishes.
+    expect(within(added).getByTestId("sorting-count")).toBeEmptyDOMElement();
     expect(within(added).getByText("From Reports")).toBeVisible();
     expect(within(added).getByText("Sorting")).toBeVisible();
     expect(within(added).queryByRole("img")).toBeNull();
@@ -225,6 +227,36 @@ describe("live topics table", () => {
     expect(cards[0]).toHaveTextContent("Refund status");
   });
 
+  it("draws each card's 14 days, its line in its card's colour", () => {
+    const days = Array.from({ length: 14 }, (_, i) => ({
+      date: `2026-12-${String(i + 1).padStart(2, "0")}`,
+      value: 100,
+    }));
+    const refund = row("refund", "Refund status", 12500, 0.61, 0.92, {
+      chips: ["got_worse"],
+      // The time range is 7 days; the cards still draw the server's 14.
+      sparkline: days.slice(-7),
+      trend: days,
+      measure_daily: days.map((d, i) => ({
+        date: d.date,
+        value: i < 9 ? 0.92 : 0.6,
+      })),
+    });
+    renderTable({ source: "live" }, [refund], "time");
+    expect(
+      screen.getByRole("heading", { name: "Resolution rate · 14 days" }),
+    ).toBeInTheDocument();
+    const grid = screen.getByRole("region", { name: "Topics over time" });
+    expect(within(grid).getByTestId("time-card-days")).toHaveTextContent(
+      "Dec 1Dec 14",
+    );
+    expect(within(grid).getByTestId("time-card-line")).toHaveAttribute(
+      "data-tone",
+      "worse",
+    );
+    expect(within(grid).getByText("100%")).toBeInTheDocument();
+  });
+
   it("says who reads the ending, and what Ended badly counts", async () => {
     renderTable({
       source: "live",
@@ -263,10 +295,36 @@ describe("live topics table", () => {
     expect(names()[0]).toBe("Track an order");
     fireEvent.click(within(table).getByRole("button", { name: "Sessions" }));
     expect(names()[0]).toBe("Change delivery address");
+    // The measure and its change sort worst first: the lowest rate, the
+    // biggest drop.
+    fireEvent.click(
+      within(table).getByRole("button", { name: "Resolution rate" }),
+    );
+    expect(names()[0]).toBe("Change delivery address");
     fireEvent.click(
       within(table).getByRole("button", { name: "Resolution rate" }),
     );
     expect(names()[0]).toBe("Track an order");
+    fireEvent.click(within(table).getByRole("button", { name: "Change" }));
+    expect(names()[0]).toBe("Refund status");
+  });
+
+  it("says New where a new topic's change would be", () => {
+    renderTable(
+      { source: "live" },
+      [
+        row("cancel", "Cancel subscription", 7200, 0.29, null, {
+          chips: ["new"],
+          measure: { value: 0.29, previous: null, delta: null },
+        }),
+      ],
+      "table",
+    );
+    const table = screen.getByRole("table", { name: "Topics" });
+    const [, first] = within(table).getAllByRole("row");
+    // Topic, Sessions, Share, the measure, then Change.
+    const change = within(first).getAllByRole("cell")[4];
+    expect(change).toHaveTextContent(/^New$/);
   });
 
   it("names the colours without shares, which it still reads out", async () => {

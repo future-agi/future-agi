@@ -1,7 +1,15 @@
 import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Box, Button, Link, Stack, Tooltip, Typography } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  Link,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { useErrorFeedStore } from "src/pages/dashboard/error-feed/store";
@@ -14,14 +22,17 @@ import { LoopStep } from "./LoopParts";
 import RouteStep from "./RouteStep";
 import SimulateStep from "./SimulateStep";
 import WatchStep from "./WatchStep";
+import { useLinkedEnvironments } from "src/api/simulate-environments/evidenceReview";
 import { useTopicDataset, useTopicEvalTask } from "./loopApi";
 import {
   STEP_ACTIONS,
   STEP_IDS,
+  TRACKED_STEPS,
   goalLine,
   goalTip,
   planTip,
   stepOrder,
+  takesCases,
 } from "./loopModel";
 
 // Close the loop on a live topic page (topic.js:1490-1525): "61% → goal
@@ -78,8 +89,18 @@ export default function LiveCloseLoop({
   // asks the topic's question in Ask instead.
   const evalSaves = unit === "sessions";
   const evalShown = !askDenied && !route && (evalSaves || Boolean(onAsk));
-  const steps = stepOrder({ route }).filter(
+  // Simulate fix needs an environment that can replay the cases; until the
+  // project's environments are read (or if they can't be), it waits.
+  const environments = useLinkedEnvironments(projectId, { enabled: canRun });
+  const simulate =
+    environments.isError ||
+    (environments.isSuccess && (environments.data ?? []).some(takesCases));
+  const steps = stepOrder({ route, simulate }).filter(
     (id) => id !== STEP_IDS.eval || evalShown,
+  );
+  // Check in Ask (step 1 on a project that counts runs) hands off too.
+  const tracked = steps.filter(
+    (id) => TRACKED_STEPS.has(id) && (id !== STEP_IDS.eval || evalSaves),
   );
   const stepKey = steps.join(",");
   const evalTask = useTopicEvalTask({
@@ -113,7 +134,7 @@ export default function LiveCloseLoop({
     [STEP_IDS.dataset]: Boolean(dataset.data),
     [STEP_IDS.watch]: watching,
   };
-  const nDone = steps.filter((id) => done[id]).length;
+  const nDone = tracked.filter((id) => done[id]).length;
 
   useEffect(() => {
     const action = params.get("action");
@@ -248,7 +269,13 @@ export default function LiveCloseLoop({
         <Tooltip
           arrow
           describeChild
-          title={planTip({ name: topic.name, line, route, silent })}
+          title={planTip({
+            name: topic.name,
+            line,
+            route,
+            silent,
+            steps: steps.length,
+          })}
         >
           <Box
             component="span"
@@ -294,14 +321,18 @@ export default function LiveCloseLoop({
         <Tooltip
           arrow
           describeChild
-          title="Done when what a step made exists: the eval, the dataset, the alert. Simulate runs and routing are set in Simulate and Gateway."
+          title={
+            tracked.length < steps.length
+              ? "Done when what a step made exists: the eval, the dataset, the alert. Simulate runs and routing rules live in Simulate and Gateway, so they are not counted here."
+              : "Done when what a step made exists: the eval, the dataset, the alert."
+          }
         >
           <Typography
             variant="s3"
             color="text.secondary"
             sx={{ fontVariantNumeric: "tabular-nums" }}
           >
-            {`${nDone}/${steps.length} done`}
+            {`${nDone}/${tracked.length} done`}
           </Typography>
         </Tooltip>
       </Stack>
@@ -321,6 +352,29 @@ export default function LiveCloseLoop({
           <React.Fragment key={id}>{stepOf(id, i + 1)}</React.Fragment>
         ))}
       </Box>
+      {/* Simulate fix was asked for (the overview's or the explainer's
+          button) where nothing can replay the cases: say what to set up. */}
+      {params.get("action") === "simulate" &&
+        environments.isSuccess &&
+        !simulate && (
+          <Alert
+            severity="info"
+            data-testid="close-loop-no-environment"
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                onClick={() =>
+                  navigate(paths.dashboard.simulate.environments.root)
+                }
+              >
+                Open Simulate
+              </Button>
+            }
+          >
+            {`Simulate fix needs an environment that can replay this topic's ${units.many}, and this project has none yet. Build one in Simulate › Environments.`}
+          </Alert>
+        )}
       {showErrors && (
         <Stack
           direction="row"

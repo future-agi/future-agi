@@ -17,7 +17,12 @@ import {
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
 import { categoryResolution } from "./topicsFromInsights";
-import { detailMarker, detailTrend, priorCategory } from "./topicDetailData";
+import {
+  detailMarker,
+  detailTrend,
+  priorCategory,
+  rateAxis,
+} from "./topicDetailData";
 import { insightsKeys } from "src/sections/projects/Insights/insightsApi";
 import { useRunUnits } from "./useRunUnits";
 import { FLOOR_SESSIONS, MIN_CELL } from "./api/splitApi";
@@ -195,28 +200,6 @@ const pointLabel = ({ day, resolution, sessions }, before, lineName) =>
     .filter(Boolean)
     .join(" · ");
 
-const FULL_AXIS = { floor: 0, marks: [0, 0.25, 0.5, 0.75, 1] };
-
-// The rate axis: 0-100% by default. A fitted axis starts at the tens below
-// the lowest reading (less 5 points), so a 92% → 61% fall fills the chart
-// (50-100%); readings near zero keep the full axis.
-export function rateAxis(values, fit = false) {
-  if (!fit) return FULL_AXIS;
-  const finite = values.filter(Number.isFinite);
-  if (!finite.length) return FULL_AXIS;
-  // Rounded before the floor: (0.85 - 0.05) * 10 is 7.999999999999999, and
-  // the server's rates (4 places) often land on such exact values.
-  const tens = Number(((Math.min(...finite) - 0.05) * 10).toFixed(6));
-  const floor = Math.floor(tens) / 10;
-  if (floor < 0.4) return FULL_AXIS;
-  // In whole points, so the marks land on 100% exactly.
-  const step = 1 - floor > 0.3 ? 10 : 5;
-  const marks = [];
-  for (let point = Math.round(floor * 100); point <= 100; point += step)
-    marks.push(point / 100);
-  return { floor, marks };
-}
-
 // The line through the daily rates. A gap day starts a new stretch. Smooth
 // segments are cubics with flat handles at both ends, so a curve never
 // leaves the range between its two readings.
@@ -272,6 +255,7 @@ function PointTip({
   stroke,
   rate,
   lineName = "Resolved",
+  volumeName = "Sessions",
 }) {
   const theme = useTheme();
   const change = dayChange(point, before);
@@ -324,7 +308,7 @@ function PointTip({
         )}
         <TipRow
           mark={<Swatch size={8} color={theme.palette.status.neutral.border} />}
-          name="Sessions"
+          name={volumeName}
           value={formatCount(point.sessions)}
         />
       </Stack>
@@ -340,6 +324,7 @@ PointTip.propTypes = {
   stroke: PropTypes.string.isRequired,
   rate: PropTypes.bool,
   lineName: PropTypes.string,
+  volumeName: PropTypes.string,
 };
 
 /**
@@ -364,6 +349,9 @@ export function DetailChart({
   title,
   lineName,
   threshold,
+  endpoints = true,
+  volumeName = "Sessions",
+  plotHeight = 170,
 }) {
   const theme = useTheme();
   const stroke = seriesColor(theme, 0);
@@ -471,6 +459,7 @@ export function DetailChart({
             </Box>
           </Typography>
         ) : (
+          endpoints &&
           !comparable &&
           valid.length >= 2 && (
             <Typography variant="s1" sx={numbers}>
@@ -503,11 +492,11 @@ export function DetailChart({
         <Stack direction="row" alignItems="center" spacing={0.5}>
           <Swatch size={8} color={theme.palette.status.neutral.border} />
           <Typography variant="s1" color="text.secondary">
-            Sessions
+            {volumeName}
           </Typography>
         </Stack>
       </Stack>
-      <Box sx={{ position: "relative", height: 170, mx: 4.5, mb: 3 }}>
+      <Box sx={{ position: "relative", height: plotHeight, mx: 4.5, mb: 3 }}>
         {markers.map(({ date, label, index: firstSeen, onOpen }, i) => (
           <Box
             key={date}
@@ -769,6 +758,7 @@ export function DetailChart({
             stroke={stroke}
             rate={rate}
             lineName={legend}
+            volumeName={volumeName}
           />
         )}
       </Box>
@@ -902,6 +892,11 @@ DetailChart.propTypes = {
     value: PropTypes.number,
     label: PropTypes.string,
   }),
+  // Without a period, show the first and last days' rates in its place.
+  endpoints: PropTypes.bool,
+  // The bars' name in the legend and the crosshair card: "Calls", "Runs".
+  volumeName: PropTypes.string,
+  plotHeight: PropTypes.number,
 };
 
 export default function TopicDetailSummary({ topic, run }) {

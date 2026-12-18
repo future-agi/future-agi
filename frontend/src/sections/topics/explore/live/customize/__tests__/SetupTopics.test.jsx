@@ -136,6 +136,69 @@ describe("Setting Topics up", () => {
     });
   });
 
+  it("keeps the reading a project had when it is turned on again", async () => {
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <SetupTopics
+            projectId="p1"
+            config={{ ...CONFIG, reading_mode: "model" }}
+            canWrite
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    expect(screen.getByRole("radio", { name: "AI-assisted" })).toBeChecked();
+    // Consent was given when it was first picked.
+    expect(
+      screen.queryByLabelText("I understand that model calls use AI credits."),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    await waitFor(() => expect(h.enable).toHaveBeenCalled());
+    // Confirmed as it was, never switched to Basic.
+    expect(h.save).toHaveBeenCalledWith({
+      project_id: "p1",
+      reading_mode: "model",
+    });
+  });
+
+  it("says when the sample could not be read, with a retry, and still explains Topics", async () => {
+    h.preview = { data: { status: "failed" } };
+    setup();
+    expect(
+      await screen.findByText(
+        "Couldn't read a sample of your sessions right now. You can still set up Topics.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(h.start).toHaveBeenCalledTimes(2));
+    // The cards draw the design's example rather than nothing.
+    expect(screen.getByText("Wanted: order status")).toBeVisible();
+    expect(screen.getByText("Refunds")).toBeVisible();
+    expect(screen.getAllByText("Example")).toHaveLength(3);
+    expect(screen.queryByText("Run report")).toBeNull();
+  });
+
+  it("says no credits are billed when the deployment bills none", async () => {
+    h.preview = {
+      data: {
+        ...PREVIEW,
+        estimate: { credits_per_week: null, credits_30_days: null },
+      },
+    };
+    setup();
+    expect(
+      await screen.findByText("No credits on this deployment"),
+    ).toBeVisible();
+    expect(screen.queryByText(/credits a week/)).toBeNull();
+  });
+
   it("reads nothing for a viewer", () => {
     setup(false);
     expect(

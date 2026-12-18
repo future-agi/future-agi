@@ -197,27 +197,30 @@ export function OutcomeLegend({
               {intro}
             </Typography>
           )}
-          {parts.map((part) => (
-            <Stack
-              key={part.id}
-              direction="row"
-              spacing={1}
-              alignItems={live ? "flex-start" : "center"}
-            >
-              <Swatch color={part.color} />
-              <Typography variant="s1" sx={{ fontWeight: 500 }}>
-                {part.name}
-              </Typography>
-              {live && (
-                <Typography variant="s1" color="text.secondary">
-                  {formatPercent(part.share)}
+          {/* Unclear is explained only when some sessions are unclear. */}
+          {parts
+            .filter((part) => part.id !== "rest" || part.count > 0)
+            .map((part) => (
+              <Stack
+                key={part.id}
+                direction="row"
+                spacing={1}
+                alignItems={live ? "flex-start" : "center"}
+              >
+                <Swatch color={part.color} />
+                <Typography variant="s1" sx={{ fontWeight: 500 }}>
+                  {part.name}
                 </Typography>
-              )}
-              <Typography variant="s1" color="text.secondary">
-                {meaning[part.id]}
-              </Typography>
-            </Stack>
-          ))}
+                {live && (
+                  <Typography variant="s1" color="text.secondary">
+                    {formatPercent(part.share)}
+                  </Typography>
+                )}
+                <Typography variant="s1" color="text.secondary">
+                  {meaning[part.id]}
+                </Typography>
+              </Stack>
+            ))}
           {live && (
             <Typography
               variant="s1"

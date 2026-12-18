@@ -68,9 +68,13 @@ const slug = (text) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
-/** topics-<project>-<lens>.csv; the project id stands in for a missing name. */
-export const topicsCsvName = (project, projectId, lensId) =>
-  `topics-${slug(project) || slug(projectId) || "project"}-${lensId}.csv`;
+/**
+ * topics-<project>-<grouping>.csv ("topics-support-agent-what-users-want"):
+ * the project id stands in for a missing name, the lens id for a grouping
+ * name that has no letters to keep.
+ */
+export const topicsCsvName = (project, projectId, grouping, lensId = "") =>
+  `topics-${slug(project) || slug(projectId) || "project"}-${slug(grouping) || slug(lensId) || "topics"}.csv`;
 
 /**
  * Saves the text as a file in the browser's downloads. The byte order mark

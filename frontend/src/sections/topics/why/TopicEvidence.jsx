@@ -6,7 +6,7 @@ import { enqueueSnackbar } from "notistack";
 import { useLiveCohort } from "../explore/live/liveCohort";
 import { paths } from "src/routes/paths";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
-import { formatValue, unitOf } from "./whyApi";
+import { changeWindows, formatValue, unitOf } from "./whyApi";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
 import { saveCsv } from "../explore/topicsCsv";
 import { topicEvidenceCsv } from "./topicEvidenceCsv";
@@ -85,10 +85,17 @@ export default function TopicEvidence({ explanation }) {
         end,
         ...(cohort ? { cohort } : {}),
       };
+  // The plan's steps open on the change itself, as the hub's plan does: the
+  // days after it started against the week before, so the plan reads the
+  // explained number ("61% → goal 90%"), not the whole window's blend.
+  const after = runId ? null : changeWindows(explanation)?.after;
+  const planParams = after
+    ? { ...params, start: after[0], end: after[1], compare: "prev7" }
+    : params;
   const link = (action) =>
     base +
     "?" +
-    new URLSearchParams({ ...params, ...(action ? { action } : {}) });
+    new URLSearchParams(action ? { ...planParams, action } : params);
   return (
     <Stack
       component="section"
@@ -153,7 +160,7 @@ export default function TopicEvidence({ explanation }) {
               to={link("fix")}
               variant="outlined"
             >
-              Fix plan
+              Open fix plan
             </Button>
           </>
         )}

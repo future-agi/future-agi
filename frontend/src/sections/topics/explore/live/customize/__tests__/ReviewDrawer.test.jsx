@@ -117,21 +117,25 @@ describe("Review new topics", () => {
     });
   });
 
-  it("ignores a suggestion with Undo, which reopens it", async () => {
+  // The drawer is modal: a toast's Undo would sit behind it, out of reach
+  // of the keyboard, so the drawer says it in its own body, with Undo.
+  it("ignores a suggestion with an Undo inside the drawer, which reopens it", async () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
-    await waitFor(() => expect(h.snack).toHaveBeenCalled());
-    const [text, options] = h.snack.mock.calls[0];
-    expect(text).toBe(
+    const note = await screen.findByRole("status");
+    expect(note).toHaveTextContent(
       "Ignored “Price match”. Its sessions stay under Other, and it will not be suggested again unless it doubles.",
     );
-    render(<>{options.action("k1")}</>);
-    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    expect(undo).toHaveFocus();
+    fireEvent.click(undo);
     await waitFor(() =>
       expect(h.decide).toHaveBeenLastCalledWith(
         expect.objectContaining({ itemId: "r1", action: "reopen" }),
       ),
     );
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(h.snack).not.toHaveBeenCalled();
   });
 
   it("says All caught up when nothing waits", () => {

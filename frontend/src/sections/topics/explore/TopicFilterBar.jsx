@@ -58,9 +58,25 @@ function Bar({ list, filtered }) {
     );
     enqueueSnackbar("Topic filter removed", { variant: "info" });
   };
+  // A list holding fewer rows than the topic counts says so on the line, so
+  // "72 sessions" never sits over 3 rows unexplained.
+  const short =
+    meta &&
+    Number.isFinite(meta.listed) &&
+    Number.isFinite(meta.matched) &&
+    meta.listed < Math.min(meta.matched, meta.truncated ? 10000 : Infinity);
+  const shownTip = !meta
+    ? ""
+    : short
+      ? ` ${formatCount(meta.listed)} of them have traces in this list's time range and are shown.`
+      : meta.truncated
+        ? " The newest 10,000 are listed."
+        : Number.isFinite(meta.listed)
+          ? ` Showing all ${formatCount(meta.listed)}.`
+          : "";
   const shareTip =
     meta && Number.isFinite(meta.total)
-      ? `${formatPercent(meta.share ?? 0)} of all ${formatCount(meta.total)} sorted ${units} in this time range${meta.truncated ? ". The newest 10,000 are listed." : "."}`
+      ? `${formatPercent(meta.share ?? 0)} of all ${formatCount(meta.total)} sorted ${units} in this time range.${shownTip}`
       : null;
   return (
     <Stack gap={1} sx={{ px: 2, pb: 1 }} data-testid="topic-filter-bar">
@@ -91,6 +107,7 @@ function Bar({ list, filtered }) {
               {Number.isFinite(meta.share)
                 ? ` · ${formatPercent(meta.share)}`
                 : ""}
+              {short ? ` · showing ${formatCount(meta.listed)}` : ""}
             </Typography>
           </Tooltip>
         )}

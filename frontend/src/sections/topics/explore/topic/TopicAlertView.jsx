@@ -4,7 +4,7 @@ import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import SideDrawer from "src/components/side-drawer";
 import { useTopicAlerts } from "../api/alertsApi";
 import { metric } from "../exploreModel";
-import { alertStatus, alertWhen } from "./topicPageModel";
+import { alertMeasureLabel, alertStatus, alertWhen } from "./topicPageModel";
 
 // The topic's alert, read-only, opened from its "Alert on" chip: a bullet
 // chart of the measure now against the alert's line, then Topic, When,
@@ -67,6 +67,7 @@ export default function TopicAlertView({
   projectId,
   topic,
   lensName,
+  measure = null,
   measureLabel = "Resolution rate",
   now,
   units = "sessions",
@@ -80,8 +81,27 @@ export default function TopicAlertView({
     lead?.kind === "measure_below" || lead?.kind === "measure_above"
       ? lead.threshold
       : null;
+  // The alert says what it watches: on a falls-short topic read by Ended
+  // badly, an alert on the resolution rate is named and read as that.
+  const own = lead?.measure && measure && lead.measure !== measure;
+  const label = own
+    ? alertMeasureLabel(lead.measure) || measureLabel
+    : measureLabel;
+  const nowValue = own
+    ? Number.isFinite(lead?.last_value)
+      ? lead.last_value
+      : undefined
+    : now;
   const when = alerts
-    .map((alert) => alertWhen(alert, measureLabel, units))
+    .map((alert) =>
+      alertWhen(
+        alert,
+        alert.measure && measure && alert.measure !== measure
+          ? alertMeasureLabel(alert.measure) || measureLabel
+          : measureLabel,
+        units,
+      ),
+    )
     .filter(Boolean)
     .join(" or ");
   const sendTo = [
@@ -120,7 +140,7 @@ export default function TopicAlertView({
         <Skeleton variant="rounded" height={120} />
       ) : (
         <Stack gap={2}>
-          <Bullet now={now} line={line} label={measureLabel} />
+          <Bullet now={nowValue} line={line} label={label} />
           <Box
             component="dl"
             sx={{
@@ -163,8 +183,10 @@ TopicAlertView.propTypes = {
   projectId: PropTypes.string.isRequired,
   topic: PropTypes.object.isRequired,
   lensName: PropTypes.string,
+  // The page's measure id and name; an alert on another measure says its own.
+  measure: PropTypes.string,
   measureLabel: PropTypes.string,
-  // The measure now, as a fraction.
+  // The page's measure now, as a fraction.
   now: PropTypes.number,
   units: PropTypes.string,
   onEdit: PropTypes.func,

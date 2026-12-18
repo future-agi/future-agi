@@ -670,6 +670,21 @@ describe("TopicsOverview", () => {
         screen.getByText("From report · no sample yet");
       },
     ],
+    [
+      "running",
+      () => {
+        screen.getByText("Report running");
+        screen.getByText("From report · sample of 1,000 · running");
+        expect(screen.queryByRole("link", { name: "Run report" })).toBeNull();
+      },
+    ],
+    [
+      "failed",
+      () => {
+        screen.getByText("Last report failed");
+        screen.getByRole("link", { name: "Run report" });
+      },
+    ],
   ])("previews the %s state", (preview, check) => {
     renderAt(`?lens=short&state=${preview}`);
     check();

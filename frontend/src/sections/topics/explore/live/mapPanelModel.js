@@ -14,6 +14,9 @@ export const REPORT_SAMPLE = 300;
 // "Open in Sessions" from a selection opens its topic when this share of
 // the selection is in it.
 export const MOSTLY_ONE = 0.6;
+// The most ids an Observe list filter takes ("session_id is one of"): a
+// map selection opens by id only up to this many dots.
+export const MAP_ID_LINK_MAX = 64;
 
 const weight = (p) => (Number.isFinite(p.sessions) ? p.sessions : 1);
 

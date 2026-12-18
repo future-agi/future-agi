@@ -55,6 +55,10 @@ export default function TopicRowMenu({
   };
   // Nothing to hand over from a topic with no sessions.
   const empty = !topic.sessions;
+  // A topic still sorting opens its list anyway: the list says it is
+  // "Sorting into <topic>…" and fills in as sessions are sorted.
+  const sorting =
+    Boolean(topic.sorting) || (topic.chips ?? []).includes("sorting");
   // A topic users ask for that the agent has no tool for: its row copies a
   // feature request (overview.js:1290), as its card and Fix first row do.
   const noTool =
@@ -135,7 +139,7 @@ export default function TopicRowMenu({
           <MenuItem
             component={RouterLink}
             to={sessionsTo}
-            disabled={empty}
+            disabled={empty && !sorting}
             onClick={close}
           >
             <ListItemIcon>
@@ -219,6 +223,8 @@ TopicRowMenu.propTypes = {
     // A live row's chips ("no_tool") and its change card's action.
     chips: PropTypes.arrayOf(PropTypes.string),
     action: PropTypes.shape({ id: PropTypes.string }),
+    // Still sorting its last 30 days: {done, total, pct}.
+    sorting: PropTypes.oneOfType([PropTypes.object, PropTypes.bool]),
   }).isRequired,
   busy: PropTypes.bool,
   // Instant eval is Enterprise: Check every session is marked without it.

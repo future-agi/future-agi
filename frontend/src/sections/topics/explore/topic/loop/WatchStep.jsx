@@ -4,7 +4,11 @@ import { enqueueSnackbar } from "notistack";
 import { Button, Stack, TextField, Typography } from "@mui/material";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { formatPercent } from "src/sections/projects/Insights/insightsFormat";
-import { useDeleteTopicAlert, useSaveTopicAlert } from "../../api/alertsApi";
+import {
+  useDeleteTopicAlert,
+  useSaveTopicAlert,
+  useTopicAlerts,
+} from "../../api/alertsApi";
 import ConfirmStepDrawer from "../ConfirmStepDrawer";
 import { watchCondition, watchKind } from "./loopModel";
 import { CreatedDrawer, LoopStep } from "./LoopParts";
@@ -68,7 +72,22 @@ export default function WatchStep({
     setGoalSeen(goal);
     if (!alertId) setThreshold(startThreshold());
   }
-  const [recipient, setRecipient] = useState(user?.email ?? "");
+  // An alert already on the topic keeps where it goes: the form shows its
+  // saved recipients, and saving it untouched leaves them as they are. A
+  // new alert starts with the signed-in person.
+  const saved = useTopicAlerts(projectId, topic.id, {
+    enabled: Boolean(open && shownAlert),
+  });
+  const savedTo =
+    (saved.data?.alerts ?? []).find((item) => item.id === shownAlert?.id)
+      ?.send_to ?? null;
+  const [typed, setTyped] = useState(null);
+  const savedEmails = (savedTo?.emails ?? []).join(", ");
+  const startRecipient = shownAlert ? savedEmails : user?.email || "";
+  const recipient = typed === null ? startRecipient : typed;
+  const setRecipient = (text) => setTyped(text);
+  // Untouched, a saved alert's recipients (and its Slack) stay as they are.
+  const keepRecipients = Boolean(shownAlert) && typed === null;
   const [slack, setSlack] = useState("");
   const [error, setError] = useState(null);
   const [pending, setPending] = useState(false);
@@ -97,15 +116,20 @@ export default function WatchStep({
     !basic && Number.isFinite(now)
       ? `${formatPercent(now)} resolved now. ${watchNote}`
       : undefined;
-  const email = recipient.trim();
+  const email = keepRecipients ? "" : recipient.trim();
   const webhook = slack.trim();
   const webhookBad = Boolean(webhook) && !HTTPS.test(webhook);
-  const sendTo = [email, webhook && "Slack"].filter(Boolean).join(" and ");
+  const sendTo = [
+    keepRecipients ? savedEmails : email,
+    (webhook || (keepRecipients && savedTo?.slack)) && "Slack",
+  ]
+    .filter(Boolean)
+    .join(" and ");
   const invalid =
     !Number.isFinite(value) ||
     value <= 0 ||
     value > 100 ||
-    (!email && !webhook) ||
+    (!email && !webhook && !keepRecipients) ||
     webhookBad;
   const close = () => {
     if (pending) return;

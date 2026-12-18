@@ -3,6 +3,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { liveTopicHref } from "../explore/live/liveModel";
 import { CHANGE_COUNT_STALE_MS } from "./useChangeCount";
 import { allChangesWindow, readRange } from "./whatChanged";
 import { CONFIDENCE_WORD, formatWhen } from "./whyApi";
@@ -68,7 +69,10 @@ export function causeTip(ref) {
     isText(ref?.cause) &&
     (ref.confidence === "very_likely" || ref.confidence === "likely");
   if (!single) return line;
-  return `Likely cause: ${ref.cause.trim()}${sure ? ` · ${sure}` : ""}`;
+  // "Likely cause: Prompt v2.4": a likely cause already says how sure;
+  // only a very likely one adds it.
+  const more = sure && ref.confidence !== "likely" ? ` · ${sure}` : "";
+  return `Likely cause: ${ref.cause.trim()}${more}`;
 }
 
 /**
@@ -87,7 +91,7 @@ export function openInPage(event, projectId) {
     isText(diff?.lens)
   ) {
     return [
-      paths.dashboard.insightsHub.topic(projectId, diff.lens, diff.topic_id),
+      liveTopicHref(projectId, diff.lens, diff.topic_id),
       "Open in Topics",
     ];
   }

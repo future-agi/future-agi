@@ -765,6 +765,21 @@ describe("the toolbar's menus", () => {
     );
   });
 
+  it("keeps a saved order on a fresh load: the server's order, named Your order", async () => {
+    serve({
+      overview: () => ok(overviewOf([{ ...REFUNDS, position: 0 }])),
+    });
+    setup();
+    await table();
+    expect(
+      screen.getByRole("button", { name: "Sort: Your order" }),
+    ).toBeVisible();
+    const sent = state.get.mock.calls
+      .filter(([url]) => url.endsWith("/overview/"))
+      .map(([, config]) => config.params.sort);
+    expect(sent.every((sort) => sort === undefined)).toBe(true);
+  });
+
   it("names the sorts by the measure and the compare, and keeps Over time's order", async () => {
     setup();
     await table();

@@ -50,6 +50,7 @@ import {
   topicErrorStatus,
 } from "../api/topicApi";
 import {
+  DEFAULT_PERIOD,
   PERIODS,
   liveTopicPath,
   periodOfWindow,
@@ -89,6 +90,8 @@ const section = { ...panel, p: 2 };
 const subtitle = { typography: "s1", color: "text.secondary" };
 const DAY = 86400000;
 const HOUR = 3600000;
+// A little longer than a drawer's closing slide.
+const DRAWER_CLOSE_MS = 320;
 // The addresses an Explore view opens this page with.
 const EXPLORE_ACTIONS = ["explore", "evals"];
 // The most sessions a report reads, so the most a topic hands it.
@@ -116,8 +119,23 @@ function againstOf(compared, compare) {
 // ("↑ 6%"), so every chip carries its unit. Colour only when the server
 // calls the move significant; the colour says better or worse, not up or
 // down.
-function changeOf(cell, against) {
-  if (!cell || !Number.isFinite(cell.delta)) return null;
+function changeOf(cell, against, fresh = false) {
+  if (!cell) return null;
+  // Nothing to compare with: a topic new in this time range says so where
+  // its change would be.
+  if (
+    fresh &&
+    !Number.isFinite(cell.delta) &&
+    Number.isFinite(cell.value) &&
+    cell.previous == null
+  )
+    return {
+      label: "New",
+      color: "default",
+      moved: false,
+      tip: `New: nothing to compare with in ${against}`,
+    };
+  if (!Number.isFinite(cell.delta)) return null;
   const points = (cell.delta_unit || cell.unit) === "pct";
   const size = Math.round(Math.abs(cell.delta) * 100);
   // The server sends a relative delta for anything but a rate; the lists
@@ -142,9 +160,11 @@ function changeOf(cell, against) {
   const before = Number.isFinite(cell.previous)
     ? ` (${metric(cell.previous, cell.unit)} before)`
     : "";
+  // Money moves as a share of what it was ("↑ 17%"): next to "$0.06" a
+  // difference in fractions of a cent can't be read off the values.
   const label = points
     ? deltaText(cell.delta, "pct")
-    : amountMoved != null
+    : amountMoved != null && cell.unit !== "usd"
       ? deltaText(amountMoved, cell.unit)
       : `${down ? "↓" : "↑"} ${size}%`;
   return {
@@ -388,7 +408,9 @@ export default function LiveTopicDetail() {
   const [filterAnchor, setFilterAnchor] = useState(null);
   // A voice project filters its calls by their own fields.
   const voice = useOutletContext()?.project?.source === SIMULATOR_SOURCE;
-  const [initial] = useState(() => reportWindow("14", Date.now()));
+  // A link without a window opens on the Topics list's own default period
+  // (Past 7D), so a topic shows the numbers of the row it came from.
+  const [initial] = useState(() => reportWindow(DEFAULT_PERIOD, Date.now()));
   const start = params.get("start") || initial.start;
   const end = params.get("end") || initial.end;
   // The preset whose window this is (Yesterday, not Past 24h, for a whole
@@ -589,6 +611,21 @@ function ScopedTopic({
     setParams(next, { replace: true });
     setEditing(true);
   }, [asksEdit, params, setParams]);
+  // The transcript's "Fix plan →": the drawer closes first and gives focus
+  // back to the card that opened it, which would undo a scroll made at the
+  // click. The scroll waits until the drawer has gone.
+  const fixPlanPending = useRef(false);
+  const openExample = params.get("example");
+  useEffect(() => {
+    if (openExample || !fixPlanPending.current) return undefined;
+    fixPlanPending.current = false;
+    const timer = setTimeout(() => {
+      const card = document.getElementById(CLOSE_LOOP_ID);
+      card?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      card?.focus?.({ preventScroll: true });
+    }, DRAWER_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [openExample]);
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
@@ -707,24 +744,43 @@ function ScopedTopic({
         />
       </Box>
     );
+  // A merged topic keeps its breadcrumb and name, with the design's banner:
+  // where it went, a way there and, for those who may, Unmerge.
   if (topic.merged_into)
     return (
-      <Alert
-        severity="info"
-        sx={{ m: 3 }}
-        action={
-          canRun ? (
-            <Button color="inherit" size="small" onClick={unmerge}>
-              Unmerge
-            </Button>
-          ) : undefined
-        }
-      >
-        This topic moved to{" "}
-        <Link component={RouterLink} to={path(topic.merged_into.id)}>
-          {topic.merged_into.name}
-        </Link>
-      </Alert>
+      <Stack spacing={2} sx={{ px: { xs: 1.5, sm: 3 }, py: 2 }}>
+        <Crumbs back={back} lensName={lensName} name={topic.name} />
+        <Typography
+          component="h2"
+          variant="m1"
+          sx={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}
+        >
+          {topic.name}
+        </Typography>
+        <Alert
+          severity="info"
+          data-testid="merged-banner"
+          action={
+            <Stack direction="row" gap={1}>
+              <Button
+                color="inherit"
+                size="small"
+                component={RouterLink}
+                to={path(topic.merged_into.id)}
+              >
+                Open it
+              </Button>
+              {canRun && (
+                <Button color="inherit" size="small" onClick={unmerge}>
+                  Unmerge
+                </Button>
+              )}
+            </Stack>
+          }
+        >
+          Merged into “{topic.merged_into.name}”. Its {units} count there now.
+        </Alert>
+      </Stack>
     );
   // The server's goal for this window and these filters; else the one the
   // Topics list suggested, which the address keeps only while the window
@@ -973,7 +1029,9 @@ function ScopedTopic({
     edit(
       { op: "hide", topic_ids: [topic.id] },
       {
-        message: `Removed "${topic.name}" from the Topics list.`,
+        message: topic.sessions
+          ? `Removed "${topic.name}" from the Topics list.`
+          : `Removed "${topic.name}". Nothing was sorted into it.`,
         onDone: () => navigate(back),
         onUndone: () => navigate(path(topicId)),
       },
@@ -998,7 +1056,7 @@ function ScopedTopic({
     edit(
       { op: "move_session", unit_ids: [item.unit_id] },
       {
-        message: `Moved out of "${topic.name}".`,
+        message: "Moved out. Topics learns from this.",
         skip: ["sessions"],
         onDone: (result) =>
           setMoved((current) => ({
@@ -1037,8 +1095,14 @@ function ScopedTopic({
     from: "topics",
     subject: { topic: true, name: topic.name, lens },
   };
+  // A topic first seen in this time range has nothing before it to compare.
+  const firstSeen = Date.parse(topic.first_seen_at);
+  const fresh =
+    compare !== "none" &&
+    ((topic.chips ?? []).includes("new") ||
+      (Number.isFinite(firstSeen) && firstSeen >= Date.parse(range.start)));
   const strip = (data.metrics ?? []).map((cell) => {
-    const change = changeOf(cell, against);
+    const change = changeOf(cell, against, fresh);
     const explained =
       explains && change?.moved && cell.why?.explanation_id
         ? paths.dashboard.insightsHub.why(projectId, cell.why.explanation_id)
@@ -1124,10 +1188,8 @@ function ScopedTopic({
         release: marker?.cohorts?.[1] ?? null,
         fix: cohort ? null : String(topic.root_cause?.fix || "").trim(),
         onFixPlan: () => {
+          fixPlanPending.current = true;
           open(null);
-          document
-            .getElementById(CLOSE_LOOP_ID)
-            ?.scrollIntoView({ behavior: "smooth" });
         },
         openAll,
         units,
@@ -1151,6 +1213,9 @@ function ScopedTopic({
             title={`${value?.label || "Resolution rate"} over time`}
             lineName={lineWord(measure, value?.label, data.outcome_labels)}
             threshold={alertLine}
+            endpoints={false}
+            volumeName={units.charAt(0).toUpperCase() + units.slice(1)}
+            plotHeight={240}
             fit
             smooth
           />
@@ -1532,15 +1597,25 @@ function ScopedTopic({
               .filter((property) => property?.key)}
             units={units}
             focus={exploreFocus}
-            onOpenTopic={(item, then) =>
+            onOpenTopic={(item, then) => {
+              // A step of this topic's own sub-topic opens its sessions
+              // ("Topic › sub-topic"), as the Sub-topics card does.
+              const id = item.topic_id || item.id;
+              const sub = !then
+                ? (data.subtopics ?? []).find((s) => s.id === id)
+                : null;
+              const subLink = sub
+                ? sessionsOf(sub.id, `${topic.name} › ${sub.name}`)
+                : null;
               navigate(
-                liveTopicPath(
-                  scope,
-                  { id: item.topic_id || item.id, lens: item.lens || lens },
-                  then ?? "explore",
-                ),
-              )
-            }
+                subLink ??
+                  liveTopicPath(
+                    scope,
+                    { id, lens: item.lens || lens },
+                    then ?? "explore",
+                  ),
+              );
+            }}
           />
         </>
       )}
@@ -1566,6 +1641,7 @@ function ScopedTopic({
           projectId={projectId}
           topic={topic}
           lensName={data.lens?.name}
+          measure={measure}
           measureLabel={value?.label}
           now={value?.unit === "pct" ? value?.value : undefined}
           units={units}

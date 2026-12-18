@@ -134,9 +134,49 @@ describe("Topic diagnosis", () => {
     expect(
       screen.getByRole("heading", { name: "Inside this topic" }),
     ).toHaveStyle({ fontSize: "14px", fontWeight: "600" });
-    expect(screen.getByRole("link", { name: "Fix plan" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open fix plan" })).toHaveAttribute(
       "href",
       "/dashboard/insights/p1/topics/want/refund?run=r1&action=fix",
+    );
+  });
+  it("opens a live fix plan on the change itself, not the whole window", () => {
+    mount(
+      <TopicEvidence
+        explanation={{
+          project_id: "p1",
+          request: {
+            metric: {
+              type: "topic_measure",
+              id: "resolution_rate",
+              topic_id: "refund",
+              lens: "want",
+            },
+            window: {
+              start: "2026-12-04T00:00:00.000Z",
+              end: "2026-12-17T00:00:00.000Z",
+            },
+          },
+          result: {
+            series: { unit: "%" },
+            change: {
+              onset: { t: "2026-12-10T00:00:00.000Z", delta: -31 },
+              segments: [{ mean: 92 }],
+            },
+            topic_evidence: [],
+          },
+        }}
+      />,
+    );
+    const fix = screen.getByRole("link", { name: "Open fix plan" });
+    const query = new URLSearchParams(fix.getAttribute("href").split("?")[1]);
+    expect(query.get("start")).toBe("2026-12-10T00:00:00.000Z");
+    expect(query.get("end")).toBe("2026-12-17T00:00:00.000Z");
+    expect(query.get("compare")).toBe("prev7");
+    expect(query.get("action")).toBe("fix");
+    // Open topic keeps the explained window.
+    const open = screen.getByRole("link", { name: "Open topic" });
+    expect(open.getAttribute("href")).toContain(
+      "start=2026-12-04T00%3A00%3A00.000Z",
     );
   });
   it("exports only this topic's failing units and caps the cohort", () => {

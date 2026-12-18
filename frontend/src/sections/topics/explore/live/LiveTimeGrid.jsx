@@ -38,9 +38,34 @@ const OUTLINE = {
 
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 
-function MiniChart({ topic, unit, releases }) {
+// The line's colour follows the card's outline: red worse, green better,
+// purple new; the series colour otherwise.
+const LINE = {
+  worse: (theme) => theme.palette.error.main,
+  better: (theme) => theme.palette.success.main,
+  new: (theme) => theme.palette.primary.main,
+  same: (theme) => seriesColor(theme, 0),
+};
+
+// The server's 14 days of a card: its daily volume (the unsliced trend)
+// and its measure a day, whatever the time range.
+const fourteen = (topic) => (topic.trend ?? topic.sparkline ?? []).slice(-14);
+
+/**
+ * One y range for every card, so lines compare across cards: a rate on
+ * 0-100%, any other measure from 0 to the highest day of any card.
+ */
+function sharedRange(topics, unit) {
+  if (unit === "pct") return { lo: 0, hi: 1 };
+  const read = topics.flatMap((topic) =>
+    (topic.measure_daily ?? []).map((p) => p.value).filter(Number.isFinite),
+  );
+  return { lo: 0, hi: Math.max(...read, 0) || 1 };
+}
+
+function MiniChart({ topic, unit, releases, tone, range }) {
   const theme = useTheme();
-  const bars = (topic.sparkline ?? []).slice(-14);
+  const bars = fourteen(topic);
   const days = bars.map((p) => p.date);
   const line = new Map(
     (topic.measure_daily ?? []).map((p) => [p.date, p.value]),
@@ -49,11 +74,7 @@ function MiniChart({ topic, unit, releases }) {
   const read = values.filter(Number.isFinite);
   if (days.length < 2) return null;
   const top = Math.max(1, ...bars.map((p) => p.value || 0));
-  const lo = unit === "pct" ? Math.max(0, Math.min(...read) - 0.1) : 0;
-  const hi =
-    unit === "pct"
-      ? Math.min(1, Math.max(...read) + 0.1)
-      : Math.max(...read, 0) || 1;
+  const { lo, hi } = range;
   const span = hi - lo || 1;
   const x = (i) => (W * (i + 0.5)) / days.length;
   const y = (v) => H - 2 - ((H - 4) * (v - lo)) / span;
@@ -66,8 +87,14 @@ function MiniChart({ topic, unit, releases }) {
   const marks = (releases ?? [])
     .map((release) => ({ release, i: days.indexOf(dayOf(release.t)) }))
     .filter(({ i }) => i >= 0);
+  // Every card draws the release line; only a card the release moved (its
+  // change card ties it to that day) names it.
+  const named = marks.filter(
+    ({ release }) => topic.marker?.date === dayOf(release.t),
+  );
+  const axis = unit === "pct" ? [1, 0.5, 0] : null;
   return (
-    <Box sx={{ position: "relative" }}>
+    <Box sx={{ position: "relative", pl: axis ? 3.5 : 0 }}>
       <Box
         component="svg"
         viewBox={`0 0 ${W} ${H}`}
@@ -101,13 +128,53 @@ function MiniChart({ topic, unit, releases }) {
           <path
             d={path}
             fill="none"
-            stroke={seriesColor(theme, 0)}
+            stroke={LINE[tone]?.(theme) ?? seriesColor(theme, 0)}
             strokeWidth={2}
             vectorEffect="non-scaling-stroke"
+            data-testid="time-card-line"
+            data-tone={tone}
           />
         )}
       </Box>
-      {marks.slice(0, 1).map(({ release, i }) => (
+      {axis && (
+        <Box
+          aria-hidden="true"
+          sx={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            height: 64,
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "space-between",
+          }}
+        >
+          {axis.map((tick) => (
+            <Typography
+              key={tick}
+              variant="s3"
+              color="text.tertiary"
+              sx={{ lineHeight: 1 }}
+            >
+              {metric(tick, "pct")}
+            </Typography>
+          ))}
+        </Box>
+      )}
+      <Stack
+        direction="row"
+        justifyContent="space-between"
+        data-testid="time-card-days"
+        sx={{ mt: 0.25 }}
+      >
+        <Typography variant="s3" color="text.tertiary">
+          {shortDay(days[0])}
+        </Typography>
+        <Typography variant="s3" color="text.tertiary">
+          {shortDay(days.at(-1))}
+        </Typography>
+      </Stack>
+      {named.slice(0, 1).map(({ release, i }) => (
         <Typography
           key={release.id ?? release.name}
           variant="s3"
@@ -132,6 +199,9 @@ MiniChart.propTypes = {
   topic: PropTypes.object.isRequired,
   unit: PropTypes.string,
   releases: PropTypes.array,
+  tone: PropTypes.string,
+  range: PropTypes.shape({ lo: PropTypes.number, hi: PropTypes.number })
+    .isRequired,
 };
 
 export default function LiveTimeGrid({
@@ -147,6 +217,7 @@ export default function LiveTimeGrid({
     .sort((a, b) => ORDER[a.tone] - ORDER[b.tone] || a.i - b.i);
   const worse = cards.filter((card) => card.tone === "worse").length;
   const better = cards.filter((card) => card.tone === "better").length;
+  const range = sharedRange(topics, measure.unit);
   const against = comparison
     ? comparison.charAt(0).toLowerCase() + comparison.slice(1)
     : "the period before";
@@ -214,7 +285,13 @@ export default function LiveTimeGrid({
                 />
               )}
             </Stack>
-            <MiniChart topic={topic} unit={measure.unit} releases={releases} />
+            <MiniChart
+              topic={topic}
+              unit={measure.unit}
+              releases={releases}
+              tone={tone}
+              range={range}
+            />
           </Box>
         ))}
       </Box>

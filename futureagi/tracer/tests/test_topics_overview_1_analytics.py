@@ -305,6 +305,30 @@ def test_a_sorting_topic_shows_sorting_first(observe_project):
     assert row["sorting"] == {"done": 10, "total": 40, "pct": 0.25}
 
 
+def test_a_topic_nothing_could_seed_says_so(observe_project):
+    """Add topic by name alone on a deployment whose sessions can't be
+    compared with words: the re-sort finishes it with no_seed, and its row
+    says it couldn't sort rather than reading as an empty topic."""
+    live(observe_project)
+    done = {
+        "done": 0,
+        "total": 40,
+        "started_at": NOW.isoformat(),
+        "finished_at": NOW.isoformat(),
+        "error": "no_seed",
+    }
+    added = topic(
+        observe_project, "Flaky test retry", origin="user", sort_progress=done
+    )
+    found = topic(observe_project, "Orders", sort_progress=done)
+    many(observe_project, found, 5, 5)
+    rows = rows_by_id(observe_project, compare="none")
+    assert rows[str(added.id)]["chips"][0] == "unsorted"
+    assert rows[str(added.id)]["sorting"] is None
+    # A topic the pipeline found holds its sessions: no such chip.
+    assert "unsorted" not in rows[str(found.id)]["chips"]
+
+
 def test_a_silent_failure_chip(observe_project):
     live(observe_project)
     quiet = topic(observe_project, "Order status")
@@ -403,6 +427,45 @@ def test_overview_counts_other_and_totals(observe_project):
     assert result["compare"]["label"] == "Previous 7 days"
     assert result["no_problem"] is None and result["feelings"] is None
     assert result["outcome_labels"]["escalated"] == "Escalated"
+
+
+def test_a_hidden_topic_counts_under_the_lens_own_other_topic(observe_project):
+    """Hide says "Its N sessions now show under Other": with an Other topic
+    on the list, a hidden topic's sessions and the unsorted ones count in
+    its row (outcomes and daily bars too), not in a figure nobody sees."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refunds")
+    catch_all = topic(observe_project, "Other")
+    stopped = topic(observe_project, "Stopped halfway", status=TopicStatus.HIDDEN)
+    many(observe_project, refunds, 4, 2)
+    many(observe_project, catch_all, 3, 1)
+    many(observe_project, stopped, 5, 0)
+    fact(observe_project, None)
+
+    result = overview(observe_project, compare="none")
+
+    rows = {row["id"]: row for row in result["topics"]}
+    other = rows[str(catch_all.id)]
+    assert other["sessions"] == 9
+    assert other["outcomes"]["unresolved"] == 7
+    assert sum(point["value"] for point in other["sparkline"]) == 9
+    assert rows[str(refunds.id)]["sessions"] == 4
+    assert str(stopped.id) not in rows
+    assert result["other"]["sessions"] == 0
+    assert result["totals"]["sessions"] == 13
+    # Its own page reads it the same way, count and daily bars.
+    (own,) = analytics.topic_rows(
+        observe_project,
+        "want",
+        window=WINDOW,
+        compare="none",
+        measure_id="resolution_rate",
+        unit_ids=None,
+        topic_ids=[str(catch_all.id)],
+    )
+    assert own["sessions"] == 9
+    assert sum(point["value"] for point in own["sparkline"]) == 9
+    assert own["outcomes"]["unresolved"] == 7
 
 
 def test_overview_narrows_to_the_filtered_units(observe_project):

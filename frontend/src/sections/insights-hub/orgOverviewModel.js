@@ -1,4 +1,9 @@
 import { formatPercent } from "src/sections/projects/Insights/insightsFormat";
+import {
+  liveTopicHref,
+  liveTopicPath,
+} from "src/sections/topics/explore/live/liveModel";
+import { defaultMeasureId } from "src/sections/topics/explore/measures";
 
 // The All projects page's words and numbers, read from the org overview
 // (E21): a week's change in units, a measure, a change in points, and an
@@ -34,4 +39,27 @@ export function outcomeTopic(name, outcomes) {
   const sessions = keys.reduce((sum, key) => sum + (outcomes[key] ?? 0), 0);
   if (!sessions) return null;
   return { id: name, name, sessions, outcomes };
+}
+
+/**
+ * The live page of a topic on All projects: `part` is a shared topic's
+ * project part or a mover (`{project_id, lens, topic_id}`), `range` the
+ * page's window ({start, end}), read with the lens's default measure (a
+ * mover's is the resolution rate, What users want's default) against the
+ * week before, so the page shows the numbers its row showed.
+ */
+export function orgTopicPath(part, range) {
+  if (!range?.start || !range?.end)
+    return liveTopicHref(part.project_id, part.lens, part.topic_id);
+  return liveTopicPath(
+    {
+      project_id: part.project_id,
+      lens: part.lens,
+      measure: defaultMeasureId(part.lens),
+      start: range.start,
+      end: range.end,
+      compare: "prev7",
+    },
+    { lens: part.lens, topic_id: part.topic_id },
+  );
 }

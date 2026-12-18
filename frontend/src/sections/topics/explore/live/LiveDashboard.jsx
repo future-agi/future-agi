@@ -66,6 +66,7 @@ import {
   DEFAULT_SORT,
   reportWindow,
   liveLenses,
+  lensCatalog,
   measureChoices,
   scopeParams,
   liveTopicPath,
@@ -123,6 +124,8 @@ const loading = (
   <Skeleton variant="rounded" height={290} aria-label="Loading topics" />
 );
 const fields = (config) => config.lenses?.some((l) => l.map_only);
+// The groupings the map draws: the built-in ones (tracer map view).
+const MAPPED_LENSES = new Set(["want", "short", "feel"]);
 const selected = (list, id) => list.find((i) => i.id === id) ?? list[0];
 const asNumber = (n) => (Number.isFinite(n) ? formatCount(n) : "–");
 const COMPACT = [0, 1].map(
@@ -662,8 +665,10 @@ function ReadyDashboard({
   // Edit topics (the list in edit mode) and the topic list's history.
   const [editing, setEditing] = useState(false);
   const [history, setHistory] = useState(false);
-  // The sort chosen before Edit topics, which reads the list in your order.
+  // The sort and view chosen before Edit topics, which reads the list in
+  // your order, as bars.
   const sortBefore = useRef(null);
+  const viewBefore = useRef(null);
   // The New grouping drawer.
   const [adding, setAdding] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -780,10 +785,13 @@ function ReadyDashboard({
     [...BASELINES, ...releaseChoices],
     params.get("compare"),
   );
-  // Your order (Edit topics' drag) is a sort too.
-  const sort =
-    selected([...LIVE_SORTS, POSITION_SORT], params.get("sort")) ??
-    DEFAULT_SORT;
+  // Your order (Edit topics' drag) is a sort too. With no sort asked for,
+  // the server keeps a saved order (else most sessions first), and the Sort
+  // button names the one it used, so a fresh load keeps your order.
+  const sortParam = params.get("sort");
+  const sort = sortParam
+    ? selected([...LIVE_SORTS, POSITION_SORT], sortParam)
+    : null;
   const options = [
     ...VIEWS.filter((v) => v.id !== "map" || fields(config)).map((v) =>
       basic && v.id === "bars" ? { ...v, label: "Session bars" } : v,
@@ -809,16 +817,15 @@ function ReadyDashboard({
   const date = reportWindow(periods.id, stamp);
   const diagnostic = DIAGNOSTICS.some((entry) => entry.id === view);
   const grid = !map && !diagnostic;
+  // Over time draws each topic's measure, so it keeps Measure and Compare.
+  const measured = !map && (!volumeView || view === "time");
   const choices = useLiveRead(
     "measures",
     { project_id: projectId, lens: lensId },
-    Boolean(lensId) && !map && !volumeView,
+    Boolean(lensId) && measured,
   );
-  const measures = measureChoices(
-    choices.isError ? null : choices.data,
-    null,
-    basic,
-  );
+  const catalog = lensCatalog(choices.isError ? null : choices.data, lensId);
+  const measures = measureChoices(catalog, null, basic);
   const preferred = params.get("measure");
   // Basic sorting identifies errors, but it cannot infer successful resolution.
   const measure =
@@ -847,7 +854,7 @@ function ReadyDashboard({
   // Over time keeps its own order: the biggest change first. It also draws
   // each topic's measure a day, which only its read asks for; the other
   // views' trend counts sessions a day alone.
-  const sortId = view === "time" ? "change" : sort.id;
+  const sortId = view === "time" ? "change" : sort?.id;
   const dailyMeasure = view === "time";
   const overviewParams = {
     ...scope,
@@ -908,7 +915,8 @@ function ReadyDashboard({
       end: new Date(tileEnd).toISOString(),
       max_points: 100,
     },
-    enabled && !map && fields(config) && !basic,
+    // A grouping a person added is not on the map (the read answers 400).
+    enabled && !map && fields(config) && !basic && MAPPED_LENSES.has(lensId),
   );
   const mapClusters =
     mapTile.data?.meta?.state === "ok" ? mapTile.data.clusters : null;
@@ -946,11 +954,15 @@ function ReadyDashboard({
   // views by their pictures and questions, the measures by group, and the
   // sorts named by the measure and the compare.
   const groupings = lensOptions(lenses, config);
-  const views = viewMenu(options, counted, counted.many === "calls");
-  const measureEntries = measureMenu(
-    choices.isError ? null : choices.data,
-    basic,
+  // The live Heatmap crosses requests with failures on the two built-in
+  // groupings, as Results draws it.
+  const views = viewMenu(
+    options,
+    counted,
+    counted.many === "calls",
+    ["want", "short"].includes(lensId) && crossesLenses(lenses, scope),
   );
+  const measureEntries = measureMenu(catalog, basic);
   // With Your order (Edit topics' drag) last once any topic has a place.
   const sorts = sortChoices(
     liveSorts({
@@ -960,9 +972,11 @@ function ReadyDashboard({
       unresolved: source?.outcome_labels?.unresolved,
     }),
     topics,
-    sort.id,
+    sort?.id,
   );
-  const sortShown = sorts.find((s) => s.id === sort.id) ?? sorts[0];
+  const placed = topics.some((t) => Number.isFinite(t?.position));
+  const sortUsed = sort ?? (placed ? POSITION_SORT : DEFAULT_SORT);
+  const sortShown = sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
   // The Explore views a control leaves as they are, named in its menu.
   const untouched = (ids) =>
     `Does not change: ${DIAGNOSTICS.filter((d) => ids.includes(d.id))
@@ -1037,6 +1051,7 @@ function ReadyDashboard({
   // re-reads the list under another sort.
   const startEditing = () => {
     sortBefore.current = params.get("sort");
+    viewBefore.current = params.get("view");
     change({ view: null, sort: POSITION_SORT.id });
     setSplit(null);
     setEditing(true);
@@ -1077,8 +1092,12 @@ function ReadyDashboard({
   // Done: whether the list changed and its version, with its history.
   const finishEditing = (summary) => {
     setEditing(false);
-    // The sort before editing comes back, unless a new order was saved.
-    if (!summary.ordered) change({ sort: sortBefore.current });
+    // The view before editing comes back (edit mode drew bars), and the sort
+    // too, unless a new order was saved.
+    change({
+      view: viewBefore.current,
+      ...(summary.ordered ? {} : { sort: sortBefore.current }),
+    });
     enqueueSnackbar(doneText(summary), {
       variant: summary.changed ? "success" : "info",
       action: (key) => (
@@ -1166,13 +1185,17 @@ function ReadyDashboard({
   const download = () => {
     // topics-<project>-<grouping>.csv: the hub frame has read the project.
     const project = client.getQueryData(projectDetailQueryKey(projectId));
-    saveCsv(
-      liveCsv(model, shown, scope),
-      topicsCsvName(project?.data?.result?.name, projectId, lensId),
+    const fileName = topicsCsvName(
+      project?.data?.result?.name,
+      projectId,
+      lens?.name,
+      lensId,
     );
-    enqueueSnackbar(`Exported ${formatCount(shown.length)} topics`, {
-      variant: "success",
-    });
+    saveCsv(liveCsv(model, shown, scope), fileName);
+    enqueueSnackbar(
+      `Exported ${formatCount(shown.length)} topics to ${fileName} in your downloads.`,
+      { variant: "success" },
+    );
   };
   // Topics already read for this scope stay on screen through a newer
   // window's read and a failed refresh; the error page is for a scope with
@@ -1232,6 +1255,9 @@ function ReadyDashboard({
       }
     />
   );
+  // A grouping still sorting (or whose sort failed) says so above the list,
+  // with skeleton rows: it has no topics yet, rather than none this period.
+  const lensWaits = !query && Boolean(lens?.sorting || lens?.failed);
   let body;
   if (!lens)
     body = <Alert severity="info">There are no active groupings.</Alert>;
@@ -1251,6 +1277,7 @@ function ReadyDashboard({
         canReorder={!topicQuery(query) && !filters.length}
         onOrder={() => change({ sort: POSITION_SORT.id })}
         onDone={finishEditing}
+        onOpenTopic={(id) => open({ id, lens: lensId })}
       />
     );
   else if (map)
@@ -1345,6 +1372,7 @@ function ReadyDashboard({
         />
       </>
     );
+  else if (!shown.length && lensWaits) body = stale || null;
   else if (noSessions || !shown.length)
     body = (
       <>
@@ -1475,8 +1503,7 @@ function ReadyDashboard({
             caption="Pictures of the same topics; each Explore view answers one question."
           />
           {map && <Box ref={setMapLead} sx={{ display: "contents" }} />}
-          {!map &&
-            !volumeView &&
+          {measured &&
             measures.length > 0 &&
             (!diagnostic || ["moved", "hurt"].includes(view)) && (
               <Choice
@@ -1506,7 +1533,7 @@ function ReadyDashboard({
           )}
           {!map &&
             !split &&
-            (view === "bars" || view === "table" || view === "moved") && (
+            ["bars", "table", "moved", "time"].includes(view) && (
               <Choice
                 label="Compare"
                 options={baselines}
@@ -1604,7 +1631,11 @@ function ReadyDashboard({
         onSettings={onSettings}
       />
       {lens && !map && (
-        <LensSorting lens={lens} empty={Boolean(source) && !topics.length} />
+        <LensSorting
+          lens={lens}
+          empty={Boolean(source) && !topics.length}
+          onSettings={canWrite ? onSettings : undefined}
+        />
       )}
       {body}
       {(adding || addGrouping) && (

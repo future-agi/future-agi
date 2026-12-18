@@ -234,4 +234,35 @@ describe("A topic row's ⋯ menu", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Hide topic" }));
     expect(onHide).toHaveBeenCalledWith(topic);
   });
+
+  it("opens a sorting topic's list, which says it is still sorting", () => {
+    const sorting = {
+      ...topic,
+      sessions: 0,
+      sorting: { done: 0, total: 900, pct: 0 },
+    };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicRowMenu
+            live
+            topic={sorting}
+            onOpen={vi.fn()}
+            onExplain={vi.fn()}
+            onCheck={vi.fn()}
+            unitsWord="sessions"
+            listName="Sessions"
+            sessionsLink={() => "/dashboard/observe/p1/sessions?topic=x"}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refund status actions" }),
+    );
+    const item = screen.getByRole("menuitem", {
+      name: "Open its sessions in Sessions",
+    });
+    expect(item).not.toHaveAttribute("aria-disabled", "true");
+  });
 });

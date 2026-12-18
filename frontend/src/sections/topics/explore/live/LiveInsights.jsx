@@ -3003,10 +3003,13 @@ export default function LiveInsights({
     toggle: () => setPairsOpen(!pairsOpen),
     query: pairs,
   };
+  // On a topic's page the evals view asks the design's question.
   const title =
-    data?.title ??
-    DIAGNOSTICS.find((d) => d.id === view)?.title ??
-    DIAGNOSTICS.find((d) => d.id === view)?.label;
+    view === "evals" && scope.topic_id
+      ? "Did your evals notice?"
+      : data?.title ??
+        DIAGNOSTICS.find((d) => d.id === view)?.title ??
+        DIAGNOSTICS.find((d) => d.id === view)?.label;
   // The title's tooltip: how to read the card, its scope and its week.
   const week = `${shortDay(scope.start)} – ${shortDay(scope.end)}`;
   const how = [VIEW_HOW[view], data?.scope_tag, week]

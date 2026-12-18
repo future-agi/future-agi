@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -137,20 +137,33 @@ const DATA = {
 };
 
 function Where() {
-  const { pathname } = useLocation();
-  return <output data-testid="where">{pathname}</output>;
+  const { pathname, search } = useLocation();
+  return (
+    <>
+      <output data-testid="where">{pathname}</output>
+      <output data-testid="search">{search}</output>
+    </>
+  );
 }
-function setup() {
+const RANGE = {
+  start: "2026-12-10T19:00:00.000Z",
+  end: "2026-12-17T19:00:00.000Z",
+};
+function setup(range = RANGE) {
   render(
     <MemoryRouter initialEntries={["/dashboard/insights/topics"]}>
       <ThemeProvider theme={theme}>
-        <OrgOverview data={DATA} />
+        <OrgOverview data={DATA} range={range} />
         <Where />
       </ThemeProvider>
     </MemoryRouter>,
   );
 }
 const where = () => screen.getByTestId("where").textContent;
+const query = () =>
+  Object.fromEntries(
+    new URLSearchParams(screen.getByTestId("search").textContent),
+  );
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -177,6 +190,49 @@ describe("All projects", () => {
     expect(quiet).toHaveTextContent("Nothing new");
   });
 
+  it("names each project's kind apart from its name, and draws every change of a point or more", () => {
+    const data = {
+      ...DATA,
+      projects: [
+        {
+          ...DATA.projects[0],
+          // A 4.6-point drop the data can't tell from noise: muted, shown.
+          measure: {
+            ...DATA.projects[0].measure,
+            delta: -0.046,
+            significant: false,
+          },
+          worth_a_look: { ...DATA.projects[0].worth_a_look, delta: -0.31 },
+        },
+        { ...DATA.projects[1], source: "simulator" },
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview
+            data={data}
+            range={RANGE}
+            kinds={new Map([["p1", "chat"]])}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    const row = screen.getByRole("row", {
+      name: "Open Topics for support-agent",
+    });
+    expect(within(row).getByText("support-agent")).toBeVisible();
+    expect(within(row).getByText("Chat")).toBeVisible();
+    expect(within(row).getByText("▼ 5 pts")).toBeVisible();
+    // The regression's own drop beside what is worth a look.
+    expect(within(row).getByText("▼ 31 pts")).toBeVisible();
+    const voice = screen.getByRole("row", {
+      name: "Open Topics for voice-clinic",
+    });
+    expect(within(voice).getByText("Voice")).toBeVisible();
+    expect(voice).not.toHaveTextContent("voice-cliniccalls");
+  });
+
   it("opens a project's Topics from its row, and says it switched", () => {
     setup();
     fireEvent.click(
@@ -199,6 +255,14 @@ describe("All projects", () => {
       }),
     );
     expect(where()).toBe("/dashboard/insights/p2/topics/want/t8");
+    // The live topic page, over this page's week against the one before.
+    expect(query()).toEqual({
+      source: "live",
+      measure: "resolution_rate",
+      start: RANGE.start,
+      end: RANGE.end,
+      compare: "prev7",
+    });
   });
 
   it("ranks the biggest movers with where they went", () => {
@@ -211,6 +275,23 @@ describe("All projects", () => {
     expect(mover).toHaveTextContent("▼ 7 pts");
     fireEvent.click(mover);
     expect(where()).toBe("/dashboard/insights/p1/topics/want/t1");
+    expect(query()).toMatchObject({
+      source: "live",
+      start: RANGE.start,
+      end: RANGE.end,
+      compare: "prev7",
+    });
+  });
+
+  it("opens a topic live even without the page's window", () => {
+    setup(null);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Open “Refund status” in support-agent",
+      }),
+    );
+    expect(where()).toBe("/dashboard/insights/p1/topics/want/t1");
+    expect(query()).toEqual({ source: "live" });
   });
 });
 

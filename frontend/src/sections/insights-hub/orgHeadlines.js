@@ -1,7 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
-import axios from "src/utils/axios";
-import { apiPath } from "src/api/contracts/api-surface";
-import { topicsKeys } from "src/sections/topics/explore/api/topicsKeys";
+import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
 
 // Each project's headline measure for its card on the "Pick a project"
 // page: the resolution rate Topics measured over the past week, from the All
@@ -48,20 +45,8 @@ export function headlinesFrom(result) {
   return byProject;
 }
 
+// The All projects read itself, under its own key: the overview and the
+// cards share one request, never two of the same URL at once.
 export function useOrgHeadlines(enabled) {
-  const range = headlineWindow();
-  return useQuery({
-    queryKey: topicsKeys.org({ view: "headlines", end: range.end }),
-    queryFn: async ({ signal }) => {
-      const response = await axios.get(
-        apiPath("/tracer/topics/org-overview/"),
-        { params: range, signal },
-      );
-      return headlinesFrom(response?.data?.result);
-    },
-    enabled: Boolean(enabled),
-    staleTime: 5 * 60_000,
-    retry: false,
-    meta: { errorHandled: true },
-  });
+  return useOrgOverview(headlineWindow(), enabled, headlinesFrom);
 }

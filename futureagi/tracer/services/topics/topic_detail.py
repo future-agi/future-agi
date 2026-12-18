@@ -42,7 +42,9 @@ from django.db.models import (
     Avg,
     Case,
     Count,
+    F,
     FloatField,
+    Func,
     IntegerField,
     Q,
     Sum,
@@ -98,10 +100,17 @@ SUB_WORSE_RELATIVE = 0.12
 # Cross lens: a topic of the other lens is "high" at twice its usual share
 # and at least 10% of this one.
 CROSS_TOP = 4
+# The catch-all topic's name (any case), left out of the other lens's bars.
+OTHER_TOPIC_NAME = "other"
 CROSS_MIN_SHARE = 0.10
-# Implicit signals (SPEC.md:92): 5 points above the project is a lift.
+# Implicit signals (SPEC.md:92).
 SIGNAL_KEYS = ("reasked", "corrected", "left_mid", "asked_human")
-SIGNAL_LIFT = 0.05
+# A silent failure, by the Topics list's rule (``analytics.silent_signal``):
+# some signal at twice the project's rate and 10 points above it, with
+# errors logged on at most 2% of the units.
+SILENT_LIFT = 2.0
+SILENT_POINTS = 0.10
+SILENT_MAX_ERRORS = 0.02
 # Which groups.
 MAX_CARDS = 3
 TOP_VALUES = 10
@@ -110,6 +119,8 @@ NUMBER_SAMPLE = 50_000
 INCIDENCE_RATIO = 2.0
 AUTO_SKIP = frozenset({"model", "provider"})
 FALLBACK_KEYS = ("prompt_version", "service_version", "environment", "tool_name")
+# The stored attribute keys read when looking up a key named in another case.
+KEY_SCAN = 500
 FALLBACK_LABELS = {
     "prompt_version": "Prompt version",
     "service_version": "Service version",
@@ -739,6 +750,9 @@ def _summary(qs, measure_ids, *, scope: bool = False) -> dict:
             escalated=_count_if(Q(outcome="escalated")),
             model_read=_count_if(~Q(reading_mode="basic")),
             erroring=_count_if(Q(failure_present=True) | Q(metrics__error_count__gt=0)),
+            # Logged an error, as the Topics list counts it for its silent
+            # failures (a shortfall the reading saw is not one).
+            errored=_count_if(Q(metrics__error_count__gt=0)),
         )
     counts = list(annotations)
     measured, plans = _measure_plan(measure_ids, "")
@@ -1007,6 +1021,14 @@ def _measure_cell(ctx, cell_id, label, measure_id, unit, higher, **extra) -> dic
     )
 
 
+def _people_label(ctx) -> str:
+    """Who the units are for, as the project counts them: callers of a voice
+    project's calls, developers of a project's runs, else users."""
+    if getattr(ctx.project, "source", "") == "simulator":
+        return "Callers"
+    return "Developers" if ctx.unit_label.get("many") == "runs" else "Users"
+
+
 def _metrics(ctx, row: dict) -> list[dict]:
     short = ctx.lens == SHORT
     compare_on = ctx.facts_prev is not None
@@ -1058,13 +1080,14 @@ def _metrics(ctx, row: dict) -> list[dict]:
                 why_metric=ctx.measure_id,
             )
         )
-    # 4. Users (callers on a voice project); never coloured.
+    # 4. Users (callers on a voice project, developers on a project of runs);
+    # never coloured.
     users_now = ctx.summary_now["users"]
     users_prev = ctx.summary_prev["users"] if compare_on else None
     cells.append(
         _cell(
             "users",
-            "Callers" if getattr(ctx.project, "source", "") == "simulator" else "Users",
+            _people_label(ctx),
             users_now,
             users_prev or None,
             "count",
@@ -1524,13 +1547,19 @@ def _cross_lens(ctx) -> list[dict]:
         if row["topic_id"] is not None
     }
     total = ctx.n_scope
-    top = sorted(in_topic.items(), key=lambda kv: (-kv[1], kv[0]))[:CROSS_TOP]
+    ranked = sorted(in_topic.items(), key=lambda kv: (-kv[1], kv[0]))
     names = {
         str(t.id): t.name
         for t in Topic.objects.filter(
-            project=ctx.project, id__in=[tid for tid, _ in top]
+            project=ctx.project, id__in=[tid for tid, _ in ranked]
         )
     }
+    # The catch-all Other is not a kind of request or failure: never a row.
+    top = [
+        (topic_id, n)
+        for topic_id, n in ranked
+        if names.get(topic_id, "").strip().casefold() != OTHER_TOPIC_NAME
+    ][:CROSS_TOP]
     out = []
     for topic_id, n in top:
         share = n / n_topic
@@ -1563,17 +1592,47 @@ def _signals(ctx) -> dict:
 
 
 def _silent_failure(ctx, signals: dict) -> bool:
-    """30 or more units, none erroring, yet users show it: a signal at least
-    5 points above the project (SPEC.md:92)."""
-    if ctx.n_now < MIN_N or not signals:
+    """The Topics list's own rule (``analytics.silent_signal``), so the page
+    and the row it came from agree: 30 or more units, errors logged on at
+    most 2% of them, yet some signal at least twice the project's rate and
+    10 points above it. The topic's counts come from its row's read; the
+    project's rates are the page's own averages. Without that read, the same
+    rule runs on the page's own counts."""
+    if not signals:
         return False
-    erroring = ctx.summary_now["erroring"] > 0
-    if erroring:
+    base = {
+        key: float(item.get("project_rate") or 0.0) for key, item in signals.items()
+    }
+    analytics = _optional("analytics")
+    group = ((ctx.row_context or {}).get("now") or {}).get(ctx.tid)
+    if analytics is not None and group:
+        return bool(analytics.silent_signal(group, base))
+    n = ctx.n_now
+    if n < MIN_N or ctx.summary_now["errored"] > SILENT_MAX_ERRORS * n:
         return False
     return any(
-        (item["rate"] or 0) >= (item["project_rate"] or 0) + SIGNAL_LIFT - 1e-9
-        for item in signals.values()
+        (item.get("rate") or 0.0) >= SILENT_LIFT * base[key]
+        and (item.get("rate") or 0.0) >= base[key] + SILENT_POINTS - 1e-9
+        for key, item in signals.items()
     )
+
+
+# Chips a one-topic read can't decide: "Costs the most" compares the topic
+# with every other topic of the lens, which the page does not read.
+LIST_ONLY_CHIPS = frozenset({"costs_most"})
+
+
+def _page_chips(row: dict) -> list:
+    """The row's chips as the page shows them: the silent failure the page
+    found, and none that only the whole list can decide."""
+    chips = [
+        chip
+        for chip in row.get("chips") or []
+        if chip not in LIST_ONLY_CHIPS and chip != "silent_failure"
+    ]
+    if row.get("silent_failure"):
+        chips.insert(0, "silent_failure")
+    return chips
 
 
 def _errors(ctx) -> int | None:
@@ -2089,6 +2148,16 @@ def _auto_concentration(ctx) -> list[dict]:
     ]
     measure_cards.sort(key=lambda card: 0 if card["worst"] else 1)
     cards.extend(measure_cards[: MAX_CARDS - len(cards)])
+    if not cards:
+        # No group stands out: the top-ranked attribute still shows, saying
+        # "No clear gap", so a topic can always be broken down by group (the
+        # design's concentrated() keeps its first candidate).
+        fallback = _safe("concentration_fallback", [], _fallback_props, ctx)
+        for prop in fallback:
+            card = _safe("concentration_measure", None, _measure_card, ctx, prop)
+            if card and card["values"]:
+                cards.append(card)
+                break
     return cards[:MAX_CARDS]
 
 
@@ -2163,6 +2232,7 @@ def _detail_body(ctx) -> dict:
     row["silent_failure"] = _safe(
         "silent_failure", False, _silent_failure, ctx, signals
     )
+    row["chips"] = _page_chips(row)
     goal = _safe("goal", {}, _goal, ctx)
     result.update(
         goal=goal.get("goal"),
@@ -2252,6 +2322,32 @@ def _detail_key(ctx) -> str | None:
     return f"{DETAIL_CACHE_PREFIX}:{ctx.project.id}:{digest}"
 
 
+def _stored_key(ctx, prop: dict) -> dict:
+    """The attribute as the readings store it. The picker can name a key in
+    another case than the one stored ("Language" for ``language``): with no
+    reading holding the key as named, the stored key that matches it but for
+    case is read instead."""
+    key = str(prop.get("key") or "")
+    if (prop.get("type") or "attribute") in ("eval", "annotation") or not key:
+        return prop
+    try:
+        if ctx.scope_now.filter(attrs__has_key=key).exists():
+            return prop
+        wanted = key.casefold()
+        stored = (
+            ctx.scope_now.annotate(k=Func(F("attrs"), function="jsonb_object_keys"))
+            .order_by()
+            .values_list("k", flat=True)
+            .distinct()[:KEY_SCAN]
+        )
+        for found in stored:
+            if str(found).casefold() == wanted:
+                return {**prop, "key": str(found)}
+    except Exception:  # noqa: BLE001 - the key as named still reads
+        logger.warning("topic_concentration_key_unresolved", exc_info=True)
+    return prop
+
+
 def concentration_card(
     project,
     topic: Topic,
@@ -2276,6 +2372,7 @@ def concentration_card(
         unit_ids=unit_ids,
         filters=filters,
     )
+    prop = _stored_key(ctx, prop)
     if kind == "incidence":
         return _strip(_incidence_card(ctx, prop))
     card = _measure_card(ctx, prop, filters=filters)

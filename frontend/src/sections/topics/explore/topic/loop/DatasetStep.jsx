@@ -17,6 +17,7 @@ import {
   DATASET_COLUMN_LIST,
   FAILING_CAP,
   PASSING_CAP,
+  datasetError,
   datasetName,
   expectedCases,
 } from "./loopModel";
@@ -112,8 +113,8 @@ export default function DatasetStep({
           ),
         },
       );
-    } catch {
-      setError("Could not build the dataset. Check permissions and try again.");
+    } catch (failure) {
+      setError(datasetError(failure, units.many));
     } finally {
       setBusy(false);
       queryClient.invalidateQueries({ queryKey: readKey });
@@ -185,6 +186,8 @@ export default function DatasetStep({
                 : "–",
             },
             { label: "Columns", value: <Columns /> },
+            // Copying stored cases reads no model.
+            { label: "Credits", value: "None" },
           ]}
           notice={
             picked && !count ? "No cases in this topic in this window." : null

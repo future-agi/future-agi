@@ -992,6 +992,38 @@ describe("live topic facts", () => {
     expect(search().get("action")).toBe("watch");
   });
 
+  it("names and reads an alert by its own measure, not the page's", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { chips: ["got_worse"], lens: "short" },
+        alert: { id: "a1", status: "on" },
+      }),
+    });
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            id: "a1",
+            kind: "measure_above",
+            measure: "resolution_rate",
+            threshold: 0.9,
+            status: "on",
+            frequency_min: 60,
+            last_value: 0.62,
+            send_to: { slack: false, emails: ["ops@example.com"] },
+          },
+        ],
+      },
+    });
+    mount({ lens: "short" });
+    fireEvent.click(screen.getByText("Alert on"));
+    const view = screen.getByRole("dialog", { name: "Alert: Refund status" });
+    expect(within(view).getByTestId("alert-bullet")).toHaveTextContent(
+      "Resolution rate now62% · alert at 90%",
+    );
+    expect(within(view).queryByText(/Ended badly/)).toBeNull();
+  });
+
   it("keeps the ⋯ menu on a topic with no sessions in the time range", () => {
     h.detail.mockReturnValue({ data: detail({ topic: { sessions: 0 } }) });
     mount();
@@ -1190,7 +1222,17 @@ describe("live topic changes", () => {
       data: detail({ topic: { merged_into: { id: "t2", name: "Orders" } } }),
     });
     mount();
-    expect(screen.getByText(/This topic moved to/)).toBeVisible();
+    // The page keeps its breadcrumb and name, with the design's banner.
+    expect(
+      screen.getByRole("heading", { name: "Refund status" }),
+    ).toBeVisible();
+    expect(screen.getByTestId("merged-banner")).toHaveTextContent(
+      "Merged into “Orders”. Its sessions count there now.",
+    );
+    expect(screen.getByRole("link", { name: "Open it" })).toHaveAttribute(
+      "href",
+      expect.stringContaining("/topics/want/t2"),
+    );
     fireEvent.click(screen.getByRole("button", { name: "Unmerge" }));
     await waitFor(() =>
       expect(h.edit).toHaveBeenCalledWith({
@@ -1240,10 +1282,43 @@ describe("live topic changes", () => {
   });
 });
 
+describe("a new topic's metric strip", () => {
+  const nothingBefore = metrics.map((cell) => ({
+    ...cell,
+    previous: null,
+    delta: null,
+    significant: false,
+  }));
+
+  it("says New where a change would be, with nothing to compare", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { chips: ["new"], first_seen_at: "2026-11-25T00:00:00+00:00" },
+        metrics: nothingBefore,
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).getAllByText("New")).toHaveLength(metrics.length);
+  });
+
+  it("says nothing of New for an older topic, or with Compare off", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { first_seen_at: "2026-10-01T00:00:00+00:00" },
+        metrics: nothingBefore,
+      }),
+    });
+    mount();
+    const strip = screen.getByRole("region", { name: "Topic metrics" });
+    expect(within(strip).queryByText("New")).toBeNull();
+  });
+});
+
 describe("live topic metric strip", () => {
-  // Each chip is written as the topic lists write a change: points on a
-  // rate ("↓ 31 pp"), the amount on money ("↑ $0.0070") and the relative
-  // change on a count ("↑ 6%").
+  // Each chip is written as the design writes a change: points on a rate
+  // ("↓ 31 pp"), and the relative change on money ("↑ 17%") and on a count
+  // ("↑ 6%").
   it("shows each change as a short chip, coloured only when it matters", () => {
     mount();
     const strip = screen.getByRole("region", { name: "Topic metrics" });
@@ -1255,8 +1330,9 @@ describe("live topic metric strip", () => {
     expect(drop.closest("a").getAttribute("href")).toBe(
       "/dashboard/insights/p1/reports/why/e1",
     );
-    // $0.042 → $0.049: the amount, as the lists show it, not "↑ 17%".
-    const cost = within(strip).getByText("↑ $0.0070");
+    // $0.042 → $0.049: as a share of what it was, so it reads next to
+    // "$0.049" (a difference of $0.0070 can't be read off the values).
+    const cost = within(strip).getByText("↑ 17%");
     expect(cost.closest(".MuiChip-root")).toHaveClass("MuiChip-colorError");
     expect(cost.closest("a")).toBeNull();
     // Sessions and users never take a colour on this lens.
@@ -1408,9 +1484,12 @@ describe("live topic chart", () => {
     expect(props.period.tip).toContain("the previous 7 days");
     expect(props.fit).toBe(true);
     expect(props.smooth).toBe(true);
+    // The bars are the project's units, on a chart as tall as the design's.
+    expect(props.volumeName).toBe("Sessions");
+    expect(props.plotHeight).toBe(240);
   });
 
-  it("leaves the end value uncoloured when the move is not significant", () => {
+  it("heads the chart with no figures when the move is not significant", () => {
     h.detail.mockReturnValue({
       data: detail({
         metrics: metrics.map((cell) =>
@@ -1419,9 +1498,10 @@ describe("live topic chart", () => {
       }),
     });
     mount();
-    const { period } = h.chart.mock.calls.at(-1)[0];
-    expect(period).toMatchObject({ from: 0.92, to: 0.61 });
-    expect(period.worse).toBeUndefined();
+    const props = h.chart.mock.calls.at(-1)[0];
+    expect(props.period).toBeUndefined();
+    // Nor the first and last days in their place.
+    expect(props.endpoints).toBe(false);
   });
 
   it("captions a move with the release it followed", () => {
@@ -1432,12 +1512,13 @@ describe("live topic chart", () => {
     );
     expect(props.title).toBe("Resolution rate over time");
     expect(props.lineName).toBe("Resolved");
+    // A topic that held shows no "20% → 20%".
     expect(
       chartPeriod(
         { label: "Ended badly", unit: "pct", value: 0.2, previous: 0.2 },
         "the previous 7 days",
-      ).tip,
-    ).toBe("20% over the previous 7 days, then 20% over this time range.");
+      ),
+    ).toBeUndefined();
   });
 
   it("draws an alert's line on the chart", () => {
@@ -1790,7 +1871,7 @@ describe("live topic conversations", () => {
     expect(within(moved).getByText("Moved out")).toBeVisible();
     expect(within(section).queryByText("Where is my refund?")).toBeNull();
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      'Moved out of "Refund status".',
+      "Moved out. Topics learns from this.",
       expect.objectContaining({ variant: "success" }),
     );
     fireEvent.click(within(moved).getByRole("button", { name: "Undo" }));
@@ -2035,6 +2116,39 @@ describe("live topic conversations", () => {
     expect(
       within(card).getByRole("button", { name: "Fix plan" }),
     ).toBeVisible();
+  });
+
+  it("goes to the fix plan from the transcript once the drawer has closed", async () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        series: series.map((point) => ({ ...point, ended_badly: 20 })),
+        topic: { root_cause: { text: "Says done too early.", fix: "Wait." } },
+      }),
+    });
+    h.transcript.mockReturnValue({
+      data: {
+        unit_id: "u1",
+        outcome: "unresolved",
+        topic: { id: "t1", name: "Refund status", lens: "want" },
+        turns: [{ index: 0, role: "agent", text: "It is done.", broke: true }],
+        links: {},
+      },
+    });
+    const plan = document.createElement("section");
+    plan.id = "fix-plan";
+    plan.scrollIntoView = vi.fn();
+    document.body.appendChild(plan);
+    try {
+      mount({ example: "u1" });
+      const card = screen.getByRole("region", { name: "Ended badly" });
+      fireEvent.click(within(card).getByRole("button", { name: "Fix plan" }));
+      // Not at the click: the closing drawer would give focus back first.
+      expect(plan.scrollIntoView).not.toHaveBeenCalled();
+      expect(search().has("example")).toBe(false);
+      await waitFor(() => expect(plan.scrollIntoView).toHaveBeenCalled());
+    } finally {
+      plan.remove();
+    }
   });
 
   it("opens every conversation in Sessions with the topic as its filter", () => {
@@ -2348,6 +2462,22 @@ describe("live topic hand-offs from the Topics tab", () => {
     expect(h.fold).toHaveBeenLastCalledWith(
       expect.objectContaining({ focus: null }),
     );
+  });
+
+  it("opens a What moved step's sub-topic in Sessions, another topic's page", () => {
+    const TID = "8f3a51c2-0000-4000-8000-000000000001";
+    const SID = "8f3a51c2-0000-4000-8000-000000000002";
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: { id: TID },
+        subtopics: [{ id: SID, name: "Late refund", sessions: 400 }],
+      }),
+    });
+    mount({ topicId: TID });
+    const { onOpenTopic } = h.fold.mock.calls.at(-1)[0];
+    act(() => onOpenTopic({ topic_id: SID, name: "Late refund" }));
+    expect(pathname()).toBe("/dashboard/observe/p1/sessions");
+    expect(search().get("topicName")).toBe("Refund status › Late refund");
   });
 
   it("opens the ⋯ menu on its changes from ?action=edit", async () => {

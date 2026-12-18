@@ -553,9 +553,11 @@ class _Change:
             "from_status": {str(source.id): source.status},
             "parts": shown,
         }
-        source.status = TopicStatus.HIDDEN
+        # The source stays on the list, sorting, while its sessions sort into
+        # the parts; the re-sort hides it once every part has finished.
+        source.sort_progress = dict(progress)
         source.origin_ref = {**_ref(source), "split_into": [str(t.id) for t in made]}
-        self._save(source, "status", "origin_ref")
+        self._save(source, "sort_progress", "origin_ref")
         made_ids = [str(t.id) for t in made]
         return _Done(payload, made_ids, version, [*made_ids, str(source.id)])
 
@@ -777,15 +779,47 @@ class _Change:
             for part in payload.get("parts") or []
             if isinstance(part, dict) and part.get("topic_id")
         ]
+        # The parts' sessions go straight back to the source, rather than
+        # through a re-sort of the whole lens, which could not seed a source
+        # without a centroid and left every topic sorting.
+        returned = self._return_to(source, parts) if parts else 0
         removed = self._remove(self.lock(parts)) if parts else []
         ref = _ref(source)
         ref.pop("split_into", None)
         before = payload.get("from_status") or {}
         source.status = before.get(str(source.id)) or TopicStatus.ACTIVE
         source.origin_ref = ref
-        self._save(source, "status", "origin_ref")
-        applied = {"topic_ids": [str(source.id)], "removed": removed}
-        return applied, [str(source.id), *removed]
+        progress = (
+            source.sort_progress if isinstance(source.sort_progress, dict) else {}
+        )
+        fields = ["status", "origin_ref"]
+        if progress.get("started_at") and not progress.get("finished_at"):
+            source.sort_progress = {**progress, "finished_at": self.now.isoformat()}
+            fields.append("sort_progress")
+        self._save(source, *fields)
+        applied = {
+            "topic_ids": [str(source.id)],
+            "removed": removed,
+            "returned": returned,
+        }
+        # Re-sorting drops the removed parts' centroids; the source keeps its
+        # sessions and its centroid, so it is not sorted again.
+        return applied, removed
+
+    def _return_to(self, source, part_ids) -> int:
+        """Puts every session the split's parts hold back in ``source``, with
+        the sub-topic it had there (a part keeps it), and a person's own
+        placements as theirs. Returns how many."""
+        from tracer.models.topics import TopicAssignment
+
+        rows = TopicAssignment.no_workspace_objects.filter(
+            project=self.project, lens=self.lens, topic_id__in=part_ids
+        )
+        return rows.update(
+            topic_id=source.id,
+            taxonomy_version=self.current_version(),
+            updated_at=self.now,
+        )
 
     def _undo_move_session(self, payload):
         before = payload.get("from") or {}

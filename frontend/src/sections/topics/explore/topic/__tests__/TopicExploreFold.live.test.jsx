@@ -118,6 +118,12 @@ describe("Explore this topic, with the real views", () => {
       expect.arrayContaining(["moved", "evals"]),
     );
     expect(views.every((call) => call.params.topic_id === TID)).toBe(true);
+    // On the topic's page the evals view asks the design's question.
+    expect(
+      await screen.findByText("Did your evals notice?", undefined, {
+        timeout: 8000,
+      }),
+    ).toBeVisible();
     // No way back to the topics list from inside the fold.
     expect(screen.queryByRole("button", { name: /^Back to/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Late refund/ }));

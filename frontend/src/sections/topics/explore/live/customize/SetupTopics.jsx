@@ -17,11 +17,8 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import { Link as RouterLink } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
-import { paths } from "src/routes/paths";
-import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 import {
   formatCount,
   formatPercent,
@@ -47,6 +44,25 @@ import { setupFound, setupWeek } from "./setupModel";
 
 const SAMPLE = 500;
 const panelSx = { border: 1, borderColor: "divider", borderRadius: "8px" };
+// What the "how it works" cards show when there is no sample to draw them
+// from (the preview failed or has not run): the design's own example.
+const outcomeOf = (resolved, unresolved) => ({
+  resolved,
+  partial: 0,
+  escalated: 0,
+  unresolved,
+});
+const HOW_EXAMPLE = {
+  asked: "Where is my order?",
+  topics: [
+    { name: "Order status", sessions: 10, outcomes: outcomeOf(8, 2) },
+    { name: "Refunds", sessions: 7, outcomes: outcomeOf(4, 3) },
+    { name: "Change address", sessions: 4, outcomes: outcomeOf(1, 3) },
+    { name: "Billing question", sessions: 3, outcomes: outcomeOf(2, 1) },
+  ],
+};
+const NOT_BILLED =
+  "This deployment does not bill credits. Your model provider bills the reads.";
 
 // The preview of the first screen: the sample's topics as outcome bars,
 // with the first thing Topics would flag called out.
@@ -114,9 +130,13 @@ FirstScreen.propTypes = {
   units: PropTypes.object.isRequired,
 };
 
-// The three cards under the preview: small crops of what Topics shows.
+// The three cards under the preview: small crops of what Topics shows, drawn
+// from the sample, or, with no sample to draw from, from an example
+// (HOW_EXAMPLE, marked as one) so they never render blank.
 function HowCards({ preview, units }) {
-  const found = setupFound(preview).filter((t) => !/^other$/i.test(t.name));
+  const sampled = setupFound(preview).filter((t) => !/^other$/i.test(t.name));
+  const example = sampled.length === 0;
+  const found = example ? HOW_EXAMPLE.topics : sampled;
   const top = found[0]?.name;
   const max = Math.max(1, ...found.slice(0, 3).map((t) => t.sessions));
   const cards = [
@@ -128,6 +148,7 @@ function HowCards({ preview, units }) {
           <Typography variant="s3" color="text.secondary">
             User
           </Typography>
+          {example && <Typography variant="s1">{HOW_EXAMPLE.asked}</Typography>}
           <Typography variant="s1">
             {top ? `Wanted: ${top.toLowerCase()}` : "Wanted: …"}
           </Typography>
@@ -144,7 +165,7 @@ function HowCards({ preview, units }) {
               key={t.name}
               size="small"
               variant="outlined"
-              label={`${t.name} ${compactCount(t.sessions)}`}
+              label={example ? t.name : `${t.name} ${compactCount(t.sessions)}`}
             />
           ))}
         </Stack>
@@ -153,8 +174,13 @@ function HowCards({ preview, units }) {
     {
       title: "Shows how each ends",
       help: "One bar per topic: length is how many, colour is how it ended.",
+      // An example's bars carry no counts to point at.
       body: (
-        <Stack gap={0.75}>
+        <Stack
+          gap={0.75}
+          aria-hidden={example || undefined}
+          sx={example ? { pointerEvents: "none" } : undefined}
+        >
           {found.slice(0, 3).map((t) => (
             <OutcomeBar key={t.name} topic={t} max={max} soft units={units} />
           ))}
@@ -173,9 +199,16 @@ function HowCards({ preview, units }) {
       {cards.map((c) => (
         <Stack key={c.title} gap={1.5} sx={{ ...panelSx, p: 2 }} title={c.help}>
           <Box sx={{ minHeight: 56 }}>{c.body}</Box>
-          <Typography variant="m3" sx={{ fontWeight: 600 }}>
-            {c.title}
-          </Typography>
+          <Stack direction="row" alignItems="baseline" gap={1}>
+            <Typography variant="m3" sx={{ fontWeight: 600 }}>
+              {c.title}
+            </Typography>
+            {example && (
+              <Typography variant="s3" color="text.secondary">
+                Example
+              </Typography>
+            )}
+          </Stack>
         </Stack>
       ))}
     </Box>
@@ -225,8 +258,13 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const [changing, setChanging] = useState(false);
   const [previewId, setPreviewId] = useState(null);
   const [startError, setStartError] = useState("");
-  const [mode, setMode] = useState("basic");
+  // Turning Topics back on keeps the reading the project had (a project
+  // turned off and on again was AI-assisted); a new one starts on Basic.
+  const savedMode = config.reading_mode;
+  const [mode, setMode] = useState(savedMode === "model" ? "model" : "basic");
   const [consent, setConsent] = useState(false);
+  // Consent is asked once, when AI-assisted is newly picked.
+  const needsConsent = mode === "model" && savedMode !== "model";
   const [error, setError] = useState("");
   const start = useStartSetupPreview();
   const preview = useSetupPreview(previewId);
@@ -289,9 +327,11 @@ export default function SetupTopics({ projectId, config, canWrite }) {
     setStep(2);
   };
   const turnOn = async () => {
-    if (busy || (mode === "model" && !consent)) return;
+    if (busy || (needsConsent && !consent)) return;
     setError("");
     try {
+      // The reading shown (the project's own unless changed here) is
+      // confirmed with the server before Topics turns on.
       const saved = await save.mutateAsync({
         project_id: projectId,
         reading_mode: mode,
@@ -349,13 +389,14 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 {`~${formatCount(Math.ceil(perWeek))} credits a week`}
               </Typography>
             )}
-            <Button
-              component={RouterLink}
-              to={`${paths.dashboard.insightsHub.tab(projectId, HUB_TABS.REPORTS)}?${new URLSearchParams({ new: 1, lens: "usage" })}`}
-              color="inherit"
-            >
-              Run report
-            </Button>
+            {data?.status === "done" && !Number.isFinite(perWeek) && (
+              <Stack direction="row" alignItems="center" gap={0.5}>
+                <Typography variant="s1" color="text.secondary">
+                  No credits on this deployment
+                </Typography>
+                <InfoTip title={NOT_BILLED} />
+              </Stack>
+            )}
           </Stack>
         ) : (
           <Typography variant="s1" color="text.secondary">
@@ -368,6 +409,18 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             height={240}
             aria-label="Reading a sample"
           />
+        )}
+        {canWrite && !reading && failed && (
+          <Alert
+            severity="info"
+            action={
+              <Button color="inherit" size="small" onClick={run}>
+                Retry
+              </Button>
+            }
+          >
+            {`Couldn't read a sample of your ${units.many} right now. You can still set up Topics.`}
+          </Alert>
         )}
         {canWrite && !reading && !failed && data?.status === "done" && (
           <FirstScreen preview={data} units={units} />
@@ -573,7 +626,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
               label="AI-assisted"
             />
           </RadioGroup>
-          {mode === "model" && (
+          {needsConsent && (
             <FormControlLabel
               control={
                 <Checkbox
@@ -600,7 +653,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             <Button
               variant="contained"
               color="primary"
-              disabled={busy || (mode === "model" && !consent)}
+              disabled={busy || (needsConsent && !consent)}
               onClick={turnOn}
             >
               Turn on

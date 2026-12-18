@@ -7,6 +7,7 @@ import {
   crossesLenses,
   featureRequest,
   liveCsv,
+  lensCatalog,
   lensOptions,
   liveLenses,
   liveRows,
@@ -700,6 +701,19 @@ describe("attention side cards", () => {
       "60 sessions asked for “CI”",
     );
   });
+  it("words a row's week and a Fix first row's unresolved share", () => {
+    // A list row carries its period; a Fix first row its unresolved count.
+    expect(
+      featureRequest({
+        name: "Change delivery address",
+        sessions: 3410,
+        unresolved: 3001,
+        periodDays: 7,
+      }),
+    ).toBe(
+      "3,410 sessions asked for “Change delivery address” this week and the AI could not do it (88% unresolved). The agent has no tool for it.",
+    );
+  });
 });
 
 describe("live split columns", () => {
@@ -783,6 +797,31 @@ describe("the toolbar's menus", () => {
       ],
       ["Your grouping: by plan tier", "Sorting"],
     ]);
+  });
+
+  it("offers no feeling's share on How users feel, whose rows are the feelings", () => {
+    const catalog = {
+      groups: [
+        {
+          label: "How users feel",
+          items: [{ id: "frustrated_share" }, { id: "satisfied_share" }],
+        },
+        { label: "This grouping", items: [{ id: "resolution_rate" }] },
+      ],
+    };
+    expect(lensCatalog(catalog, "feel").groups).toEqual([
+      { label: "This grouping", items: [{ id: "resolution_rate" }] },
+    ]);
+    expect(lensCatalog(catalog, "want")).toBe(catalog);
+  });
+
+  it("describes the Heatmap as requests against failures where it crosses them", () => {
+    const options = [{ id: "matrix", label: "Heatmap" }];
+    const words = { one: "session", many: "sessions" };
+    const [, plain] = viewMenu(options, words);
+    expect(plain.detail).toBe("Sessions per topic, day by day");
+    const [, crossed] = viewMenu(options, words, false, true);
+    expect(crossed.detail).toBe("Which requests hit which failures");
   });
 
   it("lists the views under See your topics and Explore, by card title", () => {

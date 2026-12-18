@@ -391,9 +391,10 @@ describe("Worth your attention on live Topics", () => {
       "The agent has no tool for it.",
     );
     await waitFor(() =>
-      expect(enqueueSnackbar).toHaveBeenCalledWith("Feature request copied", {
-        variant: "success",
-      }),
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Copied a feature request for Change delivery address",
+        { variant: "success" },
+      ),
     );
     // The menu sits beside the card, so it never opens the topic.
     expect(onOpen).not.toHaveBeenCalled();

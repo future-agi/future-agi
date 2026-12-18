@@ -59,9 +59,12 @@ export async function previewOwnTopic(body, signal) {
  * GET /tracer/topics/org-overview/: every project with what Topics found in
  * it over the window, the topics several share and the biggest movers.
  */
-export function useOrgOverview(range, enabled = true) {
+// One read answers both the All projects overview and the pick cards'
+// headlines (``select``): the same key, so they share a single request.
+export function useOrgOverview(range, enabled = true, select = undefined) {
   return useQuery({
     queryKey: topicsKeys.org({ view: "overview", ...range }),
+    select,
     queryFn: async ({ signal }) =>
       result(
         await axios.get(apiPath("/tracer/topics/org-overview/"), {

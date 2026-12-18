@@ -153,6 +153,10 @@ MAP_LENSES = (*LENSES, DID)
 # grouping, the one with the most dots per unit, to draw every group.
 DEFAULT_MAP_UNITS = 13_000
 MAX_MAP_UNITS = 40_000
+# The cheaper route a project's plan offers (_route_cost): the request topic,
+# the model already serving part of it as well, and that model's share of
+# the topic's usual cost per unit (about 60% lower over the topic's mix).
+ROUTE_SEEDS = {"support": ("track-order", "claude-haiku-5-5", 0.3)}
 # The map vectors: their width, the model they name, and how far a unit sits
 # from its group's direction. The release's failures sit closer together.
 EMBED_DIMS = 32
@@ -2481,6 +2485,19 @@ class ProjectSeed:
         return items
 
     # ── Map vectors ──
+    def _route_cost(self, topic, attrs) -> float:
+        """The cheaper route the design's plan offers on a well-served,
+        high-volume request (topic.js:469-487, overview.js:660-671): on the
+        support agent's Track an order, the smaller model already serves
+        part of the traffic as well as the rest at under a third of the cost,
+        so its topic page offers Cheaper model, Spend tags it Could run
+        cheaper and the change cards name it. Draws nothing from the
+        stream; 1.0 on every other unit."""
+        route = ROUTE_SEEDS.get(self.spec.key)
+        if route is None or topic.key != route[0]:
+            return 1.0
+        return route[2] if attrs.get("model") == route[1] else 1.0
+
     def _direction(self, *key) -> list[float]:
         """A fixed unit-length direction for one group, subtopic or the
         release's failures, from its own seeded stream."""
@@ -2759,7 +2776,7 @@ class ProjectSeed:
 
         turn_ms = rng.randint(*spec.turn_ms)
         spread = rng.uniform(0.7, 1.3) * (1.4 if failed else 1.0)
-        cost = spec.cost * topic.cost * spread
+        cost = spec.cost * topic.cost * spread * self._route_cost(topic, attrs)
         latency = rng.randint(*spec.latency) + (1400 if failed else 0)
         duration = steps * turn_ms
         metrics = {

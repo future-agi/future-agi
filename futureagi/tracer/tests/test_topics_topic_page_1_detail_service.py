@@ -309,6 +309,18 @@ def test_users_are_callers_on_a_voice_project(observe_project, config):
     assert metric(result, "sessions")["label"] == "Calls"
 
 
+def test_users_are_developers_on_a_project_of_runs(observe_project, config):
+    config.unit = "traces"
+    config.save(update_fields=["unit"])
+    lint = make_topic(observe_project, "Fix lint errors")
+    add_facts(observe_project, lint, 4, unit="traces", user_id=lambda i: f"dev-{i}")
+
+    result = read(observe_project, lint)
+
+    assert result["unit_label"] == {"one": "run", "many": "runs"}
+    assert metric(result, "users")["label"] == "Developers"
+
+
 def test_small_samples_never_move(observe_project, config):
     refunds = make_topic(observe_project, "Refund status")
     add_facts(observe_project, refunds, 10, outcome="unresolved")
@@ -662,6 +674,25 @@ def test_cross_lens_is_high_at_twice_its_usual_share(observe_project, config):
     assert cross["Slow reply"]["high"] is False
 
 
+def test_cross_lens_leaves_out_the_catch_all_other(observe_project, config):
+    refunds = make_topic(observe_project, "Refund status")
+    other = make_topic(observe_project, "Other", lens="short")
+    kinds = [
+        make_topic(observe_project, f"Failure {index}", lens="short")
+        for index in range(4)
+    ]
+    mine = add_facts(observe_project, refunds, 40)
+    # Other is the biggest, but no kind of failure: four real ones show.
+    assign(observe_project, mine[:20], other)
+    for index, kind in enumerate(kinds):
+        assign(observe_project, mine[20 + index * 2 : 22 + index * 2], kind)
+
+    names = [c["name"] for c in read(observe_project, refunds)["cross_lens"]]
+
+    assert "Other" not in names
+    assert sorted(names) == [f"Failure {index}" for index in range(4)]
+
+
 def test_signals_are_empty_when_every_fact_was_read_without_a_model(
     observe_project, config
 ):
@@ -702,6 +733,62 @@ def test_a_silent_failure_needs_no_errors_and_users_showing_it(observe_project, 
     assert silent["topic"]["silent_failure"] is True
     assert silent["story"] == "silent"
     assert loud["topic"]["silent_failure"] is False
+
+
+@pytest.mark.parametrize("with_analytics", [False, True])
+def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
+    observe_project, config, monkeypatch, with_analytics
+):
+    """Promo code: users re-ask and the readings saw the agent fall short,
+    but no error was logged. The list calls it a silent failure, so the page
+    does too (it once counted any shortfall as an error), and it never says
+    "Costs the most" from a read of this one topic. With the list's read
+    installed, the page runs the list's own rule on the row's counts."""
+    from tracer.services.topics import analytics
+
+    asked = []
+    if with_analytics:
+        monkeypatch.setattr(topic_detail, "_optional", REAL_OPTIONAL)
+        real = analytics.silent_signal
+
+        def spy(group, base):
+            asked.append((group.get("topic_id"), base.get("reasked")))
+            return real(group, base)
+
+        monkeypatch.setattr(analytics, "silent_signal", spy)
+    promo = make_topic(observe_project, "Promo code not working")
+    add_facts(
+        observe_project,
+        promo,
+        40,
+        signals={"reasked": 1},
+        failure_present=True,
+        metrics={"error_count": 0, "cost_usd": 0.05},
+    )
+    # The rest of the lens: read and sorted, in no topic (Other).
+    add_facts(observe_project, None, 160, signals={"reasked": 0}, lens="want")
+
+    result = read(observe_project, promo)
+
+    assert result["topic"]["silent_failure"] is True
+    assert result["topic"]["chips"][0] == "silent_failure"
+    assert "costs_most" not in result["topic"]["chips"]
+    assert result["story"] == "silent"
+    if with_analytics:
+        # The page's call: the row's group against the page's project rate.
+        assert any(
+            tid == str(promo.id) and base == pytest.approx(0.2) for tid, base in asked
+        ), asked
+        rows = analytics.topic_rows(
+            observe_project,
+            "want",
+            window=window(),
+            compare="prev7",
+            measure_id=topic_detail.default_measure("want"),
+            unit_ids=None,
+        )
+        row = next(r for r in rows if r["id"] == str(promo.id))
+        assert "silent_failure" in row["chips"]
 
 
 # ─── Incidence ───────────────────────────────────────────────────────────────
@@ -753,6 +840,18 @@ def test_incidence_flags_a_value_that_hits_this_twice_as_often(observe_project, 
     assert not all(v["value"] == pytest.approx(1.0) for v in card["values"])
     assert all(v["all"] >= v["sessions"] for v in card["values"])
     assert values["v2.4"]["all"] == 250
+
+
+def test_a_key_picked_in_another_case_reads_the_stored_one(observe_project, config):
+    """The picker's "Prompt_Version" (as a catalog search names it) reads
+    the readings' ``prompt_version``, not "No values"."""
+    failed = make_topic(observe_project, "Said done but tool failed", lens="short")
+    seed_versions(observe_project, failed)
+
+    card = incidence(observe_project, failed, prop={**PROMPT, "key": "Prompt_Version"})
+
+    assert card["property"]["key"] == "prompt_version"
+    assert card["answer"] == "v2.4 12% vs 4%"
 
 
 def test_incidence_needs_thirty_units(observe_project, config):
@@ -916,6 +1015,26 @@ def fake_split(topic_id):
 
     module = types.SimpleNamespace(suggest=suggest, split=split)
     return module, calls
+
+
+def test_with_no_suggestion_the_top_attribute_still_shows(
+    observe_project, config, monkeypatch
+):
+    """Which groups never disappears for want of a clearly worse group: the
+    first system attribute with two values or more is drawn anyway."""
+    refunds = make_topic(observe_project, "Refund status")
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.4"})
+    add_facts(observe_project, refunds, 3, attrs={"prompt_version": "v2.3"})
+    module, calls = fake_split(str(refunds.id))
+    module.suggest = lambda project, **kwargs: []
+    monkeypatch.setattr(
+        topic_detail, "_optional", lambda name: module if name == "split" else None
+    )
+
+    cards = read(observe_project, refunds)["concentration"]
+
+    assert [c["property"]["key"] for c in cards] == ["prompt_version"]
+    assert [c["prop"]["key"] for c in calls.split] == ["prompt_version"]
 
 
 def test_auto_picks_skip_model_and_provider(observe_project, config, monkeypatch):

@@ -255,6 +255,7 @@ export default function TopicTranscript({
     <SideDrawer
       open
       onClose={close}
+      size="md"
       PaperProps={{ "aria-label": title, sx: { p: 2.5 } }}
     >
       <Stack direction="row" alignItems="flex-start" gap={1} sx={{ mb: 2 }}>

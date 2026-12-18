@@ -64,6 +64,7 @@ export async function runTopicEdit({
   skip,
   onDone,
   onUndone,
+  openTopic,
 }) {
   let result;
   try {
@@ -79,14 +80,33 @@ export async function runTopicEdit({
     closeSnackbar(key);
     undoTopicChange({ client, projectId, lens, editId, onUndone });
   };
+  // A topic the change made (an added one) opens from the toast too.
+  const made = result?.topic_ids?.[0];
+  const open = openTopic && made ? () => openTopic(made) : null;
   enqueueSnackbar(typeof message === "function" ? message(result) : message, {
     variant: "success",
-    ...(editId
+    ...(editId || open
       ? {
           action: (key) => (
-            <Button color="inherit" size="small" onClick={() => undo(key)}>
-              Undo
-            </Button>
+            <>
+              {open && (
+                <Button
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    closeSnackbar(key);
+                    open();
+                  }}
+                >
+                  Open topic
+                </Button>
+              )}
+              {editId && (
+                <Button color="inherit" size="small" onClick={() => undo(key)}>
+                  Undo
+                </Button>
+              )}
+            </>
           ),
         }
       : {}),

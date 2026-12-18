@@ -98,6 +98,54 @@ describe("which requests hit which failures", () => {
     ).toHaveAttribute("href", `/topics/short/${S1}`);
   });
 
+  it("leaves quiet requests to the footer and puts Other last", async () => {
+    const OTHER = "8f3a51c2-0000-4000-8000-0000000000c1";
+    axios.post.mockImplementation(() =>
+      Promise.resolve({
+        data: {
+          result: {
+            ...CROSS,
+            cols: [
+              { topic_id: OTHER, name: "Other", sessions: 50 },
+              ...CROSS.cols,
+            ],
+            cells: [
+              ...CROSS.cells,
+              { row: W1, col: OTHER, sessions: 60, share_of_row: 0.06 },
+            ],
+          },
+        },
+      }),
+    );
+    mount();
+    const view = await screen.findByRole("region", {
+      name: "Which requests hit which failures",
+    });
+    // Track an order has no cell over 4%: counted in the footer, not drawn.
+    expect(
+      within(view).queryByRole("link", { name: "Track an order" }),
+    ).toBeNull();
+    expect(view.querySelectorAll("tbody tr")).toHaveLength(1);
+    const heads = Array.from(view.querySelectorAll("thead th")).map(
+      (th) => th.textContent,
+    );
+    expect(heads.at(-1)).toBe("Other");
+    expect(within(view).getByTestId("cross-legend")).toHaveTextContent(
+      "SmallBig",
+    );
+  });
+
+  it("stacks a tile's number, pair and share bar", async () => {
+    mount();
+    const [tile] = await screen.findAllByTestId("cross-tile");
+    expect(tile).toHaveTextContent(
+      "230sessionsRefund status × Said done but tool failed23%",
+    );
+    expect(within(tile).getByTestId("cross-tile-bar")).toHaveStyle({
+      width: "23%",
+    });
+  });
+
   it("opens a pair in a drawer with how it ended and its examples", async () => {
     mount();
     fireEvent.click((await screen.findAllByTestId("cross-tile"))[0]);

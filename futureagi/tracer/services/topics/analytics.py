@@ -53,6 +53,7 @@ OTHER_LABEL = "Other"
 MAX_CHIPS = 2
 CHIP_ORDER = (
     "sorting",
+    "unsorted",
     "new",
     "got_worse",
     "no_tool",
@@ -291,6 +292,24 @@ def _merge_targets(project, lens: str, topic_ids) -> dict[str, str]:
     return {str(t.id): str(store.resolve_topic(t).id) for t in merged}
 
 
+def catch_all(project, lens: str) -> str | None:
+    """The id of the lens's own "Other" topic (shown, top level, named
+    Other in any case), under which a hidden topic's units and the unsorted
+    ones count, as the Hide toast says; None when the lens has none."""
+    from tracer.models.topics import Topic
+
+    shown = Topic.objects.filter(
+        project=project,
+        lens=lens,
+        status__in=("active", "candidate"),
+        parent__isnull=True,
+    )
+    for topic_id, name in shown.values_list("id", "name"):
+        if " ".join(str(name or "").split()).casefold() == OTHER_LABEL.casefold():
+            return str(topic_id)
+    return None
+
+
 def _hidden(project, topic_ids) -> set[str]:
     from tracer.models.topics import Topic
 
@@ -319,10 +338,21 @@ def topic_aggregates(
     units, users (unless ``with_users`` is False), the five outcome buckets,
     the four feelings, no-tool, silent, errored, the four signals, cost, and
     the measure's aggregates (with its ``value``). Merged topics count under
-    the topic they went into; hidden topics count as Other (None)."""
+    the topic they went into; hidden topics count as Other (None), or under
+    the lens's own Other topic when it has one, as its row, its page and its
+    daily bars all read it."""
     store = _store()
+    other = catch_all(project, lens)
+    wanted = None if topic_ids is None else {str(t) for t in topic_ids}
+    if wanted is not None and other not in wanted:
+        other = None
+    # The Other topic also takes the hidden and unsorted units: read them.
     qs = store.assignments(
-        project, lens, window=window, unit_ids=unit_ids, topic_ids=topic_ids
+        project,
+        lens,
+        window=window,
+        unit_ids=unit_ids,
+        topic_ids=None if other else topic_ids,
     )
     rows = list(
         qs.order_by()
@@ -340,6 +370,8 @@ def topic_aggregates(
         key = alias.get(raw, raw) if raw is not None else None
         if key in hidden:
             key = None
+        if key is None:
+            key = other
         members.setdefault(key, []).append(raw)
         group = groups.get(key)
         if group is None:
@@ -355,6 +387,8 @@ def topic_aggregates(
                 group[field] = (group.get(field) or 0) + (row.get(field) or 0)
         group["_folded"] = True
 
+    if other and wanted is not None:
+        groups = {key: group for key, group in groups.items() if key in wanted}
     for key, group in groups.items():
         folded = group.pop("_folded", False)
         if measure_id and folded:
@@ -471,6 +505,18 @@ def _sorting(topic) -> dict | None:
     return {"done": done, "total": total, "pct": _ratio(done, total) or 0.0}
 
 
+def _unsorted(topic) -> bool:
+    """A person's topic (added, accepted, tracked, split off) whose sorting
+    finished without its sessions because nothing could seed it on this
+    deployment (its words alone can't be compared with the sessions). It
+    reads as finished, so it says why it holds nothing."""
+    progress = getattr(topic, "sort_progress", None) or {}
+    if not isinstance(progress, dict) or not progress.get("finished_at"):
+        return False
+    person = (getattr(topic, "origin", "") or "discovered") != "discovered"
+    return person and progress.get("error") == "no_seed"
+
+
 def is_worse(delta, hib: bool) -> bool:
     """Whether a change went the wrong way for the measure's direction."""
     return delta is not None and ((delta < 0) if hib else (delta > 0))
@@ -483,6 +529,8 @@ def _chips(
     found = set()
     if _sorting(topic):
         found.add("sorting")
+    elif _unsorted(topic):
+        found.add("unsorted")
     first_seen = getattr(topic, "first_seen_at", None)
     if first_seen is not None and first_seen >= start:
         found.add("new")
@@ -1147,7 +1195,7 @@ def _overview_body(
         },
         "filters_note": filters_note,
         "sorting": _lens_sorting(config, lens)
-        or store.sorting_progress(project, config),
+        or store.sorting_progress(project, config, lens),
         "updated_at": _iso(last_sorted_at),
     }
     return result, [row["id"] for row in rows]
@@ -1171,7 +1219,9 @@ def daily(
 ) -> dict[str, list[dict]]:
     """{topic_id: [{"date", "sessions", "measure"}]} for the 14 days ending
     at the window's end, zero-filled (a day with no units has measure
-    None). Merged topics count under the topic they went into.
+    None). Merged topics count under the topic they went into; the lens's
+    own Other topic counts hidden topics' units and unsorted ones too, as
+    its row does.
 
     ``with_measure=False`` counts the units only (every measure None): the
     assignments hold that alone, so the read never joins the facts."""
@@ -1182,8 +1232,15 @@ def daily(
     span = (end - timedelta(days=DAILY_DAYS), end)
     measure_id = measures.parse_id(measure_id)
     agg_measure = resolved_measure(project, measure_id, span) if with_measure else None
+    wanted = {str(t) for t in topic_ids}
+    other = catch_all(project, lens)
+    other = other if other in wanted else None
     qs = store.assignments(
-        project, lens, window=span, unit_ids=unit_ids, topic_ids=topic_ids
+        project,
+        lens,
+        window=span,
+        unit_ids=unit_ids,
+        topic_ids=None if other else topic_ids,
     )
     annotations = {"n": Count("id")}
     if agg_measure:
@@ -1193,16 +1250,19 @@ def daily(
         .values("topic_id", day=TruncDate("started_at", tzinfo=UTC))
         .annotate(**annotations)
     )
-    alias = _merge_targets(
-        project, lens, {r["topic_id"] for r in rows if r["topic_id"]}
+    raw_ids = {r["topic_id"] for r in rows if r["topic_id"]}
+    alias = _merge_targets(project, lens, raw_ids)
+    hidden = (
+        _hidden(project, {alias.get(str(t), str(t)) for t in raw_ids})
+        if other
+        else set()
     )
-    wanted = {str(t) for t in topic_ids}
     kind = measures.kind_of(agg_measure) if agg_measure else None
     cells: dict = {}
     for row in rows:
-        if row["topic_id"] is None:
-            continue
-        tid = alias.get(str(row["topic_id"]), str(row["topic_id"]))
+        tid = row["topic_id"] and alias.get(str(row["topic_id"]), str(row["topic_id"]))
+        if not tid or tid in hidden:
+            tid = other
         if tid not in wanted:
             continue
         day = row["day"]

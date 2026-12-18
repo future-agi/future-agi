@@ -235,9 +235,10 @@ describe("Open the new kind of request", () => {
   it("opens its topic in Topics", () => {
     renderTopic("p1");
     const link = screen.getByRole("link", { name: "Open Cancel subscription" });
+    // The live topic page: a new kind of request may have no report.
     expect(link).toHaveAttribute(
       "href",
-      "/dashboard/insights/p1/topics/want/t9",
+      "/dashboard/insights/p1/topics/want/t9?source=live",
     );
     expect(link).toHaveAttribute("data-action", ACTION.OPEN_TOPIC);
     fireEvent.click(link);

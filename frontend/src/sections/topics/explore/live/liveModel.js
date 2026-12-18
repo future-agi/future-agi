@@ -164,14 +164,22 @@ export function overviewCall(params, host = "") {
 /**
  * The View menu: "See your topics" (each picture with its icon and what it
  * shows), then "Explore" (each view by its card's title). `options` are the
- * views the page offers; `voice` names Spend by call time.
+ * views the page offers; `voice` names Spend by call time; `crossed` says
+ * the Heatmap draws requests against failures on this grouping.
  */
-export function viewMenu(options, words = { many: "sessions" }, voice = false) {
+export function viewMenu(
+  options,
+  words = { many: "sessions" },
+  voice = false,
+  crossed = false,
+) {
   const explore = new Map(DIAGNOSTICS.map((d) => [d.id, d]));
   const pictures = options.filter((o) => !explore.has(o.id));
   const views = options.filter((o) => explore.has(o.id));
   const line = (o) => {
     const [icon, detail] = VIEW_LINES[o.id] ?? [];
+    if (crossed && o.id === "matrix")
+      return { ...o, icon, detail: "Which requests hit which failures" };
     return { ...o, icon, detail: detail ? inWords(detail, words) : o.detail };
   };
   const card = (o) => {
@@ -209,19 +217,24 @@ export function lensOptions(lenses, config) {
   const label = config?.unit_label ?? {};
   const one = label.one ?? "session";
   const many = label.many ?? "sessions";
+  const stored = config?.lenses ?? [];
   const sorting = new Set(
-    (config?.lenses ?? []).filter((l) => l?.sorting != null).map((l) => l.id),
+    stored.filter((l) => l?.sorting != null).map((l) => l.id),
   );
+  const failed = new Set(stored.filter((l) => l?.failed).map((l) => l.id));
+  const countOf = (l) => {
+    if (sorting.has(l.id)) return "Sorting";
+    if (failed.has(l.id)) return "Couldn't sort";
+    return Number.isFinite(l.count)
+      ? `${l.count} ${l.count === 1 ? "topic" : "topics"}`
+      : null;
+  };
   return lenses.map((l) => ({
     ...l,
     detail:
       LENS_DETAIL[l.id]?.(one, many) ??
       `Your grouping: by ${String(l.name ?? l.id).toLowerCase()}`,
-    count: sorting.has(l.id)
-      ? "Sorting"
-      : Number.isFinite(l.count)
-        ? `${l.count} ${l.count === 1 ? "topic" : "topics"}`
-        : null,
+    count: countOf(l),
   }));
 }
 
@@ -346,6 +359,31 @@ export const supportedInBasic = (id) =>
   ].includes(id) ||
   id?.startsWith("attr:") ||
   id?.startsWith("eval:");
+// A feeling's share of each request: on How users feel the rows are the
+// feelings themselves, so each would read 0% or 100%.
+const FEELING_SHARES = new Set([
+  "frustrated_share",
+  "satisfied_share",
+  "confused_share",
+]);
+
+/** The measure catalog a grouping offers: How users feel drops the shares
+ * of a feeling, which only read across requests. */
+export function lensCatalog(catalog, lensId) {
+  if (lensId !== "feel" || !catalog?.groups) return catalog;
+  return {
+    ...catalog,
+    groups: catalog.groups
+      .map((group) => ({
+        ...group,
+        items: (group.items ?? []).filter(
+          (item) => !FEELING_SHARES.has(item.id),
+        ),
+      }))
+      .filter((group) => group.items.length > 0),
+  };
+}
+
 export function measureChoices(catalog, fallback, basic = false) {
   const options = (catalog?.groups ?? []).flatMap((group) => group.items ?? []);
   if (fallback?.id && !options.some((option) => option.id === fallback.id))
@@ -403,6 +441,15 @@ export function liveTopicPath(scope, topic, action, example, more = {}) {
   if (more.question) query.set("question", more.question);
   if (Number.isFinite(topic.goal)) query.set("goal", String(topic.goal));
   return `${paths.dashboard.insightsHub.topic(scope.project_id, topic.lens || scope.lens, topic.topic_id || topic.id)}?${query}`;
+}
+
+/**
+ * A live topic's page with no window of its own: it opens on the Topics
+ * list's default period. `source=live` keeps it the live page even where
+ * the project also has a report.
+ */
+export function liveTopicHref(projectId, lens, topicId) {
+  return `${paths.dashboard.insightsHub.topic(projectId, lens, topicId)}?source=live`;
 }
 
 // Whether the way into why a topic moved opens the explanation saved for
@@ -469,6 +516,8 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       tooltip: card?.tooltip || null,
       filteredNote: card?.filtered_note || null,
       sparkline: (topic.sparkline ?? []).slice(-days),
+      // The period's length, for words such as "this week".
+      periodDays: days,
       // The server's 14 days whatever the period, so a card's chart spans the
       // same days with a change card or without one.
       trend: topic.sparkline ?? [],
@@ -553,6 +602,7 @@ export function worsened(reading, measure) {
 // Every chip the server sends, on a topic row or on a change card.
 export const CHIP_LABELS = {
   sorting: "Sorting",
+  unsorted: "Couldn't sort",
   new: "New",
   got_worse: "Got worse",
   no_tool: "No tool",
@@ -579,6 +629,8 @@ export const CHIP_LABELS = {
 };
 export const CHIP_TIPS = {
   sorting: "Still sorting past sessions into this topic",
+  unsorted:
+    "Topics couldn't match this topic to your sessions here, so it holds none: its words alone can't be compared with them. Add it again from example sessions, or remove it.",
   new: "First seen this period",
   got_worse: "Its measure got worse than in the period before",
   no_tool: "Users ask for it, but the agent has no tool that can do it",
@@ -719,11 +771,14 @@ export function smoothPath(points, from = 0, to = points.length - 1) {
 // words. `days` names the period: 7 is "this week".
 export function featureRequest(topic, { days } = {}) {
   const many = topic.units?.many || "sessions";
-  const period = days === 7 ? "this week" : "in this period";
+  // A row of the list carries its period's length (periodDays).
+  const period =
+    (days ?? topic.periodDays) === 7 ? "this week" : "in this period";
   const asked = Number.isFinite(topic.sessions)
     ? `${topic.sessions.toLocaleString("en-US")} ${many}`
     : `Some ${many}`;
-  const unresolved = topic.outcomes?.unresolved;
+  // A Fix first row carries its unresolved count rather than outcomes.
+  const unresolved = topic.outcomes?.unresolved ?? topic.unresolved;
   const share =
     Number.isFinite(unresolved) && topic.sessions > 0
       ? Math.round((100 * unresolved) / topic.sessions)
@@ -775,19 +830,21 @@ const CSV_OUTCOMES = [
 export function liveCsv(model, rows, scope) {
   const { measure, splits = [] } = model;
   const suffix = { pct: " %", usd: " USD", ms: " ms" }[measure.unit] ?? "";
+  // Rates in whole percents, as the page shows them (61, not 60.99).
   const value = (v) =>
     Number.isFinite(v)
       ? measure.unit === "pct"
-        ? Math.round(v * 10000) / 100
+        ? Math.round(v * 100)
         : v
       : null;
+  const many = model.unit_label?.many ?? "sessions";
   // The four outcome counts, in the project's words, as the design's file
   // has them (none in Basic reading, which has no outcomes).
   const outcomes = model.basic ? [] : CSV_OUTCOMES;
   const words = model.outcome_labels ?? {};
   const columns = [
     "Topic",
-    model.unit_label?.many ?? "Sessions",
+    many.charAt(0).toUpperCase() + many.slice(1),
     "Share %",
     measure.label + suffix,
     "Previous" + suffix,
@@ -803,7 +860,7 @@ export function liveCsv(model, rows, scope) {
     ...rows.map((t) => [
       t.name,
       t.sessions,
-      Number.isFinite(t.share) ? Math.round(t.share * 10000) / 100 : null,
+      Number.isFinite(t.share) ? Math.round(t.share * 100) : null,
       value(t.measure.value),
       value(t.measure.previous),
       value(t.measure.delta),

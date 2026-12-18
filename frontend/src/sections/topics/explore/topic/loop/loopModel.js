@@ -32,15 +32,53 @@ export const STEP_IDS = Object.freeze({
 // and Simulate fix open too). "fix" only scrolls to the card.
 export const STEP_ACTIONS = new Set(["eval", "route", "dataset", "simulate"]);
 
-/** The four steps in order: Cheaper model replaces Create eval on a route. */
-export function stepOrder({ route }) {
+/**
+ * The steps in order: Cheaper model replaces Create eval on a route, and
+ * Simulate fix shows only where an environment can replay the cases (the
+ * design hides it without an agent to run against).
+ */
+export function stepOrder({ route, simulate = true }) {
   return [
     route ? STEP_IDS.route : STEP_IDS.eval,
     STEP_IDS.dataset,
-    STEP_IDS.simulate,
+    ...(simulate ? [STEP_IDS.simulate] : []),
     STEP_IDS.watch,
   ];
 }
+
+// The steps whose result Topics reads back (the eval's task, the dataset,
+// the alert). Simulate and Gateway keep their runs and rules, so those
+// hand-offs are never counted in "N/M done".
+export const TRACKED_STEPS = new Set([
+  STEP_IDS.eval,
+  STEP_IDS.dataset,
+  STEP_IDS.watch,
+]);
+
+const DATASET_PREFIX = /^Error creating the dataset observe\s*/i;
+/**
+ * Why Build dataset was refused, in the server's words: the dataset route
+ * refuses the whole build when a case's session is no longer stored. Never
+ * blames permissions for it.
+ */
+export function datasetError(error, many = "sessions") {
+  const data = error?.response?.data ?? error ?? {};
+  const said = [data.message, data.result, data.detail, error?.message].find(
+    (text) => typeof text === "string" && text.trim(),
+  );
+  const reason = said ? said.replace(DATASET_PREFIX, "").trim() : "";
+  if (/could not be found/i.test(reason))
+    return `Some of these ${many} are no longer stored, so the dataset could not be built. Nothing was created.`;
+  if (reason && reason.length <= 200)
+    return `The dataset could not be built: ${reason.replace(/\.?$/, ".")}`;
+  return "The dataset could not be built. Nothing was created; try again.";
+}
+
+// An environment takes cases as the Simulate hand-off reads it: built, or
+// with no status. One still building or stopped does not.
+const READY_ENVIRONMENT = new Set(["completed", "ready"]);
+export const takesCases = (env) =>
+  !env?.status || READY_ENVIRONMENT.has(env.status);
 
 // ---- The goal line ---------------------------------------------------------
 
@@ -91,7 +129,9 @@ export const goalTip = (line) =>
  * The card's ⓘ: what fixing the topic means, its goal and why, a silent
  * failure, and how the steps work (topic.js:1500-1503).
  */
-export function planTip({ name, line, route, silent }) {
+const STEP_COUNT = ["No", "One", "Two", "Three", "Four"];
+
+export function planTip({ name, line, route, silent, steps = 4 }) {
   const parts = [];
   if (route) {
     const saving = Math.round(route.saving * 100);
@@ -111,8 +151,9 @@ export function planTip({ name, line, route, silent }) {
       "Silent failure: nothing reaches Error Feed, so the eval is the only way to catch it.";
     parts.push(text);
   }
+  // The steps the card shows (Simulate fix waits for an environment).
   parts.push(
-    "Four steps in any order. Each one shows what it creates before you confirm.",
+    `${STEP_COUNT[steps] ?? steps} steps in any order. Each one shows what it creates before you confirm.`,
   );
   return parts.join(" ");
 }

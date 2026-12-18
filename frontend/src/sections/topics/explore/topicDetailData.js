@@ -4,6 +4,28 @@ import { versionCohorts } from "./exploreModel";
 const DAY_MS = 86_400_000;
 const unixDay = (day) => Date.parse(`${day}T00:00:00Z`);
 
+const FULL_AXIS = { floor: 0, marks: [0, 0.25, 0.5, 0.75, 1] };
+
+// The rate axis: 0-100% by default. A fitted axis starts at the tens below
+// the lowest reading (less 5 points), so a 92% → 61% fall fills the chart
+// (50-100%); readings near zero keep the full axis.
+export function rateAxis(values, fit = false) {
+  if (!fit) return FULL_AXIS;
+  const finite = values.filter(Number.isFinite);
+  if (!finite.length) return FULL_AXIS;
+  // Rounded before the floor: (0.85 - 0.05) * 10 is 7.999999999999999, and
+  // the server's rates (4 places) often land on such exact values.
+  const tens = Number(((Math.min(...finite) - 0.05) * 10).toFixed(6));
+  const floor = Math.floor(tens) / 10;
+  if (floor < 0.4) return FULL_AXIS;
+  // In whole points, so the marks land on 100% exactly.
+  const step = 1 - floor > 0.3 ? 10 : 5;
+  const marks = [];
+  for (let point = Math.round(floor * 100); point <= 100; point += step)
+    marks.push(point / 100);
+  return { floor, marks };
+}
+
 // Reuse the dashboard's prior run only while it is fresh and still readable.
 // Never interpret a share delta as a change in resolution or spend.
 export function priorCategory(run, topic, state) {

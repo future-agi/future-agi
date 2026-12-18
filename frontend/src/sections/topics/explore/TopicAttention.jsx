@@ -758,8 +758,11 @@ function CardMenu({ topic }) {
   const copy = async () => {
     setAnchor(null);
     const copied = await copyToClipboard(featureRequest(topic));
+    // The same words as the row's ⋯ and the Fix first row.
     enqueueSnackbar(
-      copied ? "Feature request copied" : "Could not copy the feature request",
+      copied
+        ? `Copied a feature request for ${topic.name}`
+        : "Could not copy the feature request.",
       { variant: copied ? "success" : "error" },
     );
   };

@@ -1,4 +1,5 @@
 import { metric, shortDay } from "../exploreModel";
+import { MEASURES } from "../measures";
 
 // The live topic page's rules, apart from its components: the order its
 // sections tell the topic's story in, the words of its No errors chip and
@@ -84,6 +85,9 @@ export function chartPeriod(cell, against, release = null) {
     return undefined;
   const down = cell.value < cell.previous;
   const moved = cell.value !== cell.previous && cell.significant;
+  // The chart's head shows "92% → 61%" only for a move that counts: a
+  // topic that held ("55% → 55%") shows none.
+  if (!moved) return undefined;
   const name = cell.label || "The rate";
   const caption =
     release && moved
@@ -137,6 +141,18 @@ const WORDS = {
     `${label} drops ${Math.round((t ?? 0) * 100)} points`,
   volume_jump: (label, t, units) => `${units} up more than ${t}% in a day`,
 };
+
+/** A measure's name from its id, for an alert that watches another one. */
+export function alertMeasureLabel(measureId) {
+  const known = MEASURES.find((m) => m.id === measureId);
+  if (known) return known.label;
+  const words = String(measureId ?? "")
+    .split(":")
+    .pop()
+    .replace(/_/g, " ")
+    .trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "";
+}
 
 /** "Resolution rate below 85%", as the design's alert view words it. */
 export function alertWhen(alert, label, units = "sessions") {

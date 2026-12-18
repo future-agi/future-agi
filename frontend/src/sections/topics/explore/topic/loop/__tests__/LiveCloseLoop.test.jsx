@@ -28,10 +28,12 @@ const h = vi.hoisted(() => ({
   create: vi.fn(),
   save: vi.fn(),
   remove: vi.fn(),
+  alerts: vi.fn(),
   sessions: vi.fn(),
   linked: vi.fn(),
   handoff: vi.fn(),
   setProject: vi.fn(),
+  jev: { available: true, isLoading: false, reason: null },
 }));
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
@@ -87,6 +89,7 @@ vi.mock("../../sessionTasks", () => ({
 vi.mock("../../../api/alertsApi", () => ({
   useSaveTopicAlert: () => ({ mutateAsync: h.save }),
   useDeleteTopicAlert: () => ({ mutateAsync: h.remove }),
+  useTopicAlerts: (...args) => h.alerts(...args),
 }));
 vi.mock("../../../api/topicSessionsApi", () => ({
   useTopicSessions: (...args) => h.sessions(...args),
@@ -94,6 +97,10 @@ vi.mock("../../../api/topicSessionsApi", () => ({
 vi.mock("src/api/simulate-environments/evidenceReview", () => ({
   useLinkedEnvironments: (...args) => h.linked(...args),
 }));
+vi.mock(
+  "src/sections/projects/LLMTracing/InstantEval/useJevAvailability",
+  () => ({ useJevAvailability: () => h.jev }),
+);
 vi.mock("src/sections/simulate/environments/evidence/ObserveHandoff", () => ({
   default: (props) => {
     h.handoff(props);
@@ -177,10 +184,15 @@ const lastToast = () => vi.mocked(enqueueSnackbar).mock.calls.at(-1);
 beforeEach(() => {
   vi.clearAllMocks();
   h.canRun = true;
+  h.jev = { available: true, isLoading: false, reason: null };
   h.evalTask = { data: null, isLoading: false, isError: false };
   h.dataset = { data: null, isLoading: false, isError: false };
   h.sessions.mockReturnValue({ data: undefined, isLoading: false });
-  h.linked.mockReturnValue({ data: undefined, isSuccess: false });
+  // An environment that can replay the cases, so Simulate fix shows.
+  h.linked.mockReturnValue({
+    data: [{ id: "env-1", status: "completed" }],
+    isSuccess: true,
+  });
   h.estimate.mockResolvedValue({ population: 120 });
   h.start.mockResolvedValue({
     taskId: "run-1",
@@ -190,6 +202,7 @@ beforeEach(() => {
   h.create.mockResolvedValue({ id: TASK });
   h.save.mockResolvedValue({ alert: { id: "a1" } });
   h.remove.mockResolvedValue({ deleted: true });
+  h.alerts.mockReturnValue({ data: undefined });
   h.cases.mockResolvedValue({
     wrong: ["w1", "w2", "w3"],
     right: ["r1"],
@@ -204,12 +217,14 @@ afterEach(() => {
 });
 
 describe("Close the loop's head", () => {
-  it("reads now → goal, the steps done of four, and the steps in order", () => {
+  // Simulate keeps its runs, so only the steps whose result Topics reads
+  // back count: the card can reach "3/3 done".
+  it("reads now → goal, the steps done of those read back, and the steps in order", () => {
     mount();
     expect(screen.getByTestId("close-loop-goal")).toHaveTextContent(
       "61% → goal 90%",
     );
-    expect(within(card()).getByText("0/4 done")).toBeVisible();
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
     const titles = within(card()).getAllByText(STEPS);
     expect(titles.map((node) => node.textContent)).toEqual([
       "Create eval",
@@ -217,6 +232,33 @@ describe("Close the loop's head", () => {
       "Simulate fix",
       "Watch after release",
     ]);
+  });
+
+  it("hides Simulate fix where no environment can replay the cases", () => {
+    h.linked.mockReturnValue({
+      data: [{ id: "env-1", status: "building" }],
+      isSuccess: true,
+    });
+    mount();
+    expect(within(card()).queryByText("Simulate fix")).toBeNull();
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
+    expect(screen.queryByTestId("close-loop-no-environment")).toBeNull();
+  });
+
+  it("says what Simulate fix needs when a button asked for it", async () => {
+    h.linked.mockReturnValue({ data: [], isSuccess: true });
+    mount({}, "/topic?action=simulate");
+    expect(screen.getByTestId("close-loop-no-environment")).toHaveTextContent(
+      "Simulate fix needs an environment that can replay this topic's sessions",
+    );
+    fireEvent.mouseOver(
+      screen.getByRole("img", { name: "About the fix plan" }),
+    );
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      /Three steps in any order/,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Simulate" }));
+    expect(where()).toBe("/dashboard/simulate/environments");
   });
 
   it("gives the goal's reason and opens Watch after release from it", async () => {
@@ -244,7 +286,7 @@ describe("Close the loop's head", () => {
     h.evalTask = { data: { id: TASK, status: "running" }, isLoading: false };
     h.dataset = { data: { id: "d1", name: DATASET }, isLoading: false };
     mount({ alert: ON });
-    expect(within(card()).getByText("3/4 done")).toBeVisible();
+    expect(within(card()).getByText("3/3 done")).toBeVisible();
     expect(tile("Create eval")).toHaveAttribute("data-step-done", "true");
     expect(tile("Build dataset")).toHaveAttribute("data-step-done", "true");
     expect(tile("Simulate fix")).toHaveAttribute("data-step-done", "false");
@@ -256,7 +298,7 @@ describe("Close the loop's head", () => {
 
   it("does not count a muted alert", () => {
     mount({ alert: { ...ON, status: "muted" } });
-    expect(within(card()).getByText("0/4 done")).toBeVisible();
+    expect(within(card()).getByText("0/3 done")).toBeVisible();
   });
 
   it("puts a cheaper model first on a well-served route, with its costs", () => {
@@ -282,14 +324,15 @@ describe("Close the loop's head", () => {
   it("leaves Create eval out without Instant eval", () => {
     mount({ askDenied: true });
     expect(within(card()).queryByText("Create eval")).toBeNull();
-    expect(within(card()).getByText("0/3 done")).toBeVisible();
+    expect(within(card()).getByText("0/2 done")).toBeVisible();
   });
 
   it("asks in Ask on a project that counts runs, as its live evals keep to sessions", () => {
     const onAsk = vi.fn();
     mount({ unit: "traces", onAsk });
     expect(within(card()).queryByText("Create eval")).toBeNull();
-    expect(within(card()).getByText("0/4 done")).toBeVisible();
+    // Ask, like Simulate, keeps what it makes: not counted here.
+    expect(within(card()).getByText("0/2 done")).toBeVisible();
     fireEvent.click(tile("Check in Ask"));
     expect(onAsk).toHaveBeenCalledTimes(1);
   });
@@ -410,6 +453,31 @@ describe("Create eval", () => {
       "Eval created: “Refund status”. It now answers every new session.",
     );
     expect(options.variant).toBe("success");
+  });
+
+  it("says before Create eval that Jev needs the organization's own key", async () => {
+    h.jev = {
+      available: false,
+      isLoading: false,
+      reason: "Jev runs on your own TypeSafe key. Add it in Settings.",
+      settingsPath: "/dashboard/settings/ai-providers?provider=typesafe",
+    };
+    mount();
+    fireEvent.click(tile("Create eval"));
+    const panel = await drawer("Create eval");
+    expect(
+      await within(panel).findByText(
+        "Jev runs on your own TypeSafe key. Add it in Settings.",
+      ),
+    ).toBeVisible();
+    expect(
+      within(panel).getByRole("button", { name: "Create eval" }),
+    ).toBeDisabled();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Open AI Providers" }),
+    );
+    expect(where()).toBe("/dashboard/settings/ai-providers?provider=typesafe");
+    expect(h.start).not.toHaveBeenCalled();
   });
 
   it("starts nothing when the topic already has an eval", async () => {
@@ -545,7 +613,8 @@ describe("Build dataset", () => {
 });
 
 describe("Simulate fix", () => {
-  it("shows the goal and what goes, says when nothing can take it, and hands the cases over", async () => {
+  // Where no environment can take the cases the step is hidden (above).
+  it("shows the goal and what goes, and hands the cases over", async () => {
     const failing = "11111111-1111-4111-8111-111111111111";
     h.sessions.mockReturnValue({
       data: {
@@ -559,13 +628,12 @@ describe("Simulate fix", () => {
       },
       isLoading: false,
     });
-    h.linked.mockReturnValue({ data: [], isSuccess: true });
     mount();
     fireEvent.click(tile("Simulate fix"));
     const panel = await drawer("Simulate fix");
     expect(within(panel).getByTestId("goal-bullet")).toBeVisible();
     expect(panel).toHaveTextContent("1 sessions from this topic");
-    expect(within(panel).getByTestId("simulate-no-environment")).toBeVisible();
+    expect(within(panel).queryByTestId("simulate-no-environment")).toBeNull();
     fireEvent.click(
       within(panel).getByRole("button", { name: "Choose environment" }),
     );
@@ -606,6 +674,38 @@ describe("Watch after release", () => {
       "Alert saved: we will tell me@example.com when Refund status is back above 90%.",
     );
     expect(options.variant).toBe("success");
+  });
+
+  it("keeps a saved alert's recipients when it is changed", async () => {
+    h.alerts.mockReturnValue({
+      data: {
+        alerts: [
+          {
+            ...ON,
+            threshold: 0.85,
+            send_to: { slack: true, emails: ["ops@example.com"] },
+          },
+        ],
+      },
+    });
+    mount({ alert: { ...ON, threshold: 0.85 } });
+    fireEvent.click(tile("Watch after release"));
+    const view = await drawer("Alert: Refund status is back above 85%");
+    fireEvent.click(within(view).getByRole("button", { name: "Change alert" }));
+    const panel = await drawer("Watch after release");
+    // Where it goes now, not the person signed in.
+    expect(within(panel).getByLabelText("Email recipient")).toHaveValue(
+      "ops@example.com",
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "Save alert" }));
+    await waitFor(() => expect(h.save).toHaveBeenCalledTimes(1));
+    const { alertId, body } = h.save.mock.calls[0][0];
+    expect(alertId).toBe("a1");
+    // Untouched, the recipients stay as they are: no emails are sent over.
+    expect(body).not.toHaveProperty("emails");
+    expect(lastToast()[0]).toBe(
+      "Alert saved: we will tell ops@example.com and Slack when Refund status is back above 85%.",
+    );
   });
 
   it("opens by address when Alert me asks for it", async () => {

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import math
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -52,6 +53,11 @@ BUCKET_OF = {
     "abandoned": "unresolved",
     "unclear": "unclear",
 }
+OTHER_NAME = "other"
+# A mover moved at least a point, on at least this many units (the design's
+# floor); a smaller change is noise, a smaller topic too thin to rank.
+MOVER_MIN_UNITS = 300
+MOVER_MIN_DELTA = 0.01
 LIVE_STATUSES = ("live", "paused_credits")
 BACKFILLING = "backfilling"
 DEFAULT_LENSES = ("want", "short", "feel")
@@ -67,6 +73,17 @@ def unit_label_for(project, config) -> dict:
     if str(getattr(project, "source", "") or "") == "simulator":
         return {"one": "call", "many": "calls"}
     return {"one": "run", "many": "runs"}
+
+
+def measure_label_for(units: dict | None) -> str:
+    """The resolution rate in the project's own words, as its Topics names
+    it: "Task completed" on runs, "Call resolved" on calls."""
+    try:
+        from tracer.services.topics.measures import UNIT_WORDS
+    except ImportError:
+        return MEASURE_LABEL
+    words = UNIT_WORDS.get(str((units or {}).get("one") or "")) or {}
+    return str((words.get(MEASURE_ID) or {}).get("label") or MEASURE_LABEL)
 
 
 def empty() -> dict:
@@ -351,7 +368,7 @@ def _live_row(
             "outcomes": outcomes,
             "measure": {
                 "id": MEASURE_ID,
-                "label": MEASURE_LABEL,
+                "label": measure_label_for(row["unit_label"]),
                 "value": value,
                 "previous": before,
                 "delta": delta,
@@ -434,16 +451,20 @@ def _live_row(
 
 # ─── Across projects ─────────────────────────────────────────────────────────
 def _is_topic(topic: dict) -> bool:
+    """A kind of request or failure: not the catch-all Other, which has an
+    id of its own in a live lens but is not a topic anyone shares."""
     topic_id = topic.get("id")
-    return bool(topic_id) and str(topic_id) != "other"
+    name = str(topic.get("name") or "").strip().casefold()
+    return bool(topic_id) and str(topic_id) != "other" and name != OTHER_NAME
 
 
 def _shared_topics(live: list[tuple]) -> list[dict]:
-    """Topics of the same name (case and outer spaces aside) in two or more
-    projects: one part per project (its largest), the 6 largest groups."""
+    """Topics of the same name (case and outer spaces aside) in one lens in
+    two or more projects: one part per project (its largest), the 6 largest
+    groups. A request is never grouped with a failure of the same name."""
     from tracer.models.topics import Topic
 
-    groups: dict[str, dict[str, dict]] = {}
+    groups: dict[tuple[str, str], dict[str, dict]] = {}
     for project, row, extra in live:
         for lens_id in (WANT, SHORT):
             for topic in extra.get(lens_id) or []:
@@ -465,7 +486,7 @@ def _shared_topics(live: list[tuple]) -> list[dict]:
                     "resolved_rate": outcomes["resolved"] / sessions,
                     "unit_label": row["unit_label"],
                 }
-                parts = groups.setdefault(key, {})
+                parts = groups.setdefault((part["lens"], key), {})
                 kept = parts.get(part["project_id"])
                 if kept is None or sessions > kept["sessions"]:
                     parts[part["project_id"]] = part
@@ -524,9 +545,13 @@ def _mover_candidates(live: list[tuple]) -> list[dict]:
         for topic in extra.get(WANT) or []:
             measure = topic.get("measure") or {}
             value, before = measure.get("value"), measure.get("previous")
-            if not _is_topic(topic) or not measure.get("significant"):
+            if not _is_topic(topic) or value is None or before is None:
                 continue
-            if value is None or before is None:
+            # The design's floor, not significance: a point or more, on a
+            # topic of 300 units or more.
+            if int(topic.get("sessions") or 0) < MOVER_MIN_UNITS:
+                continue
+            if abs(float(value) - float(before)) < MOVER_MIN_DELTA - 1e-9:
                 continue
             # Handing over to a person is expected there: never ranked.
             if "expected_handoff" in (topic.get("chips") or []):
@@ -548,7 +573,7 @@ def _mover_candidates(live: list[tuple]) -> list[dict]:
                     "name": str(topic.get("name") or ""),
                     "sessions": int(topic.get("sessions") or 0),
                     "unit_label": row["unit_label"],
-                    "measure_label": MEASURE_LABEL,
+                    "measure_label": measure_label_for(row["unit_label"]),
                     "from": float(before),
                     "to": float(value),
                     "delta": delta,
@@ -560,8 +585,13 @@ def _mover_candidates(live: list[tuple]) -> list[dict]:
 
 
 def _pick_movers(candidates: list[dict]) -> list[dict]:
-    """The 5 largest moves, with at least one improvement when one exists."""
-    ranked = sorted(candidates, key=lambda mover: -abs(mover["delta"]))
+    """The 5 largest moves, weighted towards big topics (the change times the
+    square root of the units), with at least one improvement when one
+    exists."""
+    ranked = sorted(
+        candidates,
+        key=lambda mover: -abs(mover["delta"]) * math.sqrt(max(mover["sessions"], 0)),
+    )
     top = ranked[:MOVERS]
     if top and not any(mover["improved"] for mover in top):
         better = next((mover for mover in ranked if mover["improved"]), None)

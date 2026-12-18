@@ -175,6 +175,23 @@ describe("topic list history", () => {
     );
     expect(changeLine(moved)).toBe("Moved “Refunds” to position 2");
   });
+  it("names the change an undo undid", () => {
+    const versions = historyVersions(
+      {
+        version: 3,
+        edits: [
+          edit("undo", 3, { edit_id: "hide-2", op: "hide" }),
+          edit("hide", 2, { topic_ids: ["t"], names: { t: "Fix CI" } }),
+        ],
+      },
+      "u1",
+    );
+    expect(versions[0].changes).toEqual(["Undid: hid “Fix CI”"]);
+    // One whose change is past the history's page: its kind at least.
+    expect(changeLine(edit("undo", 4, { edit_id: "old", op: "split" }))).toBe(
+      "Undid a split",
+    );
+  });
   it("groups changes by version, newest first, with who made them", () => {
     const someone = { id: "u2", name: "" };
     const versions = historyVersions(

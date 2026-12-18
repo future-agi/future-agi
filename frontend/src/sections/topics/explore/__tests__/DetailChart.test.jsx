@@ -7,7 +7,8 @@ import { typography } from "src/theme/typography";
 
 vi.mock("../useRunUnits", () => ({ useRunUnits: () => ({}) }));
 
-import { DetailChart, rateAxis } from "../TopicDetailSummary";
+import { DetailChart } from "../TopicDetailSummary";
+import { rateAxis } from "../topicDetailData";
 
 const theme = createTheme({ palette: palette("light"), typography });
 // Nov 30 to Dec 13: 91% for a week, then 61%.
