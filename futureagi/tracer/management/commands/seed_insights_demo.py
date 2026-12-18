@@ -86,7 +86,7 @@ from typing import Protocol
 
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -3373,6 +3373,14 @@ def read_explanation_live(
         return explanation
     window = request.get("window") or {}
     start, end = (parse_datetime(str(window.get(k) or "")) for k in ("start", "end"))
+    # The rows were written in this transaction, which no autovacuum has
+    # seen: without fresh statistics the planner joins a topic's sessions
+    # to its assignments row by row, for minutes. ANALYZE counts this
+    # transaction's own rows.
+    with connection.cursor() as cursor:
+        for model in (TopicSessionFact, TopicAssignment):
+            table = connection.ops.quote_name(model._meta.db_table)
+            cursor.execute(f"ANALYZE {table}")
     change = explanations._change_back(result.get("change") or {})
     onset = explanations._onset(change)
     cause_id = result.get("cause_event_id")
@@ -3387,9 +3395,7 @@ def read_explanation_live(
     peers = compare.prompt_peers(project, str(cause["ref"]))
     read = None
     if peers is not None:
-        read = topic_compare.compare_change(
-            project, metric, since, until, cause, peers
-        )
+        read = topic_compare.compare_change(project, metric, since, until, cause, peers)
     comparisons = dict(result.get("comparisons") or {})
     if read is not None and read["days"]:
         comparisons[cause_id] = read

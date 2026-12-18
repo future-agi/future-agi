@@ -73,7 +73,7 @@ def test_the_seeded_explanation_reads_the_sources_a_live_run_finds(
         pk=seed.explanation_id(project.id)
     ).result
     assert len(before["confidence_capped_by"]) == 6
-    live = {lane: "from spans" for lane in ("prompt", "model", "agent", "tool")}
+    live = dict.fromkeys(("prompt", "model", "agent", "tool"), "from spans")
     monkeypatch.setattr(
         why_events,
         "collect",
