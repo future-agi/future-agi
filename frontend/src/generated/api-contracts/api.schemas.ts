@@ -46297,6 +46297,7 @@ export type DesignEditApiOp =
 export const DesignEditApiOp = {
   remove: "remove",
   edit: "edit",
+  add: "add",
 } as const;
 
 export type DesignEditApiKind =
@@ -46386,6 +46387,7 @@ export type DesignEditRequestApiOp =
 export const DesignEditRequestApiOp = {
   remove: "remove",
   edit: "edit",
+  add: "add",
 } as const;
 
 export type DesignEditRequestApiKind =
@@ -46401,11 +46403,8 @@ export const DesignEditRequestApiKind = {
 export interface DesignEditRequestApi {
   op: DesignEditRequestApiOp;
   kind: DesignEditRequestApiKind;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  id: string;
+  /** @maxLength 255 */
+  id?: string;
   /**
    * @minLength 1
    * @maxLength 2000

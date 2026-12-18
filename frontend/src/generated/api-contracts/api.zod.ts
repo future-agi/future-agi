@@ -96895,7 +96895,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewResponse = zod.object({
   edits: zod.array(
     zod.object({
       edit_id: zod.string().min(1),
-      op: zod.enum(["remove", "edit"]),
+      op: zod.enum(["remove", "edit", "add"]),
       kind: zod.enum(["table", "tool", "rule", "use_case"]),
       id: zod.string().min(1),
       text: zod.string().min(1).optional(),
@@ -97100,7 +97100,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewApproveResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -97256,7 +97256,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewDiscardResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -97290,12 +97290,12 @@ export const simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax = 255;
 export const simulateApiHarnessEnvironmentsDesignReviewEditBodyTextMax = 2000;
 
 export const SimulateApiHarnessEnvironmentsDesignReviewEditBody = zod.object({
-  op: zod.enum(["remove", "edit"]),
+  op: zod.enum(["remove", "edit", "add"]),
   kind: zod.enum(["table", "tool", "rule", "use_case"]),
   id: zod
     .string()
-    .min(1)
-    .max(simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax),
+    .max(simulateApiHarnessEnvironmentsDesignReviewEditBodyIdMax)
+    .optional(),
   text: zod
     .string()
     .min(1)
@@ -97425,7 +97425,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewEditResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
@@ -97577,7 +97577,7 @@ export const SimulateApiHarnessEnvironmentsDesignReviewUndoResponse =
     edits: zod.array(
       zod.object({
         edit_id: zod.string().min(1),
-        op: zod.enum(["remove", "edit"]),
+        op: zod.enum(["remove", "edit", "add"]),
         kind: zod.enum(["table", "tool", "rule", "use_case"]),
         id: zod.string().min(1),
         text: zod.string().min(1).optional(),
