@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import TraceFilterPanel from "../TraceFilterPanel";
+import TraceFilterPanel, { aiSchemaAccepts } from "../TraceFilterPanel";
 
 // What the Insights hub asks of the shared filter panel: Clear all only once
 // a row is a whole filter, an empty value that opens the property picker,
@@ -239,5 +239,30 @@ describe("the match count", () => {
   it("waits for a whole filter", () => {
     panel({ matchCount: count });
     expect(screen.queryByText("1,204")).toBeNull();
+  });
+});
+
+// Ask AI sends only the fields the request's source can bind: one System
+// field of another source made the server refuse the whole request.
+describe("the Ask AI schema", () => {
+  it("keeps a sessions panel to session fields, a trace panel to trace ones", () => {
+    expect(aiSchemaAccepts("system_attribute:traces:model", "sessions")).toBe(
+      false,
+    );
+    expect(
+      aiSchemaAccepts("system_attribute:sessions:duration", "sessions"),
+    ).toBe(true);
+    expect(aiSchemaAccepts("system_attribute:users:user_id", "sessions")).toBe(
+      true,
+    );
+    expect(aiSchemaAccepts("system_attribute:spans:model", "traces")).toBe(
+      true,
+    );
+    expect(
+      aiSchemaAccepts("system_attribute:sessions:duration", "traces"),
+    ).toBe(false);
+    // Evals, annotations and rows with no registry id are the server's call.
+    expect(aiSchemaAccepts("eval_config:abc", "sessions")).toBe(true);
+    expect(aiSchemaAccepts(undefined, "sessions")).toBe(true);
   });
 });

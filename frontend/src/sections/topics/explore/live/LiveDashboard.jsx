@@ -727,7 +727,6 @@ function ReadyDashboard({
     projectName: project?.name,
     onApply: setRows,
   });
-  const [applied, setApplied] = useState(rows);
   // Every read ends on the hour, so different viewers reuse one copy while
   // a manual refresh stays immediate. Opening the page again soon keeps the
   // window it read last.
@@ -761,15 +760,10 @@ function ReadyDashboard({
     }, refreshEvery);
     return () => clearInterval(timer);
   }, [refreshEvery, client, projectId]);
-  useEffect(() => {
-    if (!rows.length) {
-      setApplied(rows);
-      return undefined;
-    }
-    const timer = setTimeout(() => setApplied(rows), 350);
-    return () => clearTimeout(timer);
-  }, [rows]);
-  const filtering = rows !== applied;
+  // The panel already waits for typing to settle and applies a picked value
+  // at once, so the page reads its filters as they arrive (a second wait
+  // here made a click take over half a second).
+  const filtering = false;
   const basic = config.reading_mode === "basic";
   const lenses = liveLenses(config).filter((l) => !basic || l.id !== "feel");
   const lens = selected(lenses, params.get("lens"));

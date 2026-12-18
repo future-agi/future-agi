@@ -1485,6 +1485,62 @@ export function supplementCatalogSearchCategoryCounts({
   return nextCounts;
 }
 
+// Which System definitions each AI filter request source binds, as the
+// server's property registry allows them (_SYSTEM_DEFINITION_ALLOWED_
+// TRANSPORTS); a source not listed binds its own definitions only.
+const AI_SYSTEM_SOURCES = {
+  traces: new Set(["traces", "spans", "voice_calls", "prompts"]),
+  spans: new Set(["traces", "spans", "voice_calls", "prompts"]),
+  sessions: new Set(["sessions", "users"]),
+  users: new Set(["sessions", "users"]),
+};
+
+/**
+ * Whether the AI filter request for `source` can bind a schema row: a
+ * System row whose definition belongs to another source is refused by the
+ * server, and with it the whole request. Rows with no registry id, and
+ * every other kind, are left to the server.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function aiSchemaAccepts(registryId, source) {
+  const [kind, definition] = String(registryId ?? "").split(":");
+  if (kind !== "system_attribute" || !definition) return true;
+  const allowed = AI_SYSTEM_SOURCES[source] ?? new Set([source]);
+  return allowed.has(definition);
+}
+
+// A row's category chip in sentence case ("System", "Eval"), as the Query
+// tab's chips read.
+const categoryChipLabel = (category) => {
+  const text = String(category ?? "");
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+};
+
+// A query-mode field ({value, label, type…}) for a property entry.
+const queryFieldOf = ([identity, p]) => {
+  const type =
+    p.type === "json" &&
+    normalizeFieldType(p.type, p.attributeTypes) === "string"
+      ? "string"
+      : p.type || "string";
+  return {
+    value: identity,
+    label: p.name,
+    type,
+    choices: p.choices,
+    allowCustomValue:
+      p.allowCustomValue === true ||
+      (p.category === "annotation" && p.type === "categorical"),
+    panelType: type,
+    category: p.category, // system, eval, annotation, attribute
+    rawCategory: p.rawCategory,
+    registryId: p.registryId || p.property_id,
+    apiColType: p.apiColType,
+    attributeTypes: p.attributeTypes,
+    attributeTypesExact: p.attributeTypesExact,
+  };
+};
+
 export function buildQueryPropertyEntries(properties) {
   return {
     entries: (properties || []).map((property) => [
@@ -3528,7 +3584,7 @@ export function PropertyPicker({
                         <Chip
                           size="small"
                           variant="outlined"
-                          label={prop.category}
+                          label={categoryChipLabel(prop.category)}
                           sx={{
                             flexShrink: 0,
                           }}
@@ -4958,6 +5014,7 @@ function FilterRow({
               }}
               sx={NUMERIC_TEXTFIELD_SX}
               inputProps={{
+                inputMode: "decimal",
                 style: { fontSize: 12, height: 12, padding: "6px 8px" },
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -4982,6 +5039,7 @@ function FilterRow({
               }}
               sx={NUMERIC_TEXTFIELD_SX}
               inputProps={{
+                inputMode: "decimal",
                 style: { fontSize: 12, height: 12, padding: "6px 8px" },
               }}
               FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -5007,6 +5065,7 @@ function FilterRow({
             position: "relative",
           }}
           inputProps={{
+            inputMode: "decimal",
             style: { fontSize: 12, height: 12, padding: "6px 8px" },
           }}
           FormHelperTextProps={NUMERIC_HELPER_TEXT_PROPS}
@@ -5217,6 +5276,7 @@ function FilterRow({
 
       <IconButton
         size="small"
+        aria-label="Remove filter"
         onClick={() => onRemove(index)}
         sx={{ p: 0.25, flexShrink: 0, ml: "auto" }}
       >
@@ -5462,6 +5522,10 @@ const TraceFilterPanel = ({
     () =>
       properties
         .filter((p) => p.category !== "attribute")
+        // Only fields the request's source can bind: a sessions panel's
+        // trace-level System fields are refused, and one refused row
+        // refuses the whole request.
+        .filter((p) => aiSchemaAccepts(p.registryId, source))
         .map((p) => {
           const type = ["number", "integer", "float"].includes(p.type)
             ? "number"
@@ -5478,12 +5542,13 @@ const TraceFilterPanel = ({
               : {}),
           };
         }),
-    [properties],
+    [properties, source],
   );
   const {
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
+    refusal: aiRefusal,
   } = useAIFilter(aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
   const [queryFieldSearch, setQueryFieldSearch] = useState("");
@@ -5716,45 +5781,57 @@ const TraceFilterPanel = ({
 
   // QueryInput needs a unique UI identity for same-id fields. The converter
   // below maps that identity back to the raw backend id before applying.
-  const queryFilterFields = useMemo(() => {
-    return queryPropertyEntries.map(([identity, p]) => {
-      const type =
-        p.type === "json" &&
-        normalizeFieldType(p.type, p.attributeTypes) === "string"
-          ? "string"
-          : p.type || "string";
-      return {
-        value: identity,
-        label: p.name,
-        type,
-        choices: p.choices,
-        allowCustomValue:
-          p.allowCustomValue === true ||
-          (p.category === "annotation" && p.type === "categorical"),
-        panelType: type,
-        category: p.category, // system, eval, annotation, attribute
-        rawCategory: p.rawCategory,
-        registryId: p.registryId || p.property_id,
-        apiColType: p.apiColType,
-        attributeTypes: p.attributeTypes,
-        attributeTypesExact: p.attributeTypesExact,
-      };
-    });
-  }, [queryPropertyEntries]);
-  const queryFieldMap = useMemo(
-    () => Object.fromEntries(queryFilterFields.map((f) => [f.value, f])),
-    [queryFilterFields],
-  );
-  const queryPropertyById = useMemo(
-    () => Object.fromEntries(queryPropertyEntries),
+  const queryFilterFields = useMemo(
+    () => queryPropertyEntries.map(queryFieldOf),
     [queryPropertyEntries],
+  );
+  // The properties a made token may name, read without the field search:
+  // typing the next field narrows only the suggestions, so it never renames,
+  // relabels or resets the tokens already made.
+  const queryTokenEntries = useMemo(() => {
+    const selectedById = new Map();
+    for (const property of [
+      ...selectedQueryAttributeProperties,
+      ...pinnedQueryAttributeProperties,
+    ]) {
+      selectedById.set(property.id, property);
+    }
+    const discovered = mergeRetainedAttributeProperties(
+      properties,
+      queryAttributeProperties,
+      { canonical: queryUsesRetainedAttributePages },
+    );
+    const known = mergeRetainedAttributeProperties(discovered, [
+      ...selectedById.values(),
+    ]);
+    return buildQueryPropertyEntries(known).entries;
+  }, [
+    pinnedQueryAttributeProperties,
+    properties,
+    queryAttributeProperties,
+    queryUsesRetainedAttributePages,
+    selectedQueryAttributeProperties,
+  ]);
+  const queryFieldMap = useMemo(() => {
+    const fields = [
+      ...queryTokenEntries.map(queryFieldOf),
+      ...queryFilterFields,
+    ];
+    return Object.fromEntries(fields.map((f) => [f.value, f]));
+  }, [queryTokenEntries, queryFilterFields]);
+  const queryPropertyById = useMemo(
+    () => Object.fromEntries([...queryTokenEntries, ...queryPropertyEntries]),
+    [queryTokenEntries, queryPropertyEntries],
   );
   const queryIdentityForFilter = useCallback(
     (filter) => {
-      const property = findTraceFilterProperty(queryProperties, filter);
+      const known = queryTokenEntries.map(([, p]) => p);
+      const property =
+        findTraceFilterProperty(known, filter) ??
+        findTraceFilterProperty(queryProperties, filter);
       return property ? queryPropertyIdentity(property) : filter.field;
     },
-    [queryProperties],
+    [queryTokenEntries, queryProperties],
   );
   const queryCatalogSearchPageActive = Boolean(
     unifiedPropertyCatalogActive && queryCatalogSearchOwnsResults,
@@ -6207,6 +6284,13 @@ const TraceFilterPanel = ({
   // Whether any row is a whole filter (a property and, unless its operator
   // takes none, a value): Clear all and the match count wait for one.
   const hasCompleteFilter = Boolean(computeValidFilters(rows));
+  // The count shows for a whole filter, and keeps showing while a row being
+  // edited holds the filters already applied (a range with one end).
+  const holdingApplied =
+    lastAppliedRef.current !== serializeFilterSet(null) &&
+    (hasIncompleteNumericRow(rows) || hasIncompleteMapRow(rows));
+  const shownMatchCount =
+    hasCompleteFilter || holdingApplied ? matchCount : null;
 
   const handleAiFilter = useCallback(async () => {
     if (!aiQuery.trim()) return;
@@ -6362,7 +6446,9 @@ const TraceFilterPanel = ({
                 variant="caption"
                 sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
               >
-                AI unavailable, use filters below
+                {/* A request the server refused says what to change; only
+                    an outage or a timeout is "unavailable". */}
+                {aiRefusal || "AI unavailable, use filters below"}
               </Typography>
             )}
             {aiEmpty && !aiError && !aiLoading && (
@@ -6517,7 +6603,7 @@ const TraceFilterPanel = ({
                 alignItems="center"
                 sx={{ ml: "auto" }}
               >
-                <MatchCount count={hasCompleteFilter ? matchCount : null} />
+                <MatchCount count={shownMatchCount} />
                 {/* Shown once a row is complete: before, nothing to clear. */}
                 {hasCompleteFilter && (
                   <Button
@@ -6648,7 +6734,7 @@ const TraceFilterPanel = ({
               spacing={1}
               sx={{ mt: 1 }}
             >
-              <MatchCount count={hasCompleteFilter ? matchCount : null} />
+              <MatchCount count={shownMatchCount} />
               {hasCompleteFilter && (
                 <Button
                   size="small"
