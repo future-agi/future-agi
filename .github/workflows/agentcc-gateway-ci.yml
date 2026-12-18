@@ -142,14 +142,19 @@ jobs:
 
       # The post-parallel plugin window relies on nothing writing to the shared
       # RequestContext while it is open; a write there is a runtime fatal that
-      # kills the process. Only the race detector catches it, so the full suite
-      # runs under it, as does internal/audit, whose guard against an Emit
-      # racing Close only -race checks. That includes internal/auth,
-      # internal/config, internal/redisstate and cmd/agentcc, so any test there
-      # that exercises concurrent key sync runs under it.
+      # kills the process. Only the race detector catches it, so these packages
+      # are gated on it, as is internal/audit, whose guard against an Emit
+      # racing Close only -race checks. internal/auth, internal/config,
+      # internal/redisstate and cmd/agentcc are gated too, so any test there
+      # that exercises concurrent key sync runs under it. Scoped rather than
+      # `make test-race`: the full suite under -race took 68-84 min on a
+      # hosted runner and ran internal/server, connectorcatalog/manifest and
+      # connectorcatalog/restmcp past their 30 min -timeout (catalogue tests
+      # run about 17x slower under the detector), with no race reported.
+      # Widen this once the race build of those packages fits.
       - name: Run gateway tests under the race detector
         working-directory: agentcc-gateway
-        run: make test-race
+        run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
 
       - name: Pull pinned BuildKit image (mirror, then Docker Hub)
         uses: ./.github/actions/pull-pinned-buildkit
