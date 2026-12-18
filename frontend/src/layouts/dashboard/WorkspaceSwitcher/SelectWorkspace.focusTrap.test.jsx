@@ -101,20 +101,39 @@ describe("SelectWorkspace inside the account menu", () => {
     );
   });
 
-  it("keeps a mouse choice in flight when the pressed row kept focus", async () => {
-    // Chromium can leave the pressed row focused (the trap has not pulled it
-    // back yet). A mouse click (detail 1) must still not move focus into the
-    // flyout, or the trap fight closes it and aborts the switch.
-    switchCalls.length = 0;
-    render(<AccountMenu />);
-    const row = (await screen.findByText("Workspace B")).closest("button");
-    row.focus();
-    fireEvent.click(row, { detail: 1 });
-
-    expect(switchCalls).toHaveLength(1);
-    expect(switchCalls[0].signal.aborted).toBe(false);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "Switching to Workspace B",
+  it("moves focus into the flyout only for a keyboard choice", () => {
+    // Chromium can leave a pressed row focused. Moving focus from it into
+    // the portaled flyout starts the focus-trap fight that closes the flyout
+    // and aborts the switch, so a mouse click (detail 1) must leave focus
+    // where it is; a keyboard choice (detail 0) still moves it in. No
+    // account menu here: this pins where the flyout puts focus.
+    const timeoutRef = { current: null };
+    const flyout = (
+      <SelectWorkspace
+        open
+        anchorEl={document.body}
+        setOpen={() => {}}
+        ref={timeoutRef}
+      />
     );
+
+    switchCalls.length = 0;
+    const mouse = render(flyout);
+    const mouseRow = screen.getByText("Workspace B").closest("button");
+    mouseRow.focus();
+    fireEvent.click(mouseRow, { detail: 1 });
+    expect(switchCalls).toHaveLength(1);
+    expect(document.activeElement).toBe(mouseRow);
+    mouse.unmount();
+
+    switchCalls.length = 0;
+    render(flyout);
+    const keyRow = screen.getByText("Workspace B").closest("button");
+    keyRow.focus();
+    fireEvent.click(keyRow, { detail: 0 });
+    expect(switchCalls).toHaveLength(1);
+    expect(document.activeElement).not.toBe(keyRow);
+    const group = screen.getByRole("group", { name: "Workspaces" });
+    expect(group.contains(document.activeElement)).toBe(true);
   });
 });
