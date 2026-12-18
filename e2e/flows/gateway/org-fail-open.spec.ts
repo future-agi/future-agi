@@ -10,14 +10,26 @@ import { provisionActor } from '../../lib/provisioning';
 const RULES_ROUTE = '/dashboard/gateway/guardrails/configuration';
 // agentcc/urls.py and AgentccOrgConfigViewSet.active/create.
 const CONFIGS = '/agentcc/org-configs/';
-// docker-compose.distributed.yml default admin token, as in GW-E2E-002.
-const ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
-// A Future AGI check with a template but no keys fails before it calls anything
-// (agentcc-gateway guardrails/futureagi/futureagi.go Check), so the gateway
-// reports it unavailable with no outbound address saved. Saving one without a
-// template is refused. Its name is not futureagi-eval, so the platform's own
-// keys are never added to it (config_push._inject_fi_credentials).
-const UNAVAILABLE_CHECK_CONFIG = { provider: 'futureagi', eval_ids: ['76'] };
+// The stack's generated gateway admin token (bin/e2e), as in GW-E2E-002.
+const ADMIN_TOKEN = E2E.gatewayAdminToken;
+// A Future AGI check with a template and keys of its own whose evaluation call
+// times out: its own timeout (agentcc-gateway guardrails/futureagi/futureagi.go
+// build) ends the call before it connects, so nothing leaves the stack and no
+// outbound address is saved. The gateway refuses it as a check that failed to
+// run: 503, type guardrail, code guardrail_unavailable (guardrails/execution.go
+// failureReply), and fail-open admits it. A check that cannot run because of
+// its own configuration (guardrail_misconfigured, such as one without keys) is
+// refused even under fail-open (guardrails/plugin.go runGuardrailSafe), so it
+// is no outage. Saving one without a template is refused. Its name is not
+// futureagi-eval, so the platform's own keys and address are never added to it
+// (config_push._inject_fi_credentials).
+const UNAVAILABLE_CHECK_CONFIG = {
+  provider: 'futureagi',
+  eval_ids: ['76'],
+  api_key: 'synthetic-local-only',
+  secret_key: 'synthetic-local-only',
+  timeout: '1ns',
+};
 // The local mock's plain-http address, which a guardrail check may not name
 // (agentcc/services/outbound_settings.py url_error).
 const HTTP_GUARDRAIL_URL = 'http://mock-llm:8080/unavailable-guardrail';
@@ -34,7 +46,7 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
     area: 'gateway',
     userGoal: 'An organization owner explicitly opts into continuing through a failed guardrail, and can turn that permission off again',
     steps: [
-      'seed a local mock provider and a guardrail check that cannot run, without opting into fail-open',
+      'seed a local mock provider and a guardrail check whose evaluation call times out, without opting into fail-open',
       'open Guardrails Rules and see Fail Open off; a gateway request is refused',
       'turn Fail Open on, save and reload; the same request succeeds with its unique mock echo',
       'turn Fail Open off, save and reload; the same request is refused again',
@@ -43,7 +55,7 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
     ],
     backendChecks: [
       'the active organization config and pushed gateway config store false before opt-in, true after opt-in, and false after revocation',
-      'the gateway refuses the unavailable check before opt-in and after revocation, and returns the unique mock echo only while opted in',
+      'the gateway refuses the timed-out check as unavailable before opt-in and after revocation, and returns the unique mock echo only while opted in',
       'an invalid boolean is refused without creating a configuration version',
       'a check URL that is not https is refused with its field path, without repeating the address or creating a configuration version',
     ],
@@ -109,9 +121,9 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
         const pushed = wire.data[actor.organizationId]?.guardrails;
         expect(pushed).toBeDefined();
         return pushed.fail_open;
-      // tenant.GuardrailConfig.FailOpen is a bool with json:",omitempty":
-      // the admin response omits false, rather than serializing false.
-      }, POLL.ASYNC_JOB).toBe(expected ? true : undefined);
+      // tenant.GuardrailConfig.FailOpen is *bool with json:"fail_open,omitempty":
+      // Django pushes an explicit boolean (false by default), so FailOpen is non-nil.
+      }, POLL.ASYNC_JOB).toBe(expected);
     };
     const send = () => gateway.post('/v1/chat/completions', {
       headers: { Authorization: `Bearer ${key.result.key}` },

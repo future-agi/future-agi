@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/future-agi/future-agi/fi-collector/pkg/auth"
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 	"gopkg.in/yaml.v3"
@@ -116,6 +118,27 @@ fi_collector_writer_curated_rows_dead_lettered_total 3
 # HELP fi_collector_writer_curated_rows_lost_total Curated rows whose insert and dead-letter write both failed since the process started.
 # TYPE fi_collector_writer_curated_rows_lost_total counter
 fi_collector_writer_curated_rows_lost_total 1
+# HELP fi_collector_auth_enabled 1 when the collector checks API keys, 0 when auth is disabled and the auth refusal counters stay 0.
+# TYPE fi_collector_auth_enabled gauge
+fi_collector_auth_enabled 1
+# HELP fi_collector_auth_http_refused_invalid_key_total HTTP requests refused with 401 during initial authentication because the presented key pair was not accepted for collector ingestion, including disallowed key types. Expiry refusals are counted separately.
+# TYPE fi_collector_auth_http_refused_invalid_key_total counter
+fi_collector_auth_http_refused_invalid_key_total 21
+# HELP fi_collector_auth_http_refused_expired_key_total HTTP requests refused with 401 during initial authentication because the API key has expired, since the process started.
+# TYPE fi_collector_auth_http_refused_expired_key_total counter
+fi_collector_auth_http_refused_expired_key_total 22
+# HELP fi_collector_auth_http_refused_missing_credentials_total HTTP requests refused with 401 during initial authentication because the API key or the secret is missing, since the process started.
+# TYPE fi_collector_auth_http_refused_missing_credentials_total counter
+fi_collector_auth_http_refused_missing_credentials_total 23
+# HELP fi_collector_auth_grpc_refused_invalid_key_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the presented key pair was not accepted for collector ingestion, including disallowed key types. Expiry refusals are counted separately.
+# TYPE fi_collector_auth_grpc_refused_invalid_key_total counter
+fi_collector_auth_grpc_refused_invalid_key_total 31
+# HELP fi_collector_auth_grpc_refused_expired_key_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the API key has expired, since the process started.
+# TYPE fi_collector_auth_grpc_refused_expired_key_total counter
+fi_collector_auth_grpc_refused_expired_key_total 32
+# HELP fi_collector_auth_grpc_refused_missing_credentials_total gRPC calls refused with UNAUTHENTICATED during initial authentication because the API key or the secret is missing, since the process started.
+# TYPE fi_collector_auth_grpc_refused_missing_credentials_total counter
+fi_collector_auth_grpc_refused_missing_credentials_total 33
 # HELP fi_collector_usage_events_dropped_total Usage events dropped before reaching Redis since the process started.
 # TYPE fi_collector_usage_events_dropped_total counter
 fi_collector_usage_events_dropped_total 5
@@ -136,26 +159,36 @@ func TestMetricsGolden(t *testing.T) {
 	// rows reconcile: 4 inserted + 2 dead-lettered + 9 lost = 15.
 	stats := chwriter.Stats{DeadLetterWriteFailures: 2, RowsLost: 9, RowsAccepted: 15, RowsInserted: 4, RowsDeadLettered: 2,
 		CuratedRowsDeadLettered: 3, CuratedRowsLost: 1}
-	writeMetrics(&buf, stats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
+	authStats := auth.AuthSnapshot{Enabled: true,
+		HTTP: auth.RefusalCounts{InvalidKey: 21, ExpiredKey: 22, MissingCredentials: 23},
+		GRPC: auth.RefusalCounts{InvalidKey: 31, ExpiredKey: 32, MissingCredentials: 33}}
+	writeMetrics(&buf, stats, authStats, usageStub{Queued: 7, Written: 12345678901, Failed: 3, Dropped: 5}, time.Unix(1700000000, 250_000_000))
 	if buf.String() != goldenMetrics {
 		t.Fatalf("/metrics body:\n%s\nwant:\n%s", buf.String(), goldenMetrics)
 	}
 	metrics, order := parseExposition(t, buf.String())
 	want := map[string]parsedMetric{
-		"fi_collector_usage_events_enabled":                    {kind: "gauge", value: 1},
-		"fi_collector_start_time_seconds":                      {kind: "gauge", value: 1700000000},
-		"fi_collector_session_id_non_scalar_total":             {kind: "counter", value: 0},
-		"fi_collector_writer_dead_letter_write_failures_total": {kind: "counter", value: 2},
-		"fi_collector_writer_rows_lost_total":                  {kind: "counter", value: 9},
-		"fi_collector_writer_rows_accepted_total":              {kind: "counter", value: 15},
-		"fi_collector_writer_rows_inserted_total":              {kind: "counter", value: 4},
-		"fi_collector_writer_rows_dead_lettered_total":         {kind: "counter", value: 2},
-		"fi_collector_writer_curated_rows_dead_lettered_total": {kind: "counter", value: 3},
-		"fi_collector_writer_curated_rows_lost_total":          {kind: "counter", value: 1},
-		"fi_collector_usage_events_dropped_total":              {kind: "counter", value: 5},
-		"fi_collector_usage_events_failed_total":               {kind: "counter", value: 3},
-		"fi_collector_usage_events_written_total":              {kind: "counter", value: 12345678901},
-		"fi_collector_usage_queue_depth":                       {kind: "gauge", value: 7},
+		"fi_collector_usage_events_enabled":                        {kind: "gauge", value: 1},
+		"fi_collector_start_time_seconds":                          {kind: "gauge", value: 1700000000},
+		"fi_collector_session_id_non_scalar_total":                 {kind: "counter", value: 0},
+		"fi_collector_writer_dead_letter_write_failures_total":     {kind: "counter", value: 2},
+		"fi_collector_writer_rows_lost_total":                      {kind: "counter", value: 9},
+		"fi_collector_writer_rows_accepted_total":                  {kind: "counter", value: 15},
+		"fi_collector_writer_rows_inserted_total":                  {kind: "counter", value: 4},
+		"fi_collector_writer_rows_dead_lettered_total":             {kind: "counter", value: 2},
+		"fi_collector_writer_curated_rows_dead_lettered_total":     {kind: "counter", value: 3},
+		"fi_collector_writer_curated_rows_lost_total":              {kind: "counter", value: 1},
+		"fi_collector_auth_enabled":                                {kind: "gauge", value: 1},
+		"fi_collector_auth_http_refused_invalid_key_total":         {kind: "counter", value: 21},
+		"fi_collector_auth_http_refused_expired_key_total":         {kind: "counter", value: 22},
+		"fi_collector_auth_http_refused_missing_credentials_total": {kind: "counter", value: 23},
+		"fi_collector_auth_grpc_refused_invalid_key_total":         {kind: "counter", value: 31},
+		"fi_collector_auth_grpc_refused_expired_key_total":         {kind: "counter", value: 32},
+		"fi_collector_auth_grpc_refused_missing_credentials_total": {kind: "counter", value: 33},
+		"fi_collector_usage_events_dropped_total":                  {kind: "counter", value: 5},
+		"fi_collector_usage_events_failed_total":                   {kind: "counter", value: 3},
+		"fi_collector_usage_events_written_total":                  {kind: "counter", value: 12345678901},
+		"fi_collector_usage_queue_depth":                           {kind: "gauge", value: 7},
 	}
 	if len(order) != len(want) {
 		t.Fatalf("series = %v, want %d", order, len(want))
@@ -202,12 +235,17 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 		"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total",
 		"fi_collector_writer_rows_accepted_total", "fi_collector_writer_rows_inserted_total",
 		"fi_collector_writer_rows_dead_lettered_total", "fi_collector_writer_curated_rows_dead_lettered_total",
-		"fi_collector_writer_curated_rows_lost_total", "fi_collector_pii_scrubbed_spans_total",
-		"fi_collector_pii_dropped_spans_total", "fi_collector_pii_unscannable_values_total",
+		"fi_collector_writer_curated_rows_lost_total", "fi_collector_auth_enabled",
+		"fi_collector_auth_http_refused_invalid_key_total", "fi_collector_auth_http_refused_expired_key_total",
+		"fi_collector_auth_http_refused_missing_credentials_total",
+		"fi_collector_auth_grpc_refused_invalid_key_total", "fi_collector_auth_grpc_refused_expired_key_total",
+		"fi_collector_auth_grpc_refused_missing_credentials_total", "fi_collector_pii_scrubbed_spans_total",
+		"fi_collector_pii_dropped_spans_total", "fi_collector_pii_dropped_metadata_total",
+		"fi_collector_pii_dropped_identities_total", "fi_collector_pii_unscannable_values_total",
 		`fi_collector_pii_masked_values_total{reason="budget"}`, `fi_collector_pii_masked_values_total{reason="value_cap"}`,
 		`fi_collector_pii_masked_values_total{reason="other"}`,
 		"fi_collector_pii_refusals_total", "fi_collector_pii_stale_redacts_total",
-		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total"}; !slices.Equal(order, want) {
+		"fi_collector_pii_grace_passes_total", "fi_collector_pii_never_read_refusals_total", "fi_collector_busy_refusals_total"}; !slices.Equal(order, want) {
 		t.Fatalf("series = %v, want %v", order, want)
 	}
 	for _, name := range []string{"fi_collector_writer_dead_letter_write_failures_total", "fi_collector_writer_rows_lost_total"} {
@@ -220,6 +258,68 @@ func TestMetricsWithUsageEventsDisabled(t *testing.T) {
 	}
 	if got := metrics["fi_collector_start_time_seconds"].value; got != float64(processStart.Unix()) || got <= 0 {
 		t.Fatalf("start time = %v, want %d", got, processStart.Unix())
+	}
+}
+
+// authRouterStub is the authenticator as adminHandler receives it: a
+// routingReporter that also reports the auth refusal counters.
+type authRouterStub struct{ snapshot auth.AuthSnapshot }
+
+func (authRouterStub) RoutingSnapshot() auth.RoutingSnapshot { return auth.RoutingSnapshot{} }
+func (r authRouterStub) AuthSnapshot() auth.AuthSnapshot     { return r.snapshot }
+
+// The auth refusal counters reach the real /metrics by transport and reason,
+// with usage events disabled too.
+func TestMetricsReportAuthRefusals(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	router := authRouterStub{auth.AuthSnapshot{Enabled: true,
+		HTTP: auth.RefusalCounts{InvalidKey: 7, ExpiredKey: 2, MissingCredentials: 5},
+		GRPC: auth.RefusalCounts{InvalidKey: 3, MissingCredentials: 4}}}
+	rec := httptest.NewRecorder()
+	adminHandler(writer, router, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	metrics, _ := parseExposition(t, rec.Body.String())
+	for name, want := range map[string]float64{
+		"fi_collector_auth_enabled":                                1,
+		"fi_collector_auth_http_refused_invalid_key_total":         7,
+		"fi_collector_auth_http_refused_expired_key_total":         2,
+		"fi_collector_auth_http_refused_missing_credentials_total": 5,
+		"fi_collector_auth_grpc_refused_invalid_key_total":         3,
+		"fi_collector_auth_grpc_refused_expired_key_total":         0,
+		"fi_collector_auth_grpc_refused_missing_credentials_total": 4,
+	} {
+		if got, ok := metrics[name]; !ok || got.value != want {
+			t.Errorf("%s = %+v, want %v", name, got, want)
+		}
+	}
+}
+
+// With auth disabled main passes a nil *auth.Authenticator, which is a non-nil
+// routingReporter: /metrics then reports auth disabled and every refusal
+// counter as 0, as it does with no reporter at all.
+func TestMetricsAuthDisabledWritesZeros(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	var disabled *auth.Authenticator
+	for _, router := range []routingReporter{nil, disabled, routingStub{}} {
+		rec := httptest.NewRecorder()
+		adminHandler(writer, router, nil, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		metrics, _ := parseExposition(t, rec.Body.String())
+		for _, name := range []string{"fi_collector_auth_enabled",
+			"fi_collector_auth_http_refused_invalid_key_total", "fi_collector_auth_http_refused_expired_key_total",
+			"fi_collector_auth_http_refused_missing_credentials_total",
+			"fi_collector_auth_grpc_refused_invalid_key_total", "fi_collector_auth_grpc_refused_expired_key_total",
+			"fi_collector_auth_grpc_refused_missing_credentials_total"} {
+			if got, ok := metrics[name]; !ok || got.value != 0 {
+				t.Errorf("router %T: %s = %+v, want 0", router, name, got)
+			}
+		}
 	}
 }
 
@@ -379,13 +479,15 @@ type piiMetricsStub struct {
 	projects map[string]server.PIIScrubProjectStats
 }
 
+func (p piiMetricsStub) IngestStats() server.IngestStats { return server.IngestStats{} }
+
 func (p piiMetricsStub) PIIScrubMetrics() (server.PIIScrubStats, map[string]server.PIIScrubProjectStats) {
 	return p.stats, p.projects
 }
 
 func TestMetricsReportPIITotals(t *testing.T) {
 	stub := piiMetricsStub{stats: server.PIIScrubStats{
-		PIIScrubProjectStats: server.PIIScrubProjectStats{ScrubbedSpans: 1, DroppedSpans: 2,
+		PIIScrubProjectStats: server.PIIScrubProjectStats{ScrubbedSpans: 1, DroppedSpans: 2, DroppedMetadata: 8, DroppedIdentities: 9,
 			UnscannableValues: 13, BudgetMasks: 7, ValueCapMasks: 2, Refusals: 4, StaleRedacts: 5, GracePasses: 6},
 		NeverReadRefusals: 7,
 	}}
@@ -394,6 +496,7 @@ func TestMetricsReportPIITotals(t *testing.T) {
 	metrics, _ := parseExposition(t, rec.Body.String())
 	for sample, want := range map[string]float64{
 		"scrubbed_spans_total": 1, "dropped_spans_total": 2, "unscannable_values_total": 13,
+		"dropped_metadata_total": 8, "dropped_identities_total": 9,
 		"refusals_total": 4, "stale_redacts_total": 5, "grace_passes_total": 6, "never_read_refusals_total": 7,
 		`masked_values_total{reason="budget"}`: 7, `masked_values_total{reason="value_cap"}`: 2,
 		`masked_values_total{reason="other"}`: 4,
@@ -407,7 +510,7 @@ func TestMetricsReportPIITotals(t *testing.T) {
 func TestMetricsReportPIIProjects(t *testing.T) {
 	stub := piiMetricsStub{projects: map[string]server.PIIScrubProjectStats{
 		"other":   {ScrubbedSpans: 2, DroppedSpans: 3},
-		"project": {ScrubbedSpans: 11, StaleRedacts: 7, GracePasses: 5, UnscannableValues: 4, Refusals: 1},
+		"project": {ScrubbedSpans: 11, StaleRedacts: 7, GracePasses: 5, UnscannableValues: 4, Refusals: 1, DroppedMetadata: 6, DroppedIdentities: 8},
 	}}
 	rec := httptest.NewRecorder()
 	adminHandler(nil, nil, stub, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -415,7 +518,8 @@ func TestMetricsReportPIIProjects(t *testing.T) {
 		`scrubbed_spans_total{project_id="other"} 2`, `scrubbed_spans_total{project_id="project"} 11`,
 		`stale_redacts_total{project_id="project"} 7`, `grace_passes_total{project_id="project"} 5`,
 		`dropped_spans_total{project_id="other"} 3`, `unscannable_values_total{project_id="project"} 4`,
-		`refusals_total{project_id="project"} 1`,
+		`refusals_total{project_id="project"} 1`, `dropped_metadata_total{project_id="project"} 6`,
+		`dropped_identities_total{project_id="project"} 8`,
 	} {
 		if !strings.Contains(rec.Body.String(), "\nfi_collector_pii_project_"+sample+"\n") {
 			t.Errorf("missing project counter: %s", sample)
@@ -484,5 +588,87 @@ func TestMetricsReportAcceptedRows(t *testing.T) {
 	metrics, _ := parseExposition(t, rec.Body.String())
 	if got, ok := metrics["fi_collector_writer_rows_accepted_total"]; !ok || got.kind != "counter" || got.value != 7 {
 		t.Fatalf("fi_collector_writer_rows_accepted_total = %+v, want counter 7", got)
+	}
+}
+
+// A real server 503 busy refusal increments both fi_collector_busy_refusals_total
+// and fi_collector_ingest_rejected_total on /metrics.
+func TestMetricsReportBusyRefusalsOn503(t *testing.T) {
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+
+	blockCh := make(chan struct{})
+	defer close(blockCh)
+	slowCH := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-blockCh:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer slowCH.Close()
+	blockedWriter, err := chwriter.New(chwriter.Config{URL: slowCH.URL, DeadLetterFile: t.TempDir() + "/dl2.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blockedWriter.Close()
+
+	srv := server.New(server.Config{
+		HTTPAddr:          "127.0.0.1:0",
+		GRPCAddr:          "127.0.0.1:0",
+		IngestBudgetMiB:   2,
+		IngestMaxWait:     5 * time.Millisecond,
+		InsertConcurrency: 1,
+		BatchMaxRows:      1,
+	}, blockedWriter, nil, nil, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.RunWithReady(ctx, func(httpAddr, _ string) {
+			ready <- httpAddr
+		})
+	}()
+	httpAddr := <-ready
+
+	payload := `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"0102030405060708090a0b0c0d0e0f10","spanId":"0102030405060708","name":"` + strings.Repeat("x", 8*1024) + `"}]}]}]}`
+	client := &http.Client{Timeout: 2 * time.Second}
+	got503 := false
+	for attempt := 0; attempt < 200 && !got503; attempt++ {
+		resp, reqErr := client.Post("http://"+httpAddr+"/v1/traces", "application/json", strings.NewReader(payload))
+		if reqErr != nil {
+			continue
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			got503 = true
+		}
+	}
+	if !got503 {
+		cancel()
+		<-done
+		t.Fatal("expected at least one 503 busy refusal under busy ingest saturation")
+	}
+
+	rec := httptest.NewRecorder()
+	adminHandler(blockedWriter, nil, srv, nil).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	cancel()
+	<-done
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/metrics status = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "fi_collector_busy_refusals_total ") || strings.Contains(body, "\nfi_collector_busy_refusals_total 0\n") {
+		t.Fatalf("expected fi_collector_busy_refusals_total > 0 after 503 refusal, got:\n%s", body)
+	}
+	if !strings.Contains(body, "fi_collector_ingest_rejected_total{reason=") {
+		t.Fatalf("expected fi_collector_ingest_rejected_total series after 503 refusal, got:\n%s", body)
 	}
 }

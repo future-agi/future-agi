@@ -49,6 +49,7 @@ export const mapConnectedAgent = (raw) => ({
         : "outbound"
       : null,
   agentKind: raw.agent_kind ?? null,
+  provider: raw.provider ?? null,
   source: raw.source ?? null,
   latestLabel: raw.latest_version != null ? `v${raw.latest_version}` : null,
   versionCount: raw.version_count,
@@ -79,10 +80,11 @@ export function useConnectedAgents(
   { refetchOnWindowFocus, enabled } = {},
 ) {
   return useQuery({
-    ...(refetchOnWindowFocus !== undefined && { refetchOnWindowFocus }),
-    ...(enabled !== undefined && { enabled }),
-    queryKey: connectedAgentsQueryKey({ page, pageSize, search, filters }),
-    queryFn: () => fetchConnectedAgents({ page, pageSize, search, filters }),
+    // ConnectedAgentsView shows a failed read as its own inline error, so it
+    // raises no toast.
+    meta: { errorHandled: true },
+    queryKey: connectedAgentsQueryKey({ page, pageSize, search }),
+    queryFn: () => fetchConnectedAgents({ page, pageSize, search }),
     select: (d) => ({
       items: (d.results ?? []).map(mapConnectedAgent),
       total: d.count ?? 0,

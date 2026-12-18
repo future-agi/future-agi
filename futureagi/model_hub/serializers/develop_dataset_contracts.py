@@ -2,6 +2,7 @@ from rest_framework import serializers
 
 from model_hub.serializers.contracts import DerivedVariableDetailSerializer
 from model_hub.serializers.develop_dataset import ColumnSerializer, DatasetSerializer
+from tfc.utils.serializer_fields import JsonValueField
 
 
 class _StrictSerializer(serializers.Serializer):
@@ -175,6 +176,7 @@ class DatasetTableResultSerializer(serializers.Serializer):
         allow_null=True,
     )
     synthetic_regenerate = serializers.BooleanField(required=False)
+    failure_reason = serializers.CharField(required=False, allow_null=True)
     is_processing_data = serializers.BooleanField(required=False)
 
 
@@ -201,6 +203,17 @@ class DatasetNameItemSerializer(serializers.Serializer):
     dataset_id = serializers.UUIDField()
     name = serializers.CharField()
     model_type = serializers.CharField(required=False, allow_blank=True)
+    row_count = serializers.IntegerField(required=False)
+    kind = serializers.CharField(required=False)
+    environment = serializers.DictField(
+        child=JsonValueField(allow_null=True),
+        required=False,
+        allow_null=True,
+    )
+    datasetId = serializers.UUIDField(required=False, help_text="Legacy SDK alias")
+    modelType = serializers.CharField(
+        required=False, allow_blank=True, help_text="Legacy SDK alias"
+    )
 
 
 class DatasetNamesResultSerializer(serializers.Serializer):
@@ -430,6 +443,14 @@ class ProviderStatusItemSerializer(serializers.Serializer):
     logo_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     type = serializers.CharField()
     id = serializers.UUIDField(required=False, allow_null=True)
+    auth_failed_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "When the provider last rejected the saved key; null once it is "
+            "accepted or replaced, or when no key is saved."
+        ),
+    )
 
 
 class ProviderStatusResultSerializer(serializers.Serializer):
@@ -660,3 +681,64 @@ class CompareEvalListResultSerializer(serializers.Serializer):
 class CompareEvalListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = CompareEvalListResultSerializer()
+
+
+class DeleteUserEvalRequestSerializer(serializers.Serializer):
+    delete_column = serializers.BooleanField(required=False, default=False)
+    experiment_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class DatasetColumnRunsStatusQuerySerializer(_StrictSerializer):
+    column_ids = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional comma-separated list of column UUIDs to inspect (max 100).",
+    )
+    source = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=("all", "prompt", "eval", "dynamic"),
+        required=False,
+        default="all",
+        help_text="Filter by column run category: all, prompt, eval, or dynamic.",
+    )
+
+
+class DatasetColumnRunItemSerializer(serializers.Serializer):
+    column_id = serializers.UUIDField()
+    name = serializers.CharField()
+    source = serializers.CharField()  # type: ignore[assignment]
+    source_id = serializers.CharField(allow_null=True, allow_blank=True)
+    status = serializers.CharField()
+    total_cells = serializers.IntegerField()
+    completed_cells = serializers.IntegerField()
+    running_cells = serializers.IntegerField()
+    failed_cells = serializers.IntegerField()
+    pending_cells = serializers.IntegerField()
+
+
+class DatasetColumnRunsStatusResultSerializer(serializers.Serializer):
+    dataset_id = serializers.UUIDField()
+    status = serializers.CharField()
+    total_columns = serializers.IntegerField()
+    running_columns = serializers.IntegerField()
+    completed_columns = serializers.IntegerField()
+    failed_columns = serializers.IntegerField()
+    columns = DatasetColumnRunItemSerializer(many=True)
+
+
+class DatasetColumnRunsStatusResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetColumnRunsStatusResultSerializer()
+
+
+class DatasetStarRequestSerializer(_StrictSerializer):
+    pass
+
+
+class DatasetStarResultSerializer(serializers.Serializer):
+    dataset_id = serializers.UUIDField()
+    starred = serializers.BooleanField()
+
+
+class DatasetStarResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetStarResultSerializer()

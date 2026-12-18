@@ -6,9 +6,9 @@ from the content and persist them to the execution before calling
 run_template_async — mirroring the REST path behaviour.
 """
 
-import pytest
 from unittest.mock import MagicMock, patch
 
+import pytest
 from channels.db import database_sync_to_async
 
 
@@ -43,14 +43,9 @@ class TestWSVariableNamesPersistence:
     @patch(
         "sockets.prompt_stream_consumer.PromptStreamConsumer._fetch_template_for_run"
     )
-    async def test_variable_names_persisted_from_ws_content(
+    async def test_ws_run_saves_variable_names_without_restoring_old_default(
         self, mock_fetch_template, mock_resolve, mock_run_template
     ):
-        """
-        When execute_template_async receives content with variable_names,
-        it should save them to execution.variable_names before calling
-        run_template_async.
-        """
         from model_hub.models.run_prompt import PromptVersion
 
         org, template, execution = await self._create_minimal_data()
@@ -82,16 +77,35 @@ class TestWSVariableNamesPersistence:
             "run_index": None,
         }
 
-        await consumer.execute_template_async(content, str(template.id))
+        execution.is_default = True
+        await database_sync_to_async(execution.save)(update_fields=["is_default"])
+        selected = await database_sync_to_async(PromptVersion.objects.create)(
+            original_template=template, template_version="2.0"
+        )
+        get_version = PromptVersion.objects.get
 
-        # Verify execution.variable_names was updated in DB
-        execution_refreshed = await database_sync_to_async(PromptVersion.objects.get)(
-            id=execution.id
-        )
-        assert execution_refreshed.variable_names == ws_variable_names, (
-            f"Expected variable_names={ws_variable_names}, "
-            f"got {execution_refreshed.variable_names}"
-        )
+        def load_then_select(*args, **lookup):
+            loaded = get_version(*args, **lookup)
+            if args or lookup != {
+                "original_template": template,
+                "template_version": content["version"],
+            }:
+                return loaded
+            assert loaded.pk == execution.pk and loaded.is_default
+            selected.is_default = True
+            selected.save(update_fields=["is_default"])
+            return loaded
+
+        with patch.object(PromptVersion.objects, "get", load_then_select):
+            await consumer.execute_template_async(content, str(template.id))
+
+        mock_run_template.assert_awaited_once()
+        await database_sync_to_async(execution.refresh_from_db)()
+        assert execution.variable_names == ws_variable_names
+        defaults = PromptVersion.objects.filter(
+            original_template=template, is_default=True
+        ).values_list("pk", flat=True)
+        assert await database_sync_to_async(list)(defaults) == [selected.pk]
 
     @patch("sockets.prompt_stream_consumer.run_template_async")
     @patch(

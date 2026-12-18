@@ -4,7 +4,7 @@ import { Box, CircularProgress, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { AgentGraph } from "src/components/AgentGraph";
-import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
+import { isSelectableExecutionNode } from "src/components/AgentGraph/nodeUtils";
 import NodeOutputDetail from "../AgentBuilder/RunAgentPanel/NodeOutputDetail";
 import NodeOutputListView from "../AgentBuilder/RunAgentPanel/NodeOutputListView";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
@@ -99,7 +99,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
   }, [listNodes, selectedNodeId, selectedNodeExecutionId]);
 
   const handleGraphNodeClick = useCallback((_event, node) => {
-    if (node.id === START_ID || node.id === END_ID) return;
+    if (!isSelectableExecutionNode(node)) return;
     pickedRef.current = true;
     setSelectedNodeId(node.id);
   }, []);

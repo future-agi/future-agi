@@ -1,8 +1,11 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import React, { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
+import RerunScopeField from "../RerunScopeField";
+import { withRerunScope } from "../rerunScope";
 import ConfigureKeys from "../../Common/ConfigureKeys/ConfigureKeys";
 import { ExtractEntitiesValidationSchema } from "./validation";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,7 +23,8 @@ import { useDevelopDetailContext } from "../../Context/DevelopDetailContext";
 import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { rerunResultToast } from "../rerunResult";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 const getDefaultValue = () => {
   return {
@@ -50,6 +54,7 @@ export const ExtractEntitiesChild = ({
 
   const { dataset } = useParams();
   const allColumns = useDatasetColumnConfig(dataset);
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
   useEffect(() => {
     if (initialData) {
       reset(initialData);
@@ -95,21 +100,27 @@ export const ExtractEntitiesChild = ({
         endpoints.develop.addColumns.updateDynamicColumn(editId),
         data,
       ),
-    onSuccess: () => {
-      enqueueSnackbar("API Call column updated successfully", {
-        variant: "success",
-      });
+    onSuccess: (res) => {
+      const toast = rerunResultToast("Extract Entities", res);
+      enqueueSnackbar(toast.text, { variant: toast.variant });
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },
   });
 
+  const [rerunScope, setRerunScope] = useState("all");
   const onSubmit = (formValues) => {
     if (editId) {
-      updateColumn({
-        config: formValues,
-        operation_type: "extract_entities",
-      });
+      updateColumn(
+        withRerunScope(
+          {
+            config: formValues,
+            operation_type: "extract_entities",
+          },
+          rerunScope,
+        ),
+      );
       return;
     }
     if (onFormSubmit) {
@@ -154,6 +165,7 @@ export const ExtractEntitiesChild = ({
             {editId ? "Edit Extract Entities" : "Extract Entities"}
           </Typography>
           <IconButton
+            aria-label="Close extract entities"
             onClick={() => {
               reset();
               onClose();
@@ -251,6 +263,9 @@ export const ExtractEntitiesChild = ({
             placeholder="Enter concurrency"
           />
         </Box>
+        {editId && (
+          <RerunScopeField value={rerunScope} onChange={setRerunScope} />
+        )}
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
           {!onFormSubmit && (
             <LoadingButton
@@ -308,21 +323,21 @@ const ExtractEntities = ({ initialData, onFormSubmit }) => {
     select: (data) => data?.data?.result?.metadata,
   });
 
-  const covered = useDrawerCovered(openExtractEntities);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openExtractEntities}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
-      variant="persistent"
+      variant="temporary"
       PaperProps={{
+        "aria-label": "Extract entities",
         sx: {
+          // Side-by-side panes are wider than the DS size; let them set the width.
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -344,7 +359,7 @@ const ExtractEntities = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

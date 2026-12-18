@@ -1,0 +1,660 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.domo.com",
+    "sha256": "5ece5fc7b01acb83f8adea8eb3ee206e30022cd3858e84120a170aca21b31ea0"
+  },
+  "tools": [
+    {
+      "name": "list_domo_datasets",
+      "title": "List Domo domo datasets",
+      "description": "Retrieve a paginated list of domo datasets from Domo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum domo datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_domo_dataset",
+      "title": "Get Domo domo dataset",
+      "description": "Fetch full details for one Domo domo dataset by domo_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/datasets/{domo_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domo_dataset_id": {
+            "type": "string",
+            "description": "Domo domo dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "domo_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_domo_dataset",
+      "title": "Create Domo domo dataset",
+      "description": "Create a new domo dataset record in Domo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datasets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Column schema definition"
+          },
+          "description": {
+            "type": "string",
+            "description": "Dataset description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "name",
+          "schema"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_domo_dataset",
+      "title": "Update Domo domo dataset",
+      "description": "Update fields on an existing Domo domo dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/datasets/{domo_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domo_dataset_id": {
+            "type": "string",
+            "description": "Domo domo dataset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dataset name"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Column schema definition"
+          },
+          "description": {
+            "type": "string",
+            "description": "Dataset description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "domo_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_domo_dataset",
+      "title": "Delete Domo domo dataset",
+      "description": "Permanently delete a domo dataset from Domo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/datasets/{domo_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domo_dataset_id": {
+            "type": "string",
+            "description": "Domo domo dataset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "domo_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_domo_pages",
+      "title": "List Domo domo pages",
+      "description": "Retrieve a paginated list of domo pages from Domo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum domo pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_domo_page",
+      "title": "Get Domo domo page",
+      "description": "Fetch full details for one Domo domo page by domo_page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/pages/{domo_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domo_page_id": {
+            "type": "string",
+            "description": "Domo domo page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "domo_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_domo_page",
+      "title": "Create Domo domo page",
+      "description": "Create a new domo page record in Domo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dashboard page name"
+          },
+          "parent_id": {
+            "type": "integer",
+            "description": "Parent page ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_domo_page",
+      "title": "Update Domo domo page",
+      "description": "Update fields on an existing Domo domo page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/pages/{domo_page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domo_page_id": {
+            "type": "string",
+            "description": "Domo domo page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dashboard page name"
+          },
+          "parent_id": {
+            "type": "integer",
+            "description": "Parent page ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "domo_page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_domo_streams",
+      "title": "List Domo domo streams",
+      "description": "Retrieve a paginated list of domo streams from Domo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum domo streams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_domo_stream",
+      "title": "Get Domo domo stream",
+      "description": "Fetch full details for one Domo domo stream by domo_stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/streams/{domo_stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domo_stream_id": {
+            "type": "string",
+            "description": "Domo domo stream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "domo_stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_domo_stream",
+      "title": "Create Domo domo stream",
+      "description": "Create a new domo stream record in Domo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_name": {
+            "type": "string",
+            "description": "Target dataset name"
+          },
+          "update_method": {
+            "type": "string",
+            "description": "REPLACE or APPEND"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "dataset_name",
+          "update_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_domo_stream",
+      "title": "Update Domo domo stream",
+      "description": "Update fields on an existing Domo domo stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/streams/{domo_stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domo_stream_id": {
+            "type": "string",
+            "description": "Domo domo stream identifier"
+          },
+          "dataset_name": {
+            "type": "string",
+            "description": "Target dataset name"
+          },
+          "update_method": {
+            "type": "string",
+            "description": "REPLACE or APPEND"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "domo_stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_domo_alerts",
+      "title": "List Domo domo alerts",
+      "description": "Retrieve a paginated list of domo alerts from Domo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum domo alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_domo_alert",
+      "title": "Get Domo domo alert",
+      "description": "Fetch full details for one Domo domo alert by domo_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/alerts/{domo_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domo_alert_id": {
+            "type": "string",
+            "description": "Domo domo alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "domo_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_domo_alert",
+      "title": "Create Domo domo alert",
+      "description": "Create a new domo alert record in Domo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Alert rule name"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "name",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_domo_dataset",
+      "title": "Query Domo dataset SQL",
+      "description": "Run a read-only SQL query over a Domo DataSet.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/datasets/query/execute/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset UUID"
+          },
+          "sql": {
+            "type": "string",
+            "description": "SQL query string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "dataset_id",
+          "sql"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "commit_domo_stream",
+      "title": "Commit Domo stream execution",
+      "description": "Finalize an uploaded multi-part data stream batch into Domo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/streams/{stream_id}/executions/{execution_id}/commit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "integer",
+            "description": "Stream ID"
+          },
+          "execution_id": {
+            "type": "integer",
+            "description": "Execution ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.domo.com",
+        "required": [
+          "stream_id",
+          "execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

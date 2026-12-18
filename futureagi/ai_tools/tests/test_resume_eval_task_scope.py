@@ -150,8 +150,8 @@ class TestResumeEvalTaskScope:
     def test_no_workspace_falls_back_to_the_default_workspace_scope(
         self, tool_context, other_workspace, starts
     ):
-        """A context without a workspace is not org-wide. The executor sends an
-        empty ``X-WORKSPACE-ID`` and the endpoint resolves the caller's default
+        """A context without a workspace is not org-wide. The executor omits
+        ``X-Workspace-Id`` and the endpoint resolves the caller's default
         workspace, so a no-workspace context reaches exactly that workspace.
 
         This is narrower than the retired ``unpause_eval_task`` tool, which fell

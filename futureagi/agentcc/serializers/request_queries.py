@@ -55,6 +55,10 @@ class GatewayRequestLogStatusQuerySerializer(serializers.Serializer):
 
 
 class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
+    metadata_error = serializers.BooleanField(
+        required=False,
+        help_text="Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+    )
     page = serializers.IntegerField(required=False, min_value=1)
     # The list never capped `limit`; documenting it must not start rejecting
     # callers that already passed values above 100.
@@ -62,6 +66,29 @@ class GatewayRequestLogQuerySerializer(GatewayRequestLogStatusQuerySerializer):
     user_id = serializers.CharField(required=False, allow_blank=True)
     session_id = serializers.CharField(required=False, allow_blank=True)
     api_key_id = _api_key_id_field()
+    account_pool_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Comma-separated connected account pool IDs.",
+    )
+    VALID_BILLING_MODES = frozenset({"managed", "byok"})
+
+    billing_mode = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Comma-separated billing modes (managed, byok).",
+    )
+
+    def validate_billing_mode(self, value):
+        if not value:
+            return value
+        modes = [token.strip() for token in value.split(",")]
+        if any(mode not in self.VALID_BILLING_MODES for mode in modes):
+            raise serializers.ValidationError(
+                "Enter comma-separated billing modes from: managed, byok."
+            )
+        return value
+
     request_id = serializers.CharField(required=False, allow_blank=True)
     model = serializers.CharField(
         required=False, help_text="Comma-separated model names."

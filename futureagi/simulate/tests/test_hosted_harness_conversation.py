@@ -10,12 +10,15 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.db import transaction
 from rest_framework.test import APIClient
 
 from simulate.models import (
     HarnessNudge,
+    HostedHarnessAttempt,
     HostedHarnessBuilderTurnUsage,
     HostedHarnessConversation,
+    HostedHarnessConversationLease,
     HostedHarnessConversationMessage,
     HostedHarnessJob,
 )
@@ -25,6 +28,7 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     create_hosted_job,
     create_selected_harness_run,
+    hash_secret,
     register_attempt,
 )
 from simulate.services.hosted_harness_conversation import (
@@ -40,6 +44,25 @@ from simulate.tests.e2b_commands import E2BBackedSandbox
 from tfc.ee_loader import has_ee
 
 BASE = "/simulate/api/harness/conversations"
+
+
+class _Stops(list):
+    error: Exception | None = None
+
+
+@pytest.fixture(autouse=True)
+def stops(monkeypatch):
+    from simulate.tasks import harness_nudges
+
+    recorded = _Stops()
+
+    def record(conversation_id, provider_ref):
+        if recorded.error is not None:
+            raise recorded.error
+        recorded.append((conversation_id, provider_ref))
+
+    monkeypatch.setattr(harness_nudges, "schedule_sandbox_stop", record)
+    return recorded
 
 
 def _payload():
@@ -1116,7 +1139,7 @@ def test_conversation_runtime_lease_starts_once_and_reuses_warm_sandbox(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
 
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
@@ -1501,6 +1524,62 @@ def test_chat_run_tool_publishes_the_checkpoint_before_the_run_starts(
         "scenario_count": 3,
         "runnable": sorted(_key(name) for name in NAMES),
     }
+
+
+@pytest.mark.django_db
+@pytest.mark.requires_ee
+def test_chat_rerun_at_the_plan_limit_is_refused_before_anything_runs(
+    user, workspace, monkeypatch
+):
+    from ee.usage.schemas.events import CheckResult
+    from ee.usage.services import metering
+    from simulate.services.harness_provider import HostedHarnessProvider
+    from simulate.tests.test_harness_amend_archive import _run_environment
+    from simulate.views import hosted_harness_conversation as conversation_views
+
+    environment = _run_environment(user, workspace, "chat-rerun-limit")
+    conversation, _command, _ = enqueue_message(
+        environment, content="Run it", client_request_id="rerun-limit"
+    )
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sandbox-rerun-limit",
+        attempt=None,
+        ttl_seconds=600,
+    )
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    monkeypatch.setattr(
+        metering,
+        "check_usage",
+        lambda *args, **kwargs: CheckResult(
+            allowed=False,
+            error_code="FREE_TIER_LIMIT",
+            dimension="voice_sim_minutes",
+            reason="Free plan limit reached",
+        ),
+    )
+    reruns, promotions = [], []
+    monkeypatch.setattr(
+        HostedHarnessProvider,
+        "rerun_saved",
+        lambda *args, **kwargs: reruns.append(args) or {},
+    )
+    monkeypatch.setattr(
+        conversation_views, "promote_latest_checkpoint", promotions.append
+    )
+
+    response = APIClient().post(
+        f"{BASE}/{conversation.id}/rerun/",
+        {},
+        format="json",
+        **_headers(capability),
+    )
+
+    assert response.status_code == 402, response.content
+    assert response.json()["error_code"] == "FREE_TIER_LIMIT"
+    assert reruns == []
+    assert promotions == []
 
 
 @pytest.mark.django_db
@@ -1949,6 +2028,262 @@ def test_give_up_reply_says_whether_the_turn_started(organization, started):
         assert reply.content.startswith("The environment chat could not start")
 
 
+def _lease_of(conversation):
+    return HostedHarnessConversationLease.no_workspace_objects.get(
+        conversation=conversation
+    )
+
+
+def _stale_turn(organization, key, **lease_fields):
+    conversation, command = _started_turn(
+        organization,
+        key,
+        queued_ago=timedelta(minutes=40),
+        polled_ago=timedelta(minutes=16),
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(**lease_fields)
+    return conversation, command
+
+
+@pytest.mark.django_db
+def test_stop_chat_sandboxes_after_commit_breaks_on_first_failure_and_retains_remaining(
+    storage, monkeypatch, caplog, django_capture_on_commit_callbacks
+):
+    from simulate.services import chat_sandbox_cleanup
+    from simulate.services.hosted_harness_conversation import (
+        stop_chat_sandboxes_after_commit,
+    )
+    from simulate.tasks import harness_nudges
+
+    dispatched: list[tuple[str, str]] = []
+    retained: list[tuple[str, str]] = []
+
+    def _fail_dispatch(conversation_id, provider_ref):
+        dispatched.append((conversation_id, provider_ref))
+        raise TimeoutError("temporal unavailable")
+
+    real_retain = chat_sandbox_cleanup.retain_pending_sandbox_stop
+
+    def _record_retain(conversation_id, provider_ref):
+        retained.append((str(conversation_id), provider_ref))
+        return real_retain(conversation_id, provider_ref)
+
+    monkeypatch.setattr(harness_nudges, "schedule_sandbox_stop", _fail_dispatch)
+    monkeypatch.setattr(
+        chat_sandbox_cleanup, "retain_pending_sandbox_stop", _record_retain
+    )
+
+    batch = [
+        ("conv-1", "sbx-1"),
+        ("conv-2", "sbx-2"),
+        ("conv-3", "sbx-3"),
+    ]
+    with django_capture_on_commit_callbacks(execute=True):
+        stop_chat_sandboxes_after_commit(batch)
+
+    assert dispatched == [("conv-1", "sbx-1")]
+    assert retained == batch
+    failures = [r for r in caplog.records if "stop_chat_sandboxes_failed" in r.message]
+    assert len(failures) == 1
+    assert "skipped=2" in failures[0].message
+    assert (
+        len([k for k in storage.objects if k.startswith(chat_sandbox_cleanup._PREFIX)])
+        == 3
+    )
+
+    # Even if storage also fails while retaining markers, the hook never re-raises or re-dispatches.
+    dispatched.clear()
+    monkeypatch.setattr(
+        chat_sandbox_cleanup, "retain_pending_sandbox_stop", real_retain
+    )
+    monkeypatch.setattr(
+        storage,
+        "put_object",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("storage down")),
+    )
+    with django_capture_on_commit_callbacks(execute=True):
+        stop_chat_sandboxes_after_commit([("conv-4", "sbx-4"), ("conv-5", "sbx-5")])
+
+    assert dispatched == [("conv-4", "sbx-4")]
+
+
+@pytest.mark.django_db
+def test_abandon_stops_the_sandbox_after_commit(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, command = _stale_turn(organization, "abandon-stop")
+    lease = _lease_of(conversation)
+
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        assert _abandon_outstanding(conversation.id) == 1
+
+    command.refresh_from_db()
+    lease.refresh_from_db()
+    assert command.state == HostedHarnessConversationMessage.State.FAILED
+    assert lease.state == "expired"
+    assert stops == []
+    assert len(callbacks) == 1
+    callbacks[0]()
+    assert stops == [(str(conversation.id), "sandbox")]
+
+
+@pytest.mark.django_db
+def test_abandon_leaves_an_attempts_sandbox_alone(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _stale_turn(organization, "abandon-attempt")
+    attempt = HostedHarnessAttempt.no_workspace_objects.create(
+        job=conversation.job,
+        attempt_number=1,
+        token_hash=hash_secret("a"),
+        fence_hash=hash_secret("b"),
+        expires_at=timezone.now(),
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(attempt=attempt, control_only=True)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _abandon_outstanding(conversation.id) == 1
+
+    assert _lease_of(conversation).state == "expired"
+    assert stops == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "state, provider_ref",
+    [
+        ("starting", ""),
+        ("starting", "pending:abc"),
+        ("active", ""),
+        ("active", "pending:abc"),
+    ],
+)
+def test_abandon_does_not_stop_a_sandbox_that_never_started(
+    organization, stops, django_capture_on_commit_callbacks, state, provider_ref
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    ref_label = "pending" if provider_ref else "blank"
+    conversation, _command = _started_turn(
+        organization,
+        f"abandon-{state}-{ref_label}",
+        queued_ago=timedelta(minutes=40),
+        polled_ago=timedelta(minutes=16),
+    )
+    fields = {"state": state, "provider_ref": provider_ref}
+    if state == "starting":
+        fields["heartbeat_at"] = timezone.now() - timedelta(minutes=11)
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(**fields)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _abandon_outstanding(conversation.id) == 1
+
+    assert _lease_of(conversation).state == "expired"
+    assert stops == []
+
+
+@pytest.mark.django_db
+def test_abandon_stops_a_stale_starting_sandbox_with_a_real_ref(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from django.utils import timezone
+
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _started_turn(
+        organization,
+        "abandon-stale-starting",
+        queued_ago=timedelta(minutes=40),
+        polled_ago=timedelta(minutes=16),
+    )
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        conversation=conversation
+    ).update(
+        state="starting",
+        provider_ref="sandbox-real",
+        heartbeat_at=timezone.now() - timedelta(minutes=11),
+    )
+
+    with django_capture_on_commit_callbacks(execute=False) as callbacks:
+        assert _abandon_outstanding(conversation.id) == 1
+
+    assert _lease_of(conversation).state == "expired"
+    assert stops == []
+    assert len(callbacks) == 1
+    callbacks[0]()
+    assert stops == [(str(conversation.id), "sandbox-real")]
+
+
+@pytest.mark.django_db
+def test_abandon_schedules_no_stop_when_the_transaction_rolls_back(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _stale_turn(organization, "abandon-rollback")
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        with pytest.raises(RuntimeError), transaction.atomic():
+            assert _abandon_outstanding(conversation.id) == 1
+            raise RuntimeError
+
+    assert callbacks == []
+    assert stops == []
+
+
+@pytest.mark.django_db
+def test_abandon_stops_nothing_before_the_give_up(
+    organization, stops, django_capture_on_commit_callbacks
+):
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, _command = _started_turn(
+        organization,
+        "abandon-early",
+        queued_ago=timedelta(minutes=16),
+        polled_ago=timedelta(minutes=2),
+    )
+
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        assert _abandon_outstanding(conversation.id) == 0
+
+    assert callbacks == []
+    assert stops == []
+
+
+@pytest.mark.django_db
+def test_abandon_retains_marker_and_survives_a_failed_stop(
+    organization, storage, stops, caplog, django_capture_on_commit_callbacks
+):
+    from simulate.services.chat_sandbox_cleanup import _PREFIX
+    from simulate.services.hosted_harness_conversation import _abandon_outstanding
+
+    conversation, command = _stale_turn(organization, "abandon-raise")
+    stops.error = RuntimeError("temporal down")
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert _abandon_outstanding(conversation.id) == 1
+
+    command.refresh_from_db()
+    assert command.state == HostedHarnessConversationMessage.State.FAILED
+    assert "stop_chat_sandboxes_failed" in caplog.text
+    assert len([k for k in storage.objects if k.startswith(_PREFIX)]) == 1
+
+
 @pytest.mark.django_db
 def test_recovery_reaches_stalled_chat_past_live_candidates(organization):
     from django.utils import timezone
@@ -2042,7 +2377,7 @@ def test_message_is_rejected_not_queued_without_public_callback_url(
         build_absolute_uri=lambda _path: "http://localhost:8000/",
     )
     response = provider.send_message(request, job.id)
-    assert response.status_code == 500
+    assert response.status_code == 400
     assert response.data["error"] == "public_base_url_missing"
     assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
         conversation__job=job
@@ -2963,6 +3298,78 @@ def test_chat_run_detail_leaves_out_a_soft_deleted_call(organization, workspace)
 
 
 @pytest.mark.django_db
+def test_chat_runs_show_failures_as_the_job_read_shows_them(
+    organization, workspace, settings
+):
+    from simulate.services.hosted_harness_conversation import (
+        conversation_overview,
+        conversation_runs,
+    )
+    from simulate.tests.test_harness_public_failure_surfaces import (
+        POISON_TEXT,
+        _assert_clean_for_customer,
+        _assert_present_for_staff,
+    )
+    from simulate.tests.test_run_failure_attribution import _seal
+
+    settings.HARNESS_FAILURE_ATTRIBUTION_ENABLED = True
+    run, hosted, conversation = _chat_run(organization, workspace)
+    job, _ = hosted
+    _, receipt = _seal(run, hosted, "refund", "agent")
+    receipt.body = {
+        "status": "errored",
+        "failure": {
+            "code": "agent_crashed_on_start",
+            "message": POISON_TEXT,
+            "details": {"stderr": POISON_TEXT},
+        },
+    }
+    receipt.save(update_fields=["body"])
+    job.failure = {
+        "domain": "infrastructure",
+        "code": "guest_crashed",
+        "message": POISON_TEXT,
+        "details": {"guest_log_tail": POISON_TEXT},
+    }
+    job.save(update_fields=["failure"])
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="http://testserver",
+        provider_ref="test",
+        attempt=None,
+        ttl_seconds=600,
+    )
+
+    def chat_runs(body):
+        response = APIClient().post(
+            f"{BASE}/{conversation.id}/runs/",
+            body,
+            format="json",
+            **_headers(capability),
+        )
+        assert response.status_code == 200, response.content
+        return response.json()
+
+    # The chat's own reads are a customer's.
+    [row] = chat_runs({})["runs"]
+    detail = chat_runs({"run_id": str(job.pk)})
+    assert row["failure"] is None
+    assert detail["failure"] is None
+    assert row["public_failure"] is not None
+    assert detail["public_failure"] == row["public_failure"]
+    [call] = detail["calls"]
+    assert call["failure"]["message"] == "Your agent stopped while starting up."
+    _assert_clean_for_customer([row, detail])
+    _assert_clean_for_customer(conversation_overview(conversation)["recent_runs"])
+
+    [staff_row] = conversation_runs(conversation, audience="staff")["runs"]
+    staff_detail = conversation_runs(conversation, run_id=str(job.pk), audience="staff")
+    assert staff_row["failure"] == job.failure
+    assert staff_detail["failure"] == job.failure
+    _assert_present_for_staff(staff_detail["calls"][0]["failure"])
+
+
+@pytest.mark.django_db
 def test_a_question_asked_again_under_a_new_id_takes_the_answer_and_never_holds_the_old_one(
     organization,
 ):
@@ -3672,7 +4079,7 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
     gateway.client = Client()
@@ -3698,3 +4105,36 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     sent = sandbox.all_envs()
     assert len(sent) == len(handed_all)
     assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provided_bundle", [False, True])
+def test_recovery_brings_back_a_build_but_never_a_provided_bundle(
+    organization, settings, provided_bundle
+):
+    """Recovery restarts an environment's harness while it builds; an uploaded bundle builds
+    nothing, so its idle conversation is settled and no builder turn ever starts."""
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    payload = _payload()
+    if provided_bundle:
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "provided_bundle": True,
+            "bundle_digest": "sha256:" + "a" * 64,
+        }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"recover-build-{provided_bundle}"
+    )
+    assert job.environment_id is None
+    conversation = ensure_conversation(job)
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    assert scheduled == ([] if provided_bundle else [str(conversation.id)])
+    assert counts["restarted"] == (0 if provided_bundle else 1)

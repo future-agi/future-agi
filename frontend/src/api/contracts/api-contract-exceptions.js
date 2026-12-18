@@ -4,6 +4,94 @@ export const API_CONTRACT_EXCEPTION_STATUSES = Object.freeze({
   ENTERPRISE_CONTRACT_PENDING: "enterprise_contract_pending",
 });
 
-// Keep this manifest empty unless an API is intentionally outside the generated
-// Management API contract. New frontend API calls must use apiPath(...).
-export const API_CONTRACT_EXCEPTIONS = Object.freeze({});
+// Keep this manifest to APIs intentionally outside the generated Management
+// API contract. New frontend API calls must use apiPath(...).
+const NEXT_WORKSPACE_API_STEP =
+  "Regenerate swagger.json and the API surface once the backend views merge, switch to apiPath(), and remove these entries.";
+
+const NEXT_GATEWAY_API_STEP =
+  "Regenerate swagger.json and the API surface once the gateway backend routes merge, switch to apiPath(), and remove these entries.";
+
+const gatewayException = (reason) =>
+  Object.freeze({
+    group: "agentcc",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason,
+    next: NEXT_GATEWAY_API_STEP,
+  });
+
+const GATEWAY_MCP = gatewayException(
+  "AI Gateway MCP management, approvals, credentials, tool calls, and registry API; backend Swagger regeneration pending.",
+);
+const GATEWAY_CONNECTORS = gatewayException(
+  "AI Gateway connectors catalog and OAuth client API; backend Swagger regeneration pending.",
+);
+const GATEWAY_MODELS_LOGS = gatewayException(
+  "AI Gateway managed models, playground stream, account pools analytics, and request-log volume API; backend Swagger regeneration pending.",
+);
+const GATEWAY_ACCOUNT_POOLS = gatewayException(
+  "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
+);
+
+const modelHubException = (reason) =>
+  Object.freeze({
+    group: "model-hub",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason,
+    next: NEXT_WORKSPACE_API_STEP,
+  });
+
+const MODEL_HUB_EXPERIMENTS = modelHubException(
+  "Experiment run-control and frozen results routes not yet in backend Swagger.",
+);
+const MODEL_HUB_DATASETS = modelHubException(
+  "Dataset classification, schema, transfer, trace-runs, and result-review routes not yet in backend Swagger.",
+);
+const MODEL_HUB_EVALS = modelHubException(
+  "Eval mapping preview and composite jury config/report routes not yet in backend Swagger.",
+);
+const MODEL_HUB_ENDPOINTS = modelHubException(
+  "Run source endpoint test and MCP tool run routes not yet in backend Swagger.",
+);
+
+export const API_CONTRACT_EXCEPTIONS = Object.freeze({
+  "/accounts/organization/audit-logs/": Object.freeze({
+    group: "accounts",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason:
+      "Organization audit log reader; the backend view opts out of Swagger (swagger_schema = None).",
+    next: "Add a Swagger schema to OrganizationAuditLogListAPIView, regenerate swagger.json and the API surface, switch to apiPath(), and remove this entry.",
+  }),
+  "/accounts/omega/session-exchange/": Object.freeze({
+    group: "accounts",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason: "Agent workspace session-exchange endpoint; backend PR pending.",
+    next: NEXT_WORKSPACE_API_STEP,
+  }),
+  "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
+  "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
+  "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
+  "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
+  "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,
+  "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
+  "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
+  "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
+  "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
+  "/model-hub/experiments/v2/{experiment_id}/run-control/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/frozen-results/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/":
+    MODEL_HUB_EXPERIMENTS,
+  "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/rows/{row_id}/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/result-reviews/": MODEL_HUB_DATASETS,
+  "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
+  "/model-hub/eval-templates/{template_id}/composite/jury/config/":
+    MODEL_HUB_EVALS,
+  "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
+  "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/list-tools/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/call/": MODEL_HUB_ENDPOINTS,
+});

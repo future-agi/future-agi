@@ -110,33 +110,6 @@ export const triggerOf = (read, keys) => ({
   ),
 });
 
-// The join presets, each the trigger kinds it stands for; labels are in ACTORS_COPY.
-export const JOIN_PRESETS = [
-  { id: "start", kinds: ["always"] },
-  { id: "partway", kinds: ["on_tool", "on_keyword", "conditional"] },
-  { id: "chance", kinds: ["probability"] },
-  { id: "contacted", kinds: ["contacted"] },
-  { id: "moment", kinds: ["mid_journey", "after_seconds"] },
-];
-
-// The presets a way of joining offers, narrowed to its kinds; a kind no preset covers stays its own choice.
-export const presetsFor = (offered) => {
-  const values = offered.map((one) => one.value);
-  const covered = new Set(JOIN_PRESETS.flatMap((one) => one.kinds));
-  return [
-    ...JOIN_PRESETS.map((one) => ({
-      id: one.id,
-      kinds: one.kinds.filter((kind) => values.includes(kind)),
-    })).filter((one) => one.kinds.length > 0),
-    ...offered
-      .filter((one) => !covered.has(one.value))
-      .map((one) => ({ id: one.value, kinds: [one.value], label: one.label })),
-  ];
-};
-
-export const presetOf = (kind, presets) =>
-  presets.find((one) => one.kinds.includes(kind))?.id ?? kind;
-
 export const whereProblem = (text) => {
   if (!String(text || "").trim()) return "";
   try {
@@ -332,23 +305,8 @@ export const PROBLEM_FIELDS = {
   max_lines: "max_lines",
 };
 
-// Fields the Advanced settings fold holds; the rest are always on screen.
-export const ADVANCED = [
-  "records",
-  "timing",
-  "seconds",
-  "play",
-  "timeout",
-  "fallback",
-  "fallback_arguments",
-  "model",
-  "max_turns",
-  "max_lines",
-  "may_agree",
-  "private",
-  "escalate_when",
-  "parent",
-];
+// Fields the "more about them" fold holds; the rest are always on screen.
+export const ADVANCED = ["goal", "may_agree", "private", "parent", "model"];
 
 // A server problem on a field not in this set shows above Save.
 export const fieldsOnScreen = (read, { capField, loud, models, advanced }) =>
@@ -362,28 +320,22 @@ export const fieldsOnScreen = (read, { capField, loud, models, advanced }) =>
       "mode",
       "facts",
       "files",
+      "records",
       "permitted",
-      "goal",
       "stop_when",
+      "escalate_when",
       "style",
+      "timing",
+      "play",
+      "timeout",
+      "fallback",
     ],
+    ...(capField ? [capField] : []),
+    ...(read("timing") === "delayed" ? ["seconds"] : []),
+    ...(fallbackActs(read("fallback")) ? ["fallback_arguments"] : []),
     ...(read("channel") ? VOICE_FIELDS : []),
     ...(read("channel") && loud ? ["loudness_ratio"] : []),
     ...(advanced
-      ? [
-          "records",
-          "timing",
-          "play",
-          "timeout",
-          "fallback",
-          "parent",
-          "may_agree",
-          "private",
-          "escalate_when",
-          ...(capField ? [capField] : []),
-          ...(read("timing") === "delayed" ? ["seconds"] : []),
-          ...(fallbackActs(read("fallback")) ? ["fallback_arguments"] : []),
-          ...(models ? ["model"] : []),
-        ]
+      ? ["goal", "may_agree", "private", "parent", ...(models ? ["model"] : [])]
       : []),
   ]);

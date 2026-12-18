@@ -371,7 +371,27 @@ describe("storedAgentRows", () => {
     expect(rows.Gaps.items).toEqual(["Flow not described"]);
   });
 
-  it("says Prompts when the stored Agent has several behaviours", () => {
+  it("hands several behaviours to the agents section, not one joined prompt", () => {
+    const behaviour = [
+      { id: "main", instructions: "Greet the caller." },
+      { id: "refund", instructions: "Handle the refund." },
+    ];
+    const rows = byLabel(
+      storedAgentRows({
+        ...details,
+        agent: { ...details.agent, behaviour },
+      }),
+    );
+    expect(rows.Prompt).toBeUndefined();
+    expect(rows.Prompts).toBeUndefined();
+    expect(rows["Agents · 2"].flow).toEqual({
+      behaviour,
+      gaps: ["flow_not_described"],
+    });
+    expect(rows.Gaps.value).toBe("None");
+  });
+
+  it("keeps other gaps on a multi-agent reading", () => {
     const rows = byLabel(
       storedAgentRows({
         ...details,
@@ -381,11 +401,11 @@ describe("storedAgentRows", () => {
             { id: "main", instructions: "Greet the caller." },
             { id: "refund", instructions: "Handle the refund." },
           ],
+          gaps: ["flow_not_described", "states_not_described"],
         },
       }),
     );
-    expect(rows.Prompt).toBeUndefined();
-    expect(rows.Prompts.value).toBe("Greet the caller.\n\nHandle the refund.");
+    expect(rows.Gaps.items).toEqual(["States not described"]);
   });
 
   it("has no provider block for a code agent", () => {
@@ -569,5 +589,88 @@ describe("storedAgentRows", () => {
   it("has no framework row on a document stored before frameworks were read", () => {
     expect(byLabel(storedAgentRows(details)).Framework).toBeUndefined();
     expect(withFramework(undefined)).toBeUndefined();
+  });
+
+  it("flags only non-bound tools while keeping items as tool names", () => {
+    const rows = byLabel(
+      storedAgentRows({
+        ...details,
+        agent: {
+          ...details.agent,
+          extension: {
+            framework: { name: "omega", version: null },
+            tool_binding: {
+              tools: [
+                {
+                  name: "create_guest_rider",
+                  binding: "factory_created",
+                  path: "src/tools.ts",
+                  line: 12,
+                },
+                {
+                  name: "get_saved_places",
+                  binding: "bound",
+                  path: "src/tools.ts",
+                  line: 40,
+                },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    expect(rows["Tools · 2"].items).toEqual([
+      "create_guest_rider",
+      "get_saved_places",
+    ]);
+    expect(rows["Tools · 2"].flags).toEqual({
+      create_guest_rider: {
+        name: "create_guest_rider",
+        binding: "factory_created",
+        path: "src/tools.ts",
+        line: 12,
+      },
+    });
+  });
+
+  it("omits flags when every tool is bound or tool_binding is null or absent", () => {
+    const allBound = byLabel(
+      storedAgentRows({
+        ...details,
+        agent: {
+          ...details.agent,
+          extension: {
+            tool_binding: {
+              tools: [
+                {
+                  name: "create_guest_rider",
+                  binding: "bound",
+                  path: "src/tools.ts",
+                  line: 10,
+                },
+                {
+                  name: "get_saved_places",
+                  binding: "bound",
+                  path: "src/tools.ts",
+                  line: 20,
+                },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    const nullBinding = byLabel(
+      storedAgentRows({
+        ...details,
+        agent: {
+          ...details.agent,
+          extension: { tool_binding: null },
+        },
+      }),
+    );
+    expect(allBound["Tools · 2"].flags).toBeUndefined();
+    expect(nullBinding["Tools · 2"].flags).toBeUndefined();
+    expect(byLabel(storedAgentRows(details))["Tools · 2"].flags).toBeUndefined();
   });
 });

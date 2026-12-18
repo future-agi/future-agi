@@ -244,8 +244,8 @@ def test_a_simulation_lookup_that_fails_is_that_evaluations_error_and_builds_not
 
     engine.assert_not_called()
     fallback.assert_not_called()
-    assert score == 0.0
-    assert "version lookup failed" in reason
+    assert score is None
+    assert reason == "evaluation failed"
 
 
 def test_a_dataset_lookup_that_fails_is_that_evaluations_error_and_builds_nothing(
@@ -314,7 +314,7 @@ def test_a_dataset_row_scores_a_failed_lookup_zero_and_still_scores_the_rest(
         "individual_scores"
     ]
     assert failed_score == 0.0
-    assert "version lookup failed" in failed_reason
+    assert failed_reason == "evaluation failed"
     assert other_score == 1.0
     assert result.score == 0.5
     engine.assert_called_once()

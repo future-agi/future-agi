@@ -1,11 +1,16 @@
+from functools import partial
+
+from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth.forms import AdminPasswordChangeForm, UserChangeForm
 from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
@@ -19,12 +24,106 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.sos_service import build_sos_handoff_url
+from tfc.constants.levels import Level
 
 from .models import (
     Organization,
     OrgApiKey,
     User,
 )
+
+LAST_USABLE_OWNER_REFUSAL = (
+    "Cannot deactivate or delete the last active Owner of an organization "
+    "({orgs}): its system API keys would have no usable Owner."
+)
+SYSTEM_KEY_NO_OWNER_REFUSAL = (
+    "Cannot enable a system API key for an organization that has no active Owner."
+)
+
+
+def _organization_has_usable_owner(
+    organization, *, exclude_user_ids: set | None = None
+) -> bool:
+    """Return True when ``organization`` has at least one active Owner account."""
+    if organization is None:
+        return False
+    excluded = exclude_user_ids or set()
+    owner_q = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
+    if (
+        OrganizationMembership.all_objects.filter(
+            owner_q,
+            organization=organization,
+            is_active=True,
+            deleted=False,
+            user__is_active=True,
+        )
+        .exclude(user_id__in=excluded)
+        .exists()
+    ):
+        return True
+
+    # Legacy accounts without any membership row in this organization.
+    member_user_ids = OrganizationMembership.all_objects.filter(
+        organization=organization
+    ).values_list("user_id", flat=True)
+    return (
+        User.objects.filter(
+            organization=organization,
+            organization_role="Owner",
+            is_active=True,
+        )
+        .exclude(pk__in=member_user_ids)
+        .exclude(pk__in=excluded)
+        .exists()
+    )
+
+
+def _orgs_losing_last_usable_owner(users) -> list[Organization]:
+    """Return organizations that would have no active Owner if ``users`` were deactivated/deleted."""
+    user_list = list(users)
+    if not user_list:
+        return []
+    user_ids = {u.pk for u in user_list if u.pk is not None}
+    if not user_ids:
+        return []
+    owner_q = Q(level__gte=Level.OWNER) | Q(level__isnull=True, role="Owner")
+    org_ids = set(
+        OrganizationMembership.all_objects.filter(
+            owner_q,
+            user_id__in=user_ids,
+            is_active=True,
+            deleted=False,
+        ).values_list("organization_id", flat=True)
+    )
+    for u in user_list:
+        if u.organization_id and u.organization_role == "Owner":
+            org_ids.add(u.organization_id)
+    if not org_ids:
+        return []
+    affected: list[Organization] = []
+    for org in Organization.objects.filter(pk__in=org_ids).order_by("name"):
+        if not _organization_has_usable_owner(org, exclude_user_ids=user_ids):
+            affected.append(org)
+    return affected
+
+
+class CustomUserAdminChangeForm(UserChangeForm):
+    """Refuses deactivating an organization's last active Owner."""
+
+    def clean(self):
+        cleaned_data = super().clean() or {}
+        if (
+            self.instance.pk
+            and self.instance.is_active
+            and cleaned_data.get("is_active") is False
+        ):
+            orgs = _orgs_losing_last_usable_owner([self.instance])
+            if orgs:
+                names = ", ".join(org.name for org in orgs)
+                raise forms.ValidationError(
+                    LAST_USABLE_OWNER_REFUSAL.format(orgs=names)
+                )
+        return cleaned_data
 
 
 @admin.register(Organization)
@@ -49,6 +148,16 @@ class OrganizationAdmin(admin.ModelAdmin):
 
     member_count.short_description = "Members"
 
+    # Organizations are not deleted from the admin: deleting the row clears the
+    # original organization of every account that started in it.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
     def workspace_count(self, obj):
         return obj.workspaces.count()
 
@@ -57,6 +166,7 @@ class OrganizationAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class CustomUserAdmin(UserAdmin):
+    form = CustomUserAdminChangeForm
     list_display = [
         "email",
         "name",
@@ -122,12 +232,58 @@ class CustomUserAdmin(UserAdmin):
             super().get_queryset(request).select_related("organization", "invited_by")
         )
 
+    # Accounts are turned off, not deleted: untick "active" instead. Deleting a
+    # row also deletes everything that cascades from it.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
+    class _PasswordOnlyAdminChangeForm(AdminPasswordChangeForm):
+        def save(self, commit=True):
+            password = self.cleaned_data["password1"]
+            self.user.set_password(password)
+            if commit:
+                self.user.save(update_fields=["password"])
+            return self.user
+
+    change_password_form = _PasswordOnlyAdminChangeForm
+
+    def delete_model(self, request, obj):
+        orgs = _orgs_losing_last_usable_owner([obj])
+        if orgs:
+            names = ", ".join(org.name for org in orgs)
+            raise PermissionDenied(LAST_USABLE_OWNER_REFUSAL.format(orgs=names))
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        orgs = _orgs_losing_last_usable_owner(queryset)
+        if orgs:
+            names = ", ".join(org.name for org in orgs)
+            raise PermissionDenied(LAST_USABLE_OWNER_REFUSAL.format(orgs=names))
+        super().delete_queryset(request, queryset)
+
     def save_model(self, request, obj, form, change):
         if change and not obj.is_active:
             # Unticking "active" on an account that is on records staff as
             # the ones who turned it off, so no organization turns it back on
             # through Reactivate. An account already off keeps its source.
             obj.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+        if change and (form is None or "config" not in form.changed_data):
+            with transaction.atomic():
+                live_config = (
+                    User.objects.select_for_update(of=("self",))
+                    .filter(pk=obj.pk)
+                    .values_list("config", flat=True)
+                    .first()
+                )
+                if live_config is not None:
+                    obj.config = live_config
+                super().save_model(request, obj, form, change)
+            return
         super().save_model(request, obj, form, change)
 
 
@@ -158,6 +314,16 @@ class WorkspaceAdmin(admin.ModelAdmin):
         return (
             super().get_queryset(request).select_related("organization", "created_by")
         )
+
+    # Workspaces are deactivated or soft-deleted rather than removed from the
+    # admin, so child datasets, evaluations, and usage rows are not cascaded.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
 
 
 @admin.register(WorkspaceMembership)
@@ -212,12 +378,64 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         ("Metadata", {"fields": ("id",)}),
     )
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            for field_name in ("user", "organization"):
+                if field_name not in fields:
+                    fields.append(field_name)
+        return fields
+
     def get_queryset(self, request):
         return (
             super()
             .get_queryset(request)
             .select_related("user", "organization", "invited_by")
         )
+
+    def save_model(self, request, obj, form, change):
+        if change and "is_active" in form.changed_data and not obj.is_active:
+            from django.db import transaction
+
+            with transaction.atomic():
+                super().save_model(request, obj, form, change)
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=obj.user_id,
+                    workspace__organization_id=obj.organization_id,
+                    is_active=True,
+                ).update(is_active=False)
+            return
+        super().save_model(request, obj, form, change)
+
+
+DELETED_WHILE_OPEN = (
+    "This API key was deleted while the form was open; the changes were not saved."
+)
+
+
+class OrgApiKeyAdminForm(forms.ModelForm):
+    """Refuses to submit an edit of a key deleted since the form was opened."""
+
+    class Meta:
+        model = OrgApiKey
+        exclude = ("secret_key", "secret_key_hash", "secret_key_hint")
+
+    def clean(self):
+        cleaned_data = super().clean() or {}
+        deleted = OrgApiKey.all_objects.filter(pk=self.instance.pk, deleted=True)
+        if self.instance.pk and deleted.exists():
+            raise forms.ValidationError(DELETED_WHILE_OPEN)
+        key_type = cleaned_data.get("type")
+        enabled = cleaned_data.get("enabled")
+        organization = cleaned_data.get("organization")
+        if (
+            key_type == "system"
+            and enabled
+            and organization is not None
+            and not _organization_has_usable_owner(organization)
+        ):
+            raise forms.ValidationError(SYSTEM_KEY_NO_OWNER_REFUSAL)
+        return cleaned_data
 
 
 @admin.register(OrgApiKey)
@@ -234,16 +452,26 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
     ]
     list_filter = ["type", "enabled", "created_at", "organization"]
     search_fields = ["name", "organization__name", "user__email"]
-    readonly_fields = ["id", "api_key", "secret_key", "created_at"]
+    readonly_fields = ["id", "api_key", "masked_secret_key", "created_at"]
     ordering = ["-created_at"]
 
     fieldsets = (
         (None, {"fields": ("name", "organization", "type")}),
         ("Access Control", {"fields": ("user", "workspace")}),
         ("Status", {"fields": ("enabled", "expires_at")}),
-        ("Keys", {"fields": ("api_key", "secret_key")}),
+        ("Keys", {"fields": ("api_key", "masked_secret_key")}),
         ("Metadata", {"fields": ("id", "created_at")}),
     )
+
+    @admin.display(description="Secret key")
+    def masked_secret_key(self, obj):
+        from model_hub.models.api_key import mask_key
+
+        if getattr(obj, "secret_key_hint", None):
+            return obj.secret_key_hint
+        if obj.secret_key:
+            return mask_key(obj.secret_key)
+        return "****"
 
     def get_queryset(self, request):
         return (
@@ -251,6 +479,61 @@ class OrgApiKeyAdmin(admin.ModelAdmin):
             .get_queryset(request)
             .select_related("organization", "user", "workspace")
         )
+
+    form = OrgApiKeyAdminForm
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            super().save_model(request, obj, form, change)
+            return
+        # The form loaded the row earlier, so a plain save would write its
+        # stale ``deleted`` flag over a delete made in the meantime. Re-read the
+        # row under a lock and write only the fields the form changed. The
+        # manager reads by key alone (no workspace scope, whose outer join
+        # Postgres cannot lock) and skips deleted rows.
+        with transaction.atomic():
+            current = (
+                OrgApiKey.no_workspace_objects.select_for_update()
+                .filter(pk=obj.pk)
+                .first()
+            )
+            if current is None:
+                request._org_api_key_save_refused = True
+                self.message_user(request, DELETED_WHILE_OPEN, messages.ERROR)
+                return
+            if form is None:
+                obj.save()
+                return
+            changed = [
+                name
+                for name in form.changed_data
+                if name in {field.name for field in OrgApiKey._meta.concrete_fields}
+            ]
+            if changed:
+                obj.save(update_fields=[*changed, "updated_at"])
+
+    def delete_queryset(self, request, queryset):
+        from accounts.key_cache import publish_key_revocation
+
+        with transaction.atomic():
+            pairs = list(queryset.values_list("api_key", "secret_key"))
+            super().delete_queryset(request, queryset)
+            for api_key, secret_key in pairs:
+                if api_key:
+                    transaction.on_commit(
+                        partial(publish_key_revocation, api_key, secret_key)
+                    )
+
+    def response_change(self, request, obj):
+        # A save refused above leaves only its error message: no "changed
+        # successfully" after it, and back to the list, as the key is gone.
+        if getattr(request, "_org_api_key_save_refused", False):
+            return HttpResponseRedirect(
+                reverse(
+                    f"admin:{self.opts.app_label}_{self.opts.model_name}_changelist"
+                )
+            )
+        return super().response_change(request, obj)
 
 
 @admin.register(AuthToken)
@@ -278,6 +561,43 @@ class AuthTokenAdmin(admin.ModelAdmin):
         return super().get_queryset(request).select_related("user")
 
 
+# Prefixes of keys named by keyed digests rather than by an email or address,
+# with what the first digest of the key stands for. The blocked keys list shows
+# these identifiers as short labels; its delete form carries the whole key.
+_DIGEST_KEY_NAMES = {
+    "login_block_v2:": "address + email",
+    "login_attempts_v2:": "address + email",
+    "account_block_v2:": "email",
+    "account_attempts_v2:": "email",
+    "auth-admission:": "address",
+}
+_HEX_DIGITS = frozenset("0123456789abcdef")
+
+
+def _short_digest(part):
+    """A digest as "digest" and its first twelve characters; any other part of
+    an identifier (an admission route group) as it is."""
+    bare = part.strip("{}")
+    if len(bare) == 64 and set(bare) <= _HEX_DIGITS:
+        return f"digest {bare[:12]}..."
+    return part
+
+
+def _readable_identifier(identifier, prefix):
+    """The identifier of a listed key as the blocked keys list shows it.
+
+    An email or address shows as it is. A digest identifier shows what its
+    first digest stands for and the start of each digest, for example
+    "email: digest 3f9a1c2e4b5d..."; an admission window's route group
+    follows its address digest.
+    """
+    name = _DIGEST_KEY_NAMES.get(prefix)
+    if name is None:
+        return identifier
+    parts = " / ".join(_short_digest(part) for part in identifier.split(":"))
+    return f"{name}: {parts}"
+
+
 class BlockedKeysAdmin(admin.ModelAdmin):
     """Custom admin view to manage blocked IPs and users in Redis.
 
@@ -293,7 +613,17 @@ class BlockedKeysAdmin(admin.ModelAdmin):
         # IP rate limiting (authentication.py - password reset)
         ("rate_limit_", "Rate Limited IP (Password Reset)"),
         ("rate_limit_requests_", "Rate Limit Request Log (Password Reset)"),
-        # User account blocking (views/user.py - failed login)
+        # Sign-in counts and blocks (views/user.py - failed login), keyed on
+        # digests. Listed before "login_attempts_", which also matches
+        # "login_attempts_v2:" keys, so each key gets its own label.
+        ("login_block_v2:", "Blocked Sign-in (Address + Email)"),
+        ("login_attempts_v2:", "Failed Sign-ins (Address + Email)"),
+        ("account_block_v2:", "Blocked Account (All Addresses)"),
+        ("account_attempts_v2:", "Account Sign-in Attempts (All Addresses)"),
+        # Admission windows of the account routes (AuthMonitoringMiddleware in
+        # authentication.py), per address and per address and identity.
+        ("auth-admission:", "Account Route Admission Window"),
+        # User account blocks and counts written before the digest keys above
         ("user_blocked_", "Blocked User Account"),
         ("login_attempts_", "Failed Login Attempts"),
         # Auth monitoring middleware (tfc/middleware/auth_monitoring.py)
@@ -350,7 +680,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                         {
                             "raw_key": key_str,
                             "type": label,
-                            "identifier": identifier,
+                            "identifier": _readable_identifier(identifier, prefix),
                             "ttl": ttl if ttl > 0 else "No expiry",
                         }
                     )
@@ -388,6 +718,11 @@ class BlockedKeysAdmin(admin.ModelAdmin):
             "IP Request Log (Login/Signup)": "badge-rate",
             "Rate Limited IP (Password Reset)": "badge-rate",
             "Rate Limit Request Log (Password Reset)": "badge-rate",
+            "Blocked Sign-in (Address + Email)": "badge-user",
+            "Failed Sign-ins (Address + Email)": "badge-attempts",
+            "Blocked Account (All Addresses)": "badge-user",
+            "Account Sign-in Attempts (All Addresses)": "badge-attempts",
+            "Account Route Admission Window": "badge-rate",
             "Blocked User Account": "badge-user",
             "Failed Login Attempts": "badge-attempts",
             "Failed Auth Attempts (Middleware)": "badge-attempts",
@@ -450,7 +785,7 @@ class BlockedKeysAdmin(admin.ModelAdmin):
                 <thead>
                     <tr>
                         <th>Type</th>
-                        <th>Identifier (IP / Email)</th>
+                        <th>Identifier (IP / Email / Digest)</th>
                         <th>TTL</th>
                         <th>Action</th>
                     </tr>
@@ -576,7 +911,7 @@ class SOSLoginAdmin(admin.ModelAdmin):
 
         if query:
             matches = (
-                User.objects.filter(is_active=True)
+                User.objects.filter(is_active=True, is_staff=False, is_superuser=False)
                 .filter(
                     Q(email__icontains=query)
                     | Q(name__icontains=query)

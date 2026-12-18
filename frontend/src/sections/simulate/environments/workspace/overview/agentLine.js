@@ -13,6 +13,7 @@ const PLATFORM = {
   retell_chat: { label: "Retell chat", logo: "retell_chat" },
   livekit: { label: "LiveKit", logo: "livekit" },
   phone: { label: "Phone number", icon: "solar:phone-linear" },
+  cua_endpoint: { label: "Remote CUA endpoint", icon: "solar:monitor-linear" },
   foundry: { label: "Azure AI Foundry", icon: "solar:cpu-bolt-linear" },
   copilot_studio: { label: "Copilot Studio", icon: "solar:cpu-bolt-linear" },
 };

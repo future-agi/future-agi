@@ -355,7 +355,7 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
             end_date=self.end_date,
             value_keys=["value"],
         )
-        if self.eval_output_type == PASS_FAIL and "value" in columns:
+        if self.eval_output_type == PASS_FAIL:
             self._restore_pass_fail_gaps(rows, columns, data_points)
 
         return {
@@ -370,26 +370,32 @@ class EvalMetricsRawQueryBuilder(BaseQueryBuilder):
         columns: list[str],
         data_points: list[dict[str, Any]],
     ) -> None:
-        """Restore explicit NULL values without changing zero-filled buckets."""
-        value_index = columns.index("value")
-        null_buckets: set[str] = set()
+        """Render buckets without a resolved pass/fail verdict as None (null) instead of 0."""
+        value_index = columns.index("value") if "value" in columns else None
+        populated_buckets: set[str] = set()
         for row in rows:
             if isinstance(row, dict):
-                timestamp, value = row.get(columns[0]), row.get("value", 0)
+                ts_key = columns[0] if columns else "time_bucket"
+                timestamp = row.get(ts_key)
+                value = row.get("value")
             else:
-                timestamp = row[0]
-                value = row[value_index] if len(row) > value_index else 0
+                timestamp = row[0] if len(row) > 0 else None
+                value = (
+                    row[value_index]
+                    if value_index is not None and len(row) > value_index
+                    else None
+                )
             if isinstance(timestamp, str):
                 timestamp = _parse_dt(timestamp)
             if timestamp is None:
                 continue
             bucket = _utc_isoformat(self._normalize_timestamp(timestamp, self.interval))
-            if value is None:
-                null_buckets.add(bucket)
+            if value is not None:
+                populated_buckets.add(bucket)
             else:
-                null_buckets.discard(bucket)
+                populated_buckets.discard(bucket)
         for point in data_points:
-            if point["timestamp"] in null_buckets:
+            if point["timestamp"] not in populated_buckets:
                 point["value"] = None
 
     def _format_choices_result(
@@ -517,11 +523,14 @@ class EvalMetricsQueryBuilder(EvalMetricsRawQueryBuilder):
     def _build_pass_fail_agg(self) -> tuple[str, dict[str, Any]]:
         """Pass/Fail query against the pre-aggregated table."""
         bucket_fn = self.time_bucket_expr(self.interval)
+        # A bucket with no verdict is a gap (NULL), not 0%, to match the raw
+        # reader. The rollup still counts errored rows that carry a verdict;
+        # splitting those out needs a rollup schema change and backfill.
         query = f"""
         SELECT
             {bucket_fn}(hour) AS time_bucket,
             (sum(bool_pass) * 100.0)
-                / greatest(sum(bool_pass) + sum(bool_fail), 1) AS value
+                / nullIf(sum(bool_pass) + sum(bool_fail), 0) AS value
         FROM {self.AGG_TABLE}
         WHERE project_id = %(project_id)s
           AND custom_eval_config_id = toUUID(%(eval_config_id)s)
