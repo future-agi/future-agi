@@ -472,12 +472,12 @@ test("a skipped or failed queue-pool never skips a job", () => {
       assert.match(condition, SURVIVES_SKIPPED, `e2e-ci/${id}: ${condition}`);
       assert.doesNotMatch(condition, /queue-forks/, `e2e-ci/${id}`);
     }
-    // Only the four image-building jobs wait for it.
+    // Only the four image-building jobs and skills-journeys wait for it.
     assert.deepEqual(
       Object.keys(jobs)
         .filter((id) => needsOf(jobs[id]).includes(FORK_SIGNAL_JOB))
         .sort(),
-      Object.keys(CACHE_LOGIN_JOBS).sort(),
+      [...Object.keys(CACHE_LOGIN_JOBS), "skills-journeys"].sort(),
     );
   }
   // The queue wrapper's backend call sits below route (skipped unless the GCE
@@ -676,11 +676,11 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
         continue;
       }
       if (key === "skills-e2e-journeys/worker") {
-        // A GitHub-hosted runner by default; only the repository variable
-        // SKILLS_JOURNEY_RUNNER set to 'blacksmith' picks the paid runner.
+        // A GitHub-hosted runner by default; only SKILLS_JOURNEY_RUNNER set to
+        // 'blacksmith' together with allow_blacksmith == true picks the paid runner.
         assert.equal(
           actual,
-          "${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}",
+          "${{ (vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && inputs.allow_blacksmith) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}",
           key,
         );
         continue;

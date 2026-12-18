@@ -862,10 +862,10 @@ Measure `X-RateLimit-Remaining` on a canary before enabling the variable on a bu
 `queue-pool`. `queue-pool` runs only under `blacksmith`, so under `blacksmith-overflow` the shards stay
 hosted.
 
-Not covered by the fork check (follow-up open; this conflicts with the merge-queue rule that fork-origin
-code never receives paid runners): the registered Skills journeys worker runs on hosted `ubuntu-24.04`
-by default; only a `SKILLS_JOURNEY_RUNNER` variable equal to `blacksmith` (any case) moves it to
-`blacksmith-8vcpu-ubuntu-2404`, in every merge group, whatever `BACKEND_QUEUE_RUNNER` says.
+The registered Skills journeys worker runs on hosted `ubuntu-24.04` by default; setting
+`SKILLS_JOURNEY_RUNNER` to `blacksmith` (any case) moves it to `blacksmith-8vcpu-ubuntu-2404` only
+when `queue-forks` proves the merge group contains no fork PR commits (falling back to
+`ubuntu-24.04` with a run summary notice otherwise).
 
 These stay on their hosted labels:
 
@@ -1399,7 +1399,7 @@ ephemeral runner, all seven in parallel:
 | Runner | When | Resources |
 | --- | --- | --- |
 | GitHub-hosted `ubuntu-24.04` (default, no charge for this public repository) | Repository variable `SKILLS_JOURNEY_RUNNER` unset or any value other than `blacksmith` | 4 vCPU, 16 GB RAM, about 14 GB free on `/`. Docker moves to `/mnt` (about 65 GB free) first, as in the hosted E2E jobs, and the build cache is pruned before the stack boots |
-| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only) | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` | 8 vCPU, 32 GB RAM, 160 GB disk |
+| Blacksmith `blacksmith-8vcpu-ubuntu-2404` (paid, occasional use only) | `SKILLS_JOURNEY_RUNNER` set to `blacksmith` and `allow_blacksmith` is true (never on a fork or unresolvable merge group) | 8 vCPU, 32 GB RAM, 160 GB disk |
 
 The override is for occasional, explicitly chosen runs only. If hosted runners
 stop being free or stop fitting, the next tier is the GCP test project, not

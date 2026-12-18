@@ -2985,8 +2985,9 @@ jobs:
           fi
 
   skills-journeys:
-    needs: [changes, skill-packages]
-    # Its needs read queue-pool, which is usually skipped: name their results.
+    needs: [changes, skill-packages, queue-forks]
+    # Its needs read queue-pool and queue-forks, which are skipped off merge
+    # groups: name changes/skill-packages results without naming queue-forks.
     if: >-
       ${{ !cancelled() && needs.changes.result == 'success' && needs.skill-packages.result == 'success'
       && needs.skill-packages.outputs.application_result == 'success'
@@ -3002,6 +3003,7 @@ jobs:
       pair_sha256: ${{ needs.skill-packages.outputs.pair_sha256 }}
       application_sha256: ${{ needs.skill-packages.outputs.application_sha256 }}
       journeys: ${{ needs.changes.outputs.journeys }}
+      allow_blacksmith: ${{ github.event_name != 'merge_group' || needs.queue-forks.outputs.forks == 'false' }}
 
   # One verdict for every Skills job: each passed (the registered journeys only
   # when this run selected any), and every required case has a receipt from this
