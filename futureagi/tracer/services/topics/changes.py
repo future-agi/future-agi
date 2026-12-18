@@ -638,7 +638,21 @@ def _read_ahead(
     ]
     if lens != "want":
         calls += [want_reads.rows, want_reads.cross]
+    if lens != "short":
+        # A drop names the release it follows: which units carry each
+        # release is read (and kept) here, over the span its chart draws.
+        end = window[1]
+        span_start = min(window[0], end - timedelta(days=analytics.DAILY_DAYS))
+        calls.append(lambda: _warm_releases(project, lens, (span_start, end)))
     analytics.prefetch(calls)
+
+
+def _warm_releases(project, lens: str, window) -> None:
+    try:
+        from tracer.services.topics.release_attribution import warm_bases
+    except ImportError:
+        return
+    warm_bases(project, lens, window=window)
 
 
 def _cards_body(
@@ -1357,8 +1371,21 @@ def _concentration_cards(
         and int(row["sessions"] or 0) >= MIN_N
         and frame(tid)["bad"]
     ][:CONCENTRATION_TOPICS]
+    # Each topic's suggestions at once (each read on its own), then in order.
+    found: dict[str, dict | None] = {}
+
+    def suggest(tid):
+        return lambda: found.__setitem__(
+            tid, _concentration(project, lens, tid, window, measure_id, unit_ids)
+        )
+
+    analytics.prefetch([suggest(tid) for tid in bad])
     for tid in bad:
-        item = _concentration(project, lens, tid, window, measure_id, unit_ids)
+        if tid not in found:
+            found[tid] = _concentration(
+                project, lens, tid, window, measure_id, unit_ids
+            )
+        item = found[tid]
         if not item:
             continue
         why = str(item.get("why") or "")

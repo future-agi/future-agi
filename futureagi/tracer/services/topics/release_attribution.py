@@ -259,6 +259,18 @@ def attribute(
     return items
 
 
+def warm_bases(project, lens: str, *, window) -> None:
+    """Which units carry each release ``attribute`` evaluates over
+    ``window`` (the newest ATTRIBUTE_NEWEST), worked out and kept ahead of
+    the topics' attribution, which then reads them from their copies."""
+    found = markers_in(project, window)
+    if not found:
+        return
+    population = _Population(project, lens, _bounds(window))
+    for marker in found[-ATTRIBUTE_NEWEST:]:
+        population.sides(marker)
+
+
 def attribute_many(
     project, lens: str, topic_ids, *, window, measure_id: str
 ) -> dict[str, list[dict]]:
