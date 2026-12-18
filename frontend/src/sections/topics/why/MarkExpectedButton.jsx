@@ -12,6 +12,8 @@ import { markExpected } from "./whyApi";
 // disabled "Marked".
 
 const MARK_TIP = "Notes on the chart that this change was expected.";
+const MARKED_TOAST =
+  "Marked as expected. The chart now notes this change as expected.";
 const VIEWER_CANT_MARK = "Viewers can read this but can't mark it.";
 
 export default function MarkExpectedButton({
@@ -50,7 +52,8 @@ export default function MarkExpectedButton({
       await markExpected(explanationId);
       onMarked();
       if (mountedRef.current) {
-        enqueueSnackbar("Marked as expected", { variant: "success" });
+        // What follows from it: the chart notes the change as expected.
+        enqueueSnackbar(MARKED_TOAST, { variant: "success" });
       }
     } catch (err) {
       if (!mountedRef.current) return;

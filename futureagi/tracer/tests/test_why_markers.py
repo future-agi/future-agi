@@ -623,6 +623,11 @@ def test_a_marker_needs_a_time_in_range_a_name_and_text_metadata(
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST, bad
     assert not _rows(observe_project).exists()
+    # A name too long says its limit once.
+    response = client.post(MARKERS, {**body, "name": "x" * 129}, format="json")
+    said = json.dumps(response.json())
+    assert said.count("128") == 1, said
+    assert "Must be at most 128 characters." in said
 
 
 def test_the_list_shows_a_projects_hundred_newest_live_markers(

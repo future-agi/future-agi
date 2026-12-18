@@ -2620,10 +2620,16 @@ describe("Mark as expected", () => {
     });
   };
 
-  it("is not offered for a change for the worse in the agent, and a saved mark draws no note", () => {
+  it("is not offered for a change for the worse in the agent, yet a saved mark still shows on the chart", () => {
+    // Marked while the page offered it: the chart keeps saying so.
     state.query = loaded(explanation({ marked_expected: true }));
     renderPage();
     expect(markButton()).toBeNull();
+    expect(noteOnChart()).toHaveLength(1);
+    // Not marked: no note.
+    state.query = loaded(explanation());
+    cleanup();
+    renderPage();
     expect(noteOnChart()).toEqual([]);
   });
 
@@ -2659,9 +2665,10 @@ describe("Mark as expected", () => {
     const marked = await screen.findByRole("button", { name: "Marked" });
     expect(marked).toBeDisabled();
     expect(markButton()).toBeNull();
-    expect(enqueueAppSnackbar).toHaveBeenCalledWith("Marked as expected", {
-      variant: "success",
-    });
+    expect(enqueueAppSnackbar).toHaveBeenCalledWith(
+      "Marked as expected. The chart now notes this change as expected.",
+      { variant: "success" },
+    );
     const [note] = noteOnChart();
     expect(note.x).toBe(Date.parse("2026-11-24T22:00:00+00:00"));
     // The saved read is refreshed, so coming back shows it marked.

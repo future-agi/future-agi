@@ -36,6 +36,20 @@ def _move_label(move) -> str:
     return f"{move.label.name} → {version}"
 
 
+SYSTEM_KEY = "system_key"
+
+
+def _moved_by(move) -> str:
+    """Where a label move was read, and who made it: "from Prompts, by Ana
+    Ruiz", "from Prompts, by a system API key", or "from Prompts" when no
+    one is named (the person was removed)."""
+    if getattr(move, "actor_kind", "") == SYSTEM_KEY:
+        return f"{FROM_PROMPTS}, by a system API key"
+    actor = getattr(move, "actor", None)
+    name = str(getattr(actor, "name", "") or "").strip()
+    return f"{FROM_PROMPTS}, by {name}" if name else FROM_PROMPTS
+
+
 def _label_moves(template_ids, start, end) -> list[dict]:
     """Label moves, read only when the label-history model is installed."""
     # Looked up by name so the type check passes whether or not that model
@@ -45,14 +59,14 @@ def _label_moves(template_ids, start, end) -> list[dict]:
         return []
     moves = history.objects.filter(
         version__original_template_id__in=template_ids, at__gte=start, at__lt=end
-    ).select_related("version", "label")
+    ).select_related("version", "label", "actor")
     return [
         lanes.event(
             "prompt",
             f"label-{move.pk}",
             move.at,
             _move_label(move),
-            FROM_PROMPTS,
+            _moved_by(move),
             ref=str(move.version_id),
         )
         for move in moves

@@ -317,6 +317,41 @@ def test_label_moves_are_read_when_the_label_history_model_is_installed(
     assert found[0]["ref"] == "ver-2" and found[0]["at"] == H1.replace(tzinfo=UTC)
 
 
+def test_a_label_move_says_who_made_it(monkeypatch):
+    def move(pk, actor=None, kind="user"):
+        return SimpleNamespace(
+            pk=pk,
+            at=H1,
+            action="move",
+            label=SimpleNamespace(name="Production"),
+            version=SimpleNamespace(template_version="v2"),
+            version_id="ver-2",
+            actor=actor,
+            actor_kind=kind,
+        )
+
+    moves = [
+        move("a", SimpleNamespace(name="Ana Ruiz")),
+        move("b", None, "system_key"),
+        # The person was removed since: no one is named.
+        move("c", None),
+    ]
+
+    class History:
+        class objects:
+            @staticmethod
+            def filter(**kwargs):
+                return SimpleNamespace(select_related=lambda *_: moves)
+
+    monkeypatch.setattr(prompt_label, "PromptLabelEvent", History, raising=False)
+    found = prompt._label_moves({1}, *window())
+    assert [event["origin"] for event in found] == [
+        "from Prompts, by Ana Ruiz",
+        "from Prompts, by a system API key",
+        "from Prompts",
+    ]
+
+
 def test_a_new_model_is_an_event_with_its_hourly_share():
     rows = [
         mrow(H0, "gpt-4o", "openai", 10),

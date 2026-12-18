@@ -7,6 +7,7 @@ import {
   Button,
   IconButton,
   Link,
+  ListSubheader,
   MenuItem,
   Stack,
   TextField,
@@ -22,6 +23,7 @@ import { publicApiOrigin } from "src/sections/skills/utils/origin";
 import {
   COMMIT_TIME_POWERSHELL,
   COMMIT_TIME_SHELL,
+  LANE_ICON,
   LANE_LABEL,
   LANE_WORD,
   MARKER_DEPLOYMENT_KINDS,
@@ -52,6 +54,37 @@ const NAME_MAX = 128;
 
 // The form's types, in the picker's order.
 const KIND_TITLE = MARKER_KIND_TITLE;
+// The lanes a change other than a deployment is marked in, in the strip's
+// order.
+const LANE_KINDS = [
+  "prompt",
+  "model",
+  "tool",
+  "kb",
+  "gateway",
+  "eval",
+  "traffic",
+];
+const OTHER_ICON = "solar:widget-linear";
+
+// A change type in the picker: its lane's icon, then its name.
+function KindOption({ icon, title }) {
+  return (
+    <Stack direction="row" alignItems="center" gap={1}>
+      <Iconify
+        icon={icon}
+        width={16}
+        sx={{ color: "text.secondary", flexShrink: 0 }}
+      />
+      {title}
+    </Stack>
+  );
+}
+
+KindOption.propTypes = {
+  icon: PropTypes.string.isRequired,
+  title: PropTypes.string.isRequired,
+};
 
 // Times the CI keeps across re-runs, named per CI system.
 const PIPELINE_TIMES = [
@@ -134,8 +167,9 @@ function ManualForm({ projectId, canEdit }) {
     if (!details.url?.trim()) return true;
     try {
       const parsed = new URL(details.url.trim());
+      // A web link, as the API takes one (http or https).
       return (
-        parsed.protocol === "https:" &&
+        ["http:", "https:"].includes(parsed.protocol) &&
         !parsed.username &&
         !parsed.password &&
         !parsed.search &&
@@ -235,11 +269,23 @@ function ManualForm({ projectId, canEdit }) {
         disabled={!canEdit || busy}
         onChange={(event) => setKind(event.target.value)}
       >
-        {Object.entries(KIND_TITLE).map(([key, title]) => (
+        {/* The lanes, by their names and icons, as the design's picker
+            has them; a deployment's kinds sit under the Agent lane. */}
+        <ListSubheader>{LANE_LABEL.agent}</ListSubheader>
+        {MARKER_DEPLOYMENT_KINDS.map((key) => (
           <MenuItem key={key} value={key}>
-            {title}
+            <KindOption icon={LANE_ICON.agent} title={KIND_TITLE[key]} />
           </MenuItem>
         ))}
+        <ListSubheader>Other lanes</ListSubheader>
+        {LANE_KINDS.map((key) => (
+          <MenuItem key={key} value={key}>
+            <KindOption icon={LANE_ICON[key]} title={LANE_LABEL[key]} />
+          </MenuItem>
+        ))}
+        <MenuItem value="other">
+          <KindOption icon={OTHER_ICON} title={KIND_TITLE.other} />
+        </MenuItem>
       </TextField>
       <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
         {detailsField(
@@ -252,10 +298,11 @@ function ManualForm({ projectId, canEdit }) {
         )}
       </Stack>
       {detailsField("summary", "What changed (optional)", 240)}
-      {detailsField("url", "Change link (HTTPS, optional)", 240)}
+      {detailsField("url", "Change link (optional)", 240)}
       {!validURL() && (
         <Typography variant="s1" color="error.main">
-          Use an HTTPS link without credentials, query parameters or fragments.
+          Use a web link (http or https) without credentials, query parameters
+          or fragments.
         </Typography>
       )}
       <Box>
@@ -516,6 +563,9 @@ RecordedChanges.propTypes = {
 
 // How to record each release from CI: the call in both shells, and which
 // time to send with it.
+// A copied command says so, as the design's toast does.
+const copied = () => enqueueSnackbar("Command copied", { variant: "success" });
+
 function CiSection({ id, snippets }) {
   return (
     <Stack gap={2} id={id}>
@@ -533,11 +583,13 @@ function CiSection({ id, snippets }) {
         code={snippets.shell}
         label="Shell (curl)"
         ariaLabel="Copy the shell example"
+        onCopy={copied}
       />
       <CodeBlock
         code={snippets.powershell}
         label="PowerShell"
         ariaLabel="Copy the PowerShell example"
+        onCopy={copied}
       />
 
       <Heading>When it went out</Heading>
@@ -562,16 +614,19 @@ function CiSection({ id, snippets }) {
         code={COMMIT_TIME_SHELL}
         label="Shell: commit time"
         ariaLabel="Copy the shell commit time"
+        onCopy={copied}
       />
       <CodeBlock
         code={COMMIT_TIME_POWERSHELL}
         label="PowerShell: commit time"
         ariaLabel="Copy the PowerShell commit time"
+        onCopy={copied}
       />
       <Body>
         A rollback is a new release: add a new marker named for the version you
         rolled back to, at the rollback&apos;s own pipeline time, with metadata
-        kind_note set to &quot;rollback&quot;.
+        kind_note set to &quot;rollback&quot;. The examples send it when
+        KIND_NOTE is set to rollback.
       </Body>
     </Stack>
   );

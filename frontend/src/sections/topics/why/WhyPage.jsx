@@ -1640,7 +1640,9 @@ export default function WhyPage() {
           explanation={explanation}
           sources={sources}
           worse={worse}
-          marked={markable && marked}
+          // A change marked as expected says so on the chart, whatever the
+          // page offers now.
+          marked={marked}
           openLane={
             selectedSource?.lane ?? (markerFrom === "chip" ? "agent" : null)
           }

@@ -4719,8 +4719,9 @@ export function markerShellSnippet({ baseUrl, projectId, workspaceId }) {
     : `"\${FI_BASE_URL}${MARKERS_PATH}"`;
   return [
     "# Set VERSION to the release's name and AT to when it went out.",
-    `BODY=$(jq -nc --arg project_id ${shellQuote(projectId)} --arg name "$VERSION" --arg at "$AT" \\`,
-    "  '{project_id: $project_id, name: $name, at: $at}')",
+    "# For a rollback, also set KIND_NOTE=rollback.",
+    `BODY=$(jq -nc --arg project_id ${shellQuote(projectId)} --arg name "$VERSION" --arg at "$AT" --arg kind_note "\${KIND_NOTE:-}" \\`,
+    `  '{project_id: $project_id, name: $name, at: $at} + (if $kind_note == "" then {} else {metadata: {kind_note: $kind_note}} end)')`,
     'printf \'X-Api-Key: %s\\nX-Secret-Key: %s\\n\' "$FI_API_KEY" "$FI_SECRET_KEY" |',
     `  curl -fsS -X POST ${url} \\`,
     "    -H @- \\",
@@ -4742,6 +4743,7 @@ export function markerPowerShellSnippet({ baseUrl, projectId, workspaceId }) {
     : `"$env:FI_BASE_URL${MARKERS_PATH}"`;
   return [
     "# Set $VERSION to the release's name and $AT to when it went out.",
+    '# For a rollback, also set $KIND_NOTE = "rollback".',
     "$headers = @{",
     '  "X-Api-Key" = $env:FI_API_KEY',
     '  "X-Secret-Key" = $env:FI_SECRET_KEY',
@@ -4749,7 +4751,7 @@ export function markerPowerShellSnippet({ baseUrl, projectId, workspaceId }) {
       ? [`  "X-Workspace-Id" = ${powerShellQuote(workspaceId)}`]
       : []),
     "}",
-    `$body = @{ project_id = ${powerShellQuote(projectId)}; name = $VERSION; at = $AT } | ConvertTo-Json`,
+    `$body = @{ project_id = ${powerShellQuote(projectId)}; name = $VERSION; at = $AT } + $(if ($KIND_NOTE) { @{ metadata = @{ kind_note = $KIND_NOTE } } } else { @{} }) | ConvertTo-Json`,
     `Invoke-RestMethod -Method Post -Uri ${url} -Headers $headers -ContentType "application/json" -Body $body -MaximumRedirection 0 -ErrorAction Stop`,
   ].join("\n");
 }

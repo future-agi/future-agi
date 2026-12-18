@@ -191,13 +191,13 @@ def _version_events(project, configs, start, end) -> list[dict]:
             version_number__lt=row["version_number"],
         )
     earlier = versions.filter(below)
-    counts = (
+    counts = dict(
         earlier.order_by()
         .values("eval_template_id")
         .annotate(n=Count("id"))
         .values_list("eval_template_id", "n")
     )
-    single = [template_id for template_id, n in counts if n == 1]
+    single = [template_id for template_id, n in counts.items() if n == 1]
     alone = earlier.filter(eval_template_id__in=single)
     previous = {
         row["eval_template_id"]: str(row["id"])
@@ -206,6 +206,10 @@ def _version_events(project, configs, start, end) -> list[dict]:
     found: list[dict] = []
     for version in made:
         template_id, new = version["eval_template_id"], str(version["id"])
+        if not counts.get(template_id):
+            # A template's first version: a new eval, not a change to how
+            # anything was scored.
+            continue
         number = version["version_number"]
         for config in by_template[template_id]:
             found.append(
