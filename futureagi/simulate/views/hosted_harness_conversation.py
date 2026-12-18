@@ -32,6 +32,7 @@ from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationWorkspaceResponseSerializer,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.throttles import HarnessConversationEventsThrottle
 from simulate.services.hosted_harness_conversation import (
     append_provider_transcript,
     conversation_overview,
@@ -92,7 +93,11 @@ class HostedHarnessConversationViewSet(viewsets.ViewSet):
         responses={200: HarnessConversationEventAckSerializer},
         reject_unknown_fields=True,
     )
-    @action(detail=True, methods=["post"])
+    @action(
+        detail=True,
+        methods=["post"],
+        throttle_classes=[HarnessConversationEventsThrottle],
+    )
     def events(self, request, pk=None):
         for event in request.validated_data["events"]:
             if str(event["conversation_id"]) != str(self._conversation.id):
