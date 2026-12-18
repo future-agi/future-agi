@@ -38,7 +38,6 @@ from integrations.services.credentials import EncryptionKeyNotConfigured
 from mcp_server import mcp_app
 from tfc.management.commands.reconcile_oss_upgrade_data import (
     reconcile_all,
-    reconcile_org_api_keys,
 )
 from tracer.services.collector_ingest import (
     get_or_create_export_credentials,
@@ -773,34 +772,41 @@ class TestOrgApiKeyBackfillAndRollbackCommand:
 SEAL_MIGRATION = ("accounts", "0044_orgapikey_seal_secret_key")
 
 
-def _unapply_seal_migration():
+def _prepare_seal_migration():
+    """The seal migration and the project state it starts from. Read only."""
+    executor = MigrationExecutor(connection)
+    migration = executor.loader.graph.nodes[SEAL_MIGRATION]
+    before = executor.loader.project_state(SEAL_MIGRATION, at_end=False)
+    return before, migration
+
+
+def _unapply_seal_migration(before, migration):
     """Reverse the migration that adds the seal columns, and only that one.
 
     ``migrate accounts 0043`` would also undo every migration that came after
     it, in every app, which takes over twenty minutes on a full schema and has
     killed a CI worker. What this test needs is the columns gone, so it runs
     that one migration's reverse and leaves the others recorded as applied."""
-    executor = MigrationExecutor(connection)
-    migration = executor.loader.graph.nodes[SEAL_MIGRATION]
-    before = executor.loader.project_state(SEAL_MIGRATION, at_end=False)
-    executor.unapply_migration(before, migration)
-    return before, migration
+    MigrationExecutor(connection).unapply_migration(before, migration)
 
 
 def _reapply_seal_migration(before, migration):
-    MigrationExecutor(connection).apply_migration(before, migration)
+    """Put the migration back, whatever state a failed reverse left behind: add
+    the columns only when they are gone, and record it only when it is not."""
+    executor = MigrationExecutor(connection)
+    if not seal_columns_present():
+        executor.apply_migration(before, migration)
+    elif SEAL_MIGRATION not in executor.loader.applied_migrations:
+        executor.apply_migration(before, migration, fake=True)
 
 
 def _unapplied_migrations():
-    """What is still to apply to reach every app's latest migration. The tests
-    that run next on this database need it empty."""
+    """Migrations of the graph that are not recorded as applied. The tests that
+    run next on this database need it empty."""
     executor = MigrationExecutor(connection)
-    return [
-        (migration.app_label, migration.name)
-        for migration, _backwards in executor.migration_plan(
-            executor.loader.graph.leaf_nodes()
-        )
-    ]
+    return sorted(
+        set(executor.loader.graph.nodes) - set(executor.loader.applied_migrations)
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -821,13 +827,15 @@ def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
     assert _raw_secret_row(key.id)[0] == plain
 
     monkeypatch.setenv("FI_UPGRADE_RECONCILE_PHASE", "all")
-    monkeypatch.setenv("FI_SKIP_CH25_MIGRATION", "1")
     assert _unapplied_migrations() == []
-    before, migration = _unapply_seal_migration()
+    before, migration = _prepare_seal_migration()
     try:
+        _unapply_seal_migration(before, migration)
+        assert _unapplied_migrations() == [SEAL_MIGRATION]
         assert not seal_columns_present()
-        skipped = reconcile_org_api_keys()
-        assert skipped == {
+        summary = reconcile_all()
+        assert summary["phase"] == "all"
+        assert summary["org_api_keys"] == {
             "sealed": 0,
             "updated": 0,
             "status": "skipped_schema_not_migrated",
@@ -843,3 +851,4 @@ def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
         key.delete()
         assert seal_columns_present()
         assert _unapplied_migrations() == []
+        MigrationExecutor(connection).loader.check_consistent_history(connection)
