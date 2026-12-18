@@ -1765,7 +1765,9 @@ class CallExecutionV3DetailView(APIView):
         lightweight_call = _call_for_request(request, call_execution_id)
         etag = _call_detail_etag(lightweight_call)
         cache_headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
-        if _if_none_match_matches(request.META.get("HTTP_IF_NONE_MATCH"), etag):
+        if _if_none_match_matches(
+            (getattr(request, "META", None) or {}).get("HTTP_IF_NONE_MATCH"), etag
+        ):
             return Response(status=status.HTTP_304_NOT_MODIFIED, headers=cache_headers)
         call = _call_for_request(
             request,

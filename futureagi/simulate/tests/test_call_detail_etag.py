@@ -117,3 +117,25 @@ class CallDetailETagTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response["ETag"].startswith('W/"'))
         mock_build.assert_called_once()
+
+    def test_get_with_request_missing_meta_attribute_returns_200(self) -> None:
+        ts = datetime(2026, 12, 18, 6, 0, 0, tzinfo=UTC)
+        call = _make_call(updated_at=ts)
+        stub_request = SimpleNamespace(
+            user=SimpleNamespace(is_authenticated=True),
+        )
+        mock_build = MagicMock(return_value={"id": call.id, "status": call.status})
+        with (
+            patch("simulate.views.run_results_v3._call_for_request", return_value=call),
+            patch(
+                "simulate.views.run_results_v3.build_call_execution_detail", mock_build
+            ),
+        ):
+            response = CallExecutionV3DetailView().get(
+                stub_request, call_execution_id=call.id
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response["ETag"].startswith('W/"'))
+        self.assertEqual(response["Cache-Control"], "private, no-cache")
+        mock_build.assert_called_once()
