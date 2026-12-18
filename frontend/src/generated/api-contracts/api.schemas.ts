@@ -3056,6 +3056,14 @@ export interface AgentccAPIKeyApi {
   readonly updated_at?: string;
 }
 
+export type APIKeyBulkItemApiKeyType =
+  (typeof APIKeyBulkItemApiKeyType)[keyof typeof APIKeyBulkItemApiKeyType];
+
+export const APIKeyBulkItemApiKeyType = {
+  byok: "byok",
+  internal: "internal",
+} as const;
+
 export type APIKeyBulkItemApiMetadataEnforcement =
   (typeof APIKeyBulkItemApiMetadataEnforcement)[keyof typeof APIKeyBulkItemApiMetadataEnforcement];
 
@@ -3068,6 +3076,7 @@ export const APIKeyBulkItemApiMetadataEnforcement = {
 export type APIKeyBulkItemApiMetadata = { [key: string]: string };
 
 export interface APIKeyBulkItemApi {
+  key_type?: APIKeyBulkItemApiKeyType;
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */

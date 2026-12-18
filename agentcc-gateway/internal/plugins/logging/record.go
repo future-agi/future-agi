@@ -101,6 +101,7 @@ type TraceRecord struct {
 	StatusCode         int    `json:"status_code"`
 	LatencyMs          int64  `json:"latency_ms"`
 	PromptTokens       int    `json:"prompt_tokens"`
+	CachedPromptTokens int    `json:"cached_prompt_tokens,omitempty"`
 	CompletionTokens   int    `json:"completion_tokens"`
 	TotalTokens        int    `json:"total_tokens"`
 	FinishReason       string `json:"finish_reason,omitempty"`
@@ -196,6 +197,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 	}
 	if u := answerUsage(rc); u != nil {
 		rec.PromptTokens = u.PromptTokens
+		rec.CachedPromptTokens = u.CachedTokens()
 		rec.CompletionTokens = u.CompletionTokens
 		rec.TotalTokens = u.TotalTokens
 	}

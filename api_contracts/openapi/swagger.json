@@ -166810,6 +166810,14 @@
             ],
             "type": "object",
             "properties": {
+                "key_type": {
+                    "title": "Key type",
+                    "type": "string",
+                    "enum": [
+                        "byok",
+                        "internal"
+                    ]
+                },
                 "id": {
                     "title": "Id",
                     "type": "string",

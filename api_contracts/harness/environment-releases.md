@@ -959,7 +959,7 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
 
 | Route | Request | Response |
 |---|---|---|
-| `GET harness-releases/` | | `{results: [{id, digest, name, system, parent: {digest, name} or null, derived_from: {digest, name or null} or null (a designed release's template, §7.9), provenance: [{target, document, part, sha256, rows?, replaced}] (§7.9), tools: [{name, description, mutates_state}], policy: {parameters: [{name, type, default, allowed}], agent_rules: [{id, text}]}, suites: [{id, digest, name, scenario_count, origins: {base, specialized, custom}, policy_profile}], catalogue}]}`; system releases and the organization's own, the newest of each name; an earlier one stays usable by what was made from it. `catalogue` is `{title, summary, channel, records, apps, example_requests}` or `null` |
+| `GET harness-releases/` | | `{results: [{id, digest, name, system, parent: {digest, name} or null, derived_from: {digest, name or null} or null (a designed release's template, §7.9), provenance: [{target, document, part, sha256, rows?, replaced}] (§7.9), tools: [{name, description, mutates_state}], policy: {parameters: [{name, type, default, allowed}], agent_rules: [{id, text}]}, suites: [{id, digest, name, scenario_count, origins: {base, specialized, custom}, policy_profile}], catalogue}]}`; system releases, the caller workspace's own releases, and organization-wide releases (those with `workspace = null`, and those published to the organization with their suites sealed in the same workspace), the newest of each name; an earlier one stays usable by what was made from it. `catalogue` is `{title, summary, channel, records, apps, example_requests}` or `null` |
 | `POST harness-releases/fit/` | `{suite_id, agent_version_id, pairing?, progress_id?}`; `progress_id` (an id the page makes: a UUID, else up to 64 letters, digits, `-` or `_`) lets the page read the fit's steps while it runs; `pairing` (environment tool to agent tool or `null`) is the person's edits over the suggestion, 400 `pairing_invalid` when one names no real pair | `{agent: {name, version}, agent_tools, rows: [{world, agent, kind: "matched", "mapped" or "missing"}], platform_actions, total, unmeasured: [{key, title}]}`; nothing is built, but a Viewer is refused as on any other `POST`; 409 `agent_tools_unavailable` |
 | `GET harness-releases/fit/progress/{progress_id}/` | the `progress_id` a fit was asked with | `{steps: [{key: "agent", "map" or "count", label, state: "pending", "running", "done", "skipped" or "failed", detail}], done, total, current, failed}`: where that fit has got, `detail` saying what a step found or why it failed; every step is pending until the fit starts, and the steps are kept 10 minutes |
 | `POST harness-adaptations/` | `{suite_id, agent_version_id, agent?, name, idempotency_key, parallelism?, pairing?, mode?}` (the key in the body; `parallelism` is the composition's, §7.3; `pairing` as in `fit/`; `mode` `review` or `run`, §7.5); `agent` as in a hosted job (`connector` `retell_chat`, `retell` or `vapi`, `mode: "provider_import"`, `config`, `secret_refs`), reaching the version's own provider agent (409 `agent_connection_mismatch`), and the version's own connection when left out; a code agent takes none and is reached through its own code (§7.5, Code agents); the agent definition's type must match the connector's modality (400 `agent_modality_mismatch`) | 202, the job (`HarnessJobReadSerializer`); the UI follows it like any harness job |
@@ -1089,8 +1089,8 @@ authored environments.
 A design is a hosted job in which the environment's builder designs a new
 environment from a person's requirements, optionally starting from a root
 release (a template) and their uploaded documents, and seals it into an
-environment release and base suite that belong to the organization. Both are
-registered like any release (§7.2) with `organization` set, never as system
+environment release and base suite scoped to the design's workspace (or organization-wide when `workspace` is `null`). Both are
+registered like any release (§7.2) with `organization` and `workspace` set, never as system
 releases. A sealed design is then used like a prebuilt environment: adaptation
 (§7.5), our hosted agent (§6.4) or another design. A design never writes or
 changes an agent, and it is never adapted automatically.
@@ -1174,7 +1174,7 @@ up, like any authoring job.
 
 
 **Publishing a design as a prebuilt environment.** A design's releases belong to its
-organization. To offer one to every organization, an operator runs
+workspace (or organization-wide when `workspace` is `null`). To offer one to every organization, an operator runs
 `register_harness_release --from-design <job id>`, which takes the archives the design
 registered, recomputes both digests, checks every file and registers them again as system
 releases. A design never publishes itself. The release list (§7.6) shows only the newest

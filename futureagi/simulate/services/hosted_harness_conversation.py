@@ -1525,7 +1525,12 @@ def ingest_conversation_events(
                 state=HostedHarnessConversationMessage.State.QUEUED,
             ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
         for event in events:
-            _ingest_event(conversation, event, chat_only=lease.attempt_id is None)
+            _ingest_event(
+                conversation,
+                event,
+                chat_only=lease.attempt_id is None,
+                lease_scope=f"lease:{lease.id}:{lease.fence_hash}",
+            )
         lease.command_watermark = max(
             lease.command_watermark, conversation.command_acked_through
         )
@@ -1564,6 +1569,7 @@ def _ingest_event(
     event: dict[str, Any],
     *,
     chat_only: bool = False,
+    lease_scope: str = "",
 ) -> None:
     canonical = {key: value for key, value in event.items() if key != "digest"}
     if canonical_digest(canonical) != event["digest"]:
@@ -1642,7 +1648,12 @@ def _ingest_event(
 
         # A turn in a chat sandbox of its own: no attempt's ledger covers its spend.
         transaction.on_commit(
-            partial(bill_builder_turn, str(conversation.id), event.get("payload") or {})
+            partial(
+                bill_builder_turn,
+                str(conversation.id),
+                event.get("payload") or {},
+                lease_scope=lease_scope,
+            )
         )
     _project_event(conversation, event)
 

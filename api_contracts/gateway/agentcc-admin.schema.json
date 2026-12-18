@@ -4921,6 +4921,13 @@
         "key_hash"
       ],
       "properties": {
+        "key_type": {
+          "type": "string",
+          "enum": [
+            "byok",
+            "internal"
+          ]
+        },
         "metadata_enforcement": {
           "type": "string",
           "enum": [

@@ -11238,7 +11238,10 @@ def _chat_document(monkeypatch, events=None, source=None):
     )
     monkeypatch.setattr(
         f"{_GATEWAY}.issue_conversation_capability",
-        lambda *_a, **_k: SimpleNamespace(document={"conversation": "x"}),
+        lambda *_a, **_k: SimpleNamespace(
+            document={"conversation": "x"},
+            lease=SimpleNamespace(id=uuid.uuid4(), fence_hash="test-lease-fence"),
+        ),
     )
     monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", lambda: {})
     monkeypatch.setattr(
@@ -14630,7 +14633,10 @@ def test_website_job_chat_sandbox_skips_source_acquirer_and_uses_provider_only_e
     )
     monkeypatch.setattr(
         f"{_GATEWAY}.issue_conversation_capability",
-        lambda *_a, **_k: SimpleNamespace(document={"conversation": "x"}),
+        lambda *_a, **_k: SimpleNamespace(
+            document={"conversation": "x"},
+            lease=SimpleNamespace(id=uuid.uuid4(), fence_hash="test-lease-fence"),
+        ),
     )
     monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", lambda: {})
     monkeypatch.setattr(

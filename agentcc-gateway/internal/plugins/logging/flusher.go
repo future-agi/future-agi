@@ -142,6 +142,7 @@ type logEntry struct {
 	ResolvedModel      string            `json:"resolved_model,omitempty"`
 	Provider           string            `json:"provider"`
 	PromptTokens       int               `json:"prompt_tokens"`
+	CachedPromptTokens int               `json:"cached_prompt_tokens,omitempty"`
 	CompletionTokens   int               `json:"completion_tokens"`
 	TotalTokens        int               `json:"total_tokens"`
 	StatusCode         int               `json:"status_code"`
@@ -805,6 +806,7 @@ func buildLogEntryV1(rec TraceRecord) logEntry {
 		ResolvedModel:      rec.ResolvedModel,
 		Provider:           rec.Provider,
 		PromptTokens:       rec.PromptTokens,
+		CachedPromptTokens: rec.CachedPromptTokens,
 		CompletionTokens:   rec.CompletionTokens,
 		TotalTokens:        rec.TotalTokens,
 		StatusCode:         rec.StatusCode,

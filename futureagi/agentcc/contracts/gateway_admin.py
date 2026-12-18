@@ -1344,6 +1344,7 @@ class KeyListResponse(GatewayAdminContractModel):
 
 
 class SyncedKey(GatewayAdminContractModel):
+    key_type: Literal["byok", "internal"] | None = Field(None, validation_alias=AliasChoices('key_type', 'keyType'))
     metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     id: str
     name: str | None = None

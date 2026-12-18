@@ -656,6 +656,16 @@ func main() {
 	// remembered until the normal shutdown path owns the connected clients.
 	lifetime, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stopSignals()
+	if redisClient != nil && cfg.ControlPlane.URL != "" && cfg.ControlPlane.WebhookSecret != "" {
+		authoring := loggingplugin.NewAuthoringOutbox(redisClient.Redis(), redisPrefix,
+			loggingplugin.FormatLogsWebhookURL(cfg.ControlPlane.URL), cfg.ControlPlane.WebhookSecret)
+		loggingPlugin.SetAuthoringOutbox(authoring)
+		if metricsRegistry != nil {
+			metricsRegistry.SetCollector("authoring_outbox", authoring.Metrics)
+		}
+		go authoring.Run(lifetime)
+	}
+
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })

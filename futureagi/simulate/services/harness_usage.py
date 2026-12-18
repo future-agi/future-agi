@@ -1570,7 +1570,17 @@ def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | No
     if not counts["tokens_in"] and not counts["tokens_out"]:
         return None
 
-    stage = str(item.get("stage") or "").strip()
+    stage = item.get("stage")
+    raw_models = item.get("models")
+    if (
+        not isinstance(stage, str)
+        or not isinstance(raw_models, list)
+        or not all(isinstance(model, str) for model in raw_models)
+    ):
+        raise HostedHarnessError(
+            "authoring_usage_invalid", "Invalid authoring stage or models."
+        )
+    stage = stage.strip()
     models = sorted(
         {
             str(model).strip()
@@ -1612,25 +1622,108 @@ def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | No
             "authoring_model_unpriced",
             f"Authoring model {model!r} is absent from the platform pricing catalog.",
         )
+    credits = rl_environment_credits_for_usd(cost["total_cost"])
+    if not all(
+        math.isfinite(value) and value >= 0 for value in (cost["total_cost"], credits)
+    ):
+        raise HostedHarnessError(
+            "authoring_usage_invalid",
+            "Authoring prices must be finite and non-negative.",
+        )
     return {
         "stage": stage,
         "model": model,
         **counts,
         "cost_usd": cost["total_cost"],
-        "credits": rl_environment_credits_for_usd(cost["total_cost"]),
+        "credits": credits,
         "pricing_source": cost["pricing_source"],
     }
+
+
+def priced_authoring_records(
+    spend: dict, at: datetime | None = None
+) -> tuple[list[dict], list[dict]]:
+    """Price independent stages; one unreadable stage cannot erase its siblings.
+
+    Repeated names represent snapshots of the same stage, not additional work.
+    Keep the most expensive snapshot so replay emits exactly one event per name.
+    Errors contain only indices and codes, never guest values or model responses.
+    Stages are priced at ``at`` (see ``_authoring_stage_record``).
+    """
+    records: dict[str, dict] = {}
+    errors = []
+    stages = spend.get("stages") or []
+    if not isinstance(stages, list):
+        return [], [{"code": "authoring_usage_invalid"}]
+    for index, item in enumerate(stages):
+        try:
+            if not isinstance(item, dict):
+                raise HostedHarnessError(
+                    "authoring_usage_invalid", "Invalid authoring stage."
+                )
+            record = _authoring_stage_record(item, at=at)
+        except (
+            HostedHarnessError,
+            TypeError,
+            ValueError,
+            OverflowError,
+            RecursionError,
+        ) as exc:
+            errors.append(
+                {
+                    "index": index,
+                    "code": getattr(exc, "code", "authoring_usage_invalid"),
+                }
+            )
+            continue
+        if record is None:
+            continue
+        old = records.get(record["stage"])
+        if old is not None:
+            errors.append({"index": index, "code": "authoring_stage_repeated"})
+        if old is None or (record["credits"], record["cost_usd"]) > (
+            old["credits"],
+            old["cost_usd"],
+        ):
+            records[record["stage"]] = record
+    return list(records.values()), errors
+
+
+def authoring_ledger_rank(spend: dict) -> tuple[int, float]:
+    """Order ledger snapshots by the stage tokens they report, then by guest total.
+
+    Pricing-free on purpose: the poll calls this on every read, and it must not read the
+    billing configuration (or need ``ee``). Within one process a ledger's token counts only
+    grow, so fewer tokens means a restarted process; a guest total cannot outrank tokens.
+    Only well-formed counts are summed, so one malformed stage cannot inflate the rank.
+    """
+    tokens = 0
+    stages = spend.get("stages") if isinstance(spend, dict) else None
+    for item in stages if isinstance(stages, list) else ():
+        if not isinstance(item, dict):
+            continue
+        for field in ("tokens_in", "tokens_out"):
+            value = item.get(field, 0)
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                tokens += value
+    try:
+        total = float(spend.get("total_usd") or 0) if isinstance(spend, dict) else 0.0
+    except (TypeError, ValueError, OverflowError):
+        total = 0.0
+    return tokens, total if math.isfinite(total) and total >= 0 else 0.0
 
 
 def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -> None:
     """Price sealed authoring stages on the platform and persist replay evidence."""
     if is_oss():
         return
-    records = [
-        record
-        for item in spend.get("stages") or []
-        if (record := _authoring_stage_record(item, at=attempt.created_at)) is not None
-    ]
+    records, errors = priced_authoring_records(spend, at=attempt.created_at)
+    if errors:
+        logger.warning(
+            "Authoring stages could not be priced attempt=%s errors=%s",
+            attempt.id,
+            errors,
+        )
     if not records:
         if float(spend.get("total_usd") or 0.0) > 0:
             # Spent but not priceable (no stage reported tokens): billing nothing must not be quiet.
@@ -1640,16 +1733,12 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
                 spend.get("total_usd"),
             )
         return
-    stages = [item["stage"] for item in records]
-    if len(stages) != len(set(stages)):
-        raise HostedHarnessError(
-            "authoring_usage_invalid",
-            "Authoring usage stages must have unique names.",
-        )
     report = {
         "schema_version": "futureagi.harness-authoring-usage.v1",
         "records": records,
     }
+    if errors:
+        report["unpriced_stages"] = errors
     with transaction.atomic():
         current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
             id=attempt.id
@@ -2098,6 +2187,19 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
     if report is not None:
         emit_harness_usage(current, report)
     flush_pending_sandbox_runtime_events(current.id)
+    from simulate.services.harness_authoring_meter import (
+        audit_guest_spend,
+        replay_requests,
+        scope_is_metered,
+    )
+
+    # Only this attempt's own key: a chat lease bound with attempt=current must not
+    # drop the ledger bill of an attempt launched before metering.
+    metered = scope_is_metered(f"attempt:{current.id}")
+    if metered:
+        replay_requests(attempt_id=current.id)
+        if current.cleanup_verified_at is not None:
+            audit_guest_spend(current)
     # Defer authoring usage only while a failed attempt is still in-flight (before
     # cleanup_verified_at) and awaiting attribution; once settled, never drop billing.
     authoring_deferred = (
@@ -2109,7 +2211,7 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
         and getattr(current, "failure_attribution", None) is None
         and current.cleanup_verified_at is None
     )
-    if not metadata.get("simulation_only") and not authoring_deferred:
+    if not metered and not metadata.get("simulation_only") and not authoring_deferred:
         authoring = current.authoring_usage_report
         if authoring is None:
             authoring = (metadata.get(_AUTHORING_REPORT_KEY) or {}).get(str(current.id))
@@ -2134,7 +2236,9 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
 BUILDER_TURN_STAGE = "builder-turn"
 
 
-def bill_builder_turn(conversation_id: str, payload: dict) -> None:
+def bill_builder_turn(
+    conversation_id: str, payload: dict, *, lease_scope: str = ""
+) -> None:
     """Bill a builder chat turn run outside any attempt, priced as a build stage is.
 
     Such a turn runs in a chat sandbox of its own, so no attempt's ledger covers it. Every
@@ -2167,6 +2271,12 @@ def bill_builder_turn(conversation_id: str, payload: dict) -> None:
         if not entry:
             return
         job = command.conversation.job
+        from simulate.services.harness_authoring_meter import scope_is_metered
+
+        # The gateway meters a turn run under a scoped authoring key; only the key of
+        # the lease that ran this turn decides, not some other chat on the same job.
+        if lease_scope and scope_is_metered(lease_scope):
+            return
         with transaction.atomic():
             turn, created = (
                 HostedHarnessBuilderTurnUsage.no_workspace_objects.get_or_create(
@@ -2694,6 +2804,17 @@ def harness_consumption(
         else (metadata.get("harness_spend") or {}).get("attempts") or {}
     )
     attempts = {str(attempt.id): attempt for attempt in job.attempts.all()}
+    from simulate.services.harness_authoring_meter import consumption_for
+
+    metered_ids, meter_credits = consumption_for(job.id)
+    authoring_spend = {
+        number: spend
+        for number, spend in authoring_spend.items()
+        if not any(
+            str(attempt.attempt_number) == number and attempt_id in metered_ids
+            for attempt_id, attempt in attempts.items()
+        )
+    }
     reports = {
         attempt_id: (
             attempt.usage_report
@@ -2710,7 +2831,8 @@ def harness_consumption(
             else legacy_authoring_reports.get(attempt_id)
         )
         for attempt_id, attempt in attempts.items()
-        if not metadata.get("simulation_only")
+        if attempt_id not in metered_ids
+        and not metadata.get("simulation_only")
         and (
             attempt.authoring_usage_report is not None
             or attempt_id in legacy_authoring_reports
@@ -2737,6 +2859,8 @@ def harness_consumption(
         and not runtimes
         and not authoring_spend
         and turn_credits is None
+        and meter_credits is None
+        and not metered_ids
     ):
         return None
 
@@ -2784,26 +2908,23 @@ def harness_consumption(
         for report in authoring_reports.values()
         for record in report["records"]
     )
-    consumption["ai_credits"] = (turn_credits or 0) + authored_credits
+    consumption["ai_credits"] = (
+        (turn_credits or 0) + authored_credits + (meter_credits or 0)
+    )
     authoring_estimate_unavailable = False
     if authoring_spend and not is_oss():
-        try:
-            for attempt_id, attempt in attempts.items():
-                if attempt_id in authoring_reports:
-                    continue
-                spend = authoring_spend.get(str(attempt.attempt_number)) or {}
-                for stage in spend.get("stages") or []:
-                    record = _authoring_stage_record(stage, at=attempt.created_at)
-                    if record is not None:
-                        consumption["ai_credits"] += record["credits"]
-        except HostedHarnessError:
-            logger.warning(
-                "Authoring credit estimate unavailable for job %s",
-                job.id,
-                exc_info=True,
-            )
-            authoring_estimate_unavailable = True
-    if authoring_estimate_unavailable:
+        for attempt_id, attempt in attempts.items():
+            if attempt_id in authoring_reports:
+                continue
+            spend = authoring_spend.get(str(attempt.attempt_number)) or {}
+            records, errors = priced_authoring_records(spend, at=attempt.created_at)
+            consumption["ai_credits"] += sum(record["credits"] for record in records)
+            if errors:
+                logger.warning(
+                    "Authoring credit estimate unavailable for job %s", job.id
+                )
+                authoring_estimate_unavailable = True
+    if authoring_estimate_unavailable or (metered_ids and meter_credits is None):
         consumption["ai_credits"] = None
     consumption["sandbox_seconds"] = sum(
         observation.get("seconds", 0.0)

@@ -5743,6 +5743,7 @@ export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(
     zod.object({
+      key_type: zod.enum(["byok", "internal"]).optional(),
       id: zod.string().min(1),
       name: zod.string().min(1),
       owner: zod.string(),

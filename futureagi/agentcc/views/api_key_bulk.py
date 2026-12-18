@@ -17,6 +17,7 @@ from agentcc.services.auth_bridge import (
     _live_keys,
     gateway_key_payload,
 )
+from agentcc.services.gateway_extensions import extra_gateway_keys
 from tfc.routers import force_primary
 from tfc.utils.general_methods import GeneralMethods
 
@@ -111,6 +112,14 @@ class APIKeyBulkView(APIView):
                     if row["key_hash"]
                 ]
                 complete = all(row["key_hash"] for row in page_rows)
+
+            if not has_more:
+                # Keys other apps issue (registered in their AppConfig.ready) go on
+                # the last page. A source that fails is left out alone, and the pull
+                # is then not complete, so the gateway keeps the keys it holds.
+                extra, extra_complete = extra_gateway_keys()
+                result.extend(extra)
+                complete = complete and extra_complete
 
             response = self._gm.success_response(result)
             if has_more:

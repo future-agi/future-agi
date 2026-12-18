@@ -272,6 +272,9 @@ def gateway_key_payload(key):
     created_at = getattr(key, "created_at", None)
     return {
         "id": key.gateway_key_id,
+        # Customer keys are BYOK; only platform-issued keys (registered key sources,
+        # see gateway_extensions) are internal.
+        "key_type": "byok",
         "name": key.name,
         "owner": key.owner,
         "key_hash": key.key_hash,

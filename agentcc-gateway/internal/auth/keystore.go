@@ -977,6 +977,7 @@ type SyncedKey struct {
 	Metadata            map[string]string
 	CreatedAt           *time.Time
 	ExpiresAt           *time.Time
+	KeyType             string
 }
 
 // SyncedKeyFromContract checks and converts a key as the control plane sends
@@ -1025,6 +1026,15 @@ func SyncedKeyFromContract(k *gatewayadmin.SyncedKey) (SyncedKey, error) {
 		}
 		key.ExpiresAt = &t
 	}
+	if k.KeyType != nil {
+		key.KeyType = *k.KeyType
+	}
+	if key.KeyType != "" && key.KeyType != "byok" && key.KeyType != "internal" {
+		return SyncedKey{}, errors.New("unsupported key type")
+	}
+	if key.KeyType == "internal" && (!strings.HasPrefix(key.ID, "harness_authoring_") || key.ExpiresAt == nil || len(key.Models) == 0) {
+		return SyncedKey{}, errors.New("internal imports require an expiring, model-scoped authoring key")
+	}
 	return key, nil
 }
 
@@ -1044,6 +1054,10 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 	if sk.CreatedAt != nil && !sk.CreatedAt.IsZero() {
 		createdAt = *sk.CreatedAt
 	}
+	keyType := "byok"
+	if sk.KeyType == "internal" {
+		keyType = "internal"
+	}
 	return &APIKey{
 		ID:                  id,
 		KeyHash:             sk.KeyHash,
@@ -1051,7 +1065,7 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 		Name:                sk.Name,
 		Owner:               sk.Owner,
 		Status:              "active",
-		KeyType:             "byok",
+		KeyType:             keyType,
 		Source:              "sync",
 		AllowedModels:       sk.Models,
 		AllowedProviders:    sk.Providers,
