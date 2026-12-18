@@ -28,7 +28,6 @@ import { MY_CONNECTIONS_QUERY_KEY } from "./useMyConnections";
 import { recordAppliedCatalogAdd } from "./useAppliedCatalogReadiness";
 import { withOAuthSwitchRead } from "./useMCPSwitch";
 import { mcpSwitch } from "../mcp-turn-on";
-import { enrichFallbackCatalogApp } from "../managed-pricing";
 import { registerCatalogHostSelectors } from "../tool-router-client";
 
 // The connector catalog API and the MCP credential vault. The
@@ -53,7 +52,7 @@ async function fetchCatalog({ onPartial, signal } = {}) {
   if (signal?.aborted) {
     return { apps: [], catalog: first.catalog || null };
   }
-  const apps = [...(first.results || []).map(enrichFallbackCatalogApp)];
+  const apps = [...(first.results || [])];
   let catalog = first.catalog || null;
   registerCatalogHostSelectors(apps);
 
@@ -81,7 +80,7 @@ async function fetchCatalog({ onPartial, signal } = {}) {
       const responses = await Promise.all(batch.map((p) => fetchPage(p)));
       if (signal?.aborted) break;
       for (const data of responses) {
-        const pageApps = (data.results || []).map(enrichFallbackCatalogApp);
+        const pageApps = data.results || [];
         apps.push(...pageApps);
         registerCatalogHostSelectors(pageApps);
         catalog = data.catalog || catalog;
@@ -98,7 +97,7 @@ async function fetchCatalog({ onPartial, signal } = {}) {
     if (signal?.aborted) break;
     const data = await fetchPage(page);
     if (signal?.aborted) break;
-    const pageApps = (data.results || []).map(enrichFallbackCatalogApp);
+    const pageApps = data.results || [];
     apps.push(...pageApps);
     registerCatalogHostSelectors(pageApps);
     catalog = data.catalog || catalog;
@@ -226,7 +225,7 @@ export function useConnectorCatalogSearch({
       const config = { params: { limit: PAGE_SIZE, page: 1, q: debounced } };
       if (signal) config.signal = signal;
       const { data } = await axios.get(endpoints.gateway.connectorCatalog, config);
-      const apps = (data.results || []).map(enrichFallbackCatalogApp);
+      const apps = data.results || [];
       registerCatalogHostSelectors(apps);
       return { apps, catalog: data.catalog || null };
     },

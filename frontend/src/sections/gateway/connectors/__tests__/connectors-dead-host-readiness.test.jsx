@@ -14,7 +14,7 @@ import {
   summarizeCatalogCounts,
   tierBadge,
 } from "../catalog-model";
-import { enrichFallbackCatalogApp } from "../managed-pricing";
+import { resolveManagedPricing } from "../managed-pricing";
 import {
   UNREACHABLE_HOST_REASON,
   hasUnreachableHost,
@@ -105,7 +105,7 @@ describe("connector dead-host and readiness rules", () => {
     expect(ac.providers).toHaveLength(1);
   });
 
-  it("never fabricates managed_vendor or oauth2 providers in enrichFallbackCatalogApp", () => {
+  it("never fabricates hardcoded managed pricing when backend omits managed_pricing", () => {
     const plainExa = {
       id: "exa",
       name: "Exa",
@@ -117,24 +117,23 @@ describe("connector dead-host and readiness rules", () => {
         },
       ],
     };
-    const enrichedExa = enrichFallbackCatalogApp(plainExa);
-    expect(enrichedExa.providers).toHaveLength(1);
-    expect(enrichedExa.supports_managed_instant).toBeUndefined();
+    expect(resolveManagedPricing(plainExa, plainExa.providers[0])).toBeNull();
 
-    const plainGithub = {
-      id: "github",
-      name: "GitHub",
-      default_provider: "remote-pat",
+    const managedExaNoRate = {
+      id: "exa",
+      name: "Exa",
+      default_provider: "managed",
+      supports_managed_instant: true,
       providers: [
         {
-          id: "remote-pat",
-          credential: { mode: "shared", kind: "bearer", label: "GitHub PAT" },
+          id: "managed",
+          credential: { mode: "none", kind: "managed_vendor", managed_by_platform: true },
         },
       ],
     };
-    const enrichedGithub = enrichFallbackCatalogApp(plainGithub);
-    expect(enrichedGithub.providers).toHaveLength(1);
-    expect(enrichedGithub.supports_platform_oauth).toBeUndefined();
+    expect(
+      resolveManagedPricing(managedExaNoRate, managedExaNoRate.providers[0]),
+    ).toBeNull();
   });
 
   it("hides Enable instantly on self-hosted without managed keys and aligns card badges with connectable providers", () => {
