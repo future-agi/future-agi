@@ -2199,6 +2199,12 @@ def close_session(session: RlSession) -> None:
     )
     revoke_ephemeral_sandbox_key(f"rl-session-{session.id}")
     _revoke_metering_key(session.id)
+    if (
+        session.finished_at is None
+        and getattr(session, "test_evaluation_id", None) is None
+        and str(getattr(session, "metering_gateway_key_id", "") or "")
+    ):
+        emit_interrupted_usage(session)
     if session.provider_ref:
         _schedule_sandbox_delete(session.id)
 
@@ -2209,6 +2215,23 @@ def _revoke_metering_key(session_id) -> None:
         rl_gateway_metering.revoke_session_key(session_id)
     except Exception:  # noqa: BLE001 - best-effort key revoke; sweep retries any missed keys
         logger.exception("rl_metering_key_revoke_error", session_id=str(session_id))
+
+
+def _is_session_starting(session: Any) -> bool:
+    """True when the session is still STARTING, checking the live DB row when available."""
+    if getattr(session, "state", None) == RlSession.State.STARTING:
+        return True
+    if not isinstance(session, RlSession) or not getattr(session, "id", None):
+        return False
+    try:
+        live_state = (
+            RlSession.no_workspace_objects.filter(id=session.id)
+            .values_list("state", flat=True)
+            .first()
+        )
+    except DatabaseError:
+        return False
+    return live_state == RlSession.State.STARTING
 
 
 def _provider_delete_sandbox(
@@ -2236,13 +2259,15 @@ def _provider_delete_sandbox(
     return True
 
 
-def _finalize_deleted_sandbox(session: RlSession) -> None:
+def _finalize_deleted_sandbox(session: RlSession, *, emit_usage: bool = True) -> None:
     """Record sandbox deletion and release capacity on the main thread."""
     # RL test trials explicitly decide billing on stop/retry paths (waiving
     # _PlatformFault, _Ungraded, and release_removed in rl_test_trials.py).
     if (
-        session.finished_at is None
+        emit_usage
+        and session.finished_at is None
         and getattr(session, "test_evaluation_id", None) is None
+        and not _is_session_starting(session)
     ):
         emit_interrupted_usage(session)
     deleted_at = timezone.now()
@@ -2258,13 +2283,23 @@ def _finalize_deleted_sandbox(session: RlSession) -> None:
     release_slot_by_provider_ref(session.provider_ref, reason="deleted")
 
 
-def _delete_sandbox(session_id, *, fetch_log: bool = True, wait: bool = True) -> bool:
+def _delete_sandbox(
+    session_id, *, fetch_log: bool = True, emit_usage: bool = True, wait: bool = True
+) -> bool:
     """Delete a session's sandbox and record it. A failure records nothing, so the sweep
     retries; the session's own outcome is never touched here."""
     session = RlSession.no_workspace_objects.get(id=session_id)
     if session.provider_ref:
         _PREVIEWS.pop(session.provider_ref, None)
     if not session.provider_ref or session.sandbox_deleted_at is not None:
+        if (
+            emit_usage
+            and session.finished_at is None
+            and getattr(session, "test_evaluation_id", None) is None
+            and str(getattr(session, "metering_gateway_key_id", "") or "")
+            and not _is_session_starting(session)
+        ):
+            emit_interrupted_usage(session)
         return True
     if (
         fetch_log
@@ -2283,7 +2318,7 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True, wait: bool = True) ->
         provider, session.provider_ref, session_id=session_id, wait=wait
     ):
         return False
-    _finalize_deleted_sandbox(session)
+    _finalize_deleted_sandbox(session, emit_usage=emit_usage)
     return True
 
 
@@ -2359,6 +2394,13 @@ def sweep_sessions() -> dict[str, int]:
             if session.provider_ref:
                 _PREVIEWS.pop(session.provider_ref, None)
             if not session.provider_ref or session.sandbox_deleted_at is not None:
+                if (
+                    session.finished_at is None
+                    and getattr(session, "test_evaluation_id", None) is None
+                    and str(getattr(session, "metering_gateway_key_id", "") or "")
+                    and not _is_session_starting(session)
+                ):
+                    emit_interrupted_usage(session)
                 deleted += 1
                 continue
             to_delete.append(session)
@@ -2400,9 +2442,24 @@ def sweep_sessions() -> dict[str, int]:
             if _delete_sandbox(session_id, fetch_log=False, wait=False):
                 deleted += 1
             else:
-                RlSession.no_workspace_objects.filter(id=session.id).update(
+                RlSession.no_workspace_objects.filter(id=session_id).update(
                     sandbox_delete_tried_at=timezone.now()
                 )
+    unsettled_metered = list(
+        RlSession.no_workspace_objects.filter(
+            state__in=(RlSession.State.CLOSED, RlSession.State.EXPIRED),
+            finished_at__isnull=True,
+            metering_settled_at__isnull=True,
+            test_evaluation_id__isnull=True,
+        )
+        .exclude(metering_gateway_key_id="")
+        .exclude(cancel_reason__in=_SERVER_PLATFORM_CANCEL_REASONS)
+        .exclude(Q(failure__code__isnull=False) & ~Q(failure__code=""))
+        .exclude(id__in=pending)
+        .order_by("ended_at")[:_SWEEP_BATCH]
+    )
+    for unsettled in unsettled_metered:
+        emit_interrupted_usage(unsettled)
     return {
         "boot_timeouts": timed_out,
         "expired": expired,
@@ -2617,7 +2674,7 @@ def _forget_sandbox_for_retry(session_id) -> bool:
         .first()
         or ""
     )
-    if not _delete_sandbox(session_id):
+    if not _delete_sandbox(session_id, emit_usage=False):
         return False
     with transaction.atomic():
         cleared = bool(
@@ -4466,14 +4523,45 @@ def mark_customer_turn(session: RlSession) -> None:
     ).update(grading={"customer_spoke": True})
 
 
+def _is_metering_already_settled(session: Any) -> bool:
+    if getattr(session, "metering_settled_at", None) is not None:
+        return True
+    if not isinstance(session, RlSession) or not getattr(session, "id", None):
+        return False
+    try:
+        return RlSession.no_workspace_objects.filter(
+            id=session.id, metering_settled_at__isnull=False
+        ).exists()
+    except DatabaseError:
+        return False
+
+
 def emit_interrupted_usage(session: RlSession) -> None:
     """Charge once when an episode stops mid-flight after at least one customer
     turn, server-observed move, or platform gateway call has run; never if it
-    already finished normally."""
+    already finished normally.
+
+    Sessions bound to a per-session metering key settle through
+    ``rl_gateway_metering`` so gateway-logged tokens on that key are billed
+    even when the episode is closed, deleted, or swept unfinished.
+    """
     if session.finished_at is not None:
+        return
+    if _is_metering_already_settled(session):
         return
     grading = session.grading or {}
     prior_move_count = len(session.moves or [])
+    key_id = str(getattr(session, "metering_gateway_key_id", "") or "")
+    if key_id:
+        has_activity = bool(grading.get("customer_spoke") or prior_move_count > 0)
+        _charge_finished_episode(
+            session,
+            None,
+            billable=has_activity,
+            server_move_count=prior_move_count,
+            server_platform_failure=_is_server_platform_failure(session),
+        )
+        return
     gateway_usage = _resolve_platform_gateway_usage(session)
     if not (
         grading.get("customer_spoke") or prior_move_count > 0 or gateway_usage.observed

@@ -22,7 +22,7 @@ def _extract_functions(
 ) -> dict[str, Any]:
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
-    selected = [
+    selected: list[ast.stmt] = [
         node
         for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name in names
@@ -88,12 +88,15 @@ def test_close_session_dispatches_async_sandbox_delete_and_fails_open():
                         now=lambda: datetime(2026, 12, 18, tzinfo=UTC)
                     ),
                     "_revoke_metering_key": revoked_metering.append,
+                    "emit_interrupted_usage": lambda _s: None,
                     "logger": SimpleNamespace(
                         warning=lambda event, **kw: warnings.append((event, kw))
                     ),
                 },
             )
-            session = SimpleNamespace(id="sess-42", provider_ref=provider_ref)
+            session = SimpleNamespace(
+                id="sess-42", provider_ref=provider_ref, finished_at=None
+            )
             ns["close_session"](session)
         finally:
             if prev_temporal is None:
@@ -155,7 +158,7 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
                 return list(sessions)
             return self
 
-        def exclude(self, **_kw):
+        def exclude(self, *_args, **_kw):
             return self
 
         def order_by(self, *_args):
@@ -164,6 +167,9 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
         def values_list(self, *_args, **_kw):
             return [s.id for s in sessions]
 
+        def __getitem__(self, _key):
+            return []
+
     sentinel_delete = object()
     ns = _extract_functions(
         _SERVICE_PATH,
@@ -171,7 +177,10 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
         {
             "Any": Any,
             "ThreadPoolExecutor": ThreadPoolExecutor,
-            "RlSession": SimpleNamespace(no_workspace_objects=_FakeManager()),
+            "RlSession": SimpleNamespace(
+                State=SimpleNamespace(CLOSED="closed", EXPIRED="expired"),
+                no_workspace_objects=_FakeManager(),
+            ),
             "F": lambda name: SimpleNamespace(asc=lambda **_kw: name),
             "Q": type(
                 "_FakeQ",
@@ -179,8 +188,12 @@ def test_sweep_sessions_deletes_multiple_sandboxes_concurrently_with_wait_false(
                 {
                     "__init__": lambda self, **_kw: None,
                     "__or__": lambda self, other: self,
+                    "__and__": lambda self, other: self,
+                    "__invert__": lambda self: self,
                 },
             ),
+            "_SERVER_PLATFORM_CANCEL_REASONS": (),
+            "emit_interrupted_usage": lambda _s: None,
             "_TERMINAL": ("closed", "expired", "failed"),
             "_SWEEP_BATCH": 50,
             "_SWEEP_DELETE_WORKERS": 4,
@@ -218,3 +231,72 @@ def test_capacity_grace_window_query_excludes_stale_delete_tried_terminal_sessio
     tasks_src = _TASKS_PATH.read_text(encoding="utf-8")
     assert '"delete_rl_session_sandbox"' in tasks_src
     assert "def delete_rl_session_sandbox(session_id: str) -> bool:" in tasks_src
+
+
+def test_sweep_single_session_delete_failure_updates_retry_timestamp():
+    updated_ids: list[str] = []
+
+    class _FakeManager:
+        def __init__(self) -> None:
+            self._last_id: str | None = None
+
+        def filter(self, *_args, **kw):
+            self._last_id = kw.get("id")
+            return self
+
+        def exclude(self, *_args, **_kw):
+            return self
+
+        def order_by(self, *_args):
+            return self
+
+        def values_list(self, *_args, **_kw):
+            return ["sess-single"]
+
+        def update(self, **kw):
+            if "sandbox_delete_tried_at" in kw and self._last_id is not None:
+                updated_ids.append(self._last_id)
+            return 1
+
+        def __getitem__(self, _key):
+            return []
+
+    sentinel_delete = object()
+    ns = _extract_functions(
+        _SERVICE_PATH,
+        {"sweep_sessions"},
+        {
+            "RlSession": SimpleNamespace(
+                State=SimpleNamespace(CLOSED="closed", EXPIRED="expired"),
+                no_workspace_objects=_FakeManager(),
+            ),
+            "F": lambda name: SimpleNamespace(asc=lambda **_kw: name),
+            "Q": type(
+                "_FakeQ",
+                (),
+                {
+                    "__init__": lambda self, **_kw: None,
+                    "__or__": lambda self, other: self,
+                    "__and__": lambda self, other: self,
+                    "__invert__": lambda self: self,
+                },
+            ),
+            "_TERMINAL": ("closed", "expired", "failed"),
+            "_SWEEP_BATCH": 50,
+            "_SERVER_PLATFORM_CANCEL_REASONS": (),
+            "emit_interrupted_usage": lambda _s: None,
+            "_end_lapsed": lambda _now: (0, 0),
+            "cancel_sessions": lambda _qs, _reason: 0,
+            "timezone": SimpleNamespace(now=lambda: datetime(2026, 12, 18, tzinfo=UTC)),
+            "rl_gateway_metering": SimpleNamespace(
+                revoke_ended_session_keys=lambda _t: (0, 0)
+            ),
+            "_delete_sandbox": lambda _sid, **_kw: False,
+            "_DEFAULT_DELETE_SANDBOX": sentinel_delete,
+        },
+    )
+
+    counts = ns["sweep_sessions"]()
+    assert counts["sandboxes_deleted"] == 0
+    assert counts["delete_failures"] == 1
+    assert updated_ids == ["sess-single"]
