@@ -44,8 +44,8 @@ vi.mock("notistack", async (importOriginal) => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
 }));
 
-vi.mock("src/hooks/useCreditExhaustion", () => ({
-  default: () => ({
+vi.mock("src/hooks/use-credit-exhaustion", () => ({
+  useCreditExhaustion: () => ({
     exhaustionError: null,
     handleError: vi.fn(),
     handleUpgradeClick: vi.fn(),
@@ -53,7 +53,7 @@ vi.mock("src/hooks/useCreditExhaustion", () => ({
   }),
 }));
 
-vi.mock("../../hooks/useEvalTemplates", () => ({
+vi.mock("../../hooks/useEvalVersions", () => ({
   useEvalVersions: () => ({ data: { versions: [] } }),
   useSetDefaultVersion: () => ({ mutate: vi.fn(), isPending: false }),
 }));

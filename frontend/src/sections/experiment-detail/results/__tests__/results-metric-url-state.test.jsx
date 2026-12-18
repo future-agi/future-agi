@@ -57,9 +57,12 @@ vi.mock("src/sections/common/ux/useShortcuts", () => ({ default: () => {} }));
 vi.mock("src/sections/common/CommandPalette/commandRegistry", () => ({
   useRegisterCommands: () => {},
 }));
-vi.mock("src/api/develop/datasets", () => ({
+vi.mock("src/sections/common/Datasets/datasetKind", async () => ({
+  ...(await vi.importActual("src/sections/common/Datasets/datasetKind")),
   useDatasetKind: () => ({ kind: "rows", dataset: { kind: "rows" } }),
-  useDatasetColumnsLite: () => ({ data: [] }),
+}));
+vi.mock("src/sections/develop/useDatasetColumnsLite", () => ({
+  default: () => ({ data: [] }),
 }));
 vi.mock("src/sections/common/Leaderboards/useLeaderboards", () => ({
   useLeaderboard: () => ({ data: null }),
@@ -90,17 +93,14 @@ vi.mock("../resultsColumns", async () => {
     },
   };
 });
-vi.mock("../useRescore", () => ({
-  default: () => ({ request: h.noop, dialog: null }),
+vi.mock("src/sections/common/Runs/useRescore", () => ({
+  useRescore: () => ({ request: h.noop, dialog: null }),
 }));
-vi.mock("../useEvalVersionDoor", () => ({
-  default: () => ({ seeChanges: h.noop, dialog: null }),
+vi.mock("../headers/useEvalVersionDoor", () => ({
+  useEvalVersionDoor: () => ({ seeChanges: h.noop, dialog: null }),
 }));
-vi.mock("../useCompareSummary", () => ({
+vi.mock("../../compareSummary", () => ({
   useCompareSummary: () => null,
-}));
-vi.mock("../useRunAnalysis", () => ({
-  useRunAnalysis: () => ({ data: null }),
 }));
 vi.mock("../ResultsVerdict", () => ({
   default: (props) => {
@@ -128,15 +128,21 @@ vi.mock("../ResultsToolbar", () => ({
 vi.mock("../LiveStatus", () => ({ default: () => null }));
 vi.mock("../RunBar", () => ({ default: () => null }));
 vi.mock("../RetestStrip", () => ({ default: () => null }));
-vi.mock("../ExperimentBarDataRightSection", () => ({ default: () => null }));
+vi.mock(
+  "../../ExperimentBarRightSection/ExperimentBarDataRightSection",
+  () => ({ default: () => null }),
+);
 vi.mock("../SelectionBar", () => ({ default: () => null }));
-vi.mock("../ResultsStatusLine", () => ({ default: () => null }));
+vi.mock("../../ExperimentData/ExperimentStatusBar", () => ({
+  ResultsStatusLine: () => null,
+}));
 vi.mock("../FilterPills", () => ({ default: () => null }));
-vi.mock("../ResultsExpressionDialog", () => ({ default: () => null }));
-vi.mock("../AddRunsDialog", () => ({ default: () => null }));
+vi.mock("src/sections/common/filters/ResultsExpressionDialog", () => ({
+  default: () => null,
+}));
 vi.mock("../SeeWhyButton", () => ({ default: () => null }));
 vi.mock("../EvalDetailsDialog", () => ({ default: () => null }));
-vi.mock("src/sections/common/filters/ResultsFilterBar", () => ({
+vi.mock("../ResultsFilterBar", () => ({
   default: () => null,
 }));
 vi.mock("src/sections/experiment-detail/iterate/useIterateDock", () => ({
