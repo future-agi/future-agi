@@ -1667,9 +1667,6 @@ class EvaluationRunner:
                                 else ""
                             )
                         ),
-                        "unit": "check" if _is_code_eval else "run",
-                        "count_is_runs": True,
-                        "legacy_credits": str(credits),
                         **token_usage_properties(_token_usage),
                     }
                     # The amount charged is recorded either way (the per-run fee
@@ -1681,7 +1678,7 @@ class EvaluationRunner:
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
-                            amount=1,
+                            amount=credits,
                             properties=event_props,
                         )
                     )
