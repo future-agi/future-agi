@@ -97,6 +97,7 @@ import type {
   AdminInvoiceGenerateResponseApi,
   AdminInvoicePreviewResponseApi,
   AdminInvoiceRequestApi,
+  AdminOrgPackAssignApi,
   AdminPricingListResponseApi,
   AdminPricingMutationRequestApi,
   AdminPricingMutationResponseApi,
@@ -378,6 +379,9 @@ import type {
   BestOfCreatedResponseApi,
   BestOfReadResponseApi,
   BestOfWriteApi,
+  BillingPackCreateApi,
+  BillingPackDefinitionResponseApi,
+  BillingPackUpdateApi,
   BillingPortalResponseApi,
   BoardDeletedResponseApi,
   BoardErrorResponseApi,
@@ -712,6 +716,7 @@ import type {
   ErrorFeedIssuesResponseApi,
   ErrorFeedSituationsResponseApi,
   ErrorResponseApi,
+  EvalAgreementResponseApi,
   EvalApiLogRowResponseApi,
   EvalApiLogTableResponseApi,
   EvalCodeSnippetResponseApi,
@@ -725,6 +730,8 @@ import type {
   EvalFeedbackListResponseApi,
   EvalFunctionListResponseApi,
   EvalGroupApi,
+  EvalImproveRequestApi,
+  EvalImproveResponseApi,
   EvalListRequestApi,
   EvalListResponseApi,
   EvalMetricRequestApi,
@@ -764,10 +771,14 @@ import type {
   EvalTemplateUpdateV2RequestApi,
   EvalTemplateVersionCreateRequestApi,
   EvalTemplateVersionListResponseApi,
+  EvalTemplateVersionPreviewParams,
   EvalTemplateVersionResponseApi,
   EvalTemplateVersionRestoreResponseApi,
   EvalUsageStatsResponseApi,
   EvalUserTemplateApi,
+  EvalVersionImpactResponseApi,
+  EvaluatorDocumentApi,
+  EvaluatorExportResponseApi,
   EvidenceCaseIdsApi,
   EvidenceImportAddApi,
   EvidenceImportAddResponseApi,
@@ -1196,6 +1207,9 @@ import type {
   InviteResendApi,
   IssuedLicenseResponseApi,
   JudgeAgreementResponseApi,
+  JuryDefinitionApi,
+  JuryDefinitionResponseApi,
+  JuryReportResponseApi,
   KillApi,
   KnowledgeBaseApi,
   KnowledgeBaseCreateApi,
@@ -1399,6 +1413,9 @@ import type {
   ModelHubEvalGroupsList200,
   ModelHubEvalGroupsListParams,
   ModelHubEvalGroupsReadParams,
+  ModelHubEvalTemplatesAgreementListParams,
+  ModelHubEvalTemplatesCompositeJuryConfigListParams,
+  ModelHubEvalTemplatesCompositeJuryListParams,
   ModelHubEvalTemplatesDagPathsListParams,
   ModelHubEvalTemplatesJudgeAgreementListParams,
   ModelHubEvalTemplatesUsageListParams,
@@ -1639,6 +1656,11 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgPackAttachApi,
+  OrgPackAttachResponseApi,
+  OrgPackDetachRequestApi,
+  OrgPackDetachResponseApi,
+  OrgPackResponseApi,
   OrgTwoFactorAffectedKeysResponseApi,
   OrgTwoFactorPolicyApi,
   OrgTwoFactorPolicyResponseApi,
@@ -54644,6 +54666,84 @@ export const modelHubEvalTemplatesDagInputsCreate = async (
   );
 };
 
+export type modelHubEvalTemplatesImportCreateResponse200 = {
+  data: EvalTemplateCreateResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesImportCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesImportCreateResponseSuccess =
+  modelHubEvalTemplatesImportCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesImportCreateResponseError = (
+  | modelHubEvalTemplatesImportCreateResponse400
+  | modelHubEvalTemplatesImportCreateResponse403
+  | modelHubEvalTemplatesImportCreateResponse404
+  | modelHubEvalTemplatesImportCreateResponse409
+  | modelHubEvalTemplatesImportCreateResponse500
+  | modelHubEvalTemplatesImportCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesImportCreateResponse =
+  | modelHubEvalTemplatesImportCreateResponseSuccess
+  | modelHubEvalTemplatesImportCreateResponseError;
+
+export const getModelHubEvalTemplatesImportCreateUrl = () => {
+  return `/model-hub/eval-templates/import/`;
+};
+
+/**
+ * Create a new template and its first version in the caller's workspace
+from an exported evaluator document, through the create-v2 validation.
+ * @summary POST /model-hub/eval-templates/import/
+ */
+export const modelHubEvalTemplatesImportCreate = async (
+  evaluatorDocumentApi: EvaluatorDocumentApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesImportCreateResponse> => {
+  return apiMutator<modelHubEvalTemplatesImportCreateResponse>(
+    getModelHubEvalTemplatesImportCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evaluatorDocumentApi),
+    },
+  );
+};
+
 export type modelHubEvalTemplatesListChartsCreateResponse200 = {
   data: EvalTemplateListChartsResponseApi;
   status: 200;
@@ -54951,6 +55051,66 @@ export const evalTemplateRemoteTest = async (
   );
 };
 
+export type modelHubEvalTemplatesAgreementListResponse200 = {
+  data: EvalAgreementResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesAgreementListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type modelHubEvalTemplatesAgreementListResponseSuccess =
+  modelHubEvalTemplatesAgreementListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesAgreementListResponseError =
+  modelHubEvalTemplatesAgreementListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type modelHubEvalTemplatesAgreementListResponse =
+  | modelHubEvalTemplatesAgreementListResponseSuccess
+  | modelHubEvalTemplatesAgreementListResponseError;
+
+export const getModelHubEvalTemplatesAgreementListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesAgreementListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/agreement/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/agreement/`;
+};
+
+export const modelHubEvalTemplatesAgreementList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesAgreementListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesAgreementListResponse> => {
+  return apiMutator<modelHubEvalTemplatesAgreementListResponse>(
+    getModelHubEvalTemplatesAgreementListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubEvalTemplatesCompositeListResponse200 = {
   data: CompositeEvalDetailResponseApi;
   status: 200;
@@ -55195,6 +55355,264 @@ export const modelHubEvalTemplatesCompositeExecuteCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(compositeEvalExecuteRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse200 = {
+  data: JuryReportResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryListResponseError = (
+  | modelHubEvalTemplatesCompositeJuryListResponse400
+  | modelHubEvalTemplatesCompositeJuryListResponse403
+  | modelHubEvalTemplatesCompositeJuryListResponse404
+  | modelHubEvalTemplatesCompositeJuryListResponse409
+  | modelHubEvalTemplatesCompositeJuryListResponse500
+  | modelHubEvalTemplatesCompositeJuryListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryListResponse =
+  | modelHubEvalTemplatesCompositeJuryListResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryListResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/composite/jury/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/composite/jury/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryListResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryListResponse>(
+    getModelHubEvalTemplatesCompositeJuryListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse200 = {
+  data: JuryDefinitionResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryConfigListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryConfigListResponseError = (
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse400
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse403
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse404
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse409
+  | modelHubEvalTemplatesCompositeJuryConfigListResponse500
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigListResponse =
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryConfigListResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryConfigListUrl = (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryConfigListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/composite/jury/config/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/composite/jury/config/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryConfigList = async (
+  templateId: string,
+  params?: ModelHubEvalTemplatesCompositeJuryConfigListParams,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryConfigListResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryConfigListResponse>(
+    getModelHubEvalTemplatesCompositeJuryConfigListUrl(templateId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse200 = {
+  data: JuryDefinitionResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseSuccess =
+  modelHubEvalTemplatesCompositeJuryConfigUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponseError = (
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse400
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse403
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse404
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse409
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponse500
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesCompositeJuryConfigUpdateResponse =
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseSuccess
+  | modelHubEvalTemplatesCompositeJuryConfigUpdateResponseError;
+
+export const getModelHubEvalTemplatesCompositeJuryConfigUpdateUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/composite/jury/config/`;
+};
+
+export const modelHubEvalTemplatesCompositeJuryConfigUpdate = async (
+  templateId: string,
+  juryDefinitionApi: JuryDefinitionApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesCompositeJuryConfigUpdateResponse> => {
+  return apiMutator<modelHubEvalTemplatesCompositeJuryConfigUpdateResponse>(
+    getModelHubEvalTemplatesCompositeJuryConfigUpdateUrl(templateId),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(juryDefinitionApi),
     },
   );
 };
@@ -55594,6 +56012,81 @@ export const modelHubEvalTemplatesDetailList = async (
   );
 };
 
+export type modelHubEvalTemplatesExportListResponse200 = {
+  data: EvaluatorExportResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesExportListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesExportListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesExportListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesExportListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesExportListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesExportListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubEvalTemplatesExportListResponseSuccess =
+  modelHubEvalTemplatesExportListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesExportListResponseError = (
+  | modelHubEvalTemplatesExportListResponse400
+  | modelHubEvalTemplatesExportListResponse403
+  | modelHubEvalTemplatesExportListResponse404
+  | modelHubEvalTemplatesExportListResponse409
+  | modelHubEvalTemplatesExportListResponse500
+  | modelHubEvalTemplatesExportListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesExportListResponse =
+  | modelHubEvalTemplatesExportListResponseSuccess
+  | modelHubEvalTemplatesExportListResponseError;
+
+export const getModelHubEvalTemplatesExportListUrl = (templateId: string) => {
+  return `/model-hub/eval-templates/${templateId}/export/`;
+};
+
+/**
+ * The template's pinned version as a portable evaluator document.
+ * @summary GET /model-hub/eval-templates/<id>/export/
+ */
+export const modelHubEvalTemplatesExportList = async (
+  templateId: string,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesExportListResponse> => {
+  return apiMutator<modelHubEvalTemplatesExportListResponse>(
+    getModelHubEvalTemplatesExportListUrl(templateId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubEvalTemplatesFeedbackListListResponse200 = {
   data: EvalFeedbackListResponseApi;
   status: 200;
@@ -55826,6 +56319,115 @@ export const modelHubEvalTemplatesGroundTruthUploadCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(groundTruthUploadRequestApi),
+    },
+  );
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse200 = {
+  data: EvalImproveResponseApi;
+  status: 200;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse413 = {
+  data: ModelHubErrorResponseApi;
+  status: 413;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse429 = {
+  data: ModelHubErrorResponseApi;
+  status: 429;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse502 = {
+  data: ModelHubErrorResponseApi;
+  status: 502;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse504 = {
+  data: ModelHubErrorResponseApi;
+  status: 504;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 403 | 404 | 409 | 413 | 429 | 500 | 502 | 503 | 504
+  >;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponseSuccess =
+  modelHubEvalTemplatesImproveCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubEvalTemplatesImproveCreateResponseError = (
+  | modelHubEvalTemplatesImproveCreateResponse400
+  | modelHubEvalTemplatesImproveCreateResponse403
+  | modelHubEvalTemplatesImproveCreateResponse404
+  | modelHubEvalTemplatesImproveCreateResponse409
+  | modelHubEvalTemplatesImproveCreateResponse413
+  | modelHubEvalTemplatesImproveCreateResponse429
+  | modelHubEvalTemplatesImproveCreateResponse500
+  | modelHubEvalTemplatesImproveCreateResponse502
+  | modelHubEvalTemplatesImproveCreateResponse503
+  | modelHubEvalTemplatesImproveCreateResponse504
+  | modelHubEvalTemplatesImproveCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubEvalTemplatesImproveCreateResponse =
+  | modelHubEvalTemplatesImproveCreateResponseSuccess
+  | modelHubEvalTemplatesImproveCreateResponseError;
+
+export const getModelHubEvalTemplatesImproveCreateUrl = (
+  templateId: string,
+) => {
+  return `/model-hub/eval-templates/${templateId}/improve/`;
+};
+
+export const modelHubEvalTemplatesImproveCreate = async (
+  templateId: string,
+  evalImproveRequestApi: EvalImproveRequestApi,
+  options?: RequestInit,
+): Promise<modelHubEvalTemplatesImproveCreateResponse> => {
+  return apiMutator<modelHubEvalTemplatesImproveCreateResponse>(
+    getModelHubEvalTemplatesImproveCreateUrl(templateId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(evalImproveRequestApi),
     },
   );
 };
@@ -56681,6 +57283,102 @@ export const modelHubEvalTemplatesVersionsSetDefaultUpdate = async (
       method: "PUT",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(modelHubEmptyRequestApi),
+    },
+  );
+};
+
+export type evalTemplateVersionPreviewResponse200 = {
+  data: EvalVersionImpactResponseApi;
+  status: 200;
+};
+
+export type evalTemplateVersionPreviewResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type evalTemplateVersionPreviewResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type evalTemplateVersionPreviewResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type evalTemplateVersionPreviewResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type evalTemplateVersionPreviewResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type evalTemplateVersionPreviewResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type evalTemplateVersionPreviewResponseSuccess =
+  evalTemplateVersionPreviewResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type evalTemplateVersionPreviewResponseError = (
+  | evalTemplateVersionPreviewResponse400
+  | evalTemplateVersionPreviewResponse403
+  | evalTemplateVersionPreviewResponse404
+  | evalTemplateVersionPreviewResponse409
+  | evalTemplateVersionPreviewResponse500
+  | evalTemplateVersionPreviewResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type evalTemplateVersionPreviewResponse =
+  | evalTemplateVersionPreviewResponseSuccess
+  | evalTemplateVersionPreviewResponseError;
+
+export const getEvalTemplateVersionPreviewUrl = (
+  templateId: string,
+  version: string,
+  params: EvalTemplateVersionPreviewParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/eval-templates/${templateId}/versions/${version}/preview/?${stringifiedParams}`
+    : `/model-hub/eval-templates/${templateId}/versions/${version}/preview/`;
+};
+
+/**
+ * Read-only impact against immutable stored scores, or sampled evaluation of up to 20 stored outputs when sample_size or run_sample is requested. Never mutates stored runs or pins.
+ */
+export const evalTemplateVersionPreview = async (
+  templateId: string,
+  version: string,
+  params: EvalTemplateVersionPreviewParams,
+  options?: RequestInit,
+): Promise<evalTemplateVersionPreviewResponse> => {
+  return apiMutator<evalTemplateVersionPreviewResponse>(
+    getEvalTemplateVersionPreviewUrl(templateId, version, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -162185,6 +162883,357 @@ export const usageAdminInvoicePreviewCreate = async (
   );
 };
 
+export type usageAdminPacksListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageAdminPacksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksListResponseSuccess =
+  usageAdminPacksListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksListResponseError =
+  usageAdminPacksListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksListResponse =
+  | usageAdminPacksListResponseSuccess
+  | usageAdminPacksListResponseError;
+
+export const getUsageAdminPacksListUrl = () => {
+  return `/usage/admin/packs/`;
+};
+
+/**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksList = async (
+  options?: RequestInit,
+): Promise<usageAdminPacksListResponse> => {
+  return apiMutator<usageAdminPacksListResponse>(getUsageAdminPacksListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type usageAdminPacksCreateResponse201 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 201;
+};
+
+export type usageAdminPacksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type usageAdminPacksCreateResponseSuccess =
+  usageAdminPacksCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksCreateResponseError =
+  usageAdminPacksCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksCreateResponse =
+  | usageAdminPacksCreateResponseSuccess
+  | usageAdminPacksCreateResponseError;
+
+export const getUsageAdminPacksCreateUrl = () => {
+  return `/usage/admin/packs/`;
+};
+
+/**
+ * GET / POST /usage/admin/packs/: list or create add-on pack definitions.
+ */
+export const usageAdminPacksCreate = async (
+  billingPackCreateApi: BillingPackCreateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksCreateResponse> => {
+  return apiMutator<usageAdminPacksCreateResponse>(
+    getUsageAdminPacksCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackCreateApi),
+    },
+  );
+};
+
+export type usageAdminPacksReadResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageAdminPacksReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksReadResponseSuccess =
+  usageAdminPacksReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksReadResponseError =
+  usageAdminPacksReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksReadResponse =
+  | usageAdminPacksReadResponseSuccess
+  | usageAdminPacksReadResponseError;
+
+export const getUsageAdminPacksReadUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksRead = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksReadResponse> => {
+  return apiMutator<usageAdminPacksReadResponse>(
+    getUsageAdminPacksReadUrl(slug),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type usageAdminPacksUpdateResponse200 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksUpdateResponseSuccess =
+  usageAdminPacksUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksUpdateResponseError =
+  usageAdminPacksUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksUpdateResponse =
+  | usageAdminPacksUpdateResponseSuccess
+  | usageAdminPacksUpdateResponseError;
+
+export const getUsageAdminPacksUpdateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksUpdate = async (
+  slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksUpdateResponse> => {
+  return apiMutator<usageAdminPacksUpdateResponse>(
+    getUsageAdminPacksUpdateUrl(slug),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
+    },
+  );
+};
+
+export type usageAdminPacksPartialUpdateResponse200 = {
+  data: BillingPackDefinitionResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksPartialUpdateResponseSuccess =
+  usageAdminPacksPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksPartialUpdateResponseError =
+  usageAdminPacksPartialUpdateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksPartialUpdateResponse =
+  | usageAdminPacksPartialUpdateResponseSuccess
+  | usageAdminPacksPartialUpdateResponseError;
+
+export const getUsageAdminPacksPartialUpdateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksPartialUpdate = async (
+  slug: string,
+  billingPackUpdateApi: BillingPackUpdateApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksPartialUpdateResponse> => {
+  return apiMutator<usageAdminPacksPartialUpdateResponse>(
+    getUsageAdminPacksPartialUpdateUrl(slug),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(billingPackUpdateApi),
+    },
+  );
+};
+
+export type usageAdminPacksDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageAdminPacksDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageAdminPacksDeleteResponseSuccess =
+  usageAdminPacksDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksDeleteResponseError =
+  usageAdminPacksDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksDeleteResponse =
+  | usageAdminPacksDeleteResponseSuccess
+  | usageAdminPacksDeleteResponseError;
+
+export const getUsageAdminPacksDeleteUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/`;
+};
+
+/**
+ * GET / PATCH / PUT / DELETE /usage/admin/packs/<slug>/.
+ */
+export const usageAdminPacksDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksDeleteResponse> => {
+  return apiMutator<usageAdminPacksDeleteResponse>(
+    getUsageAdminPacksDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type usageAdminPacksAssignCreateResponse200 = {
+  data: OrgPackResponseApi;
+  status: 200;
+};
+
+export type usageAdminPacksAssignCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageAdminPacksAssignCreateResponseSuccess =
+  usageAdminPacksAssignCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksAssignCreateResponseError =
+  usageAdminPacksAssignCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksAssignCreateResponse =
+  | usageAdminPacksAssignCreateResponseSuccess
+  | usageAdminPacksAssignCreateResponseError;
+
+export const getUsageAdminPacksAssignCreateUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/assign/`;
+};
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const usageAdminPacksAssignCreate = async (
+  slug: string,
+  adminOrgPackAssignApi: AdminOrgPackAssignApi,
+  options?: RequestInit,
+): Promise<usageAdminPacksAssignCreateResponse> => {
+  return apiMutator<usageAdminPacksAssignCreateResponse>(
+    getUsageAdminPacksAssignCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(adminOrgPackAssignApi),
+    },
+  );
+};
+
+export type usageAdminPacksAssignDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageAdminPacksAssignDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageAdminPacksAssignDeleteResponseSuccess =
+  usageAdminPacksAssignDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageAdminPacksAssignDeleteResponseError =
+  usageAdminPacksAssignDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageAdminPacksAssignDeleteResponse =
+  | usageAdminPacksAssignDeleteResponseSuccess
+  | usageAdminPacksAssignDeleteResponseError;
+
+export const getUsageAdminPacksAssignDeleteUrl = (slug: string) => {
+  return `/usage/admin/packs/${slug}/assign/`;
+};
+
+/**
+ * POST / DELETE /usage/admin/packs/<slug>/assign/: superuser org enrollment.
+ */
+export const usageAdminPacksAssignDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageAdminPacksAssignDeleteResponse> => {
+  return apiMutator<usageAdminPacksAssignDeleteResponse>(
+    getUsageAdminPacksAssignDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
 export type usageAdminPricingListResponse200 = {
   data: AdminPricingListResponseApi;
   status: 200;
@@ -166259,6 +167308,267 @@ export const usageV2NotificationsList = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type usageV2PacksListResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type usageV2PacksListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksListResponseSuccess = usageV2PacksListResponse200 & {
+  headers: ApiResponseHeaders;
+};
+export type usageV2PacksListResponseError = usageV2PacksListResponseDefault & {
+  headers: ApiResponseHeaders;
+};
+
+export type usageV2PacksListResponse =
+  | usageV2PacksListResponseSuccess
+  | usageV2PacksListResponseError;
+
+export const getUsageV2PacksListUrl = () => {
+  return `/usage/v2/packs/`;
+};
+
+/**
+ * GET /usage/v2/packs/: list active add-on packs and resolved flags for caller org.
+ */
+export const usageV2PacksList = async (
+  options?: RequestInit,
+): Promise<usageV2PacksListResponse> => {
+  return apiMutator<usageV2PacksListResponse>(getUsageV2PacksListUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export type usageV2PacksCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksCreateResponseSuccess =
+  usageV2PacksCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksCreateResponseError =
+  usageV2PacksCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksCreateResponse =
+  | usageV2PacksCreateResponseSuccess
+  | usageV2PacksCreateResponseError;
+
+export const getUsageV2PacksCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksCreate = async (
+  slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
+  options?: RequestInit,
+): Promise<usageV2PacksCreateResponse> => {
+  return apiMutator<usageV2PacksCreateResponse>(
+    getUsageV2PacksCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
+    },
+  );
+};
+
+export type usageV2PacksDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageV2PacksDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageV2PacksDeleteResponseSuccess =
+  usageV2PacksDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDeleteResponseError =
+  usageV2PacksDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDeleteResponse =
+  | usageV2PacksDeleteResponseSuccess
+  | usageV2PacksDeleteResponseError;
+
+export const getUsageV2PacksDeleteUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageV2PacksDeleteResponse> => {
+  return apiMutator<usageV2PacksDeleteResponse>(
+    getUsageV2PacksDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
+    },
+  );
+};
+
+export type usageV2PacksAttachCreateResponse200 = {
+  data: OrgPackAttachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksAttachCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksAttachCreateResponseSuccess =
+  usageV2PacksAttachCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksAttachCreateResponseError =
+  usageV2PacksAttachCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksAttachCreateResponse =
+  | usageV2PacksAttachCreateResponseSuccess
+  | usageV2PacksAttachCreateResponseError;
+
+export const getUsageV2PacksAttachCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/attach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/attach/: attach a free ($0) eligible pack to caller org.
+ */
+export const usageV2PacksAttachCreate = async (
+  slug: string,
+  orgPackAttachApi: OrgPackAttachApi,
+  options?: RequestInit,
+): Promise<usageV2PacksAttachCreateResponse> => {
+  return apiMutator<usageV2PacksAttachCreateResponse>(
+    getUsageV2PacksAttachCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackAttachApi),
+    },
+  );
+};
+
+export type usageV2PacksDetachCreateResponse200 = {
+  data: OrgPackDetachResponseApi;
+  status: 200;
+};
+
+export type usageV2PacksDetachCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type usageV2PacksDetachCreateResponseSuccess =
+  usageV2PacksDetachCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDetachCreateResponseError =
+  usageV2PacksDetachCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDetachCreateResponse =
+  | usageV2PacksDetachCreateResponseSuccess
+  | usageV2PacksDetachCreateResponseError;
+
+export const getUsageV2PacksDetachCreateUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/detach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDetachCreate = async (
+  slug: string,
+  orgPackDetachRequestApi: OrgPackDetachRequestApi,
+  options?: RequestInit,
+): Promise<usageV2PacksDetachCreateResponse> => {
+  return apiMutator<usageV2PacksDetachCreateResponse>(
+    getUsageV2PacksDetachCreateUrl(slug),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(orgPackDetachRequestApi),
+    },
+  );
+};
+
+export type usageV2PacksDetachDeleteResponse204 = {
+  data: void;
+  status: 204;
+};
+
+export type usageV2PacksDetachDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 204>;
+};
+
+export type usageV2PacksDetachDeleteResponseSuccess =
+  usageV2PacksDetachDeleteResponse204 & {
+    headers: ApiResponseHeaders;
+  };
+export type usageV2PacksDetachDeleteResponseError =
+  usageV2PacksDetachDeleteResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type usageV2PacksDetachDeleteResponse =
+  | usageV2PacksDetachDeleteResponseSuccess
+  | usageV2PacksDetachDeleteResponseError;
+
+export const getUsageV2PacksDetachDeleteUrl = (slug: string) => {
+  return `/usage/v2/packs/${slug}/detach/`;
+};
+
+/**
+ * POST /usage/v2/packs/<slug>/detach/ or DELETE /usage/v2/packs/<slug>/.
+ */
+export const usageV2PacksDetachDelete = async (
+  slug: string,
+  options?: RequestInit,
+): Promise<usageV2PacksDetachDeleteResponse> => {
+  return apiMutator<usageV2PacksDetachDeleteResponse>(
+    getUsageV2PacksDetachDeleteUrl(slug),
+    {
+      ...options,
+      method: "DELETE",
     },
   );
 };
