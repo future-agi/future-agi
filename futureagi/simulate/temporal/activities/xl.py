@@ -23,12 +23,15 @@ import asyncio
 import json
 import threading
 import traceback
+from collections.abc import Mapping
 from functools import partial
+from typing import Any
 from uuid import uuid4
 
 import structlog
 from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.db import Error as DjangoDBError
 from django.db import close_old_connections, transaction
 from django.utils import timezone
 from temporalio import activity
@@ -51,6 +54,10 @@ from simulate.services.execution_metadata import (
     append_tool_columns_to_execution_metadata,
 )
 from simulate.services.harness_evals import effective_simulation_mapping
+from simulate.services.scoring_status import (
+    REASON_EVAL_GRADING_FAILED,
+    REASON_EVAL_RESULT_NOT_SAVED,
+)
 from simulate.temporal.types.activities import (
     RunSimulateEvaluationsInput,
     RunSimulateEvaluationsOutput,
@@ -68,7 +75,11 @@ from simulate.utils.test_execution_utils import (
     accrue_run_eval_cost,
     eval_source,
 )
-from simulate.utils.verdicts import has_stored_verdict, store_eval_row
+from simulate.utils.verdicts import (
+    has_stored_verdict,
+    is_pending_placeholder,
+    store_eval_row,
+)
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.logging.temporal import try_activity_info
 from tfc.utils.case import to_camel_case, to_snake_case
@@ -1584,6 +1595,61 @@ def _run_single_evaluation(
         raise
 
 
+def _build_failed_eval_row(
+    eval_config, *, reason: str, timestamp: str
+) -> dict[str, Any]:
+    from model_hub.models.choices import StatusType
+
+    return {
+        "reason": reason,
+        "error": "error",
+        "name": eval_config.name,
+        "timestamp": timestamp,
+        "output": None,
+        "output_type": derive_kpi_output_type(eval_config.eval_template),
+        "status": StatusType.FAILED.value,
+    }
+
+
+def _has_existing_eval_row(existing: Any) -> bool:
+    """True for any non-empty dict row (verdicts, harness, Failed, skipped, pending)."""
+    return isinstance(existing, dict) and bool(existing)
+
+
+def _staged_at_token(call_metadata: Any) -> Any:
+    from simulate.services.call_rerun import EVAL_ONLY_STAGED_AT_KEY
+
+    return (
+        call_metadata.get(EVAL_ONLY_STAGED_AT_KEY)
+        if isinstance(call_metadata, dict)
+        else None
+    )
+
+
+def _can_write_standalone_failure_rows(
+    locked_call: CallExecution | None,
+    te_row: Mapping[str, Any] | None,
+    *,
+    initial_staged_at: Any = None,
+) -> bool:
+    """Inside-lock gate for standalone failure-row fallback and recovery."""
+    from simulate.models import TestExecution
+    from simulate.services.call_rerun import _CALL_PHASE_STATUSES
+
+    if locked_call is None or te_row is None:
+        return False
+    if te_row["status"] in (
+        TestExecution.ExecutionStatus.CANCELLING,
+        TestExecution.ExecutionStatus.CANCELLED,
+    ):
+        return False
+    if locked_call.status in _CALL_PHASE_STATUSES:
+        return False
+    if _staged_at_token(locked_call.call_metadata) != initial_staged_at:
+        return False
+    return True
+
+
 def _check_eval_completion(
     call_execution,
     eval_config_ids=None,
@@ -1612,7 +1678,7 @@ def _check_eval_completion(
         if not run_test:
             run_test = call_execution.test_execution.run_test
 
-        if eval_config_ids:
+        if eval_config_ids is not None:
             expected_eval_configs = SimulateEvalConfig.objects.filter(
                 id__in=eval_config_ids, deleted=False
             )
@@ -1762,12 +1828,23 @@ def _run_evaluations_standalone(
     """
     from simulate.models import SimulateEvalConfig
 
+    run_test: Any = None
+    configs: list[Any] | None = None
+    failed_without_row: list[Any] = []
+    initial_staged_at = _staged_at_token(getattr(call_execution, "call_metadata", None))
+
     try:
         close_old_connections()
         run_test = call_execution.test_execution.run_test
 
         if cancel_event is not None and cancel_event.is_set():
             return
+
+        # Refresh from DB to get latest data
+        call_execution.refresh_from_db()
+        initial_staged_at = _staged_at_token(
+            getattr(call_execution, "call_metadata", None)
+        )
 
         # Mark evaluations as started under row lock with ownership check.
         with transaction.atomic():
@@ -1791,7 +1868,7 @@ def _run_evaluations_standalone(
         logger.info(f"Starting evaluations for call {call_execution.id}")
 
         # Get eval configs
-        if eval_config_ids:
+        if eval_config_ids is not None:
             eval_configs = SimulateEvalConfig.objects.filter(
                 id__in=eval_config_ids, deleted=False
             ).select_related("eval_template")
@@ -1800,7 +1877,8 @@ def _run_evaluations_standalone(
                 run_test=run_test, deleted=False
             ).select_related("eval_template")
 
-        if not eval_configs.exists():
+        configs = list(eval_configs)
+        if not configs:
             logger.info(f"No evaluation configs found for run test {run_test.id}")
             with transaction.atomic():
                 locked = CallExecution.objects.select_for_update().get(
@@ -1832,7 +1910,6 @@ def _run_evaluations_standalone(
                 "simulate_evaluations_skipped_no_transcript",
                 call_execution_id=str(call_execution.id),
             )
-            eval_config_list = list(eval_configs)
             with transaction.atomic():
                 locked = CallExecution.objects.select_for_update().get(
                     id=call_execution.id
@@ -1848,7 +1925,7 @@ def _run_evaluations_standalone(
                     if isinstance(locked.eval_outputs, dict)
                     else {}
                 )
-                for eval_config in eval_config_list:
+                for eval_config in configs:
                     # A stored verdict is sealed: with skip-existing on, write
                     # the "no transcript" payload only for a config whose row is
                     # still empty.
@@ -1880,7 +1957,7 @@ def _run_evaluations_standalone(
             return
 
         # Run each evaluation
-        for eval_config in eval_configs:
+        for eval_config in configs:
             if (cancel_event is not None and cancel_event.is_set()) or (
                 owner_lost is not None and owner_lost.is_set()
             ):
@@ -1962,6 +2039,15 @@ def _run_evaluations_standalone(
                     error_type=type(e).__name__,
                     exception_traceback=sanitized_exception_traceback(e),
                 )
+                existing_row = (
+                    call_execution.eval_outputs.get(str(eval_config.id))
+                    if isinstance(call_execution.eval_outputs, dict)
+                    else None
+                )
+                if not _has_existing_eval_row(existing_row) or isinstance(
+                    e, DjangoDBError
+                ):
+                    failed_without_row.append(eval_config)
             if (cancel_event is not None and cancel_event.is_set()) or (
                 owner_lost is not None and owner_lost.is_set()
             ):
@@ -1971,6 +2057,68 @@ def _run_evaluations_standalone(
             owner_lost is not None and owner_lost.is_set()
         ):
             return
+
+        if failed_without_row:
+            try:
+                close_old_connections()
+                with transaction.atomic():
+                    locked = (
+                        CallExecution.objects.select_for_update()
+                        .filter(id=call_execution.id)
+                        .first()
+                    )
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    if locked is not None and not _is_eval_only_owner_for_locked_call(
+                        locked, child_rerun_id
+                    ):
+                        if owner_lost is not None:
+                            owner_lost.set()
+                        return
+                    te_row = (
+                        TestExecution.objects.filter(id=locked.test_execution_id)
+                        .values("status")
+                        .first()
+                        if locked is not None
+                        else None
+                    )
+                    if locked is not None and _can_write_standalone_failure_rows(
+                        locked,
+                        te_row,
+                        initial_staged_at=initial_staged_at,
+                    ):
+                        outputs = (
+                            dict(locked.eval_outputs)
+                            if isinstance(locked.eval_outputs, dict)
+                            else {}
+                        )
+                        now_iso = timezone.now().isoformat()
+                        changed = False
+                        for failed_config in failed_without_row:
+                            eval_id = str(failed_config.id)
+                            if _has_existing_eval_row(outputs.get(eval_id)):
+                                continue
+                            if store_eval_row(
+                                outputs,
+                                eval_id,
+                                _build_failed_eval_row(
+                                    failed_config,
+                                    reason=REASON_EVAL_RESULT_NOT_SAVED,
+                                    timestamp=now_iso,
+                                ),
+                            ):
+                                changed = True
+                        if changed:
+                            locked.eval_outputs = outputs
+                            locked.save(update_fields=["eval_outputs", "updated_at"])
+                            call_execution.eval_outputs = outputs
+            except Exception as recovery_err:  # noqa: BLE001 - best-effort recovery
+                logger.warning(
+                    "standalone_per_eval_failure_row_write_failed",
+                    call_execution_id=str(call_execution.id),
+                    error_type=type(recovery_err).__name__,
+                    exception_traceback=sanitized_exception_traceback(recovery_err),
+                )
 
         # Check completion — sets call_metadata.eval_completed = True
         _check_eval_completion(
@@ -1983,27 +2131,128 @@ def _run_evaluations_standalone(
         )
 
     except Exception as e:
-        # On error, still try to check completion in case some configs completed
-        if not (
-            (cancel_event is not None and cancel_event.is_set())
-            or (owner_lost is not None and owner_lost.is_set())
-        ):
-            try:
-                _check_eval_completion(
-                    call_execution,
-                    eval_config_ids=eval_config_ids,
-                    child_rerun_id=child_rerun_id,
-                    cancel_event=cancel_event,
-                    owner_lost=owner_lost,
-                )
-            except Exception:
-                pass
         logger.error(
             "simulate_evaluations_standalone_failed",
             call_execution_id=str(call_execution.id),
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
+        if (cancel_event is not None and cancel_event.is_set()) or (
+            owner_lost is not None and owner_lost.is_set()
+        ):
+            return
+        try:
+            close_old_connections()
+            target_configs: list[Any] | None = configs
+            if target_configs is None:
+                if eval_config_ids is not None:
+                    target_configs = list(
+                        SimulateEvalConfig.objects.filter(
+                            id__in=eval_config_ids, deleted=False
+                        ).select_related("eval_template")
+                    )
+                else:
+                    run_test_id = (
+                        run_test.id
+                        if run_test is not None
+                        else CallExecution.objects.filter(id=call_execution.id)
+                        .values_list("test_execution__run_test_id", flat=True)
+                        .first()
+                    )
+                    if run_test_id is not None:
+                        target_configs = list(
+                            SimulateEvalConfig.objects.filter(
+                                run_test_id=run_test_id, deleted=False
+                            ).select_related("eval_template")
+                        )
+
+            if target_configs is not None:
+                with transaction.atomic():
+                    locked = (
+                        CallExecution.objects.select_for_update()
+                        .filter(id=call_execution.id)
+                        .first()
+                    )
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    if locked is not None and not _is_eval_only_owner_for_locked_call(
+                        locked, child_rerun_id
+                    ):
+                        if owner_lost is not None:
+                            owner_lost.set()
+                        return
+                    te_row = (
+                        TestExecution.objects.filter(id=locked.test_execution_id)
+                        .values("status")
+                        .first()
+                        if locked is not None
+                        else None
+                    )
+                    if locked is None or not _can_write_standalone_failure_rows(
+                        locked,
+                        te_row,
+                        initial_staged_at=initial_staged_at,
+                    ):
+                        logger.info(
+                            "standalone_eval_failure_rows_skipped_gate",
+                            call_execution_id=str(call_execution.id),
+                        )
+                        return
+
+                    outputs = (
+                        dict(locked.eval_outputs)
+                        if isinstance(locked.eval_outputs, dict)
+                        else {}
+                    )
+                    metadata = (
+                        dict(locked.call_metadata)
+                        if isinstance(locked.call_metadata, dict)
+                        else {}
+                    )
+                    now_iso = timezone.now().isoformat()
+                    outputs_changed = False
+                    for eval_config in target_configs:
+                        eval_id = str(eval_config.id)
+                        if _has_existing_eval_row(outputs.get(eval_id)):
+                            continue
+                        if store_eval_row(
+                            outputs,
+                            eval_id,
+                            _build_failed_eval_row(
+                                eval_config,
+                                reason=REASON_EVAL_GRADING_FAILED,
+                                timestamp=now_iso,
+                            ),
+                        ):
+                            outputs_changed = True
+
+                    all_done = all(
+                        _has_existing_eval_row(outputs.get(str(ec.id)))
+                        and not is_pending_placeholder(outputs.get(str(ec.id)))
+                        for ec in target_configs
+                    )
+                    update_fields: list[str] = []
+                    if outputs_changed:
+                        locked.eval_outputs = outputs
+                        update_fields.append("eval_outputs")
+                    if all_done and not metadata.get("eval_completed", False):
+                        metadata["eval_completed"] = True
+                        locked.call_metadata = metadata
+                        update_fields.append("call_metadata")
+                    if update_fields:
+                        update_fields.append("updated_at")
+                        locked.save(update_fields=update_fields)
+                        if outputs_changed:
+                            call_execution.eval_outputs = outputs
+                        if "call_metadata" in update_fields:
+                            call_execution.call_metadata = metadata
+        except Exception as recovery_err:  # noqa: BLE001 - best-effort recovery
+            logger.warning(
+                "standalone_eval_failure_row_write_failed",
+                call_execution_id=str(call_execution.id),
+                error_type=type(recovery_err).__name__,
+                exception_traceback=sanitized_exception_traceback(recovery_err),
+            )
 
 
 # ============================================================================
