@@ -96,6 +96,11 @@ func initMCPBilling(d *wiringDeps, deps *mcp.Deps) error {
 			pendingStore: pendingStore,
 		}
 		deps.Credits = holder
+		d.mcpCreditsDrain = func(ctx context.Context) (int, int) {
+			before := holder.PendingCount()
+			remaining := holder.FlushPending(ctx)
+			return before, remaining
+		}
 		d.afterServer(func() error {
 			holder.setMetrics(d.metrics)
 			holder.setContext(d.ctx)
