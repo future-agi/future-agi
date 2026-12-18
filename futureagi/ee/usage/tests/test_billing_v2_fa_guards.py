@@ -278,7 +278,7 @@ def test_metering_zero_free_allowance_never_means_unlimited(monkeypatch):
     )
     monkeypatch.setattr(metering.BillingConfig, "get", staticmethod(lambda: fake_cfg))
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
-    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+    monkeypatch.setattr(metering, "get_cached_plan", lambda org_id: "free")
     monkeypatch.setattr(
         "ee.usage.services.balance_cache.admission_refusal",
         lambda org_id, event_type: None,
@@ -472,7 +472,7 @@ def test_check_usage_routes_developer_orgs_through_entitlements_v2(monkeypatch):
         metering.BillingConfig, "get", classmethod(lambda cls: fake_cfg)
     )
     monkeypatch.setattr(metering, "_get_cached_billing_status", lambda org_id: "active")
-    monkeypatch.setattr(metering, "_get_cached_plan", lambda org_id: "free")
+    monkeypatch.setattr(metering, "get_cached_plan", lambda org_id: "free")
     monkeypatch.setattr(
         "ee.usage.services.balance_cache.admission_refusal",
         lambda org_id, event_type: None,
