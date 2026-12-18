@@ -64,7 +64,7 @@ func runStreamCancel(t *testing.T, sendFirstChunk bool) []cancelLogEntry {
 		if sendFirstChunk {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-5-mini","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}]}` + "\n\n"))
+			_, _ = w.Write([]byte(`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-5.4-mini","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"}}]}` + "\n\n"))
 			w.(http.Flusher).Flush()
 		}
 		startOnce.Do(func() { close(upstreamStarted) })
@@ -95,7 +95,7 @@ func runStreamCancel(t *testing.T, sendFirstChunk bool) []cancelLogEntry {
 		APIFormat: "openai",
 		APIKey:    "sk-test",
 		BaseURL:   upstream.URL + "/v1",
-		Models:    []string{"gpt-5-mini"},
+		Models:    []string{"gpt-5.4-mini"},
 	}
 	reg, err := providers.NewRegistry(cfg)
 	if err != nil {
@@ -108,7 +108,7 @@ func runStreamCancel(t *testing.T, sendFirstChunk bool) []cancelLogEntry {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	reqBody := `{"model":"gpt-5-mini","messages":[{"role":"user","content":"hello"}],"stream":true}`
+	reqBody := `{"model":"gpt-5.4-mini","messages":[{"role":"user","content":"hello"}],"stream":true}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(reqBody)).WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	rec := &firstWriteRecorder{ResponseRecorder: httptest.NewRecorder(), written: make(chan struct{})}

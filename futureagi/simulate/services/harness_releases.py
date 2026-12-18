@@ -22,7 +22,7 @@ import sqlite3
 import tarfile
 import tempfile
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
@@ -52,6 +52,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
     open_world,
@@ -64,11 +65,12 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     canonical_json_bytes,
     create_hosted_job,
+    next_run_cycle,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.storage_client import get_storage_client
 
 if TYPE_CHECKING:
     from simulate.services.harness_capacity import WidthLimit
@@ -92,10 +94,15 @@ HOSTED_AGENT = "hosted_agent"
 # (`harness_code_agents`); `metadata.code_agent` says how its run starts it.
 MCP_CLIENT = "mcp_client"
 CODE_AGENT = "code_agent"
+HTTP_CHAT_CONNECTORS = frozenset({"http", "chat_endpoint"})
 COMPOSABLE = {
     ("retell_chat", "provider_import"),
     ("retell", "provider_import"),
     ("vapi", "provider_import"),
+    ("http", "connect_only"),
+    ("chat_endpoint", "connect_only"),
+    ("http", None),
+    ("chat_endpoint", None),
     (HOSTED_AGENT, None),
     (MCP_CLIENT, None),
 }
@@ -103,6 +110,8 @@ MODALITY = {
     "retell_chat": "text",
     "retell": "voice",
     "vapi": "voice",
+    "http": "text",
+    "chat_endpoint": "text",
     HOSTED_AGENT: "text",
     MCP_CLIENT: "text",
 }
@@ -229,15 +238,7 @@ def _archive(directory: Path) -> bytes:
 
 
 def _upload(object_key: str, body: bytes) -> None:
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=object_key,
-        data=io.BytesIO(body),
-        length=len(body),
-        content_type="application/gzip",
-    )
+    put_private(object_key, body, "application/gzip")
 
 
 def upload_release_archive(object_key: str, body: bytes) -> None:
@@ -392,28 +393,32 @@ def _suite_summary(
     }
 
 
-def list_releases(organization) -> list[dict[str, Any]]:
-    """The environment releases `organization` may compose (contract §7.6): system releases and
-    its own, each with the suites it may use. A release sealed again under its name replaces the
-    earlier one in the list; what was made from the earlier one still finds it by digest."""
-    usable = list(
-        _usable(HarnessEnvironmentRelease, organization)
-        .select_related("parent")
-        .order_by("name", "created_at", "id")
-    )
-    newest = {(release.organization_id, release.name): release for release in usable}
-    # A design published as a prebuilt environment is the same content as the organization's
-    # own release; the prebuilt one is listed in its place.
-    published = {one.digest for one in newest.values() if one.organization_id is None}
-    environments = [
-        one
-        for one in newest.values()
-        if one.organization_id is None or one.digest not in published
-    ]
+def base_suite_of(suites: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """Select the release's primary base suite, matching `readyEnvironments.js`."""
+    if not suites:
+        return None
+    for suite in suites:
+        if str(suite.get("name") or "").endswith("_base"):
+            return dict(suite)
+    for suite in suites:
+        scenario_count = int(suite.get("scenario_count") or 0)
+        origins = suite.get("origins") or {}
+        if origins.get("base") == scenario_count:
+            return dict(suite)
+    return dict(suites[0])
+
+
+def serialize_releases(
+    organization, environments: Sequence[HarnessEnvironmentRelease]
+) -> list[dict[str, Any]]:
+    """Serialize a list of environment releases with suites, locks, and metadata for `organization`."""
+    envs = list(environments)
+    if not envs:
+        return []
     suites: dict[Any, list[HarnessSuiteRelease]] = {}
     for suite in (
         _usable(HarnessSuiteRelease, organization)
-        .filter(environment__in=environments)
+        .filter(environment__in=envs)
         .order_by("name", "created_at")
     ):
         suites.setdefault(suite.environment_id, []).append(suite)
@@ -421,16 +426,14 @@ def list_releases(organization) -> list[dict[str, Any]]:
 
     locks = {
         lock.suite_id: lock_summary(lock)
-        for lock in HarnessReleaseLock._base_manager.filter(
-            suite__environment__in=environments
-        )
+        for lock in HarnessReleaseLock._base_manager.filter(suite__environment__in=envs)
     }
     from simulate.services.public_benchmarks import (
         benchmark_release_summary_for_release,
     )
 
     results = []
-    for environment in environments:
+    for environment in envs:
         rules = (environment.policy or {}).get("rules") or []
         manifest = environment.manifest or {}
         results.append(
@@ -439,12 +442,13 @@ def list_releases(organization) -> list[dict[str, Any]]:
                 "digest": environment.digest,
                 "name": environment.name,
                 "system": environment.organization_id is None,
+                "visibility": environment.visibility,
                 "parent": (
                     {
                         "digest": environment.parent.digest,
                         "name": environment.parent.name,
                     }
-                    if environment.parent_id
+                    if environment.parent is not None
                     else None
                 ),
                 "provenance": list(
@@ -489,6 +493,27 @@ def list_releases(organization) -> list[dict[str, Any]]:
             }
         )
     return results
+
+
+def list_releases(organization) -> list[dict[str, Any]]:
+    """The environment releases `organization` may compose (contract §7.6): system releases and
+    its own, each with the suites it may use. A release sealed again under its name replaces the
+    earlier one in the list; what was made from the earlier one still finds it by digest."""
+    usable = list(
+        _usable(HarnessEnvironmentRelease, organization)
+        .select_related("parent")
+        .order_by("name", "created_at", "id")
+    )
+    newest = {(release.organization_id, release.name): release for release in usable}
+    # A design published as a prebuilt environment is the same content as the organization's
+    # own release; the prebuilt one is listed in its place.
+    published = {one.digest for one in newest.values() if one.organization_id is None}
+    environments = [
+        one
+        for one in newest.values()
+        if one.organization_id is None or one.digest not in published
+    ]
+    return serialize_releases(organization, environments)
 
 
 def container_image_provenance(
@@ -913,7 +938,10 @@ def _checked_binding(
     if document["prompt_changes"]:
         raise _error("binding_invalid", "prompt_changes must be empty")
     mode = document["mode"]
-    if mode == "conversation_only":
+    if (
+        mode == "conversation_only"
+        and agent.get("connector") not in HTTP_CHAT_CONNECTORS
+    ):
         raise _error(
             "compose_unsupported",
             "a conversation_only binding reaches no environment tool and is not composed",
@@ -946,12 +974,12 @@ def _checked_binding(
                 "binding_unproved",
                 "a tool_routed binding needs a passing proof against this suite",
             )
-    elif mode != "canonical":
+    elif mode not in ("canonical", "conversation_only"):
         raise _error("binding_invalid", f"unknown binding mode {mode!r}")
     elif any(
         document[field] for field in ("agent_tools", "tools", "fixtures", "aliases")
     ):
-        raise _error("binding_invalid", "a canonical binding maps no agent tools")
+        raise _error("binding_invalid", f"a {mode} binding maps no agent tools")
     return document
 
 
@@ -1105,6 +1133,8 @@ def create_composition(
         target_id = str(config.get("agent_id") or "") or _declared_slug(
             str(config.get("name") or "")
         )
+    elif connector in HTTP_CHAT_CONNECTORS:
+        target_id = str(http_chat_profile(config)["url"])
     else:
         target_id = str(config.get(target_key) or "")
     binding = _checked_binding(
@@ -1118,7 +1148,7 @@ def create_composition(
             str(entry["key"]) for entry in suite.manifest.get("scenarios") or []
         },
     )
-    HarnessAgentBinding.no_workspace_objects.get_or_create(
+    binding_row, created = HarnessAgentBinding._base_manager.get_or_create(
         organization=organization,
         digest=binding["digest"],
         defaults={
@@ -1128,6 +1158,10 @@ def create_composition(
             "document": binding,
         },
     )
+    if not created and binding_row.deleted:
+        binding_row.deleted = False
+        binding_row.deleted_at = None
+        binding_row.save(update_fields=["deleted", "deleted_at", "updated_at"])
     payload["metadata"]["release_composition"] = {
         "environment": [
             {
@@ -1217,9 +1251,10 @@ def create_composition(
             ]
         )
         # The scenarios the chat and the Scenarios tab address by number (contract §7.8).
-        index_suite_release_scenarios(job, suite, prune=bool(onto))
+        sealed = release_scenario_documents(suite)
+        index_suite_release_scenarios(job, suite, prune=bool(onto), documents=sealed)
         # Its releases as versions, so it can be locked; never its default pointers.
-        land_release_pair(job)
+        land_release_pair(job, documents=sealed)
         now = timezone.now()
         job.run_test = run_test
         job.state = HostedHarnessJob.State.COMPLETED
@@ -1374,6 +1409,42 @@ def declared_agent_digest(config: Mapping[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
+def http_chat_profile(config: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalized sanitized profile matching ALK `fi.alk.harness.adaptation.profile.http_chat_profile`."""
+    url = str(config.get("url") or config.get("source_target_id") or "").strip()
+    if not url.startswith(("http://", "https://")):
+        raise _error(
+            "adaptation_profile_invalid",
+            "http chat agent requires an http:// or https:// url",
+        )
+    profile: dict[str, Any] = {
+        "provider": "http",
+        "source_target_id": url,
+        "url": url,
+        "tools": [],
+    }
+    model = str(config.get("model") or "").strip()
+    if model:
+        profile["model"] = model
+    instructions = str(
+        config.get("target_system_prompt") or config.get("instructions") or ""
+    ).strip()
+    if instructions:
+        profile["instructions"] = instructions
+    return profile
+
+
+def http_chat_digest(config: Mapping[str, Any]) -> str:
+    """Compute the exact `provider_digest` ALK `provider_profile_digest(http_chat_profile(...))` verifies."""
+    encoded = json.dumps(
+        http_chat_profile(config),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return "sha256:" + hashlib.sha256(encoded).hexdigest()
+
+
 def canonical_agent_binding(
     agent_version: AgentVersion,
     connector: str,
@@ -1396,6 +1467,12 @@ def canonical_agent_binding(
         target_id = str(profile["source_target_id"])
         # ALK `_compose_benchmark_bundle` checks `declared_digest(job.agent.config) == binding.agent.provider_digest`.
         resolved_provider_digest = declared_agent_digest(normalized_config)
+    elif connector in HTTP_CHAT_CONNECTORS:
+        chat_profile = http_chat_profile(normalized_config)
+        target_id = str(chat_profile["url"])
+        resolved_provider_digest = str(
+            provider_digest or ""
+        ).strip() or http_chat_digest(normalized_config)
     else:
         target_key = "assistant_id" if connector == "vapi" else "agent_id"
         target_id = str(normalized_config.get(target_key) or "")
@@ -1874,14 +1951,36 @@ def connected_agent_connection(
             config["target_system_prompt"] = prompt_text
         secret_values: dict[str, str] = {}
         stored = _version_values(organization.id, agent_version.id) or {}
-        if not stored:
-            stored = _row_values(_own_provider_row(agent_version.id))
         api_key = str(
             stored.get("ALK_RUNNER_TARGET_API_KEY")
             or stored.get("API_KEY")
             or stored.get("api_key")
             or ""
         ).strip()
+        if not api_key:
+            from simulate.services.voice_binding import MARKER
+
+            row = _own_provider_row(agent_version.id)
+            snapshot = getattr(agent_version, "configuration_snapshot", None) or {}
+            if (
+                row is not None
+                and not snapshot.get(MARKER)
+                and str(getattr(row, "provider_type", "") or "").lower()
+                in ("", "others", "vapi")
+                and not str(getattr(row, "assistant_id", "") or "").strip()
+                and not str(getattr(row, "agent_name", "") or "").strip()
+                and not str(getattr(row, "server_url", "") or "").strip()
+            ):
+                row_values = _row_values(row)
+                api_key = str(
+                    row_values.get("ALK_RUNNER_TARGET_API_KEY")
+                    or row_values.get("API_KEY")
+                    or row_values.get("api_key")
+                    or row_values.get("VAPI_API_KEY")
+                    or ""
+                ).strip()
+        if not api_key:
+            api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key:
             secret_values["ALK_RUNNER_TARGET_API_KEY"] = api_key
         return (
@@ -2034,7 +2133,11 @@ def resolve_adaptation_agent(
         if v and str(k) not in RUN_OWNED_SETTINGS
     }
     read = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
-    if not read["tools"] and not allow_empty_tools:
+    if (
+        not read["tools"]
+        and not allow_empty_tools
+        and resolved_agent.get("connector") not in HTTP_CHAT_CONNECTORS
+    ):
         # Nothing of the agent's can stand in for a world tool, so a binding would be empty.
         raise _error(
             "agent_has_no_tools",
@@ -2393,7 +2496,10 @@ def _adapt(
         "binding_digest": binding.get("digest"),
         "mode": mode,
     }
-    if mode == "conversation_only":
+    if (
+        mode == "conversation_only"
+        and job.payload["agent"].get("connector") not in HTTP_CHAT_CONNECTORS
+    ):
         # Recorded, not composed: no world-state claim can be made for such an agent.
         adaptation_result["compose"] = {
             "code": "compose_unsupported",
@@ -2829,19 +2935,27 @@ def _contract_tools(environment: HarnessEnvironmentRelease) -> list[dict[str, st
     ]
 
 
+def release_scenario_documents(suite: HarnessSuiteRelease) -> list[dict[str, Any]]:
+    """A sealed suite release's scenarios as the scenario index reads them, from its
+    stored archive."""
+    files = archive_files(_download(suite.object_key))
+    return scenario_documents(suite.manifest, files.__getitem__)
+
+
 def index_suite_release_scenarios(
     job: HostedHarnessJob,
     suite: HarnessSuiteRelease,
     *,
     prune: bool = False,
+    documents: list[dict[str, Any]] | None = None,
 ) -> int:
-    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them."""
+    """Index a sealed suite release's scenarios onto `job` so the Scenarios tab lists them;
+    `documents` are those scenarios when the caller has read them already."""
     from simulate.services.harness_scenarios import index_scenarios
 
-    files = archive_files(_download(suite.object_key))
     return index_scenarios(
         job,
-        scenario_documents(suite.manifest, files.__getitem__),
+        release_scenario_documents(suite) if documents is None else documents,
         strict_keys=True,
         prune=prune,
     )
@@ -3048,6 +3162,9 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
         }
     except HostedHarnessError as exc:
         outcome["run_failure"] = {"code": exc.code, "message": exc.message}
+        if run is not None:
+            # The run records why it never started, as the adaptation does.
+            fail_unscheduled_run(run, exc.message, code=exc.code)
     except EvaluationDenied as exc:
         outcome["run_failure"] = {"code": exc.code, "message": str(exc)}
     except Exception:
@@ -3318,6 +3435,11 @@ def design_waiting(output: Path | None) -> bool:
     )
 
 
+def _parked_checkpoint_key(job: Any, digest: str) -> str:
+    owner = job.organization_id
+    return f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
+
+
 def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnessJob:
     """Keep a copy whose design paused on an unanswered question: its workspace is stored and the
     job waits, not ended, until Continue starts it again from there. A copy cancelled meanwhile
@@ -3337,9 +3459,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
         if _settled_before_parking(locked):
             return locked
     digest = hashlib.sha256(checkpoint).hexdigest()
-    owner = job.organization_id
-    object_key = f"harness-customizations/{owner}/{job.id}/{digest}.tar.gz"
+    object_key = _parked_checkpoint_key(job, digest)
     _upload(object_key, checkpoint)
+    replaced_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if _settled_before_parking(locked):
@@ -3348,6 +3470,9 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
             if (parked_checkpoint(locked) or {}).get("object_key") != object_key:
                 _remove(object_key)
             return locked
+        previous_key = (parked_checkpoint(locked) or {}).get("object_key")
+        if previous_key and previous_key != object_key:
+            replaced_key = str(previous_key)
         now = timezone.now()
         payload = dict(locked.payload)
         payload["metadata"] = {
@@ -3379,6 +3504,8 @@ def park_customization(job: HostedHarnessJob, checkpoint: bytes) -> HostedHarnes
         HostedHarnessConversation.no_workspace_objects.filter(job=locked).update(
             blocking_input=None, updated_at=now
         )
+    if replaced_key:
+        _remove(replaced_key)
     return locked
 
 
@@ -3435,6 +3562,7 @@ def recoverable_customization(job: HostedHarnessJob, conversation: Any = None) -
 
 def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, bool]:
     """Resume a paused or checkpointed timed-out copy; an already queued copy is idempotent."""
+    stale_parked_key: str | None = None
     with transaction.atomic():
         locked = HostedHarnessJob._base_manager.select_for_update().get(id=job.id)
         if customization_of(locked) is None:
@@ -3462,14 +3590,16 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
             conversation = HostedHarnessConversation.no_workspace_objects.get(
                 job=locked
             )
-            metadata["customization_resume_object_key"] = (
-                conversation.latest_workspace_object_key
-            )
+            previous_key = (parked_checkpoint(locked) or {}).get("object_key")
+            resume_key = conversation.latest_workspace_object_key
+            metadata["customization_resume_object_key"] = resume_key
             # A previous pause must not replace the newer validated-world checkpoint.
             metadata.pop("customization_parked", None)
+            if previous_key and previous_key != resume_key:
+                stale_parked_key = str(previous_key)
         metadata["design"] = {**metadata["design"], "resume_from": str(locked.id)}
         # The resumed design gets the infrastructure retry budget of a new copy.
-        metadata["attempt_cycle_start"] = locked.current_attempt_number + 1
+        metadata.update(next_run_cycle(locked))
         payload["metadata"] = metadata
         locked.payload = payload
         locked.state = HostedHarnessJob.State.QUEUED
@@ -3486,6 +3616,8 @@ def continue_customization(job: HostedHarnessJob) -> tuple[HostedHarnessJob, boo
                 "updated_at",
             ]
         )
+    if stale_parked_key:
+        _remove(stale_parked_key)
     return locked, True
 
 
@@ -3606,12 +3738,15 @@ def _settle_customization(
                 result, failure = _customized(job, Path(output), attempt_id)
             except HostedHarnessError as exc:
                 failure = _customization_failure(exc.code, exc.message)
+    stale_parked_key = (parked_checkpoint(job) or {}).get("object_key")
     now = timezone.now()
     payload = dict(job.payload)
-    payload["metadata"] = {
+    metadata = {
         **(payload.get("metadata") or {}),
         "customization_result": result or None,
     }
+    metadata.pop("customization_parked", None)
+    payload["metadata"] = metadata
     job.payload = payload
     job.state = (
         HostedHarnessJob.State.CANCELED
@@ -3638,3 +3773,5 @@ def _settle_customization(
     HostedHarnessConversation.no_workspace_objects.filter(job=job).update(
         blocking_input=None, updated_at=now
     )
+    if stale_parked_key:
+        _remove(str(stale_parked_key))

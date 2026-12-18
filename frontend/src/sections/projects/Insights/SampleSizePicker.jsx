@@ -12,7 +12,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
 import { formatCount } from "./insightsFormat";
-import { sampleTip } from "./insightsScope";
+import { sampleShareTip } from "./insightsScope";
 
 // The hub's New report sample: one big number ("300 sessions") that opens
 // the sizes to read, as the design draws it. Its tooltip says what share of
@@ -35,10 +35,15 @@ export default function SampleSizePicker({
   const menuId = useId();
   const open = Boolean(anchor);
   const known = Number.isFinite(total) && total > 0;
-  const shown = known ? Math.min(value, total) : value;
+  // A total still being counted may pass the sample: only a counted one
+  // that it covers reads as "all".
   const all = known && !isLowerBound && value >= total;
+  const shown = all ? total : value;
   const plural = (UNITS[unit] || UNITS.sessions).plural;
-  const tip = sampleTip({ sampleSize: value, total, isLowerBound, handedOver });
+  // A disabled button has no tooltip.
+  const tip = disabled
+    ? ""
+    : sampleShareTip({ sampleSize: value, total, isLowerBound, handedOver });
   return (
     <Box>
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>

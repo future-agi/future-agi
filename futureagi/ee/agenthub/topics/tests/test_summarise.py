@@ -107,7 +107,7 @@ def scanner(monkeypatch):
 
     monkeypatch.setattr(pii_scrubber, "_ensure_engines", lambda: True)
     monkeypatch.setattr(pii_scrubber, "scrub_pii_in_string", scan)
-    monkeypatch.setattr(pii_scrubber, "find_pii", lambda texts: None)
+    monkeypatch.setattr(pii_scrubber, "find_pii", lambda texts, **_: None)
     return scanned
 
 

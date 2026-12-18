@@ -13,7 +13,7 @@ import {
 } from "@mui/material";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { useRunUnit } from "./insightsApi";
-import { citedNoun, parseCitations } from "./insightsCitations";
+import { citedLine, citedNoun, parseCitations } from "./insightsCitations";
 import { highlightTitle } from "./insightsFindings";
 import { useReport } from "./reportContext";
 import { Swatch } from "./parts";
@@ -74,7 +74,10 @@ function CitationCard({ n, unitId }) {
   const { inHub } = useInsightsHub();
   const known = report?.previews?.get(unitId) || {};
   const needsUnit = !known.summary;
-  const unit = useRunUnit(report?.runId, unitId, { enabled: needsUnit });
+  const unit = useRunUnit(report?.runId, unitId, {
+    enabled: needsUnit,
+    unitsUrl: report?.unitsUrl,
+  });
   const data = unit.data;
   const quote =
     known.quote || data?.facets?.evidence?.find((e) => e?.quote)?.quote || "";
@@ -117,6 +120,7 @@ function CitationCard({ n, unitId }) {
         <Typography
           variant="s3"
           color="text.secondary"
+          data-testid="citation-unit-id"
           sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
         >
           {unitId}
@@ -317,6 +321,7 @@ const MORE_SX = {
 /**
  * "+N" in the hub: a menu of the folded citations, "More cited
  * conversations", each "#n" with its quote (or title); picking one opens it.
+ * A ref the report can't name a unit for is left out.
  */
 function MoreCitedMenu({ refs }) {
   const report = useReport();
@@ -325,12 +330,16 @@ function MoreCitedMenu({ refs }) {
   const open = Boolean(anchor);
   const noun = citedNoun(report?.unit);
   const heading = `More cited ${noun.many}`;
-  const items = refs.map((n) => {
-    const unitId = report?.refIndex?.get(n)?.unitId;
-    const known = (unitId && report?.previews?.get(unitId)) || {};
-    const text = known.quote || known.title || known.summary || unitId || "";
-    return { n, unitId, text };
-  });
+  const items = refs
+    .map((n) => ({ n, unitId: report?.refIndex?.get(n)?.unitId }))
+    .filter((item) => item.unitId)
+    .map(({ n, unitId }) => ({
+      n,
+      unitId,
+      text:
+        report?.previews?.get(unitId)?.quote ||
+        citedLine(report?.previews, unitId),
+    }));
   return (
     <>
       <Box
@@ -353,6 +362,9 @@ function MoreCitedMenu({ refs }) {
         anchorEl={anchor}
         open={open}
         onClose={() => setAnchor(null)}
+        // The menu renders in a portal, but its clicks still bubble to the
+        // row or card the "+N" sits in.
+        onClick={(event) => event.stopPropagation()}
         MenuListProps={{ dense: true, "aria-label": heading }}
         slotProps={{ paper: { sx: { width: 340, maxWidth: "90vw" } } }}
       >
@@ -365,7 +377,6 @@ function MoreCitedMenu({ refs }) {
         {items.map(({ n, unitId, text }) => (
           <MenuItem
             key={n}
-            disabled={!unitId}
             onClick={() => {
               setAnchor(null);
               report?.openExample?.(unitId);
@@ -412,9 +423,11 @@ MoreCitedMenu.propTypes = {
 /**
  * "+N": citations folded away. Clicking it sets them out in its place, in
  * the line, so they wrap with the text instead of floating over it. In the
- * hub it opens a menu of them instead.
+ * hub it opens a menu of them instead, each opening its example; when the
+ * report names none of their units, they are set out as elsewhere.
  */
 export function MoreRefs({ refs }) {
+  const report = useReport();
   const { inHub } = useInsightsHub();
   const [open, setOpen] = useState(false);
   const shown = useRef(null);
@@ -428,7 +441,8 @@ export function MoreRefs({ refs }) {
   }, [open]);
 
   if (!refs?.length) return null;
-  if (inHub) return <MoreCitedMenu refs={refs} />;
+  if (inHub && refs.some((n) => report?.refIndex?.get(n)?.unitId))
+    return <MoreCitedMenu refs={refs} />;
   if (open)
     return (
       <Box component="span" ref={shown} sx={{ whiteSpace: "normal" }}>

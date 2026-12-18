@@ -11,6 +11,7 @@ import copy
 import json
 import os
 from collections.abc import Sequence
+from types import SimpleNamespace
 from typing import Any, NamedTuple
 from uuid import UUID
 
@@ -21,7 +22,7 @@ from agentic_eval.core.utils.json_utils import strip_code_fence
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import section
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import project_scope_q
+from ai_tools.tools.tracing._scope import project_scope_q, resolve_ch_trace_project
 
 
 class ExploreTraceInput(PydanticBaseModel):
@@ -150,23 +151,50 @@ class ExploreTraceTool(BaseTool):
         from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access (Trace stays in PG). The trace's project must be
-        # in the caller's organization and workspace; a trace outside them
-        # answers like an unknown id.
+        # Verify trace access. Check PG Trace first for legacy traces; for
+        # collector traces (stored only in ClickHouse), resolve the authorized
+        # project from ClickHouse within the caller's project scope.
         try:
-            trace = Trace.objects.select_related("project").get(
+            trace: Any = Trace.objects.select_related("project").get(
                 project_scope_q(context), id=params.trace_id
             )
+            project_id = trace.project_id
         except Trace.DoesNotExist:
-            return ToolResult.not_found("Trace", str(params.trace_id))
+            project, ambig_err = resolve_ch_trace_project(params.trace_id, context)
+            if ambig_err is not None:
+                return ToolResult.validation_error(ambig_err)
+            if project is None:
+                return ToolResult.not_found("Trace", str(params.trace_id))
+            project_id = project.id
+            trace = SimpleNamespace(
+                id=params.trace_id, project_id=project_id, metadata=None
+            )
 
-        # Load all spans from CH 25.3 — was ObservationSpan.objects.filter(
-        # trace=, deleted=False).order_by("start_time", "created_at").
-        # Scoped to the verified trace's project: the same trace id can exist
-        # in another project or organization.
+        # Load all spans from CH 25.3 scoped to the verified project: the
+        # same trace id can exist in another project or organization.
         with get_reader() as reader:
             spans = reader.list_by_trace(
-                str(trace.id), project_id=str(trace.project_id)
+                str(params.trace_id), project_id=str(project_id)
+            )
+
+        # Every span's input and output goes to an LLM and back to the agent
+        # as the trace's content: a side whose full content could not be read
+        # (only its stored preview is there) refuses the whole tool call,
+        # never reaching the summary as if it were the span's text.
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryContentUnavailable,
+            require_full_content,
+        )
+
+        try:
+            require_full_content(spans, consumer="falcon_explore_trace_legacy")
+        except TrajectoryContentUnavailable as exc:
+            return ToolResult.error(
+                f"The full content of {len(exc.span_ids)} span(s) in trace "
+                f"`{params.trace_id}` is unavailable (their stored trajectory "
+                "content could not be read). Do not quote or infer their input "
+                "or output.",
+                error_code="CONTENT_UNAVAILABLE",
             )
 
         if not spans:

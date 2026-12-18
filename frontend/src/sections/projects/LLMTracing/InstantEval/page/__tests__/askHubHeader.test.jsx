@@ -20,7 +20,6 @@ const fakes = vi.hoisted(() => ({
   estimate: vi.fn(),
   findTask: vi.fn(),
   createTask: vi.fn(),
-  findSessionTask: vi.fn(),
   stop: vi.fn(),
   snackbar: vi.fn(),
   // The project's saved questions, which Observe offers as chips.
@@ -50,22 +49,12 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
   estimateAsk: fakes.estimate,
   findContinuousTask: fakes.findTask,
   createContinuousTask: fakes.createTask,
-  // The evaluators' saved names, as the project's configs list them.
-  namedItems: async (_projectId, items) =>
-    items.map((item) => ({ ...item, name: item.question })),
   useInstantEvals: () => ({
     all: fakes.saved,
     items: fakes.saved,
     isLoading: false,
   }),
 }));
-vi.mock(
-  "src/sections/topics/explore/topic/sessionTasks",
-  async (importOriginal) => ({
-    ...(await importOriginal()),
-    findSessionTask: fakes.findSessionTask,
-  }),
-);
 vi.mock("../../results/liveAnswering", async (importOriginal) => ({
   ...(await importOriginal()),
   stopAnswering: fakes.stop,
@@ -90,6 +79,7 @@ vi.mock("../viz", async (importOriginal) => ({
 }));
 
 import { VIEWER_CANT_RUN } from "src/sections/projects/runPermission";
+import { OTHERS_ANNOTATIONS } from "../../useInstantEval";
 import AskComposer from "../AskComposer";
 import AskRunView from "../AskRunView";
 
@@ -381,6 +371,116 @@ describe("a hub Ask run's Live dot", () => {
     );
   });
 
+  it("binds My annotations to the run's starter in the Live dot and in Keep answering", async () => {
+    // user-0 started the run; user-1, signed in here, opens it from History.
+    const theirs = {
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        user_id: "user-0",
+      },
+    };
+    fakes.findTask.mockResolvedValue({ id: "live-1", status: "running" });
+    const run = doneRun({
+      createdBy: { id: "user-0", name: "Ana", email: "ana@example.com" },
+    });
+    render(
+      wrapper()(
+        runView(
+          {
+            ...run,
+            summary: {
+              ...run.summary,
+              scope: { label: "Past 7D", filters: [theirs] },
+            },
+          },
+          { scope: null },
+        ),
+      ),
+    );
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    // The Live dot's lookup.
+    expect(fakes.findTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scopeFilters: [theirs],
+        userId: "user-0",
+        bound: true,
+      }),
+    );
+
+    // The starter's task answers, so the ⋯ offers to stop it, and nothing
+    // can save a second one.
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Stop answering new traces" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: "Keep answering" }),
+    ).toBeNull();
+    expect(fakes.findTask).not.toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1" }),
+    );
+    expect(fakes.createTask).not.toHaveBeenCalled();
+  });
+
+  it("keeps answering as the run's starter, and saves none for their annotations", async () => {
+    // user-0 started the run over their own annotations; user-1 opens it.
+    const theirs = {
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        user_id: "user-0",
+      },
+    };
+    fakes.findTask.mockResolvedValue(undefined);
+    const run = doneRun({
+      createdBy: { id: "user-0", name: "Ana", email: "ana@example.com" },
+    });
+    render(
+      wrapper()(
+        runView(
+          {
+            ...run,
+            summary: {
+              ...run.summary,
+              scope: { label: "Past 7D", filters: [theirs] },
+            },
+          },
+          { scope: null },
+        ),
+      ),
+    );
+    await waitFor(() => expect(fakes.findTask).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Keep answering" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Keep answering new traces?",
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Keep answering" }),
+    );
+    // Keep answering's lookup: the starter's task, one answering first.
+    await waitFor(() =>
+      expect(fakes.findTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scopeFilters: [theirs],
+          userId: "user-0",
+          preferActive: true,
+        }),
+      ),
+    );
+    // None found: the server would bind a new one to user-1, so none is saved.
+    await waitFor(() =>
+      expect(fakes.snackbar).toHaveBeenCalledWith(
+        OTHERS_ANNOTATIONS,
+        expect.objectContaining({ variant: "error" }),
+      ),
+    );
+    expect(fakes.createTask).not.toHaveBeenCalled();
+  });
+
   it("shows Live for a pending live task too", async () => {
     fakes.findTask.mockResolvedValue({ id: "live-1", status: "pending" });
     render(wrapper()(runView(doneRun())));
@@ -423,7 +523,7 @@ describe("a hub Ask run's Live dot", () => {
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValue({ id: TASK, status: "pending" });
-    fakes.createTask.mockResolvedValue(TASK);
+    fakes.createTask.mockResolvedValue({ id: TASK });
     render(wrapper()(runView(doneRun())));
     await waitFor(() => expect(fakes.findTask).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Live")).toBeNull();
@@ -447,22 +547,22 @@ describe("a hub Ask run's Live dot", () => {
     );
   });
 
-  it("looks for a session run's live task among session watches", async () => {
-    fakes.findSessionTask.mockResolvedValue({
+  it("looks for a session run's live task among the live tasks", async () => {
+    fakes.findTask.mockResolvedValue({
       id: "live-s",
       status: "running",
     });
     render(wrapper()(runView(doneRun({ unit: "sessions" }))));
     expect(await screen.findByText("Live")).toBeInTheDocument();
-    expect(fakes.findTask).not.toHaveBeenCalled();
-    expect(fakes.findSessionTask.mock.calls[0][0]).toMatchObject({
+    expect(fakes.findTask.mock.calls[0][0]).toMatchObject({
       projectId: "project-1",
-      items: [expect.objectContaining({ configId: CONFIG, unit: "sessions" })],
+      unit: "sessions",
+      items: [expect.objectContaining({ configId: CONFIG })],
     });
   });
 
   it("stops answering new sessions from the same item", async () => {
-    fakes.findSessionTask
+    fakes.findTask
       .mockResolvedValueOnce({ id: "live-s", status: "running" })
       .mockResolvedValue({ id: "live-s", status: "paused" });
     fakes.stop.mockResolvedValue({});

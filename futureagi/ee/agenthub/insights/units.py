@@ -94,6 +94,10 @@ class UnitText:
     metrics: dict = field(default_factory=dict)
     # The unit's last answer: its (last) trace's root output.
     output: str = ""
+    # A root's full input or output could not be read (lost or corrupt
+    # trajectory items, the kill switch): the unit holds no text at all,
+    # never a preview, and is skipped with that reason.
+    content_unavailable: bool = False
 
 
 @dataclass
@@ -308,6 +312,36 @@ def _io(span) -> tuple[str, str]:
     text_in = _readable(attrs.get("input.value") or span.input)
     text_out = _readable(attrs.get("output.value") or span.output, _agent_text)
     return text_in, text_out
+
+
+UNITS_CONSUMER = "insights_units"
+
+
+def _content_unavailable(spans) -> bool:
+    """Whether any root's text would be built from a preview: a side whose
+    full content could not be read and that no exact attribute replaces
+    (``_io`` prefers ``input.value`` / ``output.value``)."""
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryContentUnavailable,
+        require_full_content,
+    )
+
+    for span in spans:
+        attrs = span.attrs_string or {}
+        used = [
+            side
+            for side, key in (("input", "input.value"), ("output", "output.value"))
+            if not attrs.get(key)
+        ]
+        try:
+            require_full_content(span, consumer=UNITS_CONSUMER, sides=used)
+        except TrajectoryContentUnavailable:
+            logger.warning(
+                "insight_unit_content_unavailable",
+                trace_id=str(getattr(span, "trace_id", "") or ""),
+            )
+            return True
+    return False
 
 
 def _is_error(span) -> bool:
@@ -584,6 +618,9 @@ def load_traces(
     labels = _user_labels(s.end_user_id for s in latest.values())
     units = {}
     for trace_id, span in latest.items():
+        if _content_unavailable([span]):
+            units[trace_id] = UnitText(unit_id=trace_id, content_unavailable=True)
+            continue
         text_in, text_out = _io(span)
         readable = text_in.strip() or text_out.strip()
         if not (keep_empty or readable):
@@ -659,6 +696,9 @@ def load_sessions(
     units = {}
     for session_id, traces in by_session.items():
         spans = sorted(traces.values(), key=lambda s: s.start_time)
+        if _content_unavailable(spans):
+            units[session_id] = UnitText(unit_id=session_id, content_unavailable=True)
+            continue
         texts = [_io(s) for s in spans]
         readable = any(u.strip() or a.strip() for u, a in texts)
         if not (keep_empty or readable):
@@ -765,6 +805,12 @@ def load_users(
     for end_user_id, ordered in grouped.items():
         spans = sorted(by_user[end_user_id].values(), key=lambda s: s.start_time)
         recent = ordered[-USER_SESSIONS:]
+        # The roots whose text the unit holds: the shown turns, the first
+        # input and the last output.
+        read = [span for group in recent for span in group[:USER_TURNS_PER_SESSION]]
+        if _content_unavailable([ordered[0][0], *read, spans[-1]]):
+            units[end_user_id] = UnitText(unit_id=end_user_id, content_unavailable=True)
+            continue
         blocks = []
         for index, group in enumerate(recent, start=len(ordered) - len(recent) + 1):
             seen: dict[str, int] = {}
@@ -837,6 +883,117 @@ def load_users(
     return units
 
 
+# A speaker other than the customer or the agent (a person on the line, an
+# actor in the scenario) is kept under this fixed label, never under their own
+# name: none of the line patterns above can match it, so such a line is never
+# read as the customer's, the agent's or a tool call's.
+OTHER_SPEAKER = "Someone else"
+_SPEAKER_LINE = {"customer": "User", "agent": "Assistant"}
+# Why a call that is asked for could not be read (``UnitText.metrics``): kept
+# apart from a call that has no transcript, which the run skips and counts.
+UNREADABLE = "unreadable"
+
+
+def _call_text(turns: list[dict]) -> tuple[str, str, int]:
+    """A call's turns as the text a report reads: one line for each message
+    with its whitespace collapsed, so words inside a message can never start
+    a line of their own. Returns the text, the customer's first words and
+    the number of messages."""
+    lines = []
+    first = ""
+    for turn in turns:
+        text = _clip(_scrub(str(turn.get("text") or "")), TURN_CHARS)
+        if not text:
+            continue
+        speaker = _SPEAKER_LINE.get(str(turn.get("speaker") or ""), OTHER_SPEAKER)
+        if speaker == "User" and not first:
+            first = text
+        lines.append(_Turn(f"{speaker}: {text}"))
+    return _turns_text(lines, SESSION_CHARS), first, len(lines)
+
+
+def _unreadable(call_id: str, reason: str) -> UnitText:
+    return UnitText(unit_id=call_id, metrics={UNREADABLE: reason})
+
+
+def load_calls(test_execution_id: str, call_ids: list[str]) -> dict[str, UnitText]:
+    """The calls of one simulation run as report units, read through the call
+    evidence reader (secrets masked). A call is selected by id and that run;
+    its organisation and workspace are the run's own. A call with no
+    transcript is left out. A call that could not be read (not of this run,
+    deleted, the run gone, its store failing) comes back marked ``unreadable``
+    so the run never counts it as one with no transcript."""
+    import uuid
+
+    from simulate.models.test_execution import CallExecution, TestExecution
+    from simulate.services.call_evidence import (
+        CallRefused,
+        Kind,
+        State,
+        read_call_evidence,
+    )
+
+    asked = {}
+    for value in call_ids:
+        try:
+            asked[str(uuid.UUID(str(value)))] = str(value)
+        except ValueError:
+            continue
+    run = (
+        TestExecution._base_manager.select_related("run_test")
+        .filter(id=test_execution_id, deleted=False, run_test__deleted=False)
+        .first()
+    )
+    if run is None:
+        return {
+            original: _unreadable(original, "not_found") for original in asked.values()
+        }
+    found = {}
+    if asked:
+        found = {
+            str(call.id): call
+            for call in CallExecution._base_manager.filter(
+                id__in=list(asked), test_execution_id=run.id, deleted=False
+            ).select_related("test_execution__run_test")
+        }
+    units: dict[str, UnitText] = {}
+    shared: dict = {}
+    for canonical, original in asked.items():
+        call = found.get(canonical)
+        if call is None:
+            units[original] = _unreadable(original, "not_found")
+            continue
+        try:
+            evidence = read_call_evidence(
+                call,
+                [Kind.TRANSCRIPT],
+                organization_id=run.run_test.organization_id,
+                workspace_id=run.run_test.workspace_id,
+                shared=shared,
+            )[Kind.TRANSCRIPT]
+        except CallRefused:
+            units[original] = _unreadable(original, "refused")
+            continue
+        if evidence.state != State.PRESENT:
+            if evidence.cause is not None and evidence.cause.value == "unreadable":
+                units[original] = _unreadable(original, "store_failed")
+            continue
+        content, first, count = _call_text(list(evidence.content or []))
+        if not content:
+            continue
+        stamp = call.created_at
+        units[original] = UnitText(
+            unit_id=original,
+            content=content,
+            excerpt=_clip(_plain(first), EXCERPT_CHARS),
+            label=_clip(_plain(first), 80),
+            time=stamp,
+            source_created_at=stamp,
+            metrics={"calls": 1, "turns": count},
+        )
+    return units
+
+
 def load_units(
     unit: str,
     project_id: str,
@@ -847,10 +1004,17 @@ def load_units(
     keep_empty: bool = False,
     read_steps: bool = True,
     version_cutoff: int | None = None,
+    test_execution_id: str | None = None,
 ) -> dict[str, UnitText]:
     """Each unit's text and metrics. ``keep_empty`` keeps units whose roots
     hold no input or output (users always are); ``read_steps=False`` leaves
-    out their steps (a v2 run reads them itself)."""
+    out their steps (a v2 run reads them itself). ``calls`` are the calls of
+    the simulation run ``test_execution_id``; any other unit not named here
+    is an error, never read as traces."""
+    if unit == "calls":
+        if not test_execution_id:
+            raise ValueError("calls are read through their simulation run")
+        return load_calls(test_execution_id, unit_ids)
     if unit == "sessions":
         return load_sessions(
             project_id,
@@ -868,10 +1032,12 @@ def load_units(
             read_steps=read_steps,
             version_cutoff=version_cutoff,
         )
-    return load_traces(
-        project_id,
-        unit_ids,
-        keep_empty=keep_empty,
-        read_steps=read_steps,
-        version_cutoff=version_cutoff,
-    )
+    if unit == "traces":
+        return load_traces(
+            project_id,
+            unit_ids,
+            keep_empty=keep_empty,
+            read_steps=read_steps,
+            version_cutoff=version_cutoff,
+        )
+    raise ValueError(f"unknown unit {unit!r}")

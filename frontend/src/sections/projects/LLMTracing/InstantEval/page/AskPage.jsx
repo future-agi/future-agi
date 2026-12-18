@@ -42,10 +42,10 @@ import {
   AskRefused,
   AskSampleTooLarge,
   HISTORY_KEY,
+  LIVE_TASKS_KEY,
   SAVED_QUESTIONS_KEY,
   startAskRun,
   useInstantEvalHistory,
-  useInstantEvalLive,
   useInstantEvals,
 } from "../useInstantEval";
 import { answerLabels } from "../instantEvalPayloads";
@@ -53,7 +53,12 @@ import { draftsFromQuestions } from "../instantEvalUnits";
 import AskComposer from "./AskComposer";
 import AskRail from "./AskRail";
 import AskRunView from "./AskRunView";
-import { RERUNNABLE_STATES, isNotFound, useAskRun } from "./useAskRun";
+import {
+  RERUNNABLE_STATES,
+  isNotFound,
+  runQueryFilter,
+  useAskRun,
+} from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
 import { originFromSeed } from "./askOrigin";
 import {
@@ -100,6 +105,9 @@ function RunPane({
   onProgress,
   evaluatorGone = () => false,
   question,
+  onEditAsNew,
+  onDeleted,
+  onLiveSaved,
 }) {
   const run = useAskRun({
     projectId,
@@ -155,6 +163,9 @@ function RunPane({
       runAgainConfirm={runAgainConfirm}
       onCancelRunAgain={onCancelRunAgain}
       initialQuestion={question}
+      onEditAsNew={onEditAsNew}
+      onDeleted={onDeleted}
+      onLiveSaved={onLiveSaved}
     />
   );
 }
@@ -176,6 +187,11 @@ RunPane.propTypes = {
   evaluatorGone: PropTypes.func,
   // The question the run opens on (its rail card's), by config id.
   question: PropTypes.string,
+  // Insights hub only: the run menu's Edit as a new question and Delete, and
+  // Keep answering saving, resuming or stopping a live task.
+  onEditAsNew: PropTypes.func,
+  onDeleted: PropTypes.func,
+  onLiveSaved: PropTypes.func,
 };
 
 function Welcome({ onNew }) {
@@ -332,11 +348,6 @@ export default function AskPage() {
       launched.questions?.some((item) => item.configId === question.configId),
     );
 
-  // Inside the hub the rail also lists the questions answered live.
-  const live = useInstantEvalLive(observeId, configsById, {
-    enabled: inHub && !collapsed,
-  });
-
   // With nothing chosen, open the most recent run. In the hub, ?state=empty
   // previews a project with nothing asked yet: no history, so no run opens.
   const previewEmpty = inHub && searchParams.get(PREVIEW_PARAM) === "empty";
@@ -407,6 +418,58 @@ export default function AskPage() {
     );
     newQuestion(nextUnit);
   };
+  // The run menu's Edit as a new question: the composer, seeded with the
+  // run's questions, over the run's date and filters (`seed`, a hand-off as
+  // askLink takes one), else the past week of the run's unit.
+  const editAsNew = (questions, nextUnit, seed) => {
+    setDraftVersion((version) => version + 1);
+    setEdited(
+      seed
+        ? { key: "own", scope: seedScope(seed, nextUnit), notice: null }
+        : null,
+    );
+    setCarriedQuestions(
+      draftsFromQuestions(
+        questions.map((question) => ({
+          ...question,
+          question: question.fullQuestion || question.question,
+        })),
+      ),
+    );
+    newQuestion(nextUnit);
+  };
+  // A deleted run leaves History's cached pages at once: with no run chosen
+  // the page opens the newest one, which must not be the run just deleted.
+  // Its reads still under way are cancelled and what was read of it (its
+  // summary, squares and rows) leaves the cache, so it is never shown from
+  // there again. Its id is matched in any case, as the server reads it.
+  const afterDelete = (taskId) => {
+    const deleted = String(taskId).toLowerCase();
+    const readOfRun = runQueryFilter(observeId, taskId);
+    queryClient.cancelQueries(readOfRun);
+    queryClient.removeQueries(readOfRun);
+    const withoutRun = (data) =>
+      data?.pages
+        ? {
+            ...data,
+            pages: data.pages.map((page) => ({
+              ...page,
+              runs: (page.runs || []).filter(
+                (run) => String(run.task_id).toLowerCase() !== deleted,
+              ),
+            })),
+          }
+        : data;
+    queryClient.setQueriesData(
+      { queryKey: [HISTORY_KEY, observeId] },
+      withoutRun,
+    );
+    refreshHistory();
+    setStartError(null);
+    go({}, { replace: true });
+  };
+  const refreshLive = () =>
+    queryClient.invalidateQueries({ queryKey: [LIVE_TASKS_KEY, observeId] });
   // Another unit keeps the date; filters it can't read are dropped, and the
   // page says so.
   const switchUnit = (nextUnit) => {
@@ -705,6 +768,9 @@ export default function AskPage() {
         onProgress={setOpenProgress}
         evaluatorGone={evaluatorGone}
         question={questionParam}
+        onEditAsNew={editAsNew}
+        onDeleted={afterDelete}
+        onLiveSaved={refreshLive}
       />
     );
   } else if (latest.isError) {
@@ -737,7 +803,6 @@ export default function AskPage() {
           selectedId={isNew ? null : runId}
           selectedQuestion={questionParam}
           empty={previewEmpty}
-          liveRuns={inHub ? live.runs : undefined}
           openProgress={openProgress}
           collapsed={collapsed}
           onToggle={toggleRail}

@@ -429,7 +429,7 @@ function ReportSkeleton() {
 // The run's meta line inside the hub: "108 sessions · 39 users · Oct 9–15",
 // the full line ("… sampled of 108 · 72 analysed …") as its tooltip, and the
 // method behind an ⓘ.
-function HubRunMeta({ run, config, meta, summary }) {
+function HubRunMeta({ run, config, meta, summary, engine }) {
   const shortened =
     meta.length >= 4 && meta[0].includes(" sampled of ")
       ? [meta[0].split(" sampled of ")[0], ...meta.slice(2)]
@@ -437,7 +437,10 @@ function HubRunMeta({ run, config, meta, summary }) {
   const full = meta.join(" · ");
   const short = shortened.join(" · ");
   const count = normalizeFindings(summary).length;
-  const checks = count > 0 ? verificationNote(summary, count).text : undefined;
+  // The verdict is read from where the run's engine records it, as the
+  // findings read it.
+  const checks =
+    count > 0 ? verificationNote(summary, count, engine).text : undefined;
   const line = (
     <Typography
       component="span"
@@ -470,6 +473,7 @@ HubRunMeta.propTypes = {
   config: PropTypes.object.isRequired,
   meta: PropTypes.arrayOf(PropTypes.string).isRequired,
   summary: PropTypes.object,
+  engine: PropTypes.object,
 };
 
 /** A completed run: question, findings, changes, highlights, categories. */
@@ -495,6 +499,7 @@ export function ReportBody({
             config={config}
             meta={meta}
             summary={result.summary}
+            engine={result.engine}
           />
         ) : (
           <>
@@ -516,7 +521,7 @@ export function ReportBody({
         )}
         <Box sx={{ mt: 1.5 }}>
           {categories.length ? (
-            <Findings summary={result.summary} />
+            <Findings summary={result.summary} engine={result.engine} />
           ) : (
             <Box
               sx={{

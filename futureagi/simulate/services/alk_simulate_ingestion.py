@@ -15,7 +15,7 @@ import json
 import math
 import uuid
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import pairwise
@@ -148,6 +148,12 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "harness_outcome_status",
         "chat_session_id",
         "voice_cost_charged_attempt",
+        "text_cost_charged_attempt",
+        # Server-owned template-row reconciliation markers used for batch slot
+        # deduplication and serializer leak guards.
+        "persona_attribution",
+        "template_row_id_replaced",
+        "template_row_data_replaced",
     }
 )
 
@@ -466,6 +472,7 @@ def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
 _RECORDING_CHUNK_BYTES = 1024 * 1024
+# The audio extensions a recording's key and URL may end in.
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -473,6 +480,8 @@ _CONTENT_TYPE_BY_EXT = {
     "opus": "audio/opus",
     "webm": "audio/webm",
     "m4a": "audio/mp4",
+    "flac": "audio/flac",
+    "aac": "audio/aac",
 }
 
 
@@ -666,11 +675,13 @@ def _emit_sim_recording_bytes(
 
 
 def _extension_from_filename(filename: str | None, *, header: bytes = b"") -> str:
+    """The audio extension of an uploaded recording's name when it is one of
+    ``_CONTENT_TYPE_BY_EXT``, falling back to Opus header detection then ``wav``."""
     if filename:
         _, sep, tail = filename.rpartition(".")
         if sep:
             tail = tail.lower().strip()
-            if tail and 1 <= len(tail) <= 5:
+            if tail in _CONTENT_TYPE_BY_EXT:
                 return tail
     if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
         return "opus"
@@ -1356,6 +1367,7 @@ def create_alk_sim_test_execution(
     agent_version: AgentVersion | None = None,
     result_sink: str | None = None,
     idempotency_key: str | None = None,
+    admit: Callable[[], None] | None = None,
 ) -> TestExecution:
     """Create a TestExecution shell for an ALK-owned run.
 
@@ -1364,7 +1376,9 @@ def create_alk_sim_test_execution(
     into the CallExecution rows created by ``create_alk_sim_call_execution_batch``.
 
     ``result_sink`` names who records the execution's call results (see
-    ``RESULT_SINK_KEY``); none is recorded when it is not given.
+    ``RESULT_SINK_KEY``); none is recorded when it is not given. ``admit`` runs
+    only when a new execution would be created, not on an idempotent replay, and
+    refuses the start by raising.
     """
     norm_key = _normalize_idempotency_key(idempotency_key)
     fingerprint = (
@@ -1420,6 +1434,9 @@ def create_alk_sim_test_execution(
                 )
                 if existing is not None:
                     return existing
+
+        if admit is not None:
+            admit()
 
         active = run_test.scenarios.filter(deleted=False)
         active_scenario_ids = list(active.values_list("id", flat=True))
@@ -2231,12 +2248,24 @@ def _build_manifest_call_executions(
 
 
 def _call_execution_key(call_execution: CallExecution) -> tuple[str, ...]:
-    execution_key = (call_execution.call_metadata or {}).get("harness_execution_key")
+    call_metadata = (
+        call_execution.call_metadata
+        if isinstance(call_execution.call_metadata, dict)
+        else {}
+    )
+    execution_key = call_metadata.get("harness_execution_key")
     if execution_key:
         return ("harness", str(execution_key))
+    row_key = str(call_execution.row_id) if call_execution.row_id else ""
+    if not row_key:
+        replaced_row_id = call_metadata.get("template_row_id_replaced")
+        if replaced_row_id is not None and not isinstance(
+            replaced_row_id, (bool, dict, list, tuple, set)
+        ):
+            row_key = str(replaced_row_id).strip()
     return (
         str(call_execution.scenario_id),
-        str(call_execution.row_id) if call_execution.row_id else "",
+        row_key,
     )
 
 
@@ -2631,10 +2660,13 @@ def _reconcile_template_row_attribution(
         if payload.get("persona") not in (None, "")
         else incoming_meta.get("persona") or incoming_meta.get("persona_name")
     )
+    # Do not treat a lone chat-engine ``call_metadata.scenario_name`` as
+    # submitted row identity: chat results emit the target scenario name
+    # without persona/situation/ideal_outcome, which must still be refused on
+    # template run tests rather than silently mis-attributed.
     submitted_scenario = (
         payload.get("scenario")
         or incoming_meta.get("scenario")
-        or incoming_meta.get("scenario_name")
         or incoming_meta.get("situation")
     )
     submitted_outcome = (
@@ -2704,6 +2736,14 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = replaced
         merged["persona_name"] = submitted_name or "Unknown persona"
         merged["persona_attribution"] = "mapped"
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
+            "row_id"
+        )
+        if existing_row_id and "template_row_id_replaced" not in merged:
+            merged["template_row_id_replaced"] = str(existing_row_id)
+        merged.pop("row_id", None)
+        if hasattr(call_execution, "row_id"):
+            call_execution.row_id = None
         call_execution.call_metadata = merged
         return
 
@@ -2722,6 +2762,14 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = {"persona": "Unknown persona"}
         merged["persona_name"] = "Unknown persona"
         merged["persona_attribution"] = "unknown"
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
+            "row_id"
+        )
+        if existing_row_id and "template_row_id_replaced" not in merged:
+            merged["template_row_id_replaced"] = str(existing_row_id)
+        merged.pop("row_id", None)
+        if hasattr(call_execution, "row_id"):
+            call_execution.row_id = None
         call_execution.call_metadata = merged
 
 

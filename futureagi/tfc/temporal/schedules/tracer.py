@@ -25,6 +25,18 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         queue="tasks_l",
         description="Resume durable metric erasure and queued snapshot captures",
     ),
+    # Hourly trajectory store canary report (rollout S5 to S8). Returns at
+    # once, with no I/O, while FI_TRAJECTORY_CANARY_PROJECTS is empty (the
+    # default); otherwise it reads ClickHouse (SELECT only), the collectors'
+    # /healthz and the usage log, and posts its alerts to Slack.
+    ScheduleConfig(
+        schedule_id="trajectory-canary-report",
+        activity_name="tracer.trajectory_canary_report",
+        interval_seconds=3600,
+        catchup_window_seconds=600,
+        queue="tasks_s",
+        description="Report trajectory store canary health and alert",
+    ),
     ScheduleConfig(
         schedule_id="process-inline-evals",
         activity_name="process_in_line_evals",
@@ -107,6 +119,21 @@ TRACER_SCHEDULES: list[ScheduleConfig] = [
         interval_seconds=60,
         queue="tasks_xl",
         description="Settle Insights reports whose workflow stopped",
+    ),
+    # Attachment recordings: both are no-ops unless FI_ATTACHMENTS_ENABLED.
+    ScheduleConfig(
+        schedule_id="run-attachment-recording-jobs",
+        activity_name="run_attachment_recording_jobs",
+        interval_seconds=30,
+        queue="tasks_xl",
+        description="Advance completed-recording imports and derivatives",
+    ),
+    ScheduleConfig(
+        schedule_id="sweep-attachment-recordings",
+        activity_name="sweep_attachment_recordings",
+        interval_seconds=300,
+        queue="tasks_xl",
+        description="Expire attachment import jobs and source envelopes",
     ),
     ScheduleConfig(
         schedule_id="sweep-lost-why-explanations",

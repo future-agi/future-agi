@@ -9,6 +9,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
+	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -42,6 +43,10 @@ type wiringDeps struct {
 
 	// orgLedger holds the org balances managed requests draw on (credits).
 	orgLedger *creditsplugin.OrgLedger
+	// creditsPlugin owns managed-key credit buffers drained during graceful shutdown.
+	creditsPlugin *creditsplugin.Plugin
+	// mcpCreditsDrain flushes pending MCP settlements before Redis closes on shutdown.
+	mcpCreditsDrain func(context.Context) (before, remaining int)
 	// spendGuard is the managed spend velocity/anomaly guard (spendguard).
 	spendGuard *spendguard.Guard
 	// keyScopeSpend tracks scoped-key spend budgets (keyscope).
@@ -70,6 +75,7 @@ type wiringDeps struct {
 
 	// Set before the afterServer callbacks run. main remains the OTel shutdown owner.
 	otelPlugin *otelplugin.Plugin
+	metrics    *metrics.Registry
 	engine     *pipeline.Engine
 	server     *server.Server
 	handlers   *server.Handlers

@@ -30,6 +30,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.agent_prompt_optimiser.eval_activities",
     # Background tasks (post-registration, huggingface, etc.)
     "tfc.temporal.background_tasks.activities",
+    # Password reset emails
+    "accounts.services.password_reset",
     # agentcc gateway alert emails
     "agentcc.services.email_sender",
     # agentcc gateway config re-sync after a health check on a cold sync cache
@@ -46,7 +48,9 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
     "model_hub.tasks.skills_hub_v11",
+    "model_hub.services.dataset_imports",
     "model_hub.tasks.sdk_evaluation_reconciler",
+    "model_hub.tasks.remote_eval",
     # model_hub views
     "model_hub.views.run_prompt",
     "model_hub.views.experiment_runner",
@@ -62,6 +66,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.tasks",
     "tracer.tasks.trace_scanner",
     "tracer.tasks.eval_task_sweeper",
+    # Attachment recording imports/derivatives/sweeps (no-op when disabled)
+    "tracer.tasks.attachment_recordings",
     "tracer.services.feed_escalation",
     # The sweep-lost-insight-runs schedule's activity
     "tfc.temporal.insights.activities",
@@ -69,6 +75,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.why.activities",
     "tfc.temporal.topics.refit",
     "tracer.tasks.outbox_cdc",
+    "tracer.tasks.attachment_binding",
     "tracer.sql_workbench.tasks",
     "tracer.utils.span",
     "tracer.utils.eval",
@@ -79,6 +86,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tracer.utils.eval_tasks",
     "tracer.utils.monitor",
     "tracer.services.feed_alerts.events",
+    "tracer.tasks.attachment_lifecycle",
     # simulate tasks
     "simulate.tasks.eval_summary_tasks",
     "simulate.tasks.scenario_tasks",
@@ -90,6 +98,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.hosted_harness_parked",
     "simulate.tasks.hosted_harness_cancel",
     "simulate.tasks.agent_scans",
+    "simulate.tasks.stranded_runs_sweep",
     # The ask's job and its later settle
     "simulate.services.ask_engine",
     # voice tasks
@@ -100,8 +109,13 @@ TEMPORAL_ACTIVITY_MODULES = [
     "integrations.transformers.langfuse_transformer",
     # billing tasks (Phase 4.6 — budget catch-up)
     "tfc.temporal.schedules.billing",
+    "tfc.temporal.schedules.managed_tool_pricing",
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
+    # org retention enforcement (gateway logs, eval results, simulation recordings)
+    "tfc.temporal.schedules.agentcc_mcp_approvals",
+    "tfc.temporal.schedules.agentcc_retention",
+    "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
     # Agent Hub durable outbox, lease reaper, retention and rules notices
@@ -1049,7 +1063,7 @@ def _ensure_activities_registered() -> None:
         )
         register_for_queues(
             queues=[QUEUE_RUNNER_LAUNCH],
-            activities=[launch_hosted_harness_job],
+            activities=[launch_hosted_harness_job, launch_agent_fix_sandbox],
         )
         register_for_queues(
             queues=[QUEUE_RUNNER_POLL],

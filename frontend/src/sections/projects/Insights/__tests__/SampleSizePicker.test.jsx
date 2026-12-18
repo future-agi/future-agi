@@ -5,7 +5,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import SampleSizePicker from "../SampleSizePicker";
-import { sampleTip, topicCostNote } from "../insightsScope";
+import { sampleShareTip, topicCostNote } from "../insightsScope";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 
@@ -101,9 +101,10 @@ describe("the sample's words", () => {
       { sampleSize: 300, total: 1000, isLowerBound: true },
       "Reads at most 30% of them, picked at random",
     ],
-    [{ sampleSize: 300, total: undefined }, "Picked at random"],
+    // Before there is a count the tooltip says nothing.
+    [{ sampleSize: 300, total: undefined }, ""],
   ])("%o reads %s", (input, words) => {
-    expect(sampleTip(input)).toBe(words);
+    expect(sampleShareTip(input)).toBe(words);
   });
 
   it("prices a topic's report against Topics where it is billed", () => {

@@ -21,6 +21,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
 import { UNITS, unitWord } from "src/sections/projects/observePopulation";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import {
   VIEWER_CANT_RUN,
   useCanStartRuns,
@@ -67,6 +68,9 @@ import {
   reanchorScope,
   sampleSentence,
   sampleSizeOptions,
+  scopeHeadline,
+  seedTopic,
+  shownScopeLabel,
   spreadPick,
   storedScope,
   toPopulation,
@@ -75,7 +79,6 @@ import {
 import NewReportTune from "./NewReportTune";
 import SampleSizePicker from "./SampleSizePicker";
 import { CreditLimit, ErrorText } from "./parts";
-import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { useTopicsConfig } from "src/sections/topics/explore/api/configApi";
 import { useLiveRead } from "src/sections/topics/explore/live/liveApi";
 import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
@@ -83,8 +86,6 @@ import PreviewExamples from "./PreviewExamples";
 import ActionCreditNote from "./ActionCreditNote";
 
 const DRAFT_EXAMPLES = 5;
-const capitalise = (text) =>
-  text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
 const PREVIEW_EXAMPLES = 3;
 const SMALL_POPULATION = 20;
 
@@ -299,8 +300,8 @@ export default function NewReport({
   onStarted,
 }) {
   const queryClient = useQueryClient();
-  const canRun = useCanStartRuns();
   const { inHub } = useInsightsHub();
+  const canRun = useCanStartRuns();
   // A report on a topic's units says, by its sample, why it costs more than
   // Topics did to sort them, with the project's prices where it is billed.
   const sourceText = String(seed?.source ?? "");
@@ -423,6 +424,20 @@ export default function NewReport({
     fixed && (handedCost.isLoading || handedCost.isPlaceholderData);
   const stillCounting =
     !fixed && draft.unit === "users" && Boolean(count.data?.totalIsLowerBound);
+  // A count kept while a new sample size is priced still fits its scope; one
+  // kept from another scope or unit doesn't, and the hub shows none until the
+  // new one is in.
+  const countKey = JSON.stringify([draft.unit, settledScope]);
+  const countFresh = Boolean(count.data) && !count.isPlaceholderData;
+  const [countedKey, setCountedKey] = useState("");
+  useEffect(() => {
+    if (countFresh) setCountedKey(countKey);
+  }, [countFresh, countKey]);
+  const scopePending =
+    !fixed &&
+    (unitSettling ||
+      settledScope !== countScope ||
+      (!countFresh && !count.isError && countedKey !== countKey));
   const population = fixed
     ? {
         total: fixedPopulation.length,
@@ -440,6 +455,8 @@ export default function NewReport({
       : null;
   const items = population?.items || [];
   const total = population?.total;
+  // What the hub states as the scope's size: nothing while it is counted.
+  const shownTotal = inHub && scopePending ? undefined : total;
   const currentScopeText = fixed
     ? seed?.label ||
       `${formatCount(fixedPopulation.length)} ${unitWord(draft.unit, fixedPopulation.length)}`
@@ -544,7 +561,9 @@ export default function NewReport({
     ? credits.message || "The credits left this month don't cover this report."
     : "";
   const blocker = questionMissing
-    ? "Write the question this report should answer."
+    ? inHub
+      ? "Add a question to run the report"
+      : "Write the question this report should answer."
     : attributeProblem
       ? "Fix the attribute keys first."
       : noData
@@ -590,14 +609,46 @@ export default function NewReport({
 
   const sentence = sampleSentence({
     unit: draft.unit,
-    total,
+    total: shownTotal,
     isLowerBound: population?.isLowerBound,
     sampleSize: draft.sampleSize,
     handedOver: fixed,
   });
-  const estimate = Number.isFinite(total)
-    ? estimateMinutes(effectiveSample(total, draft.sampleSize))
+  const estimate = Number.isFinite(shownTotal)
+    ? estimateMinutes(effectiveSample(shownTotal, draft.sampleSize))
     : "";
+  // Inside the hub the scope reads as one line, its count first.
+  const headline = fixed
+    ? scopeHeadline({
+        unit: draft.unit,
+        total: fixedPopulation.length,
+        topic: seedTopic(seed),
+        source: seed?.source,
+        scopeText: seed?.label,
+      })
+    : population
+      ? scopeHeadline({
+          unit: draft.unit,
+          total: shownTotal,
+          isLowerBound: population.isLowerBound,
+          scopeText: shownScopeLabel({
+            preset: draft.scope.dateOption,
+            label: draft.scope.label,
+            window: draft.scope.window,
+          }),
+        })
+      : null;
+  const headlineText = headline && (
+    <>
+      <Box
+        component="strong"
+        sx={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}
+      >
+        {headline.count}
+      </Box>
+      {headline.detail}
+    </>
+  );
 
   const draftState = drafting.state;
   const previewState = previewing.state;
@@ -651,7 +702,7 @@ export default function NewReport({
           />
           <Box>
             <Typography variant="subtitle2" sx={{ mb: 0.75 }}>
-              Read
+              {inHub ? "Analyse each" : "Read"}
             </Typography>
             <Stack direction="row" spacing={2} alignItems="center">
               <Tooltip
@@ -674,7 +725,7 @@ export default function NewReport({
                     setDraft((current) => withUnit(current, unit));
                     setTouched((current) => ({ ...current, unit: true }));
                   }}
-                  aria-label="What each item is"
+                  aria-label={inHub ? "Analyse each" : "What each item is"}
                   disabled={fixed || busy}
                 >
                   {UNIT_ORDER.map((unit) => (
@@ -706,16 +757,22 @@ export default function NewReport({
               }}
             >
               <Iconify icon="solar:checklist-minimalistic-linear" width={18} />
-              <Typography variant="body2">
-                <strong>
-                  {formatCount(fixedPopulation.length)}{" "}
-                  {unitWord(draft.unit, fixedPopulation.length)}
-                </strong>
-                {seed?.source ? ` from ${seed.source}` : ""}
-                {seed?.label && seed.label !== seed?.source
-                  ? ` · ${seed.label}`
-                  : ""}
-              </Typography>
+              {inHub ? (
+                <Typography variant="body2" data-testid="report-scope">
+                  {headlineText}
+                </Typography>
+              ) : (
+                <Typography variant="body2">
+                  <strong>
+                    {formatCount(fixedPopulation.length)}{" "}
+                    {unitWord(draft.unit, fixedPopulation.length)}
+                  </strong>
+                  {seed?.source ? ` from ${seed.source}` : ""}
+                  {seed?.label && seed.label !== seed?.source
+                    ? ` · ${seed.label}`
+                    : ""}
+                </Typography>
+              )}
             </Section>
           ) : (
             <Box>
@@ -741,57 +798,54 @@ export default function NewReport({
             </Box>
           )}
 
-          <Stack
-            direction="row"
-            spacing={3}
-            alignItems="center"
-            flexWrap="wrap"
-            useFlexGap
-          >
-            <Box sx={{ minWidth: 200 }}>
-              {counting && !population ? (
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <CircularProgress size={14} thickness={5} />
-                  <Typography variant="body2" color="text.secondary">
-                    Counting…
-                  </Typography>
-                </Stack>
-              ) : count.isError && !fixed ? (
-                <Typography variant="body2" color="text.secondary">
-                  The scope and report cost could not be checked.
-                </Typography>
-              ) : population ? (
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography
-                    variant="subtitle1"
-                    sx={{
-                      fontVariantNumeric: "tabular-nums",
-                      opacity: counting ? 0.5 : 1,
-                    }}
-                  >
-                    {formatTotal(total, population.isLowerBound)}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    {unitWord(draft.unit, total)}{" "}
-                    {fixed ? "handed over" : "match"}
-                  </Typography>
-                  {(counting || stillCounting) && (
-                    <CircularProgress
-                      size={12}
-                      thickness={5}
-                      aria-label={`Counting the ${UNITS[draft.unit].plural}`}
-                    />
-                  )}
-                </Stack>
-              ) : null}
-            </Box>
-            {inHub ? (
-              // One big number, as the design draws the sample; its tooltip
-              // says what share of the scope that is.
+          {inHub ? (
+            <Stack
+              direction="row"
+              spacing={3}
+              alignItems="center"
+              justifyContent="space-between"
+              flexWrap="wrap"
+              useFlexGap
+            >
+              {!fixed && (
+                <Box sx={{ minWidth: 200 }}>
+                  {counting && !headline ? (
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <CircularProgress size={14} thickness={5} />
+                      <Typography variant="body2" color="text.secondary">
+                        Counting…
+                      </Typography>
+                    </Stack>
+                  ) : count.isError ? (
+                    <Typography variant="body2" color="text.secondary">
+                      The scope and report cost could not be checked.
+                    </Typography>
+                  ) : headline ? (
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <Typography
+                        variant="body2"
+                        data-testid="report-scope"
+                        sx={{ opacity: counting ? 0.5 : 1 }}
+                      >
+                        {headlineText}
+                      </Typography>
+                      {(counting || stillCounting) && (
+                        <CircularProgress
+                          size={12}
+                          thickness={5}
+                          aria-label={`Counting the ${UNITS[draft.unit].plural}`}
+                        />
+                      )}
+                    </Stack>
+                  ) : null}
+                </Box>
+              )}
+              {/* One big number, as the design draws the sample; its tooltip
+                  says what share of the scope that is. */}
               <SampleSizePicker
                 value={draft.sampleSize}
                 options={sampleSizeOptions(draft.sampleSize)}
-                total={total}
+                total={shownTotal}
                 isLowerBound={Boolean(population?.isLowerBound)}
                 unit={draft.unit}
                 handedOver={fixed}
@@ -808,7 +862,52 @@ export default function NewReport({
                 disabled={busy}
                 onChange={(size) => update({ sampleSize: size })}
               />
-            ) : (
+            </Stack>
+          ) : (
+            <Stack
+              direction="row"
+              spacing={3}
+              alignItems="center"
+              flexWrap="wrap"
+              useFlexGap
+            >
+              <Box sx={{ minWidth: 200 }}>
+                {counting && !population ? (
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <CircularProgress size={14} thickness={5} />
+                    <Typography variant="body2" color="text.secondary">
+                      Counting…
+                    </Typography>
+                  </Stack>
+                ) : count.isError && !fixed ? (
+                  <Typography variant="body2" color="text.secondary">
+                    The scope and report cost could not be checked.
+                  </Typography>
+                ) : population ? (
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <Typography
+                      variant="subtitle1"
+                      sx={{
+                        fontVariantNumeric: "tabular-nums",
+                        opacity: counting ? 0.5 : 1,
+                      }}
+                    >
+                      {formatTotal(total, population.isLowerBound)}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {unitWord(draft.unit, total)}{" "}
+                      {fixed ? "handed over" : "match"}
+                    </Typography>
+                    {(counting || stillCounting) && (
+                      <CircularProgress
+                        size={12}
+                        thickness={5}
+                        aria-label={`Counting the ${UNITS[draft.unit].plural}`}
+                      />
+                    )}
+                  </Stack>
+                ) : null}
+              </Box>
               <TextField
                 select
                 size="small"
@@ -826,19 +925,17 @@ export default function NewReport({
                   </MenuItem>
                 ))}
               </TextField>
-            )}
-            {sentence && (
-              <Typography variant="body2" color="text.secondary">
-                {/* In the hub the sample is the one number: the line keeps
-                    the time and the cost. */}
-                {inHub ? capitalise(estimate) : sentence}
-                {estimate && !inHub ? ` · ${estimate}` : ""}
-                {credits?.estimate > 0
-                  ? ` · ${creditWords(credits.estimate)}`
-                  : ""}
-              </Typography>
-            )}
-          </Stack>
+              {sentence && (
+                <Typography variant="body2" color="text.secondary">
+                  {sentence}
+                  {estimate ? ` · ${estimate}` : ""}
+                  {credits?.estimate > 0
+                    ? ` · ${creditWords(credits.estimate)}`
+                    : ""}
+                </Typography>
+              )}
+            </Stack>
+          )}
           {((fixed ? handedCost.isError : count.isError) ||
             credits?.unavailable) && (
             <Alert
@@ -865,7 +962,7 @@ export default function NewReport({
               onSample={(size) => update({ sampleSize: size })}
             />
           )}
-          {Number.isFinite(total) && total > 0 && total < SMALL_POPULATION && (
+          {shownTotal > 0 && shownTotal < SMALL_POPULATION && (
             <Typography variant="caption" color="text.secondary">
               Fewer than {SMALL_POPULATION} {UNITS[draft.unit].plural} give
               rough categories and wide error bars. Widen the window if you can.

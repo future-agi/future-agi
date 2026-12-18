@@ -165,12 +165,17 @@ function CategoryChips({
           label={label}
           title={definitions?.[label] || label}
           onDelete={() => remove(label)}
+          // The chip's ×, a button named for its label, as the design
+          // draws it.
           deleteIcon={
-            <Iconify
-              icon="solar:close-linear"
-              width={12}
+            <Box
+              component="span"
+              role="button"
               aria-label={`Remove ${label}`}
-            />
+              sx={{ display: "inline-flex" }}
+            >
+              <Iconify icon="solar:close-linear" width={12} />
+            </Box>
           }
         />
       ))}
@@ -263,6 +268,8 @@ export default function QuestionEditor({
 }) {
   const answerLabelId = useId();
   const update = (patch) => onChange({ ...value, ...patch });
+  // Filled only when turned to Categories, so deleting every label leaves
+  // the list empty.
   const pickType = (answerType) => {
     if (!answerType) return;
     const fill =

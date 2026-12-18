@@ -14,46 +14,6 @@ const CITED_NOUNS = {
 };
 export const citedNoun = (unit) => CITED_NOUNS[unit] || CITED_NOUNS.traces;
 
-// Other cited examples the example panel offers from the same category.
-const MORE_FROM_CATEGORY = 3;
-
-/** The citation number a report gives this unit ("#3"), or null. */
-export function citationOf(refIndex, unitId) {
-  let found = null;
-  refIndex?.forEach((entry, n) => {
-    if (entry?.unitId === unitId && (found === null || n < found)) found = n;
-  });
-  return found;
-}
-
-/**
- * Up to three other cited units in the same category as this one, each
- * `{n, unitId, title}`, in citation order. `report` holds the report's
- * `refIndex` and `previews`.
- */
-export function moreFromCategory(report, unitId, categoryIds) {
-  const wanted = new Set(categoryIds.filter(Boolean));
-  if (!wanted.size) return [];
-  const byUnit = new Map();
-  report?.refIndex?.forEach((entry, n) => {
-    const other = entry?.unitId;
-    if (!other || other === unitId) return;
-    const preview = report.previews?.get(other) || {};
-    const category = entry.categoryId || preview.categoryId;
-    if (!wanted.has(category)) return;
-    const known = byUnit.get(other);
-    if (known && known.n < n) return;
-    const title =
-      (preview.title && highlightTitle({ title: preview.title })) ||
-      preview.quote ||
-      other;
-    byUnit.set(other, { n, unitId: other, title });
-  });
-  return [...byUnit.values()]
-    .sort((a, b) => a.n - b.n)
-    .slice(0, MORE_FROM_CATEGORY);
-}
-
 // A parenthesised run of citations "(#3, #11)" or "(#1 and #2)", or a lone "#7".
 const CITATION = /\(\s*#\d+(?:\s*(?:,|;|and|&)\s*#\d+)*\s*\)|#\d+/g;
 
@@ -145,6 +105,55 @@ export function buildPreviewIndex(summary) {
     ),
   );
   return byUnit;
+}
+
+/** A cited unit as one line of a list: its title, else its quote, else its id. */
+export function citedLine(previews, unitId) {
+  const known = previews?.get(unitId) || {};
+  return (
+    (known.title && highlightTitle({ title: known.title })) ||
+    (known.summary && highlightTitle({ summary: known.summary })) ||
+    known.quote ||
+    unitId
+  );
+}
+
+/** The lowest number the report cites a unit by, or null when it is not cited. */
+export function refForUnit(refIndex, unitId) {
+  if (!refIndex || !unitId) return null;
+  let found = null;
+  refIndex.forEach((entry, n) => {
+    if (entry?.unitId === unitId && (found === null || n < found)) found = n;
+  });
+  return found;
+}
+
+/**
+ * Other cited units in the same top category as `categoryIds` (a unit's
+ * category and sub), in citation order, each once:
+ *   [{n, unitId}, ...] up to `max`. `topOf` maps a category id to its top's.
+ */
+export function citedInCategory(
+  refIndex,
+  previews,
+  { unitId, categoryIds, topOf = (id) => id, max = 3 },
+) {
+  const tops = new Set((categoryIds || []).filter(Boolean).map(topOf));
+  if (!refIndex || !tops.size) return [];
+  const seen = new Set([unitId]);
+  const found = [];
+  [...refIndex.entries()]
+    .sort(([a], [b]) => a - b)
+    .forEach(([n, entry]) => {
+      if (found.length >= max || !entry?.unitId || seen.has(entry.unitId))
+        return;
+      const categoryId =
+        entry.categoryId || previews?.get(entry.unitId)?.categoryId;
+      if (!categoryId || !tops.has(topOf(categoryId))) return;
+      seen.add(entry.unitId);
+      found.push({ n, unitId: entry.unitId });
+    });
+  return found;
 }
 
 /**

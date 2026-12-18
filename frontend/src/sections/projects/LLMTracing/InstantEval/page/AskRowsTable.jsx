@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -19,13 +19,13 @@ import { keyframes, useTheme } from "@mui/material/styles";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
 import { answerState } from "./viz";
 import {
-  ANSWERS_ID,
   HUB_FIRST_ROWS,
   HUB_MORE_ROWS,
   answerReason,
@@ -223,6 +223,8 @@ export default function AskRowsTable({
   loadingMore,
   onLoadMore,
   onExport,
+  sectionRef,
+  resetKey,
 }) {
   const meta = unitMeta(unit);
   const { inHub } = useInsightsHub();
@@ -234,24 +236,35 @@ export default function AskRowsTable({
       ? `${count.toLocaleString()} of ${runTotal.toLocaleString()} ${meta.plural}`
       : `${count.toLocaleString()} ${count === 1 ? meta.noun : meta.plural}`;
   const full = records.length >= TABLE_MAX_ROWS;
-  // Inside the hub: the first 10 rows, then 25 more a click, read from the
-  // server a page at a time as they are needed. A new filter starts short.
-  const [visible, setVisible] = useState(HUB_FIRST_ROWS);
-  useEffect(() => setVisible(HUB_FIRST_ROWS), [filterLabel]);
-  const shown = records.slice(
-    0,
-    inHub ? Math.min(visible, TABLE_MAX_ROWS) : TABLE_MAX_ROWS,
-  );
-  const left = Math.max(0, count - shown.length);
-  const hubMore =
+  // Hub only: the first 10 rows, then 25 more a click (the server still
+  // sends its pages of 50 behind them), back to the first 10 on every change
+  // of selection (`resetKey`), clearing it included, in the same render.
+  const pageKey = resetKey ?? filterLabel;
+  const [shown, setShown] = useState({ key: pageKey, rows: HUB_FIRST_ROWS });
+  if (shown.key !== pageKey) setShown({ key: pageKey, rows: HUB_FIRST_ROWS });
+  const visible = shown.key === pageKey ? shown.rows : HUB_FIRST_ROWS;
+  const limit = inHub ? Math.min(visible, TABLE_MAX_ROWS) : TABLE_MAX_ROWS;
+  // The rows on screen: fewer than `limit` while (or after failing) to read
+  // the next page.
+  const onScreen = Math.min(limit, records.length);
+  const canShowMore =
     inHub &&
-    left > 0 &&
-    shown.length < TABLE_MAX_ROWS &&
-    (records.length > shown.length || Boolean(hasMore));
+    onScreen < TABLE_MAX_ROWS &&
+    (onScreen < records.length || hasMore);
+  // "Show 25 more", or fewer when fewer are left.
+  const left =
+    (hasMore ? Math.max(count, records.length) : records.length) - onScreen;
+  const moreCount = Math.min(
+    HUB_MORE_ROWS,
+    TABLE_MAX_ROWS - onScreen,
+    left > 0 ? left : HUB_MORE_ROWS,
+  );
   const showMore = () => {
-    const next = visible + HUB_MORE_ROWS;
-    setVisible(next);
-    if (next > records.length && hasMore && !loadingMore) onLoadMore?.();
+    const next = Math.min(onScreen + HUB_MORE_ROWS, TABLE_MAX_ROWS);
+    setShown({ key: pageKey, rows: next });
+    // Past the rows loaded so far, read the server's next page (again, if
+    // it failed).
+    if (next > records.length && hasMore) onLoadMore?.();
   };
   // Inside the hub the columns read as the design names them: Time, User,
   // First message (the row's first user message) and Answer.
@@ -267,7 +280,7 @@ export default function AskRowsTable({
     // table container).
     <Box
       component="section"
-      id={ANSWERS_ID}
+      ref={sectionRef}
       aria-label={`${meta.title} asked about`}
       sx={{ scrollMarginTop: 16 }}
     >
@@ -358,7 +371,7 @@ export default function AskRowsTable({
                   </TableCell>
                 </TableRow>
               ))}
-            {shown.map((record) => (
+            {records.slice(0, limit).map((record) => (
               <TableRow
                 key={record.id}
                 hover
@@ -382,21 +395,33 @@ export default function AskRowsTable({
                   </TableCell>
                 )}
                 <TableCell>
-                  <Typography
-                    variant="body2"
-                    fontWeight={isUser ? 600 : 400}
-                    sx={{
-                      display: "-webkit-box",
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: "vertical",
-                      overflow: "hidden",
-                      wordBreak: "break-word",
-                    }}
-                  >
-                    {isUser
-                      ? record.user_id || record.label || record.id
-                      : record.excerpt || record.label || "Reading the row…"}
-                  </Typography>
+                  {/* A row whose input could not be read has no excerpt
+                      (its label shows) and is marked; a user's marker is
+                      their latest session's. */}
+                  <Stack direction="row" alignItems="flex-start" spacing={0.5}>
+                    <Typography
+                      variant="body2"
+                      fontWeight={isUser ? 600 : 400}
+                      sx={{
+                        display: "-webkit-box",
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: "vertical",
+                        overflow: "hidden",
+                        wordBreak: "break-word",
+                        minWidth: 0,
+                      }}
+                    >
+                      {isUser
+                        ? record.user_id || record.label || record.id
+                        : record.excerpt || record.label || "Reading the row…"}
+                    </Typography>
+                    <ContentUnavailableChip
+                      sides={record.content_unavailable}
+                      subject={isUser ? "session" : meta.noun}
+                      compact
+                      previewShown={false}
+                    />
+                  </Stack>
                   <Typography
                     variant="caption"
                     color="text.disabled"
@@ -456,22 +481,23 @@ export default function AskRowsTable({
           onClearFilters={filterLabel ? onClearFilter : undefined}
         />
       )}
-      {hubMore && (
+      {canShowMore && (
         <Box sx={{ px: 0.5, py: 1 }}>
+          {/* Its tooltip says how many rows are left, as the design does. */}
           <Button
             size="small"
             variant="outlined"
             color="inherit"
             disabled={loadingMore}
             onClick={showMore}
-            title={`${left.toLocaleString()} more`}
+            title={left > 0 ? `${left.toLocaleString()} more` : undefined}
             startIcon={
               loadingMore ? (
                 <CircularProgress size={14} color="inherit" />
               ) : null
             }
           >
-            Show {Math.min(HUB_MORE_ROWS, left).toLocaleString()} more
+            Show {moreCount} more
           </Button>
         </Box>
       )}
@@ -493,7 +519,7 @@ export default function AskRowsTable({
           </Button>
         </Box>
       )}
-      {hasMore && full && (
+      {hasMore && full && limit >= TABLE_MAX_ROWS && (
         <Typography
           variant="caption"
           color="text.secondary"
@@ -529,4 +555,9 @@ AskRowsTable.propTypes = {
   loadingMore: PropTypes.bool,
   onLoadMore: PropTypes.func,
   onExport: PropTypes.func,
+  // The table's section, for the page to scroll to.
+  sectionRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
+  // In the hub, a new value shows the first 10 rows again (the selection);
+  // by default `filterLabel`.
+  resetKey: PropTypes.any,
 };

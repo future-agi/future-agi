@@ -42,6 +42,7 @@ def test_unmatched_route_is_the_last_route():
     "path",
     [
         "/ws/no-such-route/",
+        "/ws/graphs/",
         # The Falcon route requires the trailing slash the frontend sends.
         "/ws/falcon-ai",
         "/ws/falcon-ai/extra/",

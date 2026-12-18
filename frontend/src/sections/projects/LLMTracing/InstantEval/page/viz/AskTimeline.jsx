@@ -20,6 +20,8 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
@@ -29,6 +31,7 @@ import {
   formatCount,
   formatShare,
   isYesNo,
+  problemAnswer as namedProblemAnswer,
   questionLabels,
   resolveFocus,
 } from "./askAnswers";
@@ -812,7 +815,12 @@ function SquaresPlot({
         modifiers={[{ name: "offset", options: { offset: [0, 8] } }]}
       >
         {hoverItem && (
-          <SquareCard item={hoverItem} question={question} colorOf={colorOf} />
+          <SquareCard
+            item={hoverItem}
+            question={question}
+            colorOf={colorOf}
+            unit={unit}
+          />
         )}
         {hoverColumn && (
           <TipCard>
@@ -1434,21 +1442,25 @@ const dayRange = (start, end) => {
   return a === b ? a : `${a} – ${b}`;
 };
 
-function LegendItem({ item, active, faded, onClick, quiet, tip }) {
+// `problem` rings the swatch of the answer you want less of; what the ring
+// means is in the tooltip (`tip`), not a chip. Inside the hub how to use the
+// legend is each answer's tooltip, not a line beside it.
+function LegendItem({ item, active, faded, onClick, quiet, problem, tip }) {
   const theme = useTheme();
   const content = (
     <>
       <Swatch
         color={item.color}
         hollow={item.hollow}
-        data-problem={item.problem ? "true" : undefined}
         sx={{
           ...(item.background ? { background: item.background } : {}),
           ...item.swatch,
-          // The problem answer (the one you want less of) is ringed red.
-          ...(item.problem && {
-            boxShadow: `0 0 0 1.5px ${theme.palette.background.paper}, 0 0 0 3px ${theme.palette.status.danger.solid}`,
-          }),
+          ...(problem
+            ? {
+                outline: `1.5px solid ${theme.palette.status.danger.solid}`,
+                outlineOffset: "1.5px",
+              }
+            : {}),
         }}
       />
       <Typography
@@ -1485,6 +1497,7 @@ function LegendItem({ item, active, faded, onClick, quiet, tip }) {
       spacing={0.75}
       alignItems="center"
       aria-pressed={active}
+      data-problem={problem || undefined}
       onClick={onClick}
       sx={{
         px: 0.75,
@@ -1507,14 +1520,12 @@ function LegendItem({ item, active, faded, onClick, quiet, tip }) {
       {content}
     </Stack>
   );
-  // Inside the hub how to use the legend is each answer's tooltip, not a
-  // line beside it.
-  return tip ? (
-    <Tooltip title={tip} arrow describeChild>
+  if (!tip) return button;
+  // describeChild keeps the button's name its label and counts.
+  return (
+    <Tooltip arrow describeChild title={tip}>
       {button}
     </Tooltip>
-  ) : (
-    button
   );
 }
 
@@ -1524,6 +1535,7 @@ LegendItem.propTypes = {
   faded: PropTypes.bool,
   onClick: PropTypes.func,
   quiet: PropTypes.bool,
+  problem: PropTypes.bool,
   tip: PropTypes.string,
 };
 
@@ -1547,11 +1559,11 @@ export default function AskTimeline({
   running,
   window: viewWindow,
   unit: unitProp,
-  problemAnswer,
+  problemAnswer: runProblem,
 }) {
   const theme = useTheme();
-  const { inHub } = useInsightsHub();
   const colorOf = useAnswerColor();
+  const { inHub } = useInsightsHub();
   const box = useRef(null);
   const width = useWidth(box);
   const { summary, questions, sample, squares, unit } = useRunData({
@@ -1589,16 +1601,12 @@ export default function AskTimeline({
   const noun = UNITS[unit]?.noun || "row";
   const legend = legendAnswers(summary, question);
   const run = runTally(summary, question);
-
-  // Inside the hub a Yes/No question's problem answer (the one you want less
-  // of) is ringed red: "No" unless the run says otherwise, none for a
-  // neutral question (null).
+  // In the hub the legend rings the answer you want less of: the one the run
+  // names (`problemAnswer`), else the one the question names, else none.
+  const named = runProblem || namedProblemAnswer(question);
   const problem =
-    inHub && isYesNo(question)
-      ? problemAnswer === undefined
-        ? "No"
-        : problemAnswer
-      : null;
+    inHub && questionLabels(question).includes(named) ? named : null;
+
   const answers = legend.map((entry) => ({
     key: entry.answer,
     answer: entry.answer,
@@ -1607,17 +1615,15 @@ export default function AskTimeline({
     share: run.answered ? entry.share : null,
     shareText: entry.shareText,
     color: colorOf(question, entry.answer),
-    problem: entry.answer === problem,
   }));
+  // Inside the hub each answer's tooltip says what a click does; the problem
+  // answer's also says what its ring means.
   const legendTip = (item, active) =>
-    [
-      item.problem && "Problem answer: the one you want less of.",
-      active
+    item.answer === problem
+      ? `Problem answer: the one you want less of. ${active ? "Click again to show all" : "Click to focus it"}`
+      : active
         ? "Click again to show all"
-        : `Click to focus ${quoted(item.label)}`,
-    ]
-      .filter(Boolean)
-      .join(" ");
+        : `Click to focus ${quoted(item.label)}`;
   const errors = model?.errors || 0;
   const unsure = legend.reduce((sum, entry) => sum + entry.unsure, 0);
   // Every legend count comes from the summary the page's header and
@@ -1790,6 +1796,7 @@ export default function AskTimeline({
               item={item}
               active={active}
               faded={explicit && !active}
+              problem={Boolean(problem) && item.answer === problem}
               tip={inHub ? legendTip(item, active) : undefined}
               onClick={() =>
                 onFocus?.({ configId, answer: active ? null : item.answer })
@@ -1829,8 +1836,12 @@ export default function AskTimeline({
   );
 }
 
-function SquareCard({ item, question, colorOf }) {
+function SquareCard({ item, question, colorOf, unit }) {
   const record = item.record;
+  // The row's input could not be read: its excerpt is empty, so the label
+  // shows, marked. A user's marker is their latest session's.
+  const unreadable =
+    knownUnavailableSides(record.content_unavailable).length > 0;
   const entry = record.answers?.[question?.configId] || {};
   const explanation = String(entry.explanation || "").split(/\n|(?<=\.)\s/)[0];
   const status =
@@ -1853,19 +1864,32 @@ function SquareCard({ item, question, colorOf }) {
       >
         {[timeOf(record.time), record.user_id].filter(Boolean).join(" · ")}
       </Typography>
-      {(record.label || record.excerpt) && (
-        <Typography
-          variant="body1"
-          sx={{
-            mt: 0.5,
-            display: "-webkit-box",
-            WebkitLineClamp: 2,
-            WebkitBoxOrient: "vertical",
-            overflow: "hidden",
-          }}
+      {(record.label || record.excerpt || unreadable) && (
+        <Stack
+          direction="row"
+          alignItems="flex-start"
+          spacing={0.5}
+          sx={{ mt: 0.5 }}
         >
-          {record.excerpt || record.label}
-        </Typography>
+          <Typography
+            variant="body1"
+            sx={{
+              display: "-webkit-box",
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: "vertical",
+              overflow: "hidden",
+              minWidth: 0,
+            }}
+          >
+            {record.excerpt || record.label}
+          </Typography>
+          <ContentUnavailableChip
+            sides={record.content_unavailable}
+            subject={unit === "users" ? "session" : UNITS[unit]?.noun}
+            compact
+            previewShown={false}
+          />
+        </Stack>
       )}
       <Stack direction="row" spacing={0.75} alignItems="center" sx={{ mt: 1 }}>
         {status ? (
@@ -1923,6 +1947,7 @@ SquareCard.propTypes = {
   item: PropTypes.object.isRequired,
   question: PropTypes.object,
   colorOf: PropTypes.func.isRequired,
+  unit: PropTypes.string,
 };
 
 AskTimeline.propTypes = {
@@ -1939,6 +1964,7 @@ AskTimeline.propTypes = {
   running: PropTypes.bool,
   unit: PropTypes.oneOf(["traces", "spans", "sessions", "users"]),
   window: PropTypes.array,
-  // The answer you want less of: "No" when left out, none when null.
+  // The answer you want less of, as the run names it; without one, the
+  // question's own, else none.
   problemAnswer: PropTypes.string,
 };

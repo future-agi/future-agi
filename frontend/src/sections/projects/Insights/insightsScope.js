@@ -318,24 +318,72 @@ export function sampleSentence({
   return `Analysing ${kind} of ${formatCount(size)} of ${totalText} ${word}`;
 }
 
-export const effectiveSample = (total, sampleSize) =>
-  Number.isFinite(total) ? Math.min(total, sampleSize) : sampleSize;
+/**
+ * The sample picker's tooltip: "Reads 2% of them, picked at random", or
+ * "Reads every one". Rows handed over are sampled evenly across them. Empty
+ * while the total isn't known, or is still being counted past the sample.
+ */
+export function sampleShareTip({
+  total,
+  isLowerBound,
+  sampleSize,
+  handedOver = false,
+}) {
+  if (!Number.isFinite(total) || total <= 0) return "";
+  if (total <= sampleSize) return isLowerBound ? "" : "Reads every one";
+  const share = (sampleSize * 100) / total;
+  // A sample short of everything never reads as 100%. Against a total still
+  // climbing the share is a bound, so it rounds up.
+  const bound = Math.ceil(share);
+  const percent =
+    share < 1
+      ? "under 1%"
+      : isLowerBound
+        ? bound >= 100
+          ? "under 100%"
+          : `at most ${bound}%`
+        : `${Math.min(99, Math.round(share))}%`;
+  const how = handedOver ? "spread evenly" : "picked at random";
+  return `Reads ${percent} of them, ${how}`;
+}
+
+/** The topic a seed's rows came from: "Topics: Refunds" gives "Refunds". */
+export function seedTopic(seed) {
+  const match = /^Topics:\s*(.+)$/.exec(seed?.source || "");
+  return match ? match[1].trim() : "";
+}
 
 /**
- * The hub's sample picker's tooltip: "Reads 2% of them, picked at random",
- * "Reads every one", or, before the count is known, how they are picked.
- * Rows handed over are read as an even sample, not a random one.
+ * The scope in one line, its count first: "184,230 sessions" and
+ * " · Past 7D · 1 filter"; rows from a topic read " in topic Refunds", other
+ * rows handed over " from <source> · <label>", naming the source once.
  */
-export function sampleTip({ sampleSize, total, isLowerBound, handedOver }) {
-  const picked = handedOver ? "spread evenly" : "picked at random";
-  if (!Number.isFinite(total) || total <= 0) {
-    return handedOver ? "Spread evenly" : "Picked at random";
-  }
-  if (sampleSize >= total && !isLowerBound) return "Reads every one";
-  const share = (Math.min(sampleSize, total) / total) * 100;
-  const percent = share < 1 ? "under 1" : String(Math.round(share));
-  return `Reads ${isLowerBound ? "at most " : ""}${percent}% of them, ${picked}`;
+export function scopeHeadline({
+  unit,
+  total,
+  isLowerBound,
+  scopeText,
+  topic,
+  source,
+}) {
+  if (!Number.isFinite(total)) return null;
+  const count = `${formatCount(total)}${isLowerBound ? "+" : ""} ${unitWord(unit, total)}`;
+  const rest =
+    source && scopeText?.endsWith(` · ${source}`)
+      ? scopeText.slice(0, -` · ${source}`.length)
+      : scopeText;
+  const named = rest === source || Boolean(source?.endsWith(`: ${rest}`));
+  const label = rest && !named ? ` · ${rest}` : "";
+  const detail = topic
+    ? ` in topic ${topic}`
+    : source
+      ? ` from ${source}${label}`
+      : label;
+  return { count, detail };
 }
+
+export const effectiveSample = (total, sampleSize) =>
+  Number.isFinite(total) ? Math.min(total, sampleSize) : sampleSize;
 
 // How Topics reads a unit to sort it, by its reading model: Fast is a small
 // model, the others read with a larger one but only enough to sort it, and

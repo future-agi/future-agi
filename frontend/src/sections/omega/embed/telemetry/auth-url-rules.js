@@ -3,6 +3,7 @@
 // Include GCP Marketplace and the SOS handoff emitted by accounts, in addition
 // to OAuth/SAML and AWS Marketplace. No real credential examples belong here.
 export const AUTH_CREDENTIAL_PARAMS = Object.freeze([
+  "sso_code",
   "sso_token",
   "access_token",
   "refresh_token",

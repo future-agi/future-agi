@@ -66,11 +66,30 @@ export async function checkStreamStatus(conversationId) {
 
 // ---------- Connector CRUD ----------
 
-export async function fetchConnectors() {
+function extractOrgMcpServers(orgPayload) {
+  const root = orgPayload?.result ?? orgPayload;
+  const mcp = root?.mcp ?? root?.config?.mcp ?? null;
+  if (!mcp || typeof mcp !== "object" || mcp.enabled !== true) return null;
+  return mcp.servers && typeof mcp.servers === "object" ? mcp.servers : null;
+}
+
+export async function fetchConnectors({ includeLegacy = true } = {}) {
   const hasConnectorCatalogEndpoint = Boolean(
     endpoints.gateway?.connectorCatalog,
   );
   const hasOrgConfigEndpoint = Boolean(endpoints.gateway?.orgConfig?.active);
+  const fetchLegacy = includeLegacy && Boolean(endpoints.falconAI?.connectors);
+  const catalogUnsupported = !hasConnectorCatalogEndpoint;
+
+  if (!hasConnectorCatalogEndpoint && !hasOrgConfigEndpoint && !fetchLegacy) {
+    return {
+      status: true,
+      results: [],
+      byId: {},
+      partial: false,
+      catalogUnsupported,
+    };
+  }
 
   const settled = await Promise.allSettled([
     hasConnectorCatalogEndpoint
@@ -78,7 +97,9 @@ export async function fetchConnectors() {
           params: { connected: "true", limit: 200 },
         })
       : Promise.resolve(null),
-    axiosInstance.get(endpoints.falconAI.connectors),
+    fetchLegacy
+      ? axiosInstance.get(endpoints.falconAI.connectors)
+      : Promise.resolve(null),
     hasOrgConfigEndpoint
       ? axiosInstance.get(endpoints.gateway.orgConfig.active)
       : Promise.resolve(null),
@@ -87,7 +108,7 @@ export async function fetchConnectors() {
   const [gatewayRes, legacyRes, orgConfigRes] = settled;
   const gatewayFailed =
     hasConnectorCatalogEndpoint && gatewayRes.status === "rejected";
-  const legacyFailed = legacyRes.status === "rejected";
+  const legacyFailed = fetchLegacy && legacyRes.status === "rejected";
   const orgConfigFailed =
     hasOrgConfigEndpoint && orgConfigRes.status === "rejected";
 
@@ -96,19 +117,17 @@ export async function fetchConnectors() {
       ? gatewayRes.value?.data?.results || gatewayRes.value?.data || []
       : [];
   const legacyRaw =
-    legacyRes.status === "fulfilled"
+    fetchLegacy && legacyRes.status === "fulfilled"
       ? legacyRes.value?.data?.results || legacyRes.value?.data || []
       : [];
   const customServers =
     hasOrgConfigEndpoint && orgConfigRes.status === "fulfilled"
-      ? orgConfigRes.value?.data?.result?.config?.mcp?.servers ||
-        orgConfigRes.value?.data?.config?.mcp?.servers ||
-        null
+      ? extractOrgMcpServers(orgConfigRes.value?.data)
       : null;
 
   const anySucceeded =
     (hasConnectorCatalogEndpoint && gatewayRes.status === "fulfilled") ||
-    legacyRes.status === "fulfilled" ||
+    (fetchLegacy && legacyRes.status === "fulfilled") ||
     (hasOrgConfigEndpoint && orgConfigRes.status === "fulfilled");
 
   if (!anySucceeded) {
@@ -120,9 +139,9 @@ export async function fetchConnectors() {
   }
 
   const partial = gatewayFailed || legacyFailed || orgConfigFailed;
-  const catalogUnsupported = !hasConnectorCatalogEndpoint;
 
   const merged = [];
+  const byId = {};
   const seen = new Set();
   for (const app of Array.isArray(gatewayRaw) ? gatewayRaw : []) {
     if (!app) continue;
@@ -133,19 +152,25 @@ export async function fetchConnectors() {
     const name = app.name || id;
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    if (Array.isArray(app.servers)) {
-      for (const srv of app.servers) {
-        if (srv?.server_id) seen.add(srv.server_id);
-      }
-    }
-    seen.add(String(name).toLowerCase());
-    merged.push({
+    const entry = {
       id,
       name,
       is_active: app.connected !== false,
       is_verified: Boolean(app.connected ?? primaryServer?.connected ?? true),
       source: "gateway",
-    });
+    };
+    byId[id] = entry;
+    if (app.id && !byId[app.id]) byId[app.id] = entry;
+    if (Array.isArray(app.servers)) {
+      for (const srv of app.servers) {
+        if (srv?.server_id) {
+          seen.add(srv.server_id);
+          if (!byId[srv.server_id]) byId[srv.server_id] = entry;
+        }
+      }
+    }
+    seen.add(String(name).toLowerCase());
+    merged.push(entry);
   }
   if (customServers && typeof customServers === "object") {
     for (const [serverId, cfg] of Object.entries(customServers)) {
@@ -153,25 +178,28 @@ export async function fetchConnectors() {
       const name = cfg?.name || cfg?.display_name || serverId;
       seen.add(serverId);
       seen.add(String(name).toLowerCase());
-      merged.push({
+      const entry = {
         id: serverId,
         name,
         is_active: true,
         is_verified: true,
         source: "gateway",
-      });
+      };
+      byId[serverId] = entry;
+      merged.push(entry);
     }
   }
   for (const conn of Array.isArray(legacyRaw) ? legacyRaw : []) {
     if (!conn) continue;
     const key = conn.id;
+    if (key && !byId[key]) byId[key] = conn;
     const nameKey = String(conn.name || "").toLowerCase();
     if ((key && seen.has(key)) || (nameKey && seen.has(nameKey))) continue;
     if (key) seen.add(key);
     if (nameKey) seen.add(nameKey);
     merged.push(conn);
   }
-  return { status: true, results: merged, partial, catalogUnsupported };
+  return { status: true, results: merged, byId, partial, catalogUnsupported };
 }
 
 export const falconAIQueryKeys = {
@@ -232,6 +260,8 @@ export async function authenticateConnector(id) {
   const { data } = await axiosInstance.post(
     endpoints.falconAI.connectorAuth?.(id) ||
       `${endpoints.falconAI.connector(id)}authenticate/`,
+    undefined,
+    { withCredentials: true },
   );
   return data;
 }

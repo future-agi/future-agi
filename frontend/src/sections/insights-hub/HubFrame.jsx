@@ -64,7 +64,7 @@ const TAB_META = {
   },
   [HUB_TABS.ASK]: {
     label: "Ask",
-    icon: "mdi:creation-outline",
+    icon: "solar:magic-stick-3-linear",
     feature: CAPABILITY.INSTANT_EVAL,
   },
   [HUB_TABS.REPORTS]: {

@@ -26,11 +26,14 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import SideDrawer from "src/components/side-drawer";
 import { paths } from "src/routes/paths";
+import { useGetProjectDetails } from "src/api/project/project-detail";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
+import { PROJECT_SOURCE } from "src/utils/constants";
 import QuestionEditor from "../QuestionEditor";
 import {
   ANSWER_TYPES,
   MAX_QUESTIONS,
+  PROJECT_KINDS,
   cleanCategories,
   readOption,
   readsFor,
@@ -50,7 +53,7 @@ import {
 } from "../instantEvalUnits";
 import { useInstantEvals } from "../useInstantEval";
 import { useJevAvailability } from "../useJevAvailability";
-import { EXAMPLES } from "./askExamples";
+import { EXAMPLES, presetLabels as examplePresetLabels } from "./askExamples";
 import {
   MAX_HANDOVER,
   choiceCost,
@@ -60,8 +63,8 @@ import {
   offeredSizes,
   parseSampleSize,
   sampleSizeProblem,
-  useAskPresetCounts,
   useAskScope,
+  usePresetCounts,
   withSampleChoice,
 } from "./askPopulation";
 import {
@@ -151,138 +154,6 @@ HubAskTip.propTypes = {
   inHub: PropTypes.bool,
   lines: PropTypes.arrayOf(PropTypes.string).isRequired,
   children: PropTypes.node,
-};
-
-// The sample the over-cap confirm offers instead of reading every row.
-const OVER_CAP_SAMPLE = 1000;
-
-/**
- * Inside the hub, a run past the confirm size asks in a side drawer: what it
- * reads, costs and takes, that answers keep arriving if you leave, and a
- * random sample of 1,000 instead, or Read all.
- */
-function OverCapDrawer({
-  open,
-  cost,
-  estimate,
-  reading,
-  plural,
-  questions,
-  billed,
-  sample,
-  starting,
-  closeRef,
-  onClose,
-  onSample,
-  onStart,
-}) {
-  if (!cost) return null;
-  const rows = cost.rows.toLocaleString();
-  const cap = estimate?.confirm_rows;
-  const each = questions > 1 ? ` for each of your ${questions} questions` : "";
-  const spend =
-    cost.credits != null
-      ? `That is ${creditWords(cost.credits)} and takes ${durationWords(cost.seconds)}.`
-      : `It takes ${durationWords(cost.seconds)}.`;
-  const sampleWords =
-    sample && sample.credits != null
-      ? ` A random sample of ${OVER_CAP_SAMPLE.toLocaleString()} gives the same shares within a few points for ${creditWords(sample.credits)}.`
-      : sample
-        ? ` A random sample of ${OVER_CAP_SAMPLE.toLocaleString()} gives the same shares within a few points.`
-        : "";
-  const title =
-    reading === "all"
-      ? `Read all ${rows} ${plural}?`
-      : `Read ${rows} ${plural}?`;
-  const every = reading === "all" ? "every one of the " : "";
-  const reads = `Reads ${every}${rows} ${plural}${each}. ${spend}`;
-  const keeps = `Answers land on the timeline as they arrive and keep coming in the background if you leave.${sampleWords}`;
-  return (
-    <SideDrawer
-      open={open}
-      onClose={onClose}
-      size="sm"
-      PaperProps={{ "aria-label": title }}
-    >
-      <Stack sx={{ height: "100%" }}>
-        <Stack
-          direction="row"
-          alignItems="flex-start"
-          spacing={1}
-          sx={{ px: 2.5, pt: 2, pb: 1.5 }}
-        >
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="m1" component="h2" fontWeight={600}>
-              {title}
-            </Typography>
-            {cap != null && (
-              <Typography variant="s1" color="text.secondary" component="p">
-                Above the {cap.toLocaleString()}-row cap for one question
-              </Typography>
-            )}
-          </Box>
-          <IconButton
-            ref={closeRef}
-            size="small"
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <Iconify icon="solar:close-linear" width={18} />
-          </IconButton>
-        </Stack>
-        <Divider />
-        <Stack spacing={1.5} sx={{ px: 2.5, py: 2, flex: 1 }}>
-          <Typography variant="s1">{reads}</Typography>
-          <Typography variant="s1" color="text.secondary">
-            {keeps}
-          </Typography>
-        </Stack>
-        <Divider />
-        <Stack
-          direction="row"
-          alignItems="center"
-          spacing={1}
-          sx={{ px: 2.5, py: 1.5 }}
-        >
-          <Typography variant="s3" color="text.secondary" sx={{ flex: 1 }}>
-            {billed ? "Billed as one eval run per answer" : ""}
-          </Typography>
-          {sample && (
-            <Button size="small" color="inherit" onClick={onSample}>
-              Read a sample of {OVER_CAP_SAMPLE.toLocaleString()}
-            </Button>
-          )}
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            disabled={starting}
-            onClick={onStart}
-          >
-            {reading === "all" ? `Read all ${rows}` : `Read ${rows}`}
-          </Button>
-        </Stack>
-      </Stack>
-    </SideDrawer>
-  );
-}
-
-OverCapDrawer.propTypes = {
-  open: PropTypes.bool,
-  cost: PropTypes.object,
-  estimate: PropTypes.object,
-  // Every row, or a sample past the confirm size.
-  reading: PropTypes.oneOf(["all", "sample"]).isRequired,
-  plural: PropTypes.string.isRequired,
-  questions: PropTypes.number.isRequired,
-  billed: PropTypes.bool,
-  // What a random 1,000 would cost instead, when it is offered.
-  sample: PropTypes.object,
-  starting: PropTypes.bool,
-  closeRef: PropTypes.object,
-  onClose: PropTypes.func.isRequired,
-  onSample: PropTypes.func.isRequired,
-  onStart: PropTypes.func.isRequired,
 };
 
 // An ⓘ in the hub composer: what a line used to say under it.
@@ -661,17 +532,10 @@ function ScopeCard({
   questions,
   empty = false,
   embedded = false,
+  countPresets,
 }) {
   const meta = unitMeta(unit);
   const fixed = population.handedOver;
-  // Inside the hub the date menu counts each range's rows while it is open.
-  const [dateMenuOpen, setDateMenuOpen] = useState(false);
-  const presetCounts = useAskPresetCounts({
-    projectId,
-    unit,
-    scope,
-    enabled: embedded && dateMenuOpen && !fixed,
-  });
   // Every unit of a topic, counted by the server in the date range alone.
   const { topic } = population;
   const words = fixed ? scopeWords(from) : "";
@@ -679,6 +543,19 @@ function ScopeCard({
   // In the hub the choices are rows of the composer's panel, every one first.
   const variant = embedded ? "row" : "card";
   const rowsSx = embedded ? { flexDirection: "column" } : choiceRowSx;
+  // Each date preset's count, read only while the date menu is open (a
+  // count read before shows again from the cache). Not for filters the
+  // server can't count, which no preset could either.
+  const presetsCounted = Boolean(
+    countPresets && !fixed && !population.fallback,
+  );
+  const [dateMenuOpen, setDateMenuOpen] = useState(false);
+  const presetCounts = usePresetCounts({
+    projectId,
+    unit,
+    scope,
+    enabled: presetsCounted && dateMenuOpen,
+  });
   const count = estimate?.population ?? 0;
   const sampled =
     choice !== ALL && !custom.coversAll && (sizes.length > 0 || custom.small);
@@ -862,8 +739,8 @@ function ScopeCard({
                 scope={scope}
                 onChange={onScopeChange}
                 dateOnly={Boolean(topic)}
-                presetCounts={embedded ? presetCounts : undefined}
-                onDateMenuChange={embedded ? setDateMenuOpen : undefined}
+                presetCounts={presetsCounted ? presetCounts : undefined}
+                onDateMenuChange={countPresets ? setDateMenuOpen : undefined}
               />
             </Box>
           )}
@@ -1168,6 +1045,140 @@ ScopeCard.propTypes = {
   // The hub: the scope's content without a panel of its own, the size
   // choices as rows (every one first), and what the count is of in an ⓘ.
   embedded: PropTypes.bool,
+  // Show each date preset's count in the date menu.
+  countPresets: PropTypes.bool,
+};
+
+// A run past the confirm size, in a side drawer, worded as the design words
+// it: what it reads, costs and takes, that answers keep arriving if you
+// leave, and a random sample instead, or every row. No button takes focus
+// on opening, so a held Enter can't spend the run.
+function ConfirmDrawer({
+  open,
+  title,
+  cap,
+  reads,
+  sample,
+  sampleSize,
+  billed,
+  startLabel,
+  starting,
+  onBack,
+  onSample,
+  onStart,
+}) {
+  const titleId = useId();
+  return (
+    <SideDrawer
+      open={open}
+      onClose={onBack}
+      size="sm"
+      PaperProps={{
+        "aria-labelledby": titleId,
+        "data-testid": "ask-confirm-drawer",
+      }}
+    >
+      <Stack sx={{ height: "100%" }}>
+        <Stack
+          direction="row"
+          alignItems="flex-start"
+          spacing={1}
+          sx={{
+            px: 2.5,
+            pt: 2,
+            pb: 1.5,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography
+              id={titleId}
+              variant="m1"
+              component="h2"
+              fontWeight={600}
+              sx={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {title}
+            </Typography>
+            {cap != null && (
+              <Typography variant="s1" color="text.secondary" component="p">
+                Above the {cap.toLocaleString()}-row cap for one question
+              </Typography>
+            )}
+          </Box>
+          <IconButton aria-label="Close" size="small" onClick={onBack}>
+            <Iconify icon="solar:close-linear" width={18} />
+          </IconButton>
+        </Stack>
+        <Stack
+          spacing={1.5}
+          sx={{ flex: 1, px: 2.5, py: 2, fontVariantNumeric: "tabular-nums" }}
+        >
+          <Typography variant="s1">{reads}</Typography>
+          <Typography variant="s1" color="text.secondary">
+            Answers land on the timeline as they arrive and keep coming in the
+            background if you leave.{sample ? ` ${sample}` : ""}
+          </Typography>
+        </Stack>
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            pl: 2.5,
+            // Clear of the app's floating assistant buttons.
+            pr: 10,
+            py: 1.25,
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Typography variant="s3" color="text.secondary" sx={{ flex: 1 }}>
+            {billed ? "Billed as one eval run per answer" : ""}
+          </Typography>
+          {onSample && (
+            <Button
+              size="small"
+              color="inherit"
+              disabled={starting}
+              onClick={onSample}
+            >
+              Read a sample of {sampleSize.toLocaleString()}
+            </Button>
+          )}
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            disabled={starting}
+            onClick={onStart}
+          >
+            {startLabel}
+          </Button>
+        </Stack>
+      </Stack>
+    </SideDrawer>
+  );
+}
+
+ConfirmDrawer.propTypes = {
+  open: PropTypes.bool.isRequired,
+  title: PropTypes.string.isRequired,
+  // The confirm size it is past, in rows.
+  cap: PropTypes.number,
+  // "Reads every one of the 20,000 sessions. That is about 1,000 credits
+  // and takes about 1 h 7 min."
+  reads: PropTypes.string.isRequired,
+  // What the sample offered instead gives; none when no size fits.
+  sample: PropTypes.string,
+  sampleSize: PropTypes.number,
+  billed: PropTypes.bool,
+  startLabel: PropTypes.string.isRequired,
+  starting: PropTypes.bool,
+  onBack: PropTypes.func.isRequired,
+  onSample: PropTypes.func,
+  onStart: PropTypes.func.isRequired,
 };
 
 /**
@@ -1199,7 +1210,14 @@ export default function AskComposer({
   const phone = useMediaQuery(theme.breakpoints.down("sm"));
   const jev = useJevAvailability();
   const canRun = useCanStartRuns();
+  // Inside the Insights hub: preset counts, label presets, a confirm drawer
+  // and reads worded for the project's kind. Observe keeps its composer.
   const { inHub } = useInsightsHub();
+  const { data: projectDetail } = useGetProjectDetails(projectId, inHub);
+  const projectKind =
+    inHub && projectDetail?.source === PROJECT_SOURCE.SIMULATOR
+      ? PROJECT_KINDS.VOICE
+      : undefined;
   // A sample size typed in, read before the scope's estimate is known so
   // the server can cost it too.
   const [customText, setCustomText] = useState("");
@@ -1212,12 +1230,13 @@ export default function AskComposer({
     sampleSize: Number.isNaN(typedSize) ? null : typedSize,
   });
   const saved = useInstantEvals(projectId, { unit });
-  // The labels of the project's newest category question, for a new
-  // Categories question to start from.
-  const presetLabels = (saved.items || []).find(
-    (item) =>
-      item.answerType === ANSWER_TYPES.CATEGORY && item.labels?.length >= 2,
-  )?.labels;
+  // The labels a new Categories question starts from: the project's newest
+  // category question's, else the example labels for this unit.
+  const presetLabels =
+    (saved.items || []).find(
+      (item) =>
+        item.answerType === ANSWER_TYPES.CATEGORY && item.labels?.length >= 2,
+    )?.labels || examplePresetLabels(unit);
   // What was typed for another unit comes along when the unit changes.
   const [questions, setQuestions] = useState(() =>
     initialQuestions?.length
@@ -1441,14 +1460,18 @@ export default function AskComposer({
     return false;
   };
 
-  const ask = (confirmed = false) => {
-    if (inHub && hubBlocked()) return;
+  // `pick` starts another size than the one chosen ({size, cost}): the
+  // confirm drawer's sample. True once the run is started.
+  const ask = (confirmed = false, pick = null) => {
+    if (inHub && hubBlocked()) return false;
     setTouched(true);
-    if (errors.some(Boolean) || !count || !cost?.allowed) return;
-    if (population.isUpdating || costing) return;
-    if (cost.needsConfirm && !confirmed) {
+    const runSize = pick ? pick.size : sampleSize;
+    const runCost = pick ? pick.cost : cost;
+    if (errors.some(Boolean) || !count || !runCost?.allowed) return false;
+    if (population.isUpdating || (!pick && costing)) return false;
+    if (runCost.needsConfirm && !confirmed) {
       setConfirming(true);
-      return;
+      return false;
     }
     setConfirming(false);
     const handedOver = population.handedOver;
@@ -1461,14 +1484,98 @@ export default function AskComposer({
       ids: population.ids,
       // A topic is read by the server, in the scope's window.
       topic: population.topic || undefined,
-      sampleSize,
+      sampleSize: runSize,
       confirm: confirmed,
       handedOver,
       window: handedOver ? null : scope.window,
       datePreset: population.datePreset,
       label: population.label,
-      rows: cost.rows,
+      rows: runCost.rows,
     });
+    return true;
+  };
+
+  // A run the server held to read every row is sized by the server's count
+  // at the start, which can be more than the estimate's: the drawer's
+  // sample is drawn from, and costed for, the rows it would read.
+  const recounted =
+    inHub && serverConfirm && serverConfirm.args?.sampleSize == null
+      ? Math.floor(
+          Number(serverConfirm.rows ?? 0) / (estimate?.sessions_per_user || 1),
+        )
+      : 0;
+  const sizing =
+    estimate && recounted > count
+      ? { ...estimate, population: recounted }
+      : estimate;
+  const sizingCount = Math.max(count, recounted);
+  // The confirm drawer's way to a smaller run: the default sample, else the
+  // largest offered, that starts without a confirm.
+  const quickSizes = inHub
+    ? sizes.filter((size) => {
+        const sized = choiceCost(sizing, size, filled);
+        return sized?.allowed && !sized.needsConfirm;
+      })
+    : [];
+  // Where none does, the largest sample of the view's rows that does:
+  // within the confirm size, the run's row limit and the credits left.
+  // Rows handed over by id are read as they are.
+  const fitSize =
+    inHub &&
+    !quickSizes.length &&
+    sizing &&
+    !population.handedOver &&
+    !population.fallback
+      ? Math.min(
+          Math.floor(
+            (sizing.confirm_rows ?? 0) / (sizing.sessions_per_user || 1),
+          ),
+          maxSampleSize(sizing),
+          choiceCost(sizing, null, filled)?.fitsSize ?? Infinity,
+          sizingCount - 1,
+        )
+      : 0;
+  const fitCost = fitSize >= 1 ? choiceCost(sizing, fitSize, filled) : null;
+  const fits = Boolean(fitCost?.allowed && !fitCost.needsConfirm);
+  const quickSize = quickSizes.includes(defaultChoice(estimate))
+    ? defaultChoice(estimate)
+    : quickSizes.length
+      ? Math.max(...quickSizes)
+      : fits
+        ? fitSize
+        : null;
+  const quickCost = quickSize ? choiceCost(sizing, quickSize, filled) : null;
+  // The drawer's sample becomes the chosen size. A size the view doesn't
+  // offer is kept as a typed one.
+  const chooseQuickSize = () => {
+    setSizeNotice(null);
+    if (sizes.includes(quickSize)) {
+      setPicked(quickSize);
+      setLastSample(quickSize);
+      return;
+    }
+    setCustomText(String(quickSize));
+    setSmallOpen(true);
+    setPicked(CUSTOM);
+    setLastSample(CUSTOM);
+  };
+  // A run the server held back starts the sample from the drawer; the size
+  // changes only once it starts, so a sample held back too leaves the drawer
+  // as it was.
+  const askSample = () => {
+    if (!ask(false, { size: quickSize, cost: quickCost })) return;
+    onServerConfirmCancel?.();
+    chooseQuickSize();
+  };
+  // Before a start, as the design does: the drawer closes on the sample
+  // chosen instead, and Ask starts it.
+  const switchToSample = () => {
+    setConfirming(false);
+    chooseQuickSize();
+    enqueueSnackbar(
+      `Switched to a random sample of ${quickSize.toLocaleString()}.`,
+      { variant: "info" },
+    );
   };
 
   // The confirm's words: the rows read (a user question reads sessions).
@@ -1505,6 +1612,16 @@ export default function AskComposer({
         "TypeSafe bills its tokens to your own key",
       ].filter(Boolean)
     : [VIEWER_CANT_RUN];
+  // The drawer's words, as the design words them: "That is about 6,000
+  // credits and takes about 40 min.", without credits where answers aren't
+  // billed.
+  const askedNoun = asked === 1 ? meta.noun : meta.plural;
+  const spendWords = (some) =>
+    some.credits != null
+      ? `That is ${creditWords(some.credits)} and takes ${durationWords(some.seconds)}.`
+      : `It takes ${durationWords(some.seconds)}.`;
+  const eachQuestion =
+    filled > 1 ? ` for each of your ${filled} questions` : "";
 
   // The examples stay put once a question has text, so the Ask button below
   // doesn't move; one already asked, or with no room left, is disabled.
@@ -1554,13 +1671,68 @@ export default function AskComposer({
       questions={filled}
       empty={nothingToRead}
       embedded={inHub}
+      countPresets={inHub}
     />
   );
 
   // A confirm takes Ask Jev's place: focus moves to its Back, and back to
   // Ask Jev from Back, rather than being dropped with the button pressed.
   // Back, not Start: a second Enter, or a held one, must not spend the run.
-  const confirmShown = Boolean((confirming && cost) || serverConfirm);
+  // In the hub the confirm is a drawer over the page, and Ask Jev stays.
+  const inlineConfirm = !inHub && Boolean(confirming && cost);
+  const inlineServerConfirm = !inHub && Boolean(serverConfirm);
+  const confirmShown = inlineConfirm || inlineServerConfirm;
+  // The server's count at the start is confirmed in the hub's drawer too:
+  // its rows and credits, started as the held request; a sample is offered
+  // only when it reads less.
+  const held = inHub ? serverConfirm : null;
+  const heldSize = held?.args?.sampleSize ?? null;
+  const heldRows = Number(held?.rows ?? 0).toLocaleString();
+  const heldNoun =
+    unit === "users"
+      ? "sessions"
+      : Number(held?.rows) === 1
+        ? meta.noun
+        : meta.plural;
+  const heldWhat =
+    unit === "users" ? "up to " : heldSize == null ? "all " : "a sample of ";
+  const drawerSample = Boolean(
+    quickCost && (!held || heldSize == null || quickSize < heldSize),
+  );
+  // Before a start the design switches to the sample; a run the server held
+  // back starts it from the drawer.
+  const sampleFromDrawer = held ? askSample : switchToSample;
+  const drawer = held
+    ? {
+        open: true,
+        title: `Read ${heldWhat}${heldRows} ${heldNoun}?`,
+        // A user question's sessions are only the most it can read.
+        reads: `Reads ${unit === "users" ? "up to " : heldSize == null ? "every one of the " : ""}${heldRows} ${heldNoun}${eachQuestion}.${held.credits != null ? ` That is ${creditWords(held.credits)}.` : ""}`,
+        startLabel:
+          unit === "users"
+            ? "Start"
+            : heldSize == null
+              ? `Read all ${heldRows}`
+              : `Read ${heldRows}`,
+        onBack: () => onServerConfirmCancel?.(),
+        onStart: () => onServerConfirm?.(),
+      }
+    : {
+        open: Boolean(confirming && cost),
+        title:
+          sampleSize == null
+            ? `Read all ${asked.toLocaleString()} ${askedNoun}?`
+            : `Read a sample of ${asked.toLocaleString()} ${askedNoun}?`,
+        reads: cost
+          ? `Reads ${sampleSize == null ? "every one of the " : ""}${rowWords}${eachQuestion}. ${spendWords(cost)}`
+          : "",
+        startLabel:
+          sampleSize == null
+            ? `Read all ${asked.toLocaleString()}`
+            : `Read ${asked.toLocaleString()}`,
+        onBack: () => setConfirming(false),
+        onStart: () => ask(true),
+      };
   const confirmWasShown = useRef(confirmShown);
   const askRef = useRef(null);
   const backRef = useRef(null);
@@ -1591,7 +1763,7 @@ export default function AskComposer({
       // In the hub each question is a part of the one panel, its answer
       // type labelled; a lone question is just "Question". Its labels are
       // chips, and Categories starts from the project's latest category
-      // question's labels.
+      // question's labels, else the examples'.
       bare={inHub}
       answerLabel={inHub ? "Answer as" : undefined}
       label={inHub && questions.length === 1 ? "Question" : undefined}
@@ -1602,7 +1774,6 @@ export default function AskComposer({
   ));
   // The button's words. In the hub it is "Ask": what it reads and costs is
   // its tooltip's first line. On Observe it names the rows it reads.
-  const askedNoun = asked === 1 ? meta.noun : meta.plural;
   const askedSample = sampleSize ? "a sample of " : "";
   let askLabel = "Ask Jev";
   if (starting) askLabel = "Starting…";
@@ -1613,17 +1784,19 @@ export default function AskComposer({
     askLabel = `Ask Jev about ${askedSample}${asked.toLocaleString()} ${askedNoun}`;
   const addOne = () => setQuestions((prev) => [...prev, emptyDraft()]);
   const fullOfQuestions = questions.length >= MAX_QUESTIONS;
-  const readsTitle = (value) => readOption(unit, value).label;
+  const readsTitle = (value) => readOption(unit, value, projectKind).label;
   const readsMenu = readChoices.map((value) => (
     <MenuItem key={value} value={value} sx={{ display: "block" }}>
-      <Typography variant="body2">{readOption(unit, value).label}</Typography>
+      <Typography variant="body2">
+        {readOption(unit, value, projectKind).label}
+      </Typography>
       <Typography
         variant="caption"
         color="text.secondary"
         component="p"
         sx={{ whiteSpace: "normal" }}
       >
-        {readOption(unit, value).hint}
+        {readOption(unit, value, projectKind).hint}
       </Typography>
     </MenuItem>
   ));
@@ -1682,7 +1855,7 @@ export default function AskComposer({
               show
               describeChild
               placement="top"
-              title={readOption(unit, value).hint}
+              title={readOption(unit, value, projectKind).hint}
             >
               <span>{readsTitle(value)}</span>
             </CustomTooltip>
@@ -1873,7 +2046,7 @@ export default function AskComposer({
             label="Jev reads"
             value={reads}
             onChange={(event) => setReads(event.target.value)}
-            helperText={readOption(unit, reads).hint}
+            helperText={readOption(unit, reads, projectKind).hint}
             SelectProps={{ renderValue: readsTitle }}
           >
             {readsMenu}
@@ -1915,35 +2088,22 @@ export default function AskComposer({
         )}
 
         {inHub && (
-          <OverCapDrawer
-            open={Boolean(confirming && cost)}
-            cost={cost}
-            estimate={estimate}
-            reading={choice === ALL ? "all" : "sample"}
-            plural={unit === "users" ? "sessions" : meta.plural}
-            questions={filled}
-            billed={billed}
+          <ConfirmDrawer
+            {...drawer}
+            cap={estimate?.confirm_rows}
             sample={
-              choice === ALL && sizes.includes(OVER_CAP_SAMPLE)
-                ? choiceCost(estimate, OVER_CAP_SAMPLE, filled)
+              drawerSample
+                ? `A random sample of ${quickSize.toLocaleString()} gives the same shares within a few points${quickCost.credits != null ? ` for ${creditWords(quickCost.credits)}` : ""}.`
                 : null
             }
+            sampleSize={drawerSample ? quickSize : undefined}
+            billed={billed}
             starting={starting}
-            closeRef={backRef}
-            onClose={() => setConfirming(false)}
-            onSample={() => {
-              setPicked(OVER_CAP_SAMPLE);
-              setLastSample(OVER_CAP_SAMPLE);
-              setConfirming(false);
-              enqueueSnackbar(
-                `Switched to a random sample of ${OVER_CAP_SAMPLE.toLocaleString()}.`,
-                { variant: "info" },
-              );
-            }}
-            onStart={() => ask(true)}
+            onSample={drawerSample ? sampleFromDrawer : null}
           />
         )}
-        {!inHub && confirming && cost && (
+
+        {inlineConfirm && (
           <Alert
             severity="warning"
             icon={<Iconify icon="solar:wallet-money-linear" width={20} />}
@@ -1977,7 +2137,7 @@ export default function AskComposer({
           </Alert>
         )}
 
-        {serverConfirm && (
+        {inlineServerConfirm && (
           <Alert
             severity="warning"
             icon={<Iconify icon="solar:wallet-money-linear" width={20} />}
@@ -2104,7 +2264,9 @@ AskComposer.propTypes = {
   onUseView: PropTypes.func,
   starting: PropTypes.bool,
   error: PropTypes.node,
+  // The server's count at a start it held back, and that request's args.
   serverConfirm: PropTypes.shape({
+    args: PropTypes.object,
     rows: PropTypes.number,
     credits: PropTypes.number,
   }),

@@ -361,6 +361,57 @@ func TestRunPostPluginsSkipOnCacheHitTimings(t *testing.T) {
 	}
 }
 
+func TestRunPostPluginsSkipOnConditionalCacheHit(t *testing.T) {
+	engine := NewEngine(
+		readOnlyPostPlugin{name: "alpha"},
+		skipOnCacheHitPostPlugin{readOnlyPostPlugin{name: "skipped"}},
+		readOnlyPostPlugin{name: "beta"},
+	)
+
+	rc := &models.RequestContext{
+		RequestID: "req-cond",
+		StartTime: time.Now(),
+		Metadata:  map[string]string{"cache_status": "hit_conditional"},
+		Timings:   map[string]time.Duration{},
+		Errors:    []error{},
+	}
+	rc.Flags.ShortCircuited = true
+	rc.Flags.CacheHit = true
+
+	engine.RunPostPlugins(context.Background(), rc)
+
+	if _, ok := rc.Timings["post_skipped"]; ok {
+		t.Error("skipped plugin ran on conditional cache hit")
+	}
+	for _, name := range []string{"post_alpha", "post_beta"} {
+		if _, ok := rc.Timings[name]; !ok {
+			t.Errorf("non-skipping post-plugin %q did not run on conditional cache hit", name)
+		}
+	}
+}
+
+// A miss must never skip: SkipOnCacheHit only applies to short-circuited
+// cache hits, so a normal response still runs every post-plugin.
+func TestRunPostPluginsNoSkipOnMiss(t *testing.T) {
+	engine := NewEngine(
+		skipOnCacheHitPostPlugin{readOnlyPostPlugin{name: "skipped"}},
+	)
+
+	rc := &models.RequestContext{
+		RequestID: "req",
+		StartTime: time.Now(),
+		Metadata:  map[string]string{"cache_status": "miss"},
+		Timings:   map[string]time.Duration{},
+		Errors:    []error{},
+	}
+
+	engine.RunPostPlugins(context.Background(), rc)
+
+	if _, ok := rc.Timings["post_skipped"]; !ok {
+		t.Error("miss: skip-on-cache-hit plugin did not run")
+	}
+}
+
 type skipOnCacheHitPostPlugin struct{ readOnlyPostPlugin }
 
 func (skipOnCacheHitPostPlugin) ShouldSkipOnCacheHit() bool { return true }

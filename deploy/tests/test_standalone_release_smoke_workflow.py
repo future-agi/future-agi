@@ -89,7 +89,7 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         jobs = wf["jobs"]
         self.assertIn("standalone-release-smoke", jobs)
         job = jobs["standalone-release-smoke"]
-        self.assertEqual(job["needs"], ["guard", "approve", "standalone"])
+        self.assertEqual(job["needs"], ["guard", "approve", "backend_tests", "standalone"])
         self.assertIn("needs.standalone.result == 'success'", job["if"])
         self.assertIn("needs.approve.result == 'success'", job["if"])
         self.assertNotIn("always()", job["if"])

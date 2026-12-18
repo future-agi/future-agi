@@ -1168,12 +1168,20 @@ def test_no_example_pair_is_recorded_on_the_request_span(settings, path):
     }
     assert "http.response.body" not in recorded
     assert "Where is my refund" not in str(recorded)
-    # Another route's response is still recorded, as a control.
+    # Another route's response is still recorded, as a control (the telemetry
+    # middleware truncates turn text, so check the recorded body and trace id).
     request = RequestFactory().post("/tracer/why/series/")
     request.user = MagicMock(is_authenticated=False)
     span = MagicMock()
     middleware._capture_response(span, request, response, 1.0)
-    assert "Where is my refund" in str(span.set_attribute.call_args_list)
+    control_recorded = {
+        call.args[0]: call.args[1] for call in span.set_attribute.call_args_list
+    }
+    assert "http.response.body" in control_recorded
+    assert (
+        result["example_pair"]["after"]["trace_id"]
+        in control_recorded["http.response.body"]
+    )
 
 
 @pytest.mark.django_db

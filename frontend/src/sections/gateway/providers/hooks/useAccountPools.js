@@ -2,8 +2,19 @@ import { useCallback, useEffect, useState } from "react";
 import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import {
+  extractPoolError,
+  hasSavedOAuthClient,
+  isBrowserOAuthCallbackSupported,
+  isLoopbackHostname,
+  normalizeOAuthProviderId,
+  parseOAuthCallbackInput,
+} from "../accountPoolOAuthUtils";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
+// Pool model discovery (/account-pools/models, /models/refresh) is not registered on dev
+// until tracked gateway backend endpoints (#11723) land; gate requests cleanly to avoid 405 Method Not Allowed.
+export const POOL_MODELS_ROUTES_AVAILABLE = false;
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
 export const ACCOUNT_POOL_MODELS_QUERY_KEY = ["gateway", "account-pools", "models"];
 export const ACCOUNT_POOL_HEALTH_QUERY_KEY = ["gateway", "account-pools", "health"];
@@ -21,14 +32,14 @@ const SILENT_POOL_REQUEST_CONFIG = { ...POOL_REQUEST_CONFIG, _retry: true };
 const poolConfig = (silent) =>
   silent ? SILENT_POOL_REQUEST_CONFIG : POOL_REQUEST_CONFIG;
 
-export function extractPoolError(err, fallback = "Account pool request failed") {
-  return (
-    err?.error?.message ||
-    err?.response?.data?.error?.message ||
-    err?.message ||
-    fallback
-  );
-}
+export {
+  extractPoolError,
+  hasSavedOAuthClient,
+  isBrowserOAuthCallbackSupported,
+  isLoopbackHostname,
+  normalizeOAuthProviderId,
+  parseOAuthCallbackInput,
+};
 
 // `queryClient` lets callers outside a QueryClientProvider pass an inert
 // client (react-query v5's optional second argument).
@@ -52,7 +63,11 @@ export function useAccountPools({ enabled = true, silent = false, queryClient } 
   );
 }
 
-export function useAccountPoolModels({ enabled = true, silent = false, queryClient } = {}) {
+export function useAccountPoolModels({
+  enabled = POOL_MODELS_ROUTES_AVAILABLE,
+  silent = false,
+  queryClient,
+} = {}) {
   return useQuery(
     {
       queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
@@ -63,7 +78,7 @@ export function useAccountPoolModels({ enabled = true, silent = false, queryClie
         );
         return res?.data ?? res;
       },
-      enabled,
+      enabled: POOL_MODELS_ROUTES_AVAILABLE && Boolean(enabled),
       staleTime: 15000,
       retry: 1,
       meta: { errorHandled: true },
@@ -149,7 +164,7 @@ export function useStartPoolOAuth() {
       const res = await axios.post(
         apiPath("/agentcc/account-pools/oauth/start/").replace(/\/$/, ""),
         payload,
-        POOL_REQUEST_CONFIG,
+        { ...POOL_REQUEST_CONFIG, withCredentials: true },
       );
       return res?.data ?? res;
     },
@@ -199,7 +214,7 @@ export function useSaveOAuthClientConfig() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
-      const res = await axios.post(
+      const res = await axios.put(
         apiPath("/agentcc/account-pools/oauth/client-config/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
@@ -216,7 +231,7 @@ export function useUpdatePoolPolicy() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (payload) => {
-      const res = await axios.post(
+      const res = await axios.put(
         apiPath("/agentcc/account-pools/policy/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
@@ -252,6 +267,7 @@ export function useRefreshPoolModels() {
 
 export default function useAccountPoolsState() {
   const [accounts, setAccounts] = useState([]);
+  const [oauthClientConfigs, setOauthClientConfigs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -261,8 +277,11 @@ export default function useAccountPoolsState() {
     try {
       const { data } = await axios.get(apiPath("/agentcc/account-pools/"));
       setAccounts(Array.isArray(data?.accounts) ? data.accounts : []);
+      setOauthClientConfigs(
+        Array.isArray(data?.oauth_client_configs) ? data.oauth_client_configs : [],
+      );
     } catch (err) {
-      setError(err?.error?.message || err?.message || "Failed to load connected accounts.");
+      setError(extractPoolError(err, "Failed to load connected accounts."));
     } finally {
       setLoading(false);
     }
@@ -273,14 +292,44 @@ export default function useAccountPoolsState() {
   }, [fetchAccounts]);
 
   const startOAuth = useCallback(async ({ provider, label, scope = "personal", redirectUri }) => {
-    const { data } = await axios.post(apiPath("/agentcc/account-pools/oauth/start/"), {
+    const normalized = normalizeOAuthProviderId(provider);
+    const payload = {
       provider,
       label,
       scope,
-      redirect_uri: redirectUri || `${window.location.origin}/dashboard/gateway/accounts`,
-    });
+    };
+    if (redirectUri) {
+      payload.redirect_uri = redirectUri;
+    } else if (normalized !== "openai-codex") {
+      payload.redirect_uri = `${window.location.origin}/dashboard/gateway/accounts`;
+    }
+    const { data } = await axios.post(
+      apiPath("/agentcc/account-pools/oauth/start/"),
+      payload,
+      { withCredentials: true },
+    );
     return data;
   }, []);
+
+  const exchangeOAuth = useCallback(
+    async ({ code, state, provider, label, scope = "personal", redirectUri }) => {
+      const payload = {
+        code,
+        state,
+        ...(provider ? { provider } : {}),
+        ...(label ? { label } : {}),
+        ...(scope ? { scope } : {}),
+        ...(redirectUri ? { redirect_uri: redirectUri } : {}),
+      };
+      const { data } = await axios.post(
+        apiPath("/agentcc/account-pools/oauth/exchange/"),
+        payload,
+      );
+      await fetchAccounts();
+      return data;
+    },
+    [fetchAccounts],
+  );
 
   const togglePaused = useCallback(
     async (accountId, paused) => {
@@ -315,7 +364,28 @@ export default function useAccountPoolsState() {
   );
 
   const saveOAuthClient = useCallback(async (config) => {
-    const { data } = await axios.put(apiPath("/agentcc/account-pools/oauth/client-config/"), config);
+    const { data } = await axios.put(
+      apiPath("/agentcc/account-pools/oauth/client-config/"),
+      config,
+    );
+    const savedProvider = normalizeOAuthProviderId(data?.provider || config?.provider);
+    const savedClientId = String(data?.client_id || config?.client_id || "").trim();
+    if (savedProvider && savedClientId) {
+      setOauthClientConfigs((prev) => {
+        const rest = prev.filter(
+          (item) => normalizeOAuthProviderId(item?.provider) !== savedProvider,
+        );
+        return [
+          ...rest,
+          {
+            provider: savedProvider,
+            client_id: savedClientId,
+            configured: true,
+            has_secret: Boolean(config?.client_secret),
+          },
+        ];
+      });
+    }
     return data;
   }, []);
 
@@ -331,10 +401,12 @@ export default function useAccountPoolsState() {
 
   return {
     accounts,
+    oauthClientConfigs,
     loading,
     error,
     refetch: fetchAccounts,
     startOAuth,
+    exchangeOAuth,
     togglePaused,
     updateAccount,
     saveOAuthClient,

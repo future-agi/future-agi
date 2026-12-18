@@ -37,8 +37,11 @@ vi.mock("src/hooks/useCapabilities", () => ({
 
 vi.mock("@tanstack/react-query", async (orig) => {
   const actual = await orig();
+  // useOmegaProducts reads the deployments list state from the query cache.
+  const queryClient = new actual.QueryClient();
   return {
     ...actual,
+    useQueryClient: () => queryClient,
     useQuery: () => ({
       data: { mode: "ee" },
       isLoading: false,

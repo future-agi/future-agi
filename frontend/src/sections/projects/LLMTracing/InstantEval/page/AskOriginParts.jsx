@@ -179,6 +179,8 @@ export function HubRunMenu({
   questions,
   larger,
   keep,
+  explain,
+  canEdit = true,
   onEditAsNew,
   onOpenEvaluator,
   onExport,
@@ -186,6 +188,7 @@ export function HubRunMenu({
   onDelete,
   deleting = false,
   deleteDisabledReason,
+  deleteTitle,
 }) {
   const [anchor, setAnchor] = useState(null);
   const [confirm, setConfirm] = useState(false);
@@ -242,6 +245,19 @@ export function HubRunMenu({
             </ListItemText>
           </MenuItem>
         )}
+        {/* A new report on why the rows got the problem answer. */}
+        {explain && (
+          <MenuItem
+            disabled={explain.disabled}
+            title={explain.title}
+            onClick={pick(explain.onClick)}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:stars-minimalistic-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText>{explain.label}</ListItemText>
+          </MenuItem>
+        )}
         {larger && (
           <MenuItem onClick={pick(larger.onClick)}>
             <ListItemIcon>
@@ -253,7 +269,7 @@ export function HubRunMenu({
           </MenuItem>
         )}
         {larger && <Divider />}
-        <MenuItem onClick={pick(onEditAsNew)}>
+        <MenuItem disabled={!canEdit} onClick={pick(onEditAsNew)}>
           <ListItemIcon>
             <Iconify icon="solar:pen-linear" width={16} />
           </ListItemIcon>
@@ -283,6 +299,7 @@ export function HubRunMenu({
         <Divider />
         <MenuItem
           disabled={Boolean(deleteDisabledReason) || !onDelete}
+          title={deleteTitle}
           onClick={() => {
             close();
             setConfirm(true);
@@ -357,6 +374,16 @@ HubRunMenu.propTypes = {
     label: PropTypes.string.isRequired,
     onClick: PropTypes.func.isRequired,
   }),
+  // Explain "<answer>" in Reports: {label, onClick, disabled, title}, or
+  // null before anything is answered.
+  explain: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    onClick: PropTypes.func.isRequired,
+    disabled: PropTypes.bool,
+    title: PropTypes.string,
+  }),
+  // Off for a Viewer, who reads the run but can't start one.
+  canEdit: PropTypes.bool,
   onEditAsNew: PropTypes.func.isRequired,
   onOpenEvaluator: PropTypes.func.isRequired,
   onExport: PropTypes.func,
@@ -365,4 +392,6 @@ HubRunMenu.propTypes = {
   deleting: PropTypes.bool,
   // Why Delete is off (a run still answering), or nothing.
   deleteDisabledReason: PropTypes.string,
+  // Delete's tooltip where it is off for another reason (a Viewer).
+  deleteTitle: PropTypes.string,
 };

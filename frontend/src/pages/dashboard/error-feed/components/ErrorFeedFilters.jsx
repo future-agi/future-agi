@@ -52,6 +52,7 @@ const TIME_RANGE_OPTIONS = [
   { value: "14", label: "Last 14 days" },
   { value: "30", label: "Last 30 days" },
   { value: "90", label: "Last 90 days" },
+  { value: "", label: "All time" },
 ];
 
 const FIX_LAYER_OPTIONS = [
@@ -558,6 +559,7 @@ export default function ErrorFeedFilters({
   onClearSelection,
   projectOptions = DEFAULT_PROJECT_OPTIONS,
   stats = null,
+  canTriage = true,
 }) {
   const {
     searchQuery,
@@ -709,7 +711,7 @@ export default function ErrorFeedFilters({
 
         {/* Right: bulk actions when rows selected; otherwise native Future AGI SegmentedTabs queue switch */}
         <Stack direction="row" alignItems="center" gap={1}>
-          {selected.length > 0 ? (
+          {canTriage && selected.length > 0 ? (
             <BulkActionMenu
               count={selected.length}
               selected={selected}
@@ -766,4 +768,5 @@ ErrorFeedFilters.propTypes = {
     acknowledged: PropTypes.number,
     resolved: PropTypes.number,
   }),
+  canTriage: PropTypes.bool,
 };

@@ -22,6 +22,11 @@ from typing import Any, Literal
 from django.conf import settings
 from django.db import models
 
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.services.harness_source_inspection import (
     SECRET_CONTENT_PATTERNS as SECRET_CONTENT_PATTERNS,
 )
@@ -215,6 +220,34 @@ COPY: Mapping[str, str] = {
     "source_folder_unusable": "The folder you picked doesn't contain an agent we can build.",
     "question_unanswered": "The build waited 7 days for your answer and stopped. Start it again any time.",
     "tool_not_bound": "The test world couldn't bind {count} of your agent's tools: {items}.",
+    "dependency_install_failed": (
+        "Installing your agent's dependencies failed. Check the package versions "
+        "your project pins, then try again."
+    ),
+    "design_waiting": (
+        "The design is waiting for your answer. Continue it to answer and carry on."
+    ),
+    "design_unfinished": (
+        "The design ran out of time. Continue it from where it stopped."
+    ),
+    EGRESS_BLOCKED: egress_blocked_message(),
+    "cua_endpoint_unreachable": (
+        "We couldn't get a reply from your CUA endpoint. Check that it's "
+        "running and reachable over public HTTPS, then try again."
+    ),
+    "cua_endpoint_auth_failed": (
+        "Your CUA endpoint rejected the request (HTTP 401/403). Check the "
+        "CUA_ENDPOINT_TOKEN you provided, then try again."
+    ),
+    "cua_endpoint_timeout": "Your CUA endpoint didn't reply within 60 seconds.",
+    "cua_endpoint_protocol_error": (
+        "Your CUA endpoint's reply didn't follow the alk.cua-turn.v1 protocol."
+    ),
+    "surface_mismatch": (
+        "Your agent needs a different surface than this build provides. "
+        "Rebuild it with the Browser or Desktop surface that matches how your "
+        "agent works."
+    ),
     "internal_error": "",
 }
 
@@ -227,12 +260,32 @@ _RECEIPT_FAILURE_COPY: Mapping[str, str] = {
     "target_agent_stalled": "The agent stopped responding during the trial.",
     "agent_stalled": "The agent stopped responding during the trial.",
     "evidence_unmeasured": "This trial couldn't be scored because required evidence wasn't recorded.",
+    "vapi_target_id_unavailable": (
+        "This voice environment has no Vapi assistant to call. Build a new environment"
+        " from this agent to fix it."
+    ),
 }
+
+
+def receipt_failure_copy(code: Any) -> str | None:
+    """The customer copy for a per-trial receipt failure code, when there is one."""
+    return _RECEIPT_FAILURE_COPY.get(code) if isinstance(code, str) else None
+
 
 ATTRIBUTION_TITLES: Mapping[Attribution, str] = {
     Attribution.OUTSIDE_SCOPE: "This agent isn't supported yet",
     Attribution.USER_ACTIONABLE: "Your repo needs a change",
     Attribution.PLATFORM_INTERNAL: "Something went wrong on our side",
+}
+
+# Per-code title overrides applied in the USER_ACTIONABLE branch only so remote
+# endpoints and surface mismatches never render "Your repo needs a change".
+_CODE_TITLES: Mapping[str, str] = {
+    "cua_endpoint_unreachable": "Your CUA endpoint needs a change",
+    "cua_endpoint_auth_failed": "Your CUA endpoint needs a change",
+    "cua_endpoint_timeout": "Your CUA endpoint needs a change",
+    "cua_endpoint_protocol_error": "Your CUA endpoint needs a change",
+    "surface_mismatch": "Choose a different surface",
 }
 
 # Truly platform-observed infrastructure failure codes / causes (Precedence 1 -> PI, platform).
@@ -297,6 +350,10 @@ _PREFLIGHT_REASON_MAP: Mapping[str, tuple[Attribution, str]] = {
     "python_extra_missing": (Attribution.USER_ACTIONABLE, "python_extra_missing"),
     "question_unanswered": (Attribution.USER_ACTIONABLE, "question_unanswered"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "dependency_install_failed": (
+        Attribution.USER_ACTIONABLE,
+        "dependency_install_failed",
+    ),
 }
 
 # Platform FailureCause / platform-set code with a fixed mapping (Precedence 3).
@@ -343,7 +400,15 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_configuration_invalid": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "egress_blocked": (Attribution.USER_ACTIONABLE, "egress_blocked"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
+    "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
@@ -368,7 +433,39 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "chat_target_refused": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
     "chat_target_timeout": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_failed": (Attribution.USER_ACTIONABLE, "agent_crashed_on_start"),
+    "chat_ingress_configuration_invalid": (
+        Attribution.USER_ACTIONABLE,
+        "agent_crashed_on_start",
+    ),
+    "egress_blocked": (Attribution.USER_ACTIONABLE, "egress_blocked"),
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
+    "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
+    "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
+    "cua_endpoint_unreachable": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_unreachable",
+    ),
+    "cua_endpoint_auth_failed": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_auth_failed",
+    ),
+    "cua_endpoint_timeout": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_timeout",
+    ),
+    "cua_endpoint_protocol_error": (
+        Attribution.USER_ACTIONABLE,
+        "cua_endpoint_protocol_error",
+    ),
+    "desktop_environment_required": (
+        Attribution.USER_ACTIONABLE,
+        "surface_mismatch",
+    ),
+    "browser_environment_required": (
+        Attribution.USER_ACTIONABLE,
+        "surface_mismatch",
+    ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
@@ -389,6 +486,94 @@ _PROVIDER_REQUEST_RE = re.compile(
 _REJECTED_STATUS_RE = re.compile(
     r"\b(?:returned HTTP|http error|HTTP) (401|403)\b", re.IGNORECASE
 )
+# Provider API-key rejection wording in LLM SDK errors (matched on text, not "401",
+# because short-value redaction can turn "401" into "40<redacted>").
+_LLM_KEY_REJECTED_RE = re.compile(
+    r"Incorrect API key provided|\binvalid_api_key\b|invalid x-api-key", re.IGNORECASE
+)
+
+# Processes added and owned by ALK itself (from ALK bundle_v2.DOOR_PROCESSES).
+_HARNESS_OWNED_PROCESSES: frozenset[str] = frozenset(
+    {"tool-proxy", "world-door", "mcp-toolbox"}
+)
+_SPAWN_FAILED_PROCESS_RE = re.compile(r"\bspawn_failed \(([^)]+)\)")
+_PERMISSION_DENIED_RE = re.compile(
+    r"\[Errno 13\] Permission denied|Permission denied \(os error 13\)|\bEACCES\b"
+)
+_HARNESS_MANAGED_PATH_RE = re.compile(
+    r"(?:(?<![\w/])(?:/work/runtime-validation-[^/\s'\"`)\]]+/|/work/authoring/|/opt/alk-venv/)|(?<![A-Za-z0-9_])\.alk-runtime/)"
+)
+_BUILD_FAILED_PROCESS_RE = re.compile(r"\bbuild/build_failed \(([^)]+)\): ")
+_SANDBOX_NETWORK_ERROR_RE = re.compile(
+    r"NewConnectionError|Max retries exceeded|Temporary failure in name resolution|"
+    r"ConnectTimeout|ProxyError|\bEAI_AGAIN\b|\bETIMEDOUT\b|\bECONNREFUSED\b|\bENOTFOUND\b",
+    re.IGNORECASE,
+)
+
+
+def _has_harness_permission_denied(text: str) -> bool:
+    for line in text.splitlines():
+        if _PERMISSION_DENIED_RE.search(line) and _HARNESS_MANAGED_PATH_RE.search(line):
+            return True
+    return False
+
+
+def harness_owned_failure(failure: Mapping[str, Any] | None) -> bool:
+    """Return True when ``failure`` shows a harness-owned process failure or a
+    permission error on a harness-managed sandbox path."""
+    if not isinstance(failure, Mapping) or not failure:
+        return False
+    from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
+
+    owned_processes = _HARNESS_OWNED_PROCESSES | _OWNED_PROCESSES
+    details_raw = failure.get("details")
+    details: Mapping[str, Any] = details_raw if isinstance(details_raw, Mapping) else {}
+    harness_failure_raw = details.get("harness_failure")
+    harness_failure: Mapping[str, Any] = (
+        harness_failure_raw if isinstance(harness_failure_raw, Mapping) else {}
+    )
+    process = str(harness_failure.get("process") or "").strip()
+    if process in _HARNESS_OWNED_PROCESSES:
+        return True
+    if (
+        process in _OWNED_PROCESSES
+        and str(harness_failure.get("code") or "").strip() != "seed_failed"
+    ):
+        return True
+
+    message = str(failure.get("message") or "")
+    if message:
+        for match in _SPAWN_FAILED_PROCESS_RE.finditer(message):
+            if match.group(1).strip() in owned_processes:
+                return True
+
+    texts: list[str] = [message]
+    for key in ("guest_log_tail", "process_logs"):
+        val = details.get(key)
+        if isinstance(val, str) and val:
+            texts.append(val)
+        elif isinstance(val, Mapping):
+            texts.extend(str(item) for item in val.values() if isinstance(item, str))
+    return any(_has_harness_permission_denied(text) for text in texts if text)
+
+
+def agent_build_failure(message: str, log_tail: str | None = None) -> bool:
+    """Return True when ``message`` reports a customer-process dependency install failure
+    without sandbox network/DNS errors in ``message`` or ``log_tail``."""
+    if not message:
+        return False
+    match = _BUILD_FAILED_PROCESS_RE.search(message)
+    if match is None:
+        return False
+    process = match.group(1).strip()
+    if not process:
+        return False
+    from simulate.services.harness_versioning.validation import _OWNED_PROCESSES
+
+    if process in _OWNED_PROCESSES or process in _HARNESS_OWNED_PROCESSES:
+        return False
+    combined = f"{message}\n{log_tail}" if log_tail else message
+    return _SANDBOX_NETWORK_ERROR_RE.search(combined) is None
 
 
 def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
@@ -404,6 +589,8 @@ def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
             fields["options"] = [name for name in names if name]
         return public_code, validate_public_fields(fields)
     if _PROVIDER_REQUEST_RE.search(message) and _REJECTED_STATUS_RE.search(message):
+        return "credentials_rejected", {}
+    if _LLM_KEY_REJECTED_RE.search(message):
         return "credentials_rejected", {}
     return None
 
@@ -815,6 +1002,91 @@ def _language_from_guest(guest: GuestFailureRecord) -> str | None:
     return None
 
 
+def _harness_failure_dict(failure: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    if not isinstance(failure, Mapping):
+        return {}
+    raw_details = failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    raw_hf = details.get("harness_failure")
+    return raw_hf if isinstance(raw_hf, Mapping) else {}
+
+
+def agent_domain_failure(failure: Mapping[str, Any] | None) -> bool:
+    """Return True when ``details.harness_failure`` explicitly reports
+    ``domain == "agent"``. Never reads top-level ``failure.domain`` (which
+    platform steps use for e.g. ``agent_reading_crashed``) and never trusts
+    ``domain == "harness"``."""
+    harness_failure = _harness_failure_dict(failure)
+    return str(harness_failure.get("domain") or "").strip() == "agent"
+
+
+# Environment-domain codes that only ever attribute to USER_ACTIONABLE (always
+# charged), so trusting them from details.harness_failure is D3-safe.
+_SURFACE_MISMATCH_ENV_CODES: frozenset[str] = frozenset(
+    {
+        "desktop_environment_required",
+        "browser_environment_required",
+    }
+)
+
+
+def enrich_guest_from_failure_dict(
+    guest: GuestFailureRecord | None,
+    failure: Mapping[str, Any] | None = None,
+) -> GuestFailureRecord | None:
+    """Fill in a mapped guest cause/reason from ``details.harness_failure.code``
+    when ``guest`` has no already-mapped reason or v1 cause. Trusts
+    ``domain == "agent"`` and, for surface-mismatch codes only,
+    ``domain == "environment"`` (never ``domain == "harness"``)."""
+    harness_failure = _harness_failure_dict(failure)
+    hf_domain = str(harness_failure.get("domain") or "").strip()
+    hf_code = str(harness_failure.get("code") or "").strip() or None
+    if not hf_code:
+        return guest
+    if hf_domain != "agent" and not (
+        hf_domain == "environment" and hf_code in _SURFACE_MISMATCH_ENV_CODES
+    ):
+        return guest
+    if guest is not None and (
+        (
+            guest.reason_code
+            and guest.reason_code != "repair_exhausted"
+            and guest.reason_code in REASON_ATTRIBUTION
+        )
+        or (guest.reason_code is None and guest.cause in _GUEST_V1_CAUSE_MAP)
+    ):
+        return guest
+    if hf_code in REASON_ATTRIBUTION:
+        if guest is None:
+            return GuestFailureRecord(cause="unknown", reason_code=hf_code)
+        return GuestFailureRecord(
+            cause=guest.cause,
+            reason_code=hf_code,
+            candidates=guest.candidates,
+            evidence=guest.evidence,
+            kit_version=guest.kit_version,
+            kit_sha=guest.kit_sha,
+            name=guest.name,
+            language=guest.language,
+            tools=guest.tools,
+        )
+    if hf_code in _GUEST_V1_CAUSE_MAP:
+        if guest is None:
+            return GuestFailureRecord(cause=hf_code)
+        return GuestFailureRecord(
+            cause=hf_code,
+            reason_code=None,
+            candidates=guest.candidates,
+            evidence=guest.evidence,
+            kit_version=guest.kit_version,
+            kit_sha=guest.kit_sha,
+            name=guest.name,
+            language=guest.language,
+            tools=guest.tools,
+        )
+    return guest
+
+
 def attribute(
     *,
     exit_code: int | None,
@@ -823,10 +1095,14 @@ def attribute(
     preflight_reason: str | None,
     fields: Mapping[str, Any] | None = None,
     message: str | None = None,
+    log_tail: str | None = None,
+    harness_owned: bool = False,
+    agent_domain: bool = False,
 ) -> FailureVerdict:
     """Compute a deterministic FailureVerdict following D1/D3 precedence.
-    ``message`` is an authoring validation failure's text, read for provider
-    configuration errors ALK only reports there."""
+    ``message`` (and optional ``log_tail``) is an authoring validation failure's
+    text, read for provider configuration and dependency install errors ALK only
+    reports there."""
     reason_code = guest.reason_code if guest is not None else None
     kit_version = guest.kit_version if guest is not None else None
     signature = _compute_signature(
@@ -858,6 +1134,7 @@ def attribute(
         and guest is None
         and platform_cause is None
         and preflight_reason is None
+        and not agent_domain
     ):
         return FailureVerdict(
             attribution=Attribution.PLATFORM_INTERNAL,
@@ -898,10 +1175,26 @@ def attribute(
             signature=signature,
         )
 
-    # 3b. A provider configuration error is the user's to fix. Never waived, so a
-    # guest-written message cannot earn a free build (D3).
+    # 3a. Harness-owned process or sandbox-path permission failure -> PI with guest
+    # evidence (D1: never misblame user; D3: still not auto-waived since evidence is guest).
+    if harness_owned:
+        return FailureVerdict(
+            attribution=Attribution.PLATFORM_INTERNAL,
+            code="internal_error",
+            fields={},
+            evidence_source="guest",
+            signature=signature,
+        )
+
+    # 3b. A provider configuration error or customer dependency install failure is
+    # the user's to fix. Never waived, so a guest-written message cannot earn a
+    # free build (D3).
     if message and (guest is None or guest.reason_code in (None, "repair_exhausted")):
-        config = provider_config_failure(message)
+        config = provider_config_failure(message) or (
+            ("dependency_install_failed", {})
+            if agent_build_failure(message, log_tail)
+            else None
+        )
         if config is not None:
             return FailureVerdict(
                 attribution=Attribution.USER_ACTIONABLE,
@@ -913,7 +1206,15 @@ def attribute(
 
     # 4. Guest reason code in the C2 registry (or v1 guest cause fallback).
     if guest is not None:
-        if guest.reason_code and guest.reason_code in REASON_ATTRIBUTION:
+        if (
+            guest.reason_code
+            and guest.reason_code in REASON_ATTRIBUTION
+            and not (
+                guest.reason_code == "repair_exhausted"
+                and agent_domain
+                and not harness_owned
+            )
+        ):
             return FailureVerdict(
                 attribution=REASON_ATTRIBUTION[guest.reason_code],
                 code=PUBLIC_CODE_FOR_REASON[guest.reason_code],
@@ -932,6 +1233,17 @@ def attribute(
                 signature=signature,
                 language=_language_from_guest(guest),
             )
+
+    # 4b. Guest failure record explicitly reporting domain="agent" (never trusts
+    # domain="harness", and never overrides harness_owned from step 3a).
+    if agent_domain and not harness_owned:
+        return FailureVerdict(
+            attribution=Attribution.USER_ACTIONABLE,
+            code="agent_crashed_on_start",
+            fields={},
+            evidence_source="guest",
+            signature=signature,
+        )
 
     # 5. Anything else -> platform_internal (D1).
     # Never waive charges on an unclassified fallback (D3).
@@ -1041,6 +1353,7 @@ def render_code_sentence(
 
 def _format_public_failure(
     *,
+    failure: Mapping[str, Any] | None = None,
     attribution: Attribution,
     code: str,
     fields: Mapping[str, Any] | None,
@@ -1075,14 +1388,31 @@ def _format_public_failure(
         }
 
     if attribution == Attribution.USER_ACTIONABLE:
-        sentence = render_code_sentence(code, clean_fields, language=language)
+        from simulate.services.harness_designs import CONTINUABLE
+
+        sentence = (
+            egress_blocked_message(blocked_hosts_from(failure))
+            if code == EGRESS_BLOCKED
+            else render_code_sentence(code, clean_fields, language=language)
+        )
         message = sentence or "Check your agent repository and try again."
-        if has_open_question:
-            actions = ["answer"]
-        elif can_retry:
-            actions = ["edit_source", "retry"]
+        if code in CONTINUABLE:
+            title = (
+                "Waiting for your answer"
+                if code == "design_waiting"
+                else "Paused before it finished"
+            )
+            actions = ["continue"]
+            retryable_flag = False
         else:
-            actions = ["edit_source"]
+            title = _CODE_TITLES.get(code, title)
+            if has_open_question:
+                actions = ["answer"]
+            elif can_retry:
+                actions = ["edit_source", "retry"]
+            else:
+                actions = ["edit_source"]
+            retryable_flag = bool(can_retry)
         return {
             "attribution": str(attribution),
             "code": code,
@@ -1092,7 +1422,7 @@ def _format_public_failure(
             "actions": actions,
             "incident_ref": None,
             "charge_waived": False,
-            "retryable": bool(can_retry),
+            "retryable": retryable_flag,
         }
 
     # PLATFORM_INTERNAL
@@ -1131,6 +1461,11 @@ def _verdict_from_failure_dict(
     raw_preflight = str(safe_failure.get("preflight_reason") or "").strip() or None
     raw_fields = safe_failure.get("fields")
     fields = raw_fields if isinstance(raw_fields, Mapping) else None
+    raw_details = safe_failure.get("details")
+    details: Mapping[str, Any] = raw_details if isinstance(raw_details, Mapping) else {}
+    is_harness_owned = harness_owned_failure(safe_failure)
+    is_agent_domain = agent_domain_failure(safe_failure)
+    is_authoring_validation = raw_code == AUTHORING_VALIDATION_FAILED
 
     guest: GuestFailureRecord | None = None
     reason_code = str(safe_failure.get("reason_code") or "").strip() or None
@@ -1140,8 +1475,11 @@ def _verdict_from_failure_dict(
             reason_code=reason_code,
         )
     elif raw_cause and raw_cause != "unknown":
-        # Treat cause on a failure dict as a platform cause when it matches a fixed mapping.
-        if raw_cause in _PLATFORM_CAUSE_MAP:
+        # Treat cause on a failure dict as a platform cause when it matches a fixed mapping,
+        # unless it is a guest-reported cause overridden by a harness-owned failure.
+        if raw_cause in _PLATFORM_CAUSE_MAP and not (
+            is_harness_owned and raw_cause in _GUEST_V1_CAUSE_MAP
+        ):
             return attribute(
                 exit_code=exit_code,
                 platform_cause=raw_cause,
@@ -1152,11 +1490,19 @@ def _verdict_from_failure_dict(
         guest = GuestFailureRecord(cause=raw_cause)
 
     platform_cause: str | None = None
-    if raw_code in _PLATFORM_INFRA_CAUSES or raw_code in _PLATFORM_CAUSE_MAP:
+    if raw_code in _PLATFORM_INFRA_CAUSES or (
+        raw_code in _PLATFORM_CAUSE_MAP
+        and not (is_harness_owned and raw_code in _GUEST_V1_CAUSE_MAP)
+    ):
         platform_cause = raw_code
     elif raw_code in REASON_ATTRIBUTION and guest is None:
         guest = GuestFailureRecord(cause=raw_cause or "unknown", reason_code=raw_code)
-    elif raw_code in COPY and raw_code != "internal_error":
+    elif (
+        raw_code in COPY
+        and raw_code in _PREFLIGHT_REASON_MAP
+        and raw_code != "internal_error"
+        and not (is_harness_owned and raw_code in _GUEST_V1_CAUSE_MAP)
+    ):
         # Direct PublicFailureCode stored on failure dict (e.g. from preflight or adaptation).
         return attribute(
             exit_code=exit_code,
@@ -1168,6 +1514,8 @@ def _verdict_from_failure_dict(
     elif safe_failure.get("domain") == "infrastructure":
         platform_cause = raw_code if raw_code in _PLATFORM_INFRA_CAUSES else None
 
+    guest = enrich_guest_from_failure_dict(guest, safe_failure)
+
     return attribute(
         exit_code=exit_code,
         platform_cause=platform_cause,
@@ -1175,10 +1523,15 @@ def _verdict_from_failure_dict(
         preflight_reason=raw_preflight,
         fields=fields,
         message=(
-            str(safe_failure.get("message") or "")
-            if raw_code == AUTHORING_VALIDATION_FAILED
+            str(safe_failure.get("message") or "") if is_authoring_validation else None
+        ),
+        log_tail=(
+            str(details.get("guest_log_tail") or "")
+            if is_authoring_validation
             else None
         ),
+        harness_owned=is_harness_owned,
+        agent_domain=is_agent_domain,
     )
 
 
@@ -1285,6 +1638,7 @@ def public_failure_for_dict(
             attr == Attribution.PLATFORM_INTERNAL and evidence_source == "platform"
         )
         return _format_public_failure(
+            failure=trusted_terminal,
             attribution=attr,
             code=pub_code,
             fields=raw_fields if isinstance(raw_fields, Mapping) else {},
@@ -1299,6 +1653,7 @@ def public_failure_for_dict(
     # D3: Never claim charge_waived=True unless an attributed attempt explicitly
     # recorded PLATFORM_INTERNAL with platform evidence.
     return _format_public_failure(
+        failure=failure_dict,
         attribution=verdict.attribution,
         code=verdict.code,
         fields=verdict.fields,
@@ -1389,6 +1744,8 @@ def public_sentence_for_receipt_failure(
     if not isinstance(failure, Mapping) or not failure:
         return ATTRIBUTION_TITLES[Attribution.PLATFORM_INTERNAL] + "."
     code = str(failure.get("code") or "").strip() or None
+    if code == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
     if code is not None and code in _RECEIPT_FAILURE_COPY:
         return _RECEIPT_FAILURE_COPY[code]
     return public_sentence_for_code(code)

@@ -1,31 +1,52 @@
 /* eslint-disable react-refresh/only-export-components */
+import PropTypes from "prop-types";
 import React from "react";
 import { Suspense } from "react";
 import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 
 import { AuthGuard } from "src/auth/guard";
-import DashboardLayout from "src/layouts/dashboard";
 
-import { LoadingScreen } from "src/components/loading-screen";
-import EmptyContent from "src/components/empty-content";
+import { LoadingScreen, SplashScreen } from "src/components/loading-screen";
 import { Events, getPageViewEvent, trackEvent } from "src/utils/Mixpanel";
 import HarnessToEnvironment from "../components/harness-to-environment";
 import LegacyMetricsRedirect from "../components/legacy_metrics_redirect";
 import MetricsGate from "src/sections/derived-metrics/MetricsGate";
 import RoleProtection from "../components/role-protection";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
-import { GatewayProvider } from "src/sections/gateway/context/GatewayContext";
-import GatewayGuard from "src/sections/gateway/components/GatewayGuard";
+import GatewayNotFound from "src/sections/gateway/components/GatewayNotFound";
+import GatewayRedirect from "src/sections/gateway/shell/GatewayRedirect";
+import BudgetsTabRedirect from "src/sections/gateway/budgets/BudgetsTabRedirect";
+import CapabilitiesRedirect from "src/sections/gateway/shell/CapabilitiesRedirect";
+import {
+  hiddenPageRedirect,
+  isGatewayControlHidden,
+  isGatewayPageHidden,
+} from "src/sections/gateway/shell/page-status";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
+import DatasetListPageGate from "./DatasetListPageGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
+
+const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
+const EmptyContent = lazyWithRetry(
+  () => import("src/components/empty-content"),
+);
+const GatewayProvider = lazyWithRetry(() =>
+  import("src/sections/gateway/context/GatewayContext").then((m) => ({
+    default: m.GatewayProvider,
+  })),
+);
+const GatewayGuard = lazyWithRetry(
+  () => import("src/sections/gateway/components/GatewayGuard"),
+);
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
@@ -44,6 +65,12 @@ const ExperimentData = lazyWithRetry(
 );
 const ExperimentSummary = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentSummary"),
+);
+const TaskCompare = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/TaskCompare"),
+);
+const Leaderboards = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/Leaderboards"),
 );
 const EditSyntheticDataDrawer = lazyWithRetry(
   () =>
@@ -74,9 +101,6 @@ const DeveloperSettingsPage = lazyWithRetry(
 );
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
-);
-const FalconAIConnectorsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
 );
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
@@ -217,9 +241,33 @@ const GatewayCustomProperties = lazyWithRetry(
 const GatewayFallbacks = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayFallbacks"),
 );
-const GatewayMCP = lazyWithRetry(
-  () => import("src/pages/dashboard/gateway/GatewayMCP"),
+const GatewayIntegrations = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayIntegrations"),
 );
+const GatewayPolicies = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayPolicies"),
+);
+const GatewayPlayground = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayPlayground"),
+);
+const GatewayModels = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayModels"),
+);
+const GatewayCapabilities = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayCapabilities"),
+);
+const GatewayRuns = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayRuns"),
+);
+const GatewayRunDetail = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayRunDetail"),
+);
+const gatewayPage = (pageId, element) =>
+  isGatewayPageHidden(pageId) ? (
+    <GatewayRedirect to={hiddenPageRedirect(pageId)} />
+  ) : (
+    element
+  );
 const ObserveList = lazyWithRetry(
   () => import("src/pages/dashboard/projects/ObserveList"),
 );
@@ -400,6 +448,9 @@ const WorkspaceRunCompare = lazyWithRetry(
 const SimulateEpochs = lazyWithRetry(
   () => import("src/pages/dashboard/simulate/Epochs"),
 );
+const SimulateRlTraining = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/RlTraining"),
+);
 const WorkspaceImprovementDetail = lazyWithRetry(
   () =>
     import(
@@ -478,6 +529,10 @@ const WorkspaceGeneral = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceGeneral"),
 );
+const WorkspaceAuditLog = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceAuditLog"),
+);
 const FalconAIPage = lazyWithRetry(
   () => import("src/pages/dashboard/falcon-ai/FalconAI"),
 );
@@ -542,6 +597,110 @@ function ModelDetailDefaultRedirect() {
   const { id } = useParams();
   return <Navigate to={`/dashboard/models/${id}/performance`} replace />;
 }
+
+function ConnectorCatalogAlias() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      replace
+      to={{ pathname: paths.dashboard.gateway.integrations, search, hash }}
+      state={state}
+    />
+  );
+}
+
+const MCP_SLUG_TO_HUB = {
+  overview: { hub: "mcp", sub: "overview" },
+  connect: { hub: "mcp", sub: "overview" },
+  servers: { hub: "mcp", sub: "servers" },
+  tools: { hub: "mcp", sub: "servers" },
+  virtual: { hub: "mcp", sub: "virtual" },
+  registry: { hub: "mcp", sub: "registry" },
+  resources: { hub: "mcp", sub: "resources" },
+  prompts: { hub: "mcp", sub: "resources" },
+  playground: { hub: "try", sub: "" },
+  guardrails: { hub: "security", sub: "guardrails" },
+  approvals: { hub: "security", sub: "approvals" },
+  credentials: { hub: "security", sub: "credentials" },
+  clients: { hub: "security", sub: "clients" },
+  trust: { hub: "security", sub: "trust" },
+  calls: { hub: "calls", sub: "" },
+};
+
+function LegacyConnectorsRedirect() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      to={{ pathname: paths.dashboard.gateway.connectors, search, hash }}
+      state={state}
+      replace
+    />
+  );
+}
+
+function McpUnifiedHubRedirect() {
+  const { tab: pathTab } = useParams();
+  const { search, hash, state } = useLocation();
+  const params = new URLSearchParams(search);
+  const slug = String(pathTab || params.get("tab") || "overview").toLowerCase();
+  const target = MCP_SLUG_TO_HUB[slug] || { hub: "mcp", sub: "overview" };
+  const requestedSub = params.get("sub");
+  const openCallsLog =
+    target.hub === "calls" &&
+    !target.sub &&
+    (requestedSub === "log" ||
+      params.has("call") ||
+      params.has("server") ||
+      params.has("run"));
+  const resolvedSub = openCallsLog ? "log" : target.sub;
+  params.delete("tab");
+  params.set("hub", target.hub);
+  if (resolvedSub) params.set("sub", resolvedSub);
+  else params.delete("sub");
+  return (
+    <Navigate
+      replace
+      to={{
+        pathname: paths.dashboard.gateway.integrations,
+        search: `?${params.toString()}`,
+        hash,
+      }}
+      state={state}
+    />
+  );
+}
+
+function McpConsoleAlias() {
+  return <McpUnifiedHubRedirect />;
+}
+
+function GatewayTabRoute({ tabPaths, children }) {
+  const { tab } = useParams();
+  const location = useLocation();
+  const { root: _root, ...tabUrls } = tabPaths;
+  if (!Object.prototype.hasOwnProperty.call(tabUrls, tab)) {
+    return (
+      <Navigate
+        to={{
+          pathname: Object.values(tabUrls)[0],
+          search: location.search,
+          hash: location.hash,
+        }}
+        replace
+      />
+    );
+  }
+  return children;
+}
+GatewayTabRoute.propTypes = {
+  tabPaths: PropTypes.objectOf(PropTypes.string).isRequired,
+  children: PropTypes.node.isRequired,
+};
+const gatewayPoliciesPage = (
+  <GatewayTabRoute tabPaths={paths.dashboard.gateway.policies}>
+    <GatewayPolicies />
+  </GatewayTabRoute>
+);
 const QueueDetailPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/queue-detail"),
 );
@@ -670,11 +829,13 @@ const DashboardRoutes = () => {
 
   return (
     <AuthGuard>
-      <DashboardLayout>
-        <Suspense fallback={<LoadingScreen sx={undefined} />}>
-          <Outlet />
-        </Suspense>
-      </DashboardLayout>
+      <Suspense fallback={<SplashScreen />}>
+        <DashboardLayout>
+          <Suspense fallback={<LoadingScreen sx={undefined} />}>
+            <Outlet />
+          </Suspense>
+        </DashboardLayout>
+      </Suspense>
     </AuthGuard>
   );
 };
@@ -736,6 +897,14 @@ export const dashboardRoutes = (
       element: (
         <RoleProtection allowedRoles={["Owner", "Admin"]}>
           <OrgSettings />
+        </RoleProtection>
+      ),
+    },
+    {
+      path: "audit-log",
+      element: (
+        <RoleProtection allowedRoles={["Owner", "Admin"]}>
+          <WorkspaceAuditLog />
         </RoleProtection>
       ),
     },
@@ -872,10 +1041,22 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
+    // Legacy settings connector paths redirect to AI Gateway Connectors.
     {
       path: "falcon-ai-connectors",
-      element: <Navigate to="/dashboard/settings/connectors" replace />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <LegacyConnectorsRedirect />
+        </RoleProtection>
+      ),
     },
     {
       path: "connectors",
@@ -889,7 +1070,7 @@ export const dashboardRoutes = (
             "workspace_member",
           ]}
         >
-          <FalconAIConnectorsPage />
+          <LegacyConnectorsRedirect />
         </RoleProtection>
       ),
     },
@@ -952,6 +1133,11 @@ export const dashboardRoutes = (
   // License management is available on self-hosted (EE) deployments too. The
   // nav shows Settings → License for org admins off-cloud, so the route must
   // register there or it 404s. (billing/pricing above stay cloud-only.)
+  const gatewayBillingTarget =
+    hasBillingAccess && !isGatewayControlHidden("managedCredits")
+      ? paths.dashboard.settings.billing
+      : paths.dashboard.gateway.overview;
+
   const hasLicenseAccess =
     !isCloud && (isOwner || billingAllowedRoles.includes(effectiveWsRole));
   if (hasLicenseAccess) {
@@ -1047,6 +1233,14 @@ export const dashboardRoutes = (
                   allowedRoles={["workspace_admin", "workspace_member"]}
                 >
                   <WorkspaceAIProviders />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
+              path: "audit-log",
+              element: (
+                <WorkspaceRoleProtection allowedRoles={["workspace_admin"]}>
+                  <WorkspaceAuditLog />
                 </WorkspaceRoleProtection>
               ),
             },
@@ -1380,7 +1574,11 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Develop />,
+          element: (
+            <DatasetListPageGate>
+              <Develop />
+            </DatasetListPageGate>
+          ),
         },
         // Synthetic data ships open on self-hosted; cloud plans enforce via
         // the backend capability check. Gate the routes too (not just the
@@ -1403,6 +1601,29 @@ export const dashboardRoutes = (
           ),
         },
 
+        {
+          path: ":dataset/compare/tasks",
+          element: <TaskCompare />,
+        },
+        // Keep the deep-link routes ahead of the dataset wildcard. When the
+        // launch surface is off, redirect at the route boundary so the page
+        // never mounts and cannot start Leaderboards queries.
+        {
+          path: "leaderboards",
+          element: isSurfaceShown("exp.leaderboards") ? (
+            <Leaderboards />
+          ) : (
+            <Navigate to="/404" replace />
+          ),
+        },
+        {
+          path: "leaderboards/:leaderboardId",
+          element: isSurfaceShown("exp.leaderboards") ? (
+            <Leaderboards />
+          ) : (
+            <Navigate to="/404" replace />
+          ),
+        },
         {
           path: ":dataset",
           element: <DevelopDetail />,
@@ -1765,6 +1986,8 @@ export const dashboardRoutes = (
             </CapabilityGate>
           ),
         },
+        // No capability of its own: shown wherever Environment is.
+        { path: "rl-training", element: <SimulateRlTraining /> },
         {
           // Build is no longer a page of its own — the source panels create the
           // job and route straight to the workspace, which hosts the build. An
@@ -1984,6 +2207,15 @@ export const dashboardRoutes = (
       element: <GatewayProvider />,
       children: [
         {
+          path: "billing",
+          element: <GatewayRedirect to={gatewayBillingTarget} />,
+        },
+        {
+          path: "billing/*",
+          element: <GatewayRedirect to={gatewayBillingTarget} />,
+        },
+        { path: "playground", element: <GatewayPlayground /> },
+        {
           element: (
             <GatewayGuard>
               <Outlet />
@@ -1991,14 +2223,34 @@ export const dashboardRoutes = (
           ),
           children: [
             { index: true, element: <GatewayOverview /> },
+            {
+              path: "overview",
+              element: <Navigate to={paths.dashboard.gateway.root} replace />,
+            },
+            { path: "models", element: <GatewayModels /> },
+            { path: "models/auto", element: <GatewayModels /> },
+            { path: "models/catalog", element: <GatewayModels /> },
+            { path: "models/your", element: <GatewayModels /> },
+            { path: "models/:id", element: <GatewayModels /> },
+            { path: "models/:provider/:model", element: <GatewayModels /> },
+            {
+              path: "capabilities",
+              element: isGatewayPageHidden("capabilities") ? (
+                <CapabilitiesRedirect />
+              ) : (
+                <GatewayCapabilities />
+              ),
+            },
             { path: "keys", element: <GatewayKeys /> },
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
             { path: "accounts", element: <GatewayConnectedAccounts /> },
+            { path: "connectors", element: <GatewayIntegrations /> },
+            { path: "integrations", element: <ConnectorCatalogAlias /> },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },
-            { path: "budgets/:tab", element: <GatewayBudgets /> },
+            { path: "budgets/:tab", element: <BudgetsTabRedirect /> },
             { path: "monitoring", element: <GatewayMonitoring /> },
             { path: "monitoring/:tab", element: <GatewayMonitoring /> },
             { path: "logs", element: <GatewayLogs /> },
@@ -2007,10 +2259,33 @@ export const dashboardRoutes = (
             { path: "webhooks", element: <GatewayWebhooks /> },
             { path: "webhooks/:tab", element: <GatewayWebhooks /> },
             { path: "sessions", element: <GatewaySessions /> },
+            { path: "runs", element: gatewayPage("runs", <GatewayRuns />) },
+            {
+              path: "runs/:runId",
+              element: gatewayPage("runs", <GatewayRunDetail />),
+            },
             { path: "custom-properties", element: <GatewayCustomProperties /> },
             { path: "fallbacks", element: <GatewayFallbacks /> },
-            { path: "mcp", element: <GatewayMCP /> },
-            { path: "mcp/:tab", element: <GatewayMCP /> },
+            {
+              path: "policies",
+              element: gatewayPage("policies", gatewayPoliciesPage),
+            },
+            {
+              path: "policies/:tab",
+              element: gatewayPage("policies", gatewayPoliciesPage),
+            },
+            {
+              path: "mcp",
+              element: gatewayPage("mcp", <McpUnifiedHubRedirect />),
+            },
+            {
+              path: "mcp-tools",
+              element: <McpUnifiedHubRedirect />,
+            },
+            {
+              path: "mcp/:tab",
+              element: gatewayPage("mcp", <McpUnifiedHubRedirect />),
+            },
             // { path: "experiments", element: <GatewayExperiments /> },
             // {
             //   path: "experiments/:experimentId",
@@ -2020,6 +2295,7 @@ export const dashboardRoutes = (
             { path: "settings/:tab", element: <GatewaySettings /> },
           ],
         },
+        { path: "*", element: <GatewayNotFound /> },
       ],
     },
     {
@@ -2064,6 +2340,16 @@ export const dashboardRoutes = (
       element: <DevKeysPage />,
     });
   }
+  dashboardChildren.push(
+    {
+      path: "connectors",
+      element: <ConnectorCatalogAlias />,
+    },
+    {
+      path: "mcp",
+      element: <McpConsoleAlias />,
+    },
+  );
 
   return [
     {

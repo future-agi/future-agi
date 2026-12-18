@@ -66,8 +66,18 @@ from tracer.services.clickhouse.read_budget import (
 from tracer.services.clickhouse.v2.trace_detail_reads import PhysicalSpanIdentity
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     ENCODING_ITEMS_V1,
+    TrajectoryHydrationUnavailable,
+    TrajectoryReadState,
+    content_unavailable_sides,
     hydrate_span_dicts,
-    is_trajectory_store_read_enabled,
+    pinned_read_state,
+    trajectory_read_state,
+)
+from tracer.services.clickhouse.v2.trajectory_sql import (
+    INPUT_SIDE,
+    OUTPUT_SIDE,
+    SENTINEL_KEYS,
+    logical_length_sql,
 )
 
 SCHEMA = "insights-evidence/v1"
@@ -480,9 +490,25 @@ def _base64_size(payload: str) -> int:
     return max(0, len(payload) * 3 // 4 - padding)
 
 
+def _on_own_storage_host(url: str) -> bool:
+    """Whether ``url`` names the platform's own upload bucket on one of our
+    storage hosts, on any port, also once its path is percent-decoded and
+    collapsed as an HTTP client or proxy may send it
+    (``tfc.utils.storage_client.on_own_storage_host``, the reading the audio
+    readers route by). Such a URL is read only with the storage client,
+    never fetched as external."""
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.storage_client import on_own_storage_host
+
+    return on_own_storage_host(url, UPLOAD_BUCKET_NAME)
+
+
 def default_own_storage_predicate() -> Callable[[str], bool]:
     """True for a URL of the platform's own upload bucket whose object key
-    parses (``tfc.utils.storage``)."""
+    parses (``tfc.utils.storage``). A URL on that bucket whose key does not
+    parse is False here and refused by ``_MediaRegistry`` and
+    ``_fetch_media`` (``own_storage_out_of_scope``): it is never treated as an
+    external URL."""
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
     from tfc.utils.storage import is_own_storage_url
     from tfc.utils.storage_client import extract_object_key
@@ -588,7 +614,12 @@ class _MediaRegistry:
         if scheme in ("http", "https"):
             if not hostname:
                 return "external", text, mime, None, "invalid_url"
-            source = "own_storage" if self._own_storage(text) else "external"
+            owned: bool = bool(self._own_storage(text))
+            if not owned and _on_own_storage_host(text):
+                # The platform's own bucket with a key that does not parse:
+                # refused, never fetched as an external URL.
+                return "own_storage", text, mime, None, "own_storage_out_of_scope"
+            source: str = "own_storage" if owned else "external"
             if truncated:
                 return source, text, mime, None, "source_truncated"
             if source == "own_storage" or scheme == "https":
@@ -1974,6 +2005,47 @@ class EvidenceQueryBuilder:
             f"{_extra_value_sql('attributes_extra', key)}))"
             for key in ("input.value", "output.value")
         )
+        input_chars, output_chars = "input_length", "output_length"
+        extra_bytes = "length(attributes_extra)"
+        try:
+            projects_pointers = trajectory_read_state().projects_pointers
+        except TrajectoryHydrationUnavailable as exc:
+            raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
+        if projects_pointers:
+            # A compacted side's stored column is a preview and its promoted
+            # attribute left attributes_extra: charge both at the logical
+            # length the envelope records, as an inline row would be charged.
+            input_chars = logical_length_sql(INPUT_SIDE)
+            output_chars = logical_length_sql(OUTPUT_SIDE)
+            promoted = {
+                key: (
+                    f"payload_encoding = '{ENCODING_ITEMS_V1}' "
+                    f"AND JSONExtractString(attributes_extra, '{side.key_sentinel}') "
+                    f"= '{key}'"
+                )
+                for side, key in (
+                    (INPUT_SIDE, "input.value"),
+                    (OUTPUT_SIDE, "output.value"),
+                )
+            }
+            input_value, output_value = (
+                f"if({promoted[key]}, {logical_length_sql(side)}, {plain})"
+                for side, key, plain in (
+                    (INPUT_SIDE, "input.value", input_value),
+                    (OUTPUT_SIDE, "output.value", output_value),
+                )
+            )
+            # ``_cost_parts`` takes a promoted value (and its key) back out of
+            # ``extra_bytes``, which on such a row no longer holds them: add
+            # exactly that much, so the remainder is the stored attributes.
+            extra_bytes = "length(attributes_extra) + " + " + ".join(
+                f"if({promoted[key]}, {logical_length_sql(side)} + "
+                f"{_promoted_value_overhead(key)}, 0)"
+                for side, key in (
+                    (INPUT_SIDE, "input.value"),
+                    (OUTPUT_SIDE, "output.value"),
+                )
+            )
         key_bytes = " + ".join(
             f"arraySum(arrayMap(k -> length(k) + {overhead}, mapKeys({column})))"
             for column, overhead in (
@@ -1997,9 +2069,9 @@ class EvidenceQueryBuilder:
                 argMax(tuple(parent_span_id), _version).1 AS parent_span_id,
                 argMax(observation_type, _version) AS observation_type,
                 argMax(status, _version) AS status,
-                argMax(input_length, _version) AS input_chars,
-                argMax(output_length, _version) AS output_chars,
-                argMax(length(attributes_extra), _version) AS extra_bytes,
+                argMax({input_chars}, _version) AS input_chars,
+                argMax({output_chars}, _version) AS output_chars,
+                argMax({extra_bytes}, _version) AS extra_bytes,
                 argMax({input_value}, _version) AS input_value_chars,
                 argMax({output_value}, _version) AS output_value_chars,
                 argMax(length(span_events), _version) AS events_bytes,
@@ -2063,13 +2135,11 @@ class EvidenceQueryBuilder:
         as_of = self._as_of(params, keyword="  AND")
         inner = derived = outer = ""
         if heavy:
-            include_traj = is_trajectory_store_read_enabled()
-            inner = (
-                _CONTENT_HEAVY_INNER + _CONTENT_HEAVY_TRAJ_INNER
-                if include_traj
-                else _CONTENT_HEAVY_INNER
+            include_traj = trajectory_read_state().projects_pointers
+            inner = _CONTENT_HEAVY_TRAJ_INNER if include_traj else _CONTENT_HEAVY_INNER
+            derived = (
+                _CONTENT_HEAVY_DERIVED_TRAJ if include_traj else _CONTENT_HEAVY_DERIVED
             )
-            derived = _CONTENT_HEAVY_DERIVED
             outer = (
                 _CONTENT_HEAVY_OUTER_WITH_TRAJ if include_traj else _CONTENT_HEAVY_OUTER
             )
@@ -2171,13 +2241,42 @@ _CONTENT_HEAVY_INNER = """
                         argMax(attrs_number, _version) AS latest_attrs_number,
                         argMax(attrs_bool, _version) AS latest_attrs_bool,"""
 
+# With pointers, the content columns and the pointers come from ONE argMax
+# over a tuple (as in trace detail): two physical rows with an equal
+# _version (an items_v1 row and its inline copy) can never mix into a
+# preview labelled inline. Replaces _CONTENT_HEAVY_INNER in that case.
 _CONTENT_HEAVY_TRAJ_INNER = """
-                        argMax(input_item_hashes, _version) AS latest_input_item_hashes,
-                        argMax(output_item_hashes, _version) AS latest_output_item_hashes,
-                        argMax(tool_def_hashes, _version) AS latest_tool_def_hashes,
-                        argMax(item_scope_id, _version) AS latest_item_scope_id,
-                        argMax(payload_encoding, _version) AS latest_payload_encoding,
-                        argMax(payload_envelope, _version) AS latest_payload_envelope,"""
+                        argMax(
+                            tuple(
+                                input, output, span_events, attributes_extra,
+                                metadata, attrs_string, attrs_number, attrs_bool,
+                                input_item_hashes, output_item_hashes,
+                                tool_def_hashes, item_scope_id,
+                                payload_encoding, payload_envelope, created_at
+                            ),
+                            _version
+                        ) AS latest_content_tuple,
+                        tupleElement(latest_content_tuple, 1) AS latest_input,
+                        tupleElement(latest_content_tuple, 2) AS latest_output,
+                        tupleElement(latest_content_tuple, 3) AS latest_span_events,
+                        tupleElement(latest_content_tuple, 4)
+                            AS latest_attributes_extra,
+                        tupleElement(latest_content_tuple, 5) AS latest_metadata,
+                        tupleElement(latest_content_tuple, 6) AS latest_attrs_string,
+                        tupleElement(latest_content_tuple, 7) AS latest_attrs_number,
+                        tupleElement(latest_content_tuple, 8) AS latest_attrs_bool,
+                        tupleElement(latest_content_tuple, 9)
+                            AS latest_input_item_hashes,
+                        tupleElement(latest_content_tuple, 10)
+                            AS latest_output_item_hashes,
+                        tupleElement(latest_content_tuple, 11)
+                            AS latest_tool_def_hashes,
+                        tupleElement(latest_content_tuple, 12) AS latest_item_scope_id,
+                        tupleElement(latest_content_tuple, 13)
+                            AS latest_payload_encoding,
+                        tupleElement(latest_content_tuple, 14)
+                            AS latest_payload_envelope,
+                        tupleElement(latest_content_tuple, 15) AS latest_created_at,"""
 
 _CONTENT_HEAVY_DERIVED = f""",
                     {_extra_value_sql("latest_attributes_extra", "input.value")}
@@ -2208,13 +2307,44 @@ _CONTENT_HEAVY_DERIVED = f""",
                     arrayMap((total, own) -> total - own, arrayCumSum(attr_sizes),
                         attr_sizes) AS attr_before"""
 
+# With pointers, items_v1 rows also drop the four compaction sentinels from
+# ``extra_rest`` (they are not span data); every other row keeps its keys as
+# stored, a customer key that merely shares a sentinel's name included.
+_TRAJ_SENTINELS_SQL = ", ".join(f"'{key}'" for key in SENTINEL_KEYS)
+
+
+def _replace_once(text: str, old: str, new: str) -> str:
+    """``text`` with its single ``old`` replaced; raises at import when the
+    base SQL drifted, so the sentinel filter can never silently vanish."""
+    if text.count(old) != 1:
+        raise RuntimeError(f"evidence SQL anchor not found exactly once: {old!r}")
+    return text.replace(old, new, 1)
+
+
+_CONTENT_HEAVY_DERIVED_TRAJ = _replace_once(
+    _replace_once(
+        _CONTENT_HEAVY_DERIVED,
+        """                        (position(latest_attributes_extra, '"input.value"') > 0
+                         OR position(latest_attributes_extra, '"output.value"') > 0)""",
+        f"""                        (position(latest_attributes_extra, '"input.value"') > 0
+                         OR position(latest_attributes_extra, '"output.value"') > 0
+                         OR (latest_payload_encoding = '{ENCODING_ITEMS_V1}'
+                             AND position(latest_attributes_extra, '"__fi_promoted_') > 0))""",
+    ),
+    "kv -> kv.1 NOT IN ('input.value', 'output.value'),",
+    "kv -> kv.1 NOT IN ('input.value', 'output.value')\n"
+    f"                                    AND NOT (latest_payload_encoding = '{ENCODING_ITEMS_V1}'\n"
+    f"                                        AND kv.1 IN ({_TRAJ_SENTINELS_SQL})),",
+)
+
 _CONTENT_HEAVY_TRAJ_OUTER = """
                 latest_input_item_hashes AS input_item_hashes,
                 latest_output_item_hashes AS output_item_hashes,
                 latest_tool_def_hashes AS tool_def_hashes,
                 latest_item_scope_id AS item_scope_id,
                 latest_payload_encoding AS payload_encoding,
-                latest_payload_envelope AS payload_envelope,"""
+                latest_payload_envelope AS payload_envelope,
+                latest_created_at AS created_at,"""
 
 _CONTENT_HEAVY_OUTER = """
                 substringUTF8(latest_input, 1, %(evidence_heavy_chars)s) AS input,
@@ -2678,6 +2808,11 @@ def _read_costs(
     return cost, status, sizes
 
 
+def _promoted_value_overhead(key: str) -> int:
+    """The bytes a ``"<key>":"<value>",`` member adds beyond the value."""
+    return len(f'"{key}":"",')
+
+
 def _cost_parts(
     row: Mapping[str, Any],
 ) -> tuple[int, tuple[int, ...], int, dict[str, int]]:
@@ -2702,7 +2837,7 @@ def _cost_parts(
         column, value = size(f"{name}_chars"), size(f"{name}_value_chars")
         columns.append(column)
         if value:
-            extra -= value + len(f'"{name}.value":"",')
+            extra -= value + _promoted_value_overhead(f"{name}.value")
             if value != column:
                 columns.append(value)
         sizes[name] = column or value
@@ -2773,7 +2908,33 @@ def _read_content(
 ) -> dict[tuple[str, str], dict[str, Any]]:
     """Content rows in batches bounded by span count and by the chars each
     tier's read charges: full reads, status-only reads, scalar-only reads,
-    and a span read in part alone at its own cap."""
+    and a span read in part alone at its own cap.
+
+    One read-state snapshot covers every batch, so the SQL and its hydration
+    agree. Evidence fails closed: a hydration failure is
+    ``EvidenceUnavailable('trajectory_hydration_unavailable')`` and a span
+    whose full content is gone is ``EvidenceUnavailable(
+    'trajectory_items_missing')``; a preview is never evidence."""
+    try:
+        read_state = trajectory_read_state()
+    except TrajectoryHydrationUnavailable as exc:
+        raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
+    with pinned_read_state(read_state):
+        return _read_content_batches(
+            reader, builder, kept, full, status_only, partial, limits, read_state
+        )
+
+
+def _read_content_batches(
+    reader: _Reader,
+    builder: EvidenceQueryBuilder,
+    kept: list[_Node],
+    full: set[int],
+    status_only: set[int],
+    partial: Mapping[int, int],
+    limits: EvidenceLimits,
+    read_state: TrajectoryReadState,
+) -> dict[tuple[str, str], dict[str, Any]]:
     tiers: list[tuple[list[_Node], int, int, Callable[[_Node], int]]] = [
         ([], limits.max_raw_field_chars, _STATUS_MESSAGE_CHARS, lambda n: n.raw_chars),
         ([], 0, _STATUS_MESSAGE_CHARS, lambda n: _STATUS_READ_CHARS + n.status_chars),
@@ -2821,15 +2982,24 @@ def _read_content(
         )
         if (
             heavy > 0
-            and is_trajectory_store_read_enabled()
+            and read_state.projects_pointers
             and any(row.get("payload_encoding") == ENCODING_ITEMS_V1 for row in result)
         ):
             pre_vals = [(row.get("input"), row.get("output")) for row in result]
-            hydrate_span_dicts(
-                result,
-                lambda q, p: reader.rows((q, p), max_rows=50_000),
-                project_id_fallback=builder.project_id,
-            )
+            try:
+                hydrate_span_dicts(
+                    result,
+                    lambda q, p: reader.rows(
+                        (q, p), max_rows=len(set(p.get("traj_pairs") or ())) + 1
+                    ),
+                    project_id_fallback=builder.project_id,
+                    state=read_state,
+                    surface="insights_evidence",
+                )
+            except TrajectoryHydrationUnavailable as exc:
+                raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
+            if any(content_unavailable_sides(row) for row in result):
+                raise EvidenceUnavailable("trajectory_items_missing")
             for row, (pre_in, pre_out) in zip(result, pre_vals, strict=True):
                 if row.get("payload_encoding") == ENCODING_ITEMS_V1:
                     raw_env = row.get("payload_envelope")
@@ -3307,14 +3477,18 @@ LegacyCallProjectResolver = Callable[[str], Iterable[str] | str | None]
 
 @dataclass(frozen=True)
 class MediaFetchPolicy:
-    """``own_storage_project`` holds platform-storage reads to trace media of
-    that project (``own_storage_in_scope``); None reads any object key."""
+    """``own_storage_project`` and ``own_storage_organization`` hold
+    platform-storage reads to objects of that project and organization
+    (``own_storage_in_scope``); unless both are set nothing is read from
+    platform storage. A URL on the platform's bucket whose key does not parse
+    is never read."""
 
     max_item_bytes: int = 25 * 1024 * 1024
     max_unit_bytes: int = 100 * 1024 * 1024
     fetch_external: bool = False
     timeout_s: float = 20.0
     own_storage_project: str | None = None
+    own_storage_organization: str | None = None
     legacy_call_project_resolver: LegacyCallProjectResolver | None = None
 
 
@@ -3457,12 +3631,54 @@ def own_storage_in_scope(
     object_key: str,
     project_id: str,
     *,
+    organization_id: str | None = None,
     legacy_call_project_resolver: LegacyCallProjectResolver | None = None,
 ) -> bool:
-    """Whether a platform-storage object may be read for ``project_id``'s
-    trace: a trace-media key, and a call recording belonging to that project."""
+    """Whether a platform-storage object may be read for a trace of
+    ``project_id`` (and ``organization_id`` when provided)."""
+    from tfc.utils.storage import own_storage_key_in_scope
+
     key = str(object_key or "")
     target_project = str(project_id or "").strip()
+    if organization_id is not None:
+        canonical_project = _uuid_text(target_project)
+        if canonical_project is None:
+            return False
+        if (
+            ".." in key
+            or "%" in key
+            or "\\" in key
+            or "?" in key
+            or "#" in key
+            or "\x00" in key
+        ):
+            return False
+        parts = key.split("/")
+        if parts[0] == "call-recordings":
+            if not all(parts):
+                return False
+            if len(parts) == _REHOSTED_RECORDING_PARTS:
+                return (
+                    _uuid_text(organization_id) is not None
+                    and parts[1] != _UNKNOWN_PROJECT_SEGMENT
+                    and parts[1] == canonical_project
+                )
+            if len(parts) == _LEGACY_RECORDING_PARTS:
+                if not _LEGACY_RECORDING_FILENAME.fullmatch(parts[2]):
+                    return False
+                if (
+                    legacy_call_project_resolver is None
+                    and _uuid_text(organization_id) is None
+                ):
+                    return False
+                return _legacy_recording_in_scope(
+                    parts[1], canonical_project, legacy_call_project_resolver
+                )
+            return False
+        return own_storage_key_in_scope(
+            key, organization_id=organization_id, project_id=canonical_project
+        )
+
     if (
         not target_project
         or not key.startswith(_TRACE_MEDIA_PREFIXES)
@@ -3518,7 +3734,7 @@ def fetch_snapshot_media(
 
     Data URIs decode in process; own-storage objects are read with the
     storage client; external URLs only when the policy allows it, through the
-    SSRF guard, without leaving the original host. Every refusal is recorded
+    SSRF guard, without following redirects. Every refusal is recorded
     on the entry as a typed reason; the digest is recomputed."""
     policy = policy or MediaFetchPolicy()
     manifest = copy.deepcopy(snapshot.manifest)
@@ -3599,10 +3815,18 @@ def _fetch_media(
         except (binascii.Error, ValueError):
             raise MediaRefused("invalid_base64") from None
     if source.source == "own_storage":
-        project = policy.own_storage_project
-        if project is not None and not own_storage_in_scope(
-            _own_storage_key(source.value),
-            project,
+        key: str = _own_storage_key(source.value)
+        if not key and _on_own_storage_host(source.value):
+            # The platform's own bucket with a key that does not parse.
+            raise MediaRefused("own_storage_out_of_scope")
+        project: str | None = policy.own_storage_project
+        organization: str | None = policy.own_storage_organization
+        # Without both ids nothing is read from platform storage unless a
+        # legacy call project resolver explicitly authorizes a legacy recording.
+        if not own_storage_in_scope(
+            key,
+            project or "",
+            organization_id=organization or "",
             legacy_call_project_resolver=policy.legacy_call_project_resolver,
         ):
             raise MediaRefused("own_storage_out_of_scope")
@@ -3620,6 +3844,10 @@ def _fetch_media(
         check_size(len(content))
         return content, source.mime
     if source.source == "external":
+        if _on_own_storage_host(source.value):
+            # Never fetched anonymously: the platform's bucket is read only
+            # with the storage client, and only for a key that parses.
+            raise MediaRefused("own_storage_out_of_scope")
         if not policy.fetch_external:
             raise MediaRefused("external_fetch_disabled")
         return _fetch_external(entry, source, policy, remaining, external_getter)
@@ -3644,11 +3872,17 @@ def _fetch_external(
     except Exception as exc:
         reason = "too_large" if "byte limit" in str(exc) else "fetch_failed"
         raise MediaRefused(reason) from None
+    if 300 <= response.status_code < 400:
+        # Redirects are not followed: the scope checks above read the URL
+        # given, not wherever it points.
+        raise MediaRefused("redirect_not_followed")
     if response.status_code != 200:
         raise MediaRefused(f"http_{response.status_code}")
-    final_host = urlparse(getattr(response, "final_url", None) or source.value).hostname
-    if final_host != urlparse(source.value).hostname:
+    final_url: str = getattr(response, "final_url", None) or source.value
+    if urlparse(final_url).hostname != urlparse(source.value).hostname:
         raise MediaRefused("redirected_off_host")
+    if final_url != source.value:
+        raise MediaRefused("redirect_not_followed")
     content_type = str(response.headers.get("Content-Type") or "")
     mime = content_type.split(";", 1)[0].strip().lower() or None
     allowed = {
@@ -3667,10 +3901,7 @@ def _own_storage_key(url: str) -> str:
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
     from tfc.utils.storage_client import extract_object_key
 
-    try:
-        return extract_object_key(url, UPLOAD_BUCKET_NAME)
-    except (IndexError, ValueError):
-        return ""
+    return extract_object_key(url, UPLOAD_BUCKET_NAME) or ""
 
 
 def _default_own_storage_reader(max_bytes: int) -> Callable[[str], bytes]:
@@ -3704,10 +3935,18 @@ def _default_own_storage_reader(max_bytes: int) -> Callable[[str], bytes]:
 
 
 def _default_external_getter() -> Callable[..., Any]:
+    """The SSRF-guarded GET, not following redirects: a 3xx comes back as it
+    is and is refused (``redirect_not_followed``). It never connects to an
+    address and port a storage endpoint listens on (``refuse_storage``): such
+    a fetch is refused as ``blocked_by_ssrf_guard``."""
     from tfc.utils.storage import _ssrf_safe_get
 
     return lambda url, *, max_bytes, timeout: _ssrf_safe_get(
-        url, timeout=timeout, max_bytes=max_bytes
+        url,
+        timeout=timeout,
+        max_bytes=max_bytes,
+        follow_redirects=False,
+        refuse_storage=True,
     )
 
 

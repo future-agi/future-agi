@@ -1,6 +1,14 @@
 import React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
@@ -10,7 +18,7 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureAllowed: () => ({ allowed: true }),
 }));
 
-const history = vi.hoisted(() => ({ runs: [], error: null }));
+const history = vi.hoisted(() => ({ runs: [], error: null, live: [] }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("../../useInstantEval", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -21,6 +29,17 @@ vi.mock("../../useInstantEval", async (importOriginal) => ({
     error: history.error,
     refetch: vi.fn(),
   }),
+  // The hub's live questions (AskLiveGroup), as useLiveQuestions lists them:
+  // none unless a test sets some, so the group hides.
+  useLiveQuestions: () => ({
+    tasks: history.live,
+    hasMore: false,
+    isError: false,
+    isLoading: false,
+    refetch: vi.fn(),
+  }),
+  // Each live card's answer count.
+  useLiveTaskCount: () => 312,
 }));
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
@@ -52,28 +71,37 @@ const item = (extra = {}) => ({
 });
 function renderRail(onRecreate = vi.fn(), props = {}, inHub = false, hub = {}) {
   const onOpen = vi.fn();
+  // The hub's live group reads its tasks through a query client.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   render(
-    <MemoryRouter>
-      <ThemeProvider theme={theme}>
-        <InsightsHubContext.Provider value={{ inHub, projectId: "p1", ...hub }}>
-          <AskRail
-            projectId="p1"
-            configsById={{}}
-            onToggle={vi.fn()}
-            onNew={vi.fn()}
-            onOpen={onOpen}
-            onRecreate={onRecreate}
-            {...props}
-          />
-        </InsightsHubContext.Provider>
-      </ThemeProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <InsightsHubContext.Provider
+            value={{ inHub, projectId: "p1", ...hub }}
+          >
+            <AskRail
+              projectId="p1"
+              configsById={{}}
+              onToggle={vi.fn()}
+              onNew={vi.fn()}
+              onOpen={onOpen}
+              onRecreate={onRecreate}
+              {...props}
+            />
+          </InsightsHubContext.Provider>
+        </ThemeProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
   return onOpen;
 }
 beforeEach(() => {
   history.runs = [];
   history.error = null;
+  history.live = [];
 });
 
 describe("history recovery", () => {
@@ -353,37 +381,71 @@ describe("the rail's cards inside the hub", () => {
     expect(onOpen).toHaveBeenLastCalledWith(run, undefined);
   });
 
-  it("lists the questions answered live under Always on, after Today", () => {
-    history.runs = [done()];
-    const live = item({
-      taskId: "live-task",
-      status: "running",
-      unit: "traces",
-      createdAt: "2026-12-01T17:14:00Z",
-      answered: 312,
-      items: [
-        {
-          ...item().items[0],
-          question: "Did the agent hand over when asked?",
-        },
-      ],
-      counts: { q1: { Yes: 181, No: 131 } },
-    });
-    renderRail(vi.fn(), { liveRuns: [live] }, true);
-    const headings = screen.getAllByRole("heading", { level: 2 });
-    const names = headings.map((heading) => heading.textContent);
-    expect(names.indexOf("Always on")).toBe(names.indexOf("Today") + 1);
-    const card = screen.getByRole("link", {
-      name: "Open the live question: Did the agent hand over when asked?",
-    });
-    expect(card).toHaveAttribute("href", "/dashboard/tasks/live-task");
-    expect(within(card).getByText("Live · 312 answered")).toBeInTheDocument();
-    expect(within(card).getByText("181 Yes")).toBeInTheDocument();
+  // A question answered live, as useLiveQuestions lists it.
+  const HANDOVER = "Did the agent hand over when asked?";
+  const liveTask = (taskId, question) => ({
+    taskId,
+    question,
+    status: "running",
+    unit: "traces",
+    questions: 1,
+    createdAt: "2026-12-01T17:14:00Z",
   });
 
-  it("shows no Always on group without live questions or outside the hub", () => {
+  it("lists the questions answered live under Always on, after Today and before older runs", () => {
+    // Today's run, then one from October ("Older").
+    history.runs = [
+      done(),
+      item({ taskId: "old-task", status: "completed", answered: 3 }),
+    ];
+    history.live = [liveTask("live-task", HANDOVER)];
+    renderRail(vi.fn(), {}, true);
+    const headings = screen.getAllByRole("heading", { level: 2 });
+    const names = headings.map((heading) => heading.textContent);
+    expect(names.indexOf("Today")).toBeGreaterThan(-1);
+    expect(names.indexOf("Always on")).toBe(names.indexOf("Today") + 1);
+    expect(names.indexOf("Older")).toBe(names.indexOf("Always on") + 1);
+    const group = screen.getByRole("region", { name: "Always on" });
+    const card = within(group).getByRole("link", {
+      name: `Open the live question: ${HANDOVER}`,
+    });
+    expect(within(card).getByText("Live · 312 answered")).toBeInTheDocument();
+  });
+
+  it("narrows the questions answered live with the rail's search", async () => {
     history.runs = [done()];
-    renderRail(vi.fn(), { liveRuns: [] }, true);
+    history.live = [
+      liveTask("live-task", HANDOVER),
+      liveTask("polite-task", "Was the agent polite?"),
+    ];
+    renderRail(vi.fn(), {}, true);
+    const group = screen.getByRole("region", { name: "Always on" });
+    expect(within(group).getAllByRole("link")).toHaveLength(2);
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Search past questions" }),
+      { target: { value: "hand over" } },
+    );
+    await waitFor(() =>
+      expect(within(group).getAllByRole("link")).toHaveLength(1),
+    );
+    expect(
+      within(group).getByRole("link", {
+        name: `Open the live question: ${HANDOVER}`,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no Always on group without live questions", () => {
+    history.runs = [done()];
+    renderRail(vi.fn(), {}, true);
+    expect(screen.queryByText("Always on")).toBeNull();
+  });
+
+  it("shows no Always on group outside the hub or in the empty preview", () => {
+    history.runs = [done()];
+    history.live = [liveTask("live-task", HANDOVER)];
+    renderRail();
+    renderRail(vi.fn(), { empty: true }, true);
     expect(screen.queryByText("Always on")).toBeNull();
   });
 

@@ -72,13 +72,13 @@ def test_normalized_call_keeps_an_object_customer_number(vapi_service):
     assert normalized.customer_phone_number == "+15550001111"
 
 
-def _our_call(customer_phone_number):
+def _our_call(customer_phone_number, system_phone_number="+15550001111"):
     return FAGICallData(
         call_id="our-call",
         call_type=CallType.INBOUND,
         status=CallExecutionStatus.COMPLETED,
         assistant_id="our-assistant",
-        system_phone_number="",
+        system_phone_number=system_phone_number,
         customer_phone_number=customer_phone_number,
         system_phone_number_id="",
         recording_url=None,
@@ -88,7 +88,13 @@ def _our_call(customer_phone_number):
         ended_at="2026-09-28T10:01:00Z",
         updated_at="2026-09-28T10:01:00Z",
         cost=None,
-        raw_log={ProviderChoices.VAPI.value: {}},
+        raw_log={
+            ProviderChoices.VAPI.value: {
+                "artifact": {
+                    "variableValues": {"phoneNumber": {"number": system_phone_number}}
+                }
+            }
+        },
     )
 
 
@@ -98,25 +104,31 @@ def test_customer_call_lookup_survives_a_candidate_with_non_object_customer(
 ):
     """One malformed candidate must not void the whole match.
 
-    With two candidates in the window the lookup scores them. The malformed
-    one has no customer number, so it falls through the phone check like any
-    call without a number and is scored on time; the exact-time candidate
-    still wins.
+    The malformed candidate has a non-object ``customer`` so it has no valid
+    customer number and is skipped cleanly without failing the lookup; the
+    candidate with a matching number pair still wins.
     """
+    pair_artifact = {"variableValues": {"phoneNumber": {"number": "+15550002222"}}}
     candidates = [
-        _api_call("malformed", customer, started_at="2026-09-28T10:00:05Z"),
-        _api_call(
-            "exact",
-            {"number": "+15550001111"},
-            started_at="2026-09-28T10:00:00Z",
-        ),
+        {
+            **_api_call("malformed", customer, started_at="2026-09-28T10:00:05Z"),
+            "artifact": pair_artifact,
+        },
+        {
+            **_api_call(
+                "exact",
+                {"number": "+15550001111"},
+                started_at="2026-09-28T10:00:00Z",
+            ),
+            "artifact": pair_artifact,
+        },
     ]
 
     with patch.object(VapiService, "list_calls", return_value=candidates):
         call_id = vapi_service._find_customer_vapi_call_id(
             customer_api_key="customer-key",
             customer_assistant_id="customer-assistant",
-            our_call_data=_our_call(""),
+            our_call_data=_our_call("+15550002222"),
             min_match_score_threshold=0,
         )
 

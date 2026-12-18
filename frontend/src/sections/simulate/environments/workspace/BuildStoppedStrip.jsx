@@ -16,6 +16,7 @@ import StatusBadge from "src/components/status-badge";
 import { useRetryBuild } from "src/api/simulate-environments/retryBuild";
 import { LogExcerpt } from "src/sections/simulate/components/logs";
 import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
+import { CONTINUABLE_DESIGN_CODES } from "src/pages/dashboard/harness/harnessShared";
 import ViewerLock from "../components/ViewerLock";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import { refusalText } from "./evals/refusalText";
@@ -175,9 +176,14 @@ export default function BuildStoppedStrip({
     }
   };
 
-  const allowRetry = publicFailure
-    ? attribution !== "outside_scope" && actions.includes("retry")
-    : Boolean(retryFrom);
+  const isContinuableDesign = CONTINUABLE_DESIGN_CODES.includes(
+    publicFailure?.code || status?.failure?.code,
+  );
+  const allowRetry = isContinuableDesign
+    ? false
+    : publicFailure
+      ? attribution !== "outside_scope" && actions.includes("retry")
+      : Boolean(retryFrom);
   const showCapabilityHint =
     providerImport && publicFailure?.code === "entrypoint_ambiguous";
   // Retry and resume reuse the stopped build's settings, so they would stop here again.
@@ -625,6 +631,8 @@ BuildStoppedStrip.propTypes = {
       code: PropTypes.string,
       cause: PropTypes.string,
       message: PropTypes.string,
+      person_message: PropTypes.string,
+      details: PropTypes.object,
     }),
   }),
   step: PropTypes.shape({

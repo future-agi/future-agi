@@ -1,4 +1,4 @@
-import gc
+import inspect
 import json
 import re
 import uuid
@@ -23,6 +23,7 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -68,6 +69,8 @@ from model_hub.serializers.eval_runner import (
     EvalTemplateSerializer,
     EvalUserTemplateSerializer,
 )
+from model_hub.services import eval_template_audit
+from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.utils.eval_metadata import (
     EvaluationMetadataUnavailable,
     read_evaluation_column_types,
@@ -143,6 +146,26 @@ def _failed_row_reason(error):
     if str(error) == get_error_message("EVALUATION_NOT_FOR_ERROR_CELL"):
         return str(error)
     return failed_evaluation_reason(error)
+
+
+_RERUN_REASON = "No reasoning available. Please rerun the evaluation."
+
+
+def _failed_reason_cell_text(error):
+    """The text a failed row's reason cell shows.
+
+    A refusal and a mapping that lacks a required input say why; rerunning the
+    same input cannot help, so the cell shows that text instead of asking for a
+    rerun. Anything else asks for a rerun.
+    """
+    from model_hub.views.utils.evals import MISSING_INPUT_MESSAGE
+
+    refusal = input_too_large_refusal(error)
+    if refusal is not None:
+        return str(refusal)
+    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+        return str(error)
+    return _RERUN_REASON
 
 
 def _log_provider_override(template_provider, credential_provider):
@@ -995,6 +1018,7 @@ class EvaluationRunner:
     # Few-shot examples from past feedback join the evaluator's message. A caller
     # that measures that message before sending turns them off.
     examples_from_feedback = True
+    actor_user_id: str | uuid.UUID | None = None
 
     def __init__(
         self,
@@ -1018,6 +1042,7 @@ class EvaluationRunner:
         update_metric_status=True,
         use_working_copy=False,
         log_version_lookup_failure=True,
+        actor_user_id=None,
     ):
         if use_working_copy and version_number is not None:
             raise ValueError(
@@ -1054,6 +1079,7 @@ class EvaluationRunner:
         self.source_configs = {} if source_configs is None else source_configs
         self.organization_id = organization_id
         self.workspace_id = workspace_id
+        self.actor_user_id = actor_user_id
         self.version_number = version_number
         self.use_working_copy = bool(use_working_copy)
         self.log_version_lookup_failure = log_version_lookup_failure
@@ -1537,14 +1563,24 @@ class EvaluationRunner:
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            raw_llm_cost = eval_cost.get("total_cost")
+            llm_cost = known_total_cost(
+                eval_cost,
+                model=getattr(self.user_eval_metric, "model", None),
+                eval_id=(
+                    str(self.user_eval_metric.id)
+                    if self.user_eval_metric is not None
+                    else ""
+                ),
+            )
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
             # Also compute fallback cost for comparison logging
             _fallback_cost = 0
+            _fallback_pricing_source = ""
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -1552,9 +1588,14 @@ class EvaluationRunner:
 
                 _model = self.user_eval_metric.model or "unknown"
                 _fallback = calculate_total_cost(_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
+                _fallback_cost = _fallback.get("total_cost") or 0
+                _fallback_pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
+
+            _pricing_source = (
+                eval_cost.get("pricing_source") or _fallback_pricing_source or ""
+            )
 
             logger.info(
                 "eval_cost_breakdown",
@@ -1616,27 +1657,32 @@ class EvaluationRunner:
                         else f"{self.replace_column_id}:{row.id}"
                     ),
                 ):
+                    event_props = {
+                        "source": self.source,
+                        "source_id": str(
+                            self.source_id
+                            or (
+                                str(self.user_eval_metric.template.id)
+                                if self.user_eval_metric
+                                else ""
+                            )
+                        ),
+                        "unit": "check" if _is_code_eval else "run",
+                        "count_is_runs": True,
+                        "legacy_credits": str(credits),
+                        **token_usage_properties(_token_usage),
+                    }
+                    # The amount charged is recorded either way (the per-run fee
+                    # alone on an unpriced model); an unknown price is flagged.
+                    event_props["raw_cost_usd"] = str(actual_cost)
+                    if raw_llm_cost is None and _pricing_source == "unknown":
+                        event_props["pricing_source"] = "unknown"
                     emit(
                         UsageEvent(
                             org_id=emit_org_id,
                             event_type=eval_event_type,
                             amount=1,
-                            properties={
-                                "source": self.source,
-                                "source_id": str(
-                                    self.source_id
-                                    or (
-                                        str(self.user_eval_metric.template.id)
-                                        if self.user_eval_metric
-                                        else ""
-                                    )
-                                ),
-                                "unit": "check" if _is_code_eval else "run",
-                                "count_is_runs": True,
-                                "legacy_credits": str(credits),
-                                "raw_cost_usd": str(actual_cost),
-                                **token_usage_properties(_token_usage),
-                            },
+                            properties=event_props,
                         )
                     )
         except Exception:
@@ -2660,8 +2706,6 @@ class EvaluationRunner:
             else:
                 value = choice_result
 
-        gc.collect()
-
         return value
 
     def _run_evaluation(self, row, mappings, config):
@@ -3032,8 +3076,9 @@ class EvaluationRunner:
                     else:
                         cell_values_strings.append(cell.value if cell.value else "")
                 else:
-                    logger.error(
-                        f"unable to retrieve cell value for column id : {column_id}"
+                    logger.warning(
+                        "unable to retrieve cell value for column id : %s",
+                        column_id,
                     )
                     cell_values_strings.append("")
 
@@ -3055,6 +3100,21 @@ class EvaluationRunner:
         )
         return input_token_count
 
+    def _managed_judge_billing(self):
+        """Opt in to single-meter managed judge billing only without legacy billing."""
+        if log_and_deduct_cost_for_api_request is not None:
+            return None
+        try:
+            from evaluations.engine.instance import MANAGED_JUDGE_SINGLE_METER
+        except ImportError:
+            try:
+                from model_hub._compat.ext_symbols import (
+                    MANAGED_JUDGE_SINGLE_METER,
+                )
+            except ImportError:
+                MANAGED_JUDGE_SINGLE_METER = "managed_judge_single_meter"
+        return MANAGED_JUDGE_SINGLE_METER
+
     def _create_eval_instance(
         self,
         config,
@@ -3062,8 +3122,10 @@ class EvaluationRunner:
         model=ModelChoices.TURING_LARGE.value,
         kb_id=None,
         runtime_config=None,
+        managed_judge_billing=None,
         organization_id=None,
         workspace_id=None,
+        actor_user_id=None,
     ):
         """Create evaluation instance based on configuration.
 
@@ -3097,6 +3159,12 @@ class EvaluationRunner:
             resolved_organization_id = dataset.organization_id
             resolved_workspace_id = dataset.workspace_id
 
+        resolved_actor_user_id = (
+            actor_user_id if actor_user_id is not None else self.actor_user_id
+        )
+        if resolved_actor_user_id is None and self.user_eval_metric is not None:
+            resolved_actor_user_id = getattr(self.user_eval_metric, "user_id", None)
+
         create_kwargs = {
             "eval_class": self.eval_class,
             "eval_template": self.eval_template,
@@ -3110,8 +3178,14 @@ class EvaluationRunner:
             "workspace_id": (
                 str(resolved_workspace_id) if resolved_workspace_id else None
             ),
+            "actor_user_id": (
+                str(resolved_actor_user_id)
+                if resolved_actor_user_id is not None
+                else None
+            ),
             "version_number": self.version_number,
             "is_futureagi": self.futureagi_eval,
+            "managed_judge_billing": managed_judge_billing,
             "use_working_copy": getattr(self, "use_working_copy", False),
         }
         if (
@@ -3121,6 +3195,14 @@ class EvaluationRunner:
         ):
             create_kwargs["resolved_version"] = self._resolved_version
 
+        sig = inspect.signature(create_eval_instance)
+        if not any(
+            param.kind == inspect.Parameter.VAR_KEYWORD
+            for param in sig.parameters.values()
+        ):
+            create_kwargs = {
+                k: v for k, v in create_kwargs.items() if k in sig.parameters
+            }
         instance, criteria = create_eval_instance(**create_kwargs)
 
         # Preserve side effects that dataset path reads via self
@@ -3722,6 +3804,11 @@ class EvaluationRunner:
                 and declined == len(future_to_row)
                 and self._all_eval_cells_declined(dataset)
             )
+            # A run in which every eval cell of the metric failed, for any
+            # reason, ends FAILED too.
+            all_rows_declined = all_rows_declined or (
+                bool(future_to_row) and self._all_eval_cells_failed(dataset)
+            )
         else:
             # For batch processing, check if all cells are complete after processing this batch
             # True when the usage limiter declined every row of this batch.
@@ -3740,6 +3827,33 @@ class EvaluationRunner:
         has one runner per batch, so the cells are the record of the rest of
         the run. Reason columns share the source_id suffix and are left out.
         """
+        cells = self._metric_eval_cells(dataset)
+        # A result or a running row settles it without reading every cell.
+        if cells.exclude(status=CellStatus.ERROR.value).exists():
+            return False
+        value_infos_list = list(cells.values_list("value_infos", flat=True))
+        if not value_infos_list:
+            return False
+        return all(
+            _holds_usage_limit_error(value_infos) for value_infos in value_infos_list
+        )
+
+    def _all_eval_cells_failed(self, dataset):
+        """True when this metric has eval result cells in ``dataset`` and
+        every one of them failed.
+
+        Such a run has no usable score, so it ends FAILED, not COMPLETED; each
+        cell holds the reason.
+        """
+        cells = self._metric_eval_cells(dataset)
+        return (
+            cells.exists() and not cells.exclude(status=CellStatus.ERROR.value).exists()
+        )
+
+    def _metric_eval_cells(self, dataset):
+        """This metric's active eval result cells in ``dataset``, across its
+        dataset, experiment and optimisation eval columns. Reason columns share
+        the source_id suffix and are left out."""
         metric_id = str(self.user_eval_metric_id)
         suffix = f"-sourceid-{metric_id}"
         eval_column_ids = [
@@ -3767,21 +3881,12 @@ class EvaluationRunner:
             )
         ]
         if not eval_column_ids:
-            return False
-        cells = Cell.objects.filter(
+            return Cell.objects.none()
+        return Cell.objects.filter(
             dataset=dataset,
             column_id__in=eval_column_ids,
             deleted=False,
             row__deleted=False,
-        )
-        # A result or a running row settles it without reading every cell.
-        if cells.exclude(status=CellStatus.ERROR.value).exists():
-            return False
-        value_infos_list = list(cells.values_list("value_infos", flat=True))
-        if not value_infos_list:
-            return False
-        return all(
-            _holds_usage_limit_error(value_infos) for value_infos in value_infos_list
         )
 
     def _process_and_create_cell(self, row, mappings, dataset, column):
@@ -3851,9 +3956,10 @@ class EvaluationRunner:
                 the batch just processed.
 
         Returns:
-            True when the run ends with every row declined: ``batch_declined``
-            and every eval cell of the metric holds the usage limit error. The
-            metric is then FAILED instead of COMPLETED.
+            True when the run ends with every row declined (``batch_declined``
+            and every eval cell of the metric holds the usage limit error) or
+            with every eval cell of the metric failed. The metric is then
+            FAILED instead of COMPLETED.
         """
         from django.db.models import Count, Q
 
@@ -3889,6 +3995,12 @@ class EvaluationRunner:
                     and counts["error"] == total_cells
                     and self._all_eval_cells_declined(dataset)
                 )
+                # A run in which every eval cell of the metric failed, for
+                # any reason, ends FAILED too.
+                all_rows_declined = all_rows_declined or (
+                    counts["error"] == total_cells
+                    and self._all_eval_cells_failed(dataset)
+                )
                 if total_cells > 0 and counts["error"] == total_cells:
                     column.status = StatusType.FAILED.value
                 elif total_cells > 0 and counts["error"] > 0:
@@ -3915,9 +4027,10 @@ class EvaluationRunner:
                         )
 
                 if not self.cancel_event:
-                    # A run whose every row the usage limiter declined ends
-                    # FAILED; each cell holds the reason. Never let a racing
-                    # COMPLETED write overwrite an already-settled FAILED status.
+                    # A run whose every row the usage limiter declined, or
+                    # whose every eval cell failed, ends FAILED; each cell
+                    # holds the reason. Never let a racing COMPLETED write
+                    # overwrite an already-settled FAILED status.
                     final_status = (
                         StatusType.FAILED.value
                         if all_rows_declined
@@ -4036,8 +4149,9 @@ class EvaluationRunner:
             # writing here would mark non-final batches COMPLETED early or
             # overwrite a terminal FAILED status when tasks finish out of order.
             if not self.cancel_event and row_ids is None:
-                # A run whose every row the usage limiter declined ends FAILED;
-                # each cell holds the plan message and usage code.
+                # A run whose every row the usage limiter declined, or whose
+                # every eval cell failed, ends FAILED; each cell holds the
+                # reason (for a declined row, the plan message and usage code).
                 final_status = (
                     StatusType.FAILED.value
                     if all_rows_declined
@@ -4045,9 +4159,20 @@ class EvaluationRunner:
                 )
                 if all_rows_declined:
                     logger.warning(
-                        "evaluation_run_usage_declined",
+                        "evaluation_run_all_rows_failed",
                         eval_id=str(self.user_eval_metric_id),
                     )
+                    # Keep the usage-specific event for log-based alerts when
+                    # the usage limiter declined rows of this run.
+                    declined_rows = len(
+                        getattr(self, "_usage_declined_row_ids", None) or ()
+                    )
+                    if declined_rows:
+                        logger.warning(
+                            "evaluation_run_usage_declined",
+                            eval_id=str(self.user_eval_metric_id),
+                            declined_rows=declined_rows,
+                        )
                 filter_args = (
                     (~models.Q(status=StatusType.FAILED.value),)
                     if final_status == StatusType.COMPLETED.value
@@ -4174,20 +4299,30 @@ class CustomEvalTemplateCreateView(CreateAPIView):
                 )
             except KnowledgeBaseUnavailable as exc:
                 return self._gm.bad_request(str(exc))
-            eval_template = EvalTemplate.objects.create(
-                name=validated_data.get("name"),
-                organization=organization,
-                owner=OwnerChoices.USER.value,
-                eval_tags=validated_data.get("eval_tags"),
-                config=stored_config,
-                choices=validated_data.get("choices"),
-                description=validated_data.get("description"),
-                criteria=validated_data.get("criteria"),
-                multi_choice=validated_data.get("multi_choice"),
-                proxy_agi=validated_data.get("config", {}).get("proxy_agi", True),
-                visible_ui=validated_data.get("config", {}).get("visible_ui", True),
-                model=validated_data.get("config", {}).get("model", "turing_large"),
-            )
+            # The template and its audit row land in one transaction, so a
+            # template never exists without one.
+            with transaction.atomic():
+                eval_template = EvalTemplate.objects.create(
+                    name=validated_data.get("name"),
+                    organization=organization,
+                    owner=OwnerChoices.USER.value,
+                    eval_tags=validated_data.get("eval_tags"),
+                    config=stored_config,
+                    choices=validated_data.get("choices"),
+                    description=validated_data.get("description"),
+                    criteria=validated_data.get("criteria"),
+                    multi_choice=validated_data.get("multi_choice"),
+                    proxy_agi=validated_data.get("config", {}).get("proxy_agi", True),
+                    visible_ui=validated_data.get("config", {}).get("visible_ui", True),
+                    model=validated_data.get("config", {}).get("model", "turing_large"),
+                )
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.CREATED,
+                    organization=organization,
+                    route="create-custom-evals",
+                )
 
             # Create v0 version for the new template
             try:
@@ -4265,14 +4400,22 @@ class EvalTemplateCreateView(CreateAPIView):
             except KnowledgeBaseUnavailable as exc:
                 return self._gm.bad_request(str(exc))
 
-            eval_template = EvalTemplate.objects.create(
-                name=validated_data.get("name"),
-                organization=organization,
-                workspace=workspace,
-                owner=owner,
-                eval_tags=validated_data.get("eval_tags"),
-                config=validated_data.get("config"),
-            )
+            with transaction.atomic():
+                eval_template = EvalTemplate.objects.create(
+                    name=validated_data.get("name"),
+                    organization=organization,
+                    workspace=workspace,
+                    owner=owner,
+                    eval_tags=validated_data.get("eval_tags"),
+                    config=validated_data.get("config"),
+                )
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.CREATED,
+                    organization=organization,
+                    route="legacy-create",
+                )
             EvalTemplateVersion.objects.create_version(
                 eval_template=eval_template,
                 config_snapshot=eval_template.config,

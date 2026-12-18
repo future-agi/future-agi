@@ -21,7 +21,7 @@ import (
 // model, as before.
 func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		writeModelList(w, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg)))
+		writeModelList(w, h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key))
 		return
 	}
 
@@ -41,33 +41,10 @@ func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allModels := h.registry.ListAllModels()
-	db := h.ModelDB()
-	quote := h.discoveryQuote(r)
-
-	if scopedModels, ok := h.orgScopedModels(r, allModels); ok {
-		allModels = mergeModelObjects(allModels, scopedModels)
-	}
-
-	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
-	for _, m := range allModels {
-		em := models.EnrichedModelObject{
-			ID:      m.ID,
-			Object:  m.Object,
-			Created: m.Created,
-			OwnedBy: m.OwnedBy,
-		}
-		if db != nil {
-			table := quote(m)
-			if info, ok := db.Get(db.PriceKey(m.ID, m.OwnedBy, table)); ok {
-				enrichModelObject(&em, info)
-			}
-		}
-		enriched = append(enriched, em)
-	}
+	enriched := h.unscopedModelObjects(r)
 
 	enriched = append(enriched, h.extraModelObjects(r, enriched)...)
-	enriched = h.mergeAccountPoolModels(r, enriched)
+	enriched = h.mergeAccountPoolModels(r, enriched, h.lookupHeaderKey(r))
 	writeModelList(w, enriched)
 }
 
@@ -138,7 +115,62 @@ func (h *Handlers) modelsScope(r *http.Request) (*authpkg.APIKey, *tenant.OrgCon
 // model database, orgdb.Info); "auto"; and the managed catalog when the org
 // has opted in to managed models. No operator (global) provider's model is
 // listed: chat refuses them to this key.
+// unscopedModelObjects returns enriched models from the global registry, merged
+// with org-scoped provider models when the request carries a tenant key.
+func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelObject {
+	allModels := h.registry.ListAllModels()
+	db := h.ModelDB()
+	quote := h.discoveryQuote(r)
+
+	if r != nil {
+		if scopedModels, ok := h.orgScopedModels(r, allModels); ok {
+			allModels = mergeModelObjects(allModels, scopedModels)
+		}
+	}
+
+	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
+	for _, m := range allModels {
+		em := models.EnrichedModelObject{
+			ID:      m.ID,
+			Object:  m.Object,
+			Created: m.Created,
+			OwnedBy: m.OwnedBy,
+		}
+		if db != nil {
+			table := quote(m)
+			key := db.PriceKey(m.ID, m.OwnedBy, table)
+			if info, ok := db.Get(key); ok {
+				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
+			}
+		}
+		enriched = append(enriched, em)
+	}
+	return enriched
+}
+
+// OrgModelObjectsForOrg returns enriched models visible to orgID for admin reads.
+// In multi-tenant deployments it inspects orgCfg with strict tenant isolation;
+// in single-tenant deployments without tenantStore it falls back to the unscoped registry.
+func (h *Handlers) OrgModelObjectsForOrg(r *http.Request, orgID string) []models.EnrichedModelObject {
+	if h.tenantStore == nil {
+		return h.unscopedModelObjects(r)
+	}
+	orgCfg := h.tenantStore.Get(orgID)
+	if orgCfg == nil {
+		return []models.EnrichedModelObject{}
+	}
+	return h.orgModelObjectsForID(orgID, nil, orgCfg)
+}
+
 func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig) []models.EnrichedModelObject {
+	orgID := ""
+	if key != nil {
+		orgID = key.Metadata["org_id"]
+	}
+	return h.orgModelObjectsForID(orgID, key, orgCfg)
+}
+
+func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCfg *tenant.OrgConfig) []models.EnrichedModelObject {
 	var out []models.EnrichedModelObject
 	seen := map[string]bool{}
 	if orgCfg != nil {
@@ -146,30 +178,23 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 		// Filter servable by key provider ACL.
 		allowedServable := make([]string, 0, len(servable))
 		for _, id := range servable {
-			if key == nil || key.CanAccessProvider(id) {
+			if keyAllowsProvider(key, id) {
 				allowedServable = append(allowedServable, id)
 			}
 		}
 		allIDs := append(append([]string(nil), servable...), unservable...)
 		db := h.ModelDB()
 		for _, providerID := range allIDs {
-			if key != nil && !key.CanAccessProvider(providerID) {
+			if !keyAllowsProvider(key, providerID) {
 				continue
 			}
 			for _, m := range orgCfg.Providers[providerID].Models {
 				if m == "" {
 					continue
 				}
-				displayID := m
-				if key != nil && !key.CanAccessModel(m) {
-					qualified := ""
-					if !strings.HasPrefix(m, providerID+"/") {
-						qualified = providerID + "/" + m
-					}
-					if qualified == "" || !key.CanAccessModel(qualified) {
-						continue
-					}
-					displayID = qualified
+				displayID, allowed := resolveAllowedModelID(key, providerID, m)
+				if !allowed {
+					continue
 				}
 				if seen[displayID] {
 					continue
@@ -196,16 +221,20 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 				em := models.EnrichedModelObject{ID: displayID, Object: "model", OwnedBy: owner}
 				var base *modeldb.ModelInfo
 				if db != nil {
-					orgID := ""
-					if key != nil {
-						orgID = key.Metadata["org_id"]
+					lookupOrgID := orgID
+					if lookupOrgID == "" && key != nil {
+						lookupOrgID = key.Metadata["org_id"]
 					}
-					if table := h.priceTableName(orgID, owner); table != "" {
-						base, _ = db.Get(db.PriceKey(m, owner, table))
+					table := h.priceTableName(lookupOrgID, owner)
+					priceKey := db.PriceKey(m, owner, table)
+					if table != "" {
+						base, _ = db.Get(priceKey)
 					}
 					if base == nil {
+						priceKey = db.PriceKey(m, owner, "")
 						base, _ = db.ForProvider(owner, m)
 					}
+					base = db.WithSourcedPricing(base, priceKey, m, owner, table)
 				}
 				if info, _ := orgdb.Info(orgCfg, owner, m, base, true); info != nil {
 					enrichModelObject(&em, info)
@@ -220,11 +249,17 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 	}
 	if h.catalog != nil && orgCfg.ManagedModelsEnabled() {
 		for _, m := range h.managedModelObjects(orgCfg) {
-			if seen[m.ID] || (key != nil && (!key.CanAccessProvider(m.OwnedBy) || !key.CanAccessModel(m.ID))) {
+			if !keyAllowsProvider(key, m.OwnedBy) {
 				continue
 			}
-			seen[m.ID] = true
-			applyOrgLimitsAndSwitches(&m, orgdb.Override(orgCfg, m.OwnedBy, m.ID))
+			displayID, allowed := resolveAllowedModelID(key, m.OwnedBy, m.ID)
+			if !allowed || seen[displayID] {
+				continue
+			}
+			seen[displayID] = true
+			ov := orgdb.Override(orgCfg, m.OwnedBy, m.ID)
+			m.ID = displayID
+			applyOrgLimitsAndSwitches(&m, ov)
 			out = append(out, m)
 		}
 	}
@@ -331,7 +366,7 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key, orgCfg, scoped := h.modelsScope(r); scoped {
-		orgModels := h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg))
+		orgModels := h.mergeAccountPoolModels(r, h.orgModelObjects(key, orgCfg), key)
 		for _, m := range orgModels {
 			if m.ID == modelID {
 				w.Header().Set("Content-Type", "application/json")
@@ -366,8 +401,10 @@ func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
 			OwnedBy: m.OwnedBy,
 		}
 		if db != nil {
-			if info, ok := db.Get(db.PriceKey(m.ID, m.OwnedBy, quote(m))); ok {
-				enrichModelObject(&em, info)
+			table := quote(m)
+			key := db.PriceKey(m.ID, m.OwnedBy, table)
+			if info, ok := db.Get(key); ok {
+				enrichModelObject(&em, db.WithSourcedPricing(info, key, m.ID, m.OwnedBy, table))
 			}
 		}
 		return em
@@ -569,4 +606,27 @@ func (h *Handlers) lookupHeaderKey(r *http.Request) *authpkg.APIKey {
 		return nil
 	}
 	return h.keyStore.Lookup(rawKey)
+}
+
+// keyAllowsProvider checks whether key permits provider using exact ACL matching
+// consistent with request-time enforcement (APIKey.CanAccessProvider / CSVContains).
+func keyAllowsProvider(key *authpkg.APIKey, provider string) bool {
+	return key == nil || key.CanAccessProvider(provider)
+}
+
+// resolveAllowedModelID returns the externally visible model ID permitted by
+// key's AllowedModels list using exact ACL matching (supporting either bare or
+// exact provider-qualified form).
+func resolveAllowedModelID(key *authpkg.APIKey, providerID, modelID string) (string, bool) {
+	if key == nil || len(key.AllowedModels) == 0 || key.CanAccessModel(modelID) {
+		return modelID, true
+	}
+	if providerID == "" || strings.HasPrefix(modelID, providerID+"/") {
+		return "", false
+	}
+	qualified := providerID + "/" + modelID
+	if key.CanAccessModel(qualified) {
+		return qualified, true
+	}
+	return "", false
 }

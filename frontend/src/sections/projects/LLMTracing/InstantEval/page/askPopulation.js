@@ -1,11 +1,13 @@
 import { useMemo } from "react";
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
+import { DATE_OPTIONS } from "src/sections/projects/LLMTracing/DateRangePill";
 import {
   MAX_POPULATION,
   collectPopulation,
 } from "src/sections/projects/observePopulation";
 import {
+  CUSTOM,
   datePresetOf,
   presetWindow,
   scopeApiFilters,
@@ -381,57 +383,6 @@ export function useAskScope({ projectId, unit, scope, sampleSize = null }) {
   };
 }
 
-// The date presets whose counts the hub's date menu shows beside them.
-export const COUNTED_PRESETS = ["Today", "Yesterday", "7D", "30D"];
-
-/**
- * Each counted date preset's count of the scope's rows, as the server counts
- * them, for the date menu ({"7D": "1,280"}). Read only while `enabled` (the
- * menu is open), never for rows handed over by id, and kept a minute.
- */
-export function useAskPresetCounts({ projectId, unit, scope, enabled }) {
-  const topic = topicRef(scope);
-  const handed = Boolean(scope?.ids?.length) && !topic;
-  const on = Boolean(projectId) && Boolean(enabled) && !handed;
-  const search = unit === "users" ? scope?.search || undefined : undefined;
-  const key = JSON.stringify({
-    filters: scope?.filters || [],
-    search: search || null,
-    topic: topic || null,
-  });
-  const results = useQueries({
-    queries: COUNTED_PRESETS.map((option) => ({
-      queryKey: ["ask-preset-count", projectId, unit, option, key],
-      enabled: on,
-      queryFn: ({ signal }) =>
-        estimateAsk({
-          projectId,
-          unit,
-          filters: scopeApiFilters(
-            withDate(scope, option, presetWindow(option)),
-          ),
-          topic: topic || undefined,
-          search,
-          datePreset: datePresetOf(option),
-          signal,
-        }),
-      staleTime: 60_000,
-      retry: false,
-      meta: { errorHandled: true },
-    })),
-  });
-  const counts = {};
-  results.forEach((result, at) => {
-    const estimate = result.data;
-    if (estimate && Number.isFinite(estimate.population))
-      counts[COUNTED_PRESETS[at]] = formatCount(
-        estimate.population,
-        estimate.population_is_lower_bound,
-      );
-  });
-  return counts;
-}
-
 /**
  * The view's estimate with a typed size costed as the server costs it: one
  * choice for that size among the fixed ones.
@@ -453,4 +404,77 @@ export function withSampleChoice(estimate, sample) {
       choice,
     ],
   };
+}
+
+// The date presets a scope's date menu offers, each of which is counted.
+const COUNTED_PRESETS = DATE_OPTIONS.map((option) => option.key).filter(
+  (key) => key !== CUSTOM,
+);
+
+/**
+ * What each date preset would hold with the scope's filters (and a Users
+ * search), as the server counts a question's rows: {"7D": "1,280"}. A
+ * topic's rows are counted within the topic. Read only once `enabled`, so a
+ * date menu that is never opened costs nothing, and never for rows handed
+ * over by id; a count still being read, or that failed, is left out.
+ */
+export function usePresetCounts({ projectId, unit, scope, enabled }) {
+  const users = unit === "users";
+  const topic = topicRef(scope);
+  const handed = Boolean(scope?.ids?.length) && !topic;
+  const baseKey = JSON.stringify({
+    filters: scope?.filters || [],
+    search: users ? scope?.search || "" : "",
+    topic: topic || null,
+  });
+  // Each window is resolved now, as a pick of it would be, and is part of
+  // its count's key: a count read before midnight is never shown for the
+  // next day's window.
+  const windows = COUNTED_PRESETS.map((key) => presetWindow(key));
+  const results = useQueries({
+    queries: COUNTED_PRESETS.map((key, index) => ({
+      queryKey: [
+        "ask-preset-count",
+        projectId,
+        unit,
+        key,
+        baseKey,
+        windows[index],
+      ],
+      enabled: Boolean(enabled && projectId && !handed),
+      queryFn: ({ signal }) => {
+        const next = withDate(scope, key, windows[index]);
+        return estimateAsk({
+          projectId,
+          unit,
+          filters: scopeApiFilters(next),
+          topic: topic || undefined,
+          search: users ? next.search || undefined : undefined,
+          datePreset: datePresetOf(key),
+          signal,
+        });
+      },
+      staleTime: 60_000,
+      // Users still being counted: read again until the count is exact, or
+      // a read fails.
+      refetchInterval: (current) =>
+        users &&
+        current.state.status !== "error" &&
+        current.state.data?.population_is_lower_bound
+          ? COUNTING_POLL_MS
+          : false,
+      retry: false,
+      meta: { errorHandled: true },
+    })),
+  });
+  const counts = {};
+  COUNTED_PRESETS.forEach((key, index) => {
+    const estimate = results[index]?.isError ? null : results[index]?.data;
+    if (estimate)
+      counts[key] = formatCount(
+        estimate.population ?? 0,
+        estimate.population_is_lower_bound,
+      );
+  });
+  return counts;
 }

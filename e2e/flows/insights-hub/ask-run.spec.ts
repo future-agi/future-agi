@@ -42,10 +42,13 @@ const OBSERVE_CAPTION = /Each question is saved as a Jev evaluator/;
 // page/AskRunView.jsx: the hub's answer-type chip and the Live dot's title.
 const YES_NO_CHIP = 'Yes / No';
 const LIVE_TITLE = 'A live task answers new matching traces';
-// results/KeepAnswering.jsx.
-const KEEP_ANSWERING = 'Keep answering new traces';
+// page/AskOriginParts.jsx HubRunMenu: in the hub Keep answering is in the run's ⋯,
+// as the design has it, with a confirm dialog and a toast saying where the eval is.
+const MORE_ACTIONS = 'More actions';
+const KEEP_ITEM = 'Keep answering';
+const KEEP_DIALOG = 'Keep answering new traces?';
 const KEEP_CONFIRM = 'Jev will answer this question for every new trace';
-const TASK_SAVED = 'Task saved. Check its status on the task page.';
+const TASK_SAVED = /^Keeps answering every new trace\. Saved as the eval /;
 
 interface ProviderStatus { result: { providers: { provider: string; has_key: boolean }[] } }
 interface Summary { result: { status: string; total: number; answered: number; failed: number } }
@@ -71,7 +74,7 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
       'press Enter on the dimmed Ask button with no question written',
       'type a yes/no question, hover Ask and click it',
       'wait on the run page for the run to finish',
-      'click Keep answering new traces, then Start',
+      'open the run\'s More actions, click Keep answering, then Keep answering in its confirm',
     ],
     backendChecks: [
       'no POST /tracer/instant-eval/start/ is sent for the press with no question',
@@ -215,18 +218,19 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
   await test.step('UI + storage: Keep answering saves a live task, and the run goes Live in place', async () => {
     const live = page.getByTitle(LIVE_TITLE, { exact: true });
     await expect(live).toHaveCount(0);
-    await page.getByRole('button', { name: KEEP_ANSWERING, exact: true }).click();
+    await page.getByRole('button', { name: MORE_ACTIONS, exact: true }).click();
+    await page.getByRole('menuitem', { name: KEEP_ITEM, exact: true }).click();
     const created = page.waitForResponse(r => new URL(r.url()).pathname === CREATE_TASK
       && r.request().method() === 'POST', { timeout: UI_READY });
-    await page.getByRole('alert').filter({ hasText: KEEP_CONFIRM })
-      .getByRole('button', { name: 'Start', exact: true }).click();
+    await page.getByRole('dialog', { name: KEEP_DIALOG, exact: true }).filter({ hasText: KEEP_CONFIRM })
+      .getByRole('button', { name: KEEP_ITEM, exact: true }).click();
     const response = await created;
     const body = await response.json() as { status: boolean; result: { id: string } };
     await testInfo.attach('live-task', { contentType: 'application/json',
       body: JSON.stringify({ request: response.request().postDataJSON(), status: response.status(), body }) });
     expect(response.ok()).toBe(true);
     expect(body.status).toBe(true);
-    await ui(page.getByText(TASK_SAVED, { exact: true })).toBeVisible();
+    await ui(page.getByText(TASK_SAVED)).toBeVisible();
     const rows = await probe.pg<{ run_type: string; row_type: string; status: string }>(
       'SELECT run_type, row_type, status FROM tracer_eval_task WHERE id = $1 AND project_id = $2',
       [body.result.id, projectId]);

@@ -45,6 +45,20 @@ from scripts.update_rehearsal_test_execution_reference import (
     TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
     CALL_EXECUTION_REFERENCE_MODELS, seed_call_execution_reference,
 )
+from scripts.update_rehearsal_model_hub_cell_reference import (
+    MODEL_HUB_CELL_REFERENCE_MODELS, seed_model_hub_cell_reference,
+)
+from scripts.update_rehearsal_model_hub_reference import (
+    MODEL_HUB_CELL_REFERENCE_CHUNK, MODEL_HUB_CELL_REFERENCE_MODELS,
+    MODEL_HUB_CELL_REFERENCE_PREPARE, MODEL_HUB_CELL_REFERENCE_VERIFY,
+    MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK, MODEL_HUB_QUEUEITEM_REFERENCE_MODELS,
+    MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE, MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+    MODEL_HUB_REFERENCE_CHUNK_ROWS, MODEL_HUB_ROW_REFERENCE_CHUNK, MODEL_HUB_ROW_REFERENCE_MODELS,
+    MODEL_HUB_ROW_REFERENCE_PREPARE, MODEL_HUB_ROW_REFERENCE_VERIFY, MODEL_HUB_SCORE_REFERENCE_CHUNK,
+    MODEL_HUB_SCORE_REFERENCE_MODELS, MODEL_HUB_SCORE_REFERENCE_PREPARE, MODEL_HUB_SCORE_REFERENCE_VERIFY,
+    model_hub_cell_reference_plan, model_hub_queueitem_reference_plan,
+    model_hub_row_reference_plan, model_hub_score_reference_plan,
+)
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # Explicit incompleteness, not an admission flag. Do not flip this constant to
@@ -54,7 +68,7 @@ SHIPPING_TRANSACTION_INTEGRATED = False
 PREFIX = 'fagi-upd-e2e-release-'
 
 
-# Opt-out still sends a minimal registration. Never send it off the test stack.
+# An opted-out install sends nothing; the loopback URL keeps any send local anyway.
 REHEARSAL_TELEMETRY = {
     'FUTURE_AGI_TELEMETRY_DISABLED': 'true',
     'FUTURE_AGI_TELEMETRY_URL': 'http://127.0.0.1:9',
@@ -634,6 +648,8 @@ cohorts=dict(live_eval_groups=live_eval.count(),stale_memberships=stale.count(),
     unclustered_passing_logs=passing.count())
 print(json.dumps(dict(counts=physical_counts(),seeded_counts=seeded_counts(context),cohorts=cohorts)))
 """
+
+
 
 
 def decode_product_output(raw):
@@ -1494,6 +1510,34 @@ class ShippingRehearsal:
                 self.seed_test_execution_reference(rows)
                 return self.seed_call_execution_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_CELL_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_CELL_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_CELL_REFERENCE_MODELS[key]):
+                return self.seed_model_hub_cell_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_ROW_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_ROW_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_ROW_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_ROW_REFERENCE_MODELS[key]):
+                return self.seed_model_hub_row_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_QUEUEITEM_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_QUEUEITEM_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_queueitem_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_SCORE_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_SCORE_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_SCORE_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_SCORE_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_score_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_CELL_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_CELL_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_CELL_REFERENCE_MODELS[key]):
+                self.seed_model_hub_row_reference(rows)
+                return self.seed_model_hub_cell_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
             # Never create a generic all-default row or silently skip a table.
@@ -1520,6 +1564,9 @@ class ShippingRehearsal:
 
     def seed_call_execution_reference(self, rows):
         return seed_call_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_model_hub_cell_reference(self, rows):
+        return seed_model_hub_cell_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_error_feed_reference_family(self, rows):
         """Build the whole graph once; later callbacks can only re-verify it.
@@ -1598,6 +1645,162 @@ class ShippingRehearsal:
                 counts=dict(counts), cohorts=dict(cohorts)))
         self._error_feed_reference = dict(state, counts=dict(counts), cohorts=dict(cohorts))
         del self._error_feed_reference_pending
+
+    def _verify_model_hub_reference(self, arguments, *, verify_program, expected_cohorts, require):
+        totals = {}
+        program = DJANGO_PREFIX + verify_program
+        for start in range(0, arguments['rows'], MODEL_HUB_REFERENCE_CHUNK_ROWS):
+            stop = min(start + MODEL_HUB_REFERENCE_CHUNK_ROWS, arguments['rows'])
+            result = self.app_python(program, dict(arguments, start=start, stop=stop))
+            require(isinstance(result, dict) and isinstance(result.get('cohorts'), dict))
+            for name, count in result['cohorts'].items():
+                require(name in expected_cohorts and type(count) is int and 0 < count <= stop - start)
+                totals[name] = totals.get(name, 0) + count
+        require(totals == expected_cohorts)
+        return totals
+
+    def _seed_model_hub_reference(
+        self, rows, *, state_attr, table_name, operation, prepare_program,
+        chunk_program, verify_program, plan_fn, require_row_parent=False,
+    ):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        require(type(rows) is int and 100000 <= rows <= 100000000)
+        namespaces = getattr(getattr(self, 'witnesses', None), 'namespaces', None)
+        require(isinstance(namespaces, dict))
+        source = namespaces.get('source')
+        require(isinstance(source, dict) and isinstance(source.get('headers'), dict))
+        arguments = dict(
+            namespace=source.get('namespace'),
+            organization_id=source['headers'].get('X-Organization-Id'),
+            workspace_id=source['headers'].get('X-Workspace-Id'),
+        )
+        require(all(isinstance(value, str) and bool(value) for value in arguments.values()))
+        arguments['rows'] = rows
+        if require_row_parent:
+            require(getattr(self, '_model_hub_row_reference', None) == arguments)
+        expected_cohorts = plan_fn(rows)
+        complete = getattr(self, state_attr, None)
+        if complete is not None:
+            require(complete == arguments)
+            return self._verify_model_hub_reference(
+                arguments, verify_program=verify_program, expected_cohorts=expected_cohorts, require=require
+            )
+        require(self.app_python(DJANGO_PREFIX + prepare_program, arguments) == {'ready': True})
+        chunk_seconds = []
+        full_chunk = DJANGO_PREFIX + chunk_program
+        for start in range(0, rows, MODEL_HUB_REFERENCE_CHUNK_ROWS):
+            began = time.monotonic()
+            result = self.app_python(
+                full_chunk,
+                dict(arguments, start=start, stop=min(start + MODEL_HUB_REFERENCE_CHUNK_ROWS, rows)),
+            )
+            chunk_seconds.append(time.monotonic() - began)
+            require(isinstance(result, dict) and type(result.get('skipped')) is bool)
+        cohorts = self._verify_model_hub_reference(
+            arguments, verify_program=verify_program, expected_cohorts=expected_cohorts, require=require
+        )
+        if getattr(self, 'corpus', None) is not None:
+            self.corpus.setdefault('reference_seed_operations', []).append(dict(
+                table=table_name, operation=operation, version=1, requested_rows=rows,
+                chunks=len(chunk_seconds), chunk_seconds=chunk_seconds,
+                counts={table_name: rows}, cohorts=cohorts,
+            ))
+        setattr(self, state_attr, arguments)
+        return cohorts
+
+    def verify_model_hub_row_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_row_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_ROW_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_row_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_row_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_row_reference', table_name='model_hub_row',
+            operation='model_hub_row_reference_fixture',
+            prepare_program=MODEL_HUB_ROW_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_ROW_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_ROW_REFERENCE_VERIFY,
+            plan_fn=model_hub_row_reference_plan,
+        )
+
+    def verify_model_hub_queueitem_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_queueitem_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_queueitem_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_queueitem_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_queueitem_reference', table_name='model_hub_queueitem',
+            operation='model_hub_queueitem_reference_fixture',
+            prepare_program=MODEL_HUB_QUEUEITEM_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_QUEUEITEM_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_QUEUEITEM_REFERENCE_VERIFY,
+            plan_fn=model_hub_queueitem_reference_plan,
+            require_row_parent=True,
+        )
+
+    def verify_model_hub_score_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_score_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_SCORE_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_score_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_score_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_score_reference', table_name='model_hub_score',
+            operation='model_hub_score_reference_fixture',
+            prepare_program=MODEL_HUB_SCORE_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_SCORE_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_SCORE_REFERENCE_VERIFY,
+            plan_fn=model_hub_score_reference_plan,
+            require_row_parent=True,
+        )
+
+    def verify_model_hub_cell_reference(self):
+        p = producer()
+        def require(ok):
+            if not ok:
+                raise p.ManualRelease('high_volume_reference_unavailable')
+        arguments = getattr(self, '_model_hub_cell_reference', None)
+        require(arguments is not None)
+        return self._verify_model_hub_reference(
+            arguments, verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            expected_cohorts=model_hub_cell_reference_plan(arguments['rows']), require=require,
+        )
+
+    def seed_model_hub_cell_reference(self, rows):
+        return self._seed_model_hub_reference(
+            rows, state_attr='_model_hub_cell_reference', table_name='model_hub_cell',
+            operation='model_hub_cell_reference_fixture',
+            prepare_program=MODEL_HUB_CELL_REFERENCE_PREPARE,
+            chunk_program=MODEL_HUB_CELL_REFERENCE_CHUNK,
+            verify_program=MODEL_HUB_CELL_REFERENCE_VERIFY,
+            plan_fn=model_hub_cell_reference_plan,
+            require_row_parent=True,
+        )
 
     def measure_reference_table(self,entry):
         p=producer()

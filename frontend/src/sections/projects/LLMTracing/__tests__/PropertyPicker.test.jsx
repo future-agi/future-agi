@@ -419,14 +419,14 @@ describe("PropertyPicker keys", () => {
     renderPicker();
     expect(search()).toHaveFocus();
     await user.tab();
-    const all = screen.getByRole("tab", { name: /^All/ });
+    const all = screen.getByRole("button", { name: /^All/ });
     expect(all).toHaveFocus();
-    expect(all).toHaveAttribute("aria-selected", "true");
+    expect(all).toHaveAttribute("aria-pressed", "true");
     await user.tab();
-    const system = screen.getByRole("tab", { name: /^System/ });
+    const system = screen.getByRole("button", { name: /^System/ });
     expect(system).toHaveFocus();
     await user.keyboard("{Enter}");
-    expect(system).toHaveAttribute("aria-selected", "true");
+    expect(system).toHaveAttribute("aria-pressed", "true");
     expect(visibleOptionIds()).toEqual(["latency"]);
   });
 });
@@ -483,6 +483,11 @@ describe("PropertyPicker for Split by", () => {
     // The rail's System and the list's System header.
     expect(screen.getAllByText("System")).toHaveLength(2);
     expect(screen.queryByLabelText("All property count")).toBeNull();
+    // Its rail is a list of tabs, named without the totals.
+    expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(screen.queryByLabelText("Property search result count")).toBeNull();
     const row = document.querySelector(
       '[data-filter-property-option="latency"]',

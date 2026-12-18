@@ -25,6 +25,7 @@ import { answerText } from "../instantEvalAnswers";
 import { ANSWER_TYPES } from "../instantEvalPayloads";
 import { formatAgo } from "../instantEvalUnits";
 import { answerColor } from "../results/answerColors";
+import AskLiveGroup from "./AskLiveGroup";
 import { dayGroup, hubCardMeta } from "./askFormat";
 import { formatShare } from "./viz/askAnswers";
 import { sourceViewTitle } from "./askLinks";
@@ -401,88 +402,6 @@ RunCard.propTypes = {
 };
 
 /**
- * A question answered live (a "Keep answering" task): its answers so far on
- * the bar, and a live dot with how many it has answered. It opens its task.
- */
-function LiveCard({ runItem }) {
-  const item = runItem.items[0];
-  const [question] = displayQuestions(
-    runItem.items.map((entry) => entry.question),
-  );
-  const noun = runItem.unit === "spans" ? "span" : "trace";
-  const answered = runItem.answered || 0;
-  const since = runItem.createdAt
-    ? new Date(runItem.createdAt).toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-      })
-    : "";
-  const tip = `Answers every new ${noun} as it arrives · ${answered.toLocaleString()} since ${since}. Saved as an eval in Evals › Instant eval.`;
-  return (
-    <Box
-      component={RouterLink}
-      to={`/dashboard/tasks/${runItem.taskId}`}
-      aria-label={`Open the live question: ${question}`}
-      sx={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 0.5,
-        p: 1.5,
-        borderRadius: "8px",
-        border: "1px solid transparent",
-        borderBottomColor: "divider",
-        color: "inherit",
-        textDecoration: "none",
-        "&:hover": { borderColor: "border.hover" },
-        "&:focus-visible": {
-          outline: "2px solid",
-          outlineColor: "border.focus",
-          outlineOffset: 2,
-        },
-      }}
-    >
-      <Typography
-        variant="subtitle2"
-        title={item?.question}
-        sx={{
-          display: "-webkit-box",
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: "vertical",
-          overflow: "hidden",
-        }}
-      >
-        {question}
-      </Typography>
-      {item && runItem.counts?.[item.configId] && (
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Box sx={{ flex: 1, minWidth: 0 }}>
-            <SplitBar item={item} counts={runItem.counts[item.configId]} />
-          </Box>
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            sx={{ flexShrink: 0, fontVariantNumeric: "tabular-nums" }}
-          >
-            {topAnswer(item, runItem.counts[item.configId], true)}
-          </Typography>
-        </Stack>
-      )}
-      <Tooltip title={tip} arrow describeChild placement="right">
-        <Box component="span" sx={{ alignSelf: "flex-start" }}>
-          <StatusBadge
-            status="live"
-            variant="dot"
-            label={`Live · ${answered.toLocaleString()} answered`}
-          />
-        </Box>
-      </Tooltip>
-    </Box>
-  );
-}
-
-LiveCard.propTypes = { runItem: PropTypes.object.isRequired };
-
-/**
  * Past Instant eval runs of the project beside the open one, newest first and
  * grouped by day, with search and a collapse toggle.
  */
@@ -491,7 +410,6 @@ export default function AskRail({
   configsById,
   selectedId,
   selectedQuestion,
-  liveRuns,
   collapsed,
   onToggle,
   onNew,
@@ -524,13 +442,9 @@ export default function AskRail({
     return out;
   }, [history.runs]);
   // Inside the hub the questions answered live sit under "Always on", after
-  // Today's runs. A search narrows them too.
-  const needle = query.toLowerCase();
-  const asksIt = (entry) => entry.question.toLowerCase().includes(needle);
-  const live = (empty ? [] : liveRuns || []).filter(
-    (runItem) => !query || runItem.items.some(asksIt),
-  );
-  const liveAt = groups[0]?.name === "Today" ? 1 : 0;
+  // Today's runs and before older ones; first while none are listed.
+  const listed = !history.isLoading && !history.isError && groups.length > 0;
+  const liveAt = listed && groups[0].name === "Today" ? 1 : 0;
   // One day's runs under its heading; inside the hub each question asked in
   // one pass has its own card, opening the same run on that question.
   const renderGroup = (group) => (
@@ -577,31 +491,6 @@ export default function AskRail({
             );
           });
         })}
-      </Stack>
-    </Box>
-  );
-  const alwaysOn = live.length > 0 && (
-    <Box key="always-on">
-      <Tooltip
-        title="Answers every new trace as it arrives"
-        placement="right"
-        arrow
-        describeChild
-      >
-        <Typography
-          variant="s3"
-          color="text.secondary"
-          component="h2"
-          fontWeight="fontWeightMedium"
-          sx={{ display: "block", mb: 0.75, letterSpacing: "0.02em" }}
-        >
-          Always on
-        </Typography>
-      </Tooltip>
-      <Stack spacing={1}>
-        {live.map((runItem) => (
-          <LiveCard key={runItem.taskId} runItem={runItem} />
-        ))}
       </Stack>
     </Box>
   );
@@ -724,61 +613,70 @@ export default function AskRail({
       </Box>
 
       <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2, pb: 2 }}>
-        {history.isLoading ? (
-          <Stack spacing={1}>
-            {[0, 1, 2, 3].map((key) => (
-              <Skeleton key={key} variant="rounded" height={88} />
-            ))}
-          </Stack>
-        ) : history.isError && isNotFound(history.error) ? (
-          // The run's page says why; a retry won't bring the project back.
-          <Typography variant="body2" color="text.secondary">
-            No past questions to show.
-          </Typography>
-        ) : history.isError ? (
-          <Typography variant="body2" color="status.danger.fg">
-            Past questions couldn&apos;t be loaded.{" "}
-            <Link
-              component="button"
-              type="button"
-              onClick={() => history.refetch()}
-            >
-              Retry
-            </Link>
-          </Typography>
-        ) : groups.length || alwaysOn ? (
-          <Stack spacing={2}>
-            {groups.slice(0, liveAt).map(renderGroup)}
-            {alwaysOn}
-            {groups.slice(liveAt).map(renderGroup)}
-            {history.hasMore && (
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() => history.loadMore()}
-                disabled={history.isFetchingMore}
-                sx={{ alignSelf: "flex-start" }}
+        {/* The live group keeps one place in this Stack whatever History
+            shows, so it never remounts (losing its page) as History loads. */}
+        <Stack spacing={2}>
+          {groups.slice(0, liveAt).map(renderGroup)}
+          {/* Live questions: in the Insights hub only. */}
+          {inHub && !empty && (
+            <AskLiveGroup projectId={projectId} query={query} />
+          )}
+          {history.isLoading ? (
+            <Stack spacing={1}>
+              {[0, 1, 2, 3].map((key) => (
+                <Skeleton key={key} variant="rounded" height={88} />
+              ))}
+            </Stack>
+          ) : history.isError && isNotFound(history.error) ? (
+            // The run's page says why; a retry won't bring the project back.
+            <Typography variant="body2" color="text.secondary">
+              No past questions to show.
+            </Typography>
+          ) : history.isError ? (
+            <Typography variant="body2" color="status.danger.fg">
+              Past questions couldn&apos;t be loaded.{" "}
+              <Link
+                component="button"
+                type="button"
+                onClick={() => history.refetch()}
               >
-                {history.isFetchingMore ? "Loading…" : "Show older questions"}
-              </Button>
-            )}
-          </Stack>
-        ) : (
-          <EmptyState
-            variant="no-results"
-            icon={query ? "solar:magnifer-linear" : "solar:history-linear"}
-            title={
-              query ? `No past question matches “${query}”` : "No questions yet"
-            }
-            description={
-              query
-                ? undefined
-                : "Questions you ask are kept here with their answers."
-            }
-            onClearFilters={query ? () => setSearch("") : undefined}
-            sx={{ px: 0 }}
-          />
-        )}
+                Retry
+              </Link>
+            </Typography>
+          ) : groups.length ? (
+            <>
+              {groups.slice(liveAt).map(renderGroup)}
+              {history.hasMore && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => history.loadMore()}
+                  disabled={history.isFetchingMore}
+                  sx={{ alignSelf: "flex-start" }}
+                >
+                  {history.isFetchingMore ? "Loading…" : "Show older questions"}
+                </Button>
+              )}
+            </>
+          ) : (
+            <EmptyState
+              variant="no-results"
+              icon={query ? "solar:magnifer-linear" : "solar:history-linear"}
+              title={
+                query
+                  ? `No past question matches “${query}”`
+                  : "No questions yet"
+              }
+              description={
+                query
+                  ? undefined
+                  : "Questions you ask are kept here with their answers."
+              }
+              onClearFilters={query ? () => setSearch("") : undefined}
+              sx={{ px: 0 }}
+            />
+          )}
+        </Stack>
         {inHub && !query && (
           <Box sx={{ mt: 2 }}>
             <ChangeTemplate heading="Start from a template" />
@@ -795,8 +693,6 @@ AskRail.propTypes = {
   selectedId: PropTypes.string,
   // Inside the hub: the open run's question in focus, whose card is ringed.
   selectedQuestion: PropTypes.string,
-  // Inside the hub: the questions answered live, for "Always on".
-  liveRuns: PropTypes.array,
   collapsed: PropTypes.bool,
   onToggle: PropTypes.func.isRequired,
   onNew: PropTypes.func.isRequired,

@@ -12,6 +12,8 @@ import base64
 import json
 import os
 import subprocess
+import threading
+from typing import Any
 
 import structlog
 
@@ -22,6 +24,7 @@ from agentic_eval.core.embeddings.serving_client import (
 )
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage_client import storage_endpoint_address
 
 logger = structlog.get_logger(__name__)
 
@@ -40,17 +43,24 @@ _BROWSER_UA = (
 # reaching downstream consumers that inline the resulting data: URI.
 _REJECTED_CONTENT_TYPES = frozenset({"image/svg+xml"})
 
+_DEFAULT_FID_BATCH_SIZE = 32
+_FID_METRICS: dict[str, Any] = {}
+_FID_INFERENCE_LOCK = threading.Lock()
+
 
 def _fetch_url_bytes(url):
     """SSRF-guarded fetch. Returns (bytes, content_type) or None on any failure."""
     if not isinstance(url, str):
         return None
     stripped = url.strip()
-    if not stripped or not stripped.startswith(("http://", "https://")):
+    if not stripped or not stripped.lower().startswith(("http://", "https://")):
         return None
     try:
         response = safe_fetch(
-            stripped, method="GET", headers={"User-Agent": _BROWSER_UA}
+            stripped,
+            method="GET",
+            headers={"User-Agent": _BROWSER_UA},
+            refuse_address=storage_endpoint_address,
         )
         if response.status_code != 200:
             logger.warning(
@@ -173,6 +183,61 @@ def _resolve_fid_input(value):
     return resolved
 
 
+def _fid_batch_size():
+    """Return the configured FID batch size, falling back to a safe default."""
+    configured = os.getenv("FID_BATCH_SIZE")
+    if configured is None:
+        return _DEFAULT_FID_BATCH_SIZE
+    try:
+        batch_size = int(configured)
+    except ValueError:
+        logger.warning(
+            "fid_invalid_batch_size",
+            value=configured,
+            default=_DEFAULT_FID_BATCH_SIZE,
+        )
+        return _DEFAULT_FID_BATCH_SIZE
+    if batch_size < 1:
+        logger.warning(
+            "fid_invalid_batch_size",
+            value=configured,
+            default=_DEFAULT_FID_BATCH_SIZE,
+        )
+        return _DEFAULT_FID_BATCH_SIZE
+    return batch_size
+
+
+def _get_fid_metric(FrechetInceptionDistance, device):
+    """Reuse one FID feature extractor per concrete device."""
+    metric = _FID_METRICS.get(device)
+    if metric is None:
+        metric = FrechetInceptionDistance(feature=2048).to(device)
+        _FID_METRICS[device] = metric
+    return metric
+
+
+def _fid_device(torch):
+    """Return a stable cache key and placement target for the active device."""
+    if not torch.cuda.is_available():
+        return "cpu"
+    return f"cuda:{torch.cuda.current_device()}"
+
+
+def _update_fid_in_batches(
+    metric, images, real, batch_size, device, torch, image_to_tensor
+):
+    """Update a FID metric with batched CPU preprocessing and device transfers."""
+    update_count = 0
+    for start in range(0, len(images), batch_size):
+        tensors = [
+            image_to_tensor(image) for image in images[start : start + batch_size]
+        ]
+        batch = torch.cat(tensors, dim=0).to(device)
+        metric.update(batch, real=real)
+        update_count += 1
+    return update_count
+
+
 def register_preprocessor(eval_name):
     """Decorator to register a preprocessor for an eval type."""
 
@@ -284,6 +349,23 @@ def _preprocess_clip(inputs):
             resolved_images.append(resolved)
         image_list = resolved_images
 
+        resolved_texts = []
+        for txt in text_list:
+            if isinstance(txt, str) and txt.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                resolved_txt = _resolve_image_input_as_data_uri(txt)
+                if isinstance(
+                    resolved_txt, str
+                ) and resolved_txt.strip().lower().startswith(("http://", "https://")):
+                    raise ValueError(
+                        "Refused to forward unverified external URL to model serving"
+                    )
+                resolved_texts.append(resolved_txt)
+            else:
+                resolved_texts.append(txt)
+        text_list = resolved_texts
+
         # Both image and text go through the unified CLIP model
         # (`image_text_embedding` = openai/clip-vit-base-patch32). No
         # fallbacks: if image_text fails, refuse to silently substitute
@@ -326,7 +408,6 @@ def _preprocess_fid(inputs):
         return inputs
 
     try:
-        import numpy as np
         import torch
         from torchmetrics.image.fid import FrechetInceptionDistance
 
@@ -351,27 +432,37 @@ def _preprocess_fid(inputs):
             )
             return inputs
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = _fid_device(torch)
 
-        # Extract Inception features using FID metric's feature extractor
-        fid_metric = FrechetInceptionDistance(feature=2048).to(device)
-
-        # Get features for real images
-        for img in real_pil:
-            x = _pil_to_uint8_tensor(img).to(device)
-            fid_metric.update(x, real=True)
-
-        for img in fake_pil:
-            x = _pil_to_uint8_tensor(img).to(device)
-            fid_metric.update(x, real=False)
-
-        # Extract the raw features
-        real_features = fid_metric.real_features_sum.cpu().numpy()
-        fake_features = fid_metric.fake_features_sum.cpu().numpy()
-
-        # Actually, we need per-image features, not sums.
-        # Simpler approach: compute FID directly and pass the score
-        score = float(fid_metric.compute().detach().cpu())
+        # The metric owns mutable running statistics, so serialize each complete
+        # calculation while reusing its Inception feature extractor.
+        with _FID_INFERENCE_LOCK:
+            fid_metric = _get_fid_metric(FrechetInceptionDistance, device)
+            fid_metric.reset()
+            try:
+                with torch.inference_mode():
+                    batch_size = _fid_batch_size()
+                    real_updates = _update_fid_in_batches(
+                        fid_metric,
+                        real_pil,
+                        real=True,
+                        batch_size=batch_size,
+                        device=device,
+                        torch=torch,
+                        image_to_tensor=_pil_to_uint8_tensor,
+                    )
+                    fake_updates = _update_fid_in_batches(
+                        fid_metric,
+                        fake_pil,
+                        real=False,
+                        batch_size=batch_size,
+                        device=device,
+                        torch=torch,
+                        image_to_tensor=_pil_to_uint8_tensor,
+                    )
+                    score = float(fid_metric.compute().detach().cpu())
+            finally:
+                fid_metric.reset()
 
         # Pass pre-computed score as a feature
         inputs["_fid_precomputed_score"] = score
@@ -379,7 +470,11 @@ def _preprocess_fid(inputs):
         inputs["_fake_features"] = [[1.0]]
 
         logger.info(
-            f"FID preprocessing: {len(real_pil)} real, {len(fake_pil)} fake images, score={score:.3f}"
+            "fid_preprocessing_done",
+            real_images=len(real_pil),
+            fake_images=len(fake_pil),
+            batched_updates=real_updates + fake_updates,
+            score=round(score, 3),
         )
 
     except ImportError as e:
@@ -460,6 +555,7 @@ def _preprocess_dead_air_detection(inputs):
 
     try:
         import io
+
         import librosa
     except ImportError as e:
         logger.warning("dead_air_preprocess_librosa_missing", error=str(e))

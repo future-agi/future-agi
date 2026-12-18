@@ -5,7 +5,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
@@ -16,8 +15,9 @@ import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { EvidenceQuote } from "./Citation";
+import SideDrawer from "src/components/side-drawer";
 import { useCitedImage, useRunUnit } from "./insightsApi";
-import { citationOf, moreFromCategory } from "./insightsCitations";
+import { citedInCategory, citedLine, refForUnit } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
 import {
   evidenceRanges,
@@ -402,20 +402,35 @@ export default function ExamplePanel({ open, unitId, onClose }) {
   const loose = content ? unplacedEvidence(content, quotes) : quotes;
   const metrics = metricParts(data?.metrics, unit);
   // In the hub, as the design shows a cited example: its number, its ID,
-  // why the report picked it and more from its category.
-  const cited = inHub ? citationOf(report.refIndex, unitId) : null;
-  const categoryIds = [data?.category_id, data?.sub_category_id];
-  const more = inHub ? moreFromCategory(report, unitId, categoryIds) : [];
-  const unitTitle = noun.charAt(0).toUpperCase() + noun.slice(1);
+  // why the report picked it and more cited from its category.
+  const ref = inHub ? refForUnit(report.refIndex, unitId) : null;
+  const heading = ref !== null ? `Example #${ref}` : `Example ${noun}`;
+  // "Session ID", "Trace ID", "User ID".
+  const idLabel = `${noun.charAt(0).toUpperCase()}${noun.slice(1)} ID`;
+  const reason = inHub ? preview?.reason : "";
+  const topOf = (id) => {
+    const category = report.categoriesById?.get(id);
+    if (!category) return id;
+    return category.level === 2 ? category.parent_id : category.id;
+  };
+  const related =
+    inHub && data
+      ? citedInCategory(report.refIndex, report.previews, {
+          unitId,
+          categoryIds: [data.category_id, data.sub_category_id],
+          topOf,
+        })
+      : [];
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
+      overlay
       open={open}
       onClose={onClose}
       PaperProps={{
-        sx: { width: EXAMPLE_PANEL_WIDTH, maxWidth: "100vw" },
-        "aria-label": `Example ${noun}`,
+        sx: { width: EXAMPLE_PANEL_WIDTH },
+        "aria-label": heading,
       }}
     >
       <Stack sx={{ height: "100%" }}>
@@ -436,7 +451,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
             fontWeight="fontWeightMedium"
             sx={{ flex: 1 }}
           >
-            {cited ? `Example #${cited}` : `Example ${noun}`}
+            {heading}
           </Typography>
           <IconButton aria-label="Close example" onClick={onClose} size="small">
             <Iconify icon="solar:close-linear" width={18} />
@@ -520,10 +535,11 @@ export default function ExamplePanel({ open, unitId, onClose }) {
 
               {inHub && data.unit_id && (
                 <Box>
-                  <Label>{`${unitTitle} ID`}</Label>
+                  <Label>{idLabel}</Label>
                   <Typography
                     variant="s1"
                     component="p"
+                    data-testid="example-unit-id"
                     sx={{ fontFamily: MONO, overflowWrap: "anywhere" }}
                   >
                     {data.unit_id}
@@ -537,11 +553,11 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                 </Typography>
               )}
 
-              {inHub && preview?.reason && (
+              {reason && (
                 <Box>
                   <Label>Why it was picked</Label>
                   <Typography variant="body2" sx={{ typography: "s1_2" }}>
-                    {preview.reason}
+                    {reason}
                   </Typography>
                 </Box>
               )}
@@ -666,11 +682,13 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                 </Box>
               ) : null}
 
-              {more.length > 0 && (
-                <Box component="section" aria-label="More from this category">
+              {/* Last, as the design lists a cited example's other
+                  citations after its evidence. */}
+              {related.length > 0 && (
+                <Box component="nav" aria-label="More from this category">
                   <Label>More from this category</Label>
                   <Stack spacing={0.25}>
-                    {more.map((other) => (
+                    {related.map((other) => (
                       <ButtonBase
                         key={other.unitId}
                         onClick={() => report.openExample(other.unitId)}
@@ -707,7 +725,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
                           component="span"
                           sx={{ minWidth: 0, overflowWrap: "anywhere" }}
                         >
-                          {other.title}
+                          {citedLine(report.previews, other.unitId)}
                         </Typography>
                       </ButtonBase>
                     ))}
@@ -760,7 +778,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
           </Stack>
         )}
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

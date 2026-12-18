@@ -720,17 +720,6 @@ function focusOf(focus, questions) {
   return { question, answer: null, explicit };
 }
 
-/**
- * Patterns for the question in focus.
- *   {question, answer, labels, answered, matches, rate, tested, counted,
- *    patterns, isSample}
- * `answer` is the label tested, or null when every label of a category
- * question was (`labels`). `tested` is how many distinct comparisons were made
- * and `counted` how many the correction counted. Each pattern:
- * {key, label, dimension, text, where, when, filter, n, k, rate, restRate,
- *  delta, p, q}; `filter` selects the group's rows on the rows endpoint.
- * Pass the server's `summary`, or `records` to build one.
- */
 // The groups "too few to tell" counts: those a person would name.
 const CHANCE_DIMENSIONS = new Set([
   "day",
@@ -745,6 +734,21 @@ const CHANCE_DIMENSIONS = new Set([
   "attr",
 ]);
 
+/**
+ * Patterns for the question in focus.
+ *   {question, answer, labels, answered, matches, rate, tested, counted,
+ *    groupsChecked, unclear, chance, patterns, isSample}
+ * `answer` is the label tested, or null when every label of a category
+ * question was (`labels`). `tested` is how many distinct comparisons were made
+ * and `counted` how many the correction counted. `groupsChecked` is how many
+ * groups were compared, and `unclear` how many of them have a big enough gap
+ * that could still be chance; `chance` lists those ({key, label, dimension,
+ * where, n}, widest gap first). Each pattern:
+ * {key, label, dimension, text, where, when, filter, n, k, rate, restRate,
+ *  overallRate, delta, p, q}; `filter` selects the group's rows on the rows
+ *  endpoint, and `overallRate` is the label's share across the run.
+ * Pass the server's `summary`, or `records` to build one.
+ */
 export function findPatterns({
   summary: given,
   records,
@@ -771,6 +775,8 @@ export function findPatterns({
     rate: null,
     tested: 0,
     counted: 0,
+    groupsChecked: 0,
+    unclear: 0,
     patterns: [],
     more: [],
     chance: [],
@@ -919,34 +925,60 @@ export function findPatterns({
     t.q = qs[i];
   });
   let passing = tests.filter((t) => t.q < Q_MAX && passesEffect(t));
-  // Groups whose gap is big enough to matter but could still be chance: too
-  // few rows to tell. Counted beside the callouts, widest gap first, so a
-  // larger run can settle them. Only groups a person would name (a day, a
-  // weekday, a time of day, a model, a turn count, errors, another answer),
-  // each once: overlapping stretches of a day, a model since each day and
-  // users picked for their extremes would count one gap many times.
+  // The groups compared, whatever the answers (a run where every row gave
+  // the same answer still has them; a partition split in two is one
+  // comparison).
+  const halves = new Map();
+  groups.forEach((g) => {
+    if (PARTITIONS.has(g.dimension))
+      halves.set(g.partition, [...(halves.get(g.partition) || []), g]);
+  });
+  const splitInTwo = [...halves.values()].filter(
+    (list) =>
+      list.length === 2 && list[0].answered + list[1].answered === total,
+  ).length;
+  const groupsChecked = groups.length - splitInTwo;
+  // Groups whose gap is as big as a callout's but could still be chance: too
+  // few rows to tell, where a larger run would. Counted beside the callouts,
+  // widest gap first, leaving out any that stands out for another answer.
+  // Only groups a person would name (a day, a weekday, a time of day, a
+  // model, a turn count, errors, another answer), each once: overlapping
+  // stretches of a day, a model since each day and users picked for their
+  // extremes would count one gap many times. A stretch holding all of its
+  // day's rows is that day.
+  const significant = new Set(passing.map((t) => t.group.key));
+  const dayByCells = new Map(
+    all.filter((g) => g.dimension === "day").map((g) => [g.cells, g]),
+  );
+  const namedGroup = (g) =>
+    (g.dimension === "window" && dayByCells.get(g.cells)) || g;
   const chanceSeen = new Set();
   const chance = tests
     .filter(
       (t) =>
         t.q >= Q_MAX &&
         passesEffect(t) &&
-        CHANCE_DIMENSIONS.has(t.group.dimension),
+        !significant.has(t.group.key) &&
+        CHANCE_DIMENSIONS.has(namedGroup(t.group).dimension),
     )
     .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
     .filter((t) => {
-      const key = t.group.where;
+      const key = namedGroup(t.group).where;
       if (chanceSeen.has(key)) return false;
       chanceSeen.add(key);
       return true;
     })
-    .map((t) => ({
-      key: `${t.label}|${t.group.key}`,
-      label: t.label,
-      dimension: t.group.dimension,
-      where: t.group.where,
-      n: t.n,
-    }));
+    .map((t) => {
+      const group = namedGroup(t.group);
+      return {
+        key: `${t.label}|${group.key}`,
+        label: t.label,
+        dimension: group.dimension,
+        where: group.where,
+        n: t.n,
+      };
+    });
+  const unclear = chance.length;
 
   const sameLabel = (a, b) => a.label === b.label;
   // Within a partition, groups where the answer is more common imply the
@@ -1201,6 +1233,8 @@ export function findPatterns({
       k: t.k,
       rate: t.rate,
       restRate: t.restRate,
+      // The answer's share across the whole run.
+      overallRate: (run.byLabel.get(t.label) || 0) / total,
       delta: t.delta,
       p: t.p,
       q: t.q,
@@ -1209,7 +1243,29 @@ export function findPatterns({
   const patterns = shown.map(toPattern);
   // Everything else that passed, strongest first.
   const more = rest.map(toPattern);
-  return { ...base, tested: tests.length, counted, patterns, more, chance };
+  return {
+    ...base,
+    tested: tests.length,
+    counted,
+    groupsChecked,
+    unclear,
+    patterns,
+    more,
+    chance,
+  };
+}
+
+/**
+ * The 95% margin of error of a group's share by chance alone, for a group of
+ * `n` rows and the answer's share across the run (`overall`):
+ * 1.96 × √(p(1 − p) / n), with p the overall share held within 1–99%. The
+ * group's own share is not used, so a group at 0% or 100% does not look
+ * surer than it is. A share (0.07 is ±7 points), or null for no rows.
+ */
+export function marginOfError(n, overall) {
+  if (!n || overall == null) return null;
+  const p = Math.min(0.99, Math.max(0.01, overall));
+  return 1.96 * Math.sqrt((p * (1 - p)) / n);
 }
 
 /**

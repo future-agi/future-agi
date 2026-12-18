@@ -1,7 +1,6 @@
 import React from "react";
 import {
   Box,
-  Drawer,
   Typography,
   Chip,
   useTheme,
@@ -9,7 +8,7 @@ import {
   Tab,
   Skeleton,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -252,7 +251,6 @@ const TracesDrawer = ({
   const isNextLoading = isNavigationLoading && navigationDirection === "next";
   const isPrevLoading = isNavigationLoading && navigationDirection === "prev";
 
-  const covered = useDrawerCovered(open);
 
   React.useEffect(() => {
     if (!isFetching && navigationDirection) {
@@ -261,18 +259,18 @@ const TracesDrawer = ({
   }, [isFetching, navigationDirection]);
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       open={open}
       onClose={handleClose}
       BackdropProps={{ invisible: true }}
       sx={{
-        ...coveredDrawerSx(covered),
         width: "97.5vw",
         flexShrink: 0,
-        "& .MuiDrawer-paper": {
+      }}
+      PaperProps={{
+        sx: {
           width: "97.5vw",
-          backgroundColor: "background.paper",
           padding: 2,
         },
       }}
@@ -570,7 +568,7 @@ const TracesDrawer = ({
           </Box>
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

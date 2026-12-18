@@ -6,7 +6,8 @@ import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { AskHeatmap, AskPatterns, AskTimeline } from "../index";
-import { marginPoints, pointsText } from "../askAnswers";
+import { pointsText } from "../askAnswers";
+import { marginOfError } from "../askStats";
 import { summarizeRecords } from "../askSummary";
 import { QUESTIONS, RESOLVED, syntheticRun } from "./fixtures/syntheticRun";
 
@@ -180,16 +181,16 @@ describe("the heatmap inside the hub", () => {
 
 describe("the timeline legend inside the hub", () => {
   it("rings the problem answer and moves its hint into tooltips", async () => {
-    renderViz(AskTimeline, { hub: true });
+    renderViz(AskTimeline, { hub: true, problemAnswer: "No" });
     const card = screen.getByRole("region", { name: "Timeline of answers" });
     expect(within(card).queryByText("Click an answer to focus it.")).toBeNull();
     const no = within(card).getByRole("button", { name: /^No/ });
-    expect(no.querySelector('[data-problem="true"]')).not.toBeNull();
+    expect(no).toHaveAttribute("data-problem", "true");
     const yes = within(card).getByRole("button", { name: /^Yes/ });
-    expect(yes.querySelector('[data-problem="true"]')).toBeNull();
+    expect(yes).not.toHaveAttribute("data-problem");
     fireEvent.mouseOver(no);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
-      "Problem answer: the one you want less of. Click to focus “No”",
+      "Problem answer: the one you want less of. Click to focus it",
     );
   });
 
@@ -200,9 +201,9 @@ describe("the timeline legend inside the hub", () => {
     });
     let card = screen.getByRole("region", { name: "Timeline of answers" });
     const yes = within(card).getByRole("button", { name: /^Yes/ });
-    expect(yes.querySelector('[data-problem="true"]')).not.toBeNull();
+    expect(yes).toHaveAttribute("data-problem", "true");
     const no = within(card).getByRole("button", { name: /^No/ });
-    expect(no.querySelector('[data-problem="true"]')).toBeNull();
+    expect(no).not.toHaveAttribute("data-problem");
     unmount();
     renderViz(AskTimeline, { hub: true, problemAnswer: null });
     card = screen.getByRole("region", { name: "Timeline of answers" });
@@ -221,8 +222,9 @@ describe("the timeline legend inside the hub", () => {
 
 describe("what stands out inside the hub", () => {
   it("measures a margin and a gap in points", () => {
-    expect(marginPoints(0.5, 100)).toBeCloseTo(9.8, 1);
-    expect(marginPoints(0.5, 0)).toBe(0);
+    // A share: 0.098 is ±9.8 points.
+    expect(marginOfError(100, 0.5)).toBeCloseTo(0.098, 3);
+    expect(marginOfError(0, 0.5)).toBeNull();
     expect(pointsText(0.123)).toBe("+12");
     expect(pointsText(-0.08)).toBe("−8");
   });
@@ -237,7 +239,7 @@ describe("what stands out inside the hub", () => {
     const rows = within(list).getAllByRole("button");
     expect(rows.length).toBeGreaterThan(0);
     expect(rows[0]).toHaveTextContent(/\d+% No · \d+ of \d+/);
-    expect(rows[0].querySelector("[data-tone]")).not.toBeNull();
+    expect(rows[0].querySelector("[data-delta]")).not.toBeNull();
     expect(rows[0].querySelector("[data-overall-tick]")).not.toBeNull();
     expect(within(card).getByLabelText(/^All: \d+% No$/)).toBeInTheDocument();
     expect(within(card).queryByText(/^Each holds after correcting/)).toBeNull();
@@ -284,8 +286,8 @@ describe("what stands out inside the hub", () => {
     const list = await within(card).findByRole("list", {
       name: "Strongest patterns",
     });
-    const tones = [...list.querySelectorAll("[data-tone]")].map(
-      (chip) => chip.dataset.tone,
+    const tones = [...list.querySelectorAll("[data-delta]")].map(
+      (chip) => chip.dataset.delta,
     );
     expect(tones.length).toBeGreaterThan(0);
     expect(new Set(tones)).toEqual(new Set(["flat"]));

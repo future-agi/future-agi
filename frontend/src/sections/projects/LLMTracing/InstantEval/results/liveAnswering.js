@@ -1,21 +1,21 @@
-import axios, { endpoints } from "src/utils/axios";
 import { isUUID } from "src/utils/utils";
 import {
-  createSessionTask,
-  findSessionTask,
-} from "src/sections/topics/explore/topic/sessionTasks";
-import {
+  LiveTaskUnchecked,
+  OTHERS_ANNOTATIONS,
   createContinuousTask,
   findContinuousTask,
-  namedItems,
+  resumeLiveTask,
+  stopLiveTask,
 } from "../useInstantEval";
 
 /**
  * The hub's Keep answering (ask.js:761-767): the run's questions become a
  * live eval that answers every new trace, span or session matching the
- * run's filters. A matching task already saved is used again, and turned
- * back on if it was paused. The task's id, or undefined when the create
- * could not be confirmed.
+ * run's filters. A matching task already saved is used again, one already
+ * answering first, and turned back on if it was paused. `userId` is whose
+ * "My annotations" the filters mean (the run's starter): the server binds a
+ * new task's to whoever saves it, so only they save one. The task's id, or
+ * undefined when the create could not be confirmed.
  */
 export async function keepAnswering({
   projectId,
@@ -23,53 +23,39 @@ export async function keepAnswering({
   items,
   scopeFilters,
   userId,
+  signedInId,
 }) {
-  const sessions = unit === "sessions";
-  // A session watch lists its questions by their evaluators' names.
-  const asked = sessions
-    ? (await namedItems(projectId, items)).map((item) => ({
-        ...item,
-        unit: "sessions",
-      }))
-    : items;
-  const existing = sessions
-    ? await findSessionTask({
-        projectId,
-        items: asked,
-        scopeFilters,
-        userId,
-      })
-    : await findContinuousTask({
-        projectId,
-        items,
-        scopeFilters,
-        unit,
-        userId,
-      });
+  const existing = await findContinuousTask({
+    projectId,
+    items,
+    scopeFilters,
+    unit,
+    userId,
+    preferActive: true,
+  });
   let taskId = existing?.id;
   let paused = existing?.status === "paused";
-  if (!existing && sessions) {
-    const created = await createSessionTask({
-      projectId,
-      items: asked,
-      scopeFilters,
-      userId,
-    });
-    taskId = created?.id;
-    paused = created?.matchedStatus === "paused";
-  } else if (!existing) {
-    taskId = await createContinuousTask({
+  if (!existing) {
+    const othersAnnotations =
+      String(userId ?? "") !== String(signedInId ?? "") &&
+      (scopeFilters || []).some((item) => item?.column_id === "my_annotations");
+    if (othersAnnotations) throw new LiveTaskUnchecked(OTHERS_ANNOTATIONS);
+    // A session task the server already has is handed back, not saved
+    // twice; a paused one is turned back on below.
+    const created = await createContinuousTask({
       projectId,
       items,
       scopeFilters,
       unit,
+      userId,
     });
+    taskId = created?.id;
+    paused = created?.matchedStatus === "paused";
   }
   if (typeof taskId !== "string" || !isUUID(taskId)) return undefined;
-  if (paused) await axios.post(endpoints.project.resumeEvalTask(taskId), {});
+  if (paused) await resumeLiveTask(taskId);
   return taskId;
 }
 
 /** "Stop answering new sessions": the live task is paused, its answers kept. */
-export const stopAnswering = (taskId) =>
-  axios.post(endpoints.project.pauseEvalTask(taskId), {});
+export const stopAnswering = (taskId) => stopLiveTask(taskId);

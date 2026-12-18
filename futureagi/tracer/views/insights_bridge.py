@@ -306,6 +306,7 @@ def _readable_run(request, run_id):
             organization=organization,
             deleted=False,
             project__deleted=False,
+            test_execution__isnull=True,
         )
         .select_related("project")
         .first()
