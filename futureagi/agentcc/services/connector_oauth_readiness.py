@@ -1,4 +1,4 @@
-"""Platform OAuth client registry for pre-registered connector vendors.
+"""Platform OAuth client readiness helpers for pre-registered connector vendors.
 
 Platform clients are loaded from:
 1. A JSON or YAML file pointed to by ``AGENTCC_CONNECTOR_CLIENTS_FILE``.
@@ -188,7 +188,9 @@ def _load_file_clients(path_str: str) -> dict[str, PlatformOAuthClient]:
 
     if not isinstance(parsed, Mapping):
         return {}
-    entries = parsed.get("clients") if isinstance(parsed.get("clients"), Mapping) else parsed
+    entries = (
+        parsed.get("clients") if isinstance(parsed.get("clients"), Mapping) else parsed
+    )
     if not isinstance(entries, Mapping):
         return {}
 

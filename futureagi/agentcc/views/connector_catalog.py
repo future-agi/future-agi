@@ -53,7 +53,9 @@ from agentcc.services.connector_catalog_filter import (
     resolve_app_alias,
     search_and_paginate_catalog,
 )
-from agentcc.services.connector_oauth_clients import installed_client_groups_fingerprint
+from agentcc.services.connector_oauth_readiness import (
+    installed_client_groups_fingerprint,
+)
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request

@@ -862,7 +862,7 @@ export function heldBadgeLabel(app) {
     return "Requires connectors runtime";
   }
   if (isOAuthNotBuiltApp(app)) {
-    return "API key only";
+    return "Not available yet";
   }
   return "Not available in this release";
 }

@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from agentcc.mcp_features import k2_apps_enabled, upstream_oauth_enabled
-from agentcc.services.connector_oauth_clients import (
+from agentcc.services.connector_oauth_readiness import (
     K2_PILOT_APPS,
     platform_client_installed,
     provider_client_group,
@@ -333,7 +333,11 @@ def _credential_plan(
     )
     has_platform_client = bool(group and checker(group))
     resolved_app = (
-        str(app_id or (provider.get("app") if isinstance(provider, Mapping) else "") or "")
+        str(
+            app_id
+            or (provider.get("app") if isinstance(provider, Mapping) else "")
+            or ""
+        )
         .strip()
         .lower()
     )
@@ -351,7 +355,7 @@ def _credential_plan(
             "platform_client_installed": has_platform_client,
             "k2_pilot": resolved_app in K2_PILOT_APPS,
             "k2_apps_enabled": k2_on,
-            "api_key_only": True,
+            "api_key_only": False,
         }
 
     upstream_on = (
@@ -500,10 +504,10 @@ def filter_app_providers(
             result["status"] = "coming_soon"
             result["default_provider"] = None
             result["unavailable_reason"] = OAUTH_NOT_BUILT_REASON
-            result["auth_mode"] = "api_key"
+            result["auth_mode"] = "oauth"
             result["oauth_readiness"] = "oauth_not_built"
-            result["api_key_only"] = True
-            result["auth_label"] = "API key only"
+            result["api_key_only"] = False
+            result["auth_label"] = "Not available yet"
         elif rest_runtime_configured is False and all(
             is_rest_provider(p) for p in ranked
         ):

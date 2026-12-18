@@ -94,3 +94,8 @@ def oauth_feature_flags() -> dict[str, bool]:
         "client_oauth": client_oauth_enabled(),
         "k2_apps": k2_apps_enabled(),
     }
+
+
+def enabled(name: str, *, default: bool | None = None) -> bool:
+    """Alias for ``feature_enabled``."""
+    return feature_enabled(name, default=default)

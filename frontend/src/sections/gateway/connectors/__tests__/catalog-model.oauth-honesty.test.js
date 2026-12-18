@@ -36,16 +36,16 @@ describe("Connector OAuth honesty and API key only labels", () => {
     }
   });
 
-  it("labels oauth_not_built REST OAuth2 apps as API key only and excludes them from OAuth filters", () => {
+  it("keeps oauth_not_built REST OAuth2 apps without API key neutral and excludes them from OAuth filters", () => {
     const quickbooks = {
       id: "quickbooks",
       name: "QuickBooks",
       status: APP_STATUS.COMING_SOON,
-      auth_mode: "api_key",
+      auth_mode: "oauth",
       oauth_readiness: "oauth_not_built",
       unavailable_reason: "oauth_not_built",
-      api_key_only: true,
-      auth_label: "API key only",
+      api_key_only: false,
+      auth_label: "Not available yet",
       providers: [
         {
           id: "futureagi-rest",
@@ -56,7 +56,7 @@ describe("Connector OAuth honesty and API key only labels", () => {
       ],
     };
 
-    expect(heldBadgeLabel(quickbooks)).toBe("API key only");
+    expect(heldBadgeLabel(quickbooks)).toBe("Not available yet");
     expect(isOAuthApp(quickbooks)).toBe(false);
     expect(isByoOAuthApp(quickbooks)).toBe(false);
     expect(filterApps([quickbooks], { view: "all", auth: "oauth" })).toEqual([]);

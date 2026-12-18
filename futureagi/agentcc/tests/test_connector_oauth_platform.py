@@ -9,7 +9,7 @@ from unittest.mock import patch
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from agentcc import mcp_features
-from agentcc.services import connector_oauth_clients
+from agentcc.services import connector_oauth_readiness
 from agentcc.services.connector_catalog_filter import (
     OAUTH_NOT_BUILT,
     OAUTH_NOT_BUILT_REASON,
@@ -27,7 +27,7 @@ from agentcc.views.connector_catalog import (
 
 def _clear_platform_oauth_env(monkeypatch):
     monkeypatch.delenv("AGENTCC_CONNECTOR_CLIENTS_FILE", raising=False)
-    for key in list(connector_oauth_clients.os.environ):
+    for key in list(connector_oauth_readiness.os.environ):
         if key.startswith("AGENTCC_CONNECTOR_CLIENT_"):
             monkeypatch.delenv(key, raising=False)
 
@@ -73,9 +73,9 @@ def test_mcp_features_hosted_vs_self_hosted_defaults(monkeypatch):
 
 def test_platform_oauth_clients_from_file_and_env(monkeypatch, tmp_path):
     _clear_platform_oauth_env(monkeypatch)
-    assert connector_oauth_clients.load_platform_clients() == {}
-    assert connector_oauth_clients.platform_client_installed("github") is False
-    missing_initial = connector_oauth_clients.missing_preregistered_clients()
+    assert connector_oauth_readiness.load_platform_clients() == {}
+    assert connector_oauth_readiness.platform_client_installed("github") is False
+    missing_initial = connector_oauth_readiness.missing_preregistered_clients()
     assert "github" in missing_initial
     assert "slack" in missing_initial
     assert "gmail" in missing_initial
@@ -105,15 +105,15 @@ def test_platform_oauth_clients_from_file_and_env(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_ID", "gh-env-id")
     monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_GITHUB_SECRET", "gh-env-secret")
 
-    loaded = connector_oauth_clients.load_platform_clients()
+    loaded = connector_oauth_readiness.load_platform_clients()
     assert set(loaded.keys()) == {"github", "google", "slack"}
     assert loaded["github"].client_id == "gh-env-id"
     assert loaded["github"].source == "env"
     assert "gh-env-secret" not in repr(loaded["github"])
-    assert connector_oauth_clients.platform_client_installed("slack") is True
-    assert connector_oauth_clients.platform_client_installed("incomplete") is False
+    assert connector_oauth_readiness.platform_client_installed("slack") is True
+    assert connector_oauth_readiness.platform_client_installed("incomplete") is False
 
-    missing_after = connector_oauth_clients.missing_preregistered_clients()
+    missing_after = connector_oauth_readiness.missing_preregistered_clients()
     assert "github" not in missing_after
     assert "slack" not in missing_after
     assert "gmail" not in missing_after
@@ -133,7 +133,7 @@ def test_credential_plan_for_rest_preregistered_dcr_and_api_key(monkeypatch):
     assert plan["reason"] == OAUTH_NOT_BUILT
     assert plan["oauth_readiness"] == "oauth_not_built"
     assert plan["served"] is False
-    assert plan["api_key_only"] is True
+    assert plan["api_key_only"] is False
 
     prereg = {
         "id": "remote",
@@ -192,7 +192,9 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
     for app in apps:
         for prov in app.get("providers") or []:
             auth = prov.get("auth") or {}
-            kind = str(auth.get("kind") if isinstance(auth, dict) else auth or "").lower()
+            kind = str(
+                auth.get("kind") if isinstance(auth, dict) else auth or ""
+            ).lower()
             if kind in ("oauth", "oauth2", "mcp_oauth"):
                 readiness = classify_oauth_readiness(prov)
                 if is_rest_provider(prov):
@@ -200,7 +202,7 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
                     assert readiness == "oauth_not_built", (
                         f"REST OAuth2 provider {app[id]}/{prov.get(id)} must never be {readiness}"
                     )
-                elif connector_oauth_clients.requires_preregistered_client(prov):
+                elif connector_oauth_readiness.requires_preregistered_client(prov):
                     prereg_only_count += 1
                     assert readiness == "own_app_required", (
                         f"Unregistered preregistered provider {app[id]}/{prov.get(id)} must be own_app_required, got {readiness}"
@@ -220,7 +222,7 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
         prereg_provs = [
             p
             for p in app["providers"]
-            if connector_oauth_clients.requires_preregistered_client(p)
+            if connector_oauth_readiness.requires_preregistered_client(p)
             and not is_rest_provider(p)
         ]
         assert prereg_provs, f"Expected preregistered provider on {app_id}"
@@ -243,11 +245,14 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
         assert app.get("api_key_only") is True
         assert app.get("auth_label") == "API key only"
 
-    # REST OAuth2-only apps (e.g. quickbooks) are labeled API key only and never in auth_mode=oauth.
+    # REST OAuth2-only apps with no API key provider (e.g. quickbooks) stay neutral and never appear in auth_mode=oauth.
     quickbooks = by_id["quickbooks"]
+    assert quickbooks["status"] == "coming_soon"
+    assert quickbooks["auth_mode"] == "oauth"
     assert quickbooks["oauth_readiness"] == "oauth_not_built"
     assert quickbooks["unavailable_reason"] == OAUTH_NOT_BUILT_REASON
-    assert quickbooks.get("auth_label") == "API key only"
+    assert quickbooks.get("api_key_only") is False
+    assert quickbooks.get("auth_label") == "Not available yet"
 
     oauth_filtered = search_and_paginate_catalog(apps, auth_mode="oauth", limit=200)
     assert oauth_filtered["count"] > 0
