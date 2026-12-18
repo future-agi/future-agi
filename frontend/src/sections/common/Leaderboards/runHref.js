@@ -32,3 +32,38 @@ export function runTip(r) {
     ? `${head} · uploaded ${fmtTimeRelative(r.created_at)}`
     : head;
 }
+
+/**
+ * Build a side-by-side comparison link for two leaderboard runs, preserving
+ * both run identities, the selected metric context, and the `from` return path.
+ * Supports both experiment-scoped and dataset-scoped leaderboard variants.
+ */
+export function compareRunsHref(runA, runB, { metric, from } = {}) {
+  if (!runA?.run_id || !runB?.run_id) return null;
+  const runIds = [String(runA.run_id), String(runB.run_id)];
+  const params = new URLSearchParams();
+  params.set("runs", runIds.join(","));
+  if (metric) params.set("metric", String(metric));
+  if (from?.startsWith("/dashboard/")) {
+    params.set("from", from);
+  }
+  const sameExperiment =
+    Boolean(runA.experiment_id) && runA.experiment_id === runB.experiment_id;
+  if (sameExperiment) {
+    return `/dashboard/develop/experiment/${encodeURIComponent(
+      runA.experiment_id,
+    )}/data?${params.toString()}`;
+  }
+  const datasetId = runA.dataset_id || runB.dataset_id;
+  if (datasetId) {
+    return `/dashboard/develop/${encodeURIComponent(
+      datasetId,
+    )}/compare/data?${params.toString()}`;
+  }
+  if (runA.experiment_id) {
+    return `/dashboard/develop/experiment/${encodeURIComponent(
+      runA.experiment_id,
+    )}/data?${params.toString()}`;
+  }
+  return null;
+}

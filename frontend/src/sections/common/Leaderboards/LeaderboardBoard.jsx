@@ -44,6 +44,9 @@ import LeaderboardTable from "./LeaderboardTable";
 import { BestLegend, EditDatasetsButton } from "./BoardParts";
 import { useHiddenDatasetNames } from "./seenDatasets";
 import LeaderboardRunDrawer from "./LeaderboardRunDrawer";
+import LeaderboardProvenance from "./LeaderboardProvenance";
+import { downloadLeaderboardCsv } from "./leaderboardExport";
+import { compareRunsHref } from "./runHref";
 import { shareLinkOf } from "src/sections/experiment-detail/results/shareLink";
 import { metricTitle } from "./metricDisplay";
 import {
@@ -100,6 +103,7 @@ export default function LeaderboardBoard({ id }) {
   };
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [openRunId, setOpenRunId] = useState(null);
+  const [selectedRunIds, setSelectedRunIds] = useState([]);
   const [menuAnchor, setMenuAnchor] = useState(null);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -218,6 +222,26 @@ export default function LeaderboardBoard({ id }) {
   }
 
   const def = board.definition;
+  const eligibleRows = board.rows ?? [];
+  const eligibleIdSet = new Set(eligibleRows.map((r) => r.run_id));
+  const activeSelectedIds = selectedRunIds
+    .filter((rid) => eligibleIdSet.has(rid))
+    .slice(0, 2);
+  const selectedRuns = activeSelectedIds
+    .map((rid) => eligibleRows.find((r) => r.run_id === rid))
+    .filter(Boolean);
+  const toggleSelectRun = (runId) => {
+    setSelectedRunIds((prev) => {
+      const cleaned = prev.filter((rid) => eligibleIdSet.has(rid));
+      if (cleaned.includes(runId)) {
+        return cleaned.filter((rid) => rid !== runId);
+      }
+      if (cleaned.length >= 2) return cleaned;
+      return [...cleaned, runId];
+    });
+  };
+  const currentView = viewFromParams(board.columns, params);
+  const activeMetricKey = currentView?.column ?? def.sort?.column;
   const openRun = openRunId
     ? [...board.rows, ...(board.unranked ?? [])].find(
         (r) => r.run_id === openRunId,
@@ -468,6 +492,24 @@ export default function LeaderboardBoard({ id }) {
             onClose={() => setMenuAnchor(null)}
           >
             <MenuItem
+              data-testid="leaderboard-export-csv"
+              disabled={!eligibleRows.length}
+              onClick={() => {
+                setMenuAnchor(null);
+                const { rowCount } = downloadLeaderboardCsv(board, {
+                  view: currentView,
+                });
+                boardToast(
+                  `Exported ${rowCount} ranked ${rowCount === 1 ? "run" : "runs"} to CSV`,
+                );
+              }}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText>Export CSV</ListItemText>
+            </MenuItem>
+            <MenuItem
               data-testid="leaderboard-delete"
               onClick={() => {
                 setMenuAnchor(null);
@@ -537,9 +579,68 @@ export default function LeaderboardBoard({ id }) {
       >
         {countsText}
       </Typography>
+      <LeaderboardProvenance
+        variant="board"
+        sortColumn={
+          (board.columns ?? []).find((c) => c.key === activeMetricKey) ?? null
+        }
+      />
+      {selectedRuns.length > 0 && (
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          flexWrap="wrap"
+          gap={1}
+          data-testid="leaderboard-compare-bar"
+          sx={{
+            px: 1.5,
+            py: 1,
+            borderRadius: 1,
+            border: 1,
+            borderColor: "primary.main",
+            bgcolor: "action.selected",
+          }}
+        >
+          <Typography typography="s1" color="text.primary">
+            {selectedRuns.length === 2
+              ? `Comparing ${selectedRuns[0].name || selectedRuns[0].label} vs ${selectedRuns[1].name || selectedRuns[1].label}`
+              : `${selectedRuns[0].name || selectedRuns[0].label} selected — select 1 more eligible run to compare`}
+          </Typography>
+          <Stack direction="row" gap={1} alignItems="center">
+            {selectedRuns.length === 2 && (
+              <Button
+                component={RouterLink}
+                to={
+                  compareRunsHref(selectedRuns[0], selectedRuns[1], {
+                    metric: activeMetricKey,
+                    from: `${pathname}${search}`,
+                  }) || "#"
+                }
+                size="small"
+                variant="contained"
+                data-testid="leaderboard-compare-launch"
+              >
+                Compare 2 runs
+              </Button>
+            )}
+            <Button
+              size="small"
+              variant="outlined"
+              data-testid="leaderboard-compare-clear"
+              onClick={() => setSelectedRunIds([])}
+            >
+              Clear
+            </Button>
+          </Stack>
+        </Stack>
+      )}
       <LeaderboardTable
         board={board}
         tagsByName={tagsByName}
+        selectedRunIds={activeSelectedIds}
+        onToggleSelectRun={toggleSelectRun}
+        compareFrom={`${pathname}${search}`}
         onOpenRun={(run) => {
           dismissBoardToasts();
           setOpenRunId(run.run_id);

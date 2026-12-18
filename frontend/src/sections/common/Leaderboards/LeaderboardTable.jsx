@@ -1,13 +1,16 @@
 // W5-5 (W5-SCOPE §7 C2): one leaderboard's ranked rows. Every number is the
 // server's (R1 aggregates through the leaderboard rule); this only formats.
-import React from "react";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import { visuallyHidden } from "@mui/utils";
 import {
   Box,
   Button,
+  Checkbox,
   Link,
+  Menu,
+  MenuItem,
   Stack,
   Table,
   TableBody,
@@ -32,7 +35,7 @@ import {
 import TagChips from "src/sections/common/Tags/TagChips";
 import LeaderboardCards from "./LeaderboardCards";
 import useIsPhone from "./useIsPhone";
-import { experimentHref, runLinkClick, runTip } from "./runHref";
+import { compareRunsHref, experimentHref, runLinkClick, runTip } from "./runHref";
 import {
   isCustomView,
   orderRowsByView,
@@ -110,8 +113,15 @@ function BoardRow({
   testId,
   showDataset,
   muted = false,
+  selected = false,
+  selectionFull = false,
+  onToggleSelectRun,
+  otherRuns,
+  compareMetric,
+  compareFrom,
 }) {
   const { model, prompt } = splitRunName(r.name);
+  const [compareAnchor, setCompareAnchor] = useState(null);
   return (
     <TableRow
       key={r.run_id}
@@ -128,7 +138,20 @@ function BoardRow({
         <RankBadge rank={r.rank} />
       </TableCell>
       <TableCell>
-        <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+        <Stack direction="row" alignItems="center" gap={0.75} flexWrap="wrap">
+          {!muted && onToggleSelectRun && (
+            <Checkbox
+              size="small"
+              checked={Boolean(selected)}
+              disabled={!selected && Boolean(selectionFull)}
+              onChange={() => onToggleSelectRun(r.run_id)}
+              inputProps={{
+                "aria-label": `Select ${model || r.name} for comparison`,
+              }}
+              data-testid={`leaderboard-select-${r.run_id}`}
+              sx={{ p: 0.25 }}
+            />
+          )}
           <Tooltip title={runTip(r)} describeChild>
             <Link
               component={RouterLink}
@@ -141,6 +164,42 @@ function BoardRow({
               {model || r.name}
             </Link>
           </Tooltip>
+          {!muted && (otherRuns ?? []).length > 0 && (
+            <>
+              <Button
+                size="small"
+                variant="text"
+                data-testid={`leaderboard-compare-row-${r.run_id}`}
+                onClick={(e) => setCompareAnchor(e.currentTarget)}
+                sx={{ minWidth: 0, px: 0.5, py: 0, typography: "s3" }}
+              >
+                Compare
+              </Button>
+              <Menu
+                anchorEl={compareAnchor}
+                open={Boolean(compareAnchor)}
+                onClose={() => setCompareAnchor(null)}
+              >
+                {otherRuns.map((peer) => {
+                  const href = compareRunsHref(r, peer, {
+                    metric: compareMetric,
+                    from: compareFrom,
+                  });
+                  return (
+                    <MenuItem
+                      key={peer.run_id}
+                      component={RouterLink}
+                      to={href || "#"}
+                      onClick={() => setCompareAnchor(null)}
+                      data-testid={`leaderboard-compare-target-${r.run_id}-${peer.run_id}`}
+                    >
+                      {`vs ${peer.name || peer.label}`}
+                    </MenuItem>
+                  );
+                })}
+              </Menu>
+            </>
+          )}
           <TagChips
             tags={(r.tags ?? []).map(
               (n) => tagsByName?.[n] ?? { id: n, name: n },
@@ -189,9 +248,22 @@ BoardRow.propTypes = {
   testId: PropTypes.string.isRequired,
   showDataset: PropTypes.bool,
   muted: PropTypes.bool,
+  selected: PropTypes.bool,
+  selectionFull: PropTypes.bool,
+  onToggleSelectRun: PropTypes.func,
+  otherRuns: PropTypes.array,
+  compareMetric: PropTypes.string,
+  compareFrom: PropTypes.string,
 };
 
-export default function LeaderboardTable({ board, tagsByName, onOpenRun }) {
+export default function LeaderboardTable({
+  board,
+  tagsByName,
+  onOpenRun,
+  selectedRunIds = [],
+  onToggleSelectRun,
+  compareFrom,
+}) {
   const { columns = [], rows = [], unranked = [], definition } = board;
   const phone = useIsPhone();
   // A column sort only reorders the rows on screen. Ranks, the medal and the
@@ -229,6 +301,9 @@ export default function LeaderboardTable({ board, tagsByName, onOpenRun }) {
         view={view}
         onView={setView}
         onOpenRun={onOpenRun}
+        selectedRunIds={selectedRunIds}
+        onToggleSelectRun={onToggleSelectRun}
+        compareFrom={compareFrom}
       />
     );
   const sort = view ?? ranking;
@@ -372,6 +447,12 @@ export default function LeaderboardTable({ board, tagsByName, onOpenRun }) {
                 tagsByName={tagsByName}
                 testId="leaderboard-row"
                 showDataset={showDataset}
+                selected={selectedRunIds.includes(r.run_id)}
+                selectionFull={selectedRunIds.length >= 2}
+                onToggleSelectRun={onToggleSelectRun}
+                otherRuns={shownRows.filter((o) => o.run_id !== r.run_id)}
+                compareMetric={sort?.column}
+                compareFrom={compareFrom}
               />
             ))}
             {unranked.length > 0 && (
@@ -425,4 +506,7 @@ LeaderboardTable.propTypes = {
   board: PropTypes.object.isRequired,
   tagsByName: PropTypes.object,
   onOpenRun: PropTypes.func,
+  selectedRunIds: PropTypes.arrayOf(PropTypes.string),
+  onToggleSelectRun: PropTypes.func,
+  compareFrom: PropTypes.string,
 };
