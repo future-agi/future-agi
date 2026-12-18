@@ -375,6 +375,10 @@ class StoredEvaluationRunner(EvaluationRunner):
             getattr(version, name) != pin[name] for name in _VERSION_FIELDS
         ):
             raise RunWriteError("Pinned evaluator version is no longer intact")
+        creation = _envelope(run.metadata)[_RUN_KEY].get("creation")
+        actor_user_id = (
+            creation.get("created_by_id") if isinstance(creation, dict) else None
+        )
         super().__init__(
             UUID(pin["metric_id"]),
             format_output=True,
@@ -384,6 +388,7 @@ class StoredEvaluationRunner(EvaluationRunner):
             workspace_id=dataset.workspace_id,
             version_number=pin["version_number"],
             source_configs={"run_id": str(run.id), "version_id": str(version.id)},
+            actor_user_id=actor_user_id,
         )
         self.dataset = dataset
         self._resolved_version = version

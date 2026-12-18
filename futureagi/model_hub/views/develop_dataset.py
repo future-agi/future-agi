@@ -13614,6 +13614,7 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     return self._gm.bad_request(get_error_message("ROW_ID_MISSING"))
 
                 # Prepare data for batch processing
+                actor_id = getattr(request.user, "id", None)
                 evaluation_data = {
                     "metric_ids": [user_eval_metric_id],
                     "row_ids": [row_id],
@@ -13625,6 +13626,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     "column": eval_column.id,
                     "feedback_id": feedback.id,
                 }
+                if actor_id is not None:
+                    evaluation_data["actor_user_id"] = str(actor_id)
 
                 # Run all evaluations in a single async task
                 run_evaluation_task.apply_async(args=(evaluation_data,))
@@ -13908,7 +13911,13 @@ class SingleRowEvaluationView(APIView):
                     return self._gm.not_found("Row not found")
 
             # Prepare data for batch processing
-            evaluation_data = {"metric_ids": user_eval_metric_ids, "row_ids": row_ids}
+            evaluation_data: dict[str, Any] = {
+                "metric_ids": user_eval_metric_ids,
+                "row_ids": row_ids,
+            }
+            actor_id = getattr(request.user, "id", None)
+            if actor_id is not None:
+                evaluation_data["actor_user_id"] = str(actor_id)
 
             Cell.objects.filter(
                 dataset=dataset,
@@ -14141,6 +14150,11 @@ def run_evaluation_task(evaluation_data):
                     # Resolve execution version and metadata together, but never
                     # share a mutable runner between concurrent rows.
                     runner_args = dict(args)
+                    actor_user_id = evaluation_data.get("actor_user_id")
+                    if actor_user_id is None and metric is not None:
+                        actor_user_id = getattr(metric, "user_id", None)
+                    if actor_user_id is not None:
+                        runner_args["actor_user_id"] = str(actor_user_id)
                     if not runner_args.get("source"):
                         runner_args["source"] = "dataset_evaluation"
                     if not runner_args.get("source_id"):

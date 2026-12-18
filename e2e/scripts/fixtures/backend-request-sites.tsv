@@ -185,6 +185,7 @@ flows/settings/early-access-request.spec.ts	send request.post `${E2E.apiUrl}${EA
 flows/settings/host-update-status.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/settings/host-update-status.spec.ts	send request.fetch `${E2E.apiUrl}${STATUS_PATH}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	send request.get `${E2E.apiUrl}${STATUS_PATH}`	4	reviewed first-hop expression
+flows/settings/org-audit-log.spec.ts	factory req=request	1	ApiClient
 flows/settings/sandbox-entitlement.spec.ts	binding actor,probe,request	1	raw; lib/fresh-actor (test-scoped org)
 flows/settings/sandbox-entitlement.spec.ts	send request.get `${E2E.apiUrl}${ENTITLEMENT}`	1	reviewed first-hop expression
 flows/simulate/bundle-upload.spec.ts	attached page.request	8	undefined

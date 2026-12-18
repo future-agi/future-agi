@@ -573,6 +573,62 @@ class TestStop:
         assert user_message.state == "queued"
         assert _names(inline, "ensure_hosted_harness_conversation_runtime")
 
+    def test_a_failed_sandbox_stop_retains_marker_and_still_restarts_the_waiting_message(
+        self,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        started,
+        inline,
+        auth_client,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services.chat_sandbox_cleanup import _PREFIX
+
+        environment, nudge, _a1, _a2 = _queued(
+            user,
+            workspace,
+            storage,
+            "r-stop-fails",
+            auth_client,
+            django_capture_on_commit_callbacks,
+        )
+        assert rebuild.dispatch_nudge(environment.id, start_runtime=False)
+        nudge.refresh_from_db()
+        conversation = nudge.command_message.conversation
+        issue_conversation_capability(
+            conversation,
+            endpoint_base_url="https://platform.example",
+            provider_ref="sandbox-nudge-fail",
+            attempt=None,
+            ttl_seconds=600,
+        )
+        rebuild.start_nudge_turn(
+            nudge.id, message_id=nudge.command_message_id, started_at=None
+        )
+        HostedHarnessConversation.no_workspace_objects.filter(
+            id=conversation.id
+        ).update(state="responding", active_invocation_id="turn-1")
+        enqueue_message(environment, content="later", client_request_id="later")
+        inline.clear()
+
+        def _slow(**_options):
+            raise TimeoutError("temporal frontend is slow")
+
+        monkeypatch.setattr(
+            nudge_tasks.stop_harness_nudge_sandbox, "apply_async", _slow
+        )
+
+        with django_capture_on_commit_callbacks(execute=True):
+            rebuild.stop_rebuild(environment, nudge.id, user=user)
+
+        conversation.refresh_from_db()
+        assert conversation.state == "starting"
+        assert _names(inline, "ensure_hosted_harness_conversation_runtime")
+        assert len([k for k in storage.objects if k.startswith(_PREFIX)]) == 1
+
 
 class TestDispatch:
     def test_dispatch_waits_for_an_idle_chat_and_sends_the_briefing(
@@ -2482,6 +2538,86 @@ class TestDeferredActivation:
 
         assert _names(inline, "check_harness_nudges") == [[str(environment.id)]]
         assert _names(inline, "retry_harness_deferred_activations") == [[str(a2.id)]]
+
+    def test_the_tick_breaks_on_first_schedule_failure_in_both_loops(
+        self,
+        user,
+        workspace,
+        storage,
+        scheduled,
+        started,
+        inline,
+        auth_client,
+        monkeypatch,
+        caplog,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.models import HarnessAgentVersionRuntime
+
+        env_one, _n1, _a1_1, a2_1 = _queued(
+            user,
+            workspace,
+            storage,
+            "r-tick-break-1",
+            auth_client,
+            django_capture_on_commit_callbacks,
+        )
+        env_two, _n2, _a1_2, a2_2 = _queued(
+            user,
+            workspace,
+            storage,
+            "r-tick-break-2",
+            auth_client,
+            django_capture_on_commit_callbacks,
+        )
+        for env, version in ((env_one, a2_1), (env_two, a2_2)):
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version=version
+            ).update(
+                preflight_report={
+                    "activation": [
+                        {
+                            "environment_id": str(env.id),
+                            "outcome": "environment_busy",
+                        }
+                    ]
+                },
+                updated_at=timezone.now() - timedelta(minutes=6),
+            )
+
+        nudge_attempts: list[object] = []
+        deferred_attempts: list[object] = []
+
+        def _fail_nudge(environment_id):
+            nudge_attempts.append(environment_id)
+            raise TimeoutError("temporal nudge dispatch timed out")
+
+        def _fail_deferred(version_id):
+            deferred_attempts.append(version_id)
+            raise TimeoutError("temporal deferred dispatch timed out")
+
+        monkeypatch.setattr(nudge_tasks, "schedule_nudge_check_task", _fail_nudge)
+        monkeypatch.setattr(
+            nudge_tasks, "schedule_deferred_activations", _fail_deferred
+        )
+
+        counts = rebuild.tick_nudges()
+
+        assert counts == {"environments": 2, "versions": 2, "fixes": 0}
+        assert len(nudge_attempts) == 1
+        assert len(deferred_attempts) == 1
+        nudge_logs = [
+            r
+            for r in caplog.records
+            if "harness_nudge_tick_schedule_failed" in r.message
+        ]
+        deferred_logs = [
+            r
+            for r in caplog.records
+            if "harness_deferred_activation_tick_schedule_failed" in r.message
+        ]
+        assert len(nudge_logs) == 1 and "skipped=1" in nudge_logs[0].message
+        assert len(deferred_logs) == 1 and "skipped=1" in deferred_logs[0].message
 
     def test_the_tick_takes_the_least_recently_ticked_one_organization_at_a_time(
         self,
