@@ -29,6 +29,16 @@ import { useObserveHeader } from "src/sections/project/context/ObserveHeaderCont
 import ObserveToolbar from "../LLMTracing/ObserveToolbar";
 import FilterChips from "../LLMTracing/FilterChips";
 import TopicFilterBar from "src/sections/topics/explore/TopicFilterBar";
+import { useObserveTopicColumn } from "src/sections/topics/explore/observe/useObserveTopicColumn";
+import {
+  TOPIC_COLUMN_ID,
+  splitTopicVisibility,
+  topicColumnEntry,
+  withTopicOfList,
+  withoutTopicColumn,
+} from "src/sections/topics/explore/observe/observeTopicColumn";
+import { readTopicFilter } from "src/sections/topics/explore/topicSessionsLink";
+import { useTopicFilterMeta } from "src/sections/topics/explore/topicFilterStore";
 import { useLLMTracingFilters } from "../LLMTracing/useLLMTracingFilters";
 import { buildAddEvalsDraft } from "../LLMTracing/buildAddEvalsDraft";
 import SelectAllBanner from "../LLMTracing/SelectAllBanner";
@@ -321,10 +331,17 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       }),
     [finalFilters, dateFilter],
   );
-  // Evaluate → Ask a question: the Ask page, about the sessions in view.
+  // Evaluate → Ask a question: the Ask page, about the sessions in view,
+  // with the list's topic filter when one is on.
   const openAsk = useCallback(() => {
-    navigate(askLink(observeId, sessionViewSeed));
-  }, [observeId, sessionViewSeed, navigate]);
+    const topicFilter = isUserMode
+      ? null
+      : readTopicFilter(globalThis.location?.search);
+    const named = useTopicFilterMeta.getState().sessions?.name;
+    navigate(
+      askLink(observeId, withTopicOfList(sessionViewSeed, topicFilter, named)),
+    );
+  }, [observeId, sessionViewSeed, navigate, isUserMode]);
   const openInsights = useCallback(() => {
     navigate(insightsReportLink(observeId, sessionViewSeed));
   }, [observeId, sessionViewSeed, navigate]);
@@ -1044,13 +1061,44 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     }
   }, [sessionColumns]);
 
+  // --- Topic column (Insights › Topics) ---
+  const topicColumn = useObserveTopicColumn({
+    projectId: isUserMode ? null : observeId,
+    list: "sessions",
+  });
+  const showTopicColumn = topicColumn.enabled;
+  const setTopicColumnVisible = topicColumn.setVisible;
+  // View columns lists the Topic column too; its choice is the viewer's
+  // own, never sent with the project's column visibility.
+  const handleSessionColumnVisibility = useCallback(
+    (data) => {
+      const { topic, rest } = splitTopicVisibility(data);
+      if (topic !== undefined) {
+        setTopicColumnVisible(topic);
+        getLiveSessionGridApi(sessionGridApiRef)?.setColumnsVisible?.(
+          [TOPIC_COLUMN_ID],
+          topic,
+        );
+      }
+      onSessionVisibilityColumnChange(rest);
+    },
+    [onSessionVisibilityColumnChange, setTopicColumnVisible],
+  );
+  const setSessionColumnsWithoutTopic = useCallback(
+    (next) => setSessionColumns(withoutTopicColumn(next)),
+    [],
+  );
+
   // --- Column config for display panel ---
   const displayColumns = useMemo(() => {
-    return sessionColumns.map((col) => ({
+    const listed = sessionColumns.map((col) => ({
       ...col,
       isVisible: resolveColumnVisibility(col, updateObj),
     }));
-  }, [sessionColumns, updateObj]);
+    return showTopicColumn
+      ? [...listed, topicColumnEntry(topicColumn.visible)]
+      : listed;
+  }, [sessionColumns, updateObj, showTopicColumn, topicColumn.visible]);
 
   // --- Custom columns ---
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
@@ -1349,6 +1397,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           canonicalOrderRef={canonicalOrderRef}
           isOnSavedView={Boolean(activeViewConfig)}
           userIdForUserMode={userIdForUserMode}
+          topicColumn={topicColumn}
         />
       </Box>
 
@@ -1358,8 +1407,8 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onClose={() => setOpenColumnConfigure(false)}
         anchorEl={columnConfigureRef?.current}
         columns={displayColumns}
-        onColumnVisibilityChange={onSessionVisibilityColumnChange}
-        setColumns={setSessionColumns}
+        onColumnVisibilityChange={handleSessionColumnVisibility}
+        setColumns={setSessionColumnsWithoutTopic}
         defaultGrouping="Session Columns"
       />
 

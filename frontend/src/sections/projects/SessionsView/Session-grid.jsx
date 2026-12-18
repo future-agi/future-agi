@@ -70,6 +70,10 @@ import {
   setTopicFilterMeta,
   topicParamOf,
 } from "src/sections/topics/explore/topicFilterStore";
+import {
+  loadPageTopics,
+  topicColumnDef,
+} from "src/sections/topics/explore/observe/topicColumnDef";
 
 const getSessionGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -132,6 +136,7 @@ const SessionGrid = React.forwardRef(
       onUserReorder,
       userIdForUserMode,
       turnFieldPreferences,
+      topicColumn,
     },
     gridApiRef,
   ) => {
@@ -272,6 +277,43 @@ const SessionGrid = React.forwardRef(
     // proper headers had loaded.
     const columnDefsRef = useRef([]);
 
+    // The Topic column (Insights › Topics), added after the server's
+    // columns where Topics is live. A page's rows are looked up together,
+    // through a ref so the datasource is not rebuilt when it turns on.
+    const topicProjectId = userIdForUserMode ? null : projectId;
+    const topicColumnRef = useRef(null);
+    useEffect(() => {
+      topicColumnRef.current = topicProjectId ? topicColumn : null;
+    }, [topicColumn, topicProjectId]);
+    const {
+      enabled: topicEnabled,
+      visible: topicVisible,
+      unit: topicUnit,
+      lenses: topicLenses,
+      filterLens: topicFilterLens,
+    } = topicColumn || {};
+    const topicDef = useMemo(
+      () =>
+        topicColumnDef(
+          {
+            enabled: topicEnabled,
+            visible: topicVisible,
+            unit: topicUnit,
+            lenses: topicLenses,
+            filterLens: topicFilterLens,
+          },
+          { projectId: topicProjectId, list: "sessions" },
+        ),
+      [
+        topicEnabled,
+        topicVisible,
+        topicUnit,
+        topicLenses,
+        topicFilterLens,
+        topicProjectId,
+      ],
+    );
+
     const [dateInterval] = useUrlState("dateInterval", "day");
 
     // Grid Options
@@ -348,14 +390,16 @@ const SessionGrid = React.forwardRef(
       );
 
       return {
-        columnDefs: columnDefsResult,
+        columnDefs: topicDef
+          ? [...columnDefsResult, topicDef]
+          : columnDefsResult,
         bottomRow: [
           {
             ...bottomRowObj,
           },
         ],
       };
-    }, [columns, updateObj]);
+    }, [columns, updateObj, topicDef]);
 
     useEffect(() => {
       columnDefsRef.current = columnDefs;
@@ -681,6 +725,12 @@ const SessionGrid = React.forwardRef(
               // The topic the server filtered to, for the bar above.
               if (pageNumber === 0)
                 setTopicFilterMeta("sessions", topicParam ? metadata : null);
+              // The page's rows' topics, in one lookup.
+              loadPageTopics(
+                topicColumnRef.current,
+                { projectId: topicProjectId, list: "sessions" },
+                rows,
+              );
 
               const discoveredRowCount = publishPage({
                 request,
@@ -835,6 +885,8 @@ const SessionGrid = React.forwardRef(
       if (!event.data) {
         return;
       }
+      // A topic chip opens its topic, not the session.
+      if (event.event?.target?.closest?.("[data-topic-chip]")) return;
 
       setCurrentRowData(event.data);
       setNavigationContext(
@@ -977,6 +1029,8 @@ SessionGrid.propTypes = {
   isOnSavedView: PropTypes.bool,
   userIdForUserMode: PropTypes.string,
   turnFieldPreferences: PropTypes.object,
+  // useObserveTopicColumn's answer: whether and how to show the Topic column.
+  topicColumn: PropTypes.object,
 };
 
 export default SessionGrid;
