@@ -228,8 +228,9 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         originator = transport.get("inbound_call_originator")
 
         if input.mode == "voice_sip":
+            run_seconds = input.run_seconds if input.run_seconds is not None else 0
             did_slot = await _acquire_did_slot_with_wait(
-                input.job_id, input.run_seconds, originator=originator
+                input.job_id, run_seconds, originator=originator
             )
             if did_slot:
                 _inject_did_slot(job, did_slot)
