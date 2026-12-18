@@ -27,7 +27,9 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
+import DatasetListPageGate from "./DatasetListPageGate";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -66,6 +68,9 @@ const ExperimentSummary = lazyWithRetry(
 const TaskCompare = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/TaskCompare"),
 );
+const Leaderboards = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/Leaderboards"),
+);
 const EditSyntheticDataDrawer = lazyWithRetry(
   () =>
     import(
@@ -95,9 +100,6 @@ const DeveloperSettingsPage = lazyWithRetry(
 );
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
-);
-const FalconAIConnectorsPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/FalconAIConnectors"),
 );
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
@@ -624,6 +626,17 @@ const MCP_SLUG_TO_HUB = {
   calls: { hub: "calls", sub: "" },
 };
 
+function LegacyConnectorsRedirect() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      to={{ pathname: paths.dashboard.gateway.connectors, search, hash }}
+      state={state}
+      replace
+    />
+  );
+}
+
 function McpUnifiedHubRedirect() {
   const { tab: pathTab } = useParams();
   const { search, hash, state } = useLocation();
@@ -1027,10 +1040,22 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
+    // Legacy settings connector paths redirect to AI Gateway Connectors.
     {
       path: "falcon-ai-connectors",
-      element: <Navigate to="/dashboard/settings/connectors" replace />,
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <LegacyConnectorsRedirect />
+        </RoleProtection>
+      ),
     },
     {
       path: "connectors",
@@ -1044,7 +1069,7 @@ export const dashboardRoutes = (
             "workspace_member",
           ]}
         >
-          <FalconAIConnectorsPage />
+          <LegacyConnectorsRedirect />
         </RoleProtection>
       ),
     },
@@ -1541,7 +1566,11 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Develop />,
+          element: (
+            <DatasetListPageGate>
+              <Develop />
+            </DatasetListPageGate>
+          ),
         },
         // Synthetic data ships open on self-hosted; cloud plans enforce via
         // the backend capability check. Gate the routes too (not just the
@@ -1567,6 +1596,25 @@ export const dashboardRoutes = (
         {
           path: ":dataset/compare/tasks",
           element: <TaskCompare />,
+        },
+        // Keep the deep-link routes ahead of the dataset wildcard. When the
+        // launch surface is off, redirect at the route boundary so the page
+        // never mounts and cannot start Leaderboards queries.
+        {
+          path: "leaderboards",
+          element: isSurfaceShown("exp.leaderboards") ? (
+            <Leaderboards />
+          ) : (
+            <Navigate to="/404" replace />
+          ),
+        },
+        {
+          path: "leaderboards/:leaderboardId",
+          element: isSurfaceShown("exp.leaderboards") ? (
+            <Leaderboards />
+          ) : (
+            <Navigate to="/404" replace />
+          ),
         },
         {
           path: ":dataset",

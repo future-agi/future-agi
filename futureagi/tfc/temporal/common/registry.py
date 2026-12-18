@@ -50,6 +50,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.skills_hub_v11",
     "model_hub.services.dataset_imports",
     "model_hub.tasks.sdk_evaluation_reconciler",
+    "model_hub.tasks.remote_eval",
     # model_hub views
     "model_hub.views.run_prompt",
     "model_hub.views.experiment_runner",
@@ -112,6 +113,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     # agentcc managed-credit settlement and reservation reconcilers
     "tfc.temporal.schedules.agentcc_managed",
     # org retention enforcement (gateway logs, eval results, simulation recordings)
+    "tfc.temporal.schedules.agentcc_mcp_approvals",
     "tfc.temporal.schedules.agentcc_retention",
     "tfc.temporal.schedules.data_retention",
     # Self-hosted deployment registration and usage heartbeat

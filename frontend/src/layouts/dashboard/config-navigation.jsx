@@ -7,6 +7,7 @@ import {
   useWorkspacesList,
 } from "src/api/workspaces/list";
 import { paths } from "src/routes/paths";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 import { SKILLS_NAV_ICON } from "src/sections/skills/components/skillIcons";
 import { agentsSidebarPath } from "src/sections/agent-playground/agentsTabs";
 import { usePathname } from "src/routes/hooks";
@@ -26,8 +27,20 @@ import { gatewayRailGroups } from "src/sections/gateway/shell/gateway-rail";
 import { useManagedModelsStatus } from "src/sections/gateway/models/hooks/useManagedModels";
 import { isGatewayPath } from "src/sections/omega/shell/products";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
-import { withAgentInfrastructure } from "src/sections/omega/shell/agent-infrastructure-nav";
+import {
+  OMEGA_SWITCH,
+  omegaConsoleSwitch,
+} from "src/sections/omega/shell/flags";
+import {
+  agentInfrastructureOffPath,
+  withAgentInfrastructure,
+} from "src/sections/omega/shell/agent-infrastructure-nav";
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
+import { ROLLOUT_STALE_MS } from "src/sections/omega/shell/rollout";
+import {
+  hasRequestable,
+  useEarlyAccess,
+} from "src/sections/omega/shell/useEarlyAccess";
 import { useMetricsEnabled } from "src/sections/derived-metrics/useMetricsEnabled";
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
@@ -129,10 +142,13 @@ const ICONS = {
 // ----------------------------------------------------------------------
 
 export function useNavData() {
-  const omegaProducts = useOmegaProducts();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
+  const omegaProducts = useOmegaProducts({ workspaceId: currentWorkspaceId });
   const { enabled: omegaEnabled } = useOmegaConsole();
+  const pathname = usePathname();
+  const omegaOff = !omegaEnabled && omegaConsoleSwitch() === OMEGA_SWITCH.OFF;
+  const omegaOffPath = omegaOff ? agentInfrastructureOffPath(pathname) : null;
   const { user } = useAuthContext();
-  const { currentWorkspaceRole } = useWorkspace();
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
   const isOwner = userOrgRole === "Owner";
@@ -141,7 +157,7 @@ export function useNavData() {
     userOrgRole === "Admin" || effectiveWsRole === "workspace_admin";
   // Orgs created after the cutoff see only Environments in Simulate.
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
-  const agentsPath = agentsSidebarPath(usePathname());
+  const agentsPath = agentsSidebarPath(pathname);
   const { enabled: metricsEnabled } = useMetricsEnabled();
   // Fails closed: hidden while capabilities load, as Metrics is.
   const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
@@ -162,6 +178,7 @@ export function useNavData() {
       {
         title: "Dataset",
         path: paths.dashboard.develop,
+        activeExcludes: [paths.dashboard.leaderboards],
         icon: ICONS.develop,
         eventTrigger: () => {
           trackEvent(Events.navigationDatasetClicked, {
@@ -169,6 +186,15 @@ export function useNavData() {
           });
         },
       },
+      ...(isSurfaceShown("exp.leaderboards")
+        ? [
+            {
+              title: "Leaderboards",
+              path: paths.dashboard.leaderboards,
+              icon: <Iconify icon="solar:cup-star-linear" />,
+            },
+          ]
+        : []),
       {
         title: "Prompts",
         path: paths.dashboard.workbench,
@@ -412,7 +438,11 @@ export function useNavData() {
       sections,
       omegaEnabled,
       omegaProducts.listed,
-      { hostedWithheld: omegaProducts.hostedWithheld },
+      {
+        hostedWithheld: omegaProducts.hostedWithheld,
+        offPath: omegaOffPath,
+        needsSetup: omegaProducts.needsSetup,
+      },
     );
   }, [
     isOwner,
@@ -427,8 +457,10 @@ export function useNavData() {
     errorFeedDenied,
     falconAIDenied,
     omegaEnabled,
+    omegaOffPath,
     omegaProducts.listed,
     omegaProducts.hostedWithheld,
+    omegaProducts.needsSetup,
   ]);
   return data;
 }
@@ -594,6 +626,9 @@ export function useNavSettingsData() {
   const isWsAdmin =
     isOrgAdminPlus || currentWorkspaceRole === ROLES.WORKSPACE_ADMIN;
   const wsEnabled = user?.ws_enabled;
+  const { enabled: omegaEnabled } = useOmegaConsole();
+  const { data: earlyAccess } = useEarlyAccess({ staleTime: ROLLOUT_STALE_MS });
+  const showEarlyAccess = omegaEnabled && hasRequestable(earlyAccess);
 
   const sections = useMemo(() => {
     // Wait for user role to be loaded before rendering tabs
@@ -743,6 +778,13 @@ export function useNavSettingsData() {
         icon: SettingsIcons.Workspaces,
       });
     }
+    if (showEarlyAccess) {
+      orgItems.push({
+        title: "Early access",
+        path: "/dashboard/settings/early-access",
+        icon: SettingsIcons.General,
+      });
+    }
     if (orgItems.length > 0) {
       result.push({
         subheader: "Organization",
@@ -781,6 +823,7 @@ export function useNavSettingsData() {
     isCloud,
     hostUpdatesAllowed,
     connectorsDenied,
+    showEarlyAccess,
   ]);
 
   return sections;

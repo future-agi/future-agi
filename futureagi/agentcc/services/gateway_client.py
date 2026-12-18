@@ -72,10 +72,13 @@ _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
 class GatewayClientError(Exception):
-    def __init__(self, message, status_code=None, error_code=None):
+    def __init__(
+        self, message, status_code=None, error_code=None, plain_error_code=None
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.error_code = error_code or "gateway_error"
+        self.plain_error_code = plain_error_code
 
     @property
     def code(self):
@@ -122,6 +125,7 @@ class GatewayClient:
                 )
             if resp.status_code >= 400:
                 error_code = None
+                plain_error_code = None
                 try:
                     payload = resp.json()
                     if isinstance(payload, dict):
@@ -130,7 +134,9 @@ class GatewayClient:
                             err_obj.get("code"), str
                         ):
                             error_code = err_obj["code"]
-                        elif isinstance(payload.get("code"), str):
+                        elif isinstance(err_obj, str):
+                            plain_error_code = err_obj
+                        if error_code is None and isinstance(payload.get("code"), str):
                             error_code = payload["code"]
                 except (ValueError, TypeError):
                     pass
@@ -138,6 +144,7 @@ class GatewayClient:
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
                     error_code=error_code,
+                    plain_error_code=plain_error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -419,6 +426,30 @@ class GatewayClient:
             },
         )
 
+    def get_run_guard(self, org_id: str, run_id: str):
+        """Read run-guard state for ``run_id`` under ``org_id``."""
+        return self._request(
+            "GET",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/guard",
+        )
+
+    def stop_run(self, org_id: str, run_id: str, *, reason: str | None = None):
+        """Stop ``run_id`` under ``org_id`` with an optional operator reason."""
+        body = {"reason": reason} if reason is not None else {}
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/stop",
+            json_body=body,
+        )
+
+    def resume_run(self, org_id: str, run_id: str):
+        """Resume ``run_id`` under ``org_id`` with a fresh tool-call allowance."""
+        return self._request(
+            "POST",
+            f"/-/orgs/{quote(str(org_id), safe='')}/runs/{quote(str(run_id), safe='')}/resume",
+            json_body={},
+        )
+
     # --- Account Pools (Connected Accounts) ---
 
     def account_pools_request(
@@ -487,6 +518,13 @@ class GatewayClient:
     def get_org_credits(self, org_id):
         encoded_org = quote(str(org_id), safe="")
         return self._request("GET", f"/-/orgs/{encoded_org}/credits")
+
+    def get_cap_daily(self, org_id, day):
+        """GET /-/orgs/{org_id}/caps/daily?day=YYYY-MM-DD -- read-only daily cap counters."""
+        encoded_org = quote(str(org_id), safe="")
+        return self._request(
+            "GET", f"/-/orgs/{encoded_org}/caps/daily", params={"day": str(day)}
+        )
 
 
 def get_gateway_client():

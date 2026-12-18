@@ -13,10 +13,11 @@ recording retention policies with:
 from __future__ import annotations
 
 import inspect
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, TypeVar
 
 import structlog
 from django.apps import apps
@@ -77,6 +78,10 @@ MAX_ENTERPRISE_CUSTOM_DAYS = 3650
 TWO_DP = Decimal("0.01")
 FOUR_DP = Decimal("0.0001")
 THIRTY_DAYS = Decimal("30")
+
+
+class RecordingStorageDeleteError(RuntimeError):
+    """Raised when deleting a managed recording object from storage fails."""
 
 
 class RetentionPolicyError(ValueError):
@@ -210,7 +215,28 @@ def _q4(val: Decimal) -> Decimal:
     return val.quantize(FOUR_DP, rounding=ROUND_HALF_UP)
 
 
-def resolve_org_plan_config(organization) -> PlanRetentionConfig:
+_T = TypeVar("_T")
+
+
+def _call_with_strict(
+    fn: Callable[..., _T], *args: Any, strict: bool, **kwargs: Any
+) -> _T:
+    """Pass ``strict=True`` when ``fn`` accepts it, preserving compatibility with patched helpers."""
+    if strict:
+        try:
+            params: Mapping[str, inspect.Parameter] = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "strict" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        ):
+            return fn(*args, strict=True, **kwargs)
+    return fn(*args, **kwargs)
+
+
+def resolve_org_plan_config(
+    organization, *, strict: bool = False
+) -> PlanRetentionConfig:
     """Resolve the Pricing V2 retention tier for an organization.
 
     Precedence:
@@ -261,7 +287,11 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
                         custom_included_days = parsed
                 except (TypeError, ValueError):
                     pass
-    except Exception:  # noqa: BLE001 - best-effort contract lookup
+    except ImportError:
+        logger.debug("retention_contract_module_unavailable")
+    except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
+        if strict:
+            raise
         logger.debug("retention_contract_lookup_failed", exc_info=True)
 
     # Check Pricing V2 subscription tier when no active contract defines the plan
@@ -284,7 +314,11 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
             v2_plan = v2_state.get("plan") if isinstance(v2_state, dict) else None
             if v2_plan:
                 raw_plan = str(v2_plan)
-        except Exception:  # noqa: BLE001 - optional cloud v2 state lookup
+        except ImportError:
+            logger.debug("retention_cloud_v2_module_unavailable")
+        except Exception:  # noqa: BLE001 - optional cloud v2 state lookup unless strict
+            if strict:
+                raise
             logger.debug("retention_cloud_v2_state_lookup_failed", exc_info=True)
 
     if raw_plan is None:
@@ -297,7 +331,11 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
             ).first()
             if sub is not None:
                 raw_plan = getattr(sub, "plan_v2", None) or sub.plan
-        except Exception:  # noqa: BLE001 - best-effort subscription lookup
+        except ImportError:
+            raw_plan = None
+        except Exception:  # noqa: BLE001 - best-effort subscription lookup unless strict
+            if strict:
+                raise
             raw_plan = None
 
     tier_key = PLAN_TO_RETENTION_TIER.get(
@@ -502,6 +540,8 @@ def _resolve_stream_included_days(
     organization_or_id,
     data_type: str,
     plan_cfg: PlanRetentionConfig,
+    *,
+    strict: bool = False,
 ) -> int:
     """Unified per-stream included retention days across summary, preview, apply, and enforce."""
     org_id = str(
@@ -513,12 +553,16 @@ def _resolve_stream_included_days(
         or ""
     )
     if org_id:
-        contract_days = _resolve_active_contract_retention_days(
-            org_id, data_type, plan_cfg=plan_cfg
+        contract_days = _call_with_strict(
+            _resolve_active_contract_retention_days,
+            org_id,
+            data_type,
+            plan_cfg=plan_cfg,
+            strict=strict,
         )
         if contract_days is not None:
             return contract_days
-        grandfathered = _grandfathered_included_days(org_id, data_type)
+        grandfathered = _grandfathered_included_days(org_id, data_type, strict=strict)
         if grandfathered is not None and grandfathered > plan_cfg.included_days:
             # An organization that existed before the pricing change keeps its
             # old window as included days: no extension charge for it.
@@ -534,7 +578,9 @@ _ENTITLEMENT_RETENTION_STREAM: dict[str, str] = {
 }
 
 
-def _grandfathered_included_days(org_id: str, data_type: str) -> int | None:
+def _grandfathered_included_days(
+    org_id: str, data_type: str, *, strict: bool = False
+) -> int | None:
     """Days from the org's ``grandfathered`` retention row (usage migration 0044)."""
     stream = _ENTITLEMENT_RETENTION_STREAM.get(str(data_type))
     if stream is None:
@@ -553,7 +599,11 @@ def _grandfathered_included_days(org_id: str, data_type: str) -> int | None:
             .values_list("value_int", flat=True)
             .first()
         )
-    except Exception:  # noqa: BLE001 - best-effort grandfather lookup
+    except ImportError:
+        return None
+    except Exception:  # noqa: BLE001 - best-effort grandfather lookup unless strict
+        if strict:
+            raise
         logger.debug("retention_grandfather_lookup_failed", exc_info=True)
         return None
     return int(days) if isinstance(days, int) and days > 0 else None
@@ -636,7 +686,7 @@ def get_org_retention_summary(
     plan_cfg = resolve_org_plan_config(organization)
     policies = _load_org_policies(organization)
     volumes = _get_measured_stored_gb_30d(organization, stored_gb_map=stored_gb_map)
-    enforcement_available = (not self_hosted) or _retention_deletion_worker_available()
+    enforcement_available = _retention_deletion_worker_available()
 
     gw_policy = policies.get(RetentionDataTypeChoices.GATEWAY_LOGS)
     gw_mode = (
@@ -896,7 +946,7 @@ def preview_retention_change(
 
     changes: list[dict[str, Any]] = []
     shortening_streams: list[str] = []
-    enforcement_available = (not self_hosted) or _retention_deletion_worker_available()
+    enforcement_available = _retention_deletion_worker_available()
     grace_at = now + timedelta(days=SHORTENING_GRACE_DAYS)
     deletes_on_str = grace_at.date().isoformat() if enforcement_available else None
 
@@ -1097,10 +1147,15 @@ def apply_retention_change(
             if target_days < cur_days:
                 shortening_targets.append(target_days)
 
-        if updates and self_hosted and not _retention_deletion_worker_available():
-            raise RetentionPolicyError(
+        if updates and not _retention_deletion_worker_available():
+            detail = (
                 "Configuring data retention windows is not supported on self-hosted "
-                "deployments without a scheduled retention deletion worker.",
+                "deployments without a scheduled retention deletion worker."
+                if self_hosted
+                else "Configuring data retention windows requires an active retention deletion worker."
+            )
+            raise RetentionPolicyError(
+                detail,
                 code="retention_enforcement_unavailable",
                 status_code=409,
             )
@@ -1242,7 +1297,7 @@ def _max_allowed_days(plan_cfg: PlanRetentionConfig) -> int:
 
 
 def _resolve_plan_config_for_org_id(
-    org_id: str, row=None
+    org_id: str, row=None, *, strict: bool = False
 ) -> PlanRetentionConfig | None:
     """Resolve current PlanRetentionConfig for an org_id without crashing on mock rows."""
     org_obj = None
@@ -1253,13 +1308,19 @@ def _resolve_plan_config_for_org_id(
             from accounts.models.organization import Organization
 
             org_obj = Organization.objects.filter(pk=org_id).first()
-        except Exception:  # noqa: BLE001 - best-effort org lookup by id
+        except ImportError:
+            org_obj = None
+        except Exception:  # noqa: BLE001 - best-effort org lookup by id unless strict
+            if strict:
+                raise
             org_obj = None
     if org_obj is None:
         return None
     try:
-        return resolve_org_plan_config(org_obj)
-    except Exception:  # noqa: BLE001 - best-effort plan config resolution
+        return _call_with_strict(resolve_org_plan_config, org_obj, strict=strict)
+    except Exception:  # noqa: BLE001 - best-effort plan config resolution unless strict
+        if strict:
+            raise
         return None
 
 
@@ -1401,17 +1462,22 @@ def _resolve_active_contract_retention_days(
             if raw_days is None:
                 raw_days = extra.get("observe_retention_days")
         if raw_days is not None:
-            parsed = int(raw_days)
+            try:
+                parsed = int(raw_days)
+            except (TypeError, ValueError):
+                return None
             if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
                 resolved_plan = (
                     plan_cfg
                     if plan_cfg is not None
-                    else _resolve_plan_config_for_org_id(str(org_id))
+                    else _resolve_plan_config_for_org_id(str(org_id), strict=strict)
                 )
                 if resolved_plan is not None:
                     parsed = min(parsed, _max_allowed_days(resolved_plan))
                 return parsed
-    except Exception:  # noqa: BLE001 - best-effort contract lookup
+    except ImportError:
+        return None
+    except Exception:  # noqa: BLE001 - best-effort contract lookup unless strict
         if strict:
             raise
         logger.debug("effective_retention_contract_lookup_failed", exc_info=True)
@@ -1457,6 +1523,68 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
     if plan_cfg is not None:
         effective = min(effective, _max_allowed_days(plan_cfg))
     return int(effective) if effective is not None else None
+
+
+def resolve_entitlement_retention_days(
+    org_id: str,
+    data_type: str,
+    *,
+    override_rows: Sequence[tuple[str, int | None]] | None = None,
+) -> int | None:
+    """Return the one ``PlanEntitlement``-backed retention window for an org.
+
+    Precedence: active billing contract, then the newest explicit per-org
+    override (``-1`` means no cap), then the ``grandfathered`` row only when it
+    is longer than the plan's included days. ``None`` means the entitlements
+    impose no window, so the plan default and saved policies apply.
+
+    ``override_rows`` carries the org's ``(plan, value_int)`` rows for the
+    stream, newest first; when omitted they are read from the database.
+    """
+    canonical = normalize_retention_data_type(data_type)
+    if canonical is None:
+        return None
+    stream = _ENTITLEMENT_RETENTION_STREAM.get(canonical)
+    if stream is None:
+        return None
+    contract_days = _call_with_strict(
+        _resolve_active_contract_retention_days, org_id, canonical, strict=True
+    )
+    if contract_days is not None:
+        return contract_days
+    if override_rows is None:
+        from ee.usage.models.usage import PlanEntitlement
+
+        override_rows = list(
+            PlanEntitlement.objects.filter(
+                organization_id=org_id,
+                feature=f"retention_{stream}_days",
+                deleted=False,
+            )
+            .order_by("-created_at")
+            .values_list("plan", "value_int")
+        )
+    from ee.usage.services.entitlements import GRANDFATHERED_PLAN
+
+    explicit_days = next(
+        (
+            value
+            for plan, value in override_rows
+            if plan != GRANDFATHERED_PLAN and value is not None
+        ),
+        None,
+    )
+    if explicit_days is not None:
+        return explicit_days if explicit_days > 0 else None
+    if not any(plan == GRANDFATHERED_PLAN for plan, _ in override_rows):
+        return None
+    plan_cfg = _resolve_plan_config_for_org_id(org_id, strict=True)
+    if plan_cfg is None:
+        return None
+    included_days = _resolve_stream_included_days(
+        org_id, canonical, plan_cfg, strict=True
+    )
+    return included_days if included_days > plan_cfg.included_days else None
 
 
 # ==============================================================================
@@ -1536,34 +1664,64 @@ def _invoke_recording_delete(
 def scrub_expired_recording_urls(
     call_rows, delete_object_fn=None, *, org_id: str | None = None
 ) -> dict[str, int]:
-    """OME-1590 AC2: Delete stored audio objects and clear recording_url / stereo_recording_url."""
+    """Delete stored audio objects and clear recording_url / stereo_recording_url.
+
+    Fail-safe: if ``delete_object_fn`` raises ``RecordingStorageDeleteError`` for
+    a field, that field URL is preserved so the next retention sweep retries
+    deleting the backing object instead of orphaning it in object storage.
+    """
     scrubbed_rows = 0
     deleted_objects = 0
+    failed_objects = 0
     for row in call_rows:
-        urls = [
-            getattr(row, "recording_url", None),
-            getattr(row, "stereo_recording_url", None),
+        field_names = ["recording_url"]
+        if hasattr(row, "stereo_recording_url"):
+            field_names.append("stereo_recording_url")
+        non_empty_fields = [
+            (field, val)
+            for field in field_names
+            if isinstance((val := getattr(row, field, None)), str) and val.strip()
         ]
-        non_empty = [u for u in urls if isinstance(u, str) and u.strip()]
-        if not non_empty:
+        if not non_empty_fields:
             continue
-        if delete_object_fn is not None:
-            for url in non_empty:
-                result = _invoke_recording_delete(
-                    delete_object_fn, url, row=row, org_id=org_id
-                )
+
+        cleared_fields: list[str] = []
+        for field, url in non_empty_fields:
+            if delete_object_fn is not None:
+                try:
+                    result = _invoke_recording_delete(
+                        delete_object_fn, url, row=row, org_id=org_id
+                    )
+                except RecordingStorageDeleteError:
+                    failed_objects += 1
+                    logger.warning(
+                        "recording_retention_url_preserved_after_storage_error",
+                        row_id=str(getattr(row, "id", "")),
+                        field=field,
+                        org_id=org_id,
+                    )
+                    continue
                 if result is not False:
                     deleted_objects += 1
-        row.recording_url = ""
-        if hasattr(row, "stereo_recording_url"):
-            row.stereo_recording_url = ""
-        if hasattr(row, "save"):
-            update_fields = ["recording_url"]
-            if hasattr(row, "stereo_recording_url"):
-                update_fields.append("stereo_recording_url")
-            row.save(update_fields=update_fields)
-        scrubbed_rows += 1
-    return {"scrubbed_rows": scrubbed_rows, "deleted_objects": deleted_objects}
+            setattr(row, field, "")
+            cleared_fields.append(field)
+
+        if cleared_fields:
+            if hasattr(row, "save"):
+                # Keep historical behavior of saving both recording fields when all
+                # non-empty URLs on the row were cleared without error.
+                save_fields = (
+                    field_names
+                    if len(cleared_fields) == len(non_empty_fields)
+                    else cleared_fields
+                )
+                row.save(update_fields=save_fields)
+            scrubbed_rows += 1
+
+    summary = {"scrubbed_rows": scrubbed_rows, "deleted_objects": deleted_objects}
+    if failed_objects:
+        summary["failed_objects"] = failed_objects
+    return summary
 
 
 def assert_retention_deletion_worker_available() -> None:
