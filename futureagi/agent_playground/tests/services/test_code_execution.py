@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import importlib.util
 import json
+import os
 import re
 import socket
 import sys
@@ -510,6 +511,9 @@ class TestProgramsOnExecutorScript:
         # The egress policy needs root and nftables; the script contract does not.
         monkeypatch.setattr(executor, "_prepare_network", lambda: None)
         monkeypatch.setattr(executor, "_network_command", lambda argv: argv)
+        # The fallback drops to EVAL_UID; run as the test user instead of root.
+        monkeypatch.setattr(executor, "FALLBACK_ALLOWED", True)
+        monkeypatch.setattr(executor, "EVAL_UID", os.getuid())
 
         def call(
             code: str, input_data: dict[str, Any], language: str, timeout: int
