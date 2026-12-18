@@ -520,12 +520,22 @@ _AGENT_IMPORT_ERROR_RE = re.compile(r"\b(?:ImportError|ModuleNotFoundError):[ \t
 _SUBMITTED_COMMAND_EXITED_RE = re.compile(r"\bsubmitted command exited \d+: ")
 _GUEST_CAUSE_AGENT_SUFFIX = "; agent: "
 _ESCAPED_OR_REAL_NEWLINE_RE = re.compile(r"\n|\\n")
-_LOG_RECORD_START_RE = re.compile(
+_STREAM_BUDGET = 2000
+_STDOUT_PREFIX = "stdout: "
+_STDERR_PREFIX = "stderr: "
+_BLOCK_END_RE = re.compile(
     r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ (?:job|voice_run)=|"
     r"(?:ProcessRuntimeError|RuntimeValidationError): |"
-    r"(?!(?:stdout|stderr): )[a-z][a-z0-9_.-]*(?: [a-z][a-z0-9_.-]*)?: |"
+    r"<untrusted_response>|"
     r".*/opt/alk-venv/"
 )
+_CHAINED_TRACEBACK_RE = re.compile(
+    r"(?:During handling of the above exception, another exception occurred|"
+    r"The above exception was the direct cause of the following exception):$"
+)
+_JSON_STRING_END_RE = re.compile(r'(?<!\\)(?:\\\\)*"(?=\s*(?:,\s*"|\}))')
+_JSON_ESCAPE_RE = re.compile(r'\\(["\\n])')
+_JSON_STRING_OPEN_RE = re.compile(r'"(?:[A-Za-z]+: )?$')
 
 # Processes added and owned by ALK itself (from ALK bundle_v2.DOOR_PROCESSES).
 _HARNESS_OWNED_PROCESSES: frozenset[str] = frozenset(
@@ -613,27 +623,103 @@ def _harness_process(name: str) -> bool:
     return name in _OWNED_PROCESSES or name in _HARNESS_OWNED_PROCESSES
 
 
+def _escaped_block(rest: str) -> str:
+    closing = _JSON_STRING_END_RE.search(rest)
+    if closing is not None:
+        rest = rest[: closing.end() - 1]
+    return _JSON_ESCAPE_RE.sub(
+        lambda found: "\n" if found.group(1) == "n" else found.group(1), rest
+    )
+
+
+def _ends_block(line: str) -> bool:
+    return bool(_BLOCK_END_RE.match(line) or _BUILD_FAILED_PROCESS_RE.search(line))
+
+
+def _stream_continues(
+    lines: list[str], index: int, stream: str, used: int, previous: str
+) -> bool:
+    following = next((line for line in lines[index:] if line.strip()), "")
+    if _CHAINED_TRACEBACK_RE.match(following) or _CHAINED_TRACEBACK_RE.match(previous):
+        return True
+    if stream != "stdout":
+        return False
+    for line in lines[index:]:
+        if line.startswith(_STDERR_PREFIX):
+            return True
+        used += len(line) + 1
+        if _ends_block(line) or used > _STREAM_BUDGET // 2:
+            return False
+    return False
+
+
+def _raw_block(first: str, lines: list[str], index: int) -> tuple[str, int]:
+    block = [first]
+    stream = "stderr" if first.startswith(_STDERR_PREFIX) else "stdout"
+    with_stdout = stream == "stdout"
+    used = len(first) - len(_STDOUT_PREFIX) + 1
+    while index < len(lines):
+        line, suffix, _ = lines[index].partition(_GUEST_CAUSE_AGENT_SUFFIX)
+        if _ends_block(line):
+            break
+        if (
+            stream == "stdout"
+            and line.startswith(_STDERR_PREFIX)
+            and used <= _STREAM_BUDGET // 2 + 1
+        ):
+            stream, used = "stderr", len(line) - len(_STDERR_PREFIX) + 1
+            block.append(line)
+            index += 1
+            if suffix:
+                break
+            continue
+        previous = next((kept for kept in reversed(block) if kept.strip()), "")
+        if not line.strip() and not _stream_continues(
+            lines, index + 1, stream, used, previous
+        ):
+            break
+        budget = (
+            _STREAM_BUDGET // 2
+            if stream == "stderr" and with_stdout
+            else _STREAM_BUDGET
+        )
+        if used + len(line) + 1 > budget + 1:
+            break
+        block.append(line)
+        used += len(line) + 1
+        index += 1
+        if suffix:
+            break
+    return "\n".join(block), index
+
+
 def _customer_output(*texts: str) -> tuple[list[str], list[str]]:
-    blocks: list[list[str]] = []
+    blocks: list[str] = []
     builds: list[str] = []
     for text in texts:
-        open_block = False
-        for raw in _ESCAPED_OR_REAL_NEWLINE_RE.sub("\n", text).splitlines():
-            line, suffix, _ = raw.partition(_GUEST_CAUSE_AGENT_SUFFIX)
+        lines = text.splitlines()
+        index = 0
+        while index < len(lines):
+            line, suffix, _ = lines[index].partition(_GUEST_CAUSE_AGENT_SUFFIX)
+            index += 1
             command = _SUBMITTED_COMMAND_EXITED_RE.search(line)
-            build = _BUILD_FAILED_PROCESS_RE.search(line)
             if command is not None:
-                blocks.append([line[command.end() :]])
-            elif open_block and build is None and not _LOG_RECORD_START_RE.match(line):
-                blocks[-1].append(line)
-            else:
-                open_block = False
-                process = build.group(1).strip() if build is not None else ""
-                if build is not None and process and not _harness_process(process):
-                    builds.append(line[build.end() :])
+                rest = line[command.end() :]
+                if "\\n" in rest or _JSON_STRING_OPEN_RE.search(
+                    line[: command.start()]
+                ):
+                    blocks.append(_escaped_block(rest))
+                elif suffix:
+                    blocks.append(rest)
+                else:
+                    block, index = _raw_block(rest, lines, index)
+                    blocks.append(block)
                 continue
-            open_block = not suffix
-    return ["\n".join(block) for block in blocks], builds
+            build = _BUILD_FAILED_PROCESS_RE.search(line)
+            process = build.group(1).strip() if build is not None else ""
+            if build is not None and process and not _harness_process(process):
+                builds.append(line[build.end() :])
+    return blocks, builds
 
 
 def provider_config_failure(
