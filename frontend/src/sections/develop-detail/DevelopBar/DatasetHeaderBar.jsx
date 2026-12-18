@@ -35,6 +35,7 @@ import { ItemsMenu } from "src/sections/common/ux/oneview/MenuItems";
 import DuplicateDataset from "src/sections/develop/DuplicateDataset/DuplicateDataset";
 import ConfirmDialog from "src/sections/common/ux/ConfirmDialog";
 import { deleteConfirmCopy } from "./deleteConfirmCopy";
+import { useDatasetDeleteDependencies } from "src/sections/develop/hooks/useDatasetDeleteDependencies";
 import { copyText, useCopiedFlash } from "src/sections/common/ux/CopyButton";
 import { notify } from "src/sections/common/ux/toast";
 import { useRegisterCommands } from "src/sections/common/CommandPalette/commandRegistry";
@@ -96,8 +97,8 @@ function rememberLastTab(datasetId, tab) {
 }
 
 /** The ConfirmDialog props of the header's Delete (the list's copy). */
-const headerDeleteProps = (row) => {
-  const c = deleteConfirmCopy([row]);
+const headerDeleteProps = (row, options = {}) => {
+  const c = deleteConfirmCopy([row], options);
   return {
     title: c.title,
     body: c.body,
@@ -156,6 +157,28 @@ export default function DatasetHeaderBar({
   const item = useMemo(
     () => list?.items?.find((d) => d.id === dataset) ?? null,
     [list, dataset],
+  );
+  const deleteTargetId = item?.id ?? dataset;
+  const deleteTargets = useMemo(
+    () => (dialog === "delete" && deleteTargetId ? [{ id: deleteTargetId }] : []),
+    [dialog, deleteTargetId],
+  );
+  const deleteDeps = useDatasetDeleteDependencies(deleteTargets, {
+    enabled: dialog === "delete",
+  });
+  const deleteDialogOptions = useMemo(
+    () => ({
+      leaderboards: deleteDeps.leaderboards,
+      results: deleteDeps.results,
+      includeUnknownDownstreamWarning:
+        !deleteDeps.loading && deleteDeps.isUnknown,
+    }),
+    [
+      deleteDeps.leaderboards,
+      deleteDeps.results,
+      deleteDeps.loading,
+      deleteDeps.isUnknown,
+    ],
   );
   const { data: details } = useDatasetDetails(dataset, real);
   const name =
@@ -783,11 +806,14 @@ export default function DatasetHeaderBar({
         // hides it with a 10 s Undo before the delete is sent.
         <ConfirmDialog
           open
-          {...headerDeleteProps(item ?? { id: dataset, name })}
+          {...headerDeleteProps(item ?? { id: dataset, name }, deleteDialogOptions)}
           onConfirm={async () => {
             if (
               deleting ||
-              headerDeleteProps(item ?? { id: dataset, name }).confirmDisabled
+              headerDeleteProps(
+                item ?? { id: dataset, name },
+                deleteDialogOptions,
+              ).confirmDisabled
             )
               return;
             setDeleting(true);

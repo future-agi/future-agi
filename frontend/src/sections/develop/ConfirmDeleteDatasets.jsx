@@ -16,6 +16,7 @@ import Iconify from "src/components/iconify";
 import { LoadingButton } from "@mui/lab";
 import { fmtCount } from "src/sections/common/format/fmt";
 import { deleteConfirmCopy } from "./datasetList";
+import { useDatasetDeleteDependencies } from "./hooks/useDatasetDeleteDependencies";
 
 const ConfirmDeleteDatasets = ({
   open,
@@ -26,12 +27,21 @@ const ConfirmDeleteDatasets = ({
   datasets,
 }) => {
   const hasDatasets = Array.isArray(datasets) && datasets.length > 0;
-  const copy = hasDatasets ? deleteConfirmCopy(datasets) : null;
+  const liveDeps = useDatasetDeleteDependencies(datasets, {
+    enabled: Boolean(open && hasDatasets),
+  });
+  const copy = hasDatasets
+    ? deleteConfirmCopy(datasets, {
+        leaderboards: liveDeps.leaderboards,
+        results: liveDeps.results,
+      })
+    : null;
   const deps = copy?.dependencies ?? {
     experiments: 0,
     versions: 0,
-    leaderboards: 0,
-    results: 0,
+    derivedDatasets: 0,
+    leaderboards: null,
+    results: null,
   };
   const depChips = [
     deps.experiments > 0
@@ -40,16 +50,33 @@ const ConfirmDeleteDatasets = ({
     deps.versions > 0
       ? { key: "versions", label: fmtCount(deps.versions, "version") }
       : null,
-    deps.leaderboards > 0
+    deps.derivedDatasets > 0
+      ? {
+          key: "derivedDatasets",
+          label: fmtCount(deps.derivedDatasets, "derived dataset"),
+        }
+      : null,
+    deps.leaderboards != null && deps.leaderboards > 0
       ? {
           key: "leaderboards",
           label: fmtCount(deps.leaderboards, "leaderboard"),
         }
       : null,
-    deps.results > 0
+    deps.results != null && deps.results > 0
       ? { key: "results", label: fmtCount(deps.results, "stored result") }
       : null,
   ].filter(Boolean);
+
+  const hasConfirmedImpact =
+    (deps.leaderboards ?? 0) > 0 || (deps.results ?? 0) > 0;
+  const showImpactWarning =
+    hasDatasets &&
+    (hasConfirmedImpact || liveDeps.loading || Boolean(copy?.hasUnknownDownstream));
+  const impactWarningMessage = hasConfirmedImpact
+    ? "Leaderboards referencing this dataset will lose rankings and stored results will stop working once deleted."
+    : liveDeps.loading
+      ? "Checking linked leaderboards and stored results. Any leaderboards or stored results referencing this dataset will stop working once deleted."
+      : "Could not verify linked leaderboards or stored results. Any leaderboards or stored results referencing this dataset will stop working once deleted. Export a backup first.";
 
   return (
     <ClosableDialog
@@ -118,14 +145,13 @@ const ConfirmDeleteDatasets = ({
           </Stack>
         )}
 
-        {(deps.leaderboards > 0 || deps.results > 0) && (
+        {showImpactWarning && (
           <Alert
             severity="warning"
             variant="outlined"
             data-testid="dataset-delete-impact-warning"
           >
-            Leaderboards referencing this dataset will lose rankings and stored
-            results will stop working once deleted.
+            {impactWarningMessage}
           </Alert>
         )}
       </DialogContent>

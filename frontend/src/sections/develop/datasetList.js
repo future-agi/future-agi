@@ -164,60 +164,42 @@ export function runningTooltip(exp, rows, { now } = {}) {
   return `Experiment #${exp.ordinal}${started}${progress}. Click to open it.`;
 }
 
-const countOf = (item, keys) => {
-  for (const key of keys) {
-    const val = item?.[key];
-    if (Array.isArray(val)) return val.length;
-    const num = Number(val);
-    if (Number.isFinite(num) && num > 0) return num;
-  }
-  return 0;
+const normalizeNullableCount = (val) => {
+  if (val === null || val === undefined || val === "") return null;
+  const num = Number(val);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.floor(num);
 };
 
 /**
- * Summarize all downstream dependencies affected by deleting dataset(s):
- * experiments, versions, leaderboards, and stored results.
+ * Summarize downstream dependencies affected by deleting dataset(s) using ONLY
+ * fields actually returned by the dataset-list/detail API (`number_of_experiments`
+ * / `numberOfExperiments`, `latest_version.number`, `derived_datasets` /
+ * `derivedDatasets`) plus live tenant-scoped overrides for `leaderboards` and
+ * stored `results`. Absent leaderboard/result counts stay `null` (unknown)
+ * rather than falsely reporting `0`.
  */
 export function datasetDeleteDependencies(items, overrides = {}) {
   const list = items ?? [];
   const experiments =
     overrides.experiments ??
-    list.reduce((n, d) => n + (Number(d?.numberOfExperiments) || 0), 0);
+    list.reduce(
+      (n, d) =>
+        n + (Number(d?.numberOfExperiments ?? d?.number_of_experiments) || 0),
+      0,
+    );
   const versions =
     overrides.versions ??
     list.reduce((n, d) => n + (Number(d?.latest_version?.number) || 0), 0);
-  const leaderboards =
-    overrides.leaderboards ??
+  const derivedDatasets =
+    overrides.derivedDatasets ??
     list.reduce(
-      (n, d) =>
-        n +
-        countOf(d, [
-          "numberOfLeaderboards",
-          "leaderboardCount",
-          "leaderboard_count",
-          "leaderboards",
-        ]),
+      (n, d) => n + (Number(d?.derivedDatasets ?? d?.derived_datasets) || 0),
       0,
     );
-  const results =
-    overrides.results ??
-    list.reduce(
-      (n, d) =>
-        n +
-        countOf(d, [
-          "numberOfResults",
-          "resultsCount",
-          "results_count",
-          "storedResultsCount",
-          "stored_results_count",
-          "numberOfRuns",
-          "runsCount",
-          "runs_count",
-          "storedResults",
-        ]),
-      0,
-    );
-  return { experiments, versions, leaderboards, results };
+  const leaderboards = normalizeNullableCount(overrides.leaderboards);
+  const results = normalizeNullableCount(overrides.results);
+  return { experiments, versions, derivedDatasets, leaderboards, results };
 }
 
 function joinList(parts) {
@@ -228,24 +210,32 @@ function joinList(parts) {
 
 /**
  * Delete confirm copy (DL#16, DL#45): title names the object, body states
- * what else goes (experiments, versions, leaderboards, and stored results),
- * and surfaces safe recovery / export guidance.
+ * verified downstream counts (experiments, versions, leaderboards, and stored
+ * results), and avoids claiming `0` when leaderboard/result counts have not
+ * been verified from the tenant-scoped APIs.
  */
 export function deleteConfirmCopy(items, options = {}) {
   const list = items ?? [];
   const dependencies = datasetDeleteDependencies(list, options);
-  const { experiments, versions, leaderboards, results } = dependencies;
+  const { experiments, versions, derivedDatasets, leaderboards, results } =
+    dependencies;
   const names = list.map((d) => d.name);
   const confirmLabel = list.length > 1 ? `Delete ${list.length}` : "Delete";
   const single = list.length === 1;
-  const hasLeaderboardOrResults = leaderboards > 0 || results > 0;
+  const leaderboardCount = leaderboards ?? 0;
+  const resultCount = results ?? 0;
+  const hasLeaderboardOrResults = leaderboardCount > 0 || resultCount > 0;
+  const hasUnknownDownstream = leaderboards === null || results === null;
+  const unknownDownstreamWarning = `Deleting ${single ? "this dataset" : "these datasets"} may stop linked leaderboards or stored results from working. Export the ${single ? "dataset" : "datasets"} first to keep a backup.`;
   const downstreamParts = [
-    leaderboards > 0 ? fmtCount(leaderboards, "leaderboard") : null,
-    results > 0 ? fmtCount(results, "stored result") : null,
+    leaderboardCount > 0 ? fmtCount(leaderboardCount, "leaderboard") : null,
+    resultCount > 0 ? fmtCount(resultCount, "stored result") : null,
   ].filter(Boolean);
   const downstreamSentence = hasLeaderboardOrResults
     ? `Deleting ${single ? "this dataset" : "these datasets"} will stop ${joinList(downstreamParts)} from working. Export the ${single ? "dataset" : "datasets"} or results first to keep a backup.`
-    : "";
+    : options.includeUnknownDownstreamWarning && hasUnknownDownstream
+      ? unknownDownstreamWarning
+      : "";
 
   // A dataset that experiments use can't be deleted (the server refuses with
   // dataset_in_use); say so before sending anything.
@@ -263,7 +253,9 @@ export function deleteConfirmCopy(items, options = {}) {
       blocked: true,
       names,
       dependencies,
-      exportRecommended: hasLeaderboardOrResults || experiments > 0,
+      hasUnknownDownstream,
+      unknownDownstreamWarning,
+      exportRecommended: true,
     };
   }
   const title = single
@@ -271,14 +263,20 @@ export function deleteConfirmCopy(items, options = {}) {
     : `Delete ${fmtCount(list.length, "dataset")}?`;
   const removedParts = [
     versions > 0 ? fmtCount(versions, "version") : null,
-    leaderboards > 0 ? fmtCount(leaderboards, "leaderboard") : null,
-    results > 0 ? fmtCount(results, "stored result") : null,
+    leaderboardCount > 0 ? fmtCount(leaderboardCount, "leaderboard") : null,
+    resultCount > 0 ? fmtCount(resultCount, "stored result") : null,
   ].filter(Boolean);
   const impactText = hasLeaderboardOrResults
     ? `This also affects ${joinList(removedParts)}. Affected leaderboards and stored results will stop working. Export before deleting to keep a copy. `
     : versions
-      ? `This also removes ${fmtCount(versions, "version")}. `
-      : "";
+      ? `This also removes ${fmtCount(versions, "version")}. ${
+          options.includeUnknownDownstreamWarning && hasUnknownDownstream
+            ? `${unknownDownstreamWarning} `
+            : ""
+        }`
+      : options.includeUnknownDownstreamWarning && hasUnknownDownstream
+        ? `${unknownDownstreamWarning} `
+        : "";
   const body = `${impactText}You can undo for 10 seconds.`;
   return {
     title,
@@ -288,7 +286,13 @@ export function deleteConfirmCopy(items, options = {}) {
     blocked: false,
     names,
     dependencies,
-    exportRecommended: hasLeaderboardOrResults || versions > 0,
+    hasUnknownDownstream,
+    unknownDownstreamWarning,
+    exportRecommended:
+      hasLeaderboardOrResults ||
+      hasUnknownDownstream ||
+      versions > 0 ||
+      derivedDatasets > 0,
   };
 }
 

@@ -695,6 +695,8 @@ const DatasetTestMode = React.forwardRef(
       sourceColumns,
       extraColumns,
       useWorkingCopy = false,
+      customEvalConfigId,
+      projectId,
       onPromoteToRankedRun,
     },
     ref,
@@ -1946,6 +1948,8 @@ const DatasetTestMode = React.forwardRef(
             datasetId={selectedDatasetId}
             datasetName={selectedDataset?.name || ""}
             templateId={templateId}
+            customEvalConfigId={customEvalConfigId}
+            projectId={projectId}
             result={!isRunning ? result : null}
             mapping={idMapping}
             onPromoteToRankedRun={onPromoteToRankedRun}
@@ -1991,6 +1995,8 @@ DatasetTestMode.propTypes = {
   isComposite: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   useWorkingCopy: PropTypes.bool,
+  customEvalConfigId: PropTypes.string,
+  projectId: PropTypes.string,
   onPromoteToRankedRun: PropTypes.func,
 };
 

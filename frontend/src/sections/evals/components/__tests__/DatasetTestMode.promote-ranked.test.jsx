@@ -31,42 +31,73 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 
 const DATASET_ID = "44444444-4444-4444-8444-444444444444";
 const TEMPLATE_ID = "55555555-5555-4555-8555-555555555555";
+const CUSTOM_EVAL_CONFIG_ID = "77777777-7777-4777-8777-777777777777";
+const CREATED_EVAL_CONFIG_ID = "88888888-8888-4888-8888-888888888888";
+const PROJECT_ID = "99999999-9999-4999-8999-999999999999";
 const RUN_ID = "66666666-6666-4666-8666-666666666666";
+
+function baseGetMock(extraHandler) {
+  return async (url, config) => {
+    if (extraHandler) {
+      const handled = await extraHandler(url, config);
+      if (handled !== undefined) return handled;
+    }
+    if (url === endpoints.develop.getDatasetDetail(DATASET_ID)) {
+      return {
+        data: {
+          result: {
+            column_config: [
+              { id: "col-input", name: "input", data_type: "text" },
+            ],
+            table: [
+              {
+                "col-input": {
+                  cell_id: "cell-1",
+                  cell_value: "Hello world",
+                },
+              },
+            ],
+            metadata: { total_rows: 1 },
+          },
+        },
+      };
+    }
+    return {
+      data: {
+        status: true,
+        result: { datasets: [{ id: DATASET_ID, name: "Support QA" }] },
+      },
+    };
+  };
+}
 
 describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    axios.get.mockImplementation(async (url) => {
-      if (url === endpoints.develop.getDatasetDetail(DATASET_ID)) {
-        return {
-          data: {
-            result: {
-              column_config: [
-                { id: "col-input", name: "input", data_type: "text" },
-              ],
-              table: [
-                {
-                  "col-input": {
-                    cell_id: "cell-1",
-                    cell_value: "Hello world",
-                  },
-                },
-              ],
-              metadata: { total_rows: 1 },
-            },
-          },
-        };
-      }
-      return {
-        data: {
-          status: true,
-          result: { datasets: [{ id: DATASET_ID, name: "Support QA" }] },
-        },
-      };
-    });
   });
 
-  it("explains that preview output is not ranked and promotes completed preview to a persisted ranked run", async () => {
+  it("resolves workspace CustomEvalConfig id, sends it (not templateId), and distinguishes persisted task progress from local preview score", async () => {
+    axios.get.mockImplementation(
+      baseGetMock(async (url, config) => {
+        if (url === endpoints.project.createEvalTaskConfig()) {
+          expect(config?.params).toEqual({ eval_template_id: TEMPLATE_ID });
+          return {
+            data: {
+              results: [
+                {
+                  id: CUSTOM_EVAL_CONFIG_ID,
+                  eval_template: TEMPLATE_ID,
+                  project: PROJECT_ID,
+                  name: "Support QA Eval",
+                },
+              ],
+            },
+          };
+        }
+        return undefined;
+      }),
+    );
+
     axios.post.mockImplementation(async (url) => {
       if (url === endpoints.develop.eval.evalPlayground) {
         return {
@@ -74,7 +105,34 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
         };
       }
       if (url === EVAL_TASK_DATASET_SOURCE_URL) {
-        return { data: { status: true, result: { id: RUN_ID } } };
+        return {
+          data: {
+            status: true,
+            result: {
+              id: RUN_ID,
+              name: "Support QA ranked run",
+              source_type: "dataset",
+              dataset_source: {
+                source_type: "dataset",
+                dataset_id: DATASET_ID,
+                dataset_name: "Support QA",
+                column_mapping: { input: "col-input" },
+              },
+              progress: {
+                source_type: "dataset",
+                dataset_id: DATASET_ID,
+                dataset_name: "Support QA",
+                total_rows: 1,
+                scored_rows: 1,
+                failed_rows: 0,
+                pending_rows: 0,
+                percent_complete: 100,
+                status: "completed",
+                newly_scored_rows: 1,
+              },
+            },
+          },
+        };
       }
       throw new Error(`Unexpected POST ${url}`);
     });
@@ -92,6 +150,9 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
     await screen.findByTitle("Hello world");
     const notice = screen.getByTestId("dataset-preview-rank-notice");
     expect(notice).toHaveTextContent(/not ranked on leaderboards/i);
+    expect(notice).toHaveTextContent(
+      /local preview scores are not copied to leaderboards/i,
+    );
     expect(
       screen.queryByTestId("promote-preview-to-ranked-run"),
     ).not.toBeInTheDocument();
@@ -118,8 +179,120 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
         EVAL_TASK_DATASET_SOURCE_URL,
         expect.objectContaining({
           dataset_id: DATASET_ID,
-          evals: [TEMPLATE_ID],
+          project: PROJECT_ID,
+          evals: [CUSTOM_EVAL_CONFIG_ID],
           column_mapping: { input: "col-input" },
+          run_immediately: true,
+        }),
+      ),
+    );
+
+    // Must never send raw templateId in evals
+    const datasetSourceCall = axios.post.mock.calls.find(
+      ([u]) => u === EVAL_TASK_DATASET_SOURCE_URL,
+    );
+    expect(datasetSourceCall[1].evals).not.toContain(TEMPLATE_ID);
+
+    const confirmation = await screen.findByTestId(
+      "promoted-ranked-run-confirmation",
+    );
+    expect(confirmation).toHaveTextContent(CUSTOM_EVAL_CONFIG_ID);
+    expect(confirmation).toHaveTextContent(/status completed/i);
+    expect(confirmation).toHaveTextContent(/1\/1 rows scored/i);
+    expect(confirmation).toHaveTextContent(
+      /local preview score \(0\.92\) is not persisted/i,
+    );
+  });
+
+  it("creates a workspace CustomEvalConfig when none exists for the template before creating the dataset task", async () => {
+    axios.get.mockImplementation(
+      baseGetMock(async (url) => {
+        if (url === endpoints.project.createEvalTaskConfig()) {
+          return { data: { results: [] } };
+        }
+        if (url === endpoints.project.listProjects()) {
+          return {
+            data: {
+              status: true,
+              result: { projects: [{ id: PROJECT_ID, name: "Observe Main" }] },
+            },
+          };
+        }
+        return undefined;
+      }),
+    );
+
+    axios.post.mockImplementation(async (url) => {
+      if (url === endpoints.develop.eval.evalPlayground) {
+        return {
+          data: { status: true, result: { output: 0.88, reason: "Good" } },
+        };
+      }
+      if (url === endpoints.project.createEvalTaskConfig()) {
+        return {
+          data: { status: true, result: { id: CREATED_EVAL_CONFIG_ID } },
+        };
+      }
+      if (url === EVAL_TASK_DATASET_SOURCE_URL) {
+        return {
+          data: {
+            status: true,
+            result: {
+              id: RUN_ID,
+              name: "Support QA ranked run",
+              source_type: "dataset",
+              progress: {
+                status: "running",
+                total_rows: 10,
+                scored_rows: 2,
+                failed_rows: 0,
+                pending_rows: 8,
+                percent_complete: 20,
+              },
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    const ref = React.createRef();
+    render(
+      <DatasetTestMode
+        ref={ref}
+        templateId={TEMPLATE_ID}
+        initialDatasetId={DATASET_ID}
+        variables={["input"]}
+      />,
+    );
+
+    await screen.findByTitle("Hello world");
+    await waitFor(() => expect(ref.current.isReady).toBe(true));
+    await act(async () => {
+      ref.current.runTest();
+    });
+    await screen.findByTestId("eval-result-display");
+
+    fireEvent.click(screen.getByTestId("promote-preview-to-ranked-run"));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        endpoints.project.createEvalTaskConfig(),
+        expect.objectContaining({
+          project: PROJECT_ID,
+          eval_template: TEMPLATE_ID,
+          mapping: { input: "col-input" },
+        }),
+      ),
+    );
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        EVAL_TASK_DATASET_SOURCE_URL,
+        expect.objectContaining({
+          dataset_id: DATASET_ID,
+          project: PROJECT_ID,
+          evals: [CREATED_EVAL_CONFIG_ID],
           run_immediately: true,
         }),
       ),
@@ -128,7 +301,56 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
     const confirmation = await screen.findByTestId(
       "promoted-ranked-run-confirmation",
     );
-    expect(confirmation).toHaveTextContent(TEMPLATE_ID);
-    expect(confirmation).toHaveTextContent("0.92");
+    expect(confirmation).toHaveTextContent(CREATED_EVAL_CONFIG_ID);
+    expect(confirmation).toHaveTextContent(/status running \(2\/10 rows scored\)/i);
+  });
+
+  it("refuses to send templateId as CustomEvalConfig id when no workspace eval config can be resolved or created", async () => {
+    axios.get.mockImplementation(
+      baseGetMock(async (url) => {
+        if (url === endpoints.project.createEvalTaskConfig()) {
+          return { data: { results: [] } };
+        }
+        if (url === endpoints.project.listProjects()) {
+          return { data: { status: true, result: { projects: [] } } };
+        }
+        return undefined;
+      }),
+    );
+
+    axios.post.mockImplementation(async (url) => {
+      if (url === endpoints.develop.eval.evalPlayground) {
+        return {
+          data: { status: true, result: { output: 0.75, reason: "Ok" } },
+        };
+      }
+      throw new Error(`Should not POST ${url}`);
+    });
+
+    const ref = React.createRef();
+    render(
+      <DatasetTestMode
+        ref={ref}
+        templateId={TEMPLATE_ID}
+        initialDatasetId={DATASET_ID}
+        variables={["input"]}
+      />,
+    );
+
+    await screen.findByTitle("Hello world");
+    await waitFor(() => expect(ref.current.isReady).toBe(true));
+    await act(async () => {
+      ref.current.runTest();
+    });
+    await screen.findByTestId("eval-result-display");
+
+    fireEvent.click(screen.getByTestId("promote-preview-to-ranked-run"));
+
+    const errorAlert = await screen.findByTestId("promote-preview-error");
+    expect(errorAlert).toHaveTextContent(/workspace evaluation config/i);
+    expect(axios.post).not.toHaveBeenCalledWith(
+      EVAL_TASK_DATASET_SOURCE_URL,
+      expect.anything(),
+    );
   });
 });
