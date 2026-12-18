@@ -3949,6 +3949,9 @@ def calculate_agreement(queue):
     annotations = (
         Score.objects.filter(queue_item__queue=queue, deleted=False)
         .select_related("label")
+        # A stable row order keeps disagreement_items (and its first-20 cut)
+        # the same between reads; without it Postgres may reorder the rows.
+        .order_by("queue_item_id", "label_id", "annotator_id", "id")
         .values_list(
             "queue_item_id",
             "label_id",

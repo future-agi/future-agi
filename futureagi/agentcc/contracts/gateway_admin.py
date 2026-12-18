@@ -1328,6 +1328,14 @@ class KeyResponse(GatewayAdminContractModel):
     last_used_at: str | None = Field(None, validation_alias=AliasChoices('last_used_at', 'lastUsedAt'))
     credit_balance: float | None = Field(None, validation_alias=AliasChoices('credit_balance', 'creditBalance'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    budget: KeyBudgetReport | None = None
+
+
+class KeyBudgetReport(GatewayAdminContractModel):
+    limit_usd: float | None = Field(None, validation_alias=AliasChoices('limit_usd', 'limitUsd', 'limitUSD'))
+    period: str
+    spent_usd: float | None = Field(None, validation_alias=AliasChoices('spent_usd', 'spentUsd', 'spentUSD'))
+    state: Literal["ok", "unreadable", "invalid"]
 
 
 class KeyListResponse(GatewayAdminContractModel):

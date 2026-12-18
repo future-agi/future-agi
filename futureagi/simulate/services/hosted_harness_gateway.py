@@ -2048,13 +2048,15 @@ def _mint_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
 ) -> tuple[dict[str, str], str | None]:
     """Mint a per-run short-lived scoped key and return ``(updated_env, key_id)``."""
     if not run_id:
         return simulator_env, None
-    from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
+    from simulate.services.sandbox_ephemeral_key import issue_platform_sandbox_key
 
     fallback_models = [
         one.strip()
@@ -2070,9 +2072,11 @@ def _mint_ephemeral_sandbox_key(
         *fallback_models,
         *extra_models,
     ]
-    ephemeral = issue_ephemeral_sandbox_key(
+    ephemeral = issue_platform_sandbox_key(
         run_id=str(run_id),
         models=models,
+        customer_organization_id=organization_id,
+        customer_workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
     )
     if ephemeral is None:
@@ -2087,6 +2091,8 @@ def _with_ephemeral_sandbox_key(
     simulator_env: dict[str, str],
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
 ) -> dict[str, str]:
@@ -2094,6 +2100,8 @@ def _with_ephemeral_sandbox_key(
     updated, _key_id = _mint_ephemeral_sandbox_key(
         simulator_env,
         run_id=run_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
         ttl_seconds=ttl_seconds,
         extra_models=extra_models,
     )
@@ -2103,6 +2111,8 @@ def _with_ephemeral_sandbox_key(
 def _platform_simulator_material(
     *,
     run_id: str | None = None,
+    organization_id: Any = None,
+    workspace_id: Any = None,
     ttl_seconds: int | None = None,
     extra_models: Iterable[str] = (),
 ) -> dict[str, str]:
@@ -2154,7 +2164,7 @@ def _platform_simulator_material(
     ).strip()
     if run_id:
         from simulate.services.sandbox_ephemeral_key import (
-            issue_ephemeral_sandbox_key,
+            issue_platform_sandbox_key,
         )
 
         fallback_models = [
@@ -2164,7 +2174,7 @@ def _platform_simulator_material(
             )
             if one.strip()
         ]
-        ephemeral = issue_ephemeral_sandbox_key(
+        ephemeral = issue_platform_sandbox_key(
             run_id=str(run_id),
             models=[
                 model,
@@ -2173,6 +2183,8 @@ def _platform_simulator_material(
                 *fallback_models,
                 *extra_models,
             ],
+            customer_organization_id=organization_id,
+            customer_workspace_id=workspace_id,
             ttl_seconds=ttl_seconds,
         )
         if ephemeral is not None:
@@ -6743,6 +6755,8 @@ class HostedHarnessGateway:
         simulator_env = _with_ephemeral_sandbox_key(
             _platform_simulator_material(),
             run_id=authoring_key_run_id,
+            organization_id=getattr(job, "organization_id", None),
+            workspace_id=getattr(job, "workspace_id", None),
             ttl_seconds=ttl_seconds,
         )
 
@@ -8033,6 +8047,8 @@ class HostedHarnessGateway:
             simulator_env, minted_key_id = _mint_ephemeral_sandbox_key(
                 simulator_env,
                 run_id=ephemeral_key_run_id,
+                organization_id=getattr(job, "organization_id", None),
+                workspace_id=getattr(job, "workspace_id", None),
                 ttl_seconds=ttl_seconds,
                 extra_models=(hosted_agent_model,) if hosted_agent_model else (),
             )
@@ -9465,6 +9481,14 @@ class HostedHarnessGateway:
         simulator_env = _with_ephemeral_sandbox_key(
             _platform_simulator_material(),
             run_id=f"chat-{conversation.id}",
+            organization_id=(
+                getattr(conversation, "organization_id", None)
+                or getattr(job, "organization_id", None)
+            ),
+            workspace_id=(
+                getattr(conversation, "workspace_id", None)
+                or getattr(job, "workspace_id", None)
+            ),
             ttl_seconds=_execution_ttl_seconds(
                 job.payload["runtime"], self.client.name
             ),
@@ -9728,8 +9752,17 @@ class HostedHarnessGateway:
                     ]
                 )
         if live is not None:
-            if attempt is None:
-                self._renew_chat_idle_window(live)
+            if attempt is None and not self._renew_chat_idle_window(live):
+                if claim_again:
+                    # A close, release, or vanished sandbox ended the lease while it was
+                    # renewed: start a fresh sandbox now instead of waiting for recovery.
+                    return self.ensure_conversation_runtime(
+                        job,
+                        conversation=conversation,
+                        endpoint_base_url=endpoint_base_url,
+                        claim_again=False,
+                    )
+                return None
             return live
         if retired_ref:
             try:
@@ -10057,13 +10090,29 @@ class HostedHarnessGateway:
             )
         stop_detached_sandbox(conversation_id, ref)
 
-    def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> None:
-        """Keep a chat sandbox for the idle window after the user's latest message."""
+    @staticmethod
+    def _start_still_holds_lease(
+        lease: HostedHarnessConversationLease, provider_ref: str
+    ) -> bool:
+        """Whether the lease a finished start issued still names its sandbox and is
+        starting or active."""
+        state = HostedHarnessConversationLease.State
+        return HostedHarnessConversationLease.no_workspace_objects.filter(
+            id=lease.id,
+            provider_ref=provider_ref,
+            state__in=(state.STARTING, state.ACTIVE),
+        ).exists()
+
+    def _renew_chat_idle_window(self, lease: HostedHarnessConversationLease) -> bool:
+        """Keep a chat sandbox for the idle window after the user's latest message.
+        Whether the lease is still the one that was renewed: ``False`` when the sandbox
+        is gone or a close, release, or new claim got to the row first."""
         if not getattr(self.client, "supports_lease_renewal", True):
             # The sandbox keeps its creation lifetime, so the lease must not
             # claim more; a later turn moves to a new sandbox on purpose.
-            return
+            return True
         ttl_seconds = _chat_idle_seconds()
+        gone = HostedHarnessConversationLease.State
         try:
             self.client.renew_ttl(
                 self.client.get(
@@ -10071,18 +10120,45 @@ class HostedHarnessGateway:
                 ),
                 ttl_seconds,
             )
+        except SandboxNotFoundError:
+            logger.info(
+                "conversation sandbox vanished before renewal conversation=%s",
+                lease.conversation_id,
+            )
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id, provider_ref=lease.provider_ref
+            ).exclude(state__in=(gone.EXPIRED, gone.RELEASED)).update(
+                state=gone.EXPIRED,
+                updated_at=timezone.now(),
+            )
+            return False
         except Exception:
             # The process still polls; it simply keeps its previous deadline.
             logger.exception(
                 "conversation sandbox renewal failed conversation=%s",
                 lease.conversation_id,
             )
-            return
-        renew_slot_lease(lease.provider_ref, ttl_seconds)
-        HostedHarnessConversationLease.no_workspace_objects.filter(id=lease.id).update(
-            expires_at=timezone.now() + timedelta(seconds=ttl_seconds),
-            updated_at=timezone.now(),
+            return True
+        renewed = (
+            # The row survives a re-claim, so the claim's own ref fences the renewal too.
+            HostedHarnessConversationLease.no_workspace_objects.filter(
+                id=lease.id, provider_ref=lease.provider_ref
+            )
+            .exclude(state__in=(gone.EXPIRED, gone.RELEASED))
+            .update(
+                expires_at=timezone.now() + timedelta(seconds=ttl_seconds),
+                updated_at=timezone.now(),
+            )
         )
+        if renewed:
+            renew_slot_lease(lease.provider_ref, ttl_seconds)
+        else:
+            # A close or a release ended the lease first; it is not revived.
+            logger.info(
+                "conversation sandbox renewal refused conversation=%s",
+                lease.conversation_id,
+            )
+        return bool(renewed)
 
     def _start_chat_sandbox(
         self,
@@ -10098,7 +10174,8 @@ class HostedHarnessGateway:
 
         With ``agent_version`` the sandbox gets that version's agent settings and
         source; secret refs name its credentials only, never a value. ``None`` when
-        ``claim_ref``'s claim was given up meanwhile; the new sandbox is deleted.
+        ``claim_ref``'s claim was given up meanwhile, or the lease was ended before the
+        start finished; the new sandbox is deleted.
         """
         workspace_archive = chat_workspace_for(
             job, conversation, chat_state=load_workspace_archive(conversation)
@@ -10198,6 +10275,14 @@ class HostedHarnessGateway:
             simulator_env, minted_chat_key_id = _mint_ephemeral_sandbox_key(
                 simulator_env,
                 run_id=chat_key_run_id,
+                organization_id=(
+                    getattr(conversation, "organization_id", None)
+                    or getattr(job, "organization_id", None)
+                ),
+                workspace_id=(
+                    getattr(conversation, "workspace_id", None)
+                    or getattr(job, "workspace_id", None)
+                ),
                 ttl_seconds=ttl_seconds,
             )
             with slot_lease_heartbeat(
@@ -10396,6 +10481,9 @@ class HostedHarnessGateway:
                 ),
             )
             sandbox.fs.upload_file(str(command.cmd_id).encode(), _CHAT_COMMAND_ID_FILE)
+            if not self._start_still_holds_lease(capability.lease, str(sandbox.id)):
+                # The lease ended while this start ran; finally discards the sandbox.
+                return None
             record_runtime_started(conversation)
             started = True
             return capability.lease

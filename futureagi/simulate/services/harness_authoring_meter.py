@@ -324,7 +324,7 @@ def audit_guest_spend(attempt):
     spend = ((metadata.get("harness_spend") or {}).get("attempts") or {}).get(
         str(attempt.attempt_number)
     ) or {}
-    records, _ = priced_authoring_records(spend)
+    records, _ = priced_authoring_records(spend, at=attempt.created_at)
     reported = sum(record["credits"] for record in records)
     if measured > reported + 0.000001:
         logger.warning(

@@ -4181,11 +4181,15 @@ def _bind_rl_ephemeral_gateway_key(
         return None
     from simulate.services.sandbox_ephemeral_key import issue_ephemeral_sandbox_key
 
-    org_id = str(session.organization_id)
-    user_id = str(getattr(session, "created_by_id", None) or org_id)
+    org_id = str(session.organization_id or "").strip()
+    workspace_id = getattr(session, "workspace_id", None)
+    user_id = str(getattr(session, "created_by_id", None) or org_id).strip()
     ephemeral = issue_ephemeral_sandbox_key(
         run_id=_rl_gateway_run_id(session.id),
         models=_rl_ephemeral_allowed_models(simulator_env),
+        organization_id=org_id,
+        workspace_id=workspace_id,
+        user_id=user_id,
         ttl_seconds=_session_ttl_seconds(),
         extra_metadata={
             "org_id": org_id,

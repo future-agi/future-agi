@@ -1545,7 +1545,9 @@ def emit_harness_usage(
         )
 
 
-def _authoring_stage_record(item: dict) -> dict | None:
+def _authoring_stage_record(item: dict, at: datetime | None = None) -> dict | None:
+    """Price one authoring stage at ``at``, the start of the attempt or turn it
+    belongs to (the clock when None)."""
     from agentic_eval.core_evals.fi_utils.token_count_helper import (
         calculate_total_cost,
     )
@@ -1593,7 +1595,7 @@ def _authoring_stage_record(item: dict) -> dict | None:
         )
 
     model = models[0]
-    pricing = get_model_pricing(model)
+    pricing = get_model_pricing(model, at=at)
     if (
         not isinstance(pricing, dict)
         or not {
@@ -1613,6 +1615,7 @@ def _authoring_stage_record(item: dict) -> dict | None:
             "completion_tokens": counts["tokens_out"],
             "cached_input_tokens": counts["tokens_cached"],
         },
+        at=at,
     )
     if cost["pricing_source"] != "available_models":
         raise HostedHarnessError(
@@ -1637,12 +1640,15 @@ def _authoring_stage_record(item: dict) -> dict | None:
     }
 
 
-def priced_authoring_records(spend: dict) -> tuple[list[dict], list[dict]]:
+def priced_authoring_records(
+    spend: dict, at: datetime | None = None
+) -> tuple[list[dict], list[dict]]:
     """Price independent stages; one unreadable stage cannot erase its siblings.
 
     Repeated names represent snapshots of the same stage, not additional work.
     Keep the most expensive snapshot so replay emits exactly one event per name.
     Errors contain only indices and codes, never guest values or model responses.
+    Stages are priced at ``at`` (see ``_authoring_stage_record``).
     """
     records: dict[str, dict] = {}
     errors = []
@@ -1655,7 +1661,7 @@ def priced_authoring_records(spend: dict) -> tuple[list[dict], list[dict]]:
                 raise HostedHarnessError(
                     "authoring_usage_invalid", "Invalid authoring stage."
                 )
-            record = _authoring_stage_record(item)
+            record = _authoring_stage_record(item, at=at)
         except (
             HostedHarnessError,
             TypeError,
@@ -1711,7 +1717,7 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
     """Price sealed authoring stages on the platform and persist replay evidence."""
     if is_oss():
         return
-    records, errors = priced_authoring_records(spend)
+    records, errors = priced_authoring_records(spend, at=attempt.created_at)
     if errors:
         logger.warning(
             "Authoring stages could not be priced attempt=%s errors=%s",
@@ -2316,7 +2322,8 @@ def _builder_turn_report(turn: HostedHarnessBuilderTurnUsage) -> dict | None:
                 "tokens_out": usage.get("tokens_out", 0),
                 "tokens_cached": usage.get("tokens_cached", 0),
                 "models": usage.get("models") or [],
-            }
+            },
+            at=turn.created_at,
         )
     except HostedHarnessError as exc:
         # As a build stage that cannot be priced: the usage is kept, nothing is billed.
@@ -2910,7 +2917,7 @@ def harness_consumption(
             if attempt_id in authoring_reports:
                 continue
             spend = authoring_spend.get(str(attempt.attempt_number)) or {}
-            records, errors = priced_authoring_records(spend)
+            records, errors = priced_authoring_records(spend, at=attempt.created_at)
             consumption["ai_credits"] += sum(record["credits"] for record in records)
             if errors:
                 logger.warning(

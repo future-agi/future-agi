@@ -383,10 +383,11 @@ jobs:
         # migration file names at the newest release tag with this tree
         # (futureagi/.ci/released_migrations.py; names only, no network, tags
         # and trees come from this full-depth checkout). A pull request and a
-        # merge group into dev fail only for a name they remove; a push, the
-        # release gate, a change into main and every other event fail for any
-        # name missing. A failure here skips every job that needs this one: a
-        # push to dev tests nothing until the release is merged back.
+        # merge group into dev fail only for a name they remove; the release
+        # gate, a change into main and every other event fail for any name
+        # missing. Pushes to dev run strict in released-migrations-dev below so
+        # a hotfix migration on main raises a loud alarm on dev without
+        # skipping downstream test shards until main is merged back.
         # Run the policy commit's copy, never the candidate's, so a change
         # cannot switch the guard off. The policy commit of a pull request is
         # the first parent of its test merge; of a merge group, its merge base
@@ -394,6 +395,7 @@ jobs:
         # an earlier entry's unlanded head (a deletion there would pass as
         # debt, and its guard would run). The change that adds the file has no
         # policy copy and runs its own.
+        if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}
         env:
           BASE_REF: ${{ github.base_ref || steps.queue.outputs.target }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -2836,6 +2838,31 @@ jobs:
           name: ci-candidate-backend-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-candidate/receipt.json
           if-no-files-found: error
+
+  released-migrations-dev:
+    # Strict check on pushes to dev, split out of `changes` so a hotfix
+    # migration on main raises a loud failure on dev without skipping every
+    # downstream test shard until main is merged back. Not a dependency of
+    # "Backend Tests Pass", and listed in devflow_tick.NOT_BASE_SIGNALS so
+    # it does not trip the base-health breaker while delta mode keeps dev
+    # merges tested.
+    name: Released migrations (dev push)
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            futureagi/.ci
+      - name: Released migrations stay in the tree
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          python3 -I futureagi/.ci/released_migrations.py --event push --ref "${GITHUB_REF:-}"
 
   backend-tests:
     name: Backend Tests Pass # the ONLY required status check

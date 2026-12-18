@@ -105,6 +105,7 @@ type TraceRecord struct {
 	CompletionTokens   int    `json:"completion_tokens"`
 	TotalTokens        int    `json:"total_tokens"`
 	FinishReason       string `json:"finish_reason,omitempty"`
+	NativeFinishReason string `json:"native_finish_reason,omitempty"`
 
 	// Pipeline flags.
 	CacheHit           bool `json:"cache_hit"`
@@ -191,6 +192,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 		rec.StatusCode = 200
 		if len(rc.Response.Choices) > 0 {
 			rec.FinishReason = rc.Response.Choices[0].FinishReason
+			rec.NativeFinishReason = rc.Response.Choices[0].NativeFinishReason
 		}
 	}
 	if u := answerUsage(rc); u != nil {
