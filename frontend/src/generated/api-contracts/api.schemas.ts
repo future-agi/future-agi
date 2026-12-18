@@ -3430,6 +3430,42 @@ export interface AgentccCustomPropertySchemaApi {
   readonly updated_at?: string;
 }
 
+/**
+ * Absent when the gateway has no price for the model.
+ */
+export interface AgentccDecisionModelPricingApi {
+  /** USD per million input tokens. */
+  input_per_mtok: number;
+  /** USD per million output tokens. */
+  output_per_mtok: number;
+}
+
+export interface AgentccDecisionModelApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  object: string;
+  /**
+   * Provider key/name used by the gateway, not a database UUID.
+   * @minLength 1
+   */
+  provider: string;
+  /** @minLength 1 */
+  format: string;
+  pricing?: AgentccDecisionModelPricingApi;
+}
+
+export interface AgentccDecisionModelListApi {
+  /** @minLength 1 */
+  object: string;
+  data: AgentccDecisionModelApi[];
+}
+
+export interface AgentccDecisionModelListResponseApi {
+  status: boolean;
+  result: AgentccDecisionModelListApi;
+}
+
 export type AgentccEmailAlertApiRecipients = { [key: string]: unknown };
 
 export type AgentccEmailAlertApiEvents = { [key: string]: unknown };
@@ -4616,6 +4652,202 @@ export interface MCPRegistryDeleteResponseApi {
   result: MCPRegistryDeleteResultApi;
 }
 
+export interface MCPApprovalPrincipalApi {
+  /** @minLength 1 */
+  kind: string;
+  /** @minLength 1 */
+  key_id?: string;
+  /** @minLength 1 */
+  user_id?: string;
+  /** @minLength 1 */
+  client_id?: string;
+}
+
+export type MCPApprovalApiStatus =
+  (typeof MCPApprovalApiStatus)[keyof typeof MCPApprovalApiStatus];
+
+export const MCPApprovalApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  denied: "denied",
+  used: "used",
+  expired: "expired",
+} as const;
+
+export type MCPApprovalCallApiReason =
+  (typeof MCPApprovalCallApiReason)[keyof typeof MCPApprovalCallApiReason];
+
+export const MCPApprovalCallApiReason = {
+  recorded: "recorded",
+  not_recorded: "not_recorded",
+  not_matched: "not_matched",
+  awaiting_record: "awaiting_record",
+  too_large: "too_large",
+} as const;
+
+export type MCPApprovalCallApiKind =
+  (typeof MCPApprovalCallApiKind)[keyof typeof MCPApprovalCallApiKind];
+
+export const MCPApprovalCallApiKind = {
+  fields: "fields",
+} as const;
+
+export type MCPApprovalArgumentApiType =
+  (typeof MCPApprovalArgumentApiType)[keyof typeof MCPApprovalArgumentApiType];
+
+export const MCPApprovalArgumentApiType = {
+  string: "string",
+  number: "number",
+  boolean: "boolean",
+  null: "null",
+  object: "object",
+  array: "array",
+} as const;
+
+export interface MCPApprovalArgumentApi {
+  name: string;
+  value: string;
+  type: MCPApprovalArgumentApiType;
+  non_ascii?: boolean;
+}
+
+export interface MCPApprovalCallApi {
+  recorded: boolean;
+  reason: MCPApprovalCallApiReason;
+  kind?: MCPApprovalCallApiKind;
+  /** @minLength 1 */
+  args_hash?: string;
+  fields?: MCPApprovalArgumentApi[];
+  over_limit?: boolean;
+  approvable: boolean;
+  size?: number;
+  call_id?: number;
+}
+
+export interface MCPApprovalRequesterApi {
+  /** @minLength 1 */
+  key_name?: string;
+  /** @minLength 1 */
+  key_owner?: string;
+  /** @minLength 1 */
+  user_name?: string;
+  /** @minLength 1 */
+  client_name?: string;
+  /** @minLength 1 */
+  agent_name?: string;
+}
+
+export interface MCPApprovalCallResultApi {
+  call_id: number;
+  /** @minLength 1 */
+  outcome: string;
+  recorded: boolean;
+  /** @minLength 1 */
+  message_id?: string;
+  /** @minLength 1 */
+  summary?: string;
+}
+
+export interface MCPApprovalApi {
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  approval_id: string;
+  /** @minLength 1 */
+  org_id: string;
+  /** @minLength 1 */
+  virtual_server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  /** @minLength 1 */
+  args_hash: string;
+  /** @minLength 1 */
+  agent_run_id?: string;
+  principal: MCPApprovalPrincipalApi;
+  /** @minLength 1 */
+  readonly end_user?: string;
+  status: MCPApprovalApiStatus;
+  requested_at: string;
+  expires_at: string;
+  /** @minLength 1 */
+  decided_by?: string;
+  decided_at?: string;
+  /** @minLength 1 */
+  note?: string;
+  /** @minLength 1 */
+  decided_by_name?: string;
+  call?: MCPApprovalCallApi;
+  requested_by?: MCPApprovalRequesterApi;
+  used_call?: MCPApprovalCallResultApi;
+}
+
+export interface MCPApprovalListResultApi {
+  result: MCPApprovalApi[];
+}
+
+export interface MCPApprovalMessageApi {
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface MCPApprovalResultApi {
+  result: MCPApprovalApi;
+}
+
+export type MCPApprovalNotFoundApiType =
+  (typeof MCPApprovalNotFoundApiType)[keyof typeof MCPApprovalNotFoundApiType];
+
+export const MCPApprovalNotFoundApiType = {
+  validation_error: "validation_error",
+  authentication_error: "authentication_error",
+  payment_required: "payment_required",
+  entitlement_error: "entitlement_error",
+  permission_error: "permission_error",
+  not_found: "not_found",
+  conflict: "conflict",
+  client_error: "client_error",
+  rate_limit: "rate_limit",
+  server_error: "server_error",
+  service_unavailable: "service_unavailable",
+  timeout: "timeout",
+  api_error: "api_error",
+} as const;
+
+export type MCPApprovalNotFoundApiDetails = { [key: string]: string[] };
+
+export interface MCPApprovalNotFoundApi {
+  status?: boolean;
+  type?: MCPApprovalNotFoundApiType;
+  code?: string;
+  detail?: string;
+  result?: string;
+  /** @minLength 1 */
+  message: string;
+  error?: string;
+  attr?: string;
+  details?: MCPApprovalNotFoundApiDetails;
+}
+
+export type MCPApprovalDecisionApiDecision =
+  (typeof MCPApprovalDecisionApiDecision)[keyof typeof MCPApprovalDecisionApiDecision];
+
+export const MCPApprovalDecisionApiDecision = {
+  approve: "approve",
+  deny: "deny",
+} as const;
+
+export interface MCPApprovalDecisionApi {
+  decision: MCPApprovalDecisionApiDecision;
+  /** @maxLength 1024 */
+  note?: string;
+  /**
+   * @minLength 1
+   * @pattern ^[a-f0-9]{64}$
+   */
+  args_hash?: string;
+}
+
 export interface MCPCredentialApi {
   id: string;
   /** @minLength 1 */
@@ -5500,6 +5732,31 @@ export interface AgentccRequestLogMetadataValuesResponseApi {
   result: AgentccRequestLogMetadataValuesApi;
 }
 
+export interface AgentccRequestVolumePointApi {
+  bucket: string;
+  request_count: number;
+  /** Errors in the bucket. A request the gateway refused is in refused_count, not here. */
+  error_count: number;
+  /** Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error. */
+  refused_count: number;
+}
+
+export interface AgentccRequestVolumeApi {
+  /** @minLength 1 */
+  granularity: string;
+  /**
+   * The zone day buckets start in: the tz asked for, or UTC.
+   * @minLength 1
+   */
+  time_zone: string;
+  series: AgentccRequestVolumePointApi[];
+}
+
+export interface AgentccRequestVolumeResponseApi {
+  status: boolean;
+  result: AgentccRequestVolumeApi;
+}
+
 export type AgentccRequestLogDetailApiMetadata = { [key: string]: unknown };
 
 export type AgentccRequestLogDetailApiRequestBody = { [key: string]: unknown };
@@ -5681,6 +5938,299 @@ export interface AgentccShadowResultApi {
   /** @minLength 1 */
   readonly prompt_hash?: string;
   readonly created_at?: string;
+}
+
+export type SIEMDeliveryApiStream =
+  (typeof SIEMDeliveryApiStream)[keyof typeof SIEMDeliveryApiStream];
+
+export const SIEMDeliveryApiStream = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export type SIEMDeliveryApiStatus =
+  (typeof SIEMDeliveryApiStatus)[keyof typeof SIEMDeliveryApiStatus];
+
+export const SIEMDeliveryApiStatus = {
+  pending: "pending",
+  delivered: "delivered",
+  dead_letter: "dead_letter",
+  discarded: "discarded",
+} as const;
+
+export interface SIEMDeliveryApi {
+  id: string;
+  destination_id: string;
+  /** @minLength 1 */
+  destination_name: string;
+  stream: SIEMDeliveryApiStream;
+  event_count: number;
+  status: SIEMDeliveryApiStatus;
+  attempts: number;
+  max_attempts: number;
+  last_response_code: number;
+  /** A status line or an error class only, never a response body. */
+  last_error: string;
+  last_attempt_at: string;
+  next_retry_at: string;
+  created_at: string;
+  delivered_at: string;
+}
+
+export interface SIEMDeliveryListResultApi {
+  deliveries: SIEMDeliveryApi[];
+}
+
+export interface SIEMDeliveryListResponseApi {
+  status: boolean;
+  result: SIEMDeliveryListResultApi;
+}
+
+export interface SIEMDeliveryResponseApi {
+  status: boolean;
+  result: SIEMDeliveryApi;
+}
+
+export type SIEMDestinationApiKind =
+  (typeof SIEMDestinationApiKind)[keyof typeof SIEMDestinationApiKind];
+
+export const SIEMDestinationApiKind = {
+  webhook: "webhook",
+  otlp_http: "otlp_http",
+  hec: "hec",
+} as const;
+
+export type SIEMDestinationApiStreamsItem =
+  (typeof SIEMDestinationApiStreamsItem)[keyof typeof SIEMDestinationApiStreamsItem];
+
+export const SIEMDestinationApiStreamsItem = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export interface SIEMDestinationApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  kind: SIEMDestinationApiKind;
+  /** @minLength 1 */
+  url: string;
+  streams: SIEMDestinationApiStreamsItem[];
+  enabled: boolean;
+  auth_header: string;
+  has_secret: boolean;
+  secret_hint: string;
+  created_at: string;
+  updated_at: string;
+  last_delivered_at: string;
+  last_failed_at: string;
+  pending_count: number;
+  dead_letter_count: number;
+}
+
+export interface SIEMDestinationListResultApi {
+  can_manage: boolean;
+  /** Whether this deployment's SIEM export switch is on. */
+  export_available: boolean;
+  destinations: SIEMDestinationApi[];
+}
+
+export interface SIEMDestinationListResponseApi {
+  status: boolean;
+  result: SIEMDestinationListResultApi;
+}
+
+/**
+ * webhook: a Standard Webhooks-signed HTTPS endpoint; otlp_http: an OTLP/HTTP collector's base URL (JSON encoding); hec: an HTTP Event Collector endpoint.
+ */
+export type SIEMDestinationCreateRequestApiKind =
+  (typeof SIEMDestinationCreateRequestApiKind)[keyof typeof SIEMDestinationCreateRequestApiKind];
+
+export const SIEMDestinationCreateRequestApiKind = {
+  webhook: "webhook",
+  otlp_http: "otlp_http",
+  hec: "hec",
+} as const;
+
+export type SIEMDestinationCreateRequestApiStreamsItem =
+  (typeof SIEMDestinationCreateRequestApiStreamsItem)[keyof typeof SIEMDestinationCreateRequestApiStreamsItem];
+
+export const SIEMDestinationCreateRequestApiStreamsItem = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export interface SIEMDestinationCreateRequestApi {
+  /**
+   * HEC write-only token; never returned.
+   * @minLength 1
+   * @maxLength 1024
+   */
+  token?: string;
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name: string;
+  /** webhook: a Standard Webhooks-signed HTTPS endpoint; otlp_http: an OTLP/HTTP collector's base URL (JSON encoding); hec: an HTTP Event Collector endpoint. */
+  kind: SIEMDestinationCreateRequestApiKind;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  /**
+   * @minItems 1
+   * @maxItems 2
+   */
+  streams: SIEMDestinationCreateRequestApiStreamsItem[];
+  /**
+   * otlp_http only: the header that carries auth_value.
+   * @maxLength 64
+   */
+  auth_header?: string;
+  /**
+   * otlp_http only: the auth header's value. Write-only.
+   * @maxLength 1024
+   */
+  auth_value?: string;
+}
+
+export type SIEMDestinationWithSecretApiKind =
+  (typeof SIEMDestinationWithSecretApiKind)[keyof typeof SIEMDestinationWithSecretApiKind];
+
+export const SIEMDestinationWithSecretApiKind = {
+  webhook: "webhook",
+  otlp_http: "otlp_http",
+  hec: "hec",
+} as const;
+
+export type SIEMDestinationWithSecretApiStreamsItem =
+  (typeof SIEMDestinationWithSecretApiStreamsItem)[keyof typeof SIEMDestinationWithSecretApiStreamsItem];
+
+export const SIEMDestinationWithSecretApiStreamsItem = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export interface SIEMDestinationWithSecretApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  kind: SIEMDestinationWithSecretApiKind;
+  /** @minLength 1 */
+  url: string;
+  streams: SIEMDestinationWithSecretApiStreamsItem[];
+  enabled: boolean;
+  auth_header: string;
+  has_secret: boolean;
+  secret_hint: string;
+  created_at: string;
+  updated_at: string;
+  last_delivered_at: string;
+  last_failed_at: string;
+  pending_count: number;
+  dead_letter_count: number;
+  /**
+   * A webhook's new signing secret (whsec_ + base64), in this answer only.
+   * @minLength 1
+   */
+  signing_secret?: string;
+}
+
+export interface SIEMDestinationSecretResponseApi {
+  status: boolean;
+  result: SIEMDestinationWithSecretApi;
+}
+
+export interface SIEMConnectionTestRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   */
+  token: string;
+}
+
+export interface SIEMConnectionTestResultApi {
+  connected: boolean;
+  /** @minLength 1 */
+  message: string;
+}
+
+export interface SIEMConnectionTestResponseApi {
+  status: boolean;
+  result: SIEMConnectionTestResultApi;
+}
+
+export interface SIEMDestinationResponseApi {
+  status: boolean;
+  result: SIEMDestinationApi;
+}
+
+export type SIEMDestinationUpdateRequestApiStreamsItem =
+  (typeof SIEMDestinationUpdateRequestApiStreamsItem)[keyof typeof SIEMDestinationUpdateRequestApiStreamsItem];
+
+export const SIEMDestinationUpdateRequestApiStreamsItem = {
+  audit_events: "audit_events",
+  spans: "spans",
+} as const;
+
+export interface SIEMDestinationUpdateRequestApi {
+  /**
+   * HEC write-only token; never returned.
+   * @minLength 1
+   * @maxLength 1024
+   */
+  token?: string;
+  /**
+   * @minLength 1
+   * @maxLength 120
+   */
+  name?: string;
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url?: string;
+  /**
+   * @minItems 1
+   * @maxItems 2
+   */
+  streams?: SIEMDestinationUpdateRequestApiStreamsItem[];
+  /** Turning a destination on needs the deployment's SIEM export switch; both directions are audited. */
+  enabled?: boolean;
+  /** @maxLength 64 */
+  auth_header?: string;
+  /** @maxLength 1024 */
+  auth_value?: string;
+}
+
+export interface SIEMDestinationDeletedResultApi {
+  deleted: boolean;
+}
+
+export interface SIEMDestinationDeletedResponseApi {
+  status: boolean;
+  result: SIEMDestinationDeletedResultApi;
+}
+
+export interface SIEMRotateSecretRequestApi {
+  /**
+   * HEC write-only token; never returned.
+   * @minLength 1
+   * @maxLength 1024
+   */
+  token?: string;
+  /**
+   * otlp_http only: the new auth header value. A webhook gets a new signing secret instead.
+   * @maxLength 1024
+   */
+  auth_value?: string;
 }
 
 export type SpendSummaryResultApiPeriod =
@@ -82485,6 +83035,38 @@ export type AgentccRequestLogsSessionDetail200 = {
   results: AgentccRequestLogApi[];
 };
 
+export type AgentccRequestLogsVolumeParams = {
+  /**
+   * Window start; 24 hours before end by default.
+   */
+  start?: string;
+  /**
+   * Window end; now by default.
+   */
+  end?: string;
+  /**
+   * Bucket size; hour by default.
+   */
+  granularity?: AgentccRequestLogsVolumeGranularity;
+  /**
+   * IANA zone day buckets start in (the viewer's); UTC by default.
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
+};
+
+export type AgentccRequestLogsVolumeGranularity =
+  (typeof AgentccRequestLogsVolumeGranularity)[keyof typeof AgentccRequestLogsVolumeGranularity];
+
+export const AgentccRequestLogsVolumeGranularity = {
+  minute: "minute",
+  hour: "hour",
+  day: "day",
+  week: "week",
+  month: "month",
+} as const;
+
 export type AgentccRoutingPoliciesListParams = {
   /**
    * A page number within the paginated result set.
@@ -82556,6 +83138,21 @@ export type AgentccShadowResultsList200 = {
   previous?: string;
   results: AgentccShadowResultApi[];
 };
+
+export type AgentccSiemDeliveriesListParams = {
+  status?: AgentccSiemDeliveriesListStatus;
+  destination_id?: string;
+};
+
+export type AgentccSiemDeliveriesListStatus =
+  (typeof AgentccSiemDeliveriesListStatus)[keyof typeof AgentccSiemDeliveriesListStatus];
+
+export const AgentccSiemDeliveriesListStatus = {
+  pending: "pending",
+  delivered: "delivered",
+  dead_letter: "dead_letter",
+  discarded: "discarded",
+} as const;
 
 export type AgentccSpendSummaryListParams = {
   period?: AgentccSpendSummaryListPeriod;

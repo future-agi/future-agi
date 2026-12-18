@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from agentcc.urls_account_pools import urlpatterns as account_pools_urlpatterns
@@ -16,6 +16,7 @@ from agentcc.views.blocklist import AgentccBlocklistViewSet
 from agentcc.views.cap_daily import CapDailyView
 from agentcc.views.console_models import ConsoleModelsView
 from agentcc.views.custom_property import AgentccCustomPropertySchemaViewSet
+from agentcc.views.decision_models import DecisionModelsView
 from agentcc.views.email_alert import AgentccEmailAlertViewSet
 from agentcc.views.gateway import AgentccGatewayViewSet
 from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
@@ -125,5 +126,26 @@ urlpatterns = [
     *connector_catalog_urlpatterns,
     *mcp_vendors_urlpatterns,
     *account_pools_urlpatterns,
+    path(
+        "decisions/models/",
+        DecisionModelsView.as_view(),
+        name="agentcc-decision-models",
+    ),
+    path("", include("agentcc.urls_catalog")),
+    path("", include("agentcc.urls_policy")),
+    path("", include("agentcc.urls_analytics_v2")),
+    path("", include("agentcc.urls_playground")),
+    path("", include("agentcc.urls_capabilities")),
+    path("", include("agentcc.urls_siem")),
+    path("", include("agentcc.urls_mcp_approvals")),
+    path("", include("agentcc.urls_mcp_doctor")),
+    path("", include("agentcc.urls_mcp_review_pack")),
+    path("", include("agentcc.urls_mcp_policy")),
+    path("", include("agentcc.urls_run_envelope")),
+    path("", include("agentcc.urls_identity")),
+    path("", include("agentcc.urls_importers")),
+    path("", include("agentcc.urls_enterprise_evidence")),
+    path("", include("agentcc.urls_budgets")),
+    path("", include("agentcc.urls_memory")),
     *router.urls,
 ]

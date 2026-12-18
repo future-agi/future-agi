@@ -6622,6 +6622,37 @@ export const AgentccCustomPropertiesDeleteParams = zod.object({
     .describe("A UUID string identifying this agentcc custom property schema."),
 });
 
+export const AgentccDecisionsModelsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    object: zod.string().min(1),
+    data: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        object: zod.string().min(1),
+        provider: zod
+          .string()
+          .min(1)
+          .describe(
+            "Provider key/name used by the gateway, not a database UUID.",
+          ),
+        format: zod.string().min(1),
+        pricing: zod
+          .object({
+            input_per_mtok: zod
+              .number()
+              .describe("USD per million input tokens."),
+            output_per_mtok: zod
+              .number()
+              .describe("USD per million output tokens."),
+          })
+          .optional()
+          .describe("Absent when the gateway has no price for the model."),
+      }),
+    ),
+  }),
+});
+
 /**
  * CRUD + test for email alert configurations. Org-scoped.
  */
@@ -8882,6 +8913,285 @@ export const AgentccMcpAnalyticsListResponse = zod.object({
   ),
 });
 
+export const agentccMcpApprovalsListResponseResultItemApprovalIdMax = 4096;
+
+export const AgentccMcpApprovalsListResponse = zod.object({
+  result: zod.array(
+    zod.object({
+      approval_id: zod
+        .string()
+        .min(1)
+        .max(agentccMcpApprovalsListResponseResultItemApprovalIdMax),
+      org_id: zod.string().min(1),
+      virtual_server_id: zod.string().min(1),
+      tool: zod.string().min(1),
+      args_hash: zod.string().min(1),
+      agent_run_id: zod.string().min(1).optional(),
+      principal: zod.object({
+        kind: zod.string().min(1),
+        key_id: zod.string().min(1).optional(),
+        user_id: zod.string().min(1).optional(),
+        client_id: zod.string().min(1).optional(),
+      }),
+      end_user: zod.string().min(1).optional(),
+      status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
+      requested_at: zod.iso.datetime({ offset: true }),
+      expires_at: zod.iso.datetime({ offset: true }),
+      decided_by: zod.string().min(1).optional(),
+      decided_at: zod.iso.datetime({ offset: true }).optional(),
+      note: zod.string().min(1).optional(),
+      decided_by_name: zod.string().min(1).optional(),
+      call: zod
+        .object({
+          recorded: zod.boolean(),
+          reason: zod.enum([
+            "recorded",
+            "not_recorded",
+            "not_matched",
+            "awaiting_record",
+            "too_large",
+          ]),
+          kind: zod.enum(["fields"]).optional(),
+          args_hash: zod.string().min(1).optional(),
+          fields: zod
+            .array(
+              zod.object({
+                name: zod.string(),
+                value: zod.string(),
+                type: zod.enum([
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "object",
+                  "array",
+                ]),
+                non_ascii: zod.boolean().optional(),
+              }),
+            )
+            .optional(),
+          over_limit: zod.boolean().optional(),
+          approvable: zod.boolean(),
+          size: zod.number().optional(),
+          call_id: zod.number().optional(),
+        })
+        .optional(),
+      requested_by: zod
+        .object({
+          key_name: zod.string().min(1).optional(),
+          key_owner: zod.string().min(1).optional(),
+          user_name: zod.string().min(1).optional(),
+          client_name: zod.string().min(1).optional(),
+          agent_name: zod.string().min(1).optional(),
+        })
+        .optional(),
+      used_call: zod
+        .object({
+          call_id: zod.number(),
+          outcome: zod.string().min(1),
+          recorded: zod.boolean(),
+          message_id: zod.string().min(1).optional(),
+          summary: zod.string().min(1).optional(),
+        })
+        .optional(),
+    }),
+  ),
+});
+
+export const AgentccMcpApprovalsReadParams = zod.object({
+  approval_id: zod.string(),
+});
+
+export const agentccMcpApprovalsReadResponseResultApprovalIdMax = 4096;
+
+export const AgentccMcpApprovalsReadResponse = zod.object({
+  result: zod.object({
+    approval_id: zod
+      .string()
+      .min(1)
+      .max(agentccMcpApprovalsReadResponseResultApprovalIdMax),
+    org_id: zod.string().min(1),
+    virtual_server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    args_hash: zod.string().min(1),
+    agent_run_id: zod.string().min(1).optional(),
+    principal: zod.object({
+      kind: zod.string().min(1),
+      key_id: zod.string().min(1).optional(),
+      user_id: zod.string().min(1).optional(),
+      client_id: zod.string().min(1).optional(),
+    }),
+    end_user: zod.string().min(1).optional(),
+    status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
+    requested_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1).optional(),
+    decided_at: zod.iso.datetime({ offset: true }).optional(),
+    note: zod.string().min(1).optional(),
+    decided_by_name: zod.string().min(1).optional(),
+    call: zod
+      .object({
+        recorded: zod.boolean(),
+        reason: zod.enum([
+          "recorded",
+          "not_recorded",
+          "not_matched",
+          "awaiting_record",
+          "too_large",
+        ]),
+        kind: zod.enum(["fields"]).optional(),
+        args_hash: zod.string().min(1).optional(),
+        fields: zod
+          .array(
+            zod.object({
+              name: zod.string(),
+              value: zod.string(),
+              type: zod.enum([
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "object",
+                "array",
+              ]),
+              non_ascii: zod.boolean().optional(),
+            }),
+          )
+          .optional(),
+        over_limit: zod.boolean().optional(),
+        approvable: zod.boolean(),
+        size: zod.number().optional(),
+        call_id: zod.number().optional(),
+      })
+      .optional(),
+    requested_by: zod
+      .object({
+        key_name: zod.string().min(1).optional(),
+        key_owner: zod.string().min(1).optional(),
+        user_name: zod.string().min(1).optional(),
+        client_name: zod.string().min(1).optional(),
+        agent_name: zod.string().min(1).optional(),
+      })
+      .optional(),
+    used_call: zod
+      .object({
+        call_id: zod.number(),
+        outcome: zod.string().min(1),
+        recorded: zod.boolean(),
+        message_id: zod.string().min(1).optional(),
+        summary: zod.string().min(1).optional(),
+      })
+      .optional(),
+  }),
+});
+
+export const AgentccMcpApprovalsDecisionCreateParams = zod.object({
+  approval_id: zod.string(),
+});
+
+export const agentccMcpApprovalsDecisionCreateBodyNoteDefault = ``;
+export const agentccMcpApprovalsDecisionCreateBodyNoteMax = 1024;
+
+export const agentccMcpApprovalsDecisionCreateBodyArgsHashRegExp = new RegExp(
+  "^[a-f0-9]{64}$",
+);
+
+export const AgentccMcpApprovalsDecisionCreateBody = zod.object({
+  decision: zod.enum(["approve", "deny"]),
+  note: zod
+    .string()
+    .max(agentccMcpApprovalsDecisionCreateBodyNoteMax)
+    .default(agentccMcpApprovalsDecisionCreateBodyNoteDefault),
+  args_hash: zod
+    .string()
+    .min(1)
+    .regex(agentccMcpApprovalsDecisionCreateBodyArgsHashRegExp)
+    .optional(),
+});
+
+export const agentccMcpApprovalsDecisionCreateResponseResultApprovalIdMax = 4096;
+
+export const AgentccMcpApprovalsDecisionCreateResponse = zod.object({
+  result: zod.object({
+    approval_id: zod
+      .string()
+      .min(1)
+      .max(agentccMcpApprovalsDecisionCreateResponseResultApprovalIdMax),
+    org_id: zod.string().min(1),
+    virtual_server_id: zod.string().min(1),
+    tool: zod.string().min(1),
+    args_hash: zod.string().min(1),
+    agent_run_id: zod.string().min(1).optional(),
+    principal: zod.object({
+      kind: zod.string().min(1),
+      key_id: zod.string().min(1).optional(),
+      user_id: zod.string().min(1).optional(),
+      client_id: zod.string().min(1).optional(),
+    }),
+    end_user: zod.string().min(1).optional(),
+    status: zod.enum(["pending", "approved", "denied", "used", "expired"]),
+    requested_at: zod.iso.datetime({ offset: true }),
+    expires_at: zod.iso.datetime({ offset: true }),
+    decided_by: zod.string().min(1).optional(),
+    decided_at: zod.iso.datetime({ offset: true }).optional(),
+    note: zod.string().min(1).optional(),
+    decided_by_name: zod.string().min(1).optional(),
+    call: zod
+      .object({
+        recorded: zod.boolean(),
+        reason: zod.enum([
+          "recorded",
+          "not_recorded",
+          "not_matched",
+          "awaiting_record",
+          "too_large",
+        ]),
+        kind: zod.enum(["fields"]).optional(),
+        args_hash: zod.string().min(1).optional(),
+        fields: zod
+          .array(
+            zod.object({
+              name: zod.string(),
+              value: zod.string(),
+              type: zod.enum([
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "object",
+                "array",
+              ]),
+              non_ascii: zod.boolean().optional(),
+            }),
+          )
+          .optional(),
+        over_limit: zod.boolean().optional(),
+        approvable: zod.boolean(),
+        size: zod.number().optional(),
+        call_id: zod.number().optional(),
+      })
+      .optional(),
+    requested_by: zod
+      .object({
+        key_name: zod.string().min(1).optional(),
+        key_owner: zod.string().min(1).optional(),
+        user_name: zod.string().min(1).optional(),
+        client_name: zod.string().min(1).optional(),
+        agent_name: zod.string().min(1).optional(),
+      })
+      .optional(),
+    used_call: zod
+      .object({
+        call_id: zod.number(),
+        outcome: zod.string().min(1),
+        recorded: zod.boolean(),
+        message_id: zod.string().min(1).optional(),
+        summary: zod.string().min(1).optional(),
+      })
+      .optional(),
+  }),
+});
+
 export const agentccMcpCredentialsListQueryServerIdMax = 64;
 
 export const agentccMcpCredentialsListQueryLimitMax = 200;
@@ -10885,6 +11195,59 @@ export const AgentccRequestLogsSessionDetailResponse = zod.object({
   ),
 });
 
+/**
+ * Requests, errors and refusals per time bucket, under the list's own filters.
+ */
+export const agentccRequestLogsVolumeQueryTzMax = 64;
+
+export const AgentccRequestLogsVolumeQueryParams = zod.object({
+  start: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Window start; 24 hours before end by default."),
+  end: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Window end; now by default."),
+  granularity: zod
+    .enum(["minute", "hour", "day", "week", "month"])
+    .optional()
+    .describe("Bucket size; hour by default."),
+  tz: zod
+    .string()
+    .min(1)
+    .max(agentccRequestLogsVolumeQueryTzMax)
+    .optional()
+    .describe("IANA zone day buckets start in (the viewer's); UTC by default."),
+});
+
+export const AgentccRequestLogsVolumeResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    granularity: zod.string().min(1),
+    time_zone: zod
+      .string()
+      .min(1)
+      .describe("The zone day buckets start in: the tz asked for, or UTC."),
+    series: zod.array(
+      zod.object({
+        bucket: zod.iso.datetime({ offset: true }),
+        request_count: zod.number(),
+        error_count: zod
+          .number()
+          .describe(
+            "Errors in the bucket. A request the gateway refused is in refused_count, not here.",
+          ),
+        refused_count: zod
+          .number()
+          .describe(
+            "Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error.",
+          ),
+      }),
+    ),
+  }),
+});
+
 export const AgentccRequestLogsReadParams = zod.object({
   id: zod
     .guid()
@@ -12004,6 +12367,356 @@ export const AgentccShadowResultsReadResponse = zod.object({
   shadow_error: zod.string().min(1).optional(),
   prompt_hash: zod.string().min(1).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
+});
+
+export const AgentccSiemDeliveriesListQueryParams = zod.object({
+  status: zod
+    .enum(["pending", "delivered", "dead_letter", "discarded"])
+    .optional(),
+  destination_id: zod.guid().optional(),
+});
+
+export const AgentccSiemDeliveriesListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deliveries: zod.array(
+      zod.object({
+        id: zod.guid(),
+        destination_id: zod.guid(),
+        destination_name: zod.string().min(1),
+        stream: zod.enum(["audit_events", "spans"]),
+        event_count: zod.number(),
+        status: zod.enum(["pending", "delivered", "dead_letter", "discarded"]),
+        attempts: zod.number(),
+        max_attempts: zod.number(),
+        last_response_code: zod.number(),
+        last_error: zod
+          .string()
+          .describe(
+            "A status line or an error class only, never a response body.",
+          ),
+        last_attempt_at: zod.iso.datetime({ offset: true }),
+        next_retry_at: zod.iso.datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        delivered_at: zod.iso.datetime({ offset: true }),
+      }),
+    ),
+  }),
+});
+
+export const AgentccSiemDeliveriesDiscardCreateParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccSiemDeliveriesDiscardCreateBody = zod.object({});
+
+export const AgentccSiemDeliveriesDiscardCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    destination_id: zod.guid(),
+    destination_name: zod.string().min(1),
+    stream: zod.enum(["audit_events", "spans"]),
+    event_count: zod.number(),
+    status: zod.enum(["pending", "delivered", "dead_letter", "discarded"]),
+    attempts: zod.number(),
+    max_attempts: zod.number(),
+    last_response_code: zod.number(),
+    last_error: zod
+      .string()
+      .describe("A status line or an error class only, never a response body."),
+    last_attempt_at: zod.iso.datetime({ offset: true }),
+    next_retry_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    delivered_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+export const AgentccSiemDeliveriesRetryCreateParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccSiemDeliveriesRetryCreateBody = zod.object({});
+
+export const AgentccSiemDeliveriesRetryCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    destination_id: zod.guid(),
+    destination_name: zod.string().min(1),
+    stream: zod.enum(["audit_events", "spans"]),
+    event_count: zod.number(),
+    status: zod.enum(["pending", "delivered", "dead_letter", "discarded"]),
+    attempts: zod.number(),
+    max_attempts: zod.number(),
+    last_response_code: zod.number(),
+    last_error: zod
+      .string()
+      .describe("A status line or an error class only, never a response body."),
+    last_attempt_at: zod.iso.datetime({ offset: true }),
+    next_retry_at: zod.iso.datetime({ offset: true }),
+    created_at: zod.iso.datetime({ offset: true }),
+    delivered_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+export const AgentccSiemDestinationsListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    can_manage: zod.boolean(),
+    export_available: zod
+      .boolean()
+      .describe("Whether this deployment's SIEM export switch is on."),
+    destinations: zod.array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+        kind: zod.enum(["webhook", "otlp_http", "hec"]),
+        url: zod.string().min(1),
+        streams: zod.array(zod.enum(["audit_events", "spans"])),
+        enabled: zod.boolean(),
+        auth_header: zod.string(),
+        has_secret: zod.boolean(),
+        secret_hint: zod.string(),
+        created_at: zod.iso.datetime({ offset: true }),
+        updated_at: zod.iso.datetime({ offset: true }),
+        last_delivered_at: zod.iso.datetime({ offset: true }),
+        last_failed_at: zod.iso.datetime({ offset: true }),
+        pending_count: zod.number(),
+        dead_letter_count: zod.number(),
+      }),
+    ),
+  }),
+});
+
+export const agentccSiemDestinationsCreateBodyTokenMax = 1024;
+
+export const agentccSiemDestinationsCreateBodyNameMax = 120;
+
+export const agentccSiemDestinationsCreateBodyUrlMax = 2048;
+
+export const agentccSiemDestinationsCreateBodyStreamsMax = 2;
+
+export const agentccSiemDestinationsCreateBodyAuthHeaderMax = 64;
+
+export const agentccSiemDestinationsCreateBodyAuthValueMax = 1024;
+
+export const AgentccSiemDestinationsCreateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsCreateBodyTokenMax)
+    .optional()
+    .describe("HEC write-only token; never returned."),
+  name: zod.string().min(1).max(agentccSiemDestinationsCreateBodyNameMax),
+  kind: zod
+    .enum(["webhook", "otlp_http", "hec"])
+    .describe(
+      "webhook: a Standard Webhooks-signed HTTPS endpoint; otlp_http: an OTLP/HTTP collector's base URL (JSON encoding); hec: an HTTP Event Collector endpoint.",
+    ),
+  url: zod.string().min(1).max(agentccSiemDestinationsCreateBodyUrlMax),
+  streams: zod
+    .array(zod.enum(["audit_events", "spans"]))
+    .min(1)
+    .max(agentccSiemDestinationsCreateBodyStreamsMax),
+  auth_header: zod
+    .string()
+    .max(agentccSiemDestinationsCreateBodyAuthHeaderMax)
+    .optional()
+    .describe("otlp_http only: the header that carries auth_value."),
+  auth_value: zod
+    .string()
+    .max(agentccSiemDestinationsCreateBodyAuthValueMax)
+    .optional()
+    .describe("otlp_http only: the auth header's value. Write-only."),
+});
+
+export const agentccSiemDestinationsTestConnectionCreateBodyUrlMax = 2048;
+
+export const agentccSiemDestinationsTestConnectionCreateBodyTokenMax = 1024;
+
+export const AgentccSiemDestinationsTestConnectionCreateBody = zod.object({
+  url: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsTestConnectionCreateBodyUrlMax),
+  token: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsTestConnectionCreateBodyTokenMax),
+});
+
+export const AgentccSiemDestinationsTestConnectionCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    connected: zod.boolean(),
+    message: zod.string().min(1),
+  }),
+});
+
+export const AgentccSiemDestinationsReadParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccSiemDestinationsReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    kind: zod.enum(["webhook", "otlp_http", "hec"]),
+    url: zod.string().min(1),
+    streams: zod.array(zod.enum(["audit_events", "spans"])),
+    enabled: zod.boolean(),
+    auth_header: zod.string(),
+    has_secret: zod.boolean(),
+    secret_hint: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
+    pending_count: zod.number(),
+    dead_letter_count: zod.number(),
+  }),
+});
+
+export const AgentccSiemDestinationsPartialUpdateParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccSiemDestinationsPartialUpdateBodyTokenMax = 1024;
+
+export const agentccSiemDestinationsPartialUpdateBodyNameMax = 120;
+
+export const agentccSiemDestinationsPartialUpdateBodyUrlMax = 2048;
+
+export const agentccSiemDestinationsPartialUpdateBodyStreamsMax = 2;
+
+export const agentccSiemDestinationsPartialUpdateBodyAuthHeaderMax = 64;
+
+export const agentccSiemDestinationsPartialUpdateBodyAuthValueMax = 1024;
+
+export const AgentccSiemDestinationsPartialUpdateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsPartialUpdateBodyTokenMax)
+    .optional()
+    .describe("HEC write-only token; never returned."),
+  name: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsPartialUpdateBodyNameMax)
+    .optional(),
+  url: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsPartialUpdateBodyUrlMax)
+    .optional(),
+  streams: zod
+    .array(zod.enum(["audit_events", "spans"]))
+    .min(1)
+    .max(agentccSiemDestinationsPartialUpdateBodyStreamsMax)
+    .optional(),
+  enabled: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Turning a destination on needs the deployment's SIEM export switch; both directions are audited.",
+    ),
+  auth_header: zod
+    .string()
+    .max(agentccSiemDestinationsPartialUpdateBodyAuthHeaderMax)
+    .optional(),
+  auth_value: zod
+    .string()
+    .max(agentccSiemDestinationsPartialUpdateBodyAuthValueMax)
+    .optional(),
+});
+
+export const AgentccSiemDestinationsPartialUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    kind: zod.enum(["webhook", "otlp_http", "hec"]),
+    url: zod.string().min(1),
+    streams: zod.array(zod.enum(["audit_events", "spans"])),
+    enabled: zod.boolean(),
+    auth_header: zod.string(),
+    has_secret: zod.boolean(),
+    secret_hint: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
+    pending_count: zod.number(),
+    dead_letter_count: zod.number(),
+  }),
+});
+
+export const AgentccSiemDestinationsDeleteParams = zod.object({
+  id: zod.string(),
+});
+
+export const AgentccSiemDestinationsDeleteBody = zod.object({});
+
+export const AgentccSiemDestinationsDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    deleted: zod.boolean(),
+  }),
+});
+
+export const AgentccSiemDestinationsRotateSecretCreateParams = zod.object({
+  id: zod.string(),
+});
+
+export const agentccSiemDestinationsRotateSecretCreateBodyTokenMax = 1024;
+
+export const agentccSiemDestinationsRotateSecretCreateBodyAuthValueMax = 1024;
+
+export const AgentccSiemDestinationsRotateSecretCreateBody = zod.object({
+  token: zod
+    .string()
+    .min(1)
+    .max(agentccSiemDestinationsRotateSecretCreateBodyTokenMax)
+    .optional()
+    .describe("HEC write-only token; never returned."),
+  auth_value: zod
+    .string()
+    .max(agentccSiemDestinationsRotateSecretCreateBodyAuthValueMax)
+    .optional()
+    .describe(
+      "otlp_http only: the new auth header value. A webhook gets a new signing secret instead.",
+    ),
+});
+
+export const AgentccSiemDestinationsRotateSecretCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    name: zod.string().min(1),
+    kind: zod.enum(["webhook", "otlp_http", "hec"]),
+    url: zod.string().min(1),
+    streams: zod.array(zod.enum(["audit_events", "spans"])),
+    enabled: zod.boolean(),
+    auth_header: zod.string(),
+    has_secret: zod.boolean(),
+    secret_hint: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+    updated_at: zod.iso.datetime({ offset: true }),
+    last_delivered_at: zod.iso.datetime({ offset: true }),
+    last_failed_at: zod.iso.datetime({ offset: true }),
+    pending_count: zod.number(),
+    dead_letter_count: zod.number(),
+    signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "A webhook's new signing secret (whsec_ + base64), in this answer only.",
+      ),
+  }),
 });
 
 /**
