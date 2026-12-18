@@ -14,7 +14,7 @@ from uuid import UUID
 import structlog
 from django.core.cache import cache
 from django.db import close_old_connections, connection, connections, transaction
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 
 from simulate.models import HostedHarnessAttempt, HostedHarnessJob, SandboxSlot
@@ -208,8 +208,11 @@ def _carried_wait(owner_key: str) -> tuple[datetime | None, datetime | None]:
             kind=SandboxSlot.Kind.HOSTED_JOB,
             owner_id=owner_key,
             state=SandboxSlot.State.RELEASED,
+            # Every release stamps released_at; reading the newest in the index's
+            # own order (idx_sbx_slot_rel_owner) needs no null rule.
+            released_at__isnull=False,
         )
-        .order_by(F("released_at").desc(nulls_last=True), "-id")
+        .order_by("-released_at", "-id")
         .first()
     )
     if (
@@ -382,15 +385,10 @@ def try_acquire_hosted_job_slot(
             or job.cancel_requested_at is not None
         ):
             acquire_admission_advisory_lock()
-            SandboxSlot.no_workspace_objects.filter(
-                kind=SandboxSlot.Kind.HOSTED_JOB,
-                owner_id=owner_key,
-                state__in=_PENDING_SLOT_STATES,
-            ).update(
-                state=SandboxSlot.State.RELEASED,
-                released_at=now,
-                release_reason="canceled",
-                updated_at=now,
+            # Ends this attempt: also closes a lapsed lease row, so a retry of the
+            # same job starts from now.
+            release_pending_slots(
+                SandboxSlot.Kind.HOSTED_JOB, owner_key, reason="canceled"
             )
             return HostedSlotDecision(admitted=False, canceled=True)
 
@@ -1119,16 +1117,9 @@ def defer_slot_for_rate_limit(
             or locked.cancel_requested_at is not None
         ):
             if slot_id:
-                release_slot(slot_id, reason="canceled")
-            SandboxSlot.no_workspace_objects.filter(
-                kind=SandboxSlot.Kind.HOSTED_JOB,
-                owner_id=str(job.id),
-                state__in=_PENDING_SLOT_STATES,
-            ).update(
-                state=SandboxSlot.State.RELEASED,
-                released_at=now,
-                release_reason="canceled",
-                updated_at=now,
+                release_slot(slot_id, reason="canceled", fence_expired=True)
+            release_pending_slots(
+                SandboxSlot.Kind.HOSTED_JOB, str(job.id), reason="canceled"
             )
             return
 

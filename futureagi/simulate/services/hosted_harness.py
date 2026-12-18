@@ -5451,6 +5451,13 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                     release_reason="canceled",
                     updated_at=now,
                 )
+                # The cancel ends this attempt: a lapsed lease row must not carry
+                # its place into a retry of the same job.
+                from simulate.services.sandbox_admission import (
+                    fence_lapsed_hosted_job_slots,
+                )
+
+                fence_lapsed_hosted_job_slots(locked.id, reason="canceled")
                 locked.cancel_requested_at = now
                 locked.cancel_reason = reason
                 locked.state = HostedHarnessJob.State.CANCELED
