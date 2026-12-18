@@ -150,10 +150,10 @@ const UnifiedMcpHubPanels = lazy(() => import("./UnifiedMcpHubPanels"));
 
 const HUB_TABS = [
   { id: "connectors", icon: "integrations" },
-  { id: "mcp", label: "MCP Servers & Bundles", icon: "mcp" },
-  { id: "try", label: "Try a Tool", icon: "cache" },
-  { id: "security", label: "Security & Approvals", icon: "guardrails" },
-  { id: "calls", label: "Analytics & Tool Calls", icon: "logs" },
+  { id: "mcp", label: "MCP servers & bundles", icon: "mcp" },
+  { id: "try", label: "Try a tool", icon: "cache" },
+  { id: "security", label: "Security & approvals", icon: "guardrails" },
+  { id: "calls", label: "Analytics & tool calls", icon: "logs" },
 ];
 
 function HubTabLabel({ icon, labelText, badgeCount }) {
