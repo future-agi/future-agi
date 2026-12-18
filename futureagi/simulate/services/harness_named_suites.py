@@ -115,8 +115,6 @@ def create_named_suite(
     cleaned_name = _clean_name(name)
     cleaned_description = _clean_description(description)
     cleaned_keys = _clean_keys(scenario_keys)
-    if cleaned_keys:
-        _require_non_archived_scenarios(environment, cleaned_keys)
 
     # shortcut: hash published revisions before locking the environment to avoid holding row locks during hashing.
     revisions = current_scenario_revisions(
@@ -126,6 +124,8 @@ def create_named_suite(
 
     with transaction.atomic():
         hold_environment(environment)
+        if cleaned_keys:
+            _require_non_archived_scenarios(environment, cleaned_keys)
         existing_count = HarnessNamedSuite.no_workspace_objects.filter(
             environment=environment
         ).count()
@@ -202,9 +202,6 @@ def update_named_suite(
             "A scenario key cannot appear in more than one of add_keys, remove_keys, or pin_latest_keys"
         )
 
-    if keys_to_add:
-        _require_non_archived_scenarios(environment, keys_to_add)
-
     # shortcut: hash published revisions before locking the environment to avoid holding row locks during hashing.
     revisions = current_scenario_revisions(
         environment=environment,
@@ -213,6 +210,8 @@ def update_named_suite(
 
     with transaction.atomic():
         hold_environment(environment)
+        if keys_to_add:
+            _require_non_archived_scenarios(environment, keys_to_add)
         suite = HarnessNamedSuite.no_workspace_objects.filter(
             environment=environment,
             id=suite_id,
