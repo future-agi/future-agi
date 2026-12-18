@@ -299,6 +299,43 @@ from model_hub.views.workspace_tags import (
     WorkspaceTagsView,
 )
 
+
+# isort: split
+
+from model_hub.views.dataset_quick_tests import DatasetQuickTestsView
+from model_hub.views.dataset_result_reviews import (
+    DatasetResultReviewsView,
+    PublicReviewItemView,
+    PublicReviewView,
+    QueueReviewInviteDetailView,
+    QueueReviewInvitesView,
+)
+from model_hub.views.dataset_runs import DatasetExperimentRunsView
+from model_hub.views.execute_code import SandboxedExecutePythonCodeView
+from model_hub.views.experiment_iterate import IterateRunsView, IterateSessionView
+from model_hub.views.experiment_recording import ExperimentRunRecordView
+from model_hub.views.experiment_run_api import (
+    ExperimentRunDetailView,
+    ExperimentRunItemsView,
+    ExternalRunCreateView,
+    ExternalRunEvaluationView,
+    ExternalRunResultsView,
+)
+from model_hub.views.experiment_run_control import (
+    ExperimentResumeV2View,
+    ExperimentRunControlView,
+)
+from model_hub.views.experiment_run_trace_source import TraceRunCreateView
+from model_hub.views.experiment_run_traces import ExperimentRunTracesView
+from model_hub.views.experiments import ExperimentsTableV2CarryOverPreviewView
+from model_hub.views.version_evaluations import (
+    EndpointOriginView,
+    VersionEvaluationCancelView,
+    VersionEvaluationCreateView,
+    VersionEvaluationDetailView,
+    VersionEvaluationVerdictsView,
+)
+
 router = DefaultRouter()
 router.register(r"kb", KnowledgeBaseViewSet, basename="knowledge-base")
 router.register(r"api-keys", ApiKeyViewSet, basename="api-key")
@@ -1830,5 +1867,137 @@ urlpatterns += [
         "eval-templates/remote/jobs/<uuid:job_id>/",
         RemoteJobView.as_view(),
         name="remote-eval-job",
+    ),
+
+    # Ported datasets & experiments run/execution routes
+    path(
+        "datasets/<uuid:dataset_id>/execute-code/",
+        SandboxedExecutePythonCodeView.as_view(),
+        name="execute-python",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/experiment-runs/",
+        DatasetExperimentRunsView.as_view(),
+        name="dataset-experiment-runs",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/trace-runs/",
+        TraceRunCreateView.as_view(),
+        name="dataset-trace-runs",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/quick-tests/",
+        DatasetQuickTestsView.as_view(),
+        name="dataset-quick-tests",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/result-reviews/",
+        DatasetResultReviewsView.as_view(),
+        name="dataset-result-reviews",
+    ),
+    path(
+        "annotation-queues/<uuid:queue_id>/invites/",
+        QueueReviewInvitesView.as_view(),
+        name="queue-review-invites",
+    ),
+    path(
+        "annotation-queues/<uuid:queue_id>/invites/<uuid:invite_id>/",
+        QueueReviewInviteDetailView.as_view(),
+        name="queue-review-invite-detail",
+    ),
+    path(
+        "review-links/<str:token>/",
+        PublicReviewView.as_view(),
+        name="public-review",
+    ),
+    path(
+        "review-links/<str:token>/items/<uuid:item_id>/",
+        PublicReviewItemView.as_view(),
+        name="public-review-item",
+    ),
+    path(
+        "version-evaluations/",
+        VersionEvaluationCreateView.as_view(),
+        name="version-evaluations-create",
+    ),
+    path(
+        "version-evaluations/endpoint-origin/",
+        EndpointOriginView.as_view(),
+        name="version-evaluations-endpoint-origin",
+    ),
+    path(
+        "version-evaluations/<str:evaluation_id>/",
+        VersionEvaluationDetailView.as_view(),
+        name="version-evaluations-detail",
+    ),
+    path(
+        "version-evaluations/<str:evaluation_id>/verdicts/",
+        VersionEvaluationVerdictsView.as_view(),
+        name="version-evaluations-verdicts",
+    ),
+    path(
+        "version-evaluations/<str:evaluation_id>/cancel/",
+        VersionEvaluationCancelView.as_view(),
+        name="version-evaluations-cancel",
+    ),
+    path(
+        "experiment-runs/",
+        ExternalRunCreateView.as_view(),
+        name="experiment-runs-create",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/evaluate/",
+        ExternalRunEvaluationView.as_view(),
+        name="experiment-run-evaluate",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/results/",
+        ExternalRunResultsView.as_view(),
+        name="experiment-run-results",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/",
+        ExperimentRunDetailView.as_view(),
+        name="experiment-run-detail",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/items/",
+        ExperimentRunItemsView.as_view(),
+        name="experiment-run-items",
+    ),
+    path(
+        "experiment-runs/<uuid:run_id>/traces/",
+        ExperimentRunTracesView.as_view(),
+        name="experiment-run-traces",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/runs/",
+        IterateRunsView.as_view(),
+        name="experiments-v2-iterate-runs",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/runs/<uuid:run_id>/session/",
+        IterateSessionView.as_view(),
+        name="experiments-v2-iterate-session",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/runs/<uuid:run_id>/record/",
+        ExperimentRunRecordView.as_view(),
+        name="experiments-v2-run-record",
+    ),
+    path(
+        "experiments/v2/carry-over-preview/",
+        ExperimentsTableV2CarryOverPreviewView.as_view(),
+        name="experiments-v2-carry-over-preview",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/resume/",
+        ExperimentResumeV2View.as_view(),
+        name="experiments-v2-resume",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/run-control/",
+        ExperimentRunControlView.as_view(),
+        name="experiments-v2-run-control",
     ),
 ]
