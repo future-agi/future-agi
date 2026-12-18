@@ -33,11 +33,19 @@ export async function googleFixture() {
       return scenario;
     },
     async events(): Promise<GoogleEvent[]> {
-      return call(async api => {
+      const read = () => call(async api => {
         const response = await api.get('/events');
         if (!response.ok()) throw new Error(`Google fixture events unavailable: ${response.status()}`);
         return await response.json() as GoogleEvent[];
       });
+      try {
+        return await read();
+      } catch (error) {
+        // GET /events only reads the witness log, so one retry on a dropped
+        // connection is safe. Any other failure, or a second drop, still fails.
+        if (!/socket hang up|ECONNRESET/.test(String((error as Error)?.message ?? error))) throw error;
+        return await read();
+      }
     },
     dispose: async () => {},
   };
