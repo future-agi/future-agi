@@ -583,12 +583,12 @@ export default function DatasetHeaderBar({
     <>
       <Box
         sx={{
-          pt: 2,
+          pt: 1,
           px: 2,
           display: "flex",
           alignItems: "center",
           gap: 1.5,
-          minHeight: 52,
+          minHeight: 44,
           // Phone: name row, then chips row, then actions row.
           ...(phone && { flexWrap: "wrap", rowGap: 1 }),
           "& .MuiButton-root": { whiteSpace: "nowrap", flexShrink: 0 },

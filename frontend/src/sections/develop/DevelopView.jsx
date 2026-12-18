@@ -1363,7 +1363,7 @@ const DevelopView = () => {
                 headerMenu
                 enableSelection
                 selectOnHover
-                rowHeight={56}
+                rowHeight={dsSize.row.twoLine}
                 // the interface contract: Group by as full-width group rows (`Show all n` on a
                 // group larger than it shows); a column header's Group by is
                 // the same setting.
