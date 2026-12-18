@@ -7,8 +7,11 @@ for one port, and forwards with the provider's own headers, which never reach th
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import http.client
 import json
+import logging
+import os
 import socket
 import threading
 import time
@@ -18,15 +21,20 @@ from urllib.parse import quote
 
 import requests
 import urllib3
+from django.core.cache import cache
 from django.http.request import RawPostDataException
 
 from simulate.services import hosted_sandbox
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox import SandboxPreview
 
+logger = logging.getLogger(__name__)
+
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 READ_CHUNK_BYTES = 64 * 1024
+PREVIEW_CACHE_MAX_TTL_SECONDS = 60
+_PREVIEW_CACHE_KEY_PREFIX = "sandbox_relay:preview:v1:"
 HOP_BY_HOP_HEADERS = frozenset(
     {
         "connection",
@@ -78,17 +86,114 @@ def request_body(request) -> bytes:
         ).encode("utf-8")
 
 
+def _cache_exception_types() -> tuple[type[BaseException], ...]:
+    base: tuple[type[BaseException], ...] = (
+        OSError,
+        TimeoutError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+    )
+    try:
+        from redis.exceptions import RedisError
+
+        return (*base, RedisError)
+    except ImportError:
+        return base
+
+
+def _preview_cache_max_ttl() -> int:
+    raw = os.getenv("SANDBOX_RELAY_PREVIEW_CACHE_TTL_SECONDS")
+    if raw is not None:
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            pass
+    return PREVIEW_CACHE_MAX_TTL_SECONDS
+
+
+def _provider_cache_name(provider: Any) -> str:
+    return str(getattr(provider, "name", "") or type(provider).__name__)
+
+
+def _preview_cache_key(provider_name: str, provider_ref: str, port: int) -> str:
+    digest = hashlib.sha256(
+        f"{provider_name}:{provider_ref}:{port}".encode()
+    ).hexdigest()[:32]
+    return f"{_PREVIEW_CACHE_KEY_PREFIX}{digest}"
+
+
+def invalidate_sandbox_preview(
+    provider_ref: str,
+    port: int,
+    *,
+    provider_name: str | None = None,
+) -> None:
+    """Best-effort cache eviction for one ``(provider_ref, port)`` preview entry."""
+    resolved_name = provider_name
+    if resolved_name is None:
+        try:
+            resolved_name = _provider_cache_name(hosted_sandbox.get_sandbox_provider())
+        except _cache_exception_types():
+            return
+    key = _preview_cache_key(resolved_name, provider_ref, port)
+    try:
+        cache.delete(key)
+    except _cache_exception_types() as exc:
+        logger.warning("sandbox_relay_preview_cache_delete_failed: %s", exc)
+
+
 def sandbox_preview(
-    provider_ref: str, port: int, *, expires_in_seconds: int
+    provider_ref: str,
+    port: int,
+    *,
+    expires_in_seconds: int,
+    bypass_cache: bool = False,
 ) -> SandboxPreview:
-    """The provider's preview URL for one port of a live sandbox, always HTTPS."""
+    """The provider's preview URL for one port of a live sandbox, always HTTPS.
+
+    Caches resolved ``(url, headers)`` per ``(provider, provider_ref, port)``
+    with a short bounded TTL (fail-open on cache errors) so repeated relayed
+    requests do not call ``provider.get()`` on every HTTP hit.
+    """
     provider = hosted_sandbox.get_sandbox_provider()
+    provider_name = _provider_cache_name(provider)
+    cache_key = _preview_cache_key(provider_name, provider_ref, port)
+
+    if not bypass_cache:
+        try:
+            cached = cache.get(cache_key)
+        except _cache_exception_types() as exc:
+            logger.warning("sandbox_relay_preview_cache_get_failed: %s", exc)
+            cached = None
+        if (
+            isinstance(cached, dict)
+            and isinstance(cached.get("url"), str)
+            and cached["url"].startswith("https://")
+            and isinstance(cached.get("headers"), dict)
+        ):
+            return SandboxPreview(
+                url=cached["url"],
+                headers=dict(cached["headers"]),
+            )
+
     sandbox = provider.get(provider_ref, request_timeout=30)
     preview = provider.create_preview_url(
         sandbox, port, expires_in_seconds=expires_in_seconds
     )
     if not preview.url.startswith("https://"):
         raise ValueError("sandbox callback target is not HTTPS")
+
+    ttl = max(1, min(_preview_cache_max_ttl(), int(expires_in_seconds)))
+    try:
+        cache.set(
+            cache_key,
+            {"url": preview.url, "headers": dict(preview.headers)},
+            timeout=ttl,
+        )
+    except _cache_exception_types() as exc:
+        logger.warning("sandbox_relay_preview_cache_set_failed: %s", exc)
+
     return preview
 
 
