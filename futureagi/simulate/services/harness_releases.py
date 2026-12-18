@@ -52,6 +52,7 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.services.connected_agent_config import is_chat_endpoint
 from simulate.services.harness_storage import put_private
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
@@ -68,6 +69,7 @@ from simulate.services.hosted_harness import (
     next_run_cycle,
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
+from simulate.services.hosted_runner import _TARGET_API_KEY_ENV
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import get_storage_client
@@ -1934,16 +1936,25 @@ def connected_agent_connection(
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
     agent_type = str(definition.agent_type or "").strip().lower()
-    if provider == "others" and agent_type == "text":
-        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-        if not endpoint_url.startswith(("http://", "https://")):
-            raise _error(
-                "adaptation_agent_unsupported",
-                "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
-                409,
+    if is_chat_endpoint(provider, agent_type, definition.websocket_url):
+        runtime = (
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version=agent_version
             )
+            .only("agent_payload")
+            .first()
+        )
+        payload = (runtime.agent_payload or {}) if runtime is not None else {}
+        pinned = (
+            payload.get("config") or {}
+            if payload.get("connector") in HTTP_CHAT_CONNECTORS
+            else {}
+        )
+        endpoint_url = str(pinned.get("url") or definition.websocket_url or "").strip()
         config: dict[str, Any] = {"url": endpoint_url}
-        model_name = str(getattr(definition, "model", "") or "").strip()
+        model_name = str(
+            pinned.get("model") or getattr(definition, "model", "") or ""
+        ).strip()
         if model_name:
             config["model"] = model_name
         prompt_text = str(getattr(definition, "description", "") or "").strip()
@@ -1952,7 +1963,7 @@ def connected_agent_connection(
         secret_values: dict[str, str] = {}
         stored = _version_values(organization.id, agent_version.id) or {}
         api_key = str(
-            stored.get("ALK_RUNNER_TARGET_API_KEY")
+            stored.get(_TARGET_API_KEY_ENV)
             or stored.get("API_KEY")
             or stored.get("api_key")
             or ""
@@ -1973,7 +1984,7 @@ def connected_agent_connection(
             ):
                 row_values = _row_values(row)
                 api_key = str(
-                    row_values.get("ALK_RUNNER_TARGET_API_KEY")
+                    row_values.get(_TARGET_API_KEY_ENV)
                     or row_values.get("API_KEY")
                     or row_values.get("api_key")
                     or row_values.get("VAPI_API_KEY")
@@ -1982,7 +1993,7 @@ def connected_agent_connection(
         if not api_key:
             api_key = str(getattr(definition, "api_key", "") or "").strip()
         if api_key:
-            secret_values["ALK_RUNNER_TARGET_API_KEY"] = api_key
+            secret_values[_TARGET_API_KEY_ENV] = api_key
         return (
             {"connector": "http", "mode": "connect_only", "config": config},
             secret_values,

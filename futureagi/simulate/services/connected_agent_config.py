@@ -47,6 +47,14 @@ def _text(value: Any) -> str:
     return str(value or "").strip()
 
 
+def is_chat_endpoint(provider: Any, agent_type: Any, url: Any) -> bool:
+    return (
+        _text(provider).lower() == "others"
+        and _text(agent_type).lower() == "text"
+        and _text(url).lower().startswith(("http://", "https://"))
+    )
+
+
 def version_label(version) -> str:
     """A version's name as the Agents page shows it; blank when it has none."""
     number = getattr(version, "version_number", None)

@@ -31,6 +31,7 @@ from simulate.models import (
     HarnessSuiteRelease,
     HostedHarnessJob,
 )
+from simulate.services.connected_agent_config import is_chat_endpoint
 from simulate.services.harness_environment import _TERMINAL_FAILED
 from simulate.services.harness_releases import (
     _chain,
@@ -319,13 +320,10 @@ def is_chat_endpoint_agent(agent_version) -> bool:
     definition = getattr(agent_version, "agent_definition", None)
     if definition is None:
         return False
-    connector = str(getattr(definition, "provider", "") or "").strip().lower()
-    agent_type = str(getattr(definition, "agent_type", "") or "").strip().lower()
-    endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
-    return (
-        connector == "others"
-        and agent_type == "text"
-        and endpoint_url.startswith(("http://", "https://"))
+    return is_chat_endpoint(
+        getattr(definition, "provider", ""),
+        getattr(definition, "agent_type", ""),
+        getattr(definition, "websocket_url", ""),
     )
 
 

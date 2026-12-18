@@ -26,7 +26,10 @@ from simulate.models import (
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
-from simulate.services.connected_agent_config import runtime_connection
+from simulate.services.connected_agent_config import (
+    is_chat_endpoint,
+    runtime_connection,
+)
 from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
@@ -55,7 +58,9 @@ from simulate.services.harness_agent_versions import (
     version_credential_names,
     version_provider_keys,
 )
+from simulate.services.harness_releases import HTTP_CHAT_CONNECTORS
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_runner import _TARGET_API_KEY_ENV
 from simulate.services.voice_binding import MARKER, logical
 from tracer.models.observability_provider import ObservabilityProvider
 
@@ -69,9 +74,7 @@ Status = HarnessAgentVersionRuntime.PreflightStatus
 _SYNC_PROVIDERS = {"retell_chat": "retell"}
 _CONFIGURED_KINDS = {"livekit": SourceKind.LIVEKIT, "phone": SourceKind.PHONE}
 _CONNECTOR_ALIASES = {"livekit_bridge": "livekit"}
-_CHAT_ENDPOINT = "http"
-_FIRST_VERSION_KINDS = {**_CONFIGURED_KINDS, _CHAT_ENDPOINT: SourceKind.PROVIDER}
-CHAT_ENDPOINT_KEY = "ALK_RUNNER_TARGET_API_KEY"
+_FIRST_VERSION_KINDS = {**_CONFIGURED_KINDS, "http": SourceKind.PROVIDER}
 _TARGET_KEYS = {"vapi": "assistant_id", "retell": "agent_id", "retell_chat": "agent_id"}
 KIND_SYNC = "sync"
 KIND_UPLOAD = "upload"
@@ -189,19 +192,11 @@ def _configured_connector(definition: AgentDefinition) -> str:
     return connector
 
 
-def _chat_endpoint(definition: AgentDefinition) -> bool:
-    return (
-        str(definition.provider or "") == "others"
-        and definition.agent_type == AgentDefinition.AgentTypeChoices.TEXT
-        and str(definition.websocket_url or "")
-        .strip()
-        .startswith(("http://", "https://"))
-    )
-
-
 def _first_version_connector(definition: AgentDefinition) -> str:
-    if _chat_endpoint(definition):
-        return _CHAT_ENDPOINT
+    if is_chat_endpoint(
+        definition.provider, definition.agent_type, definition.websocket_url
+    ):
+        return "http"
     return _configured_connector(definition)
 
 
@@ -961,6 +956,39 @@ def credentials_version(
     return version
 
 
+def endpoint_version(
+    definition: AgentDefinition, *, user: Any = None
+) -> AgentVersion | None:
+    parent = production_version(definition) or latest_version(definition)
+    runtime = _runtime(parent)
+    payload = dict(runtime.agent_payload or {}) if runtime else {}
+    if payload.get("connector") not in HTTP_CHAT_CONNECTORS or not is_chat_endpoint(
+        definition.provider, definition.agent_type, definition.websocket_url
+    ):
+        return None
+    config = {
+        **(payload.get("config") or {}),
+        "url": str(definition.websocket_url or "").strip(),
+        "model": str(definition.model or "").strip(),
+    }
+    key = str(definition.api_key or "").strip()
+    return create_agent_version(
+        definition,
+        parent=parent,
+        env=None,
+        agent_payload={
+            **payload,
+            "config": {
+                name: value for name, value in config.items() if value not in (None, "")
+            },
+        },
+        secret_values={_TARGET_API_KEY_ENV: key} if key else None,
+        remove_names=() if key else (_TARGET_API_KEY_ENV,),
+        trigger=Trigger.AGENT_PAYLOAD,
+        user=user,
+    )
+
+
 def _configured_payload(
     definition: AgentDefinition, parent: AgentVersion, connector: str
 ) -> dict[str, Any]:
@@ -969,7 +997,7 @@ def _configured_payload(
     snapshot = parent.configuration_snapshot or {}
     target = str(definition.contact_number or "")
     livekit_url = ""
-    if connector == _CHAT_ENDPOINT:
+    if connector in HTTP_CHAT_CONNECTORS:
         target = str(definition.websocket_url or "").strip()
     if connector == "livekit":
         rows = (
@@ -991,7 +1019,7 @@ def _configured_payload(
         prompt=parent.description or "",
         livekit_url=livekit_url,
         model=str(definition.model or "").strip()
-        if connector == _CHAT_ENDPOINT
+        if connector in HTTP_CHAT_CONNECTORS
         else "",
     )
 
@@ -1041,8 +1069,8 @@ def manual_version(
     if runtime is None:
         kind: str = _FIRST_VERSION_KINDS[connector]
         current = _configured_payload(definition, parent, connector)
-        if connector == _CHAT_ENDPOINT and str(definition.api_key or "").strip():
-            secret_values = {CHAT_ENDPOINT_KEY: str(definition.api_key).strip()}
+        if connector in HTTP_CHAT_CONNECTORS and str(definition.api_key or "").strip():
+            secret_values = {_TARGET_API_KEY_ENV: str(definition.api_key).strip()}
     else:
         kind = runtime.source_kind
         current = dict(runtime.agent_payload or {})
@@ -1054,7 +1082,7 @@ def manual_version(
         settings=settings,
         settings_field="settings",
     )
-    if not edit.changed and not (runtime is None and connector == _CHAT_ENDPOINT):
+    if not edit.changed and runtime is not None:
         return parent
     changes: dict[str, Any] = {}
     if runtime is None:

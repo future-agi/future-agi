@@ -1322,13 +1322,19 @@ class TestConfiguredAgentWithoutSideRow:
             == "Greet callers by name."
         )
 
-    def test_the_same_settings_make_no_version(self, livekit_agent):
+    def test_the_same_settings_make_one_version_that_can_be_built(self, livekit_agent):
         parent = livekit_agent.active_version
 
         version = manual_version(livekit_agent, settings={"agent_name": "old"})
+        again = manual_version(livekit_agent, settings={"agent_name": "old"})
 
-        assert version.id == parent.id
-        assert _versions(livekit_agent) == 1
+        assert version.id != parent.id
+        assert (
+            _side_row(version).source_kind
+            == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
+        )
+        assert again.id == version.id
+        assert _versions(livekit_agent) == 2
 
 
 PROBES = "simulate.services.harness_agent_versions._probe_values"
