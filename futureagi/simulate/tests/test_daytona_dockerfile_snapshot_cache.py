@@ -57,6 +57,7 @@ def _install_fake_daytona(
     monkeypatch: pytest.MonkeyPatch,
     *,
     existing_snapshots: set[str] | None = None,
+    snapshot_state: str = "active",
     conflict_on_create: bool = False,
     evict_on_sandbox_create: bool = False,
     with_snapshot_api: bool = True,
@@ -116,7 +117,7 @@ def _install_fake_daytona(
             state["snapshot_get_calls"].append(name)
             if name not in state["existing"]:
                 raise DaytonaNotFoundError(f"missing {name}", status_code=404)
-            return types.SimpleNamespace(name=name, state="active")
+            return types.SimpleNamespace(name=name, state=snapshot_state)
 
         def create(self, params: CreateSnapshotParams) -> Any:
             state["snapshot_create_calls"].append(params)
@@ -124,7 +125,7 @@ def _install_fake_daytona(
                 state["existing"].add(params.name)
                 raise DaytonaConflictError(f"exists {params.name}", status_code=409)
             state["existing"].add(params.name)
-            return types.SimpleNamespace(name=params.name, state="active")
+            return types.SimpleNamespace(name=params.name, state=snapshot_state)
 
     class _FakeSandbox:
         def __init__(self, sid: str) -> None:
@@ -282,5 +283,62 @@ def test_missing_snapshot_sdk_falls_back_cleanly_to_direct_dockerfile(
     provider = DaytonaSandboxRuntimeProvider()
     provider.create(_spec(), timeout=provider.create_timeout_seconds)
 
+    assert len(state["sandbox_create_calls"]) == 1
+    assert getattr(state["sandbox_create_calls"][0][0], "image", None) == f"img:{df}"
+
+
+@pytest.mark.parametrize("bad_state", ["failed", "building"])
+def test_non_ready_existing_snapshot_falls_back_without_create_or_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_state: str
+) -> None:
+    """Existing failed/building snapshots fall back to direct Dockerfile without create or caching."""
+    cache.clear()
+    df = tmp_path / "Dockerfile.hosted"
+    df.write_text(f"FROM python:3.12-slim\nRUN echo {bad_state}\n", encoding="utf-8")
+    expected_name = _dockerfile_snapshot_name(str(df), cpu=2, memory_gb=4, disk_gb=10)
+    assert expected_name is not None
+
+    state = _install_fake_daytona(
+        monkeypatch,
+        existing_snapshots={expected_name},
+        snapshot_state=bad_state,
+    )
+    monkeypatch.setattr(settings, "ALK_DAYTONA_DOCKERFILE", str(df), raising=False)
+
+    provider = DaytonaSandboxRuntimeProvider()
+    provider.create(_spec(), timeout=provider.create_timeout_seconds)
+
+    assert state["snapshot_create_calls"] == []
+    assert cache.get(f"daytona:dockerfile_snapshot:{expected_name}") is None
+    assert len(state["sandbox_create_calls"]) == 1
+    assert getattr(state["sandbox_create_calls"][0][0], "image", None) == f"img:{df}"
+
+
+@pytest.mark.parametrize("bad_state", ["failed", "building"])
+def test_conflict_on_non_ready_snapshot_falls_back_without_caching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_state: str
+) -> None:
+    """409 conflict against a failed/building snapshot re-queries and falls back without caching."""
+    cache.clear()
+    df = tmp_path / "Dockerfile.hosted"
+    df.write_text(
+        f"FROM python:3.12-slim\nRUN echo conflict-{bad_state}\n", encoding="utf-8"
+    )
+    expected_name = _dockerfile_snapshot_name(str(df), cpu=2, memory_gb=4, disk_gb=10)
+    assert expected_name is not None
+
+    state = _install_fake_daytona(
+        monkeypatch,
+        conflict_on_create=True,
+        snapshot_state=bad_state,
+    )
+    monkeypatch.setattr(settings, "ALK_DAYTONA_DOCKERFILE", str(df), raising=False)
+
+    provider = DaytonaSandboxRuntimeProvider()
+    provider.create(_spec(), timeout=provider.create_timeout_seconds)
+
+    assert len(state["snapshot_create_calls"]) == 1
+    assert len(state["snapshot_get_calls"]) == 2
+    assert cache.get(f"daytona:dockerfile_snapshot:{expected_name}") is None
     assert len(state["sandbox_create_calls"]) == 1
     assert getattr(state["sandbox_create_calls"][0][0], "image", None) == f"img:{df}"

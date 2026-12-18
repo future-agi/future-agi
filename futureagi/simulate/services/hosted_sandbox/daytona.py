@@ -33,7 +33,7 @@ _ALLOWED_DOMAIN_PATTERN = re.compile(rf"^(?:\*\.)?(?:{_DNS_LABEL}\.)+{_DNS_LABEL
 logger = logging.getLogger(__name__)
 _DOCKERFILE_SNAPSHOT_PREFIX = "alk-df-"
 _DOCKERFILE_SNAPSHOT_CACHE_TTL_SECONDS = 300
-_INACTIVE_SNAPSHOT_STATES = frozenset({"error", "failed", "deleted", "removing"})
+_READY_SNAPSHOT_STATES = frozenset({"active", "ready", ""})
 
 
 def _dockerfile_snapshot_name(
@@ -296,9 +296,15 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
         try:
             existing = _call(snapshot_service.get, snapshot_name)
             state = str(getattr(existing, "state", "") or "").lower()
-            if state not in _INACTIVE_SNAPSHOT_STATES:
+            if state in _READY_SNAPSHOT_STATES:
                 self._mark_snapshot_cached(cache_key)
                 return snapshot_name
+            logger.info(
+                "daytona snapshot %s is in non-ready state %r; falling back to direct image build",
+                snapshot_name,
+                state,
+            )
+            return None
         except SandboxNotFoundError:
             pass
         except Exception:
@@ -315,10 +321,25 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
                 image=image_cls.from_dockerfile(self.dockerfile),
                 resources=resources,
             )
-            _call(snapshot_service.create, params)
+            created = _call(snapshot_service.create, params)
+            created_state = str(getattr(created, "state", "") or "").lower()
+            if created_state not in _READY_SNAPSHOT_STATES:
+                return None
         except SandboxConflictError:
-            # Another worker created the same content-addressed snapshot concurrently.
-            pass
+            # Another worker created the same snapshot name concurrently; re-query
+            # to confirm it is actually ready before reusing or caching it.
+            try:
+                conflicting = _call(snapshot_service.get, snapshot_name)
+                conflict_state = str(getattr(conflicting, "state", "") or "").lower()
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "daytona snapshot conflict re-query failed for %s; falling back to direct image build",
+                    snapshot_name,
+                    exc_info=True,
+                )
+                return None
+            if conflict_state not in _READY_SNAPSHOT_STATES:
+                return None
         except Exception:
             logger.warning(
                 "daytona snapshot create failed for %s; falling back to direct image build",
