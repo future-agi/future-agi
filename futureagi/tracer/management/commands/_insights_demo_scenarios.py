@@ -568,8 +568,8 @@ MARKED = (
     # Landed the evening before coding-agent's Agent 1.9 and never checked.
     MarkedChange("coding", "model", "Default model: claude-sonnet-5-5", 6, 22.5),
     # Two changes to how coding-agent fixes tests, twenty minutes apart.
-    MarkedChange("coding", "model", "gpt-5.2-codex for test fixes", 9, 14.0),
-    MarkedChange("coding", "prompt", "Test-fix prompt v7", 9, 14 + 1 / 3),
+    MarkedChange("coding", "model", "gpt-5.2-codex for test fixes", 8, 9.0),
+    MarkedChange("coding", "prompt", "Test-fix prompt v7", 8, 9 + 1 / 3),
     # voice-concierge's gateway started answering repeated questions from
     # its cache.
     MarkedChange("voice", "gateway", "Response cache on", 10, 9.0),
@@ -589,8 +589,8 @@ class CostStep:
 
 
 COST_STEPS = (
-    # The two test-fix changes made those runs a fifth dearer.
-    CostStep("coding", "fix-test", 9, 14.0, 1.2),
+    # The two test-fix changes made those runs a quarter dearer.
+    CostStep("coding", "fix-test", 8, 9.0, 1.25),
     # Cached answers cost less: every call from then on, 15% less.
     CostStep("voice", "", 10, 9.0, 0.85),
 )

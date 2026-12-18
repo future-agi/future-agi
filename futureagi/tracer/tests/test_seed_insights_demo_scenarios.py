@@ -142,9 +142,9 @@ def test_drift_moves_resolved_units_to_unresolved():
 def test_cost_steps_apply_from_their_time_to_their_topics():
     line = seed.Timeline(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
     factor = scenarios.cost_factor
-    fixes = line.day_start(9) + timedelta(hours=14)
+    fixes = line.day_start(8) + timedelta(hours=9)
     assert factor("coding", "fix-test", fixes - HOUR, line) == 1.0
-    assert factor("coding", "fix-test", fixes, line) == 1.2
+    assert factor("coding", "fix-test", fixes, line) == 1.25
     assert factor("coding", "refactor", fixes, line) == 1.0
     cache = line.day_start(10) + timedelta(hours=9)
     assert factor("voice", "book", cache - HOUR, line) == 1.0
@@ -161,7 +161,7 @@ def test_the_stories_ask_about_seeded_topics_and_measures():
             keys = {e.key for e in scenarios.EVALS[story.project]}
             assert story.measure.removeprefix("eval:") in keys
     # Two marked changes land within the same hour: they cannot be split.
-    fixes = [c for c in scenarios.MARKED if c.project == "coding" and c.day == 9]
+    fixes = [c for c in scenarios.MARKED if c.project == "coding" and c.day == 8]
     assert {c.kind for c in fixes} == {"model", "prompt"}
     assert abs(fixes[0].hour - fixes[1].hour) < 1
 

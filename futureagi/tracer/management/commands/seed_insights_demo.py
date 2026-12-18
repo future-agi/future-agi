@@ -1110,7 +1110,7 @@ CODING = ProjectSpec(
             prev_rates=(0.66, 0.13, 0.07, 0.14),
             # Enough runs on each release, every day, for the explainer to
             # tell Agent 1.9 from 1.8 at the QA org's scale.
-            floor=420,
+            floor=840,
         ),
         _t(
             "unit-tests",
