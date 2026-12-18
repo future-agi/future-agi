@@ -346,7 +346,16 @@ function Trend({ topic, measure, units }) {
   const last = points.length - 1;
   const index = cursor == null ? last : Math.min(last, cursor);
   const active = points[index];
-  const valueText = `${shortDay(active.date)} · ${metric(active.value, unit)}`;
+  // On a recorded release's day the readout names it, as the topic chart's
+  // does ("Dec 10 · Prompt v2.4 · 93%").
+  const releasedThen =
+    daily &&
+    topic.marker?.release &&
+    topic.marker.date === active.date &&
+    topic.marker.label
+      ? ` · ${topic.marker.label}`
+      : "";
+  const valueText = `${shortDay(active.date)}${releasedThen} · ${metric(active.value, unit)}`;
   const hib = measure.higher_is_better;
   // A live line turns red only for a change big enough for its chip, so the
   // line, the number and the chip agree.
@@ -631,7 +640,11 @@ function Trend({ topic, measure, units }) {
           )}
           {marked && (
             <Tooltip
-              title={`${topic.marker.release ? "Release" : "First seen in this sample"} on ${shortDay(onset.date)}`}
+              title={
+                topic.marker.release
+                  ? `${topic.marker.label} · ${shortDay(onset.date)}`
+                  : `First seen in this sample on ${shortDay(onset.date)}`
+              }
               arrow
             >
               <Box

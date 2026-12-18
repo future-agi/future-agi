@@ -28,6 +28,27 @@ function tickName(days, i) {
   return day.split(" ")[1] ?? day;
 }
 
+// How near the bracket a release counts as at its edge, as a share of the
+// track.
+const NEAR_EDGE = 0.12;
+
+/**
+ * Where a release's label sits against the week's bracket (days `start` to
+ * `start + length` of `n`): "up", above the track, inside it; "left" of
+ * its line just before the bracket's start; otherwise "right" of it, just
+ * past the bracket's end too. Far from the bracket, a label before it goes
+ * left and one after it right, as the design places them.
+ */
+function releaseSide(i, start, length, n) {
+  const at = i / n;
+  const from = start / n;
+  const to = (start + length) / n;
+  if (at > from + 0.001 && at < to - 0.001) return "up";
+  if (at <= from && from - at < NEAR_EDGE) return "left";
+  if (at >= to && at - to < NEAR_EDGE) return "right";
+  return at < from ? "left" : "right";
+}
+
 function PlayButton({ playing, onPlay }) {
   const label = playing ? "Pause" : "Play the 14 days";
   return (
@@ -244,6 +265,7 @@ export default function MapScrubber({
         {markers.map((mark) => {
           const i = days.indexOf(mark.date);
           if (i < 0) return null;
+          const side = releaseSide(i, start, length, n);
           return (
             <Tooltip key={mark.date} title={mark.title ?? mark.label} arrow>
               <Box
@@ -260,10 +282,14 @@ export default function MapScrubber({
                 <Typography
                   variant="s3"
                   color="text.secondary"
+                  data-side={side}
                   sx={{
                     position: "absolute",
-                    left: 4,
-                    top: -14,
+                    // Never on the week's bracket: inside it the label
+                    // rises above the track; outside it, it sits beside its
+                    // line on the side away from the bracket.
+                    ...(side === "left" ? { right: 8 } : { left: 4 }),
+                    top: side === "up" ? -14 : -2,
                     whiteSpace: "nowrap",
                     bgcolor: "background.paper",
                     pr: 0.25,

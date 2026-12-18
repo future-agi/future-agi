@@ -514,12 +514,17 @@ describe("Worth your attention on live Topics", () => {
     );
   });
 
-  it("reads the release's own day from its label", () => {
+  it("reads the release's own day from its label, naming the release", async () => {
     renderCards();
     fireEvent.pointerMove(screen.getByText("Prompt v2.4"));
+    // On its day the readout names the release, as the topic chart does.
     expect(screen.getByRole("slider")).toHaveAttribute(
       "aria-valuetext",
-      "Nov 25 · 62%",
+      "Nov 25 · Prompt v2.4 · 62%",
+    );
+    fireEvent.mouseOver(screen.getByText("Prompt v2.4"));
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Prompt v2.4 · Nov 25",
     );
   });
 
