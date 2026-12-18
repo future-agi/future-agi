@@ -346,6 +346,7 @@ def ingest_event_batch(
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
@@ -661,12 +662,15 @@ def ingest_artifact(
         )
     stored: HostedHarnessArtifact | None = None
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=attempt.job_id)
         )
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
@@ -767,12 +771,15 @@ def ingest_artifact(
         # Keep the DB transaction strictly free of storage network I/O and
         # acquire row locks in canonical HostedHarnessJob -> HostedHarnessAttempt order.
         with transaction.atomic():
-            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                id=attempt.job_id
+            job = (
+                HostedHarnessJob.no_workspace_objects.select_for_update()
+                .defer("payload")
+                .get(id=attempt.job_id)
             )
             locked = (
                 HostedHarnessAttempt.no_workspace_objects.select_for_update()
                 .select_related("job")
+                .defer("job__payload")
                 .get(id=attempt.id)
             )
             _assert_current_attempt(locked)
@@ -820,9 +827,9 @@ def ingest_artifact(
         except Exception:
             with transaction.atomic():
                 comp_job = (
-                    HostedHarnessJob.no_workspace_objects.select_for_update().get(
-                        id=attempt.job_id
-                    )
+                    HostedHarnessJob.no_workspace_objects.select_for_update()
+                    .defer("payload")
+                    .get(id=attempt.job_id)
                 )
                 comp_attempt = (
                     HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
@@ -879,6 +886,7 @@ def ingest_manifest(
         attempt = (
             HostedHarnessAttempt.no_workspace_objects.select_for_update()
             .select_related("job")
+            .defer("job__payload")
             .get(id=attempt.id)
         )
         _assert_current_attempt(attempt)
@@ -949,8 +957,10 @@ def ingest_manifest(
             return manifest, True
         attempt.state = HostedHarnessAttempt.State.CLEANING_UP
         attempt.save(update_fields=["manifest_acked", "state", "updated_at"])
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=attempt.job_id
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update()
+            .defer("payload")
+            .get(id=attempt.job_id)
         )
         _backfill_missing_receipts(attempt)
         update_execution_counts(job)
