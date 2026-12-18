@@ -15,8 +15,7 @@ import { semanticCloud } from "../conversationLayout";
 
 const MAPPED = ["want", "short", "feel"];
 const DAY = 86400000;
-const CAPTION =
-  "Position = how similar conversations are. Axes have no units.";
+const CAPTION = "Position = how similar conversations are. Axes have no units.";
 
 // The map's one-line answer, its bad part after a red dot.
 export function AnswerLine({ answer }) {

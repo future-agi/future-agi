@@ -60,9 +60,9 @@ export default function MapSelectionBar({
   // The chip names a value that is more common in the selection than on
   // the whole map (5 points or more), never one that is rarer here.
   const rows = explain?.stands_out ?? [];
-  const more = (row) =>
+  const commoner = (row) =>
     row.share - overallShare(mapPoints, row.key, row.v) >= STANDS_OUT;
-  const top = rows.find(more) ?? null;
+  const top = rows.find(commoner) ?? null;
   const overall = top ? overallShare(mapPoints, top.key, top.v) : 0;
   const unit = handoffs.unit;
   const failedTip = `Failed = ${String(words.unresolved).toLowerCase()} or ${String(words.escalated).toLowerCase()}`;
