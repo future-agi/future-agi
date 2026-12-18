@@ -19,11 +19,15 @@ const Z95 = 1.96;
  */
 export function useAskSplit({ projectId, taskId, tz, origin, done }) {
   const split = splitParam(origin);
+  const on = Boolean(projectId && taskId && split && done);
   const query = useQuery({
-    // One of the run's reads: a deleted run's leaves the cache with the rest
-    // (runQueryFilter).
-    queryKey: askRunKeys.split(projectId, taskId, tz, split),
-    enabled: Boolean(projectId && taskId && split && done),
+    // One of the run's reads, so a deleted run's leaves the cache with the
+    // rest (runQueryFilter). A run with nothing to split keeps no entry of
+    // its own, which a page still showing it would only write back.
+    queryKey: on
+      ? askRunKeys.split(projectId, taskId, tz, split)
+      : askRunKeys.split(),
+    enabled: on,
     queryFn: async ({ signal }) => {
       const url = endpoints.project.instantEvalSummary();
       const response = await axios.get(url, {
