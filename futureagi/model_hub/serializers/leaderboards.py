@@ -120,16 +120,6 @@ class BoardReadSerializer(BoardPageSerializer):
     left_out = s.DictField(child=s.IntegerField())
     matched = s.IntegerField()
     filter_error = s.CharField(allow_null=True)
-    empty_reason = s.ChoiceField(
-        choices=["no_runs", "legacy_only", "filter_mismatch"],
-        allow_null=True,
-        help_text=(
-            "Why the board lists no run; null when it lists any. legacy_only: "
-            "the datasets' experiments predate tracked runs; no_runs: the "
-            "datasets have no runs; filter_mismatch: no finished run matches "
-            "the board's filter."
-        ),
-    )
 
 
 class BoardSummarySerializer(BoardDefinitionSerializer):

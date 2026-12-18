@@ -22476,18 +22476,6 @@ export interface BoardRowApi {
   n: BoardRowApiN;
 }
 
-/**
- * Why the board lists no run; null when it lists any. legacy_only: the datasets' experiments predate tracked runs; no_runs: the datasets have no runs; filter_mismatch: no finished run matches the board's filter.
- */
-export type BoardReadApiEmptyReason =
-  (typeof BoardReadApiEmptyReason)[keyof typeof BoardReadApiEmptyReason];
-
-export const BoardReadApiEmptyReason = {
-  no_runs: "no_runs",
-  legacy_only: "legacy_only",
-  filter_mismatch: "filter_mismatch",
-} as const;
-
 export type BoardReadApiColumnsItem = { [key: string]: string };
 
 export type BoardReadApiLeftOut = { [key: string]: number };
@@ -22510,8 +22498,6 @@ export interface BoardReadApi {
   matched: number;
   /** @minLength 1 */
   filter_error: string;
-  /** Why the board lists no run; null when it lists any. legacy_only: the datasets' experiments predate tracked runs; no_runs: the datasets have no runs; filter_mismatch: no finished run matches the board's filter. */
-  empty_reason: BoardReadApiEmptyReason;
 }
 
 export interface BoardResponseApi {
@@ -80924,115 +80910,6 @@ export interface AdminInvoicePreviewResponseApi {
   result: AdminInvoicePreviewResultApi;
 }
 
-export type BillingPackCreateApiMetadata = { [key: string]: string };
-
-export interface BillingPackCreateApi {
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  slug: string;
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  name: string;
-  description?: string;
-  monthly_price_usd?: string;
-  /** @maxLength 128 */
-  stripe_price_id?: string;
-  /** @maxLength 128 */
-  stripe_price_env?: string;
-  entitlement_flags?: string[];
-  enterprise_only_flags?: string[];
-  eligible_plans?: string[];
-  included_in_plans?: string[];
-  /** @minimum 1 */
-  max_quantity?: number;
-  is_active?: boolean;
-  metadata?: BillingPackCreateApiMetadata;
-}
-
-export type BillingPackDefinitionResponseApiMetadata = {
-  [key: string]: string;
-};
-
-export interface BillingPackDefinitionResponseApi {
-  /** @minLength 1 */
-  slug: string;
-  /** @minLength 1 */
-  name: string;
-  description: string;
-  monthly_price_usd: number;
-  stripe_price_id: string;
-  stripe_price_env: string;
-  entitlement_flags: string[];
-  enterprise_only_flags: string[];
-  eligible_plans: string[];
-  included_in_plans: string[];
-  max_quantity: number;
-  is_active: boolean;
-  metadata: BillingPackDefinitionResponseApiMetadata;
-}
-
-export type BillingPackUpdateApiMetadata = { [key: string]: string };
-
-export interface BillingPackUpdateApi {
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  name?: string;
-  description?: string;
-  monthly_price_usd?: string;
-  /** @maxLength 128 */
-  stripe_price_id?: string;
-  /** @maxLength 128 */
-  stripe_price_env?: string;
-  entitlement_flags?: string[];
-  enterprise_only_flags?: string[];
-  eligible_plans?: string[];
-  included_in_plans?: string[];
-  /** @minimum 1 */
-  max_quantity?: number;
-  is_active?: boolean;
-  metadata?: BillingPackUpdateApiMetadata;
-}
-
-export interface AdminOrgPackAssignApi {
-  /**
-   * @minLength 1
-   * @maxLength 64
-   */
-  organization_id: string;
-  /** @maxLength 32 */
-  plan_key?: string;
-  /** @minimum 1 */
-  quantity?: number;
-  /** @maxLength 128 */
-  stripe_subscription_item_id?: string;
-  bypass_plan_eligibility?: boolean;
-}
-
-export type OrgPackResponseApiMetadata = { [key: string]: string };
-
-export interface OrgPackResponseApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  organization_id: string;
-  pack: BillingPackDefinitionResponseApi;
-  /** @minLength 1 */
-  status: string;
-  quantity: number;
-  stripe_subscription_item_id: string;
-  /** @minLength 1 */
-  activated_at: string;
-  /** @minLength 1 */
-  canceled_at: string;
-  metadata: OrgPackResponseApiMetadata;
-}
-
 export interface AdminPricingTierApi {
   id?: number;
   /** @minLength 1 */
@@ -81712,49 +81589,6 @@ export interface UsageNotificationsResultApi {
 export interface UsageNotificationsResponseApi {
   status: boolean;
   result: UsageNotificationsResultApi;
-}
-
-export interface OrgPackDetachRequestApi {
-  [key: string]: unknown;
-}
-
-export type OrgPackDetachResponseApiPackFlags = { [key: string]: boolean };
-
-export interface OrgPackDetachResponseApi {
-  /** @minLength 1 */
-  organization_id: string;
-  /** @minLength 1 */
-  slug: string;
-  /** @minLength 1 */
-  status: string;
-  pack_flags: OrgPackDetachResponseApiPackFlags;
-}
-
-export interface OrgPackAttachApi {
-  /** @minimum 1 */
-  quantity?: number;
-}
-
-export type OrgPackAttachResponseApiMetadata = { [key: string]: string };
-
-export type OrgPackAttachResponseApiPackFlags = { [key: string]: boolean };
-
-export interface OrgPackAttachResponseApi {
-  /** @minLength 1 */
-  id: string;
-  /** @minLength 1 */
-  organization_id: string;
-  pack: BillingPackDefinitionResponseApi;
-  /** @minLength 1 */
-  status: string;
-  quantity: number;
-  stripe_subscription_item_id: string;
-  /** @minLength 1 */
-  activated_at: string;
-  /** @minLength 1 */
-  canceled_at: string;
-  metadata: OrgPackAttachResponseApiMetadata;
-  pack_flags: OrgPackAttachResponseApiPackFlags;
 }
 
 export interface PaymentMethodApi {
