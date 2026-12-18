@@ -42,14 +42,6 @@ const GATEWAY_CONSOLE_MODELS = gatewayException(
   "Agent workspace Console model list and run-authorization API; backend PR pending.",
 );
 
-const ACCOUNTS_STEP_UP = Object.freeze({
-  group: "accounts",
-  status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-  reason:
-    "Agent workspace step-up re-auth (password and passkey) endpoints; backend PR pending.",
-  next: NEXT_WORKSPACE_API_STEP,
-});
-
 const modelHubException = (reason) =>
   Object.freeze({
     group: "model-hub",
@@ -65,22 +57,26 @@ const MODEL_HUB_DATASETS = modelHubException(
   "Dataset classification, schema, transfer, trace-runs, and result-review routes not yet in backend Swagger.",
 );
 const MODEL_HUB_EVALS = modelHubException(
-  "Eval mapping preview, DAG inputs, and composite jury config/report routes not yet in backend Swagger.",
+  "Eval mapping preview and composite jury config/report routes not yet in backend Swagger.",
 );
 const MODEL_HUB_ENDPOINTS = modelHubException(
-  "Run source endpoint test route not yet in backend Swagger.",
+  "Run source endpoint test and MCP tool run routes not yet in backend Swagger.",
 );
 
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
+  "/accounts/organization/audit-logs/": Object.freeze({
+    group: "accounts",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason:
+      "Organization audit log reader; the backend view opts out of Swagger (swagger_schema = None).",
+    next: "Add a Swagger schema to OrganizationAuditLogListAPIView, regenerate swagger.json and the API surface, switch to apiPath(), and remove this entry.",
+  }),
   "/accounts/omega/session-exchange/": Object.freeze({
     group: "accounts",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
     reason: "Agent workspace session-exchange endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/accounts/step-up/password/": ACCOUNTS_STEP_UP,
-  "/accounts/step-up/passkey/options/": ACCOUNTS_STEP_UP,
-  "/accounts/step-up/passkey/": ACCOUNTS_STEP_UP,
   "/agentcc/console-run/authorizations/": GATEWAY_CONSOLE_MODELS,
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
@@ -89,16 +85,9 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/mcp/approvals/": GATEWAY_MCP,
   "/agentcc/mcp/approvals/{approval_id}/": GATEWAY_MCP,
   "/agentcc/mcp/approvals/{approval_id}/decision/": GATEWAY_MCP,
-  "/agentcc/mcp/tool-calls/": GATEWAY_MCP,
-  "/agentcc/mcp/tool-calls/export/": GATEWAY_MCP,
-  "/agentcc/mcp/tool-calls/{pk}/": GATEWAY_MCP,
   "/agentcc/mcp/connect/": GATEWAY_MCP,
   "/agentcc/mcp/connect/{server_id}/tools/": GATEWAY_MCP,
   "/agentcc/mcp/connect/{server_id}/start/": GATEWAY_MCP,
-  "/agentcc/mcp/credentials/": GATEWAY_MCP,
-  "/agentcc/mcp/credentials/{credential_id}/": GATEWAY_MCP,
-  "/agentcc/mcp/credentials/{credential_id}/rotate/": GATEWAY_MCP,
-  "/agentcc/mcp/probe/": GATEWAY_MCP,
   "/agentcc/siem/destinations/": GATEWAY_SIEM,
   "/agentcc/siem/destinations/test-connection/": GATEWAY_SIEM,
   "/agentcc/siem/destinations/{id}/": GATEWAY_SIEM,
@@ -111,14 +100,9 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/connectors/apps/{app_id}/oauth/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/oauth/discovery/": GATEWAY_CONNECTORS,
   "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
-  "/agentcc/mcp/runs/{run_id}/guard/": GATEWAY_MCP,
-  "/agentcc/mcp/runs/{run_id}/stop/": GATEWAY_MCP,
-  "/agentcc/mcp/runs/{run_id}/resume/": GATEWAY_MCP,
   "/agentcc/mcp-oauth/consent/{request_id}/": GATEWAY_MCP,
   "/agentcc/mcp-oauth/consents/": GATEWAY_MCP,
   "/agentcc/mcp-oauth/consents/{id}/": GATEWAY_MCP,
-  "/agentcc/mcp/revisions/": GATEWAY_MCP,
-  "/agentcc/mcp/revisions/{id}/{action}/": GATEWAY_MCP,
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
@@ -132,12 +116,12 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/rows/{row_id}/": MODEL_HUB_DATASETS,
-  "/model-hub/datasets/{dataset_id}/transfer/": MODEL_HUB_DATASETS,
   "/model-hub/datasets/{dataset_id}/result-reviews/": MODEL_HUB_DATASETS,
   "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
-  "/model-hub/eval-templates/dag/inputs/": MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/config/":
     MODEL_HUB_EVALS,
   "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
   "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/list-tools/": MODEL_HUB_ENDPOINTS,
+  "/model-hub/r4/mcp/call/": MODEL_HUB_ENDPOINTS,
 });

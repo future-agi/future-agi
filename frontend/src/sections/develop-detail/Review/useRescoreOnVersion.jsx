@@ -1,4 +1,6 @@
 import React, { useCallback, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { Button, Stack } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useRunConfigs } from "src/api/develop/r2";
@@ -16,7 +18,8 @@ import { rescoreOnVersionTargets } from "./rescoreOnVersionModel";
  * no door (a door whose every confirm would refuse is never shown).
  */
 export default function useRescoreOnVersion(datasetId) {
-  const r1 = useRunConfigs(datasetId);
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const r1 = useRunConfigs(runCatalogOffered ? datasetId : null, { enabled: runCatalogOffered });
   const rescore = useRescore({ datasetId });
   const { request } = rescore;
   const [door, setDoor] = useState(null);
