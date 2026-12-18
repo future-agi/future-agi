@@ -10977,7 +10977,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/AgentccAPIKey"
+                            "$ref": "#/definitions/AgentccAPIKeyDetailResponse"
                         }
                     },
                     "default": {
@@ -11083,6 +11083,51 @@
                 }
             ]
         },
+        "/agentcc/api-keys/{id}/end-grace-period/": {
+            "post": {
+                "operationId": "agentcc_api-keys_end_grace_period",
+                "description": "Stop the previous secret now, before its grace period runs out.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccAPIKeyEndGracePeriodResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this agentcc api key.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
         "/agentcc/api-keys/{id}/revoke/": {
             "post": {
                 "operationId": "agentcc_api-keys_revoke",
@@ -11114,6 +11159,52 @@
                 "tags": [
                     "agentcc"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this agentcc api key.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
+        "/agentcc/api-keys/{id}/rotate-secret/": {
+            "post": {
+                "operationId": "agentcc_api-keys_rotate_secret",
+                "summary": "Replace the key's secret in place (TH-14033).",
+                "description": "The key keeps its ID, name, budget, models, providers and limits. The\nnew secret is in this response only. The old secret keeps working for\nthe grace period chosen (24 hours by default).",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AgentccAPIKeyRotateSecret"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccAPIKeyRotateSecretResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -172441,6 +172532,31 @@
                     "format": "date-time",
                     "x-nullable": true
                 },
+                "previous_key_prefix": {
+                    "title": "Previous key prefix",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "previous_key_expires_at": {
+                    "title": "Previous key expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "previous_secret_active": {
+                    "title": "Previous secret active",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "secret_rotated_at": {
+                    "title": "Secret rotated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "organization": {
                     "title": "Organization",
                     "type": "string",
@@ -172548,6 +172664,16 @@
                     "type": "string",
                     "format": "date-time",
                     "x-nullable": true
+                },
+                "previous_key_hash": {
+                    "title": "Previous key hash",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "previous_key_expires_at": {
+                    "title": "Previous key expires at",
+                    "type": "string",
+                    "format": "date-time"
                 }
             }
         },
@@ -172650,6 +172776,539 @@
                             "minLength": 1
                         }
                     }
+                }
+            }
+        },
+        "AgentccAPIKeyDetail": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "user": {
+                    "title": "User",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "gateway_key_id": {
+                    "title": "Gateway key id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "key_prefix": {
+                    "title": "Key prefix",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "owner": {
+                    "title": "Owner",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "revoked",
+                        "expired"
+                    ],
+                    "readOnly": true
+                },
+                "allowed_models": {
+                    "title": "Allowed models",
+                    "type": "object"
+                },
+                "allowed_providers": {
+                    "title": "Allowed providers",
+                    "type": "object"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ]
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "previous_key_prefix": {
+                    "title": "Previous key prefix",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "previous_key_expires_at": {
+                    "title": "Previous key expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "previous_secret_active": {
+                    "title": "Previous secret active",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "secret_rotated_at": {
+                    "title": "Secret rotated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "previous_secret_last_used_at": {
+                    "title": "Previous secret last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "previous_secret_request_count": {
+                    "title": "Previous secret request count",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                }
+            }
+        },
+        "AgentccAPIKeyDetailResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccAPIKeyDetail"
+                }
+            }
+        },
+        "EmptyRequest": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+        },
+        "AgentccAPIKeyWithWarning": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "user": {
+                    "title": "User",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "gateway_key_id": {
+                    "title": "Gateway key id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "key_prefix": {
+                    "title": "Key prefix",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "owner": {
+                    "title": "Owner",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "revoked",
+                        "expired"
+                    ],
+                    "readOnly": true
+                },
+                "allowed_models": {
+                    "title": "Allowed models",
+                    "type": "object"
+                },
+                "allowed_providers": {
+                    "title": "Allowed providers",
+                    "type": "object"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ]
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "previous_key_prefix": {
+                    "title": "Previous key prefix",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "previous_key_expires_at": {
+                    "title": "Previous key expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "previous_secret_active": {
+                    "title": "Previous secret active",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "secret_rotated_at": {
+                    "title": "Secret rotated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "warning": {
+                    "title": "Warning",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                }
+            }
+        },
+        "AgentccAPIKeyEndGracePeriodResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccAPIKeyWithWarning"
+                }
+            }
+        },
+        "AgentccAPIKeyRotateSecret": {
+            "type": "object",
+            "properties": {
+                "grace_period": {
+                    "title": "Grace period",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "1h",
+                        "24h",
+                        "7d",
+                        "30d"
+                    ],
+                    "default": "24h"
+                }
+            }
+        },
+        "AgentccAPIKeyRotateSecretResult": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "user": {
+                    "title": "User",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "gateway_key_id": {
+                    "title": "Gateway key id",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "key_prefix": {
+                    "title": "Key prefix",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "owner": {
+                    "title": "Owner",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "revoked",
+                        "expired"
+                    ],
+                    "readOnly": true
+                },
+                "allowed_models": {
+                    "title": "Allowed models",
+                    "type": "object"
+                },
+                "allowed_providers": {
+                    "title": "Allowed providers",
+                    "type": "object"
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object"
+                },
+                "metadata_enforcement": {
+                    "title": "Metadata enforcement",
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "log_only",
+                        "reject"
+                    ]
+                },
+                "last_used_at": {
+                    "title": "Last used at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "expires_at": {
+                    "title": "Expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "previous_key_prefix": {
+                    "title": "Previous key prefix",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "previous_key_expires_at": {
+                    "title": "Previous key expires at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "previous_secret_active": {
+                    "title": "Previous secret active",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "secret_rotated_at": {
+                    "title": "Secret rotated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "organization": {
+                    "title": "Organization",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "warning": {
+                    "title": "Warning",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "grace_period": {
+                    "title": "Grace period",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                }
+            }
+        },
+        "AgentccAPIKeyRotateSecretResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AgentccAPIKeyRotateSecretResult"
                 }
             }
         },
@@ -201980,11 +202639,6 @@
                     "$ref": "#/definitions/QueueRemoveMemberResult"
                 }
             }
-        },
-        "EmptyRequest": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": false
         },
         "QueueStatusResponse": {
             "required": [

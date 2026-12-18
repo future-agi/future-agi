@@ -198,6 +198,10 @@ import type {
   AgentVersionRestoreResponseApi,
   AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
+  AgentccAPIKeyDetailResponseApi,
+  AgentccAPIKeyEndGracePeriodResponseApi,
+  AgentccAPIKeyRotateSecretApi,
+  AgentccAPIKeyRotateSecretResponseApi,
   AgentccAccountPoolsAnalyticsListParams,
   AgentccAccountPoolsOauthCallbackListParams,
   AgentccAnalyticsAttribution200,
@@ -15447,7 +15451,7 @@ export const agentccApiKeysSync = async (
 };
 
 export type agentccApiKeysReadResponse200 = {
-  data: AgentccAPIKeyApi;
+  data: AgentccAPIKeyDetailResponseApi;
   status: 200;
 };
 
@@ -15609,6 +15613,52 @@ export const agentccApiKeysDelete = async (
   );
 };
 
+export type agentccApiKeysEndGracePeriodResponse200 = {
+  data: AgentccAPIKeyEndGracePeriodResponseApi;
+  status: 200;
+};
+
+export type agentccApiKeysEndGracePeriodResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccApiKeysEndGracePeriodResponseSuccess =
+  agentccApiKeysEndGracePeriodResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccApiKeysEndGracePeriodResponseError =
+  agentccApiKeysEndGracePeriodResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccApiKeysEndGracePeriodResponse =
+  | agentccApiKeysEndGracePeriodResponseSuccess
+  | agentccApiKeysEndGracePeriodResponseError;
+
+export const getAgentccApiKeysEndGracePeriodUrl = (id: string) => {
+  return `/agentcc/api-keys/${id}/end-grace-period/`;
+};
+
+/**
+ * Stop the previous secret now, before its grace period runs out.
+ */
+export const agentccApiKeysEndGracePeriod = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccApiKeysEndGracePeriodResponse> => {
+  return apiMutator<agentccApiKeysEndGracePeriodResponse>(
+    getAgentccApiKeysEndGracePeriodUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
 export type agentccApiKeysRevokeResponse201 = {
   data: AgentccAPIKeyApi;
   status: 201;
@@ -15648,6 +15698,55 @@ export const agentccApiKeysRevoke = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccAPIKeyApi),
+    },
+  );
+};
+
+export type agentccApiKeysRotateSecretResponse200 = {
+  data: AgentccAPIKeyRotateSecretResponseApi;
+  status: 200;
+};
+
+export type agentccApiKeysRotateSecretResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccApiKeysRotateSecretResponseSuccess =
+  agentccApiKeysRotateSecretResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccApiKeysRotateSecretResponseError =
+  agentccApiKeysRotateSecretResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccApiKeysRotateSecretResponse =
+  | agentccApiKeysRotateSecretResponseSuccess
+  | agentccApiKeysRotateSecretResponseError;
+
+export const getAgentccApiKeysRotateSecretUrl = (id: string) => {
+  return `/agentcc/api-keys/${id}/rotate-secret/`;
+};
+
+/**
+ * The key keeps its ID, name, budget, models, providers and limits. The
+new secret is in this response only. The old secret keeps working for
+the grace period chosen (24 hours by default).
+ * @summary Replace the key's secret in place (TH-14033).
+ */
+export const agentccApiKeysRotateSecret = async (
+  id: string,
+  agentccAPIKeyRotateSecretApi: AgentccAPIKeyRotateSecretApi,
+  options?: RequestInit,
+): Promise<agentccApiKeysRotateSecretResponse> => {
+  return apiMutator<agentccApiKeysRotateSecretResponse>(
+    getAgentccApiKeysRotateSecretUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccAPIKeyRotateSecretApi),
     },
   );
 };

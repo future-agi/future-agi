@@ -13,6 +13,9 @@ Pattern:
 # Config (no temporalio)
 import importlib.util
 
+from tfc.temporal.schedules.agentcc_key_rotation import (
+    AGENTCC_KEY_ROTATION_SCHEDULES,
+)
 from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
 from tfc.temporal.schedules.agentcc_mcp_approvals import (
     AGENTCC_MCP_APPROVAL_SCHEDULES,
@@ -65,6 +68,7 @@ ALL_SCHEDULES = [
     *BILLING_SCHEDULES,
     *MANAGED_TOOL_PRICING_SCHEDULES,
     *AGENTCC_MANAGED_SCHEDULES,
+    *AGENTCC_KEY_ROTATION_SCHEDULES,
     *AGENTCC_MCP_APPROVAL_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *AGENTCC_RETENTION_SCHEDULES,

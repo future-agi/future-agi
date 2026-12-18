@@ -127,7 +127,12 @@ class TestAPIKeyBulkPayload:
     def test_every_field_served_is_declared(
         self, admin_client, organization, workspace
     ):
-        _make_key(organization, workspace, "key_3", "f" * 64, None)
+        key = _make_key(organization, workspace, "key_3", "f" * 64, None)
+        # A key inside a rotation grace period serves every declared field,
+        # the optional rotation fields included (TH-14033).
+        key.previous_key_hash = "0" * 64
+        key.previous_key_expires_at = timezone.now() + timedelta(hours=1)
+        key.save(update_fields=["previous_key_hash", "previous_key_expires_at"])
 
         body = admin_client.get("/agentcc/api-keys/bulk/").json()
 
@@ -155,6 +160,8 @@ class TestAPIKeyBulkPayload:
             expires_at=None,
             organization_id=org_id,
             user_id=user_id,
+            previous_key_hash="b" * 64,
+            previous_key_expires_at=timezone.now() + timedelta(hours=1),
         )
 
         assert set(BulkKeyRow.__slots__) == set(BULK_KEY_VALUE_FIELDS)

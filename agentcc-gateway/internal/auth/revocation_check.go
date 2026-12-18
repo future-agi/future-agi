@@ -52,7 +52,7 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 		ctx = context.Background()
 	}
 	ks.mu.RLock()
-	key := ks.byHash[hash]
+	key := ks.lookupLocked(hash)
 	if key == nil || !key.IsActive() || ks.configPending(key) {
 		ks.mu.RUnlock()
 		return nil, nil, nil
@@ -97,7 +97,7 @@ func (ks *KeyStore) activeWithRevocationCtx(ctx context.Context, hash string, ma
 	// Re-check identity (ID + hash + active status), not pointer equality, so
 	// a concurrent periodic sync that replaces map entries does not reject an
 	// active key with 401.
-	cur := ks.byHash[hash]
+	cur := ks.lookupLocked(hash)
 	if cur == nil || ks.revocation != binding || cur.ID != id || cur.KeyHash != identity || !cur.IsActive() || ks.configPending(cur) {
 		return nil, nil, nil
 	}

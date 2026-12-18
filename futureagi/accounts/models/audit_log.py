@@ -38,6 +38,11 @@ class AuditAction:
     GATEWAY_KEY_CREATED = "gateway_api_key.created"
     GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
     GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
+    # Secret rotation (TH-14033). Not in CHOICES, like the rollout actions:
+    # `action` has no DB constraint, so no accounts migration is needed.
+    GATEWAY_KEY_SECRET_ROTATED = "gateway_api_key.secret_rotated"
+    GATEWAY_KEY_SECRET_GRACE_ENDED = "gateway_api_key.secret_grace_ended"
+    GATEWAY_KEY_SECRET_GRACE_EXPIRED = "gateway_api_key.secret_grace_expired"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
     TRACES_DELETED = "traces.deleted"
     TRACES_DELETE_FAILED = "traces.delete_failed"

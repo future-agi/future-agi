@@ -73,6 +73,18 @@ class AgentccAPIKey(BaseModel):
     )
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
+    # Secret rotation (TH-14033). A rotation keeps the key's ID and settings and
+    # replaces only key_hash/key_prefix. The secret it replaced keeps working on
+    # the gateway until previous_key_expires_at; at most one previous secret is
+    # held. Only hashes are stored, never a raw secret.
+    previous_key_hash = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
+    previous_key_prefix = models.CharField(
+        max_length=20, blank=True, default="", db_default=""
+    )
+    previous_key_expires_at = models.DateTimeField(null=True, blank=True)
+    secret_rotated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "agentcc_api_key"
@@ -99,3 +111,11 @@ class AgentccAPIKey(BaseModel):
 
     def __str__(self):
         return f"{self.name} ({self.key_prefix}...)"
+
+    def previous_secret_active(self, now=None):
+        """Whether the secret a rotation replaced still authenticates."""
+        from django.utils import timezone
+
+        if not self.previous_key_hash or self.previous_key_expires_at is None:
+            return False
+        return self.previous_key_expires_at > (now or timezone.now())

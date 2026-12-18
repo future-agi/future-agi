@@ -1,5 +1,7 @@
 import hashlib
 import re
+import secrets
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -241,6 +243,8 @@ BULK_KEY_VALUE_FIELDS = (
     "expires_at",
     "organization_id",
     "user_id",
+    "previous_key_hash",
+    "previous_key_expires_at",
 )
 
 
@@ -323,7 +327,28 @@ def gateway_key_payload(key, *, server_metadata=None):
         "metadata_enforcement": key.metadata_enforcement,
         "created_at": created_at.isoformat() if created_at else None,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
+        **_previous_secret_payload(key),
     }
+
+
+def _previous_secret_payload(key):
+    """The rotation fields of a key's gateway payload (TH-14033).
+
+    ``previous_key_expires_at`` is sent once the key has been rotated: it tells
+    the gateway the key's hash was replaced in place, so an additive push
+    swaps the hash under the same key ID instead of refusing the ID as taken.
+    ``previous_key_hash`` is sent only while a previous secret is held; the
+    gateway accepts that hash until the expiry, and rejects it after the
+    expiry on its own clock even when no later sync reaches it.
+    """
+    expires_at = getattr(key, "previous_key_expires_at", None)
+    if expires_at is None:
+        return {}
+    payload = {"previous_key_expires_at": expires_at.isoformat()}
+    previous_hash = getattr(key, "previous_key_hash", "") or ""
+    if previous_hash:
+        payload["previous_key_hash"] = previous_hash
+    return payload
 
 
 def _is_same_key(local_key, key_hash="", key_prefix=""):
@@ -333,10 +358,14 @@ def _is_same_key(local_key, key_hash="", key_prefix=""):
     ID alone does not make two keys the same. The hash settles it when both
     sides have one; otherwise the display prefix, a weak but free signal.
     """
+    # A rotated key is still the same key under the secret it replaced: a
+    # gateway the rotation has not reached yet describes it by that secret.
     if local_key.key_hash and key_hash:
-        return local_key.key_hash == key_hash
+        previous_hash = getattr(local_key, "previous_key_hash", "") or ""
+        return key_hash in {local_key.key_hash, previous_hash} - {""}
     if local_key.key_prefix and key_prefix:
-        return local_key.key_prefix == key_prefix
+        previous_prefix = getattr(local_key, "previous_key_prefix", "") or ""
+        return key_prefix in {local_key.key_prefix, previous_prefix} - {""}
     return True
 
 
@@ -622,6 +651,217 @@ def revoke_key(api_key):
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
     return api_key, gateway_failed
+
+
+# --- Secret rotation (TH-14033) -------------------------------------------
+
+# How long the secret a rotation replaced keeps working, by the grace period
+# names the API and the dashboard offer.
+SECRET_ROTATION_GRACE_PERIODS = {
+    "none": timedelta(0),
+    "1h": timedelta(hours=1),
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+}
+DEFAULT_SECRET_ROTATION_GRACE = "24h"
+
+# The gateway mints keys as sk-agentcc-<48 hex> and shows the first 12
+# characters (internal/auth/keystore.go generateKey, keyPrefix); a rotated
+# secret has the same shape, so it reads and validates like any other key.
+_GATEWAY_KEY_PREFIX = "sk-agentcc-"
+
+
+class SecretRotationRefused(Exception):
+    """The key cannot have its secret rotated in its current state."""
+
+
+# A rotated secret's display prefix shows six hex characters, not the one the
+# gateway's 12-character prefix leaves after "sk-agentcc-", so the current and
+# previous secret of a key can be told apart (it fits key_prefix's 20).
+_ROTATED_SECRET_PREFIX_LEN = len(_GATEWAY_KEY_PREFIX) + 6
+
+
+def _generate_gateway_secret(avoid_prefixes=()):
+    while True:
+        raw_key = _GATEWAY_KEY_PREFIX + secrets.token_hex(24)
+        key_prefix = raw_key[:_ROTATED_SECRET_PREFIX_LEN] + "..."
+        if key_prefix not in avoid_prefixes:
+            break
+    return raw_key, key_prefix, hashlib.sha256(raw_key.encode()).hexdigest()
+
+
+def _push_rotated_key(client, api_key) -> bool:
+    """Push a key's current secret state to the gateway, additively.
+
+    Returns False when the gateway could not be reached or refused it; the
+    gateway's next key sync pull then loads the same state, as for a revoke
+    the gateway missed.
+    """
+    # It runs after the rotation is committed: any failure here, not only a
+    # GatewayClientError (a transport error, a 2xx that is not JSON), is the
+    # gateway missing the change, never an error that loses the new secret.
+    try:
+        client.import_keys([gateway_key_payload(api_key)])
+    except Exception as exc:  # noqa: BLE001 - call into the gateway after the commit: logged, reported as gateway_failed
+        logger.exception(
+            "gateway_unreachable_on_secret_rotation",
+            key_id=api_key.gateway_key_id,
+            error_class=type(exc).__name__,
+            error_code=getattr(exc, "error_code", None),
+        )
+        return False
+    return True
+
+
+def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
+    """Replace a key's secret in place, keeping its ID and every setting.
+
+    The new secret is returned once and stored only as its hash. The secret
+    it replaces keeps working until the grace period ends; with no grace it
+    stops at once. Rotating again while a previous secret is held drops that
+    older secret immediately: at most one previous secret is kept.
+
+    Returns (api_key, raw_key, gateway_failed). As for a revoke, the change is
+    stored even when the gateway cannot be reached; ``gateway_failed`` is then
+    True and the gateway applies it on its next key sync.
+    """
+    if grace not in SECRET_ROTATION_GRACE_PERIODS:
+        raise ValueError(f"Unknown grace period: {grace}")
+    raw_key, key_prefix, key_hash = _generate_gateway_secret()
+    with transaction.atomic():
+        locked = (
+            AgentccAPIKey.no_workspace_objects.select_for_update()
+            .filter(pk=api_key.pk, deleted=False)
+            .first()
+        )
+        if locked is None:
+            raise SecretRotationRefused("API key not found")
+        now = timezone.now()
+        if locked.status != AgentccAPIKey.ACTIVE or (
+            locked.expires_at is not None and locked.expires_at <= now
+        ):
+            raise SecretRotationRefused(
+                "Only an active key can have its secret rotated"
+            )
+        if key_prefix == locked.key_prefix:
+            raw_key, key_prefix, key_hash = _generate_gateway_secret(
+                {locked.key_prefix}
+            )
+        grace_period = SECRET_ROTATION_GRACE_PERIODS[grace]
+        keep_previous = bool(grace_period) and bool(locked.key_hash)
+        locked.previous_key_hash = locked.key_hash if keep_previous else ""
+        locked.previous_key_prefix = locked.key_prefix
+        locked.previous_key_expires_at = now + grace_period
+        locked.key_hash = key_hash
+        locked.key_prefix = key_prefix
+        locked.secret_rotated_at = now
+        locked.save(
+            update_fields=[
+                "key_hash",
+                "key_prefix",
+                "previous_key_hash",
+                "previous_key_prefix",
+                "previous_key_expires_at",
+                "secret_rotated_at",
+                "updated_at",
+            ]
+        )
+    try:
+        client = get_gateway_client()
+    except Exception as exc:  # noqa: BLE001 - gateway client after the commit: logged, reported as gateway_failed
+        logger.exception(
+            "gateway_client_unavailable_on_secret_rotation",
+            key_id=locked.gateway_key_id,
+            error_class=type(exc).__name__,
+        )
+        return locked, raw_key, True
+    gateway_failed = not _push_rotated_key(client, locked)
+    return locked, raw_key, gateway_failed
+
+
+def end_previous_secret(api_key):
+    """End a rotated key's grace period now: its previous secret stops working.
+
+    Returns (api_key, gateway_failed). Raises SecretRotationRefused when the
+    key holds no previous secret that still works.
+    """
+    with transaction.atomic():
+        locked = (
+            AgentccAPIKey.no_workspace_objects.select_for_update()
+            .filter(pk=api_key.pk, deleted=False)
+            .first()
+        )
+        if locked is None:
+            raise SecretRotationRefused("API key not found")
+        now = timezone.now()
+        if not locked.previous_secret_active(now):
+            raise SecretRotationRefused("This key has no previous secret to end")
+        locked.previous_key_hash = ""
+        locked.previous_key_expires_at = now
+        locked.save(
+            update_fields=[
+                "previous_key_hash",
+                "previous_key_expires_at",
+                "updated_at",
+            ]
+        )
+    gateway_failed = not _push_rotated_key(get_gateway_client(), locked)
+    return locked, gateway_failed
+
+
+def expire_previous_secrets(now=None):
+    """Close the grace periods that have run out; returns how many.
+
+    The gateway already rejects a previous secret past its expiry on its own
+    clock. This clears the stored hash and writes the "grace period expired"
+    audit entry, once per rotation.
+    """
+    from accounts.models.audit_log import AuditAction, AuditScope
+    from tfc.utils.audit import log_audit
+
+    now = now or timezone.now()
+    closed = 0
+    # A revoked key's secrets both stopped at the revoke: no expiry to record.
+    due = AgentccAPIKey.no_workspace_objects.filter(
+        deleted=False,
+        status=AgentccAPIKey.ACTIVE,
+        previous_key_expires_at__lte=now,
+    ).exclude(previous_key_hash="")
+    for key_pk in due.values_list("pk", flat=True)[:1000]:
+        with transaction.atomic():
+            key = (
+                AgentccAPIKey.no_workspace_objects.select_for_update()
+                .filter(
+                    pk=key_pk,
+                    deleted=False,
+                    status=AgentccAPIKey.ACTIVE,
+                    previous_key_expires_at__lte=now,
+                )
+                .exclude(previous_key_hash="")
+                .first()
+            )
+            if key is None or key.previous_key_expires_at is None:
+                continue
+            key.previous_key_hash = ""
+            key.save(update_fields=["previous_key_hash", "updated_at"])
+            log_audit(
+                organization=key.organization,
+                action=AuditAction.GATEWAY_KEY_SECRET_GRACE_EXPIRED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=key.id,
+                changes={},
+                metadata={
+                    "key_prefix": key.key_prefix,
+                    "gateway_key_id": key.gateway_key_id,
+                    "previous_key_prefix": key.previous_key_prefix,
+                    "previous_key_expires_at": key.previous_key_expires_at.isoformat(),
+                    "actor_type": "system",
+                },
+                actor=None,
+            )
+            closed += 1
+    return closed
 
 
 # The gateway replica that answered did not hold the key, and wrote a durable
@@ -945,6 +1185,16 @@ def sync_keys(org=None):
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 _revoke_on_gateway(client, gateway_key_id)
+            elif (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and local_key.key_hash
+                and local_key.secret_rotated_at is not None
+            ):
+                # A rotated key is pushed again on every sync, so a rotation
+                # the gateway missed reaches it. Comparing display prefixes
+                # cannot tell: two secrets can share one. The push is
+                # additive and idempotent.
+                _push_rotated_key(client, local_key)
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)

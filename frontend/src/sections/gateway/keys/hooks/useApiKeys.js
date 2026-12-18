@@ -35,6 +35,14 @@ export function normalizeApiKey(key) {
     updatedAt: key.updatedAt ?? key.updated_at ?? null,
     lastUsedAt: key.lastUsedAt ?? key.last_used_at ?? null,
     expiresAt,
+    // Secret rotation (TH-14033): declared by the API key serializers, so
+    // they arrive camelCased like every other field.
+    previousKeyPrefix: key.previousKeyPrefix ?? "",
+    previousKeyExpiresAt: key.previousKeyExpiresAt ?? null,
+    previousSecretActive: key.previousSecretActive ?? false,
+    secretRotatedAt: key.secretRotatedAt ?? null,
+    previousSecretLastUsedAt: key.previousSecretLastUsedAt ?? null,
+    previousSecretRequestCount: key.previousSecretRequestCount ?? 0,
   };
 }
 
@@ -185,4 +193,54 @@ export function useRotateApiKey() {
       mutation.reset();
     },
   };
+}
+
+// Rotate a key's secret in place (TH-14033). The reply holds the new secret
+// once: the mutation keeps no cache entry for it (gcTime 0), and the dialog
+// that shows it drops it when it closes.
+export function useRotateApiKeySecret() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    gcTime: 0,
+    meta: { errorHandled: true },
+    mutationFn: async ({ keyId, gracePeriod }) => {
+      const { data } = await axios.post(
+        endpoints.gateway.rotateApiKeySecret(keyId),
+        { grace_period: gracePeriod },
+      );
+      const result = data?.result || {};
+      return {
+        key: normalizeApiKey(result),
+        secret: result.key,
+        gracePeriod: result.grace_period ?? gracePeriod,
+        warning: result.warning || null,
+      };
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
+    },
+  });
+}
+
+// End a rotated key's grace period now: its previous secret stops working.
+export function useEndApiKeyGracePeriod() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: async (keyId) => {
+      const { data } = await axios.post(
+        endpoints.gateway.endApiKeyGracePeriod(keyId),
+        {},
+      );
+      return {
+        key: normalizeApiKey(data?.result),
+        warning: data?.result?.warning || null,
+      };
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
+    },
+  });
 }

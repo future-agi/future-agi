@@ -66,9 +66,10 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 			}
 		} else if sk := authpkg.ScheduledKey(ctx); sk != nil {
 			scheduledPrincipal = true
-			cur := p.keyStore.Get(sk.ID)
-			if cur == nil || cur.ID != sk.ID || cur.KeyHash != sk.KeyHash ||
-				cur.Metadata["org_id"] != sk.Metadata["org_id"] {
+			// The job's secret may be the key's current one or, during a
+			// rotation's grace period, the one it replaced (TH-14033).
+			cur, honoured := p.keyStore.ScheduledKeyNow(ctx)
+			if cur == nil || !honoured {
 				return pipeline.ResultError(models.ErrServiceUnavailable("Scheduled key identity could not be confirmed; try again"))
 			}
 			if !cur.IsActive() {
@@ -98,6 +99,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	// (middleware.ErrUnauthorizedKey): what its format shows, never whether
 	// a gateway key exists, so a revoked key is answered as an unknown one.
 	rawKey := ""
+	secretSlot := ""
 	if apiKey == nil && !batchPrincipal && p.keyStore != nil {
 		rawKey = extractBearerToken(rc.Metadata["authorization"])
 		if rawKey != "" {
@@ -122,6 +124,9 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 				})
 			}
 			apiKey = p.keyStore.Snapshot(key)
+			// Which of the key's secrets authenticated: a rotated key's
+			// previous secret works for its grace period (TH-14033).
+			secretSlot = p.keyStore.SecretSlot(key, rawKey)
 		}
 	}
 	if apiKey == nil {
@@ -222,6 +227,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 		rc.Metadata["key_"+k] = v
 	}
 	writeKeyAuthority(rc, apiKey, metadata)
+	writeSecretSlot(rc, secretSlot)
 
 	// Bind the authenticated principal onto the request's inspection state so
 	// key-scoped guardrail policies see a verified org/key identity rather than
@@ -273,6 +279,21 @@ func writeKeyAuthority(rc *models.RequestContext, apiKey *authpkg.APIKey, metada
 	} else {
 		delete(rc.Metadata, models.MetadataKeyBilling)
 	}
+}
+
+// SecretSlotMetadata is the request metadata entry that records which of the
+// key's secrets authenticated the request: "current", or "previous" for the
+// secret a rotation replaced, during its grace period. Request Logs keep it,
+// so the key's page can show when the previous secret was last used. Written
+// after the labels, so no caller metadata can stand in for it.
+const SecretSlotMetadata = "auth_key_slot"
+
+func writeSecretSlot(rc *models.RequestContext, slot string) {
+	if slot == "" {
+		delete(rc.Metadata, SecretSlotMetadata)
+		return
+	}
+	rc.Metadata[SecretSlotMetadata] = slot
 }
 
 // AdmitModel applies the key's model list to a model the gateway uses in place

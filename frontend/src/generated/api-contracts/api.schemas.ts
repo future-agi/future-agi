@@ -3074,6 +3074,11 @@ export interface AgentccAPIKeyApi {
   metadata_enforcement?: AgentccAPIKeyApiMetadataEnforcement;
   last_used_at?: string;
   expires_at?: string;
+  /** @minLength 1 */
+  readonly previous_key_prefix?: string;
+  readonly previous_key_expires_at?: string;
+  readonly previous_secret_active?: string;
+  readonly secret_rotated_at?: string;
   readonly organization?: string;
   readonly workspace?: string;
   readonly created_at?: string;
@@ -3106,6 +3111,9 @@ export interface APIKeyBulkItemApi {
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   created_at?: string;
   expires_at: string | null;
+  /** @minLength 1 */
+  previous_key_hash?: string;
+  previous_key_expires_at?: string;
 }
 
 export interface APIKeyBulkResponseApi {
@@ -3148,6 +3156,231 @@ export interface AgentccErrorResponseApi {
   error?: string;
   attr?: string;
   details?: AgentccErrorResponseApiDetails;
+}
+
+export type AgentccAPIKeyDetailApiStatus =
+  (typeof AgentccAPIKeyDetailApiStatus)[keyof typeof AgentccAPIKeyDetailApiStatus];
+
+export const AgentccAPIKeyDetailApiStatus = {
+  active: "active",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export type AgentccAPIKeyDetailApiMetadataEnforcement =
+  (typeof AgentccAPIKeyDetailApiMetadataEnforcement)[keyof typeof AgentccAPIKeyDetailApiMetadataEnforcement];
+
+export const AgentccAPIKeyDetailApiMetadataEnforcement = {
+  off: "off",
+  log_only: "log_only",
+  reject: "reject",
+} as const;
+
+export type AgentccAPIKeyDetailApiAllowedModels = { [key: string]: unknown };
+
+export type AgentccAPIKeyDetailApiAllowedProviders = { [key: string]: unknown };
+
+export type AgentccAPIKeyDetailApiMetadata = { [key: string]: unknown };
+
+export interface AgentccAPIKeyDetailApi {
+  readonly id?: string;
+  project?: string;
+  user?: string;
+  /** @minLength 1 */
+  readonly gateway_key_id?: string;
+  /** @minLength 1 */
+  readonly key_prefix?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 255 */
+  owner?: string;
+  readonly status?: AgentccAPIKeyDetailApiStatus;
+  allowed_models?: AgentccAPIKeyDetailApiAllowedModels;
+  allowed_providers?: AgentccAPIKeyDetailApiAllowedProviders;
+  metadata?: AgentccAPIKeyDetailApiMetadata;
+  metadata_enforcement?: AgentccAPIKeyDetailApiMetadataEnforcement;
+  last_used_at?: string;
+  expires_at?: string;
+  /** @minLength 1 */
+  readonly previous_key_prefix?: string;
+  readonly previous_key_expires_at?: string;
+  readonly previous_secret_active?: string;
+  readonly secret_rotated_at?: string;
+  readonly organization?: string;
+  readonly workspace?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly previous_secret_last_used_at?: string;
+  readonly previous_secret_request_count?: number;
+}
+
+export interface AgentccAPIKeyDetailResponseApi {
+  status: boolean;
+  result: AgentccAPIKeyDetailApi;
+}
+
+export interface EmptyRequestApi {
+  [key: string]: unknown;
+}
+
+export type AgentccAPIKeyWithWarningApiStatus =
+  (typeof AgentccAPIKeyWithWarningApiStatus)[keyof typeof AgentccAPIKeyWithWarningApiStatus];
+
+export const AgentccAPIKeyWithWarningApiStatus = {
+  active: "active",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export type AgentccAPIKeyWithWarningApiMetadataEnforcement =
+  (typeof AgentccAPIKeyWithWarningApiMetadataEnforcement)[keyof typeof AgentccAPIKeyWithWarningApiMetadataEnforcement];
+
+export const AgentccAPIKeyWithWarningApiMetadataEnforcement = {
+  off: "off",
+  log_only: "log_only",
+  reject: "reject",
+} as const;
+
+export type AgentccAPIKeyWithWarningApiAllowedModels = {
+  [key: string]: unknown;
+};
+
+export type AgentccAPIKeyWithWarningApiAllowedProviders = {
+  [key: string]: unknown;
+};
+
+export type AgentccAPIKeyWithWarningApiMetadata = { [key: string]: unknown };
+
+export interface AgentccAPIKeyWithWarningApi {
+  readonly id?: string;
+  project?: string;
+  user?: string;
+  /** @minLength 1 */
+  readonly gateway_key_id?: string;
+  /** @minLength 1 */
+  readonly key_prefix?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 255 */
+  owner?: string;
+  readonly status?: AgentccAPIKeyWithWarningApiStatus;
+  allowed_models?: AgentccAPIKeyWithWarningApiAllowedModels;
+  allowed_providers?: AgentccAPIKeyWithWarningApiAllowedProviders;
+  metadata?: AgentccAPIKeyWithWarningApiMetadata;
+  metadata_enforcement?: AgentccAPIKeyWithWarningApiMetadataEnforcement;
+  last_used_at?: string;
+  expires_at?: string;
+  /** @minLength 1 */
+  readonly previous_key_prefix?: string;
+  readonly previous_key_expires_at?: string;
+  readonly previous_secret_active?: string;
+  readonly secret_rotated_at?: string;
+  readonly organization?: string;
+  readonly workspace?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  /** @minLength 1 */
+  readonly warning?: string;
+}
+
+export interface AgentccAPIKeyEndGracePeriodResponseApi {
+  status: boolean;
+  result: AgentccAPIKeyWithWarningApi;
+}
+
+export type AgentccAPIKeyRotateSecretApiGracePeriod =
+  (typeof AgentccAPIKeyRotateSecretApiGracePeriod)[keyof typeof AgentccAPIKeyRotateSecretApiGracePeriod];
+
+export const AgentccAPIKeyRotateSecretApiGracePeriod = {
+  none: "none",
+  "1h": "1h",
+  "24h": "24h",
+  "7d": "7d",
+  "30d": "30d",
+} as const;
+
+export interface AgentccAPIKeyRotateSecretApi {
+  grace_period?: AgentccAPIKeyRotateSecretApiGracePeriod;
+}
+
+export type AgentccAPIKeyRotateSecretResultApiStatus =
+  (typeof AgentccAPIKeyRotateSecretResultApiStatus)[keyof typeof AgentccAPIKeyRotateSecretResultApiStatus];
+
+export const AgentccAPIKeyRotateSecretResultApiStatus = {
+  active: "active",
+  revoked: "revoked",
+  expired: "expired",
+} as const;
+
+export type AgentccAPIKeyRotateSecretResultApiMetadataEnforcement =
+  (typeof AgentccAPIKeyRotateSecretResultApiMetadataEnforcement)[keyof typeof AgentccAPIKeyRotateSecretResultApiMetadataEnforcement];
+
+export const AgentccAPIKeyRotateSecretResultApiMetadataEnforcement = {
+  off: "off",
+  log_only: "log_only",
+  reject: "reject",
+} as const;
+
+export type AgentccAPIKeyRotateSecretResultApiAllowedModels = {
+  [key: string]: unknown;
+};
+
+export type AgentccAPIKeyRotateSecretResultApiAllowedProviders = {
+  [key: string]: unknown;
+};
+
+export type AgentccAPIKeyRotateSecretResultApiMetadata = {
+  [key: string]: unknown;
+};
+
+export interface AgentccAPIKeyRotateSecretResultApi {
+  readonly id?: string;
+  project?: string;
+  user?: string;
+  /** @minLength 1 */
+  readonly gateway_key_id?: string;
+  /** @minLength 1 */
+  readonly key_prefix?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  /** @maxLength 255 */
+  owner?: string;
+  readonly status?: AgentccAPIKeyRotateSecretResultApiStatus;
+  allowed_models?: AgentccAPIKeyRotateSecretResultApiAllowedModels;
+  allowed_providers?: AgentccAPIKeyRotateSecretResultApiAllowedProviders;
+  metadata?: AgentccAPIKeyRotateSecretResultApiMetadata;
+  metadata_enforcement?: AgentccAPIKeyRotateSecretResultApiMetadataEnforcement;
+  last_used_at?: string;
+  expires_at?: string;
+  /** @minLength 1 */
+  readonly previous_key_prefix?: string;
+  readonly previous_key_expires_at?: string;
+  readonly previous_secret_active?: string;
+  readonly secret_rotated_at?: string;
+  readonly organization?: string;
+  readonly workspace?: string;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  /** @minLength 1 */
+  readonly warning?: string;
+  /** @minLength 1 */
+  readonly key?: string;
+  /** @minLength 1 */
+  readonly grace_period?: string;
+}
+
+export interface AgentccAPIKeyRotateSecretResponseApi {
+  status: boolean;
+  result: AgentccAPIKeyRotateSecretResultApi;
 }
 
 export type AgentccBlocklistApiWords = { [key: string]: unknown };
@@ -12243,10 +12476,6 @@ export interface QueueRemoveMemberResultApi {
 export interface QueueRemoveMemberResponseApi {
   status?: boolean;
   result: QueueRemoveMemberResultApi;
-}
-
-export interface EmptyRequestApi {
-  [key: string]: unknown;
 }
 
 export interface QueueStatusResponseApi {

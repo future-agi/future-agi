@@ -22,6 +22,12 @@ import { GatewayDetailDrawer, GatewayStatusChip } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
+import SecretRotationSection from "./SecretRotationSection";
+import {
+  CONFIG_KEY_ROTATE_REASON,
+  canRotateSecret,
+  isConfigKey,
+} from "./secretRotation";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useAnalyticsUsage } from "../analytics/hooks/useAnalyticsUsage";
 import { rangeWindow } from "../analytics/analyticsRange";
@@ -144,6 +150,7 @@ const KeyDetailDrawer = ({
   gatewayId,
   onEdit,
   onRotate,
+  onRotateSecret,
   onRevoke,
   revokeWarning,
   paperRef,
@@ -281,6 +288,9 @@ const KeyDetailDrawer = ({
     ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
+  // Secret rotation (TH-14033): who may revoke the key may rotate its secret
+  // and end its grace period.
+  const rotatable = live && canRotateSecret(keyData, canRevoke);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
     keyData?.gatewayKeyId || keyId || "",
   )}`;
@@ -324,6 +334,19 @@ const KeyDetailDrawer = ({
                   Rotate
                 </Button>
               </GatewayAdminOnly>
+            )}
+            {live && canRevoke(keyData) && (
+              <Button
+                variant="outlined"
+                startIcon={<FaIcon name="reload" />}
+                onClick={() => rotatable && onRotateSecret?.(keyData)}
+                disabled={!rotatable}
+                title={
+                  isConfigKey(keyData) ? CONFIG_KEY_ROTATE_REASON : undefined
+                }
+              >
+                Rotate secret
+              </Button>
             )}
             <GatewayAdminOnly allowed={canRevoke(keyData)}>
               <Button
@@ -422,6 +445,15 @@ const KeyDetailDrawer = ({
               </DetailRow>
             </Box>
           </DetailSection>
+
+          {keyData.secretRotatedAt && (
+            <SecretRotationSection
+              keyData={keyData}
+              live={live}
+              canEndGrace={canRevoke(keyData)}
+              onChanged={refetch}
+            />
+          )}
 
           <Divider />
 
@@ -626,7 +658,7 @@ const KeyDetailDrawer = ({
             <Box
               component="code"
               sx={{
-                  fontFamily: GATEWAY_MONO,
+                fontFamily: GATEWAY_MONO,
                 display: "block",
                 m: 0,
                 p: 1.25,
@@ -659,6 +691,7 @@ KeyDetailDrawer.propTypes = {
   gatewayId: PropTypes.string,
   onEdit: PropTypes.func,
   onRotate: PropTypes.func,
+  onRotateSecret: PropTypes.func,
   onRevoke: PropTypes.func,
   revokeWarning: PropTypes.string,
   paperRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
