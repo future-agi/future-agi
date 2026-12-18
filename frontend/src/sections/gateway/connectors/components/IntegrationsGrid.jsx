@@ -40,7 +40,11 @@ import {
   searchMatch,
   tierBadge,
 } from "../catalog-model";
-import { formatManagedPrice, resolveManagedPricing } from "../managed-pricing";
+import {
+  formatManagedPrice,
+  MANAGED_PRICE_UNAVAILABLE_LABEL,
+  resolveManagedPricing,
+} from "../managed-pricing";
 import { CUSTOM_SERVER_HREF } from "../links";
 import AppLogo from "./AppLogo";
 import { AppStatusChip, TierBadge } from "./chips";
@@ -427,10 +431,13 @@ function ConnectorCard({
   const toolCount = appToolCount(data);
   const held = isHeld(data);
   const provider = currentProvider(data);
-  const managedPricing = isManagedInstantApp(data)
+  const managedInstant = isManagedInstantApp(data);
+  const managedPricing = managedInstant
     ? resolveManagedPricing(data, provider)
     : null;
-  const managedPriceLabel = formatManagedPrice(managedPricing);
+  const managedPriceLabel = managedInstant
+    ? formatManagedPrice(managedPricing) || MANAGED_PRICE_UNAVAILABLE_LABEL
+    : null;
   const connected = rowStatus(data) === APP_STATUS.CONNECTED;
   const description = data.description?.trim() || "Capability not listed";
 

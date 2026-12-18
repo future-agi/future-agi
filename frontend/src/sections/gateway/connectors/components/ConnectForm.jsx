@@ -71,7 +71,11 @@ import {
   waitsForMCPSwitch,
 } from "../mcp-turn-on";
 import { notify } from "../notify";
-import { formatManagedPrice, resolveManagedPricing } from "../managed-pricing";
+import {
+  formatManagedPrice,
+  MANAGED_PRICE_UNAVAILABLE_LABEL,
+  resolveManagedPricing,
+} from "../managed-pricing";
 import { CONNECTION_SCOPES, defaultConnectionScope } from "../connection-scope";
 import ConnectionScopePicker from "./ConnectionScopePicker";
 import MCPTurnOnNotice from "./MCPTurnOnNotice";
@@ -1208,11 +1212,7 @@ export default function ConnectForm({
                   </Typography>
                 )}
                 {showIssue && (
-                  <Typography
-                    role="alert"
-                    typography="s2"
-                    color="error.main"
-                  >
+                  <Typography role="alert" typography="s2" color="error.main">
                     {issue}
                   </Typography>
                 )}
@@ -1299,9 +1299,7 @@ export default function ConnectForm({
       {isUnreadyManaged ? (
         <Alert severity="info" data-testid="managed-unavailable-panel">
           {`Future AGI platform-managed credentials for ${app.name} are not configured on this deployment.`}
-          {byoApiKeyProvider
-            ? " Connect using your own API key instead."
-            : ""}
+          {byoApiKeyProvider ? " Connect using your own API key instead." : ""}
         </Alert>
       ) : isManaged ? (
         <Box
@@ -1328,17 +1326,16 @@ export default function ConnectForm({
             />
             {(() => {
               const pricing = resolveManagedPricing(app, provider);
-              const priceLabel = formatManagedPrice(pricing);
+              const priceLabel =
+                formatManagedPrice(pricing) || MANAGED_PRICE_UNAVAILABLE_LABEL;
               return (
                 <>
-                  {priceLabel && (
-                    <Chip
-                      size="small"
-                      variant="outlined"
-                      data-testid="managed-price-badge"
-                      label={priceLabel}
-                    />
-                  )}
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    data-testid="managed-price-badge"
+                    label={priceLabel}
+                  />
                   {pricing?.free_on_failure && (
                     <Chip
                       size="small"

@@ -9,7 +9,7 @@ const VENDOR_ICON_MAP = {
   anthropic: { light: "/assets/icons/apps/vendor-anthropic.svg" },
   openai: {
     light: "/assets/icons/apps/vendor-openai.svg",
-    dark: "/assets/icons/apps/vendor-openai-dark.svg",
+    dark: "/assets/icons/apps/openai-dark.svg",
   },
   google: { light: "/assets/icons/apps/vendor-google.svg" },
   gemini: { light: "/assets/icons/apps/vendor-google.svg" },

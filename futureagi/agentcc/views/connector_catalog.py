@@ -34,7 +34,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
-from agentcc.permissions import IsOrgGatewayAdmin
+from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
 from agentcc.services import connector_catalog_parts as catalog_parts_svc
 from agentcc.services import connector_virtual_bundles as virtual_bundles
@@ -52,6 +52,9 @@ from agentcc.services.connector_catalog_filter import (
     is_sunset_app,
     resolve_app_alias,
     search_and_paginate_catalog,
+)
+from agentcc.services.connector_oauth_readiness import (
+    installed_client_groups_fingerprint,
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.constants.levels import Level
@@ -73,7 +76,7 @@ _GATEWAY_FALLBACK_BUNDLE_PATH = (
     / "catalog.json.gz"
 )
 _CACHE_LOCK = threading.Lock()
-_CACHED_KEY: tuple[str, int, int, bool | None] | None = None
+_CACHED_KEY: tuple[str, int, int, bool | None, tuple[str, ...]] | None = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
 _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
@@ -138,7 +141,8 @@ def _load_catalog_bundle() -> dict[str, Any]:
         }
 
     runtime_configured = _rest_runtime_configured()
-    key = (str(path), stat.st_mtime_ns, stat.st_size, runtime_configured)
+    clients_fp = installed_client_groups_fingerprint()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, runtime_configured, clients_fp)
     with _CACHE_LOCK:
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
             return _CACHED_BUNDLE
@@ -384,6 +388,9 @@ class ConnectorCatalogQuerySerializer(serializers.Serializer):
     q = serializers.CharField(max_length=100, required=False)
     kind = serializers.CharField(max_length=64, required=False)
     tier = serializers.CharField(max_length=32, required=False)
+    auth_mode = serializers.ChoiceField(
+        choices=["oauth", "api_key", "managed", "no_auth"], required=False
+    )
     connected = serializers.ChoiceField(choices=["true", "false"], required=False)
     page = serializers.IntegerField(min_value=1, required=False, default=1)
     limit = serializers.IntegerField(
@@ -500,6 +507,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             apps,
             query=query.get("q") or "",
             category=query.get("category") or "",
+            auth_mode=query.get("auth_mode") or "",
             page=page_num,
             limit=limit,
             rest_runtime_configured=_rest_runtime_configured(),
@@ -580,6 +588,12 @@ class ConnectorVirtualBundleRequestSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None
     )
     approval_policy = serializers.DictField(required=False)
+    allowed_groups = serializers.ListField(
+        child=serializers.CharField(min_length=1, max_length=128),
+        required=False,
+        allow_empty=True,
+        max_length=64,
+    )
 
 
 class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
@@ -592,6 +606,9 @@ class ConnectorVirtualBundleSummarySerializer(serializers.Serializer):
     mode = serializers.CharField()
     require_approval_for_write = serializers.BooleanField()
     approval = serializers.DictField(required=False)
+    allowed_groups = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
 
 
 class ConnectorVirtualBundleResultSerializer(ConnectorVirtualBundleSummarySerializer):
@@ -633,7 +650,13 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
         if err is not None:
             return err
         return self.gm.success_response(
-            {"bundles": virtual_bundles.list_virtual_bundles(org)}
+            {
+                "bundles": virtual_bundles.list_virtual_bundles(
+                    org,
+                    user=request.user,
+                    is_admin=may_change_gateway(request.user, org),
+                )
+            }
         )
 
     @validated_request(
@@ -669,6 +692,7 @@ class ConnectorVirtualBundleView(_ConnectorCatalogBaseView):
                 connectors=data["connectors"],
                 mode=data.get("mode", "search"),
                 require_approval_for_write=bool(req_write),
+                allowed_groups=data.get("allowed_groups"),
                 actor=request.user,
             )
         except virtual_bundles.VirtualBundleError as exc:

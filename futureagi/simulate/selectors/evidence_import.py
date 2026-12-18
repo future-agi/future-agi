@@ -1062,6 +1062,39 @@ def import_bundle(
             else:
                 deferred_ids.add(case.source_id)
     transcript = is_transcript(evidence_import)
+    case_bundles = tuple(
+        _case(
+            case,
+            current.get(case.source_id),
+            evidence_import.source_kind,
+            _stored(case) if transcript else None,
+            name=_row_name(evidence_import, case)
+            if is_dataset(evidence_import)
+            else "",
+            also_from=also.get(case.id, 0),
+            duplicate_of=(
+                repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
+            ),
+            deferred=case.parts is not None and case.source_id in deferred_ids,
+        )
+        for case in cases
+    )
+    if transcript:
+        redaction = _stored_redaction(evidence_import)
+    else:
+        by_slot, method, reason = _analysed_sources(cases, current)
+        redaction = _redaction_from_analysis(cases, current, by_slot, method, reason)
+        if readable is not None:
+            case_bundles = tuple(
+                _redact_case_bundle(bundle, bundle.source_id, by_slot)
+                for bundle in case_bundles
+            )
+            redaction = Redaction(
+                method=redaction.method,
+                reason=redaction.reason,
+                findings=(),
+                total=redaction.total,
+            )
     return ImportBundle(
         id=evidence_import.id,
         environment_id=evidence_import.environment_id,
@@ -1073,28 +1106,8 @@ def import_bundle(
         drafting=evidence_import.drafting_job_id is not None,
         simulated=is_simulated(evidence_import),
         production=is_production(evidence_import),
-        cases=tuple(
-            _case(
-                case,
-                current.get(case.source_id),
-                evidence_import.source_kind,
-                _stored(case) if transcript else None,
-                name=_row_name(evidence_import, case)
-                if is_dataset(evidence_import)
-                else "",
-                also_from=also.get(case.id, 0),
-                duplicate_of=(
-                    repeated.get(case.duplicate_of_id) if case.duplicate_of_id else None
-                ),
-                deferred=case.parts is not None and case.source_id in deferred_ids,
-            )
-            for case in cases
-        ),
-        redaction=(
-            _stored_redaction(evidence_import)
-            if transcript
-            else _redaction(cases, current)
-        ),
+        cases=case_bundles,
+        redaction=redaction,
     )
 
 
@@ -2018,11 +2031,14 @@ def _analysed_sources(
     return by_slot, method, reason
 
 
-def _redaction(
-    cases: list[EvidenceImportCase], evidence: dict[str, SourceEvidence | None]
+def _redaction_from_analysis(
+    cases: list[EvidenceImportCase],
+    evidence: dict[str, SourceEvidence | None],
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    method: RedactionMethod,
+    reason: str,
 ) -> Redaction:
-    """What redaction would replace in every text the bundle carries."""
-    by_slot, method, reason = _analysed_sources(cases, evidence)
+    """Build a ``Redaction`` summary from pre-computed ``_analysed_sources`` results."""
     findings = [
         RedactionFinding(
             case_id=case.id,
@@ -2043,6 +2059,102 @@ def _redaction(
         reason=reason,
         findings=tuple(findings[:MAX_FINDINGS]),
         total=len(findings),
+    )
+
+
+def _redaction(
+    cases: list[EvidenceImportCase], evidence: dict[str, SourceEvidence | None]
+) -> Redaction:
+    """What redaction would replace in every text the bundle carries."""
+    by_slot, method, reason = _analysed_sources(cases, evidence)
+    return _redaction_from_analysis(cases, evidence, by_slot, method, reason)
+
+
+def _redact_slot(
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    source_id: str,
+    part: str,
+    index: int,
+    field: str,
+    fallback: str,
+) -> str:
+    entry = by_slot.get((source_id, part, index, field))
+    if entry is None:
+        return fallback
+    text, hits = entry
+    return redact(text, hits) if hits else text
+
+
+def _redact_label_value(
+    value: Any,
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+    source_id: str,
+    index: int,
+) -> Any:
+    entry = by_slot.get((source_id, "labels", index, "value"))
+    if entry is None:
+        return value
+    text, hits = entry
+    if not hits:
+        return value
+    redacted = redact(text, hits)
+    if isinstance(value, str):
+        return redacted
+    try:
+        return json.loads(redacted)
+    except ValueError:
+        return redacted
+
+
+def _redact_case_bundle(
+    bundle: CaseBundle,
+    source_id: str,
+    by_slot: Mapping[tuple[str, str, int, str], tuple[str, list[PiiFinding]]],
+) -> CaseBundle:
+    """Return ``bundle`` with turns, tool calls, labels, and expected outcome redacted."""
+    turns = tuple(
+        replace(
+            turn,
+            text=_redact_slot(by_slot, source_id, "transcript", i, "text", turn.text),
+        )
+        for i, turn in enumerate(bundle.transcript.turns)
+    )
+    calls = tuple(
+        replace(
+            call,
+            name=_redact_slot(by_slot, source_id, "tool_calls", i, "name", call.name),
+            input=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "input", call.input
+            ),
+            output=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "output", call.output
+            ),
+            error=_redact_slot(
+                by_slot, source_id, "tool_calls", i, "error", call.error
+            ),
+        )
+        for i, call in enumerate(bundle.tool_calls.calls)
+    )
+    labels = tuple(
+        replace(
+            label,
+            name=_redact_slot(by_slot, source_id, "labels", i, "name", label.name),
+            value=_redact_label_value(label.value, by_slot, source_id, i),
+            notes=_redact_slot(by_slot, source_id, "labels", i, "notes", label.notes),
+        )
+        for i, label in enumerate(bundle.labels.labels)
+    )
+    expected_text = bundle.expected_outcome.text
+    if expected_text:
+        expected_text = _redact_slot(
+            by_slot, source_id, "expected_outcome", 0, "text", expected_text
+        )
+    return replace(
+        bundle,
+        transcript=replace(bundle.transcript, turns=turns),
+        tool_calls=replace(bundle.tool_calls, calls=calls),
+        labels=replace(bundle.labels, labels=labels),
+        expected_outcome=replace(bundle.expected_outcome, text=expected_text),
     )
 
 

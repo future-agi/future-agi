@@ -934,7 +934,9 @@ def _facet_sql(row_type: str, state=None) -> str:
     return sql.replace(_RAW_VALUE_SQL, ref, 1)
 
 
-def _hydrate_excerpt_sources(rows: list[dict], state=None) -> None:
+def _hydrate_excerpt_sources(
+    rows: list[dict], state=None, *, project_id: str | None = None
+) -> None:
     """Replace each row's excerpt-source ref with the first
     ``_RAW_INPUT_CHARS`` bytes of the span's full input, in place (one
     batched items read).
@@ -978,6 +980,7 @@ def _hydrate_excerpt_sources(rows: list[dict], state=None) -> None:
             query_fn=analytics_items_query(V2AnalyticsQueryService()),
             state=state,
             surface="instant_eval_excerpt",
+            project_id=project_id,
         )
     for row, prefix in zip(refs, prefixes, strict=True):
         if prefix.missing:
@@ -1260,7 +1263,7 @@ def read_facets(
                 **bounds,
             },
         )
-        _hydrate_excerpt_sources(rows, read_state)
+        _hydrate_excerpt_sources(rows, read_state, project_id=str(project_id))
         for row in rows:
             parts[aliases[str(row["rid"])]].append(row)
     # A session read under several ids takes its earliest versioned span.

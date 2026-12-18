@@ -1184,9 +1184,10 @@ export default function ModelTryIt({
             )}
             {isRunning ? (
               <Button
+                type="button"
                 size="small"
-                variant="contained"
-                color="error"
+                variant="outlined"
+                color="inherit"
                 onClick={stopAll}
                 data-testid="try-stop-btn"
               >

@@ -55,6 +55,7 @@ from model_hub.serializers.contracts import (
 )
 from model_hub.serializers.experiment_contracts import (
     ExperimentAddEvalResponseSerializer,
+    ExperimentCarryOverPreviewResponseSerializer,
     ExperimentComparisonDetailsResponseSerializer,
     ExperimentCreateV2ResponseSerializer,
     ExperimentDatasetComparisonResponseSerializer,
@@ -76,6 +77,7 @@ from model_hub.serializers.experiment_contracts import (
     ExperimentWorkflowResponseSerializer,
 )
 from model_hub.serializers.experiments import (
+    ExperimentCarryOverPreviewSerializer,
     ExperimentCreateV2Serializer,
     ExperimentDetailV2Serializer,
     ExperimentListSerializer,
@@ -6997,3 +6999,97 @@ class ExperimentNameValidationView(APIView):
                 {"is_valid": False, "message": "Experiment name already exists"}
             )
         return self._gm.success_response({"is_valid": True})
+
+
+def _request_graph_versions(request):
+    """Graph versions whose graph is in the request's organization and workspace."""
+    from agent_playground.models.graph_version import GraphVersion
+    from tfc.utils.tenant_scope import scope_to_caller
+
+    return scope_to_caller(
+        GraphVersion.no_workspace_objects.select_related("graph"),
+        request,
+        organization_field="graph__organization",
+        workspace_field="graph__workspace",
+    )
+
+
+def _request_prompt_versions(request):
+    """Prompt versions whose template is in the request's organization and
+    workspace."""
+    from tfc.utils.tenant_scope import scope_to_caller
+
+    return scope_to_caller(
+        PromptVersion.objects.select_related("original_template"),
+        request,
+        organization_field="original_template__organization",
+        workspace_field="original_template__workspace",
+    )
+
+
+class ExperimentsTableV2CarryOverPreviewView(ExperimentsTableV2View):
+    """What carrying over from an earlier experiment would copy. Writes nothing."""
+
+    http_method_names = ["post", "options"]
+
+    @validated_request(
+        request_serializer=ExperimentCarryOverPreviewSerializer,
+        responses={
+            200: ExperimentCarryOverPreviewResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request):
+        from django.db import transaction
+
+        from model_hub.services import experiment_carry_over
+
+        data = dict(request.validated_data)
+        if not data.get("name"):
+            data["name"] = f"carry-over-preview-{uuid.uuid4().hex}"
+        organization = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        workspace = getattr(request, "workspace", None)
+        carry_id = data.get("carry_over_from_experiment_id")
+        carry_source = (
+            _scoped_experiment_queryset(request, organization)
+            .filter(id=carry_id, deleted=False)
+            .first()
+        )
+        if carry_source is None:
+            return self._gm.not_found("Experiment to carry results from was not found")
+
+        with transaction.atomic():
+            try:
+                dataset = Dataset.objects.get(
+                    id=data["dataset_id"],
+                    organization=organization,
+                    deleted=False,
+                )
+            except Dataset.DoesNotExist:
+                return self._gm.not_found("Dataset not found")
+
+            experiment = ExperimentsTable.objects.create(
+                name=data["name"],
+                dataset=dataset,
+                user=request.user,
+                experiment_type=data.get("experiment_type", "prompt"),
+            )
+            snapshot_dataset, _, _ = create_dataset_snapshot(
+                dataset,
+                experiment,
+                native_identity=True,
+            )
+            experiment.snapshot_dataset = snapshot_dataset
+            experiment.save(update_fields=["snapshot_dataset"])
+            try:
+                carry_plan = experiment_carry_over.plan(
+                    carry_source, experiment, workspace=workspace
+                )
+            except experiment_carry_over.CarryRefused as refusal:
+                transaction.set_rollback(True)
+                return self._gm.bad_request(str(refusal))
+            transaction.set_rollback(True)
+            return self._gm.success_response({"carry_over": carry_plan.summary()})

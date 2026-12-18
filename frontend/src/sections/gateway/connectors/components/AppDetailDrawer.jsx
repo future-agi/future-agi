@@ -70,7 +70,11 @@ import {
 } from "./connection-cleanup";
 import { connectorHref, CUSTOM_SERVER_HREF } from "../links";
 import { noticeRole, noticeSeverity } from "../notify";
-import { formatManagedPrice, resolveManagedPricing } from "../managed-pricing";
+import {
+  formatManagedPrice,
+  MANAGED_PRICE_UNAVAILABLE_LABEL,
+  resolveManagedPricing,
+} from "../managed-pricing";
 import {
   markSaidAtDisconnect,
   markSignInResume,
@@ -260,10 +264,13 @@ function Details({
   const serverUrl = docs?.endpoint ? docs.url : null;
   const serverAddress = serverUrl || provider?.url_template;
   const reference = server?.catalog_ref || provider?.catalog_ref;
-  const managedPricing = isManagedInstantApp(app)
+  const managedInstant = isManagedInstantApp(app);
+  const managedPricing = managedInstant
     ? resolveManagedPricing(app, provider)
     : null;
-  const managedPriceLabel = formatManagedPrice(managedPricing);
+  const managedPriceLabel = managedInstant
+    ? formatManagedPrice(managedPricing) || MANAGED_PRICE_UNAVAILABLE_LABEL
+    : null;
   return (
     <DetailSection title="Details">
       <Box>
@@ -275,7 +282,12 @@ function Details({
             <Box
               component="span"
               data-testid="drawer-managed-pricing"
-              sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.75,
+                flexWrap: "wrap",
+              }}
             >
               <span>{managedPriceLabel}</span>
               {managedPricing?.free_on_failure && (
@@ -1957,10 +1969,7 @@ export default function AppDetailDrawer({
                 connected={Boolean(overviewServer) || comingSoon}
               />
               {comingSoon ? (
-                <GatewayStatusChip
-                  tone="neutral"
-                  label={heldBadgeLabel(app)}
-                />
+                <GatewayStatusChip tone="neutral" label={heldBadgeLabel(app)} />
               ) : (
                 <AppStatusChip
                   status={overviewStatus}
@@ -1987,7 +1996,9 @@ export default function AppDetailDrawer({
                     variant="outlined"
                     component={RouterLink}
                     href={`${paths.dashboard.gateway.connectors}?hub=calls&sub=analytics&connector_id=${encodeURIComponent(app.id)}`}
-                    startIcon={<Iconify icon="solar:chart-2-linear" width={14} />}
+                    startIcon={
+                      <Iconify icon="solar:chart-2-linear" width={14} />
+                    }
                     data-testid={`drawer-connector-usage-btn-${app.id}`}
                     onClick={(event) => {
                       if (onOpenUsage) {
@@ -2603,8 +2614,11 @@ export default function AppDetailDrawer({
               }
             />
           )}
-          {oauthSignInReleased && canConnect && ownApp.offer && editing && (
-            ownApp.offer.required || ownApp.current ? (
+          {oauthSignInReleased &&
+            canConnect &&
+            ownApp.offer &&
+            editing &&
+            (ownApp.offer.required || ownApp.current ? (
               <OwnOAuthApp app={app} ownApp={ownApp} />
             ) : (
               <Box
@@ -2634,8 +2648,7 @@ export default function AppDetailDrawer({
                   <OwnOAuthApp app={app} ownApp={ownApp} />
                 </Box>
               </Box>
-            )
-          )}
+            ))}
           {(overviewProvider || overviewServer) && (
             <>
               <Divider />

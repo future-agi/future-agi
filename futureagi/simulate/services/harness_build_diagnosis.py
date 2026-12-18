@@ -21,6 +21,22 @@ _SECRET_MATERIAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"generated_runtime_secret_material_detected:.*"),
         "A hardcoded secret or key-like string was detected in your agent repository.",
     ),
+    (
+        re.compile(r"bundle_secret_material_detected:.*"),
+        "A hardcoded secret or key-like string was detected in your agent repository while sealing the environment.",
+    ),
+    (
+        re.compile(r"bundle_secret_file_forbidden:.*"),
+        "A restricted secret file (such as .env or a private key) was found in your agent repository while sealing the environment.",
+    ),
+)
+
+_SECRET_MATERIAL_CODES = frozenset(
+    {
+        "bundle_secret_material_detected",
+        "bundle_secret_file_forbidden",
+        "generated_runtime_secret_material_detected",
+    }
 )
 
 _AGENT_CODE_ERROR_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
@@ -164,6 +180,7 @@ _CODE_OWNER_CODES = frozenset(
         "seed_failed",
         "depends_on_timeout",
         "bundle_secret_material_detected",
+        "bundle_secret_file_forbidden",
         "generated_runtime_secret_material_detected",
         "runtime_node_package_manager_missing",
         "runtime_node_lock_required",
@@ -306,18 +323,50 @@ def diagnose_build_failure(
         if harness_internal
         else _extract_code_evidence(raw_sources, _SECRET_MATERIAL_PATTERNS, secrets)
     )
-    if secret_msg is not None:
+    if secret_msg is not None or code in _SECRET_MATERIAL_CODES:
+        if code in _SECRET_MATERIAL_CODES:
+            secret_code = code
+        elif secret_excerpt and "bundle_secret_file_forbidden:" in secret_excerpt:
+            secret_code = "bundle_secret_file_forbidden"
+        elif secret_excerpt and "bundle_secret_material_detected:" in secret_excerpt:
+            secret_code = "bundle_secret_material_detected"
+        else:
+            secret_code = "generated_runtime_secret_material_detected"
+
+        if secret_code == "bundle_secret_file_forbidden":
+            secret_title = "Restricted secret file in your agent code"
+            default_secret_msg = (
+                "A restricted secret file (such as .env or a private key) was found "
+                "in your agent repository while sealing the environment."
+            )
+            secret_hint = (
+                "Remove the secret file from the repository or archive, supply runtime "
+                "credentials under Environment values instead, then rebuild. Hosted "
+                "builds cannot allowlist committed secret files via a repository setting."
+            )
+        else:
+            secret_title = "Hardcoded secret in your agent code"
+            default_secret_msg = (
+                "A hardcoded secret or key-like string was detected in your agent "
+                "repository while sealing the environment."
+                if secret_code == "bundle_secret_material_detected"
+                else "A hardcoded secret or key-like string was detected in your agent repository."
+            )
+            secret_hint = (
+                "Remove the hardcoded key from the listed file (or replace example or "
+                "fixture keys matching secret patterns with a non-matching placeholder), "
+                "supply real credentials under Environment values, then rebuild. Hosted "
+                "builds cannot approve key-like strings via a repository setting."
+            )
+
         return {
             "owner": "agent_code",
-            "title": "Hardcoded secret in your agent code",
-            "message": secret_msg,
-            "action_hint": (
-                "Remove the hardcoded key or key-like string from the listed file, "
-                "load it from an environment variable instead, then rebuild."
-            ),
+            "title": secret_title,
+            "message": secret_msg or default_secret_msg,
+            "action_hint": secret_hint,
             "evidence_excerpt": secret_excerpt,
             "cause": cause or None,
-            "code": "generated_runtime_secret_material_detected",
+            "code": secret_code,
         }
 
     if code == "agent_type_unsupported":
