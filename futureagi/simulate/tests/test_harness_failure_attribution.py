@@ -2626,7 +2626,7 @@ class TestExit78ValidationErrorAttribution:
             (
                 "submitted command exited 1: stderr: Traceback (most recent call last):\n"
                 '  File "agent.py", line 1\n'
-                "ModuleNotFoundError: No module named 'httpx'",
+                "ModuleNotFoundError: No module named 'httpx'\n\n",
                 "agent_crashed_on_start",
             ),
             (
@@ -2659,12 +2659,12 @@ class TestExit78ValidationErrorAttribution:
                 "Traceback (most recent call last):\n"
                 '  File "agent.py", line 9, in run\n'
                 "openai.PermissionDeniedError: Error code: 403 - model "
-                '"gpt-4o-mini" is not available for this API key\n',
+                '"gpt-4o-mini" is not available for this API key\n\n',
                 "credentials_rejected",
             ),
             (
                 "submitted command exited 1: stdout: starting\n"
-                'error: model "gpt-4o-mini" is not available for this API key\n',
+                'error: model "gpt-4o-mini" is not available for this API key\n\n',
                 "credentials_rejected",
             ),
             (
@@ -2829,6 +2829,44 @@ class TestExit78ValidationErrorAttribution:
                 'model "claude-haiku-4-5" is not available for this API key',
                 None,
             ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "scenario 2 failed: RuntimeError: submitted command exited 137: "
+                "no stdout or stderr\nsimulator turn failed: model "
+                '"claude-haiku-4-5" is not available for this API key',
+            ),
+            (
+                "failed real-runtime validation: submitted command exited 1: "
+                "no stdout or stderr",
+                "failed real-runtime validation: submitted command exited 1: "
+                "no stdout or stderr\nthe harness did not finish the build in time\n"
+                "simulator: PermissionDeniedError: Error code: 403 - model "
+                '"claude-haiku-4-5" is not available for this API key\n',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stdout: ready\nthe harness did not finish the build in time\n"
+                + "harness: waiting for the simulator turn\n"
+                * 35
+                + "simulator: PermissionDeniedError: Error code: 403 - model "
+                '"claude-haiku-4-5" is not available for this API key\n',
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeValidationError: RuntimeError: submitted command exited 1: "
+                "stderr: boom\nTraceback (most recent call last):\n"
+                '  File "/srv/harness/simulator.py", line 3, in turn\n'
+                "ModuleNotFoundError: No module named 'fi.alk.harness.voice'\n",
+            ),
+            (
+                "failed real-runtime validation: agent exited before ready",
+                "RuntimeError: submitted command exited 1: stdout: ready\n\n"
+                "simulator: PermissionDeniedError: Error code: 403 - model "
+                '"claude-haiku-4-5" is not available for this API key\n'
+                "RuntimeError: submitted command exited 1: stdout: again\n"
+                "stderr: boom\n\n",
+            ),
         ],
         ids=[
             "harness-gateway-model-unavailable",
@@ -2848,6 +2886,11 @@ class TestExit78ValidationErrorAttribution:
             "untrusted-response-after-the-block",
             "line-past-the-stream-budget",
             "text-after-the-json-escaped-block",
+            "killed-process-with-no-output",
+            "silent-process-then-harness-timeout-line",
+            "stdout-without-trailing-newline-then-harness-lines",
+            "stderr-without-trailing-newline-then-harness-traceback",
+            "harness-line-between-two-command-blocks",
         ],
     )
     def test_platform_side_text_outside_the_agents_output_stays_internal(
