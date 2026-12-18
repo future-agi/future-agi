@@ -2,7 +2,14 @@ import React, { useId } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
-import { Box, IconButton, Popover, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  IconButton,
+  Popover,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { ALL_CHANGES_DAYS, changeDetails } from "./whatChanged";
@@ -76,46 +83,55 @@ function AllChangesRow({
         enqueueSnackbar(changeDetails(change), { variant: "info" }),
     };
   }
+  // What the change is in full (its whole name, time, lane and where it was
+  // read), on hover, as the design's row tip; the row cuts a long name.
+  const details = changeDetails(change);
   return (
     <Box component="li" sx={{ listStyle: "none" }}>
-      <Box {...action} data-testid="why-all-changes-row" sx={rowSx}>
-        <Iconify
-          icon={LANE_ICON[change.lane] ?? FALLBACK_ICON}
-          width={14}
-          sx={{ flexShrink: 0, color: "text.secondary" }}
-        />
-        <Typography variant="s1" noWrap sx={{ minWidth: 0 }}>
-          {change.label}
-        </Typography>
-        {change.day && (
-          <Typography
-            variant="s3"
-            noWrap
-            sx={{
-              flexShrink: 0,
-              color: "text.tertiary",
-              fontVariantNumeric: "tabular-nums",
-            }}
-          >
-            {change.day}
+      <Tooltip
+        title={details ? <span>{details}</span> : ""}
+        placement="left"
+        describeChild
+      >
+        <Box {...action} data-testid="why-all-changes-row" sx={rowSx}>
+          <Iconify
+            icon={LANE_ICON[change.lane] ?? FALLBACK_ICON}
+            width={14}
+            sx={{ flexShrink: 0, color: "text.secondary" }}
+          />
+          <Typography variant="s1" noWrap sx={{ minWidth: 0 }}>
+            {change.label}
           </Typography>
-        )}
-        {role && (
-          <Typography
-            variant="s3"
-            noWrap
-            data-testid="why-all-changes-role"
-            sx={{
-              ml: "auto",
-              flexShrink: 0,
-              color: change.lead ? "text.primary" : "text.tertiary",
-              fontWeight: change.lead ? 500 : 400,
-            }}
-          >
-            {role}
-          </Typography>
-        )}
-      </Box>
+          {change.day && (
+            <Typography
+              variant="s3"
+              noWrap
+              sx={{
+                flexShrink: 0,
+                color: "text.tertiary",
+                fontVariantNumeric: "tabular-nums",
+              }}
+            >
+              {change.day}
+            </Typography>
+          )}
+          {role && (
+            <Typography
+              variant="s3"
+              noWrap
+              data-testid="why-all-changes-role"
+              sx={{
+                ml: "auto",
+                flexShrink: 0,
+                color: change.lead ? "text.primary" : "text.tertiary",
+                fontWeight: change.lead ? 500 : 400,
+              }}
+            >
+              {role}
+            </Typography>
+          )}
+        </Box>
+      </Tooltip>
     </Box>
   );
 }
