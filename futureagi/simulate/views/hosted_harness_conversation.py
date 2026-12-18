@@ -32,7 +32,6 @@ from simulate.serializers.hosted_harness_conversation import (
     HarnessConversationWorkspaceResponseSerializer,
 )
 from simulate.services.hosted_harness import HostedHarnessError
-from simulate.throttles import HarnessConversationEventsThrottle
 from simulate.services.hosted_harness_conversation import (
     append_provider_transcript,
     conversation_overview,
@@ -48,6 +47,7 @@ from simulate.services.hosted_harness_conversation import (
     start_conversation_run,
     store_workspace_archive,
 )
+from simulate.throttles import HarnessConversationEventsThrottle
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer

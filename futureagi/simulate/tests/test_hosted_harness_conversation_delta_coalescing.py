@@ -320,11 +320,15 @@ def test_conversation_events_throttle_keys_by_conversation_and_is_wired_on_view(
     assert throttle.rate == "240/min"
 
     conv_id = uuid.uuid4()
-    req_with_auth = SimpleNamespace(auth=SimpleNamespace(id=conv_id), META={})
+    req_with_auth = SimpleNamespace(
+        auth=SimpleNamespace(id=conv_id), META={}, headers={}
+    )
     key = throttle.get_cache_key(req_with_auth, None)
     assert key == f"throttle_harness_conversation_events_{conv_id}"
 
-    req_no_auth = SimpleNamespace(auth=None, META={"REMOTE_ADDR": "10.0.0.5"})
+    req_no_auth = SimpleNamespace(
+        auth=None, META={"REMOTE_ADDR": "10.0.0.5"}, headers={}
+    )
     fallback_key = throttle.get_cache_key(req_no_auth, None)
     assert fallback_key == "throttle_harness_conversation_events_10.0.0.5"
 
