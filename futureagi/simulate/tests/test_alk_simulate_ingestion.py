@@ -8436,6 +8436,133 @@ class TestHostedRunnerActivityHelpers:
 
         assert "waiting_for_child_slot" in heartbeats
 
+    @pytest.mark.parametrize("waiter_name", ["try_acquire", "acquire"])
+    def test_child_slot_wait_propagates_same_tick_cancel_without_leaking_permit(
+        self,
+        monkeypatch,
+        waiter_name,
+    ):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        semaphore = asyncio.Semaphore(0)
+        monkeypatch.setattr(hr, "_child_semaphore", semaphore)
+        monkeypatch.setattr(hr, "_CHILD_SLOT_HEARTBEAT_SECONDS", 5.0)
+        monkeypatch.setattr(hr.activity, "heartbeat", lambda *_args, **_kwargs: None)
+
+        def _make_coro():
+            if waiter_name == "try_acquire":
+                return hr._try_acquire_child_slot(timeout=5.0)
+            return hr._acquire_child_slot()
+
+        async def exercise():
+            task = asyncio.create_task(_make_coro())
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            semaphore.release()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            async with asyncio.timeout(0.05):
+                await semaphore.acquire()
+
+        asyncio.run(exercise())
+
+    @pytest.mark.parametrize("waiter_name", ["try_acquire", "acquire"])
+    def test_child_slot_wait_does_not_rely_on_py311_cancel_swallowing_wait_for(
+        self,
+        monkeypatch,
+        waiter_name,
+    ):
+        import asyncio
+        import contextlib
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        class _Py311WaitForAsyncioProxy:
+            def __init__(self) -> None:
+                self.wait_for_calls = 0
+
+            def __getattr__(self, name: str):
+                return getattr(asyncio, name)
+
+            async def wait_for(self, fut, timeout):
+                self.wait_for_calls += 1
+                loop = asyncio.get_running_loop()
+                if timeout is None:
+                    return await fut
+                if timeout <= 0:
+                    task = asyncio.ensure_future(fut)
+                    if task.done():
+                        return task.result()
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+                    try:
+                        return task.result()
+                    except asyncio.CancelledError as exc:
+                        raise TimeoutError from exc
+
+                waiter = loop.create_future()
+
+                def _release_waiter(*_args) -> None:
+                    if not waiter.done():
+                        waiter.set_result(None)
+
+                timeout_handle = loop.call_later(timeout, _release_waiter)
+                task = asyncio.ensure_future(fut)
+                task.add_done_callback(_release_waiter)
+                try:
+                    try:
+                        await waiter
+                    except asyncio.CancelledError:
+                        if task.done():
+                            return task.result()
+                        task.remove_done_callback(_release_waiter)
+                        task.cancel()
+                        with contextlib.suppress(asyncio.CancelledError):
+                            await task
+                        raise
+                    if task.done():
+                        return task.result()
+                    task.remove_done_callback(_release_waiter)
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+                    try:
+                        return task.result()
+                    except asyncio.CancelledError as exc:
+                        raise TimeoutError from exc
+                finally:
+                    timeout_handle.cancel()
+
+        proxy = _Py311WaitForAsyncioProxy()
+        semaphore = asyncio.Semaphore(0)
+        monkeypatch.setattr(hr, "_child_semaphore", semaphore)
+        monkeypatch.setattr(hr, "_CHILD_SLOT_HEARTBEAT_SECONDS", 5.0)
+        monkeypatch.setattr(hr.activity, "heartbeat", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(hr, "asyncio", proxy)
+
+        def _make_coro():
+            if waiter_name == "try_acquire":
+                return hr._try_acquire_child_slot(timeout=5.0)
+            return hr._acquire_child_slot()
+
+        async def exercise():
+            task = asyncio.create_task(_make_coro())
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            semaphore.release()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            async with asyncio.timeout(0.05):
+                await semaphore.acquire()
+
+        asyncio.run(exercise())
+        assert proxy.wait_for_calls == 0
+
     def test_acquire_did_slot_uses_livekit_infra_contract(self, monkeypatch):
         import asyncio
 
