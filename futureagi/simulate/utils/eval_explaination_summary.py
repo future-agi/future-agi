@@ -117,7 +117,7 @@ def _generate_cluster_dict_by_eval(eval_reasons_by_config):
         explanations = _bound_explanations(config_data["explanations"])
         eval_name = config_data["eval_template_name"]
         eval_criteria = config_data["eval_template_criteria"]
-        eval_values = [e.get("value") for e in explanations]
+        eval_values = [e["value"] for e in explanations]
 
         result = explanation_agent.evaluate(
             explanation=explanations,
