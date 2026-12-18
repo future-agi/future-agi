@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 import structlog
 from django.core.cache import cache
@@ -29,6 +30,7 @@ _MIN_SANDBOX_KEY_TTL_SECONDS = 60
 _MAX_SANDBOX_KEY_TTL_SECONDS = 86400
 _DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 25.0
 _CACHE_KEY_PREFIX = "simulate:sandbox_ephemeral_key:"
+_CHAT_REF_ALIAS_PREFIX = "chat-ref-"
 
 try:
     from redis.exceptions import RedisError as _RedisError
@@ -196,6 +198,67 @@ def _forget_key_id_in_memory(run_id: str, key_id: str) -> None:
             del _ACTIVE_KEY_IDS[run_id]
 
 
+def _chat_ref_cache_key(provider_ref: str) -> str:
+    return f"{_CACHE_KEY_PREFIX}{_CHAT_REF_ALIAS_PREFIX}{provider_ref}"
+
+
+def remember_ephemeral_sandbox_key_alias(
+    provider_ref: str,
+    key_id: str,
+    ttl_seconds: int | None = None,
+) -> None:
+    """Record which ephemeral key belongs to a chat sandbox ref in cache only."""
+    ref = str(provider_ref or "").strip()
+    resolved_key_id = str(key_id or "").strip()
+    if not ref or not resolved_key_id:
+        return
+    clamped_ttl = _clamp_ttl(ttl_seconds)
+    try:
+        cache.set(
+            _chat_ref_cache_key(ref),
+            resolved_key_id,
+            timeout=clamped_ttl + 3600,
+        )
+    except _CACHE_ERRORS:
+        logger.debug(
+            "sandbox_ephemeral_key_alias_cache_store_failed",
+            provider_ref=ref,
+        )
+
+
+def _peek_chat_ref_key_id(provider_ref: str) -> str | None:
+    ref = str(provider_ref or "").strip()
+    if not ref:
+        return None
+    try:
+        cached = cache.get(_chat_ref_cache_key(ref))
+    except _CACHE_ERRORS:
+        logger.debug(
+            "sandbox_ephemeral_key_alias_cache_read_failed",
+            provider_ref=ref,
+        )
+        return None
+    if isinstance(cached, str) and cached.strip():
+        return cached.strip()
+    return None
+
+
+def _clear_chat_ref_key_id(provider_ref: str, *, expected_key_id: str) -> None:
+    ref = str(provider_ref or "").strip()
+    if not ref:
+        return
+    cache_key = _chat_ref_cache_key(ref)
+    try:
+        cached = cache.get(cache_key)
+        if isinstance(cached, str) and cached.strip() == expected_key_id:
+            cache.delete(cache_key)
+    except _CACHE_ERRORS:
+        logger.debug(
+            "sandbox_ephemeral_key_alias_cache_delete_failed",
+            provider_ref=ref,
+        )
+
+
 def issue_ephemeral_sandbox_key(
     *,
     run_id: str,
@@ -356,3 +419,33 @@ def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> b
     # Only clear tracked state matching resolved_id so a late abort cannot erase a newer attempt's key.
     _pop_key_id(run_id, expected_key_id=resolved_id)
     return True
+
+
+def revoke_ephemeral_sandbox_key_by_ref(
+    conversation_id: Any,
+    provider_ref: str,
+    *,
+    key_id: str | None = None,
+    has_other_live_lease: Callable[[], bool],
+) -> bool:
+    """Revoke the ephemeral key for a specific chat sandbox without revoking a successor's key."""
+    chat_run_id = f"chat-{conversation_id}"
+    explicit_id = (key_id or "").strip()
+    if explicit_id:
+        revoked = revoke_ephemeral_sandbox_key(chat_run_id, key_id=explicit_id)
+        if revoked:
+            _clear_chat_ref_key_id(provider_ref, expected_key_id=explicit_id)
+        return revoked
+
+    ref_key_id = _peek_chat_ref_key_id(provider_ref)
+    if ref_key_id:
+        revoked = revoke_ephemeral_sandbox_key(chat_run_id, key_id=ref_key_id)
+        if revoked:
+            _clear_chat_ref_key_id(provider_ref, expected_key_id=ref_key_id)
+        return revoked
+
+    # Capture fallback_id before checking live leases so a concurrent start mints a distinct key.
+    fallback_id = _peek_key_id(chat_run_id)
+    if not fallback_id or has_other_live_lease():
+        return False
+    return revoke_ephemeral_sandbox_key(chat_run_id, key_id=fallback_id)

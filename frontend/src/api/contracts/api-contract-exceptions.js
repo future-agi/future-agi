@@ -23,9 +23,6 @@ const gatewayException = (reason) =>
 const GATEWAY_MCP = gatewayException(
   "AI Gateway MCP management, approvals, credentials, tool calls, and registry API; backend Swagger regeneration pending.",
 );
-const GATEWAY_SIEM = gatewayException(
-  "AI Gateway SIEM destinations and delivery log API; backend Swagger regeneration pending.",
-);
 const GATEWAY_CONNECTORS = gatewayException(
   "AI Gateway connectors catalog and OAuth client API; backend Swagger regeneration pending.",
 );
@@ -34,12 +31,6 @@ const GATEWAY_MODELS_LOGS = gatewayException(
 );
 const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
-);
-const GATEWAY_BILLING_CREDITS = gatewayException(
-  "AI Gateway managed-credits billing summary route; dev does not serve /agentcc/managed-credits/ yet (tracked in #11757).",
-);
-const GATEWAY_CONSOLE_MODELS = gatewayException(
-  "Agent workspace Console model list and run-authorization API; backend PR pending.",
 );
 
 const modelHubException = (reason) =>
@@ -74,36 +65,15 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     reason: "Agent workspace session-exchange endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/agentcc/console-run/authorizations/": GATEWAY_CONSOLE_MODELS,
   "/agentcc/gateways/{id}/test-playground-stream/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/": GATEWAY_MODELS_LOGS,
   "/agentcc/managed-models/catalog/": GATEWAY_MODELS_LOGS,
   "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
-  "/agentcc/mcp/approvals/": GATEWAY_MCP,
-  "/agentcc/mcp/approvals/{approval_id}/": GATEWAY_MCP,
-  "/agentcc/mcp/approvals/{approval_id}/decision/": GATEWAY_MCP,
-  "/agentcc/mcp/connect/": GATEWAY_MCP,
-  "/agentcc/mcp/connect/{server_id}/tools/": GATEWAY_MCP,
-  "/agentcc/mcp/connect/{server_id}/start/": GATEWAY_MCP,
-  "/agentcc/siem/destinations/": GATEWAY_SIEM,
-  "/agentcc/siem/destinations/test-connection/": GATEWAY_SIEM,
-  "/agentcc/siem/destinations/{id}/": GATEWAY_SIEM,
-  "/agentcc/siem/deliveries/": GATEWAY_SIEM,
-  "/agentcc/siem/deliveries/{id}/retry/": GATEWAY_SIEM,
-  "/agentcc/siem/deliveries/{id}/discard/": GATEWAY_SIEM,
-  "/agentcc/connectors/oauth-clients/": GATEWAY_CONNECTORS,
-  "/agentcc/connectors/oauth-clients/{credential_id}/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,
-  "/agentcc/connectors/apps/{app_id}/oauth/": GATEWAY_CONNECTORS,
-  "/agentcc/connectors/apps/{app_id}/oauth/discovery/": GATEWAY_CONNECTORS,
   "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
-  "/agentcc/mcp-oauth/consent/{request_id}/": GATEWAY_MCP,
-  "/agentcc/mcp-oauth/consents/": GATEWAY_MCP,
-  "/agentcc/mcp-oauth/consents/{id}/": GATEWAY_MCP,
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
-  "/agentcc/managed-credits/": GATEWAY_BILLING_CREDITS,
   "/model-hub/experiments/v2/{experiment_id}/run-control/":
     MODEL_HUB_EXPERIMENTS,
   "/model-hub/experiments/v2/{experiment_id}/frozen-results/":

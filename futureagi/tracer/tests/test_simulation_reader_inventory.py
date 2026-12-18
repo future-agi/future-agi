@@ -4856,6 +4856,10 @@ ROW_TYPES = {
     "tracer.SQLExecution.project": USER_MADE,
     "tracer.SavedSQLQuery.project": USER_MADE,
     "tracer.SavedView.project": USER_MADE,
+    # A user's saved-view tab order for a project. Nothing writes it yet; the
+    # reorder view that will (#3285) takes the project from the caller's scoped
+    # project queryset, like SavedView.
+    "tracer.SavedViewTabOrder.project": USER_MADE,
     # Topics settings are made only by the enable and settings views, which take
     # the project from project_queryset_for_request; edits only by the edit,
     # review and track views, from that same queryset. The seed command writes
@@ -4907,6 +4911,10 @@ ROW_TYPES = {
 # its hidden related_name='+' navigation FK. The guardrail applied_projects
 # array instead names gateway projects, not tracer.Project identities.
 SOFT_PROJECT_COLUMNS = {
+    "prism.AgentccMCPVendorBinding.project_id": (
+        "external vendor partner project identifier on an MCP vendor binding, "
+        "not a platform project; never written by a simulated run"
+    ),
     "model_hub.RowSource.project_id": (
         "source project UUID where a dataset row originated (trace/call/dataset import), "
         "never written by a simulated run"
