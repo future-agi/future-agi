@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Link as RouterLink,
@@ -18,6 +18,7 @@ import {
   Typography,
   useMediaQuery,
 } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import { useLibraryAgents, useSkillsList } from "src/api/skills";
 import { useLibraryRuntime } from "src/api/skills/runtime";
 import { paths } from "src/routes/paths";
@@ -42,20 +43,28 @@ import ImportSkillsDialog from "./ImportSkillsDialog";
 import LibraryEmptyState from "./LibraryEmptyState";
 import {
   CHIP_VALUE_LABELS,
+  FILTER_CATEGORY_ICONS,
+  FILTER_CATEGORY_LABELS,
   FRONTMATTER_KEY_FIELD,
+  PANEL_PARAMS,
   agentLabel,
   chipRemovalParams,
   clearedFilterParams,
   contentSearchEnabled,
   filterChips,
   filterFields,
+  filterParams,
   filterRequest,
   filtersToRows,
   hasFilters,
   noResultsCopy,
   readFilters,
+  readSavedFilters,
+  removeSavedFilters,
   rowsToContent,
   rowsToParams,
+  savedFiltersKey,
+  writeSavedFilters,
 } from "./libraryFilters";
 import SkillRowMenu from "./SkillRowMenu";
 import { LibraryLoadsCell } from "../runtime/LinkedLoadsCell";
@@ -77,6 +86,9 @@ const countFrontmatterTerms = (search) =>
 
 // Typing applies after the same pause as the product's other list searches.
 const SEARCH_DELAY_MS = 500;
+// Ask AI's example, from this page, as the design system asks.
+const AI_PLACEHOLDER =
+  "Ask AI — e.g. 'skills tagged billing whose latest test failed'";
 // The table box is this many rows tall while DataTable shows its first-load
 // skeleton.
 const FIRST_LOAD_ROWS = 8;
@@ -280,13 +292,25 @@ SkillCard.propTypes = {
 
 // The library remounts under a new key whenever the organization, workspace
 // or user changes. What it holds only in memory (the file phrase, the loaded
-// agents, an open dialog) therefore never follows anyone into another scope.
+// agents, an open dialog) therefore never follows anyone into another scope,
+// and the filters saved from the chips row are kept per scope too, once the
+// scope is known and names a signed-in user, as on Agent contexts.
 export default function SkillsLibraryView() {
   const access = useSkillsAccess();
-  return <ScopedLibrary key={access.scopeKey} canWrite={access.canWrite} />;
+  return (
+    <ScopedLibrary
+      key={access.scopeKey}
+      canWrite={access.canWrite}
+      savedKey={
+        access.ready && access.scopeReady
+          ? savedFiltersKey(access.scopeKey)
+          : null
+      }
+    />
+  );
 }
 
-function ScopedLibrary({ canWrite = false }) {
+function ScopedLibrary({ canWrite = false, savedKey = null }) {
   const navigate = useNavigate();
   const phone = useMediaQuery((theme) => theme.breakpoints.down("sm"));
   const traces = useSkillTracesEnabled();
@@ -358,9 +382,17 @@ function ScopedLibrary({ canWrite = false }) {
   // long enough to send. It stays in memory and is never written to the URL.
   const [filePhrase, setFilePhrase] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
+  // The Filter pill itself, which takes the focus after Save.
+  const filterTriggerRef = useRef(null);
   // The chip or "+" the panel opens next to, as on Tracing; null opens it
   // under the Filter button.
   const [panelAnchor, setPanelAnchor] = useState(null);
+  // A panel whose anchor node has left the page (its chip went when a value
+  // was cleared in the panel) moves under the Filter button before the
+  // browser paints, instead of staying anchored to a removed element.
+  useLayoutEffect(() => {
+    if (panelAnchor && !panelAnchor.isConnected) setPanelAnchor(null);
+  });
   // What the Used by row's value list searches for, once its typing pauses.
   const [agentSearch, setAgentSearch] = useState("");
   // The last { id, name } seen for the filtered agent, so its row and chip
@@ -388,6 +420,58 @@ function ScopedLibrary({ canWrite = false }) {
     // Only a new paused value may write; changeParams is rebuilt every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedTerm]);
+
+  // Tracing's Save on the chips row, kept in this browser under savedKey: it
+  // stores the filter params, never the file phrase. While the filters on
+  // screen are the ones saved or brought back, the chips row is hidden, as
+  // on Tracing; their first change shows it again, and it stays shown.
+  // `savedView` holds the params as Save stored them or the restore wrote
+  // them to the URL, and the phrase then. They are read as the URL is, with
+  // the live skill-traces flag, so a flag that arrives after a restore
+  // changes both sides alike and is not taken for a change.
+  const filterSnapshot = JSON.stringify([filterParams(filters), filePhrase]);
+  const [savedView, setSavedView] = useState(null);
+  const savedSnapshot = savedView
+    ? JSON.stringify([
+        filterParams(
+          readFilters(new URLSearchParams(savedView.params), { traces }),
+        ),
+        savedView.phrase,
+      ])
+    : null;
+  const chipsSaved = savedSnapshot === filterSnapshot;
+  const lastSnapshot = useRef(filterSnapshot);
+  useEffect(() => {
+    if (lastSnapshot.current === filterSnapshot) return;
+    lastSnapshot.current = filterSnapshot;
+    if (savedSnapshot !== filterSnapshot) setSavedView(null);
+  }, [filterSnapshot, savedSnapshot]);
+  // A page whose URL names no filter param starts from the saved filters, as
+  // Tracing's does, so a link's own filters are never replaced. This happens
+  // once, when the scope's key is first known. Every stored filter param
+  // goes to the URL, and readFilters decides with the live skill-traces flag
+  // what applies, as for a link, so a filter the flag holds back is kept
+  // until the flag is on. The URL had no filter param, so afterwards its
+  // filter params are exactly these, and `savedView` reads as the URL does.
+  const restored = useRef(false);
+  useEffect(() => {
+    if (restored.current || !savedKey) return;
+    restored.current = true;
+    if (PANEL_PARAMS.some((name) => params.has(name))) return;
+    const stored = readSavedFilters(savedKey);
+    if (!stored) return;
+    // Values that could never apply, even with skill traces on, stay out of
+    // the URL, so a stale entry neither leaves dead params nor resets the page.
+    const saved = filterParams(
+      readFilters(new URLSearchParams(stored), { traces: true }),
+    );
+    if (!Object.keys(saved).length) return;
+    setSavedView({ params: saved, phrase: "" });
+    changeParams(saved);
+    // Only a newly known key restores; the URL is read as it is then, and
+    // changeParams is rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedKey]);
 
   // The build decides whether the Filter panel offers a File text row.
   const fileSearch = contentSearchEnabled();
@@ -581,17 +665,25 @@ function ScopedLibrary({ canWrite = false }) {
   });
 
   // Every filter comes from the panel's rows: the URL params, and the file
-  // phrase while the build allows file search.
+  // phrase while the build allows file search. Rows that leave no filter
+  // param (the panel's Clear all among them) forget the saved filters too,
+  // as Tracing's empty panel apply does; otherwise the next visit would bring
+  // back what was just cleared.
   const applyPanel = (nextRows) => {
-    changeParams(rowsToParams(nextRows, { traces }));
+    const nextParams = rowsToParams(nextRows, { traces });
+    if (PANEL_PARAMS.every((name) => nextParams[name] == null))
+      removeSavedFilters(savedKey);
+    changeParams(nextParams);
     if (fileSearch) setFilePhrase(rowsToContent(nextRows));
   };
   // The empty state's Clear filters empties everything: the box, the filters,
-  // the phrase and any state preview.
+  // the phrase and any state preview. It forgets the saved filters too, which
+  // may be what left the list empty while the chips row is hidden.
   const clearSearchAndFilters = () => {
     setFilePhrase("");
     lastSearch.current = "";
     setTerm("");
+    removeSavedFilters(savedKey);
     changeParams({ ...clearedFilterParams(), search: null, state: null });
   };
   // The Filter button opens the panel under itself. Closing the panel ends
@@ -607,11 +699,27 @@ function ScopedLibrary({ canWrite = false }) {
     setFilterOpen(true);
   };
   // The chips row's Clear removes every filter and the phrase, and leaves the
-  // text in the box alone.
+  // text in the box alone. As on Tracing, it forgets the saved filters too.
   const clearChips = () => {
     setPanelAnchor(null);
     setFilePhrase("");
+    removeSavedFilters(savedKey);
     changeParams(clearedFilterParams());
+  };
+  // The chips row's Save, as on Tracing: no dialog, the filters on screen are
+  // stored and the row hides. The toast says so only once they are stored.
+  // The hidden row takes the focused Save button with it, so focus moves to
+  // the Filter pill.
+  const saveChips = () => {
+    if (!writeSavedFilters(savedKey, filters)) {
+      enqueueSnackbar("Couldn't save filters in this browser.", {
+        variant: "error",
+      });
+      return;
+    }
+    setSavedView({ params: filterParams(filters), phrase: filePhrase });
+    filterTriggerRef.current?.focus();
+    enqueueSnackbar("Filters saved", { variant: "success" });
   };
   // Removing any chip starts again from page 1.
   const removeChip = (index) => {
@@ -873,28 +981,38 @@ function ScopedLibrary({ canWrite = false }) {
                 minWidth: 0,
               }}
             />
-            {/* Basic | Query, as on Tracing. Each field, and the frontmatter
-                keys together, take one row or one token at a time. A typed
-                frontmatter key gets a row of its own, as Tracing's exact
-                attribute does. A chip or "+" anchors the panel to itself.
-                Ask AI stays off: no Skills backend turns a sentence into
-                these filters. */}
+            {/* Tracing's Filter pill and panel: Ask AI, then Basic | Query,
+                with the property picker's category sidebar. Each field, and
+                the frontmatter keys together, take one row or one token at a
+                time. A typed frontmatter key gets a row of its own, as
+                Tracing's exact attribute does. A chip or "+" anchors the
+                panel to itself. Ask AI turns a sentence into these rows from
+                the panel's own fields and the values loaded here (this
+                page's tags, the listed agents); the File text row is not
+                sent to it. */}
             <FilterButton
+              appearance="pill"
+              triggerRef={filterTriggerRef}
               fields={fields}
               value={panelRows}
               onChange={applyPanel}
               open={filterOpen}
               onOpenChange={changeFilterOpen}
-              showAi={false}
+              showAi
+              aiGrounding="schema"
+              aiPlaceholder={AI_PLACEHOLDER}
+              categoryLabels={FILTER_CATEGORY_LABELS}
+              categoryIcons={FILTER_CATEGORY_ICONS}
               customField={FRONTMATTER_KEY_FIELD}
               {...(panelAnchor ? { anchorEl: panelAnchor } : {})}
             />
           </ListToolbar>
         )}
-        {!firstRun && chips.length > 0 && (
+        {!firstRun && chips.length > 0 && !chipsSaved && (
           // Chips repeat the phrase and filter values: no PostHog autocapture
           // or replay of them. The strip drops its own side padding, as the
           // pagination does, so the chips line up with the box and the table.
+          // Save stores filter params only, so a phrase alone offers none.
           <Box
             className="ph-no-capture"
             sx={{ minWidth: 0, mb: 1, "& > .MuiBox-root": { px: 0 } }}
@@ -904,6 +1022,7 @@ function ScopedLibrary({ canWrite = false }) {
               fieldLabelMap={chipLabels}
               onRemoveFilter={removeChip}
               onClearAll={clearChips}
+              onSave={savedKey && hasFilters(filters) ? saveChips : undefined}
               onAddFilter={openPanelAt}
               onChipClick={(_index, anchorEl) => openPanelAt(anchorEl)}
             />
@@ -1081,4 +1200,5 @@ function ScopedLibrary({ canWrite = false }) {
 }
 ScopedLibrary.propTypes = {
   canWrite: PropTypes.bool,
+  savedKey: PropTypes.string,
 };

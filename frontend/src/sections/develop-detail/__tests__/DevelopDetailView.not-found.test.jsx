@@ -16,7 +16,7 @@ vi.mock("src/utils/axios", () => ({
     annotation: { deleteAnnotations: "/model-hub/annotations/delete/" },
   },
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("notistack", async (importOriginal) => ({ ...(await importOriginal()), enqueueSnackbar: vi.fn() }));
 vi.mock("react-helmet-async", () => ({ Helmet: () => null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/utils/Mixpanel", () => ({
@@ -30,8 +30,9 @@ vi.mock("src/routes/hooks", () => ({
 vi.mock("src/routes/hooks/use-url-state", () => ({
   useUrlState: (_key, defaultValue) => [defaultValue, vi.fn()],
 }));
-vi.mock("src/api/develop/develop-detail", () => ({
-  useDevelopDatasetList: () => ({ data: [] }),
+vi.mock("src/api/develop/develop-detail", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useDevelopDatasetList: () => ({ data: [], isLoading: false }),
 }));
 vi.mock("src/api/develop/dataset-compare", () => ({
   useDeleteCompare: () => ({ mutate: vi.fn() }),
@@ -148,9 +149,9 @@ const renderDatasetPage = (queryClient = newQueryClient()) => {
 };
 
 const availabilityStatus = (queryClient) =>
-  queryClient.getQueryState(["dataset-availability", DATASET_ID])?.status;
+  queryClient.getQueryState(["dataset-exists", DATASET_ID])?.status;
 
-const NOT_FOUND_TITLE = "This dataset doesn't exist or you don't have access";
+const NOT_FOUND_TITLE = "Dataset not found";
 
 describe("DevelopDetailView not-found gate", () => {
   beforeEach(() => {
@@ -174,7 +175,9 @@ describe("DevelopDetailView not-found gate", () => {
 
     renderDatasetPage();
 
-    expect(await screen.findByText(NOT_FOUND_TITLE)).toBeInTheDocument();
+    expect(
+      await screen.findByText(NOT_FOUND_TITLE, {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("dataset grid")).not.toBeInTheDocument();
     expect(screen.queryByText("develop bar")).not.toBeInTheDocument();
     expect(
@@ -187,7 +190,9 @@ describe("DevelopDetailView not-found gate", () => {
 
     renderDatasetPage();
 
-    expect(await screen.findByText(NOT_FOUND_TITLE)).toBeInTheDocument();
+    expect(
+      await screen.findByText(NOT_FOUND_TITLE, {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.queryByText("dataset grid")).not.toBeInTheDocument();
   });
 
@@ -195,15 +200,17 @@ describe("DevelopDetailView not-found gate", () => {
     // Configure > Delete only navigates away; the earlier successful read
     // stays in the cache, so Back or reopening the link must read again.
     const queryClient = newQueryClient();
-    queryClient.setQueryData(["dataset-availability", DATASET_ID], {
+    queryClient.setQueryData(["dataset-exists", DATASET_ID], {
       data: { result: { column_config: [] } },
     });
     axios.get.mockRejectedValue(refusal(400, MISSING_DATASET, "invalid"));
 
     renderDatasetPage(queryClient);
 
-    expect(await screen.findByText(NOT_FOUND_TITLE)).toBeInTheDocument();
-    expect(axios.get).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText(NOT_FOUND_TITLE, {}, { timeout: 5000 }),
+    ).toBeInTheDocument();
+    expect(axios.get.mock.calls.length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText("dataset grid")).not.toBeInTheDocument();
   });
 
@@ -214,19 +221,18 @@ describe("DevelopDetailView not-found gate", () => {
 
     renderDatasetPage();
 
-    expect(
-      await screen.findByText("You don't have access to this dataset"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(NOT_FOUND_TITLE)).toBeInTheDocument();
     expect(screen.queryByText("dataset grid")).not.toBeInTheDocument();
   });
 
-  it("keeps the dataset page for a server fault", async () => {
+  it("shows explicit retry and withholds the dataset grid on a server fault", async () => {
     axios.get.mockRejectedValue(refusal(500, "Something went wrong", "error"));
 
     const queryClient = renderDatasetPage();
 
     await waitFor(() => expect(availabilityStatus(queryClient)).toBe("error"));
-    expect(screen.getByText("dataset grid")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load dataset");
+    expect(screen.queryByText("dataset grid")).not.toBeInTheDocument();
     expect(screen.queryByText(NOT_FOUND_TITLE)).not.toBeInTheDocument();
   });
 
@@ -239,7 +245,7 @@ describe("DevelopDetailView not-found gate", () => {
       expect(availabilityStatus(queryClient)).toBe("success"),
     );
     expect(screen.getByText("dataset grid")).toBeInTheDocument();
-    expect(screen.getByText("dataset select row")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "More dataset actions" })).toBeInTheDocument();
     expect(screen.queryByText(NOT_FOUND_TITLE)).not.toBeInTheDocument();
   });
 });

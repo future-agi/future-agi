@@ -52,6 +52,7 @@ from agentcc.org_config_defaults import (
 from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
     IsOrgGatewayAdmin,
+    is_gateway_admin,
 )
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
@@ -136,13 +137,19 @@ from agentcc.services.config_push import (
     provider_write_error,
     push_all_org_configs_activity,
     push_org_config,
+    resolve_org_log_storage_mode,
     validate_org_config,
 )
+from agentcc.services.connector_virtual_bundles import virtual_servers_enabled
 from agentcc.services.credential_manager import (
     CREDENTIAL_FIELD_SPELLINGS,
     SECRET_CREDENTIAL_FIELDS,
     STORED_CREDENTIAL_FIELDS,
     secret_keys_in,
+)
+from agentcc.services.delegated_availability import (
+    console_batch_submission_available,
+    unavailable_response,
 )
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
@@ -161,6 +168,10 @@ from agentcc.services.guardrail_sync import (
     org_config_versions,
     strip_guardrails_internal_keys,
     submitted_guardrail_secret_keys,
+)
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_server_entry_error,
+    mcp_managed_servers_write_error,
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -203,9 +214,17 @@ from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
+# The forms of batch IDs the gateway accepts (batch.issuedBatchID and the
+# delegated batch routes): "batch-" and 12 or 32 lowercase hex digits.
+_BATCH_ID_FORM = re.compile(r"batch-(?:[0-9a-f]{12}|[0-9a-f]{32})")
+
 # Never submit tenant work under the control plane's shared gateway credential
 # alone. The organization comes from the request context, not a caller header.
 BATCH_ORG_REQUIRED = "An organization is required for batch requests"
+
+# Cancelling takes the role that may submit a batch: an organization Owner or
+# Admin (is_gateway_admin). Reading a batch stays open to the organization.
+BATCH_CANCEL_ADMIN = "Only an organization Owner or Admin can cancel a batch."
 
 BATCH_NOT_CONFIRMED = (
     "The gateway could not confirm the batch was accepted. "
@@ -636,6 +655,8 @@ def _build_virtual_gateway(status="healthy", health=None):
         # Don't let the gateway's raw status (e.g. "ok") overwrite ours
         health.pop("status", None)
         data.update(health)
+    # Set after the health payload so the gateway's answer cannot change it.
+    data["delegated_batch_available"] = console_batch_submission_available()
     return data
 
 
@@ -755,6 +776,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "remove_provider",
             "update_mcp_server",
             "remove_mcp_server",
+            "read_mcp_resource",
+            "get_mcp_prompt",
         }
     )
 
@@ -775,6 +798,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "update_mcp_server",
             "remove_mcp_server",
             "update_mcp_guardrails",
+            "read_mcp_resource",
+            "get_mcp_prompt",
         }
     )
 
@@ -801,6 +826,14 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     def _current_org_id(self, request):
         organization = self._current_org(request)
         return str(organization.id) if organization else ""
+
+    def _is_org_admin_or_owner(self, request) -> bool:
+        """Return True when the caller is an org Owner/Admin without a workspace-bound key."""
+        organization = self._current_org(request)
+        if not organization or _is_workspace_bound_key(request):
+            return False
+        role = request.user.get_organization_role(organization)
+        return role in (OrganizationRoles.OWNER.value, OrganizationRoles.ADMIN.value)
 
     def _batch_visible(self, request, batch_id):
         """Whether the caller submitted the batch or is an org Owner/Admin.
@@ -1078,7 +1111,9 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             gateway_status = "unreachable"
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
+            gateway_org_sections_not_enforced = None
             gateway_operator_guardrails: list[dict[str, Any]] = []
+            gateway_node_logging: dict[str, Any] | None = None
             gateway_surface_caps: dict[str, Any] = (
                 {"deployment_profile": "hosted"} if hosted_profile_from_env() else {}
             )
@@ -1094,6 +1129,8 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         gateway_surface_caps.update(
                             extract_gateway_surface_capabilities(gw_cfg)
                         )
+                        if isinstance(gw_cfg.get("logging"), dict):
+                            gateway_node_logging = dict(gw_cfg["logging"])
                 except GatewayClientError:
                     pass
                 if isinstance(health, dict):
@@ -1115,6 +1152,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     ):
                         gateway_org_sections_enforced = list(enforced)
                     not_enforced = src.get("org_sections_not_enforced")
+                    if gateway_org_sections_not_enforced is None and isinstance(
+                        not_enforced, dict
+                    ):
+                        gateway_org_sections_not_enforced = dict(not_enforced)
                     if isinstance(not_enforced, dict) and "cache" in not_enforced:
                         gateway_cache_enabled = False
                         break
@@ -1132,13 +1173,38 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             except GatewayClientError:
                 pass
 
+            storage_mode = (
+                resolve_org_log_storage_mode(
+                    org.id,
+                    privacy=org_config.privacy if org_config is not None else None,
+                )
+                if org is not None
+                else "off"
+            )
+            logging_info: dict[str, Any] = (
+                dict(gateway_node_logging) if gateway_node_logging is not None else {}
+            )
+            node_request_logging = logging_info.get("request_logging")
+            logging_info["storage_mode"] = storage_mode
+            logging_info["request_logging"] = (
+                storage_mode != "off" and node_request_logging is not False
+            )
+
             result = {**org_data}
             result["providers"] = providers_map
+            result["gateway_log_storage_mode"] = storage_mode
+            result["logging"] = logging_info
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:
                 gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
+                result["org_sections_enforced"] = gateway_org_sections_enforced
+            if gateway_org_sections_not_enforced is not None:
+                gateway_info["org_sections_not_enforced"] = (
+                    gateway_org_sections_not_enforced
+                )
+                result["org_sections_not_enforced"] = gateway_org_sections_not_enforced
             if gateway_operator_guardrails:
                 gateway_info["operator_guardrails"] = gateway_operator_guardrails
             gateway_info.update(gateway_surface_caps)
@@ -1366,7 +1432,19 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     elif field == "budgets":
                         reason = budget_keys_validation_error(org, value)
                     elif field == "mcp":
-                        reason = mcp_server_id_error(value, stored_mcp=existing)
+                        reason = (
+                            mcp_server_id_error(value, stored_mcp=existing)
+                            or mcp_managed_servers_write_error(
+                                submitted,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                            or mcp_managed_servers_write_error(
+                                value,
+                                stored_mcp=existing,
+                                allow_unchanged_saved=True,
+                            )
+                        )
                     else:
                         reason = None
                     if reason:
@@ -2548,11 +2626,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayBatchSubmitResponseSerializer,
             **GATEWAY_BAD_REQUEST_RESPONSES,
+            409: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="submit-batch")
     def submit_batch(self, request, pk=None):
+        # After request validation, refused before the view's other checks and
+        # any gateway call when this console cannot submit a batch
+        # (console_batch_submission_available).
+        if not console_batch_submission_available():
+            return unavailable_response(batch=True)
         try:
             client = get_gateway_client()
             requests_list = request.validated_data.get("requests", [])
@@ -2592,6 +2676,26 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("submit_batch_error", e, GATEWAY_FAILED)
 
+    def _batch_org_id(self, request, batch_id):
+        """The organization a batch lookup runs as, or None for not found.
+
+        A batch this console recorded (agentcc_batch:{id}) is read only by its
+        own organization; a legacy entry of "" stands for no organization. A
+        batch it did not record is looked up as the caller's organization: the
+        gateway finds only a batch of exactly that organization, so another
+        organization's batch reads as not found. A caller with no organization
+        is not looked up, since an empty org_id finds batches of no
+        organization. An ID that is not of a form the gateway accepts
+        (batch- and 12 or 32 lowercase hex digits) is not found and never sent.
+        """
+        if not isinstance(batch_id, str) or not _BATCH_ID_FORM.fullmatch(batch_id):
+            return None
+        caller_org_id = self._current_org_id(request)
+        recorded_org_id = cache.get(f"agentcc_batch:{batch_id}")
+        if recorded_org_id is not None:
+            return recorded_org_id if recorded_org_id == caller_org_id else None
+        return caller_org_id or None
+
     @swagger_auto_schema(
         responses={
             200: GatewayBatchDetailResponseSerializer,
@@ -2605,15 +2709,17 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             batch_id = request.query_params.get("batch_id")
             if not batch_id:
                 return self._gm.bad_request("batch_id query param is required")
-            owner = cache.get(f"agentcc_batch:{batch_id}")
-            # A legacy submit could cache "" for no organization; a cache miss
-            # (None) never authorized access, even for a caller with no org.
-            if owner is None or owner != self._current_org_id(request):
+            org_id = self._batch_org_id(request, batch_id)
+            if org_id is None:
                 return self._gm.not_found("Batch not found")
             if not self._batch_visible(request, batch_id):
                 return self._gm.not_found("Batch not found")
-            result = client.get_batch(batch_id, owner=owner)
+            result = client.get_batch(batch_id, org_id=org_id)
             return self._gm.success_response(result)
+        except GatewayClientError as e:
+            if e.status_code == 404:
+                return self._gm.not_found("Batch not found")
+            return self._failed("get_batch_error", e, GATEWAY_FAILED)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("get_batch_error", e, GATEWAY_FAILED)
 
@@ -2622,25 +2728,35 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         responses={
             200: GatewayBatchCancelResponseSerializer,
             **GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES,
+            403: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     @action(detail=True, methods=["post"], url_path="cancel-batch")
     def cancel_batch(self, request, pk=None):
+        # Refused before the lookup, the cache and any gateway call, so the
+        # answer is the same whether or not the batch exists. A batch recorded
+        # here carries no workspace (agentcc_batch:{id} holds the organization
+        # alone), so the organization role decides who may cancel;
+        # _batch_visible still limits a workspace-bound key to its own batches.
+        if not is_gateway_admin(request):
+            return self._gm.forbidden_response(BATCH_CANCEL_ADMIN)
         try:
             client = get_gateway_client()
             batch_id = request.validated_data.get("batch_id")
             if not batch_id:
                 return self._gm.bad_request("batch_id is required")
-            owner = cache.get(f"agentcc_batch:{batch_id}")
-            # A legacy submit could cache "" for no organization; a cache miss
-            # (None) never authorized access, even for a caller with no org.
-            if owner is None or owner != self._current_org_id(request):
+            org_id = self._batch_org_id(request, batch_id)
+            if org_id is None:
                 return self._gm.not_found("Batch not found")
             if not self._batch_visible(request, batch_id):
                 return self._gm.not_found("Batch not found")
-            result = client.cancel_batch(batch_id, owner=owner)
+            result = client.cancel_batch(batch_id, org_id=org_id)
             return self._gm.success_response(result)
+        except GatewayClientError as e:
+            if e.status_code == 404:
+                return self._gm.not_found("Batch not found")
+            return self._failed("cancel_batch_error", e, GATEWAY_FAILED)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("cancel_batch_error", e, GATEWAY_FAILED)
 
@@ -2806,6 +2922,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         ).first()
         mcp = (cfg.mcp or {}) if cfg else {}
         servers = mcp.get("servers") or {}
+
+        def _env_flag(name: str, default: bool = True) -> bool:
+            raw = os.environ.get(name)
+            if raw is None or not raw.strip():
+                return default
+            return raw.strip().lower() not in {"0", "false", "no", "off"}
+
         payload: dict[str, Any] = {
             "enabled": mcp.get("enabled") is True,
             "sessions": 0,
@@ -2813,6 +2936,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             "resources": 0,
             "prompts": 0,
             "servers": [{"id": sid, "status": "configured"} for sid in servers],
+            "features": {
+                "approvals": _env_flag("AGENTCC_MCP_APPROVALS_ENABLED", True),
+                # The same switch the virtual-bundle save checks, so the console
+                # offers a saved, enforced bundle exactly when the save would be
+                # accepted.
+                "virtual_servers": virtual_servers_enabled(),
+                "catalog": _env_flag("AGENTCC_MCP_CATALOG_ENABLED", True),
+                "credential_vault": _env_flag(
+                    "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED", True
+                ),
+                "client_oauth": _env_flag("AGENTCC_MCP_CLIENT_OAUTH_ENABLED", True),
+            },
         }
         caps = probe_gateway_runtime_capabilities()
         profile = caps.get("deployment_profile")
@@ -2937,6 +3072,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 # URL credentials and header values are put back first: the
                 # token and key rule compares the URL as saved.
                 saved = servers.get(server_id)
+                if reason := mcp_managed_server_entry_error(
+                    server_id,
+                    server_config,
+                    saved=saved,
+                    allow_unchanged_saved=False,
+                ):
+                    raise SettingsRefused(reason)
                 servers[server_id] = mcp_server_with_saved_credentials(
                     server_id,
                     restore_mcp_server_secrets(server_id, server_config, saved),
@@ -3116,6 +3258,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["post"], url_path="mcp-resources/read")
     def read_mcp_resource(self, request, pk=None):
         """Read an MCP resource through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can read MCP resources."
+            )
         org = self._current_org(request)
         if not org:
             return self._gm.bad_request("Organization context is required.")
@@ -3144,6 +3290,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     @action(detail=True, methods=["post"], url_path="mcp-prompts/get")
     def get_mcp_prompt(self, request, pk=None):
         """Render an MCP prompt through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can render MCP prompts."
+            )
         org = self._current_org(request)
         if not org:
             return self._gm.bad_request("Organization context is required.")

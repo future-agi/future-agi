@@ -30,6 +30,13 @@ describe("connect-request self_hosted hostProblem", () => {
       "http://harbor.acme-corp.com",
       "https://harbor",
       "https://harbor.acme-corp.com/api",
+      "https://ci.jenkins.io",
+      "https://meta.discourse.org",
+      "https://dev.coder.com",
+      "https://codeberg.org",
+      "https://try.access.worldpay.com",
+      "https://ci.woodpecker-ci.org",
+      "https://gerrit-review.googlesource.com",
     ]) {
       expect(
         hostProblem(selfHostedPart, bad, true),

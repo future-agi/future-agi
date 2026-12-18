@@ -34,7 +34,9 @@ def instance_description_from_config(config) -> str:
     persists instance-specific values, and add/edit serializers accept that
     object as-is. Template description stays on EvalTemplate.description.
     """
-    raw = (config or {}).get("description", "")
+    if not isinstance(config, dict):
+        return ""
+    raw = config.get("description", "")
     return raw if isinstance(raw, str) else ""
 
 

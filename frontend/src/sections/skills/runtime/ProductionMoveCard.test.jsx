@@ -4,12 +4,25 @@ import ProductionMoveCard, { MoveSeries } from './ProductionMoveCard';
 import { setSkillTracesOverride } from './skillTracesFlag';
 import { MOVE, NOW, SKILL, V4, links, failure, pending, renderRuntime, success } from './__tests__/fixtures';
 
-const hooks = vi.hoisted(() => ({ comparison: vi.fn(), series: vi.fn() }));
+const hooks = vi.hoisted(() => ({ comparison: vi.fn(), series: vi.fn(), available: vi.fn(), dialog: vi.fn() }));
 vi.mock('src/api/skills/runtime', async (importOriginal) => ({
   ...(await importOriginal()),
   useSkillComparison: hooks.comparison,
   useSkillRuntimeSeries: hooks.series,
 }));
+vi.mock('src/api/skills/endpoints', async (importOriginal) => ({
+  ...(await importOriginal()),
+  labelRollbackAvailable: hooks.available,
+}));
+vi.mock('./RollbackDialog', async () => {
+  const { createElement } = await import('react');
+  return {
+    default: (props) => {
+      hooks.dialog(props);
+      return props.open ? createElement('div', { role: 'dialog', 'aria-label': 'Roll back this move' }, props.move.eventId) : null;
+    },
+  };
+});
 vi.mock('src/components/iconify', () => ({ default: () => null }));
 vi.mock('notistack', async (load) => ({ ...(await load()), enqueueSnackbar: vi.fn() }));
 
@@ -24,6 +37,9 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   setSkillTracesOverride(true);
   hooks.series.mockReturnValue(success({ series: [] }));
+  // Until the generated contract lists the rollback route, the card keeps the Versions-tab flow.
+  hooks.available.mockReturnValue(false);
+  hooks.dialog.mockClear();
 });
 afterEach(() => {
   cleanup();
@@ -91,6 +107,76 @@ describe('ProductionMoveCard', () => {
     show({ ...MOVE, complete: true, soFar: false, verdict: 'no_change', primaryAction: null });
     expect(screen.queryByRole('link', { name: /Review/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Roll back/ })).not.toBeInTheDocument();
+  });
+
+  it('opens a previewed rollback of this move when the server serves the route', () => {
+    hooks.available.mockReturnValue(true);
+    const onRollback = vi.fn();
+    show(MOVE, { onRollback });
+    expect(screen.queryByRole('dialog', { name: 'Roll back this move' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Roll back to v3' }));
+    expect(screen.getByRole('dialog', { name: 'Roll back this move' })).toHaveTextContent('event-1');
+    expect(onRollback).not.toHaveBeenCalled();
+    expect(hooks.dialog).toHaveBeenLastCalledWith(expect.objectContaining({
+      open: true,
+      skillId: SKILL.id,
+      move: expect.objectContaining({ eventId: 'event-1', label: 'production', fromVersion: 3, toVersion: 4 }),
+    }));
+  });
+
+  it('keeps an open rollback on the move it opened for when a refetch brings a newer move', () => {
+    hooks.available.mockReturnValue(true);
+    const view = show(MOVE);
+    fireEvent.click(screen.getByRole('button', { name: 'Roll back to v3' }));
+    hooks.comparison.mockReturnValue(success({ ...MOVE, eventId: 'event-9', fromVersion: 4, toVersion: 5 }));
+    view.update(<ProductionMoveCard skillId={SKILL.id} eventId="event-1" />);
+    expect(screen.getByRole('dialog', { name: 'Roll back this move' })).toHaveTextContent('event-1');
+    expect(hooks.dialog).toHaveBeenLastCalledWith(expect.objectContaining({
+      move: expect.objectContaining({ eventId: 'event-1', fromVersion: 3, toVersion: 4 }),
+    }));
+  });
+
+  it('shows the recorded consequence and offers the rollback after a recorded regression', () => {
+    const view = show({ ...MOVE, complete: true, soFar: false, verdict: 'no_change', primaryAction: null, consequence: { outcome: 'regressed', windowComplete: false } });
+    expect(screen.getByText('Recorded: worse after the move, before its window closed')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Roll back to v3' })).toBeInTheDocument();
+    view.unmount();
+    show({ ...MOVE, complete: true, soFar: false, verdict: 'no_change', primaryAction: null, consequence: { outcome: 'held', windowComplete: true } });
+    expect(screen.getByText('Recorded: held after the move')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Roll back/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Roll back/ })).toBeNull();
+  });
+
+  describe('a live read of only some projects', () => {
+    const closed = { ...MOVE, complete: true, soFar: false, primaryAction: null, truncated: true };
+
+    it('scopes a no-change verdict to the projects read, beside a recorded workspace regression', () => {
+      // The regression is confined to a project past the live read's first 50:
+      // the recorded outcome read every project, the live view did not.
+      show({ ...closed, verdict: 'no_change', consequence: { outcome: 'regressed', windowComplete: true } });
+      expect(screen.getByText('No change after the move in the projects read')).toBeInTheDocument();
+      expect(screen.queryByText('No change after the move')).toBeNull();
+      expect(document.querySelector('[data-line="partial-scope"]')).toHaveTextContent("This live view read only some of this workspace's projects.");
+      expect(screen.getByText('Recorded: worse after the move')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Roll back to v3' })).toBeInTheDocument();
+    });
+
+    it('marks a recorded held outcome as covering every project', () => {
+      show({ ...closed, verdict: 'no_change', consequence: { outcome: 'held', windowComplete: true } });
+      expect(screen.getByText('Recorded: held after the move (all projects)')).toBeInTheDocument();
+    });
+
+    it('leaves a worse verdict unqualified: a regression among the projects read is real', () => {
+      show({ ...MOVE, truncated: true });
+      expect(screen.getByText('Worse so far after the move')).toBeInTheDocument();
+      expect(document.querySelector('[data-line="partial-scope"]')).toBeNull();
+    });
+
+    it('says nothing extra when every project was read', () => {
+      show({ ...closed, truncated: false, verdict: 'no_change' });
+      expect(screen.getByText('No change after the move')).toBeInTheDocument();
+      expect(document.querySelector('[data-line="partial-scope"]')).toBeNull();
+    });
   });
 
   it('does not invent zero before-and-after measurements for a first release', () => {

@@ -64,12 +64,17 @@ export function skillsAccess({ scope, organization, workspace }) {
  *
  * It also returns scopeKey, which changes whenever the organization, workspace
  * or user behind the Skills scope changes, so a view keyed on it starts over
- * in the new scope.
+ * in the new scope, and scopeReady, true once that scope names a signed-in
+ * user (useSkillV11Scope's `enabled`, which Agent contexts waits for too).
  */
 export function useSkillsAccess() {
   const access = useSkillV11Scope();
   const organization = useOrganization();
   const workspace = useWorkspace();
   const rights = skillsAccess({ scope: access.scope, organization, workspace });
-  return { ...rights, scopeKey: access.identity };
+  return {
+    ...rights,
+    scopeKey: access.identity,
+    scopeReady: Boolean(access.enabled),
+  };
 }

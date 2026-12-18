@@ -19,6 +19,7 @@ import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { GatewayDetailDrawer } from "../../components/frame";
 import { useMCPTools } from "../../mcp/hooks/useMCPConfig";
+import { classifyToolApproval } from "../../mcp/virtual/approvalPolicy";
 import { useMCPReleaseFeatures } from "../../mcp/hooks/useMCPReleaseFeatures";
 import { GATEWAY_CONFIG_QUERY_KEY } from "../../providers/hooks/gatewayConfigCache";
 import { appToolCount, isConnected, summarizeCatalogCounts } from "../catalog-model";
@@ -93,10 +94,15 @@ export default function ToolRouterDrawer({
         const sid = srv?.server_id || app.id;
         if (!sid || seen.has(sid)) continue;
         seen.add(sid);
+        const trustedRaw =
+          srv?.trusted_annotations !== undefined
+            ? srv.trusted_annotations
+            : srv?.trustedAnnotations;
         out.push({
           id: sid,
           label: app.name ? `${app.name} (${sid})` : sid,
           connected: true,
+          trustedAnnotations: trustedRaw === true,
         });
       }
     }
@@ -187,6 +193,52 @@ export default function ToolRouterDrawer({
 
   const isSavedCurrent =
     Boolean(savedBundle) && savedBundle.signature === currentSignature;
+
+  const bundleApprovalPreview = useMemo(() => {
+    if (!requireWriteApproval) return null;
+    const selectedSet = new Set(selectedApps);
+    const trustedSet = new Set(
+      connectedServers.filter((srv) => srv.trustedAnnotations).map((srv) => srv.id),
+    );
+    const rawTools = liveToolsQuery.data;
+    const toolList = Array.isArray(rawTools)
+      ? rawTools
+      : Array.isArray(rawTools?.tools)
+        ? rawTools.tools
+        : [];
+    const decisions = [];
+    for (const tool of toolList) {
+      const sid = tool?.server_id || tool?.server || "";
+      if (!sid || !selectedSet.has(sid)) continue;
+      const upstreamName = tool?.upstream_name || tool?.name || "";
+      const annotations = tool?.annotations || null;
+      const decision = classifyToolApproval({
+        policy: { require: "write" },
+        tool: {
+          name: `${sid}/${upstreamName}`,
+          annotations,
+        },
+        serverTrusted: trustedSet.has(sid),
+      });
+      decisions.push({
+        id: `${sid}/${upstreamName}`,
+        serverId: sid,
+        decision,
+      });
+    }
+    const heldCount = decisions.filter((d) => d.decision.requiresApproval).length;
+    const heldUnreviewedReads = decisions.filter(
+      (d) => d.decision.kind === "unreviewed-read",
+    );
+    const unreviewedSelected = selectedApps.filter((sid) => !trustedSet.has(sid));
+    return {
+      decisions,
+      heldCount,
+      totalCount: decisions.length,
+      heldUnreviewedReads,
+      unreviewedSelected,
+    };
+  }, [requireWriteApproval, selectedApps, connectedServers, liveToolsQuery.data]);
 
   const routeResult = useMemo(
     () => routeCatalogTools(query, { topK: 8, readOnlyOnly }),
@@ -547,6 +599,42 @@ export default function ToolRouterDrawer({
                 }
                 label="Require human approval for write and destructive tools"
               />
+            )}
+
+            {!virtualServersDisabled && bundleApprovalPreview && (
+              <Alert
+                severity={
+                  bundleApprovalPreview.heldUnreviewedReads.length > 0
+                    ? "warning"
+                    : "info"
+                }
+                data-testid="bundle-approval-preview"
+                sx={{ py: 0.5 }}
+              >
+                {bundleApprovalPreview.totalCount > 0 ? (
+                  <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+                    <Typography variant="caption">
+                      {`${bundleApprovalPreview.heldCount} of ${bundleApprovalPreview.totalCount} candidate tools will wait for approval (${bundleMode} mode). Tool hints bypass approval only on servers marked Trusted annotations.`}
+                    </Typography>
+                    {bundleApprovalPreview.heldUnreviewedReads.length > 0 && (
+                      <Typography
+                        variant="caption"
+                        data-testid="bundle-approval-preview-reads"
+                      >
+                        {`Read-only tools held on unreviewed servers: ${bundleApprovalPreview.heldUnreviewedReads
+                          .map((item) => item.id)
+                          .join(", ")}.`}
+                      </Typography>
+                    )}
+                  </Box>
+                ) : (
+                  <Typography variant="caption">
+                    {bundleApprovalPreview.unreviewedSelected.length > 0
+                      ? `Unreviewed servers (${bundleApprovalPreview.unreviewedSelected.join(", ")}) hold every tool for approval — including read-only tools — until marked Trusted annotations.`
+                      : "Read-only tools with readOnlyHint=true on trusted servers run without approval; write and destructive tools wait for approval."}
+                  </Typography>
+                )}
+              </Alert>
             )}
 
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
