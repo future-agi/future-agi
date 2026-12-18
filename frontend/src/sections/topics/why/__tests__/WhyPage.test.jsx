@@ -2039,9 +2039,7 @@ describe("A topic's toolbar", () => {
     );
     // Only the Scope's topics are read before a menu opens, so its list is
     // there at once; the measures wait for Measure.
-    expect(state.liveReads.map((read) => read.kind)).not.toContain(
-      "measures",
-    );
+    expect(state.liveReads.map((read) => read.kind)).not.toContain("measures");
   });
 
   it("names a topic's other measure by itself, and keeps the topic in the question", () => {

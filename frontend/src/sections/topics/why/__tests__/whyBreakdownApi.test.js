@@ -1129,7 +1129,10 @@ describe("ruledOutRows", () => {
         ...base.events,
         {
           ...AGENT_AFTER_EVENT,
-          metadata: { tools_added: "code_search", tools_removed: "docs_lookup" },
+          metadata: {
+            tools_added: "code_search",
+            tools_removed: "docs_lookup",
+          },
         },
       ],
       sources: [AGENT_AFTER_SOURCE],
