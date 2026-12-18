@@ -43,10 +43,11 @@ describe("page status on the MCP and apps build", () => {
     }
   });
 
-  it("retains Resources and Prompts visibly while leaving other tab gates unchanged", () => {
-    // Approvals, Tool revisions and Registry stay visible: no MCP tab is
-    // hidden (agentcc/urls_mcp_registry.py serves the registry).
-    expect(Object.keys(HIDDEN_MCP_TABS)).toEqual([]);
+  it("retains Resources and Prompts visibly while hiding unbacked approvals", () => {
+    // Approvals routes (/agentcc/mcp/approvals/) are not served on this API;
+    // Tool revisions and Registry remain visible.
+    expect(Object.keys(HIDDEN_MCP_TABS)).toEqual(["approvals"]);
+    expect(isMcpTabHidden("approvals")).toBe(true);
     expect(isMcpTabHidden("registry")).toBe(false);
     expect(isMcpTabHidden("trust")).toBe(false);
     expect(isMcpTabHidden("resources")).toBe(false);
