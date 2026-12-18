@@ -50069,6 +50069,7 @@ export interface HarnessRunReportUseCaseApi {
   trials: number;
   pass_1: number;
   pass_k: number;
+  pass_k_excluded: number;
 }
 
 export type HarnessRunReportScenarioApiOrigin =
