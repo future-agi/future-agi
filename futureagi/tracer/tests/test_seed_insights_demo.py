@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from model_hub.models.ai_model import AIModel
 from model_hub.models.run_prompt import PromptVersion
+from tracer.management.commands import _insights_demo_scenarios as scenarios
 from tracer.management.commands import seed_insights_demo as seed
 from tracer.models.insights import InsightRun, InsightUnit
 from tracer.models.project import Project
@@ -677,9 +678,11 @@ def test_reset_rebuilds_the_same_rows_and_leaves_the_rest(organization, workspac
     counts = _counts(organization, workspace)
     assert counts["projects"] == 3
     assert counts["configs"] == 3
-    assert counts["markers"] == 2
-    # The release topic's drop, and a topic whose rate held.
-    assert counts["explanations"] == 2
+    # Both releases, and the changes the scenarios marked by hand.
+    assert counts["markers"] == 2 + len(scenarios.MARKED)
+    # The release topic's drop, a topic whose rate held, and support's Why
+    # story when the explainer could read every lane here.
+    assert counts["explanations"] in (2, 3)
     assert counts["runs"] == 1
     assert counts["prompt_versions"] == 2
     assert counts["facts"] > 0 and counts["units"] > 0

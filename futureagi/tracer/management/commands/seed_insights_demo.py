@@ -466,6 +466,13 @@ class ReleaseSpec:
     failure_summary: str = ""
     # What the user says back to ``broke`` in the report's conversations.
     pushback: str = ""
+    # How much the release topic's units without the release resolve less
+    # this week too (a share), so the release explains only part of the drop.
+    drift: float = 0.0
+    # The tools the release added and removed, as CI sends them with its
+    # marker ("code_search").
+    tools_added: str = ""
+    tools_removed: str = ""
 
 
 @dataclass(frozen=True)
@@ -1187,6 +1194,9 @@ CODING = ProjectSpec(
         short_boost=3.0,
         broke="Upgraded. I also switched to client.Pipeline().ExecAll(), the new API.",
         failure="Called an API the library does not have",
+        drift=0.05,
+        tools_added="code_search",
+        tools_removed="docs_lookup",
     ),
 )
 
@@ -2605,7 +2615,8 @@ class ProjectSeed:
         if after and topic.key == release.topic:
             old_n = total - sum(news)
             whole = allocate(total, topic.rates)
-            old = allocate(old_n, topic.prev_rates or topic.rates)
+            before = topic.prev_rates or topic.rates
+            old = allocate(old_n, scenarios.drifted(before, release.drift))
             new = _settle([w - o for w, o in zip(whole, old, strict=True)])
             old_items = self._items(old, False)
             new_items = self._items(new, True)
@@ -2928,6 +2939,8 @@ class ProjectSeed:
         turn_ms = rng.randint(*spec.turn_ms)
         spread = rng.uniform(0.7, 1.3) * (1.4 if failed else 1.0)
         cost = spec.cost * topic.cost * spread * self._route_cost(topic, attrs)
+        # The changes that made some units dearer or cheaper from a time on.
+        cost *= scenarios.cost_factor(spec.key, topic.key, started, timeline)
         latency = rng.randint(*spec.latency) + (1400 if failed else 0)
         duration = steps * turn_ms
         metrics = {
@@ -3197,6 +3210,10 @@ class ProjectSeed:
             # The prompt version the units carry, so the release is found on
             # them by it.
             metadata["version"] = release.version
+        if release.tools_added:
+            metadata["tools_added"] = release.tools_added
+        if release.tools_removed:
+            metadata["tools_removed"] = release.tools_removed
         ChangeMarker.no_workspace_objects.create(
             id=marker_id(self.project.id, release.name),
             project=self.project,
@@ -3229,6 +3246,7 @@ class ProjectSeed:
         self._root_causes()
         if self.spec.release is not None:
             self._marker()
+        self.counts["marked"] = scenarios.seed_marked(self)
 
 
 # ── The release's prompt versions, its explanation and the report ──────────
@@ -4175,14 +4193,16 @@ def _seeded_extras(projects: list[Project]) -> dict:
     ]
     # The scenarios' evals (``_insights_demo_scenarios``): each config and its
     # template, whose versions go with it.
-    evals = scenarios.eval_ids(by_spec_key(projects))
+    keyed = by_spec_key(projects)
+    evals = scenarios.eval_ids(keyed)
     # The Ask runs' task goes first: it takes its run, rows and answers with
     # it, then the question's config and its template (and versions).
     return {
-        ChangeMarker: markers,
+        ChangeMarker: markers + scenarios.marked_ids(keyed),
         WhyExplanation: [
             explanation_id(support.id),
             steady_explanation_id(support.id),
+            *scenarios.story_ids(keyed),
         ],
         InsightConfig: [report_config_id(support.id)],
         PromptTemplate: [template],
@@ -4524,6 +4544,7 @@ class Command(BaseCommand):
         plans = demo_spans.plans(seeds, prompt)
         if not plans:
             self.stdout.write("ClickHouse: nothing written (--span-units 0).")
+            self._stories(seeds)
             return
         published = demo_spans.publish(plans, timeline)
         for done in published:
@@ -4533,6 +4554,7 @@ class Command(BaseCommand):
                 "ClickHouse: nothing written (--span-units 0); the rows of an "
                 "earlier run were taken out."
             )
+            self._stories(seeds)
             return
         from tracer.management.commands import _insights_demo_ask as demo_ask
 
@@ -4549,3 +4571,15 @@ class Command(BaseCommand):
         for line in demo_ask.seed_asks(plans, timeline, user):
             self.stdout.write(line)
         self.stdout.write(demo_ask.KEY_NOTE)
+        # How the agent behaves with the release's prompt version and
+        # without it, read from the spans by the explainer's own stage.
+        line = scenarios.read_behaviour(explanation_id(support.project.id))
+        if line:
+            self.stdout.write(line)
+        self._stories(seeds)
+
+    def _stories(self, seeds) -> None:
+        """The scenarios' Why stories, each asked of the explainer over the
+        seeded data once it is all written (``scenarios.seed_stories``)."""
+        for line in scenarios.seed_stories(seeds):
+            self.stdout.write(line)

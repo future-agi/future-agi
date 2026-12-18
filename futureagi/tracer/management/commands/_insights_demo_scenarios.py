@@ -79,6 +79,17 @@ def ramp_news(counts: list[int], share: float) -> list[int]:
     return out
 
 
+def drifted(rates: tuple, drift: float) -> tuple:
+    """``rates`` (resolved, partial, escalated, unresolved) with ``drift`` of
+    the resolved share moved to unresolved: the units without the release
+    doing a little worse too."""
+    if not drift:
+        return tuple(rates)
+    resolved, partial, escalated, unresolved = rates
+    moved = min(drift, resolved)
+    return (resolved - moved, partial, escalated, unresolved + moved)
+
+
 # ── Sub-topics of a falls-short topic ───────────────────────────────────────
 # ``{project key: {falls-short topic key: ((sub-topic name, want topic
 # keys), ...)}}``: a unit of a listed want topic goes to that sub-topic; the
@@ -537,3 +548,274 @@ def tool_event(seed):
     # read finds it on these hours.
     event = tool._event(TOOL_NAME, tool.LATENCY, hours, at, *segments)
     return event, tool.FROM_SPANS
+
+
+# ── Changes marked by hand, and what they moved ─────────────────────────────
+@dataclass(frozen=True)
+class MarkedChange:
+    """A change someone recorded with "Mark a change": its lane, name and
+    when it landed (a day of the data and an hour of it, UTC)."""
+
+    project: str
+    kind: str
+    name: str
+    day: int
+    hour: float
+
+
+MARKED = (
+    # Landed the evening before coding-agent's Agent 1.9 and never checked.
+    MarkedChange("coding", "model", "Default model: claude-sonnet-5-5", 6, 22.5),
+    # Two changes to how coding-agent fixes tests, twenty minutes apart.
+    MarkedChange("coding", "model", "gpt-5.2-codex for test fixes", 9, 14.0),
+    MarkedChange("coding", "prompt", "Test-fix prompt v7", 9, 14 + 1 / 3),
+    # voice-concierge's gateway started answering repeated questions from
+    # its cache.
+    MarkedChange("voice", "gateway", "Response cache on", 10, 9.0),
+)
+
+
+@dataclass(frozen=True)
+class CostStep:
+    """From ``day`` at ``hour`` UTC, the units of ``topic`` (every topic when
+    empty) cost ``factor`` times as much."""
+
+    project: str
+    topic: str
+    day: int
+    hour: float
+    factor: float
+
+
+COST_STEPS = (
+    # The two test-fix changes made those runs a fifth dearer.
+    CostStep("coding", "fix-test", 9, 14.0, 1.2),
+    # Cached answers cost less: every call from then on, 15% less.
+    CostStep("voice", "", 10, 9.0, 0.85),
+)
+
+
+def _at(timeline, day: int, hour: float) -> datetime:
+    return timeline.day_start(day) + timedelta(hours=hour)
+
+
+def cost_factor(project_key: str, topic_key: str, started, timeline) -> float:
+    """What a unit's cost is multiplied by for the cost steps it ran after."""
+    factor = 1.0
+    for step in COST_STEPS:
+        if step.project != project_key or step.topic not in ("", topic_key):
+            continue
+        if started >= _at(timeline, step.day, step.hour):
+            factor *= step.factor
+    return factor
+
+
+def marked_id(project_pk, change: MarkedChange):
+    return _seed_id(project_pk, "marked", change.kind, change.name)
+
+
+def seed_marked(seed) -> int:
+    """Records the project's changes marked by hand. Returns how many."""
+    from tracer.models.why import ChangeMarker
+
+    project, timeline = seed.project, seed.timeline
+    mine = [change for change in MARKED if change.project == seed.spec.key]
+    for change in mine:
+        ChangeMarker.no_workspace_objects.create(
+            id=marked_id(project.id, change),
+            project=project,
+            organization_id=project.organization_id,
+            workspace_id=project.workspace_id,
+            kind=change.kind,
+            name=change.name,
+            at=_at(timeline, change.day, change.hour),
+            source="ui",
+            metadata={},
+        )
+    return len(mine)
+
+
+def marked_ids(projects_by_key: dict) -> list:
+    return [
+        marked_id(projects_by_key[change.project].id, change)
+        for change in MARKED
+        if change.project in projects_by_key
+    ]
+
+
+# ── Why stories ─────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class Story:
+    """A saved explanation of one topic's measure, run through the
+    explainer's own stages over the seeded data: ``measure`` is a measure id,
+    or ``eval:<eval key>`` for one of the project's seeded evals."""
+
+    key: str
+    project: str
+    topic: str
+    measure: str
+    about: str
+
+
+STORIES = (
+    Story(
+        "release",
+        "coding",
+        "upgrade-dep",
+        "resolution_rate",
+        "Agent 1.9 caused most of the drop; runs on 1.8 fell too",
+    ),
+    Story(
+        "overlap",
+        "coding",
+        "fix-test",
+        "cost_per_session",
+        "two changes landed together",
+    ),
+    Story(
+        "eval-changed",
+        "support",
+        "track-order",
+        "eval:tone",
+        "the eval changed, not the agent",
+    ),
+    Story(
+        "good-news",
+        "voice",
+        "book",
+        "cost_per_session",
+        "a change for the better",
+    ),
+)
+
+
+def story_id(project_pk, key: str):
+    return _seed_id(project_pk, "explanation", "story", key)
+
+
+def story_ids(projects_by_key: dict) -> list:
+    return [
+        story_id(projects_by_key[story.project].id, story.key)
+        for story in STORIES
+        if story.project in projects_by_key
+    ]
+
+
+def _story_metric(seed, story: Story) -> dict | None:
+    from tracer.services.why import topic_series
+
+    measure = story.measure
+    if measure.startswith("eval:"):
+        key = measure.removeprefix("eval:")
+        measure = f"eval:{eval_config_id(seed.project.id, key)}"
+    asked = {
+        "type": topic_series.TYPE,
+        "id": measure,
+        "topic_id": str(seed.topic_ids[("want", story.topic)]),
+        "lens": "want",
+    }
+    return topic_series.resolve(seed.project, asked)
+
+
+STAGE_NAMES = (
+    "read_series",
+    "collect_events",
+    "compare_candidates",
+    "split_change",
+    "decide",
+    "summarise_behaviour",
+    "save",
+)
+
+
+def run_stages(explanation_id: str) -> None:
+    """Runs an open explanation through the explainer's stages, in the
+    order its workflow runs them."""
+    from tracer.services.why import explanations
+
+    for name in STAGE_NAMES:
+        getattr(explanations, name)(explanation_id)
+
+
+def seed_story(seed, story: Story):
+    """Asks the explainer the story's question over the seeded data, as the
+    Why page asks it (the last 14 days, by day), and runs it to the end.
+    Returns the saved explanation."""
+    from tracer.models.why import WhyExplanation
+    from tracer.services.why import explanations
+
+    metric = _story_metric(seed, story)
+    if metric is None:
+        raise ValueError(f"the {story.measure} measure is not readable")
+    timeline = seed.timeline
+    start, end = timeline.day_start(0), timeline.window_end()
+    label = f"{metric.get('name', '')} · {metric.get('measure_label', '')}"
+    explanation = WhyExplanation.no_workspace_objects.create(
+        id=story_id(seed.project.id, story.key),
+        project=seed.project,
+        organization_id=seed.project.organization_id,
+        workspace_id=seed.project.workspace_id,
+        created_by=seed.user,
+        request=explanations.request_for(metric, label, start, end, "day"),
+    )
+    run_stages(str(explanation.pk))
+    explanation.refresh_from_db()
+    return explanation
+
+
+def seed_stories(seeds, only=None) -> list[str]:
+    """Each story of a seeded project, a line for each: its verdict, or why
+    it was not written. A story that fails leaves nothing behind."""
+    from django.db import transaction
+
+    from tracer.models.why import WhyExplanation
+
+    by_key = {seed.spec.key: seed for seed in seeds}
+    lines = []
+    for story in STORIES:
+        seed = by_key.get(story.project)
+        if seed is None or (only is not None and story.key not in only):
+            continue
+        name = f"Why story {story.key} ({seed.spec.name})"
+        try:
+            with transaction.atomic():
+                saved = seed_story(seed, story)
+        except Exception as exc:  # noqa: BLE001 - one story never stops the seed
+            WhyExplanation._base_manager.filter(
+                pk=story_id(seed.project.id, story.key)
+            ).delete()
+            reason = f"{type(exc).__name__}: {exc}"[:200]
+            lines.append(f"{name}: not written ({reason})")
+            continue
+        verdict = (saved.result or {}).get("verdict") or {}
+        lines.append(
+            f"{name}: {saved.status}, {verdict.get('kind')}: "
+            f"{verdict.get('headline', '')} ({story.about})"
+        )
+    return lines
+
+
+def read_behaviour(explanation_id) -> str:
+    """Reads how the agent behaves with the saved explanation's cause and
+    without it, with the explainer's own behaviour stage, once the spans
+    are written: the stage runs on an open explanation, so the saved one is
+    opened for it and closed again. Returns a line for the command."""
+    from tracer.models.why import WhyExplanation
+    from tracer.services.why import explanations
+
+    rows = WhyExplanation._base_manager.filter(pk=explanation_id)
+    kept = rows.values("status", "stage", "progress").first()
+    if kept is None:
+        return ""
+    rows.update(status="running", stage=explanations.EXPLAIN)
+    try:
+        explanations.summarise_behaviour(str(explanation_id))
+    except Exception as exc:  # noqa: BLE001 - the snapshot stands without it
+        rows.update(**kept)
+        return f"Why behaviour: not read ({type(exc).__name__})."
+    rows.update(**kept)
+    part = (rows.values_list("result", flat=True).first() or {}).get("behaviour")
+    summary = (part or {}).get("summary") or {}
+    reason = (part or {}).get("reason")
+    read = f"Why behaviour: {len(summary.get('rows') or [])} rows read"
+    return f"{read} ({reason})." if reason else f"{read}."

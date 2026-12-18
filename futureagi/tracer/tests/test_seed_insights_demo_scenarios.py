@@ -129,6 +129,42 @@ def test_eval_shares_follow_the_story():
     assert scenarios.changed_at(task, line) is None
 
 
+def test_drift_moves_resolved_units_to_unresolved():
+    assert scenarios.drifted((0.66, 0.13, 0.07, 0.14), 0.05) == pytest.approx(
+        (0.61, 0.13, 0.07, 0.19)
+    )
+    assert scenarios.drifted((0.5, 0.2, 0.2, 0.1), 0.0) == (0.5, 0.2, 0.2, 0.1)
+    assert seed.CODING.release.drift == 0.05
+    assert seed.SUPPORT.release.drift == 0.0
+
+
+def test_cost_steps_apply_from_their_time_to_their_topics():
+    line = seed.Timeline(datetime(2026, 12, 1, 12, 0, tzinfo=UTC))
+    factor = scenarios.cost_factor
+    fixes = line.day_start(9) + timedelta(hours=14)
+    assert factor("coding", "fix-test", fixes - HOUR, line) == 1.0
+    assert factor("coding", "fix-test", fixes, line) == 1.2
+    assert factor("coding", "refactor", fixes, line) == 1.0
+    cache = line.day_start(10) + timedelta(hours=9)
+    assert factor("voice", "book", cache - HOUR, line) == 1.0
+    assert factor("voice", "book", cache, line) == 0.85
+    assert factor("voice", "refill", cache, line) == 0.85
+    assert factor("support", "refund-status", cache, line) == 1.0
+
+
+def test_the_stories_ask_about_seeded_topics_and_measures():
+    for story in scenarios.STORIES:
+        spec = next(spec for spec in seed.PROJECTS if spec.key == story.project)
+        assert story.topic in {topic.key for topic in spec.want}
+        if story.measure.startswith("eval:"):
+            keys = {e.key for e in scenarios.EVALS[story.project]}
+            assert story.measure.removeprefix("eval:") in keys
+    # Two marked changes land within the same hour: they cannot be split.
+    fixes = [c for c in scenarios.MARKED if c.project == "coding" and c.day == 9]
+    assert {c.kind for c in fixes} == {"model", "prompt"}
+    assert abs(fixes[0].hour - fixes[1].hour) < 1
+
+
 def test_a_spread_picker_keeps_the_topic_over_the_week():
     picker = demo_spans.Picker({"a": 1, "b": 1}, pool=0, spread=("a", 2))
     base = datetime(2026, 12, 1, tzinfo=UTC)
@@ -238,6 +274,28 @@ def test_the_falls_short_topic_has_subtopics(organization, workspace):
     assert not assigned.filter(sub_topic__isnull=True).exists()
     refund = seed.seed_id(project.id, "subtopic", "short", "tool-failed", 0)
     assert assigned.filter(sub_topic_id=refund).count() > assigned.count() / 2
+
+
+@pytest.mark.django_db
+def test_the_marked_changes_and_the_release_tools(organization, workspace):
+    from tracer.models.why import ChangeMarker
+
+    _run(organization, workspace, _end())
+    coding = _project(organization, workspace, "coding")
+    voice = _project(organization, workspace, "voice")
+    names = set(
+        ChangeMarker.no_workspace_objects.filter(project=coding).values_list(
+            "name", flat=True
+        )
+    )
+    assert names == {"Agent 1.9"} | {
+        c.name for c in scenarios.MARKED if c.project == "coding"
+    }
+    release = ChangeMarker.no_workspace_objects.get(project=coding, kind="release")
+    assert release.metadata["tools_added"] == "code_search"
+    assert release.metadata["tools_removed"] == "docs_lookup"
+    cache = ChangeMarker.no_workspace_objects.get(project=voice)
+    assert (cache.kind, cache.name) == ("gateway", "Response cache on")
 
 
 @pytest.mark.django_db

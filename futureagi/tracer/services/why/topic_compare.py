@@ -10,7 +10,11 @@ topic's sessions on that version, its without group those on another version
 of the same template; a model change's with group is the sessions on that
 model, its without group those on any other model. A session that recorded
 neither is in neither group, but it is in the whole the with group's share is
-taken of, as an untagged trace is in ``compare``.
+taken of, as an untagged trace is in ``compare``. A release (the agent
+lane) is compared the same way by the release a session ran
+(``service_version``, the release's name, such as "Agent 1.9"): its with
+group is the topic's sessions on that release, its without group those on
+any other release, balanced on the model.
 
 One grouped read returns a cell per UTC day, value of the change's lane and
 value of the other lane, holding the sessions and their measure's sum and
@@ -51,8 +55,9 @@ from tracer.services.why.lanes import utc
 
 PROMPT = "prompt"
 MODEL = "model"
+AGENT = "agent"
 # The fact attribute each lane's value is kept under.
-KEYS = {PROMPT: "prompt_version", MODEL: "model"}
+KEYS = {PROMPT: "prompt_version", MODEL: "model", AGENT: "service_version"}
 # Other numbers of the same two groups, all rates: (measure id, label).
 OTHER_RATES = (
     ("escalation_rate", "Escalation rate"),
@@ -65,7 +70,9 @@ NOT_SET = compare.NOT_SET
 
 
 def other_lane(kind: str) -> str:
-    return MODEL if kind == PROMPT else PROMPT
+    """The lane the groups are balanced on: the model for a prompt version or
+    a release, the prompt version for a model."""
+    return PROMPT if kind == MODEL else MODEL
 
 
 def supported(metric: dict) -> bool:
@@ -137,6 +144,14 @@ def model_values(ref: str) -> set[str]:
     the lane names a model ``provider/model``, a session keeps the model."""
     text = str(ref)
     return {text, text.split("/", 1)[1]} if "/" in text else {text}
+
+
+def release_values(event: dict) -> set[str]:
+    """The value a session's ``service_version`` holds when it ran the
+    release: the release's name, as its marker (or the spans) name it.
+    Empty when the release has no name."""
+    name = " ".join(str(event.get("label") or "").split())
+    return {name} if name else set()
 
 
 def side_of(level, got: set, other: set | None) -> bool | None:
@@ -428,8 +443,8 @@ def compare_change(project, metric, start, end, event, peers=None) -> dict | Non
     each session one item. The without side also carries ``series``, its
     value on each of the same days, which is what a tool change is read
     against. ``peers`` are the other versions of a prompt version's
-    template. None when the change is neither a prompt version (by id) nor a
-    model."""
+    template. None when the change is neither a prompt version (by id), a
+    model nor a named release."""
     kind = event["kind"]
     if kind == PROMPT:
         values = prompt_values(project, str(event["ref"]), peers or [])
@@ -438,6 +453,10 @@ def compare_change(project, metric, start, end, event, peers=None) -> dict | Non
         got, other = values
     elif kind == MODEL:
         got, other = model_values(str(event["ref"])), None
+    elif kind == AGENT:
+        got, other = release_values(event), None
+        if not got:
+            return None
     else:
         return None
     cells = _cells(project, metric, start, end, kind, got, other)
