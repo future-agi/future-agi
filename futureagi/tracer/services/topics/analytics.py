@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import json
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -60,6 +61,9 @@ SHARED_POLL_S = 0.05
 SHARED_LOCK_S = 120
 # A first read's independent reads run at once in this many threads.
 PREFETCH_WORKERS = 5
+# At most this many threads (each with its own connection) read at once for
+# one request, however deep its reads at once nest.
+PREFETCH_BUDGET = 16
 MAX_WHY_QUERIES = 50
 OTHER_LABEL = "Other"
 
@@ -241,11 +245,54 @@ def prefetch(calls) -> None:
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=min(PREFETCH_WORKERS, len(calls))) as pool:
-        for future in [
-            pool.submit(run, contextvars.copy_context(), call) for call in calls
-        ]:
-            future.result()
+    # Reads at once nest (a page's parts read their own parts at once): one
+    # request's threads share PREFETCH_BUDGET connections, and a prefetch
+    # that finds fewer than two left reads here, one after another.
+    slots = _prefetch_slots.get()
+    token = None
+    if slots is None:
+        slots = _Slots(PREFETCH_BUDGET)
+        token = _prefetch_slots.set(slots)
+    try:
+        workers = slots.take(min(PREFETCH_WORKERS, len(calls)))
+        try:
+            if workers < 2:
+                for call in calls:
+                    guarded(call)
+                return
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for future in [
+                    pool.submit(run, contextvars.copy_context(), call) for call in calls
+                ]:
+                    future.result()
+        finally:
+            slots.give(workers)
+    finally:
+        if token is not None:
+            _prefetch_slots.reset(token)
+
+
+class _Slots:
+    """The threads one request's reads may still start at once."""
+
+    def __init__(self, size: int):
+        self.free = size
+        self.lock = threading.Lock()
+
+    def take(self, wanted: int) -> int:
+        with self.lock:
+            taken = max(0, min(wanted, self.free))
+            self.free -= taken
+            return taken
+
+    def give(self, taken: int) -> None:
+        with self.lock:
+            self.free += taken
+
+
+_prefetch_slots: contextvars.ContextVar[_Slots | None] = contextvars.ContextVar(
+    "topics_prefetch_slots", default=None
+)
 
 
 # ── Compare ─────────────────────────────────────────────────────────────────
