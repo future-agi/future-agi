@@ -1077,7 +1077,9 @@ def _metrics(ctx, row: dict) -> list[dict]:
             "users",
             "Callers" if getattr(ctx.project, "source", "") == "simulator" else "Users",
             users_now,
-            before(users_prev) or None,
+            # Distinct users over a longer span do not scale to the window's
+            # length, so they are not set against it.
+            None if scaled else users_prev or None,
             "count",
             higher_is_better=True,
             compare_on=compare_on,

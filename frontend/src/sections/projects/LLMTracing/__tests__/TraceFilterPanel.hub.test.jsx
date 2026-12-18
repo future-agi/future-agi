@@ -3,7 +3,11 @@ import PropTypes from "prop-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import TraceFilterPanel, { aiSchemaAccepts } from "../TraceFilterPanel";
+import TraceFilterPanel, {
+  aiSchemaAccepts,
+  buildQueryPropertyEntries,
+  queryTokenFieldMap,
+} from "../TraceFilterPanel";
 
 // What the Insights hub asks of the shared filter panel: Clear all only once
 // a row is a whole filter, an empty value that opens the property picker,
@@ -262,6 +266,25 @@ describe("the match count", () => {
   it("waits for a whole filter", () => {
     panel({ matchCount: count });
     expect(screen.queryByText("1,204")).toBeNull();
+  });
+});
+
+// Typing the next Query field searches the catalog; the search's narrower
+// list must not drop the field a made token names, or the token falls back
+// to its raw id and the half-typed field is reset.
+describe("the Query tab's fields while a search runs", () => {
+  it("keeps a made token's field beside the search's own", () => {
+    const known = buildQueryPropertyEntries(PROPERTIES).entries;
+    const [latencyId] = known.find(([, p]) => p.id === "latency");
+    // The search for "Model" lists only Model.
+    const searched = known
+      .filter(([, p]) => p.id === "model")
+      .map(([value, p]) => ({ value, label: p.name, type: p.type }));
+    const map = queryTokenFieldMap(known, searched);
+    expect(map[latencyId]).toMatchObject({ label: "Latency", type: "number" });
+    expect(Object.values(map).map((field) => field.label)).toEqual(
+      expect.arrayContaining(["Model", "Latency"]),
+    );
   });
 });
 

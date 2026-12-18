@@ -172,6 +172,16 @@ def _shifted(window, compare):
     return window[0] - shift, window[1] - shift
 
 
+def _compare_scale(window, previous) -> float:
+    """The window's length over its compare window's: what a count of the
+    compare window is multiplied by to be set against the window's."""
+    if not previous:
+        return 1.0
+    length = (window[1] - window[0]).total_seconds()
+    before = (previous[1] - previous[0]).total_seconds()
+    return length / before if before > 0 and before > length else 1.0
+
+
 def _project_compare(mods, project, window, compare) -> tuple[str, tuple | None]:
     """The compare a project is read with, and its compared window (None for
     compare none). A release belongs to one project: any other project, or a
@@ -311,6 +321,9 @@ def _live_row(
             project, unit=unit, window=previous, unit_ids=previous_ids
         )
         previous_sessions = previous_facts.count()
+    # A compare longer than the window (the 30 days before a week) is set
+    # against it at the window's length; the rate keeps its own counts.
+    scale = _compare_scale(window, previous)
     previous_outcomes = (
         _outcomes(previous_facts)
         if previous_facts is not None
@@ -346,7 +359,9 @@ def _live_row(
             "matched": (not filters) or sessions > 0,
             "sessions": sessions,
             "sessions_all": sessions_all,
-            "previous_sessions": previous_sessions,
+            "previous_sessions": (
+                round(previous_sessions * scale) if scale != 1 else previous_sessions
+            ),
             "daily": _daily(facts, window[1]),
             "outcomes": outcomes,
             "measure": {

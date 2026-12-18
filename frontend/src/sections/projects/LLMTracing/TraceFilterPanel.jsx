@@ -1541,6 +1541,18 @@ const queryFieldOf = ([identity, p]) => {
   };
 };
 
+/**
+ * The Query tab's field map: every property a made token may name (read
+ * without the field search), then the search's own fields. A search that
+ * narrows the suggestions never drops a made token's field, so its label
+ * and its field stay as they were.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function queryTokenFieldMap(knownEntries, searchedFields) {
+  const fields = [...(knownEntries ?? []).map(queryFieldOf), ...searchedFields];
+  return Object.fromEntries(fields.map((field) => [field.value, field]));
+}
+
 export function buildQueryPropertyEntries(properties) {
   return {
     entries: (properties || []).map((property) => [
@@ -5812,13 +5824,10 @@ const TraceFilterPanel = ({
     queryUsesRetainedAttributePages,
     selectedQueryAttributeProperties,
   ]);
-  const queryFieldMap = useMemo(() => {
-    const fields = [
-      ...queryTokenEntries.map(queryFieldOf),
-      ...queryFilterFields,
-    ];
-    return Object.fromEntries(fields.map((f) => [f.value, f]));
-  }, [queryTokenEntries, queryFilterFields]);
+  const queryFieldMap = useMemo(
+    () => queryTokenFieldMap(queryTokenEntries, queryFilterFields),
+    [queryTokenEntries, queryFilterFields],
+  );
   const queryPropertyById = useMemo(
     () => Object.fromEntries([...queryTokenEntries, ...queryPropertyEntries]),
     [queryTokenEntries, queryPropertyEntries],
