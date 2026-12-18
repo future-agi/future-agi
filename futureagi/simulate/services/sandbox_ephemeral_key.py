@@ -29,6 +29,9 @@ _DEFAULT_SANDBOX_KEY_TTL_SECONDS = 7200
 _MIN_SANDBOX_KEY_TTL_SECONDS = 60
 _MAX_SANDBOX_KEY_TTL_SECONDS = 86400
 _DEFAULT_SANDBOX_KEY_MAX_SPEND_USD = 25.0
+_DEFAULT_SANDBOX_KEY_MAX_RPM = 120
+_DEFAULT_SANDBOX_KEY_MAX_TPM = 200_000
+_DEFAULT_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS = 16
 _CACHE_KEY_PREFIX = "simulate:sandbox_ephemeral_key:"
 _CHAT_REF_ALIAS_PREFIX = "chat-ref-"
 
@@ -259,6 +262,18 @@ def _clear_chat_ref_key_id(provider_ref: str, *, expected_key_id: str) -> None:
         )
 
 
+def _positive_int_setting(name: str, default: int, override: int | None = None) -> int:
+    if override is not None:
+        return max(1, int(override))
+    try:
+        from django.conf import settings
+
+        raw = getattr(settings, name, default)
+        return max(1, int(raw if raw is not None else default))
+    except Exception:
+        return default
+
+
 def issue_ephemeral_sandbox_key(
     *,
     run_id: str,
@@ -266,6 +281,10 @@ def issue_ephemeral_sandbox_key(
     ttl_seconds: int | None = None,
     max_spend_usd: float | None = None,
     extra_metadata: Mapping[str, str] | None = None,
+    organization_id: str | None = None,
+    max_rpm: int | None = None,
+    max_tpm: int | None = None,
+    max_concurrent_requests: int | None = None,
 ) -> EphemeralSandboxKey | None:
     """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
 
@@ -304,6 +323,17 @@ def issue_ephemeral_sandbox_key(
     # (keyscope): the key stops at spend_cap for its whole life. No "scopes"
     # entry: a scoped key could not reach /v1/messages, which the Claude
     # harness gateway (ALK_CLAUDE_GATEWAY_URL) calls with this key.
+    resolved_rpm = _positive_int_setting(
+        "AGENTCC_SANDBOX_KEY_MAX_RPM", _DEFAULT_SANDBOX_KEY_MAX_RPM, max_rpm
+    )
+    resolved_tpm = _positive_int_setting(
+        "AGENTCC_SANDBOX_KEY_MAX_TPM", _DEFAULT_SANDBOX_KEY_MAX_TPM, max_tpm
+    )
+    resolved_concurrent = _positive_int_setting(
+        "AGENTCC_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS",
+        _DEFAULT_SANDBOX_KEY_MAX_CONCURRENT_REQUESTS,
+        max_concurrent_requests,
+    )
     metadata = {
         "budget_limit_usd": f"{spend_cap:.2f}",
         "budget_period": "grant",
@@ -313,7 +343,13 @@ def issue_ephemeral_sandbox_key(
         "expires_at": expires_at.isoformat(),
         "ttl_seconds": str(clamped_ttl),
         "max_spend_usd": f"{spend_cap:.2f}",
+        "max_rpm": str(resolved_rpm),
+        "max_tpm": str(resolved_tpm),
+        "max_concurrent_requests": str(resolved_concurrent),
     }
+    org_str = str(organization_id or "").strip()
+    if org_str:
+        metadata["organization_id"] = org_str
     if extra_metadata:
         for k, v in extra_metadata.items():
             key_str = str(k or "").strip()
