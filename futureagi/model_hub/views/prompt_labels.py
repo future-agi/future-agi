@@ -18,24 +18,18 @@ from rest_framework.exceptions import (
 from rest_framework.permissions import IsAuthenticated
 
 from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
-from model_hub.models.prompt_label import (
-    LabelTypeChoices,
-    PromptLabel,
-    PromptLabelEventActorKind,
-)
+from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.serializers.contracts import MODEL_HUB_TEXT_ERROR_RESPONSES
 from model_hub.serializers.prompt_label import PromptLabelSerializer
 from model_hub.serializers.prompt_template import (
     PromptTemplateSerializer,
 )
-from model_hub.services.prompt_actor import NO_PERSON, acting_as, request_actor
 from model_hub.services.prompt_label import (
-    DeletedTarget,
     assign_labels_to_version,
+    label_assignments,
     label_event_actor_kind,
-    move_label,
-    remove_label,
+    record_label_changes,
 )
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.base_viewset import BaseModelViewSetMixin, limit_to_readable_workspace
@@ -188,14 +182,18 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "You don't have permission to modify this template"
             )
 
-        actor_kind = label_event_actor_kind(request)
-        actor = (
-            NO_PERSON
-            if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
-            else request_actor(request)
-        )
-        with acting_as(actor, actor_kind=actor_kind):
-            remove_label(version, label)
+        # Direct through-table delete so system labels (workspace=NULL) are not
+        # filtered out by the M2M manager
+        removed, _ = version.labels.through.objects.filter(
+            promptversion_id=version.id, promptlabel_id=label.id
+        ).delete()
+        if removed:
+            record_label_changes(
+                {(version.id, label.id)},
+                set(),
+                request.user,
+                label_event_actor_kind(request),
+            )
         return self.gm.success_response({"detail": "Label removed successfully"})
 
     @action(detail=False, methods=["post"], url_path="create-system-labels")
@@ -362,23 +360,28 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         ):
             return self.gm.bad_request("You don't have permission to use this label")
 
-        # One writer: the label leaves the version that held it and lands on the target, under the label's lock.
-        actor_kind = label_event_actor_kind(request)
-        actor = (
-            NO_PERSON
-            if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
-            else request_actor(request)
+        before = label_assignments(template.id, label_ids=[label_obj.id])
+        # Remove from other versions under same template (direct through-table delete
+        # so system labels with workspace=NULL are not filtered out by the M2M manager)
+        other_versions = PromptVersion.objects.filter(
+            original_template=template,
+            original_template__organization=getattr(request, "organization", None)
+            or request.user.organization,
+            labels__id=label_obj.id,
+            deleted=False,
+        ).exclude(id=target_version.id)
+        moved_from = list(other_versions.values_list("template_version", flat=True))
+        if moved_from:
+            target_version.labels.through.objects.filter(
+                promptversion_id__in=other_versions.values("id"),
+                promptlabel_id=label_obj.id,
+            ).delete()
+
+        target_version.labels.add(label_obj)
+        after = label_assignments(template.id, label_ids=[label_obj.id])
+        record_label_changes(
+            before, after, request.user, label_event_actor_kind(request)
         )
-        try:
-            with acting_as(actor, actor_kind=actor_kind):
-                changes = move_label(target_version, label_obj)
-        except DeletedTarget:  # the version or its prompt was deleted meanwhile
-            return self.gm.bad_request(
-                f"No version '{version}' found for template '{template_id}'"
-            )
-        moved_from = [
-            ch.from_version.template_version for ch in changes if ch.from_version
-        ]
 
         return self.gm.success_response(
             {
@@ -525,19 +528,12 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             label_ids = list(set(label_ids))
 
-            actor_kind = label_event_actor_kind(request)
-            actor = (
-                NO_PERSON
-                if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
-                else request_actor(request)
-            )
             assign_labels_to_version(
                 template_version_id,
                 label_ids,
                 request.user,
                 request.workspace,
-                actor=actor,
-                actor_kind=actor_kind,
+                actor_kind=label_event_actor_kind(request),
             )
 
             return self.gm.success_response("Labels assigned successfully")

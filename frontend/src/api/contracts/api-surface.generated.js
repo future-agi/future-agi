@@ -484,14 +484,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/model-hub/annotation-queues/{queue_id}/items/": ["get", "post"],
       "/model-hub/annotation-queues/{queue_id}/items/add-items/": ["post"],
-      "/model-hub/annotation-queues/{queue_id}/items/add-pairs/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/items/assign/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/items/bulk-remove/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/items/bulk-review/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/items/next-item/": ["get"],
-      "/model-hub/annotation-queues/{queue_id}/items/pairwise-results/": [
-        "get",
-      ],
       "/model-hub/annotation-queues/{queue_id}/items/{id}/": [
         "delete",
         "get",
@@ -521,9 +517,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["post"],
       "/model-hub/annotation-queues/{queue_id}/items/{id}/discussion/{thread_id}/resolve/":
         ["post"],
-      "/model-hub/annotation-queues/{queue_id}/items/{id}/pairwise/submit/": [
-        "post",
-      ],
       "/model-hub/annotation-queues/{queue_id}/items/{id}/release/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/items/{id}/review/": ["post"],
       "/model-hub/annotation-queues/{queue_id}/items/{id}/skip/": ["post"],
@@ -977,16 +970,6 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/model-hub/performance/report/{model_id}/{report_id}/": ["delete"],
       "/model-hub/performance/tag-distribution/{model_id}/": ["post"],
       "/model-hub/performance/{id}/": ["post"],
-      "/model-hub/projects/{project_id}/automation-rules/": ["get", "post"],
-      "/model-hub/projects/{project_id}/automation-rules/{id}/": [
-        "delete",
-        "get",
-        "patch",
-        "put",
-      ],
-      "/model-hub/projects/{project_id}/automation-rules/{id}/evaluate/": [
-        "post",
-      ],
       "/model-hub/prompt-base-templates/": ["get", "post"],
       "/model-hub/prompt-base-templates/get-all-categories/": ["get"],
       "/model-hub/prompt-base-templates/{id}/": [
@@ -3083,12 +3066,10 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/model-hub/annotation-queues/{queue_id}/items/": ["get", "post"],
   "/model-hub/annotation-queues/{queue_id}/items/add-items/": ["post"],
-  "/model-hub/annotation-queues/{queue_id}/items/add-pairs/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/items/assign/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/items/bulk-remove/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/items/bulk-review/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/items/next-item/": ["get"],
-  "/model-hub/annotation-queues/{queue_id}/items/pairwise-results/": ["get"],
   "/model-hub/annotation-queues/{queue_id}/items/{id}/": [
     "delete",
     "get",
@@ -3118,9 +3099,6 @@ export const API_SURFACE_PATHS = Object.freeze({
     ["post"],
   "/model-hub/annotation-queues/{queue_id}/items/{id}/discussion/{thread_id}/resolve/":
     ["post"],
-  "/model-hub/annotation-queues/{queue_id}/items/{id}/pairwise/submit/": [
-    "post",
-  ],
   "/model-hub/annotation-queues/{queue_id}/items/{id}/release/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/items/{id}/review/": ["post"],
   "/model-hub/annotation-queues/{queue_id}/items/{id}/skip/": ["post"],
@@ -3537,14 +3515,6 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/model-hub/performance/report/{model_id}/{report_id}/": ["delete"],
   "/model-hub/performance/tag-distribution/{model_id}/": ["post"],
   "/model-hub/performance/{id}/": ["post"],
-  "/model-hub/projects/{project_id}/automation-rules/": ["get", "post"],
-  "/model-hub/projects/{project_id}/automation-rules/{id}/": [
-    "delete",
-    "get",
-    "patch",
-    "put",
-  ],
-  "/model-hub/projects/{project_id}/automation-rules/{id}/evaluate/": ["post"],
   "/model-hub/prompt-base-templates/": ["get", "post"],
   "/model-hub/prompt-base-templates/get-all-categories/": ["get"],
   "/model-hub/prompt-base-templates/{id}/": ["delete", "get", "patch", "put"],

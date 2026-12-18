@@ -1596,25 +1596,6 @@ def sweep_stale_import_previews():
     return delete_stale_previews()
 
 
-@temporal_activity(max_retries=3, retry_delay=300, time_limit=1800, queue="default")
-def sweep_import_image_slots():
-    """Delete the stored objects and claims of imported image slots whose
-    dataset, row or column is gone (import_image_slots.sweep_orphaned_slots).
-    """
-    from model_hub.services.import_image_slots import (
-        SWEEP_FAILURES,
-        sweep_orphaned_slots,
-    )
-
-    totals = sweep_orphaned_slots()
-    failed = {r: n for r, n in totals["kept"].items() if r in SWEEP_FAILURES}
-    if failed:
-        # Everything else was swept; fail so the retry policy runs it again
-        # soon rather than at the next hourly run.
-        raise RuntimeError(f"import image slot sweep left claims: {failed}")
-    return totals
-
-
 def source_for(request, dataset_id, source_id=None):
     dataset = dataset_for(request, dataset_id)
     sources = DatasetImportSource.objects.filter(dataset=dataset)

@@ -84,7 +84,6 @@ import type {
   AddEvalConfigsResponseApi,
   AddItemsApi,
   AddObservationSpanAnnotationsApi,
-  AddPairsApi,
   AddRowsFromFileRequestApi,
   AddRunPromptApi,
   AddRunPromptColumnResponseApi,
@@ -1483,7 +1482,6 @@ import type {
   ModelHubAnnotationQueuesItemsList200,
   ModelHubAnnotationQueuesItemsListParams,
   ModelHubAnnotationQueuesItemsNextItemParams,
-  ModelHubAnnotationQueuesItemsPairwiseResultsParams,
   ModelHubAnnotationQueuesList200,
   ModelHubAnnotationQueuesListParams,
   ModelHubAnnotationTasksList200,
@@ -1569,8 +1567,6 @@ import type {
   ModelHubPaginatedResponseApi,
   ModelHubPerformanceCreate200,
   ModelHubPerformanceTagDistributionCreate200,
-  ModelHubProjectsAutomationRulesList200,
-  ModelHubProjectsAutomationRulesListParams,
   ModelHubPromptBaseTemplatesGetAllCategories200,
   ModelHubPromptBaseTemplatesGetAllCategoriesParams,
   ModelHubPromptBaseTemplatesList200,
@@ -1827,7 +1823,6 @@ import type {
   ProductListApi,
   ProductionProjectConflictResponseApi,
   ProjectApi,
-  ProjectAutomationRuleApi,
   ProjectDetailResponseApi,
   ProjectGraphDataResponseApi,
   ProjectIdListResponseApi,
@@ -1869,7 +1864,6 @@ import type {
   PythonCodeColumnRequestApi,
   QueueAddItemsResponseApi,
   QueueAddLabelResponseApi,
-  QueueAddPairsResponseApi,
   QueueAgreementResponseApi,
   QueueAnalyticsResponseApi,
   QueueAnnotateDetailResponseApi,
@@ -1894,7 +1888,6 @@ import type {
   QueueLabelRequestApi,
   QueueNavigationResponseApi,
   QueueNextItemResponseApi,
-  QueuePairwiseResultsResponseApi,
   QueueProgressResponseApi,
   QueueReleaseReservationResponseApi,
   QueueRemoveLabelResponseApi,
@@ -1904,7 +1897,6 @@ import type {
   QueueStatusRequestApi,
   QueueStatusResponseApi,
   QueueSubmitAnnotationsResponseApi,
-  QueueSubmitPairwiseResponseApi,
   QuickAnalysisApi,
   QuickAnalysisResponseApi,
   QuickTestRequestApi,
@@ -2552,7 +2544,6 @@ import type {
   StripeWebhookRequestApi,
   StripeWebhookResponseApi,
   SubmitAnnotationsApi,
-  SubmitPairwiseApi,
   SubscriptionPlansResponseApi,
   SubscriptionStatusResponseApi,
   SuiteScheduleApi,
@@ -38137,85 +38128,6 @@ export const modelHubAnnotationQueuesItemsAddItems = async (
   );
 };
 
-export type modelHubAnnotationQueuesItemsAddPairsResponse200 = {
-  data: QueueAddPairsResponseApi;
-  status: 200;
-};
-
-export type modelHubAnnotationQueuesItemsAddPairsResponse400 = {
-  data: ApiTextErrorResponseApi;
-  status: 400;
-};
-
-export type modelHubAnnotationQueuesItemsAddPairsResponse403 = {
-  data: ApiTextErrorResponseApi;
-  status: 403;
-};
-
-export type modelHubAnnotationQueuesItemsAddPairsResponse404 = {
-  data: ApiTextErrorResponseApi;
-  status: 404;
-};
-
-export type modelHubAnnotationQueuesItemsAddPairsResponse409 = {
-  data: ApiTextErrorResponseApi;
-  status: 409;
-};
-
-export type modelHubAnnotationQueuesItemsAddPairsResponse500 = {
-  data: ApiTextErrorResponseApi;
-  status: 500;
-};
-
-export type modelHubAnnotationQueuesItemsAddPairsResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
-};
-
-export type modelHubAnnotationQueuesItemsAddPairsResponseSuccess =
-  modelHubAnnotationQueuesItemsAddPairsResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubAnnotationQueuesItemsAddPairsResponseError = (
-  | modelHubAnnotationQueuesItemsAddPairsResponse400
-  | modelHubAnnotationQueuesItemsAddPairsResponse403
-  | modelHubAnnotationQueuesItemsAddPairsResponse404
-  | modelHubAnnotationQueuesItemsAddPairsResponse409
-  | modelHubAnnotationQueuesItemsAddPairsResponse500
-  | modelHubAnnotationQueuesItemsAddPairsResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type modelHubAnnotationQueuesItemsAddPairsResponse =
-  | modelHubAnnotationQueuesItemsAddPairsResponseSuccess
-  | modelHubAnnotationQueuesItemsAddPairsResponseError;
-
-export const getModelHubAnnotationQueuesItemsAddPairsUrl = (
-  queueId: string,
-) => {
-  return `/model-hub/annotation-queues/${queueId}/items/add-pairs/`;
-};
-
-/**
- * Add ordered pairs atomically, validating both sources in this tenant.
- */
-export const modelHubAnnotationQueuesItemsAddPairs = async (
-  queueId: string,
-  addPairsApi: AddPairsApi,
-  options?: RequestInit,
-): Promise<modelHubAnnotationQueuesItemsAddPairsResponse> => {
-  return apiMutator<modelHubAnnotationQueuesItemsAddPairsResponse>(
-    getModelHubAnnotationQueuesItemsAddPairsUrl(queueId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(addPairsApi),
-    },
-  );
-};
-
 export type modelHubAnnotationQueuesItemsAssignItemsResponse200 = {
   data: QueueAssignItemsResponseApi;
   status: 200;
@@ -38543,100 +38455,6 @@ export const modelHubAnnotationQueuesItemsNextItem = async (
 ): Promise<modelHubAnnotationQueuesItemsNextItemResponse> => {
   return apiMutator<modelHubAnnotationQueuesItemsNextItemResponse>(
     getModelHubAnnotationQueuesItemsNextItemUrl(queueId, params),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponse200 = {
-  data: QueuePairwiseResultsResponseApi;
-  status: 200;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponse400 = {
-  data: ApiTextErrorResponseApi;
-  status: 400;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponse403 = {
-  data: ApiTextErrorResponseApi;
-  status: 403;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponse404 = {
-  data: ApiTextErrorResponseApi;
-  status: 404;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponse409 = {
-  data: ApiTextErrorResponseApi;
-  status: 409;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponse500 = {
-  data: ApiTextErrorResponseApi;
-  status: 500;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponseSuccess =
-  modelHubAnnotationQueuesItemsPairwiseResultsResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponseError = (
-  | modelHubAnnotationQueuesItemsPairwiseResultsResponse400
-  | modelHubAnnotationQueuesItemsPairwiseResultsResponse403
-  | modelHubAnnotationQueuesItemsPairwiseResultsResponse404
-  | modelHubAnnotationQueuesItemsPairwiseResultsResponse409
-  | modelHubAnnotationQueuesItemsPairwiseResultsResponse500
-  | modelHubAnnotationQueuesItemsPairwiseResultsResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseResultsResponse =
-  | modelHubAnnotationQueuesItemsPairwiseResultsResponseSuccess
-  | modelHubAnnotationQueuesItemsPairwiseResultsResponseError;
-
-export const getModelHubAnnotationQueuesItemsPairwiseResultsUrl = (
-  queueId: string,
-  params?: ModelHubAnnotationQueuesItemsPairwiseResultsParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/model-hub/annotation-queues/${queueId}/items/pairwise-results/?${stringifiedParams}`
-    : `/model-hub/annotation-queues/${queueId}/items/pairwise-results/`;
-};
-
-/**
- * Win rates are vote shares, including ties in the denominator (0..1).
- */
-export const modelHubAnnotationQueuesItemsPairwiseResults = async (
-  queueId: string,
-  params?: ModelHubAnnotationQueuesItemsPairwiseResultsParams,
-  options?: RequestInit,
-): Promise<modelHubAnnotationQueuesItemsPairwiseResultsResponse> => {
-  return apiMutator<modelHubAnnotationQueuesItemsPairwiseResultsResponse>(
-    getModelHubAnnotationQueuesItemsPairwiseResultsUrl(queueId, params),
     {
       ...options,
       method: "GET",
@@ -39853,85 +39671,6 @@ export const modelHubAnnotationQueuesItemsDiscussionResolveDiscussionThread =
       },
     );
   };
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse200 = {
-  data: QueueSubmitPairwiseResponseApi;
-  status: 200;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse400 = {
-  data: ApiTextErrorResponseApi;
-  status: 400;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse403 = {
-  data: ApiTextErrorResponseApi;
-  status: 403;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse404 = {
-  data: ApiTextErrorResponseApi;
-  status: 404;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse409 = {
-  data: ApiTextErrorResponseApi;
-  status: 409;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse500 = {
-  data: ApiTextErrorResponseApi;
-  status: 500;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseDefault =
-  {
-    data: ManagementAPIErrorResponseApi;
-    status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
-  };
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseSuccess =
-  modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseError = (
-  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse400
-  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse403
-  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse404
-  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse409
-  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse500
-  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse =
-  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseSuccess
-  | modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponseError;
-
-export const getModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseUrl = (
-  queueId: string,
-  id: string,
-) => {
-  return `/model-hub/annotation-queues/${queueId}/items/${id}/pairwise/submit/`;
-};
-
-export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwise = async (
-  queueId: string,
-  id: string,
-  submitPairwiseApi: SubmitPairwiseApi,
-  options?: RequestInit,
-): Promise<modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse> => {
-  return apiMutator<modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse>(
-    getModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseUrl(queueId, id),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(submitPairwiseApi),
-    },
-  );
-};
 
 export type modelHubAnnotationQueuesItemsReleaseReservationResponse200 = {
   data: QueueReleaseReservationResponseApi;
@@ -73445,340 +73184,6 @@ export const modelHubPerformanceCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(performanceQueryRequestApi),
-    },
-  );
-};
-
-export type modelHubProjectsAutomationRulesListResponse200 = {
-  data: ModelHubProjectsAutomationRulesList200;
-  status: 200;
-};
-
-export type modelHubProjectsAutomationRulesListResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
-};
-
-export type modelHubProjectsAutomationRulesListResponseSuccess =
-  modelHubProjectsAutomationRulesListResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubProjectsAutomationRulesListResponseError =
-  modelHubProjectsAutomationRulesListResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type modelHubProjectsAutomationRulesListResponse =
-  | modelHubProjectsAutomationRulesListResponseSuccess
-  | modelHubProjectsAutomationRulesListResponseError;
-
-export const getModelHubProjectsAutomationRulesListUrl = (
-  projectId: string,
-  params?: ModelHubProjectsAutomationRulesListParams,
-) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-    if (Array.isArray(value)) {
-      value
-        .filter((item) => item !== undefined && item !== null)
-        .forEach((item) => normalizedParams.append(key, item.toString()));
-    } else if (value !== undefined && value !== null) {
-      normalizedParams.append(key, value.toString());
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0
-    ? `/model-hub/projects/${projectId}/automation-rules/?${stringifiedParams}`
-    : `/model-hub/projects/${projectId}/automation-rules/`;
-};
-
-export const modelHubProjectsAutomationRulesList = async (
-  projectId: string,
-  params?: ModelHubProjectsAutomationRulesListParams,
-  options?: RequestInit,
-): Promise<modelHubProjectsAutomationRulesListResponse> => {
-  return apiMutator<modelHubProjectsAutomationRulesListResponse>(
-    getModelHubProjectsAutomationRulesListUrl(projectId, params),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
-export type modelHubProjectsAutomationRulesCreateResponse201 = {
-  data: ProjectAutomationRuleApi;
-  status: 201;
-};
-
-export type modelHubProjectsAutomationRulesCreateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
-};
-
-export type modelHubProjectsAutomationRulesCreateResponseSuccess =
-  modelHubProjectsAutomationRulesCreateResponse201 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubProjectsAutomationRulesCreateResponseError =
-  modelHubProjectsAutomationRulesCreateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type modelHubProjectsAutomationRulesCreateResponse =
-  | modelHubProjectsAutomationRulesCreateResponseSuccess
-  | modelHubProjectsAutomationRulesCreateResponseError;
-
-export const getModelHubProjectsAutomationRulesCreateUrl = (
-  projectId: string,
-) => {
-  return `/model-hub/projects/${projectId}/automation-rules/`;
-};
-
-export const modelHubProjectsAutomationRulesCreate = async (
-  projectId: string,
-  projectAutomationRuleApi: NonReadonly<ProjectAutomationRuleApi>,
-  options?: RequestInit,
-): Promise<modelHubProjectsAutomationRulesCreateResponse> => {
-  return apiMutator<modelHubProjectsAutomationRulesCreateResponse>(
-    getModelHubProjectsAutomationRulesCreateUrl(projectId),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(projectAutomationRuleApi),
-    },
-  );
-};
-
-export type modelHubProjectsAutomationRulesReadResponse200 = {
-  data: ProjectAutomationRuleApi;
-  status: 200;
-};
-
-export type modelHubProjectsAutomationRulesReadResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
-};
-
-export type modelHubProjectsAutomationRulesReadResponseSuccess =
-  modelHubProjectsAutomationRulesReadResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubProjectsAutomationRulesReadResponseError =
-  modelHubProjectsAutomationRulesReadResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type modelHubProjectsAutomationRulesReadResponse =
-  | modelHubProjectsAutomationRulesReadResponseSuccess
-  | modelHubProjectsAutomationRulesReadResponseError;
-
-export const getModelHubProjectsAutomationRulesReadUrl = (
-  projectId: string,
-  id: string,
-) => {
-  return `/model-hub/projects/${projectId}/automation-rules/${id}/`;
-};
-
-export const modelHubProjectsAutomationRulesRead = async (
-  projectId: string,
-  id: string,
-  options?: RequestInit,
-): Promise<modelHubProjectsAutomationRulesReadResponse> => {
-  return apiMutator<modelHubProjectsAutomationRulesReadResponse>(
-    getModelHubProjectsAutomationRulesReadUrl(projectId, id),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
-export type modelHubProjectsAutomationRulesUpdateResponse200 = {
-  data: ProjectAutomationRuleApi;
-  status: 200;
-};
-
-export type modelHubProjectsAutomationRulesUpdateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
-};
-
-export type modelHubProjectsAutomationRulesUpdateResponseSuccess =
-  modelHubProjectsAutomationRulesUpdateResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubProjectsAutomationRulesUpdateResponseError =
-  modelHubProjectsAutomationRulesUpdateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type modelHubProjectsAutomationRulesUpdateResponse =
-  | modelHubProjectsAutomationRulesUpdateResponseSuccess
-  | modelHubProjectsAutomationRulesUpdateResponseError;
-
-export const getModelHubProjectsAutomationRulesUpdateUrl = (
-  projectId: string,
-  id: string,
-) => {
-  return `/model-hub/projects/${projectId}/automation-rules/${id}/`;
-};
-
-export const modelHubProjectsAutomationRulesUpdate = async (
-  projectId: string,
-  id: string,
-  projectAutomationRuleApi: NonReadonly<ProjectAutomationRuleApi>,
-  options?: RequestInit,
-): Promise<modelHubProjectsAutomationRulesUpdateResponse> => {
-  return apiMutator<modelHubProjectsAutomationRulesUpdateResponse>(
-    getModelHubProjectsAutomationRulesUpdateUrl(projectId, id),
-    {
-      ...options,
-      method: "PUT",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(projectAutomationRuleApi),
-    },
-  );
-};
-
-export type modelHubProjectsAutomationRulesPartialUpdateResponse200 = {
-  data: ProjectAutomationRuleApi;
-  status: 200;
-};
-
-export type modelHubProjectsAutomationRulesPartialUpdateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
-};
-
-export type modelHubProjectsAutomationRulesPartialUpdateResponseSuccess =
-  modelHubProjectsAutomationRulesPartialUpdateResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubProjectsAutomationRulesPartialUpdateResponseError =
-  modelHubProjectsAutomationRulesPartialUpdateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type modelHubProjectsAutomationRulesPartialUpdateResponse =
-  | modelHubProjectsAutomationRulesPartialUpdateResponseSuccess
-  | modelHubProjectsAutomationRulesPartialUpdateResponseError;
-
-export const getModelHubProjectsAutomationRulesPartialUpdateUrl = (
-  projectId: string,
-  id: string,
-) => {
-  return `/model-hub/projects/${projectId}/automation-rules/${id}/`;
-};
-
-export const modelHubProjectsAutomationRulesPartialUpdate = async (
-  projectId: string,
-  id: string,
-  projectAutomationRuleApi: NonReadonly<ProjectAutomationRuleApi>,
-  options?: RequestInit,
-): Promise<modelHubProjectsAutomationRulesPartialUpdateResponse> => {
-  return apiMutator<modelHubProjectsAutomationRulesPartialUpdateResponse>(
-    getModelHubProjectsAutomationRulesPartialUpdateUrl(projectId, id),
-    {
-      ...options,
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(projectAutomationRuleApi),
-    },
-  );
-};
-
-export type modelHubProjectsAutomationRulesDeleteResponse204 = {
-  data: void;
-  status: 204;
-};
-
-export type modelHubProjectsAutomationRulesDeleteResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204>;
-};
-
-export type modelHubProjectsAutomationRulesDeleteResponseSuccess =
-  modelHubProjectsAutomationRulesDeleteResponse204 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubProjectsAutomationRulesDeleteResponseError =
-  modelHubProjectsAutomationRulesDeleteResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type modelHubProjectsAutomationRulesDeleteResponse =
-  | modelHubProjectsAutomationRulesDeleteResponseSuccess
-  | modelHubProjectsAutomationRulesDeleteResponseError;
-
-export const getModelHubProjectsAutomationRulesDeleteUrl = (
-  projectId: string,
-  id: string,
-) => {
-  return `/model-hub/projects/${projectId}/automation-rules/${id}/`;
-};
-
-export const modelHubProjectsAutomationRulesDelete = async (
-  projectId: string,
-  id: string,
-  options?: RequestInit,
-): Promise<modelHubProjectsAutomationRulesDeleteResponse> => {
-  return apiMutator<modelHubProjectsAutomationRulesDeleteResponse>(
-    getModelHubProjectsAutomationRulesDeleteUrl(projectId, id),
-    {
-      ...options,
-      method: "DELETE",
-    },
-  );
-};
-
-export type modelHubProjectsAutomationRulesEvaluateResponse201 = {
-  data: ProjectAutomationRuleApi;
-  status: 201;
-};
-
-export type modelHubProjectsAutomationRulesEvaluateResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201>;
-};
-
-export type modelHubProjectsAutomationRulesEvaluateResponseSuccess =
-  modelHubProjectsAutomationRulesEvaluateResponse201 & {
-    headers: ApiResponseHeaders;
-  };
-export type modelHubProjectsAutomationRulesEvaluateResponseError =
-  modelHubProjectsAutomationRulesEvaluateResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
-
-export type modelHubProjectsAutomationRulesEvaluateResponse =
-  | modelHubProjectsAutomationRulesEvaluateResponseSuccess
-  | modelHubProjectsAutomationRulesEvaluateResponseError;
-
-export const getModelHubProjectsAutomationRulesEvaluateUrl = (
-  projectId: string,
-  id: string,
-) => {
-  return `/model-hub/projects/${projectId}/automation-rules/${id}/evaluate/`;
-};
-
-export const modelHubProjectsAutomationRulesEvaluate = async (
-  projectId: string,
-  id: string,
-  projectAutomationRuleApi: NonReadonly<ProjectAutomationRuleApi>,
-  options?: RequestInit,
-): Promise<modelHubProjectsAutomationRulesEvaluateResponse> => {
-  return apiMutator<modelHubProjectsAutomationRulesEvaluateResponse>(
-    getModelHubProjectsAutomationRulesEvaluateUrl(projectId, id),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(projectAutomationRuleApi),
     },
   );
 };

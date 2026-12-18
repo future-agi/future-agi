@@ -23,6 +23,7 @@ from agentic_eval.core.utils.functions import (
     eval_instruction_process_data_format,
     get_qualitative_eval_parameter_prompt_v2,
 )
+from agentic_eval.core.utils.model_config import ModelConfigs
 from model_hub.models.ai_model import AIModel, CriteriaCache
 from model_hub.models.conversations import Conversation, Node
 from model_hub.models.metric import Metric, add_unique_tags
@@ -40,9 +41,7 @@ EVAL_PROCESS_WORKER_COUNT = 10
 # from ee.agenthub.prompt_template_agent.eval_prompt_template import EvalPromptTemplateLLM
 
 
-def create_criteria_text_prompt(
-    text_prompt, llm=None, *, organization=None, workspace=None
-):
+def create_criteria_text_prompt(text_prompt, llm=None):
     # Check if the criteria_breakdown is already cached
     try:
         cached_criteria = CriteriaCache.objects.filter(text_prompt=text_prompt).first()
@@ -50,19 +49,13 @@ def create_criteria_text_prompt(
     except Exception as e:
         logger.error(f"{e} *****e*****")
 
-    # A caller that already holds its run's client (the Prompt Template
-    # optimizer) passes it as ``llm``, and the call runs on that client's
-    # route. Without one, the criteria helper's own platform model, as before.
-    if llm is None:
-        from agentic_eval.core.llm.platform_model import PlatformFeature
-        from model_hub.services.model_route import platform_llm
-
-        llm = platform_llm(
-            PlatformFeature.CRITERIA_HELPER,
-            organization=organization,
-            workspace=workspace,
-            llm_class=LLM,
-        )
+    _cfg = ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN
+    llm = LLM(
+        model_name=_cfg.model_name,
+        temperature=_cfg.temperature,
+        max_tokens=_cfg.max_tokens,
+        provider=_cfg.provider,
+    )
     try:
         output_eval_prompt = get_qualitative_eval_parameter_prompt_v2(llm, text_prompt)
         output_eval_prompt = json.loads(output_eval_prompt)
@@ -82,14 +75,7 @@ def create_criteria_text_prompt(
 
 
 def create_criteria(metric):
-    # One key: the criteria helper's LLM runs for the metric's organization
-    # and workspace (Metric.model is an AIModel, which carries both).
-    ai_model = metric.model
-    criteria_breakdown = create_criteria_text_prompt(
-        metric.text_prompt,
-        organization=ai_model.organization if ai_model is not None else None,
-        workspace=ai_model.workspace if ai_model is not None else None,
-    )
+    criteria_breakdown = create_criteria_text_prompt(metric.text_prompt)
 
     metric.criteria_breakdown = criteria_breakdown
     metric.save()
