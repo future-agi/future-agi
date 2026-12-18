@@ -32,9 +32,9 @@ from typing import cast
 
 import structlog
 from django.core.cache import cache
-from django.db.models import Case, CharField, Count, FloatField, Func, When
-from django.db.models.fields.json import KeyTextTransform, KeyTransform
-from django.db.models.functions import Cast
+from django.db import connections
+from django.db.models import CharField, F, Func
+from django.db.models.fields.json import HasKey, KeyTextTransform, KeyTransform
 
 from tracer.models.topics import Topic
 from tracer.services.topics import measures, split, stats, store
@@ -768,57 +768,86 @@ def count_units(project, config, window, unit_ids) -> int:
     return count
 
 
-def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, int]:
+def value_counts(project, config, window, unit_ids, keys) -> tuple[dict, int]:
+    """For each key, the window's units by the text stored under it (as
+    ``->>`` reads it), the numbers among them and the units without the key;
+    and every unit in the window. One read of the facts for every key: each
+    unit is counted once per key (``value_totals`` reads these)."""
+    facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
+    keys = list(dict.fromkeys(keys))
+    found: dict = {
+        key: {"text": Counter(), "numbers": Counter(), "unset": 0} for key in keys
+    }
+    if not keys:
+        return found, facts.count()
+    columns: dict = {}
+    for i, key in enumerate(keys):
+        columns[f"t{i}"] = KeyTextTransform(key, "attrs")
+        columns[f"y{i}"] = Func(
+            KeyTransform(key, "attrs"),
+            function="jsonb_typeof",
+            output_field=CharField(),
+        )
+        columns[f"h{i}"] = HasKey(F("attrs"), key)
+    inner = facts.order_by().values(**columns)
+    inner_sql, params = inner.query.sql_with_params()
+    values_sql = ", ".join(
+        f'({i}, u."t{i}", u."y{i}", u."h{i}")' for i in range(len(keys))
+    )
+    sql = (
+        f"SELECT kv.i, kv.t, kv.y, kv.h, COUNT(*) FROM ({inner_sql}) AS u "
+        f"CROSS JOIN LATERAL (VALUES {values_sql}) AS kv(i, t, y, h) "
+        "GROUP BY 1, 2, 3, 4"
+    )
+    with connections[inner.db].cursor() as cursor:
+        cursor.execute(sql, params)
+        rows = cursor.fetchall()
+    total = 0
+    for i, text, kind, has, n in rows:
+        entry = found[keys[i]]
+        if i == 0:
+            total += n
+        if not has:
+            entry["unset"] += n
+        if text is not None:
+            entry["text"][text] += n
+            if kind == "number":
+                # The float ::double precision reads from the same text.
+                entry["numbers"][float(text)] += n
+    return found, total
+
+
+def value_totals(
+    project, config, window, unit_ids, prop, res, counts=None
+) -> tuple[dict, int]:
     """Units per group across every topic, for the falls-short ratio: a
     grouped count on the attribute; number groups count their cut. Other is
-    what is left after the listed groups and the unset ones."""
-    facts = store.facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
-    total = facts.count()
+    what is left after the listed groups and the unset ones. ``counts``:
+    ``value_counts`` already read for the key."""
     key = prop["key"]
+    if counts is None:
+        counts = value_counts(project, config, window, unit_ids, [key])
+    found, total = counts
+    entry = found[key]
     values = res.get("values") or []
     totals: dict = {}
     bucketed = (res.get("property") or {}).get("kind") == "buckets"
     if bucketed:
-        typed = facts.annotate(
-            hurt_type=Func(
-                KeyTransform(key, "attrs"),
-                function="jsonb_typeof",
-                output_field=CharField(),
-            )
-        ).annotate(
-            hurt_num=Case(
-                When(
-                    hurt_type="number",
-                    then=Cast(KeyTextTransform(key, "attrs"), FloatField()),
-                ),
-                default=None,
-                output_field=FloatField(),
-            )
-        )
         for val in values:
             cut = val.get("cut") or {}
             if val.get("is_other") or val.get("is_unset") or not cut:
                 continue
-            group = typed.filter(hurt_num__isnull=False)
-            if cut.get("lo") is not None:
-                group = group.filter(hurt_num__gte=cut["lo"])
-            if cut.get("hi") is not None:
-                group = group.filter(hurt_num__lt=cut["hi"])
-            totals[vkey(val.get("v"))] = group.count()
+            lo, hi = cut.get("lo"), cut.get("hi")
+            totals[vkey(val.get("v"))] = sum(
+                n
+                for number, n in entry["numbers"].items()
+                if (lo is None or number >= lo) and (hi is None or number < hi)
+            )
     else:
-        counts: dict[str | None, int] = {}
-        rows = (
-            facts.order_by()
-            .annotate(hurt_val=KeyTextTransform(key, "attrs"))
-            .values("hurt_val")
-        )
-        for row in rows.annotate(n=Count("id")):
-            if row["hurt_val"] is not None:
-                counts[str(row["hurt_val"])] = row["n"]
         for val in values:
             if not (val.get("is_other") or val.get("is_unset")):
-                totals[vkey(val.get("v"))] = counts.get(vkey(val.get("v")), 0)
-    unset = facts.exclude(attrs__has_key=key).count()
+                totals[vkey(val.get("v"))] = entry["text"].get(vkey(val.get("v")), 0)
+    unset = entry["unset"]
     listed = sum(totals.values())
     for val in values:
         if val.get("is_unset"):
@@ -1068,6 +1097,7 @@ def _compute(
         )
 
     candidates: list[dict] = []
+    pending: list[tuple[dict, dict]] = []
     results: dict = {}
     checked = 0
     # One read of the units for every attribute; each is then grouped in
@@ -1141,10 +1171,20 @@ def _compute(
             if not (v.get("is_other") or v.get("is_unset"))
         )
         if short:
-            totals, total = value_totals(project, config, window, unit_ids, prop, res)
-            candidates.extend(short_candidates(res, prop, names, totals, total))
+            # Each group's units across every topic are counted once for all
+            # of them, below.
+            pending.append((prop, res))
         else:
             candidates.extend(want_candidates(res, prop, names, hib=hib))
+    if pending:
+        counts = value_counts(
+            project, config, window, unit_ids, [prop["key"] for prop, _ in pending]
+        )
+        for prop, res in pending:
+            totals, total = value_totals(
+                project, config, window, unit_ids, prop, res, counts=counts
+            )
+            candidates.extend(short_candidates(res, prop, names, totals, total))
 
     items = rank(candidates, locked=locked, short=short)
     weak = not items
