@@ -237,6 +237,7 @@ from model_hub.serializers.develop_dataset_contracts import (
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from model_hub.serializers.eval_runner import UserEvalSerializer
 from model_hub.serializers.experiments import DerivedDatasetSerializer
+from model_hub.services import eval_template_audit
 from model_hub.services.bounded_dataset_read import (
     DATASET_ROW_ADJACENCY_MAX_ROWS,
     BoundedDatasetPageDepthExceeded,
@@ -246,6 +247,7 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_page,
     assert_bounded_projection,
 )
+from model_hub.services.dataset_quick_tests import without_quick_tests
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
     DatasetTableCursorError,
@@ -268,6 +270,7 @@ from model_hub.services.derived_variable_service import (
     rename_derived_variables_for_column,
     rename_derived_variables_in_run_prompter,
 )
+from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.tasks.develop_dataset import ingest_files_to_s3, remove_kb_files
 from model_hub.types import ConversionResult
 from model_hub.utils.annotation_queue_helpers import (
@@ -305,6 +308,7 @@ from model_hub.utils.eval_list import (
     ERRORED_EVAL_COLUMN_STATUSES,
     get_errored_eval_cell_counts,
     grid_eval_column_status,
+    instance_description_from_config,
 )
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
@@ -445,6 +449,26 @@ def _cached_comparison_matches_selection(
         and [str(ds_id) for ds_id in stored_ids] == requested_ids
         and metadata.get("base_column_name") == base_column_name
     )
+
+
+def _with_legacy_sdk_aliases(item):
+    """Add the camelCase keys read by already released SDKs."""
+    aliased = {**item, "datasetId": item["dataset_id"]}
+    if "model_type" in item:
+        aliased["modelType"] = item["model_type"]
+    return aliased
+
+
+def _dataset_list_extras(dataset):
+    """The additive list fields: the task-suite environment and the kind."""
+    config = dataset.dataset_config
+    metadata = dataset.metadata
+    environment = config.get("environment") if isinstance(config, dict) else None
+    kind = metadata.get("kind") if isinstance(metadata, dict) else None
+    return {
+        "environment": environment if isinstance(environment, dict) else None,
+        "kind": kind if isinstance(kind, str) and kind else "rows",
+    }
 
 
 def _request_dataset_queryset(request):
@@ -1015,26 +1039,17 @@ def _prepare_compare_dataset_impl(
 
                 last_index_processed = index
 
-        leftover_compare_json = None
-        if last_index_processed and last_index_processed != index:
-            leftover_compare_json = {
-                "column_config": column_config,
-                "table": table[last_index_processed:],
+        leftover = table[last_index_processed or 0 :]
+        leftover_compare_json = {
+            "column_config": column_config,
+            "table": leftover,
+        }
+        rowid_in_file.update(
+            {
+                str(table["row_id"]): f"page_{index // 10 + 1}"
+                for table in leftover_compare_json["table"]
             }
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
-        else:
-            leftover_compare_json = {"column_config": column_config, "table": table}
-            rowid_in_file.update(
-                {
-                    str(table["row_id"]): f"page_{index // 10 + 1}"
-                    for table in leftover_compare_json["table"]
-                }
-            )
+        )
 
         if leftover_compare_json:
             upload_compare_json_to_s3(
@@ -3749,6 +3764,7 @@ class GetDatasetTableView(APIView):
                 "synthetic_dataset": (
                     True if dataset.synthetic_dataset_config else False
                 ),
+                "failure_reason": dataset.failure_reason or None,
                 "is_processing_data": is_processing_data,
             }
             if not snapshot_bound:
@@ -4891,18 +4907,22 @@ class GetDatasetsNamesView(APIView):
 
             # Format response
             datasets.extend(
-                {
-                    "dataset_id": str(dataset.id),
-                    "name": dataset.name,
-                    "model_type": dataset.model_type,
-                    "row_count": dataset.row_count,
-                }
+                _with_legacy_sdk_aliases(
+                    {
+                        "dataset_id": str(dataset.id),
+                        "name": dataset.name,
+                        "model_type": dataset.model_type,
+                        "row_count": dataset.row_count,
+                        **_dataset_list_extras(dataset),
+                    }
+                )
                 for dataset in annotated_datasets
             )
 
             if include_experiments:
-                experiments = ExperimentsTable.objects.filter(
-                    dataset__in=queryset, deleted=False
+                # A quick test's hidden host is in no list, this picker included.
+                experiments = without_quick_tests(
+                    ExperimentsTable.objects.filter(dataset__in=queryset, deleted=False)
                 ).prefetch_related(
                     Prefetch(
                         "experiments_datasets",
@@ -4924,7 +4944,9 @@ class GetDatasetsNamesView(APIView):
                         unique_datasets.append(dataset)
 
                 datasets.extend(
-                    {"dataset_id": str(dataset.id), "name": dataset.name}
+                    _with_legacy_sdk_aliases(
+                        {"dataset_id": str(dataset.id), "name": dataset.name}
+                    )
                     for dataset in unique_datasets
                 )
 
@@ -8535,6 +8557,8 @@ class GetEvalsListView(APIView):
                 deleted=False,
                 visible_ui=True,
             )
+            # Decision trees run through their own routes, not dataset columns.
+            .exclude(eval_type="dag")
             # Prefetch the relations get_created_by_name() walks so it reads
             # from memory instead of issuing a query per template (N+1 on
             # model_hub_evaluator, model_hub_eval_template_version and
@@ -8621,7 +8645,7 @@ class GetEvalsListView(APIView):
     ):
         eval_templates = EvalTemplate.objects.filter(
             organization=organization, deleted=False, visible_ui=True
-        )
+        ).exclude(eval_type="dag")
         if search_text:
             from model_hub.utils.eval_list import normalize_search_for_name
 
@@ -8978,8 +9002,6 @@ class GetEvalStructureView(APIView):
         final_mapping = {}
         for key in template.config.get("required_keys", []):
             final_mapping[key] = eval.config.get("mapping", {}).get(key, "")
-
-        from model_hub.utils.eval_list import instance_description_from_config
 
         eval_data = {
             "id": str(eval.id),
@@ -9367,9 +9389,18 @@ class DeleteTemplateEvalsView(APIView):
                     "Only organization Admins and Owners may delete organization-level evaluation templates"
                 )
 
-            eval_template.deleted = True
-            eval_template.deleted_at = timezone.now()
-            eval_template.save(update_fields=["deleted", "deleted_at"])
+            with transaction.atomic():
+                eval_template.deleted = True
+                eval_template.deleted_at = timezone.now()
+                eval_template.save(update_fields=["deleted", "deleted_at"])
+                audit_eval_template_change(
+                    request,
+                    eval_template,
+                    eval_template_audit.DELETED,
+                    organization=_request_organization(request),
+                    route="dataset-template-delete",
+                    related_ids={"dataset_id": dataset.id},
+                )
             return self._gm.success_response("Eval deleted successfully")
 
         except Http404:
@@ -9550,6 +9581,17 @@ class EditAndRunUserEvalView(APIView):
                                 )
                     new_template.config = new_config
                     new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=new_template.organization,
+                        route="dataset-edit-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "dataset_id": eval_metric.dataset_id,
+                        },
+                    )
                     # Assign the full object (not just _id) so the FK cache
                     # reflects the new template when maybe_pin_new_version
                     # reads eval_metric.template.owner below.
@@ -10022,7 +10064,19 @@ class AddUserEvalView(CreateAPIView):
                                     value
                                 )
                     new_template.config = new_config
-                    new_template.save()
+                    with transaction.atomic():
+                        new_template.save()
+                        audit_eval_template_change(
+                            request,
+                            new_template,
+                            eval_template_audit.CREATED,
+                            organization=new_template.organization,
+                            route="dataset-add-save-as-template",
+                            related_ids={
+                                "source_template_id": template.id,
+                                "dataset_id": dataset.id,
+                            },
+                        )
                     template_id = new_template.id
                 except ValidationError as e:
                     return self._gm.bad_request(", ".join(e.messages))
@@ -13560,6 +13614,7 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     return self._gm.bad_request(get_error_message("ROW_ID_MISSING"))
 
                 # Prepare data for batch processing
+                actor_id = getattr(request.user, "id", None)
                 evaluation_data = {
                     "metric_ids": [user_eval_metric_id],
                     "row_ids": [row_id],
@@ -13571,6 +13626,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                     "column": eval_column.id,
                     "feedback_id": feedback.id,
                 }
+                if actor_id is not None:
+                    evaluation_data["actor_user_id"] = str(actor_id)
 
                 # Run all evaluations in a single async task
                 run_evaluation_task.apply_async(args=(evaluation_data,))
@@ -13854,7 +13911,13 @@ class SingleRowEvaluationView(APIView):
                     return self._gm.not_found("Row not found")
 
             # Prepare data for batch processing
-            evaluation_data = {"metric_ids": user_eval_metric_ids, "row_ids": row_ids}
+            evaluation_data: dict[str, Any] = {
+                "metric_ids": user_eval_metric_ids,
+                "row_ids": row_ids,
+            }
+            actor_id = getattr(request.user, "id", None)
+            if actor_id is not None:
+                evaluation_data["actor_user_id"] = str(actor_id)
 
             Cell.objects.filter(
                 dataset=dataset,
@@ -14087,6 +14150,11 @@ def run_evaluation_task(evaluation_data):
                     # Resolve execution version and metadata together, but never
                     # share a mutable runner between concurrent rows.
                     runner_args = dict(args)
+                    actor_user_id = evaluation_data.get("actor_user_id")
+                    if actor_user_id is None and metric is not None:
+                        actor_user_id = getattr(metric, "user_id", None)
+                    if actor_user_id is not None:
+                        runner_args["actor_user_id"] = str(actor_user_id)
                     if not runner_args.get("source"):
                         runner_args["source"] = "dataset_evaluation"
                     if not runner_args.get("source_id"):
@@ -15663,26 +15731,17 @@ class CompareDatasetsView(APIView):
 
                     last_index_processed = index
 
-            leftover_compare_json = None
-            if last_index_processed and last_index_processed != index:
-                leftover_compare_json = {
-                    "column_config": column_config,
-                    "table": table[last_index_processed:],
+            leftover = table[last_index_processed or 0 :]
+            leftover_compare_json = {
+                "column_config": column_config,
+                "table": leftover,
+            }
+            rowid_in_file.update(
+                {
+                    str(table["row_id"]): f"page_{index // 10 + 1}"
+                    for table in leftover_compare_json["table"]
                 }
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
-            else:
-                leftover_compare_json = {"column_config": column_config, "table": table}
-                rowid_in_file.update(
-                    {
-                        str(table["row_id"]): f"page_{index // 10 + 1}"
-                        for table in leftover_compare_json["table"]
-                    }
-                )
+            )
 
             if leftover_compare_json:
                 upload_compare_json_to_s3(
@@ -16800,7 +16859,19 @@ class AddCompareExperimentEvalView(APIView):
                             new_config["function_params_schema"][key]["default"] = value
 
                 new_template.config = new_config
-                new_template.save()
+                with transaction.atomic():
+                    new_template.save()
+                    audit_eval_template_change(
+                        request,
+                        new_template,
+                        eval_template_audit.CREATED,
+                        organization=new_template.organization,
+                        route="compare-save-as-template",
+                        related_ids={
+                            "source_template_id": template.id,
+                            "dataset_id": dataset_id,
+                        },
+                    )
                 template_id = new_template.id
                 selected_template = new_template
 
@@ -17101,8 +17172,6 @@ class GetCompareEvalsListView(APIView):
         column_map = dict(column_ids)
 
         # Build response with unique eval names
-        from model_hub.utils.eval_list import instance_description_from_config
-
         run_evals = []
         seen_names = set()
         for eval in user_evals_list:

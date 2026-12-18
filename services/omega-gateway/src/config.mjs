@@ -167,6 +167,16 @@ function boundedNumber(value, fallback, min, max) {
     : fallback;
 }
 
+function optionalBoundedNumber(value, min, max) {
+  if (value === undefined || value === null || String(value).trim() === "") {
+    return undefined;
+  }
+  const candidate = Number(value);
+  return Number.isFinite(candidate)
+    ? Math.min(Math.max(candidate, min), max)
+    : undefined;
+}
+
 function readPublicKeys(env) {
   const file = env.OMEGA_ASSERTION_JWKS_FILE?.trim();
   if (!file) return null;
@@ -528,6 +538,29 @@ export function loadConfig(env = process.env) {
     // Required in cloud mode (above); optional on loopback.
     assertionIssuer: issuer,
     assertionPublicKeys,
+    // Pre-exchange API-key-digest LRU limiter. When capacity and perSecond are unset, each
+    // request aligns to the target route's active identity rate class; env overrides let
+    // operators tune the ceiling or table bound.
+    apiKeyDigestLimit: {
+      maxEntries: Math.floor(
+        boundedNumber(
+          env.OMEGA_GATEWAY_API_KEY_DIGEST_MAX_ENTRIES,
+          10_000,
+          1,
+          200_000,
+        ),
+      ),
+      capacity: optionalBoundedNumber(
+        env.OMEGA_GATEWAY_API_KEY_DIGEST_CAPACITY,
+        1,
+        100_000,
+      ),
+      perSecond: optionalBoundedNumber(
+        env.OMEGA_GATEWAY_API_KEY_DIGEST_PER_SECOND,
+        0.001,
+        100_000,
+      ),
+    },
     rateLimitStore: rateLimitStore(env, mode, localHosts),
     // Trusted proxy CIDRs (OMEGA_GATEWAY_TRUSTED_PROXIES / TRUSTED_PROXY_CIDRS). When set,
     // X-Forwarded-For is consulted only from matching peers and walked right-to-left.

@@ -27,6 +27,7 @@ from mcp_server.oauth_revocation import (
     ensure_connection_generation,
     get_legacy_code_binding,
     grant_connection_is_usable,
+    principal_revoked_since,
     record_legacy_code_binding,
     resolve_accessible_workspace,
 )
@@ -37,7 +38,9 @@ from mcp_server.oauth_utils import (
     generate_refresh_token,
     is_allowed_redirect_uri,
     session_hash_matches,
+    validate_pkce_challenge,
     verify_client_secret,
+    verify_pkce_code_verifier,
 )
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
@@ -71,6 +74,7 @@ from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
 LEGACY_CODE_SESSION_PREFIX = "mcp_legacy_oauth_code_session:"
+LEGACY_CODE_PKCE_PREFIX = "mcp_legacy_oauth_code_pkce:"
 LEGACY_CODE_SESSION_TTL = 600
 
 
@@ -174,6 +178,8 @@ class MCPOAuthAuthorizeView(APIView):
         response_type = request.query_params.get("response_type")
         scope = request.query_params.get("scope", "")
         state = request.query_params.get("state", "")
+        code_challenge = request.query_params.get("code_challenge", "")
+        code_challenge_method = request.query_params.get("code_challenge_method", "")
 
         if not client_id or not redirect_uri:
             return Response(
@@ -184,6 +190,15 @@ class MCPOAuthAuthorizeView(APIView):
         if response_type != "code":
             return Response(
                 {"status": False, "error": "Unsupported response_type, must be 'code'"},
+                status=400,
+            )
+
+        pkce_challenge, pkce_error = validate_pkce_challenge(
+            code_challenge, code_challenge_method
+        )
+        if pkce_error is not None:
+            return Response(
+                {"status": False, "error": pkce_error},
                 status=400,
             )
 
@@ -202,6 +217,15 @@ class MCPOAuthAuthorizeView(APIView):
                 status=400,
             )
 
+        pkce_challenge, pkce_error = validate_pkce_challenge(
+            code_challenge, code_challenge_method
+        )
+        if pkce_error is not None:
+            return Response(
+                {"status": False, "error": pkce_error},
+                status=400,
+            )
+
         # Parse requested scopes (comma-separated tool group slugs)
         requested_groups = (
             [s.strip() for s in scope.split(",") if s.strip()] if scope else []
@@ -210,18 +234,18 @@ class MCPOAuthAuthorizeView(APIView):
         # Build available tool groups with checked status
         available_groups = build_oauth_consent_groups(requested_groups)
 
-        return Response(
-            {
-                "status": True,
-                "result": {
-                    "client_name": client.name,
-                    "client_id": client.client_id,
-                    "redirect_uri": redirect_uri,
-                    "state": state,
-                    "available_groups": available_groups,
-                },
-            }
-        )
+        result = {
+            "client_name": client.name,
+            "client_id": client.client_id,
+            "redirect_uri": redirect_uri,
+            "state": state,
+            "available_groups": available_groups,
+        }
+        if pkce_challenge is not None:
+            result["code_challenge"] = pkce_challenge
+            result["code_challenge_method"] = "S256"
+
+        return Response({"status": True, "result": result})
 
 
 class MCPOAuthConsentView(APIView):
@@ -254,6 +278,8 @@ class MCPOAuthConsentView(APIView):
         state = request.validated_data.get("state", "")
         approved = request.validated_data.get("approved", False)
         selected_groups = request.validated_data.get("selected_groups", [])
+        code_challenge = request.validated_data.get("code_challenge", "")
+        code_challenge_method = request.validated_data.get("code_challenge_method", "")
 
         if not organization:
             return Response(
@@ -273,6 +299,15 @@ class MCPOAuthConsentView(APIView):
         if not _redirect_uri_is_usable(client, redirect_uri):
             return Response(
                 {"status": False, "error": "Invalid redirect_uri"},
+                status=400,
+            )
+
+        pkce_challenge, pkce_error = validate_pkce_challenge(
+            code_challenge, code_challenge_method
+        )
+        if pkce_error is not None:
+            return Response(
+                {"status": False, "error": pkce_error},
                 status=400,
             )
 
@@ -329,6 +364,15 @@ class MCPOAuthConsentView(APIView):
             user.get_session_auth_hash(),
             LEGACY_CODE_SESSION_TTL,
         )
+        if pkce_challenge is not None:
+            cache.set(
+                f"{LEGACY_CODE_PKCE_PREFIX}{code_value}",
+                {
+                    "code_challenge": pkce_challenge,
+                    "code_challenge_method": "S256",
+                },
+                LEGACY_CODE_SESSION_TTL,
+            )
         if existing_connection is not None:
             record_legacy_code_binding(auth_code.pk, existing_connection)
 
@@ -599,6 +643,7 @@ class MCPOAuthTokenView(APIView):
         client_id = data.get("client_id")
         client_secret = data.get("client_secret")
         redirect_uri = data.get("redirect_uri")
+        code_verifier = data.get("code_verifier") or None
 
         if not all([code, client_id, client_secret]):
             return Response({"error": "invalid_request"}, status=400)
@@ -640,6 +685,19 @@ class MCPOAuthTokenView(APIView):
                 error_description="Redirect URI mismatch",
             )
 
+        pkce_data = cache.get(f"{LEGACY_CODE_PKCE_PREFIX}{code}")
+        expected_challenge = (
+            pkce_data.get("code_challenge") if isinstance(pkce_data, dict) else None
+        )
+        if not verify_pkce_code_verifier(code_verifier, expected_challenge):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="pkce_verification_failed",
+                error_description="Invalid code_verifier",
+            )
+
         code_binding = get_legacy_code_binding(auth_code.pk) or {}
         expected_connection_id = code_binding.get("connection_id")
         expected_generation = code_binding.get("connection_generation")
@@ -655,6 +713,12 @@ class MCPOAuthTokenView(APIView):
             or auth_code.user.get_membership_level(auth_code.organization) is None
             or not workspace_ok
             or workspace is None
+            or principal_revoked_since(
+                auth_code.user_id,
+                auth_code.organization_id,
+                auth_code.created_at,
+                fail_open_on_cache_error=True,
+            )
             or not grant_connection_is_usable(
                 auth_code.user,
                 auth_code.organization,
@@ -714,6 +778,7 @@ class MCPOAuthTokenView(APIView):
                 status=400,
             )
         cache.delete(f"{LEGACY_CODE_SESSION_PREFIX}{code}")
+        cache.delete(f"{LEGACY_CODE_PKCE_PREFIX}{code}")
         session_hash = bound_session_hash
 
         with transaction.atomic():

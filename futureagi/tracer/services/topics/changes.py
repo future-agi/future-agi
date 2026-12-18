@@ -1,0 +1,1100 @@
+"""Worth your attention: the overview's change cards (E09, F037–F040).
+
+``cards`` picks at most 3 cards (each topic once) from what the lens's
+topics did in the window against the compare window, all recomputed on the
+filtered units (F123):
+
+- built-in lenses use the story kinds in their priority order
+  (want: regression, new, unmet, silent, concentration, cost, grew/fewer,
+  most_unresolved; short: regression (a count), silent, unmet, peaks,
+  concentration, grew/fewer, most_unresolved);
+- the feel lens and custom lenses use the generated set: the biggest drops
+  (or "the mix changed"), peaks, the biggest volume change, then the topics
+  that end unresolved most.
+
+The first card that can be fixed and tested is the hero (``hero_id``). The
+thresholds marked "new" are this chunk's (tune them on real data).
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import timedelta
+from typing import Any
+
+import structlog
+from django.db.models import Count, F, Q, Sum
+from django.db.models.fields.json import KeyTextTransform
+
+from tracer.services.topics import analytics, measures, stats
+
+logger = structlog.get_logger(__name__)
+
+MAX_CARDS = 3
+MIN_N = 30
+DROP_POINTS = 0.03  # overview.js:1369
+COUNT_RATIO = 1.5  # new
+UNMET_NO_TOOL = 0.5  # new
+UNMET_ENDED_BADLY = 0.5  # new
+COST_RESOLUTION = 0.85  # overview.js:660
+COST_SHARE = 0.10
+COST_GUARD = 0.02
+PEAK_MIN_N = 30  # new (the prototype's 200 is demo scale)
+PEAK_LIFT = 1.6  # overview.js:1392
+VOLUME_CHANGE = 0.15  # overview.js:1407
+VOLUME_MIN_PREV = 30  # new
+UNRESOLVED_SHARE = 0.2  # overview.js:1414
+MIX_SHARE = 0.10  # overview.js:1374
+CONCENTRATION_GAP = -0.08
+CONCENTRATION_TOPICS = 2
+GENERIC_DROPS = 2
+GENERIC_PEAKS = 2
+
+KIND_CHIP = {
+    "regression": "got_worse",
+    "mix_changed": "got_worse",
+    "new": "new",
+    "unmet": "no_tool",
+    "cost": "costs_most",
+    "silent": "no_errors",
+    "concentration": "concentrated",
+    "peaks": "concentrated",
+    "grew": "grew",
+    "fewer": "fewer",
+    "most_unresolved": "worth_a_look",
+}
+NOT_HERO = frozenset({"cost", "unmet", "new", "mix_changed"})
+PRIORITY = {
+    "want": (
+        "regression",
+        "new",
+        "unmet",
+        "silent",
+        "concentration",
+        "cost",
+        "volume",
+        "most_unresolved",
+    ),
+    "short": (
+        "regression",
+        "silent",
+        "unmet",
+        "peaks",
+        "concentration",
+        "volume",
+        "most_unresolved",
+    ),
+}
+SIGNAL_WORDS = {
+    "reasked": "asked again",
+    "corrected": "corrected the agent",
+    "left_mid": "left mid-conversation",
+    "asked_human": "asked for a human",
+}
+BAD_OUTCOMES = ("escalated", "unresolved")
+
+
+# ── Formatting ──────────────────────────────────────────────────────────────
+def _pct(value) -> str:
+    return f"{math.floor(value * 100 + 0.5)}%"
+
+
+def fmt(value, unit: str) -> str:
+    if value is None:
+        return "–"
+    if unit == measures.PCT:
+        return _pct(value)
+    if unit == measures.USD:
+        return f"${value:.3f}" if abs(value) < 0.1 else f"${value:,.2f}"
+    if unit == measures.MS:
+        return f"{round(value):,} ms"
+    if unit == measures.COUNT:
+        return f"{round(value):,}"
+    return f"{value:.1f}"
+
+
+def _day(value) -> str:
+    return f"{value.strftime('%b')} {value.day}"
+
+
+def _short_marker(name: str) -> str:
+    """A release's name as a card title says it: "Prompt v2.4" is "v2.4",
+    but "Agent 1.9" keeps its prefix, since "after 1.9" names nothing."""
+    for prefix in ("Prompt ", "Agent ", "Voice model "):
+        if name.startswith(prefix):
+            rest = name[len(prefix) :]
+            return rest if rest[:1] == "v" and rest[1:2].isdigit() else name
+    return name
+
+
+def _period_words(window) -> tuple[str, str]:
+    days = (window[1] - window[0]).total_seconds() / 86400
+    if 6.5 <= days <= 7.5:
+        return "this week", "the week before"
+    return "this period", "the period before"
+
+
+# ── Goals (overview.js:607-678) ─────────────────────────────────────────────
+def floor5(value: float) -> float:
+    return math.floor(round(value * 100, 6) / 5) * 5 / 100
+
+
+def nice_down(value: float) -> int:
+    step = 5 if value < 100 else 10 if value < 1000 else 50
+    return max(step, math.floor(value / step) * step)
+
+
+def rate_goal(value, previous, average, higher_is_better: bool) -> float | None:
+    """A suggested goal for a rate (a fraction): back to the level before a
+    drop of 5 points or more, else up to the project's average, else 5
+    points under today; between 5% and 95%, mirrored for lower-is-better."""
+    if value is None:
+        return None
+
+    def flip(v):
+        return v if v is None or higher_is_better else 1 - v
+
+    v, p, a = flip(value), flip(previous), flip(average)
+    if p is not None and p - v >= 0.05:
+        goal = floor5(p)
+    elif a is not None and v < a:
+        goal = floor5(a)
+    else:
+        goal = floor5(v - 0.05)
+    goal = max(0.05, min(0.95, goal))
+    rounded: float = round(flip(goal), 4)
+    return rounded
+
+
+def count_goal(per_day, prev_per_day) -> int:
+    if prev_per_day and per_day >= prev_per_day * 1.15:
+        return nice_down(prev_per_day)
+    return nice_down(per_day * 0.7)
+
+
+def worse_than(value: float | None, goal: float | None, higher_is_better: bool) -> bool:
+    if value is None or goal is None:
+        return False
+    return value < goal if higher_is_better else value > goal
+
+
+# ── Reads ───────────────────────────────────────────────────────────────────
+def _store():
+    from tracer.services.topics import store
+
+    return store
+
+
+def _series_ids(project, unit, filters, span):
+    """The filtered units over the 14 days a card draws, or None."""
+    if not filters:
+        return None
+    try:
+        from tracer.services.topics import scope
+    except ImportError:
+        return set()
+    try:
+        found = scope.matching_unit_ids(str(project.id), unit, filters, span)
+    except (ValueError, TimeoutError):
+        logger.warning(
+            "topics_changes_series_scope_unreadable", project_id=str(project.id)
+        )
+        return set()
+    return None if found is None else set(found)
+
+
+def _attributed_marker(project, lens, topic_id, window, measure_id):
+    """The first release attributed to the topic over ``window`` (the span
+    the card's chart draws): ``{"id", "name", "at", "version"}``, where
+    ``version`` is the prompt version the release names ("" when none), or
+    None."""
+    try:
+        from tracer.services.topics.release_attribution import attribute
+    except ImportError:
+        return None
+    try:
+        markers = (
+            attribute(project, lens, topic_id, window=window, measure_id=measure_id)
+            or []
+        )
+    except (LookupError, TypeError, ValueError):
+        logger.warning("topics_changes_attribution_failed", topic_id=str(topic_id))
+        return None
+    for marker in markers:
+        if marker.get("attributed"):
+            return {
+                "id": str(marker["id"]),
+                "name": marker["name"],
+                "at": marker["at"],
+                "version": str(marker.get("version") or ""),
+            }
+    return None
+
+
+def _card_marker(marker: dict | None) -> dict | None:
+    """The release as a card names it: ``{"id", "name", "at"}``."""
+    if not marker:
+        return None
+    return {key: marker[key] for key in ("id", "name", "at")}
+
+
+def _concentration(project, lens, topic_id, window, measure_id, unit_ids):
+    try:
+        from tracer.services.topics import split
+    except ImportError:
+        return None
+    try:
+        items = split.suggest(
+            project,
+            lens=lens,
+            measure_id=measure_id,
+            window=window,
+            unit_ids=unit_ids,
+            source="live",
+            run_id=None,
+            topic_id=topic_id,
+        )
+    except (LookupError, TypeError, ValueError):
+        logger.warning("topics_changes_suggest_failed", topic_id=str(topic_id))
+        return None
+    for item in items or []:
+        gap = item.get("gap")
+        if gap is not None and gap <= CONCENTRATION_GAP:
+            return item
+    return None
+
+
+def _cross(project, lens, other_lens, window, unit_ids) -> dict:
+    """{(topic_id, other_topic_id): units} for units sorted into a topic of
+    ``lens`` and a topic of ``other_lens``."""
+    rows = (
+        _store()
+        .assignments(
+            project, lens, window=window, unit_ids=unit_ids, include_other=False
+        )
+        .filter(
+            fact__assignments__lens=other_lens,
+            fact__assignments__deleted=False,
+            fact__assignments__topic__isnull=False,
+        )
+        .order_by()
+        .values("topic_id", other=F("fact__assignments__topic_id"))
+        .annotate(n=Count("id"))
+    )
+    return {(str(r["topic_id"]), str(r["other"])): int(r["n"]) for r in rows}
+
+
+def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
+    """The cheapest model that already serves the topic at its resolution
+    (within 2 points) on 30+ units: {"model", "cost"}, or None."""
+    model = KeyTextTransform("model", "fact__attrs")
+    rows = (
+        _store()
+        .assignments(
+            project, lens, window=window, unit_ids=unit_ids, topic_ids=[topic_id]
+        )
+        .order_by()
+        .values(model_name=model)
+        .annotate(
+            n=Count("id"),
+            resolved=measures.count_if(Q(fact__outcome__in=list(measures.RESOLVED))),
+            cost_sum=Sum(measures.json_number("cost_usd", "fact__metrics")),
+            cost_n=Count(measures.json_number("cost_usd", "fact__metrics")),
+        )
+    )
+    best = None
+    for row in rows:
+        n = int(row["n"] or 0)
+        cost_n = int(row["cost_n"] or 0)
+        if not row["model_name"] or n < MIN_N or not cost_n:
+            continue
+        per = float(row["cost_sum"] or 0) / cost_n
+        if int(row["resolved"] or 0) / n < resolution - COST_GUARD or per >= cost:
+            continue
+        if best is None or per < best["cost"]:
+            best = {"model": row["model_name"], "cost": per}
+    return best
+
+
+def _filtered_note(
+    project,
+    unit,
+    lens,
+    topic_id,
+    window,
+    unit_ids,
+    marker,
+    words,
+    *,
+    move: str = "drop",
+):
+    """F123: whether the filters keep only the release's units (no before)
+    or none of them; None when they keep a mix, or nothing narrows. A unit is
+    on the release when its service or prompt version is the release's name,
+    or its prompt version is the version a prompt release names ("v2.4" for
+    "Prompt v2.4"). ``move`` names the worse change: a drop where higher is
+    better, else a rise."""
+    if unit_ids is None or not marker:
+        return None
+    members = _store().assignments(
+        project, lens, window=window, unit_ids=unit_ids, topic_ids=[topic_id]
+    )
+    total = members.count()
+    if not total:
+        return None
+    name = marker["name"]
+    on = Q(fact__attrs__service_version=name) | Q(fact__attrs__prompt_version=name)
+    version = marker.get("version")
+    if version:
+        on |= Q(fact__attrs__prompt_version=version)
+    on_release = members.filter(on).count()
+    if on_release == total:
+        return "only", f"Filtered to {name} only, so there is no before"
+    if on_release == 0:
+        return (
+            "none",
+            f"The filters leave out {name}, so this {move} is not in these {words['many']}",
+        )
+    return None
+
+
+# ── Cards ───────────────────────────────────────────────────────────────────
+def _rate_change(measure_id: str, now_group: dict, before_group: dict) -> dict:
+    """{value, previous, delta, n, n0} of a topic's measure between two
+    grouped reads."""
+    value = measures.from_aggregates(measure_id, now_group) if now_group else None
+    previous = (
+        measures.from_aggregates(measure_id, before_group) if before_group else None
+    )
+    delta = value - previous if value is not None and previous is not None else None
+    return {
+        "value": value,
+        "previous": previous,
+        "delta": delta,
+        "n": int(now_group.get("n") or 0),
+        "n0": int(before_group.get("n") or 0),
+    }
+
+
+def _relative_change(change: dict) -> bool:
+    """A non-rate change worth a card: 12% or more, 30+ units each side."""
+    previous = change["previous"]
+    if change["n"] < MIN_N or change["n0"] < MIN_N or not previous:
+        return False
+    ratio: float = abs(change["delta"]) / abs(previous)
+    return ratio >= analytics.REL_CHANGE
+
+
+def _effective_compare(compare: str, window) -> str:
+    """Cards always need a before: with no compare, the period before."""
+    if compare and compare != "none":
+        return compare
+    days = (window[1] - window[0]).total_seconds() / 86400
+    return "prev7" if days <= 8 else "prev30"
+
+
+def cards(
+    project,
+    lens: str,
+    *,
+    window,
+    compare: str,
+    measure_id: str,
+    unit_ids,
+    filters: list[dict],
+) -> dict:
+    """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2)."""
+    from tracer.models.topics import Topic, TopicConfig
+
+    measure_id = measures.parse_id(measure_id)
+    config = TopicConfig.objects.filter(project=project).first()
+    unit = getattr(config, "unit", None) or "sessions"
+    words = measures.unit_words(project, unit)
+    meta = measures.describe(project, measure_id, lens)
+    hib = bool(meta["higher_is_better"])
+    m_unit = meta["unit"]
+    m_label = meta["label"]
+    # A worse change is a drop where higher is better, else a rise.
+    move = "drop" if hib else "rise"
+    start, end = window
+    this_period, period_before = _period_words(window)
+    store = _store()
+
+    context: dict[str, Any] = {"config": config}
+    rows = analytics.topic_rows(
+        project,
+        lens,
+        window=window,
+        compare=_effective_compare(compare, window),
+        measure_id=measure_id,
+        unit_ids=unit_ids,
+        filters=filters,
+        _context=context,
+    )
+    if not rows:
+        return {"hero_id": None, "cards": []}
+    now, prev = context["now"], context["prev"]
+    compared = context["compare"]
+    agg_measure = context["agg_measure"]
+    by_id = {row["id"]: row for row in rows}
+    topics = {
+        str(t.id): t for t in Topic.objects.filter(project=project, id__in=list(by_id))
+    }
+    # A topic where handing over to a person is expected is never a
+    # concentration card or the hero: its low rate is by design.
+    handoffs = {
+        tid for tid, t in topics.items() if getattr(t, "expected_handoff", False)
+    }
+
+    facts = store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
+    total = context.get("matched") or facts.count()
+    average = measures.value(agg_measure, facts) if agg_measure else None
+    days = max(1.0, (end - start).total_seconds() / 86400)
+    prev_days = days
+    if compared["start"] is not None:
+        prev_days = max(
+            1.0, (compared["end"] - compared["start"]).total_seconds() / 86400
+        )
+    project_rates = analytics.project_rates(now)
+
+    span = (end - timedelta(days=analytics.DAILY_DAYS), end)
+    # A release is looked for over the days the card's chart draws, or the
+    # whole window when it is longer: a short window (the past 24 hours)
+    # still names the release its chart shows.
+    release_span = (min(start, span[0]), end)
+    series = analytics.daily(
+        project,
+        lens,
+        list(by_id),
+        window=window,
+        measure_id=measure_id,
+        unit_ids=_series_ids(project, unit, filters, span),
+    )
+
+    unfiltered_before: dict[str, dict] = {}
+
+    def prev_all() -> dict:
+        """The compare window over every unit (no filters), read once."""
+        if "groups" not in unfiltered_before:
+            unfiltered_before["groups"] = analytics.topic_aggregates(
+                project,
+                lens,
+                window=(compared["start"], compared["end"]),
+                unit_ids=None,
+                measure_id=agg_measure,
+            )
+        return unfiltered_before["groups"]
+
+    def n_of(tid, groups=now) -> int:
+        return int((groups.get(tid) or {}).get("n") or 0)
+
+    def share(tid, key) -> float:
+        n = n_of(tid)
+        return (int((now.get(tid) or {}).get(key) or 0) / n) if n else 0.0
+
+    def ended_badly(tid) -> float:
+        n = n_of(tid)
+        group = now.get(tid) or {}
+        bad = sum(int(group.get(f"o_{b}") or 0) for b in BAD_OUTCOMES)
+        return bad / n if n else 0.0
+
+    def frame(tid) -> dict:
+        """{"goal", "bad", "count"}: what fixing the topic means."""
+        row = by_id[tid]
+        if lens == "short":
+            per = n_of(tid) / days
+            prev_per = n_of(tid, prev) / prev_days if prev else None
+            goal: float | None = count_goal(per, prev_per)
+            return {
+                "goal": goal,
+                "bad": per > goal,
+                "count": True,
+                "per": per,
+                "prev_per": prev_per,
+            }
+        value = row["measure"]["value"]
+        if m_unit == measures.PCT:
+            goal = rate_goal(value, row["measure"]["previous"], average, hib)
+            return {"goal": goal, "bad": worse_than(value, goal, hib), "count": False}
+        worse = row["measure"]["significant"] and analytics.is_worse(
+            row["measure"]["delta"], hib
+        )
+        return {"goal": None, "bad": bool(worse), "count": False}
+
+    candidates: dict[str, list[dict]] = {}
+
+    def add(kind, tid, score, **card):
+        candidates.setdefault(kind, []).append(
+            {"kind": kind, "topic_id": tid, "score": score, **card}
+        )
+
+    def series_of(tid, *, volume: bool):
+        # Every point carries the measure a day as well, so a card that
+        # counts can still draw the measure.
+        points = series.get(tid, [])
+        return [
+            {
+                "date": p["date"],
+                "value": p["sessions"] if volume else p["measure"],
+                "sessions": p["sessions"],
+                "measure": p["measure"],
+            }
+            for p in points
+        ]
+
+    # Regressions: rates by points (a count on falls short).
+    for tid, row in by_id.items():
+        n, n0 = n_of(tid), n_of(tid, prev)
+        if n < MIN_N:
+            continue
+        name = row["name"]
+        if lens == "short":
+            per, prev_per = n / days, (n0 / prev_days if n0 else 0)
+            if n0 < MIN_N or not prev_per or per < prev_per * COUNT_RATIO:
+                continue
+            ratio = per / prev_per
+            add(
+                "regression",
+                tid,
+                (per - prev_per) * days,
+                title=f"{name}: {ratio:.1f}×".replace(".0×", "×"),
+                tooltip=(
+                    f"{fmt(per, measures.COUNT)} {words['many']} a day {this_period}, "
+                    f"against {fmt(prev_per, measures.COUNT)} {period_before}."
+                ),
+                value={
+                    "now": per,
+                    "before": prev_per,
+                    "unit": measures.COUNT,
+                    "delta": per - prev_per,
+                },
+                volume=True,
+            )
+            continue
+        if not agg_measure:
+            continue
+        # Filters can leave no units before (a filter on the release keeps
+        # only units after it): the drop is then found on every unit before,
+        # and the card says there is no before (F123).
+        before_group = prev.get(tid) or {}
+        fallback = False
+        if n0 < MIN_N and unit_ids is not None and compared["start"] is not None:
+            before_group = prev_all().get(tid) or {}
+            fallback = True
+        if int(before_group.get("n") or 0) < MIN_N:
+            continue
+        change = _rate_change(agg_measure, now.get(tid) or {}, before_group)
+        if change["delta"] is None or not analytics.is_worse(change["delta"], hib):
+            continue
+        counts_now = measures.rate_counts(agg_measure, now.get(tid) or {})
+        counts_prev = measures.rate_counts(agg_measure, before_group)
+        if m_unit == measures.PCT and counts_now and counts_prev:
+            if abs(
+                change["delta"]
+            ) < DROP_POINTS - 1e-12 or not stats.significant_rate_change(
+                counts_now[0],
+                counts_now[1],
+                counts_prev[0],
+                counts_prev[1],
+                min_points=DROP_POINTS,
+                q=None if fallback else row["measure"]["q"],
+            ):
+                continue
+        elif m_unit == measures.PCT:
+            continue
+        elif not _relative_change(change):
+            continue
+        add(
+            "regression",
+            tid,
+            abs(change["delta"]) * n,
+            _n=n,
+            _name=name,
+            _fallback=fallback,
+            title=f"{name} dropped" if hib else f"{name}: {m_label.lower()} up",
+            tooltip=(
+                f"{m_label} {fmt(change['previous'], m_unit)} to {fmt(change['value'], m_unit)} "
+                f"{this_period}. Biggest {move} {this_period}: picked by the {move} in "
+                f"{m_label.lower()} times {words['many']}, where a fix can be tested."
+            ),
+            value={
+                "now": change["value"],
+                "before": change["previous"],
+                "unit": m_unit,
+                "delta": change["delta"],
+            },
+            volume=False,
+        )
+
+    # New topics.
+    for tid, row in by_id.items():
+        topic = topics.get(tid)
+        first = getattr(topic, "first_seen_at", None)
+        if first is None or first < start or n_of(tid) < MIN_N:
+            continue
+        unresolved = share(tid, "o_unresolved")
+        add(
+            "new",
+            tid,
+            n_of(tid),
+            title=f"New: {row['name']}",
+            tooltip=f"First seen {_day(first)}. {_pct(unresolved)} end unresolved.",
+            value={
+                "now": n_of(tid),
+                "before": None,
+                "unit": measures.COUNT,
+                "delta": None,
+            },
+            volume=True,
+        )
+
+    # Unmet: users ask, the agent has no tool.
+    for tid, row in by_id.items():
+        if n_of(tid) < MIN_N:
+            continue
+        if (
+            share(tid, "no_tool") >= UNMET_NO_TOOL
+            and ended_badly(tid) >= UNMET_ENDED_BADLY
+        ):
+            add(
+                "unmet",
+                tid,
+                n_of(tid) * ended_badly(tid),
+                title=f"Unmet: {row['name']}",
+                tooltip=(
+                    "Users ask for it, but the agent has no tool that can do it. "
+                    f"{_pct(ended_badly(tid))} end badly."
+                ),
+                value={
+                    "now": ended_badly(tid),
+                    "before": None,
+                    "unit": measures.PCT,
+                    "delta": None,
+                },
+                volume=False,
+                action={"id": "copy_request", "label": "Open topic"},
+            )
+
+    # Silent failures: users struggle, nothing is logged (F032).
+    for tid, row in by_id.items():
+        signal = analytics.silent_signal(now.get(tid) or {}, project_rates)
+        if not signal:
+            continue
+        rate = share(tid, f"s_{signal}")
+        base = project_rates.get(signal) or 0.0
+        add(
+            "silent",
+            tid,
+            (rate - base) * n_of(tid),
+            title=f"{row['name']}: no errors logged",
+            tooltip=(
+                f"{_pct(rate)} of users {SIGNAL_WORDS[signal]} ({_pct(base)} overall). "
+                "Error Feed shows nothing."
+            ),
+            value={
+                "now": rate,
+                "before": base,
+                "unit": measures.PCT,
+                "delta": rate - base,
+            },
+            volume=False,
+        )
+
+    # Cost: a cheaper route for well-served, high-volume requests (F279).
+    if lens == "want":
+        best = None
+        for tid, row in by_id.items():
+            resolution = share(tid, "o_resolved")
+            cost = row.get("cost")
+            if (
+                n_of(tid) < MIN_N
+                or resolution < COST_RESOLUTION
+                or (row["share"] or 0) < COST_SHARE
+                or not cost
+            ):
+                continue
+            if best is None or cost["total_usd"] > best[1]["cost"]["total_usd"]:
+                best = (tid, row, resolution)
+        if best is not None:
+            tid, row, resolution = best
+            per = row["cost"]["per_session_usd"]
+            cheaper = _cheaper_model(
+                project, lens, tid, window, unit_ids, resolution, per
+            )
+            title = f"Same answers for less: {row['name']} on a cheaper route"
+            before = None
+            if cheaper and per:
+                saving = 1 - cheaper["cost"] / per
+                title += f" (estimated {_pct(saving)} lower cost)"
+                before = cheaper["cost"]
+            add(
+                "cost",
+                tid,
+                row["cost"]["total_usd"],
+                title=title,
+                tooltip=(
+                    f"{_pct(resolution)} resolved and {_pct(row['share'])} of "
+                    f"{words['many']}: the biggest spend that a cheaper model could serve."
+                ),
+                value={
+                    "now": per,
+                    "before": before,
+                    "unit": measures.USD,
+                    "delta": None,
+                },
+                volume=False,
+            )
+
+    # Volume: the biggest change in units.
+    volume = []
+    for tid in by_id:
+        n, n0 = n_of(tid), n_of(tid, prev)
+        if n0 < VOLUME_MIN_PREV:
+            continue
+        r = (n - n0) / n0
+        if abs(r) >= VOLUME_CHANGE:
+            volume.append((abs(r), tid, r, n, n0))
+    volume.sort(key=lambda v: (-v[0], v[1]))
+    for _, tid, r, n, n0 in volume[:1]:
+        add(
+            "volume",
+            tid,
+            abs(r),
+            title=f"{by_id[tid]['name']} {'up' if r > 0 else 'down'} {_pct(abs(r))} {this_period}",
+            tooltip=(
+                f"{fmt(n, measures.COUNT)} {words['many']} {this_period} against "
+                f"{fmt(n0, measures.COUNT)} {period_before}."
+            ),
+            value={"now": n, "before": n0, "unit": measures.COUNT, "delta": n - n0},
+            volume=True,
+            chip="grew" if r > 0 else "fewer",
+            card_kind="grew" if r > 0 else "fewer",
+        )
+
+    # The topics that end unresolved most.
+    for tid, row in by_id.items():
+        unresolved = share(tid, "o_unresolved")
+        if n_of(tid) and unresolved >= UNRESOLVED_SHARE:
+            k = int((now.get(tid) or {}).get("o_unresolved") or 0)
+            add(
+                "most_unresolved",
+                tid,
+                unresolved,
+                title=f"{row['name']}: {_pct(unresolved)} end unresolved",
+                tooltip=(
+                    f"{fmt(k, measures.COUNT)} of its {fmt(n_of(tid), measures.COUNT)} "
+                    f"{words['many']} {this_period} ended unresolved."
+                ),
+                value={
+                    "now": unresolved,
+                    "before": None,
+                    "unit": measures.PCT,
+                    "delta": None,
+                },
+                volume=False,
+            )
+
+    # Peaks: a topic that over-indexes on one request (falls short, generic).
+    def peaks():
+        cross = _cross(project, lens, "want", window, unit_ids)
+        if not cross:
+            return
+        want_rows = analytics.topic_aggregates(
+            project, "want", window=window, unit_ids=unit_ids, measure_id=None
+        )
+        want_names = {
+            str(t.id): t.name
+            for t in Topic.objects.filter(
+                project=project, id__in=[w for _, w in cross if w in want_rows]
+            )
+        }
+        picks = []
+        for (tid, wid), n in cross.items():
+            if tid not in by_id or wid not in want_names or n < PEAK_MIN_N:
+                continue
+            w_n = int((want_rows.get(wid) or {}).get("n") or 0)
+            t_n = n_of(tid)
+            if not w_n or not t_n or not total:
+                continue
+            lift = (n / w_n) / (t_n / total)
+            if lift >= PEAK_LIFT:
+                picks.append((lift, tid, wid, n, w_n, t_n))
+        picks.sort(key=lambda p: (-p[0], p[1], p[2]))
+        used_want = set()
+        for lift, tid, wid, n, w_n, t_n in picks:
+            if wid in used_want:
+                continue
+            used_want.add(wid)
+            name, want = by_id[tid]["name"], want_names[wid]
+            add(
+                "peaks",
+                tid,
+                lift,
+                title=f"{name} peaks on {want.lower()}",
+                tooltip=(
+                    f"{_pct(n / w_n)} of {want} {words['many']} end {name.lower()}, "
+                    f"against {_pct(t_n / total)} across all {words['many']}."
+                ),
+                value={
+                    "now": n / w_n,
+                    "before": t_n / total,
+                    "unit": measures.PCT,
+                    "delta": None,
+                },
+                volume=False,
+            )
+
+    def card_for(candidate) -> dict | None:
+        tid = candidate["topic_id"]
+        row = by_id[tid]
+        kind = candidate.get("card_kind") or candidate["kind"]
+        fr = frame(tid)
+        marker = None
+        note = None
+        title = candidate["title"]
+        value = dict(candidate["value"])
+        if kind == "regression" and not fr["count"]:
+            marker = _attributed_marker(project, lens, tid, release_span, measure_id)
+            filtered = (
+                _filtered_note(
+                    project,
+                    unit,
+                    lens,
+                    tid,
+                    window,
+                    unit_ids,
+                    marker,
+                    words,
+                    move=move,
+                )
+                if marker
+                else None
+            )
+            # A drop found only on unfiltered units shows only when the
+            # filters keep the release alone: then there is no before.
+            if candidate.get("_fallback") and not (filtered and filtered[0] == "only"):
+                return None
+            if filtered:
+                note = filtered[1]
+                if filtered[0] == "only":
+                    value["before"] = None
+                    value["delta"] = None
+                marker = None
+            elif marker and hib:
+                title = f"{row['name']} dropped after {_short_marker(marker['name'])}"
+        # Only a drop's card draws the goal: the other kinds' numbers are not
+        # the measure the goal is set on.
+        goal = fr["goal"] if kind in ("regression", "mix_changed") else None
+        chip = candidate.get("chip") or KIND_CHIP.get(kind, "worth_a_look")
+        return {
+            "kind": kind,
+            "topic_id": tid,
+            "title": title,
+            "tooltip": candidate["tooltip"],
+            "value": value,
+            "goal": goal,
+            "chip": chip,
+            "series": series_of(tid, volume=candidate.get("volume", False)),
+            "marker": _card_marker(marker),
+            "action": candidate.get("action"),
+            "why": None,
+            "filtered_note": note,
+            "_bad": fr["bad"],
+            "_row": row,
+            "_frame": fr,
+        }
+
+    chosen: list[dict] = []
+    used: set[str] = set()
+
+    def take(kind, limit=None):
+        taken = 0
+        for candidate in sorted(
+            candidates.get(kind, []), key=lambda c: (-c["score"], c["topic_id"])
+        ):
+            if len(chosen) >= MAX_CARDS or (limit is not None and taken >= limit):
+                return
+            if candidate["topic_id"] in used:
+                continue
+            card = card_for(candidate)
+            if card is None:
+                continue
+            used.add(candidate["topic_id"])
+            chosen.append(card)
+            taken += 1
+
+    if lens in PRIORITY:
+        if lens == "short":
+            peaks()
+        for kind in PRIORITY[lens]:
+            if kind == "concentration":
+                _concentration_cards(
+                    candidates,
+                    by_id,
+                    frame,
+                    used | handoffs,
+                    project,
+                    lens,
+                    window,
+                    measure_id,
+                    unit_ids,
+                )
+            take(kind)
+    else:
+        _mix_changed(
+            candidates, project, lens, window, unit_ids, start, measure_id, words
+        )
+        take("regression", GENERIC_DROPS)
+        peaks()
+        take("peaks", GENERIC_PEAKS)
+        take("volume", 1)
+        take("most_unresolved")
+
+    regression_rows = [c["_row"] for c in chosen if c["kind"] == "regression"]
+    refs = (
+        analytics.why_refs(project, lens, regression_rows, window, measure_id)
+        if regression_rows
+        else {}
+    )
+
+    hero_id = None
+    out = []
+    for index, card in enumerate(chosen, start=1):
+        card_id = f"c{index}"
+        row = card.pop("_row")
+        bad = card.pop("_bad")
+        fr = card.pop("_frame")
+        eligible = (
+            lens != "feel"
+            and card["kind"] not in NOT_HERO
+            and card["topic_id"] not in handoffs
+            and share(card["topic_id"], "no_tool") < analytics.NO_TOOL_SHARE
+            and bad
+        )
+        if eligible and hero_id is None:
+            hero_id = card_id
+            if card["kind"] != "regression":
+                # The hero tells what fixing the topic means: the measure (a
+                # count a day on falls short), its goal and its 14 days.
+                _hero_frame(card, row, fr, m_unit, series_of)
+        if card["action"] is None:
+            card["action"] = (
+                {"id": "simulate_fix", "label": "Simulate fix"}
+                if eligible
+                else {"id": "open_topic", "label": "Open topic"}
+            )
+        if card["kind"] == "regression":
+            card["why"] = refs.get(card["topic_id"])
+        out.append({"id": card_id, **card})
+    return {"hero_id": hero_id, "cards": out}
+
+
+def _hero_frame(card: dict, row: dict, fr: dict, m_unit: str, series_of) -> None:
+    """Puts the topic's frame on a hero card that is not a drop."""
+    if fr.get("count"):
+        per, prev_per = fr.get("per"), fr.get("prev_per")
+        card["value"] = {
+            "now": per,
+            "before": prev_per,
+            "unit": measures.COUNT,
+            "delta": per - prev_per if per is not None and prev_per else None,
+        }
+        card["series"] = series_of(card["topic_id"], volume=True)
+    else:
+        measure = row.get("measure") or {}
+        card["value"] = {
+            "now": measure.get("value"),
+            "before": measure.get("previous"),
+            "unit": m_unit,
+            "delta": measure.get("delta"),
+        }
+        card["series"] = series_of(card["topic_id"], volume=False)
+    card["goal"] = fr.get("goal")
+
+
+def _concentration_cards(
+    candidates, by_id, frame, used, project, lens, window, measure_id, unit_ids
+):
+    """Up to 2 bad topics whose worst value of one property sits 8 points
+    (or 8%) under the rest of the topic."""
+    if candidates.get("concentration") is not None:
+        return
+    candidates["concentration"] = []
+    bad = [
+        tid
+        for tid, row in sorted(
+            by_id.items(), key=lambda pair: -int(pair[1]["sessions"] or 0)
+        )
+        if tid not in used and int(row["sessions"] or 0) >= MIN_N and frame(tid)["bad"]
+    ][:CONCENTRATION_TOPICS]
+    for tid in bad:
+        item = _concentration(project, lens, tid, window, measure_id, unit_ids)
+        if not item:
+            continue
+        why = str(item.get("why") or "")
+        group = why.split(" is ", 1)[0]
+        value = (
+            group.split(" = ", 1)[1] if " = " in group else group or item.get("label")
+        )
+        candidates["concentration"].append(
+            {
+                "kind": "concentration",
+                "topic_id": tid,
+                "score": abs(float(item.get("gap") or 0)),
+                "title": f"{by_id[tid]['name']}: worst on {value}",
+                "tooltip": why or item.get("gap_label") or "",
+                "value": {
+                    "now": by_id[tid]["measure"]["value"],
+                    "before": None,
+                    "unit": measures.PCT,
+                    "delta": item.get("gap"),
+                },
+                "volume": False,
+            }
+        )
+
+
+def _mix_changed(candidates, project, lens, window, unit_ids, start, measure_id, words):
+    """Generic drops caused by a new request joining the topic: a want topic
+    first seen in the window that is 10%+ of the topic's units."""
+    drops = candidates.get("regression") or []
+    if not drops or lens == "want":
+        return
+    from tracer.models.topics import Topic
+
+    new_want = {
+        str(t.id): t.name
+        for t in Topic.objects.filter(
+            project=project,
+            lens="want",
+            first_seen_at__gte=start,
+            status__in=("active", "candidate"),
+        )
+    }
+    if not new_want:
+        return
+    cross = _cross(project, lens, "want", window, unit_ids)
+    want_rows = analytics.topic_aggregates(
+        project, "want", window=window, unit_ids=unit_ids, measure_id="resolution_rate"
+    )
+    for candidate in drops:
+        tid = candidate["topic_id"]
+        n = candidate.get("_n") or sum(v for (t, _), v in cross.items() if t == tid)
+        best = None
+        for (t, wid), count in cross.items():
+            if t != tid or wid not in new_want:
+                continue
+            share = count / n if n else 0.0
+            if share >= MIX_SHARE and (best is None or share > best[1]):
+                best = (wid, share)
+        if best is None:
+            continue
+        wid, share = best
+        resolved = (want_rows.get(wid) or {}).get("value")
+        candidate["card_kind"] = "mix_changed"
+        candidate["title"] = (
+            f"{candidate.get('_name') or 'This topic'}: the mix changed"
+        )
+        candidate["tooltip"] = (
+            f"New {new_want[wid]} ({_pct(resolved or 0)} resolved) is {_pct(share)} of it now."
+        )

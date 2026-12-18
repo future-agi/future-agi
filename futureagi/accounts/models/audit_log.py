@@ -20,6 +20,7 @@ class AuditAction:
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    STEP_UP_VERIFIED = "step_up.verified"
     WS_MEMBER_REACTIVATED = "workspace_member.reactivated"
     WORKSPACE_CREATED = "workspace.created"
     WORKSPACE_UPDATED = "workspace.updated"
@@ -57,6 +58,11 @@ class AuditAction:
     DATASET_ACCESS_CHANGED = "dataset.access_changed"
     DATASET_ACCESS_REQUESTED = "dataset.access_requested"
     WORKSPACE_SHARING_POLICY_CHANGED = "workspace.sharing_policy_changed"
+
+    # User eval template changes (model_hub/services/eval_template_audit.py).
+    EVAL_TEMPLATE_CREATED = "eval_template.created"
+    EVAL_TEMPLATE_UPDATED = "eval_template.updated"
+    EVAL_TEMPLATE_DELETED = "eval_template.deleted"
 
     # Omega product rollout changes (omega_rollout/audit.py). Not in CHOICES:
     # `action` is a CharField with no DB constraint, so no accounts migration is needed.
@@ -98,6 +104,7 @@ class AuditAction:
         (WS_MEMBER_ROLE_UPDATED, "Workspace Member Role Updated"),
         (WAITLIST_GRANTED, "Waitlist Granted"),
         (WAITLIST_REJECTED, "Waitlist Rejected"),
+        (STEP_UP_VERIFIED, "Step-up Verified"),
     ]
 
 

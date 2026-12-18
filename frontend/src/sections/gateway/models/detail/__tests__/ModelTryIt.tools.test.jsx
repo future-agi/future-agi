@@ -99,4 +99,40 @@ describe("gatewayTestBody & ModelTryIt tools wiring", () => {
     expect(body.tools[0]?.function?.name).toBe("get_weather");
     expect(body.tool_choice).toBe("auto");
   });
+
+  it("renders starter prompts, tool call header, and run CTA in sentence case without emoji or arrows", async () => {
+    const row = {
+      id: "openai/gpt-4o-mini",
+      name: "GPT-4o Mini",
+      vendorName: "OpenAI",
+      model: { input_per_mtok: 0.15, output_per_mtok: 0.6 },
+    };
+
+    render(
+      <ModelTryIt
+        row={row}
+        gatewayId="gw-1"
+        baseUrl="https://gateway.example.test/v1"
+        delegatedPlaygroundAvailable={true}
+      />,
+    );
+
+    for (const label of [
+      "Explain & optimize code",
+      "Live JSON tool call",
+      "Multi-step reasoning",
+      "Structured JSON extract",
+    ]) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+
+    const runBtn = screen.getByTestId("try-run-btn");
+    expect(runBtn).toHaveTextContent("Stream live");
+    expect(runBtn.textContent).not.toMatch(/[→←⚡🔧🧠📄]/u);
+
+    fireEvent.click(screen.getByText("Live JSON tool call"));
+
+    const toolHeader = await screen.findByText("Parsed tool calls (1)");
+    expect(toolHeader.textContent).not.toMatch(/[→←⚡🔧🧠📄]/u);
+  });
 });
