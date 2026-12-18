@@ -2,6 +2,7 @@ from typing import Any
 
 import structlog
 from django.db import connection
+from rest_framework.parsers import JSONParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
@@ -41,7 +42,6 @@ from simulate.utils.numeric_scores import finite_float
 from simulate.utils.sql_query import get_kpi_metrics_query
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination

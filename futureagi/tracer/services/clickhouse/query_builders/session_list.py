@@ -264,7 +264,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
     _AGGREGATE_SELECT = (
         "min(start_time) AS session_start, "
         "max(end_time) AS session_end, "
-        "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration, "
+        "dateDiff('second', min(start_time), max(end_time)) AS duration, "
         "max(session_usage_cost) AS total_cost, "
         "max(session_usage_tokens) AS total_tokens, "
         "uniqExact(trace_id) AS traces_count"
@@ -1838,7 +1838,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             session_metric_columns.extend(
                 [
                     "max(end_time) AS session_end",
-                    "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration",
+                    "dateDiff('second', min(start_time), max(end_time)) AS duration",
                 ]
             )
         if needs_cost:
@@ -3645,7 +3645,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 session_id,
                 min(start_time) AS session_start,
                 max(end_time) AS session_end,
-                dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration,
+                dateDiff('second', min(start_time), max(end_time)) AS duration,
                 {self._COST_AGGREGATE} AS root_total_cost,
                 sum(total_tokens) AS root_total_tokens,
                 uniqExact(trace_id) AS traces_count,
@@ -3902,7 +3902,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         # totals no predicate uses.
         aggregates = (
             "min(start_time) AS session_start, max(end_time) AS session_end, "
-            "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration, "
+            "dateDiff('second', min(start_time), max(end_time)) AS duration, "
             "uniqExact(trace_id) AS traces_count"
             if not include_usage
             else self._AGGREGATE_SELECT
@@ -4039,7 +4039,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         SELECT count() AS total FROM (
             SELECT
                 trace_session_id,
-                dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0 AS duration,
+                dateDiff('second', min(start_time), max(end_time)) AS duration,
                 max(session_usage_cost) AS total_cost,
                 max(session_usage_tokens) AS total_tokens,
                 uniqExact(trace_id) AS traces_count

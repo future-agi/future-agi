@@ -167367,18 +167367,6 @@
                     "type": "boolean",
                     "readOnly": true
                 },
-                "cache_status": {
-                    "title": "Cache status",
-                    "type": "string",
-                    "readOnly": true,
-                    "x-nullable": true
-                },
-                "cache_similarity": {
-                    "title": "Cache similarity",
-                    "type": "number",
-                    "readOnly": true,
-                    "x-nullable": true
-                },
                 "fallback_used": {
                     "title": "Fallback used",
                     "type": "boolean",
@@ -177357,18 +177345,6 @@
                     "title": "Cache hit",
                     "type": "boolean",
                     "readOnly": true
-                },
-                "cache_status": {
-                    "title": "Cache status",
-                    "type": "string",
-                    "readOnly": true,
-                    "x-nullable": true
-                },
-                "cache_similarity": {
-                    "title": "Cache similarity",
-                    "type": "number",
-                    "readOnly": true,
-                    "x-nullable": true
                 },
                 "fallback_used": {
                     "title": "Fallback used",

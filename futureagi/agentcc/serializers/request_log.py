@@ -3,38 +3,8 @@ from rest_framework import serializers
 from agentcc.models import AgentccRequestLog
 
 
-def _extract_cache_status(obj) -> str | None:
-    meta = getattr(obj, "metadata", None)
-    if isinstance(meta, dict):
-        val = meta.get("cache_status")
-        if isinstance(val, str) and val:
-            return val
-    return None
-
-
-def _extract_cache_similarity(obj) -> float | None:
-    meta = getattr(obj, "metadata", None)
-    if isinstance(meta, dict):
-        raw = meta.get("cache_similarity")
-        if raw is not None and raw != "":
-            try:
-                return float(raw)
-            except (TypeError, ValueError):
-                return None
-    return None
-
-
 class AgentccRequestLogSerializer(serializers.ModelSerializer):
     """Lightweight serializer for list views — excludes large body fields."""
-
-    cache_status = serializers.SerializerMethodField()
-    cache_similarity = serializers.SerializerMethodField()
-
-    def get_cache_status(self, obj) -> str | None:
-        return _extract_cache_status(obj)
-
-    def get_cache_similarity(self, obj) -> float | None:
-        return _extract_cache_similarity(obj)
 
     class Meta:
         model = AgentccRequestLog
@@ -55,8 +25,6 @@ class AgentccRequestLogSerializer(serializers.ModelSerializer):
             "is_error",
             "error_message",
             "cache_hit",
-            "cache_status",
-            "cache_similarity",
             "fallback_used",
             "guardrail_triggered",
             "api_key_id",
@@ -74,15 +42,6 @@ class AgentccRequestLogSerializer(serializers.ModelSerializer):
 class AgentccRequestLogDetailSerializer(serializers.ModelSerializer):
     """Full serializer for detail views — includes request/response bodies."""
 
-    cache_status = serializers.SerializerMethodField()
-    cache_similarity = serializers.SerializerMethodField()
-
-    def get_cache_status(self, obj) -> str | None:
-        return _extract_cache_status(obj)
-
-    def get_cache_similarity(self, obj) -> float | None:
-        return _extract_cache_similarity(obj)
-
     class Meta:
         model = AgentccRequestLog
         fields = [
@@ -102,8 +61,6 @@ class AgentccRequestLogDetailSerializer(serializers.ModelSerializer):
             "is_error",
             "error_message",
             "cache_hit",
-            "cache_status",
-            "cache_similarity",
             "fallback_used",
             "guardrail_triggered",
             "api_key_id",

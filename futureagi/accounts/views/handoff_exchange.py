@@ -26,6 +26,7 @@ from rest_framework.exceptions import (
     ParseError,
     UnsupportedMediaType,
 )
+from rest_framework.parsers import JSONParser
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -44,7 +45,6 @@ from accounts.services.handoff_exchange import (
     redeem,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 
 logger = structlog.get_logger(__name__)
 

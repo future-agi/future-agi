@@ -195,38 +195,6 @@ RefusalStatus.propTypes = { status: PropTypes.object.isRequired };
 // The cell's spans take the click themselves (a chip would pass pointer
 // events through to what lies under it), so a click on "Denied" opens the
 // row like a click anywhere else on it.
-function CacheStatusBadge({ data }) {
-  const cacheStatus = data.cache_status ?? data.metadata?.cache_status;
-  const rawSim = data.cache_similarity ?? data.metadata?.cache_similarity;
-  const simNum =
-    rawSim !== undefined && rawSim !== null && rawSim !== "" ? Number(rawSim) : NaN;
-  const isSemantic = cacheStatus === "hit_semantic";
-  const simText = Number.isFinite(simNum) ? simNum.toFixed(2) : null;
-
-  if (isSemantic) {
-    const label = simText ? `Semantic cache hit (${simText})` : "Semantic cache hit";
-    return (
-      <Box
-        component="span"
-        data-testid="semantic-cache-badge"
-        sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
-      >
-        <Flag icon="cache" label={label} color="info.main" />
-        <Typography
-          component="span"
-          variant="caption"
-          sx={{ color: "info.main", fontWeight: 500, whiteSpace: "nowrap" }}
-        >
-          {simText ? `Semantic ${simText}` : "Semantic"}
-        </Typography>
-      </Box>
-    );
-  }
-  return <Flag icon="cache" label="Served from cache" color="text.secondary" />;
-}
-
-CacheStatusBadge.propTypes = { data: PropTypes.object.isRequired };
-
 function StatusCell({ data }) {
   const status = statusOf(data);
   const callEnd = callEndOf(data);
@@ -281,7 +249,9 @@ function StatusCell({ data }) {
           color="warning.dark"
         />
       )}
-      {data.cache_hit && <CacheStatusBadge data={data} />}
+      {data.cache_hit && (
+        <Flag icon="cache" label="Served from cache" color="text.secondary" />
+      )}
       {data.fallback_used && (
         <Flag icon="fallbacks" label="Fallback used" color="text.secondary" />
       )}

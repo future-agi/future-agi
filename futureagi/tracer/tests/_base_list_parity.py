@@ -72,40 +72,7 @@ def native_session_builder():
     hydration usage SQL). It is exported from dev, never from the merged
     candidate, so its source and SQL helper closure are not current snapshots.
     """
-    return _load_frozen_session_builder(
-        _with_approved_native_deltas(baseline_fixture()["native_dev_closure"])
-    )
-
-
-# Approved native SQL changes made after the pinned dev base. Each entry is
-# (module, old text, new text, expected count); the frozen source stays as
-# exported and the delta is applied here, in the open, so a reviewer sees every
-# intentional divergence from 8ddeb72ab0.
-APPROVED_NATIVE_DELTAS = (
-    (
-        # Session duration is fractional seconds, so a session shorter than its
-        # longest trace no longer rounds down to whole seconds.
-        "tracer.services.clickhouse.query_builders.session_list",
-        "dateDiff('second', min(start_time), max(end_time))",
-        "dateDiff('millisecond', min(start_time), max(end_time)) / 1000.0",
-        5,
-    ),
-)
-
-
-def _with_approved_native_deltas(closure):
-    changed = {**closure, "modules": dict(closure["modules"])}
-    for module, old, new, count in APPROVED_NATIVE_DELTAS:
-        entry = changed["modules"][module]
-        source = entry["source"]
-        assert source.count(old) == count, f"approved delta no longer applies: {module}"
-        source = source.replace(old, new)
-        changed["modules"][module] = {
-            **entry,
-            "source": source,
-            "sha256": hashlib.sha256(source.encode()).hexdigest(),
-        }
-    return changed
+    return _load_frozen_session_builder(baseline_fixture()["native_dev_closure"])
 
 
 def old_session_builder():
