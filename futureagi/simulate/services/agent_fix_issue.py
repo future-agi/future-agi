@@ -820,11 +820,15 @@ def advance_issue_job(job_id: str) -> bool:
     else:
         tree_check = check_tree(run_tree(completed.baseline_run))
     with transaction.atomic():
-        job = (
-            AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("baseline_run", "created_by")
-            .get(id=job_id)
-        )
+        try:
+            job = (
+                AgentFixIssueJob.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("baseline_run", "created_by")
+                .get(id=job_id)
+            )
+        except AgentFixIssueJob.DoesNotExist:
+            logger.info("agent_fix_issue_job_missing", job=job_id)
+            return True
         if job.ending or job.fix_run_id is not None:
             return True
         run = job.baseline_run
