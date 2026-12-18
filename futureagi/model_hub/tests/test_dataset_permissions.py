@@ -106,6 +106,63 @@ class TestDatasetPermissionsAndRoutes:
         assert set(
             perms.default_access_datasets(all_ds).values_list("id", flat=True)
         ) == {ds_default.id}
+        # visible_related explicitly enforces dataset ACLs even with default enforce_access=False
+        assert set(
+            perms.visible_related(member_req, all_ds).values_list("id", flat=True)
+        ) == {ds_default.id, ds_granted_user.id}
+
+    def test_visible_datasets_handles_non_user_principal_safely(self):
+        org, ws = org_with_workspace("Non-User Principal Org")
+        owner = _make_member("nonuser-owner@example.com", org, ws, level=Level.ADMIN)
+
+        ds_default = Dataset.no_workspace_objects.create(
+            name="Non-User Default DS", organization=org, workspace=ws, user=owner
+        )
+        ds_locked = Dataset.no_workspace_objects.create(
+            name="Non-User Locked DS", organization=org, workspace=ws, user=owner
+        )
+        DatasetAccessRecord.objects.create(
+            dataset=ds_locked, workspace_level="none", grants=[]
+        )
+
+        all_ds = Dataset.no_workspace_objects.filter(organization=org, deleted=False)
+
+        # SimpleNamespace authenticated user without pk (e.g. dashboard scope helper)
+        ns_req = SimpleNamespace(
+            organization=org,
+            workspace=ws,
+            user=SimpleNamespace(
+                organization=org,
+                workspace=ws,
+                is_authenticated=True,
+            ),
+        )
+        assert set(
+            perms.visible_datasets(ns_req, all_ds).values_list("id", flat=True)
+        ) == {ds_default.id}
+
+        # Non-User principal even with a fake pk fails closed without ORM lookup error
+        ns_pk_req = SimpleNamespace(
+            organization=org,
+            workspace=ws,
+            user=SimpleNamespace(is_authenticated=True, pk="not-a-real-user"),
+        )
+        assert set(
+            perms.visible_datasets(ns_pk_req, all_ds).values_list("id", flat=True)
+        ) == {ds_default.id}
+
+        # Unsaved User instance (pk=None) fails closed safely
+        unsaved_user = User(email="unsaved@example.com", organization=org)
+        unsaved_req = SimpleNamespace(organization=org, workspace=ws, user=unsaved_user)
+        assert set(
+            perms.visible_datasets(unsaved_req, all_ds).values_list("id", flat=True)
+        ) == {ds_default.id}
+
+        # Principal missing is_authenticated attribute fails closed to empty queryset
+        missing_auth_req = SimpleNamespace(
+            organization=org, workspace=ws, user=SimpleNamespace()
+        )
+        assert perms.visible_datasets(missing_auth_req, all_ds).count() == 0
 
     def test_reference_scan_and_depth_limit(self):
         org, ws = org_with_workspace("Ref Scan Org")

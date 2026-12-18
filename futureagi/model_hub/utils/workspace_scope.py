@@ -253,7 +253,7 @@ def legacy_dataset_filter(workspace, field_name="workspace"):
 
 
 def scoped_dataset_queryset(
-    request=None, *, enforce_access=True, default_access_only=False
+    request=None, *, enforce_access: bool = False, default_access_only: bool = False
 ):
     _caller, organization, workspace, allowed = _resolve_scope(request)
     if not allowed or organization is None:

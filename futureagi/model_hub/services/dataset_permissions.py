@@ -17,9 +17,16 @@ from tfc.constants.levels import Level
 from tfc.permissions.utils import get_effective_workspace_level
 
 
+def _is_persisted_user(user) -> bool:
+    """Return True only for a persisted ``accounts.User`` instance with a PK."""
+    from accounts.models.user import User
+
+    return isinstance(user, User) and user.pk is not None
+
+
 def visible_datasets(request, queryset):
     user = getattr(request, "user", None)
-    if user is None or not user.is_authenticated:
+    if user is None or not getattr(user, "is_authenticated", False):
         return queryset.none()
     workspace = request_workspace(request)
     if workspace is None:
@@ -28,9 +35,12 @@ def visible_datasets(request, queryset):
         if not no_workspace_q(request).children:
             return default_access_datasets(queryset)
         return queryset.none()
-    level = (
-        get_effective_workspace_level(getattr(request, "user", None), workspace.pk) or 0
-    )
+    if not _is_persisted_user(user):
+        # Synthetic/internal principals (e.g. SimpleNamespace in dashboard scope
+        # helpers) cannot be queried against OrganizationMembership or user grants;
+        # fail closed to workspace-default datasets instead of raising ORM errors.
+        return default_access_datasets(queryset)
+    level = get_effective_workspace_level(user, workspace.pk) or 0
     if level >= Level.ADMIN:
         return queryset
     from model_hub.models.dataset_share import DatasetAccessRecord
@@ -324,7 +334,7 @@ def enforce_dataset_operation(request, view, route_kwargs):
     """
     view.dataset_acl_checked = None
     user = getattr(request, "user", None)
-    if user is None or not user.is_authenticated:
+    if user is None or not getattr(user, "is_authenticated", False):
         return
     if type(view).__module__ == "model_hub.views.dataset_share":
         return  # These endpoints have their own self-service/admin rules.
@@ -465,7 +475,7 @@ def require_score_dataset_access(request, source_type, source_obj, queue_item=No
 
 
 def visible_related(request, queryset):
-    datasets = scoped_dataset_queryset(request)
+    datasets = scoped_dataset_queryset(request, enforce_access=True)
     name = queryset.model.__name__
     if name == "Dataset":
         return queryset.filter(pk__in=datasets)

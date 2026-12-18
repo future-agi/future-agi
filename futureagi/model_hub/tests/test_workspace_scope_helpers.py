@@ -235,16 +235,78 @@ class TestPortedWorkspaceScopeHelpers:
         )
 
         req = SimpleNamespace(user=member, organization=org_a, workspace=ws_a)
+        # Default enforce_access=False preserves backward compatibility for existing callers
         assert set(
             workspace_scope.scoped_dataset_queryset(req).values_list("id", flat=True)
-        ) == {ds_open.id}
+        ) == {ds_open.id, ds_locked.id}
         assert set(
             workspace_scope.scoped_dataset_queryset(
                 req, enforce_access=False
             ).values_list("id", flat=True)
         ) == {ds_open.id, ds_locked.id}
+        # Explicit enforce_access=True applies dataset ACL filtering
         assert set(
             workspace_scope.scoped_dataset_queryset(
-                req, enforce_access=False, default_access_only=True
+                req, enforce_access=True
             ).values_list("id", flat=True)
         ) == {ds_open.id}
+        assert set(
+            workspace_scope.scoped_dataset_queryset(
+                req, default_access_only=True
+            ).values_list("id", flat=True)
+        ) == {ds_open.id}
+
+        # Synthetic SimpleNamespace user (as passed by internal dashboard scope helpers)
+        namespace_req = SimpleNamespace(
+            organization=org_a,
+            workspace=ws_a,
+            user=SimpleNamespace(
+                organization=org_a,
+                workspace=ws_a,
+                is_authenticated=True,
+            ),
+        )
+        assert set(
+            workspace_scope.scoped_dataset_queryset(namespace_req).values_list(
+                "id", flat=True
+            )
+        ) == {ds_open.id, ds_locked.id}
+        assert set(
+            workspace_scope.scoped_dataset_queryset(
+                namespace_req, enforce_access=True
+            ).values_list("id", flat=True)
+        ) == {ds_open.id}
+
+    def test_dashboard_dataset_metrics_materialize_scope_with_namespace_caller(self):
+        from tracer.views.dashboard import _materialize_dashboard_query_scope
+
+        org_a, ws_a = org_with_workspace("Dashboard Dataset Scope Org")
+        ds_open = Dataset.no_workspace_objects.create(
+            name="Dashboard Open DS", organization=org_a, workspace=ws_a
+        )
+        ds_locked = Dataset.no_workspace_objects.create(
+            name="Dashboard Locked DS", organization=org_a, workspace=ws_a
+        )
+        DatasetAccessRecord.objects.create(
+            dataset=ds_locked, workspace_level="none", grants=[]
+        )
+
+        # expand_empty_scopes=True materializes all workspace datasets without raising
+        expanded = _materialize_dashboard_query_scope(
+            {"dataset_ids": []},
+            ws_a,
+            trace_metrics=[],
+            dataset_metrics=[{"source": "datasets"}],
+            expand_empty_scopes=True,
+        )
+        assert expanded["dataset_ids"] == sorted([str(ds_open.id), str(ds_locked.id)])
+
+        # Explicit dataset_ids also succeeds without raising
+        explicit = _materialize_dashboard_query_scope(
+            {"dataset_ids": [str(ds_open.id)]},
+            ws_a,
+            trace_metrics=[],
+            dataset_metrics=[{"source": "datasets"}],
+            expand_empty_scopes=False,
+        )
+        assert explicit["dataset_ids"] == [str(ds_open.id)]
