@@ -525,3 +525,12 @@ class TestConvertTraceToGraph:
         from agent_playground.models.graph_dataset import GraphDataset
 
         assert GraphDataset.no_workspace_objects.filter(graph=graph).exists()
+
+    def test_version_has_no_base_version(
+        self, trace, project, organization, workspace, user, llm_node_template
+    ):
+        _make_llm_span(trace, project, name="Summarize")
+
+        _, version = convert_trace_to_graph(trace, user, organization, workspace)
+
+        assert version.base_version_id is None
