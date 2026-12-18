@@ -2156,6 +2156,7 @@ const TraceDetailDrawerV2 = ({
                   ? data?.trace?.name || spanName || "Trace"
                   : spanName || "Trace"
               }
+              projectId={projectId}
             />
           );
         })()}

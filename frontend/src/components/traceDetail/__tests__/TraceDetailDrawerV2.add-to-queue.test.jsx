@@ -114,6 +114,7 @@ describe("TraceDetailDrawerV2 AddToQueueDialog sourceType", () => {
     expect(lastCall.sourceType).toBe("trace");
     expect(lastCall.sourceIds).toEqual(["trace-1"]);
     expect(lastCall.itemName).toBe("checkout_trace");
+    expect(lastCall.projectId).toBe("project-1");
   });
 
   it("uses sourceType=observation_span when a child span is selected", () => {
@@ -128,6 +129,7 @@ describe("TraceDetailDrawerV2 AddToQueueDialog sourceType", () => {
     expect(lastCall.sourceType).toBe("observation_span");
     expect(lastCall.sourceIds).toEqual(["span-child"]);
     expect(lastCall.itemName).toBe("child_llm");
+    expect(lastCall.projectId).toBe("project-1");
   });
 
   it("uses sourceType=observation_span when opened from spans with initialSpanId set to the root span", () => {
@@ -137,5 +139,6 @@ describe("TraceDetailDrawerV2 AddToQueueDialog sourceType", () => {
     expect(lastCall.sourceType).toBe("observation_span");
     expect(lastCall.sourceIds).toEqual(["span-root"]);
     expect(lastCall.itemName).toBe("root_agent");
+    expect(lastCall.projectId).toBe("project-1");
   });
 });
