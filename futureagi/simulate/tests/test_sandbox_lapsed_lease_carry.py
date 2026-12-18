@@ -16,9 +16,10 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import Organization
-from simulate.models import SandboxSlot
+from simulate.constants.hosted_harness import USER_CANCELED
+from simulate.models import HostedHarnessJob, SandboxSlot
 from simulate.services import sandbox_admission, sandbox_alerts
-from simulate.services.hosted_harness import create_hosted_job
+from simulate.services.hosted_harness import create_hosted_job, request_cancellation
 from simulate.tests.hosted_job_payloads import hosted_job_payload
 
 KIND = SandboxSlot.Kind.HOSTED_JOB
@@ -293,8 +294,8 @@ def test_a_self_resuming_stale_waiter_keeps_its_retry_time(org):
         wait_heartbeat_at=timezone.now() - timedelta(seconds=900),
     )
     sandbox_admission.release_slot(held.slot_id, reason="done")
-    # The stale waiter polls again, with the slot free but its retry time still
-    # ahead: it competes with that time, so it is not admitted early.
+    # The waiter's retry time is ahead, so it counts as alive (not stale) and
+    # competes with that time: it is not admitted early, and keeps the time.
     assert not sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).admitted
     row = _rows(job, state=SandboxSlot.State.WAITING).get()
     assert row.retry_after_at == later
@@ -327,3 +328,83 @@ def test_the_index_exists_in_the_database_not_only_in_the_model():
             cursor, SandboxSlot._meta.db_table
         )
     assert "idx_sbx_slot_rel_owner" in constraints
+
+
+def _lapsed_and_old(org):
+    """A job whose admission lease lapsed long ago, with an old alert stamp."""
+    two_days_ago = timezone.now() - timedelta(days=2)
+    job = _job(org)
+    slot = _admit(job, enqueued_at=two_days_ago)
+    _rows(job, id=slot).update(max_wait_alerted_at=two_days_ago)
+    _lapse(slot)
+    sandbox_admission._expire_stale_leases(timezone.now())
+    assert _rows(job, id=slot).get().release_reason == "lease_expired"
+    return job
+
+
+def _cancel_flag(job, value):
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        cancel_requested_at=value
+    )
+
+
+def _assert_starts_fresh(job):
+    assert sandbox_admission._carried_wait(str(job.id)) == (None, None)
+    retried = sandbox_admission.try_acquire_hosted_job_slot(str(job.id))
+    assert retried.admitted
+    row = _rows(job, id=retried.slot_id).get()
+    assert row.enqueued_at > timezone.now() - timedelta(minutes=1)
+    assert row.max_wait_alerted_at is None
+
+
+@pytest.mark.django_db
+def test_a_cancel_seen_by_the_next_admission_poll_fences_the_lapse(org):
+    job = _lapsed_and_old(org)
+    # The job was canceled without any pending row to release: the workflow's
+    # next admission poll is what notices.
+    _cancel_flag(job, timezone.now())
+    assert sandbox_admission.try_acquire_hosted_job_slot(str(job.id)).canceled
+    # The same id is later retried.
+    _cancel_flag(job, None)
+    _assert_starts_fresh(job)
+
+
+@pytest.mark.django_db
+def test_a_cancel_seen_by_a_rate_limit_deferral_fences_the_lapse(org):
+    job = _lapsed_and_old(org)
+    _cancel_flag(job, timezone.now())
+    sandbox_admission.defer_slot_for_rate_limit(None, job=job)
+    _cancel_flag(job, None)
+    _assert_starts_fresh(job)
+
+
+@pytest.mark.django_db
+def test_a_cancel_of_a_job_waiting_for_capacity_fences_the_lapse(org):
+    job = _lapsed_and_old(org)
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.WAITING_FOR_CAPACITY
+    )
+    job.refresh_from_db()
+    request_cancellation(job, USER_CANCELED)
+    assert (
+        HostedHarnessJob.no_workspace_objects.get(id=job.id).state
+        == HostedHarnessJob.State.CANCELED
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.QUEUED, cancel_requested_at=None
+    )
+    _assert_starts_fresh(job)
+
+
+@pytest.mark.django_db
+def test_the_carry_lookup_reads_in_the_order_of_its_index(org):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    job = _lapsed_and_old(org)
+    with CaptureQueriesContext(connection) as queries:
+        sandbox_admission._carried_wait(str(job.id))
+    sql = next(q["sql"] for q in queries if "released_at" in q["sql"])
+    assert '"released_at" IS NOT NULL' in sql
+    assert "NULLS LAST" not in sql
+    assert '"released_at" DESC' in sql
