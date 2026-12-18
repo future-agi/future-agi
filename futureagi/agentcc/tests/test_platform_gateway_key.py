@@ -301,3 +301,40 @@ def test_build_headers_and_extract_plain_key():
     )
     assert PLATFORM_BYOK_RELAY not in cleaned
     assert cleaned["env"] == "prod"
+
+
+@pytest.mark.django_db
+def test_get_org_gateway_client_skips_unconfigured_gateway_without_warning(
+    monkeypatch,
+):
+    from structlog.testing import capture_logs
+
+    from agentcc.services import gateway_client as gw_client_mod
+    from agentcc.services.platform_key import (
+        _gateway_v1_base_url,
+        get_org_gateway_client,
+    )
+
+    for var in (
+        "AGENTCC_GATEWAY_INTERNAL_URL",
+        "AGENTCC_INTERNAL_URL",
+        "AGENTCC_GATEWAY_URL",
+        "AGENTCC_ADMIN_URL",
+        "AGENTCC_ADMIN_TOKEN",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(gw_client_mod, "AGENTCC_ADMIN_TOKEN", "")
+
+    org = Organization.objects.create(name="Unconfigured Gateway Org")
+    with (
+        patch("agentcc.services.auth_bridge.provision_key") as mock_provision,
+        capture_logs() as logs,
+    ):
+        assert _gateway_v1_base_url() == ""
+        assert get_org_gateway_client(org) is None
+
+    mock_provision.assert_not_called()
+    assert not [e for e in logs if e.get("log_level") == "warning"]
+
+    monkeypatch.setenv("AGENTCC_GATEWAY_INTERNAL_URL", "http://127.0.0.1:8080")
+    assert _gateway_v1_base_url() == "http://127.0.0.1:8080/v1"

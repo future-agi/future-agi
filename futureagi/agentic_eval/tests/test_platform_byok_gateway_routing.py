@@ -665,7 +665,7 @@ def _start_log_receiver():
     return srv, batches, raw_payloads, lock
 
 
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db
 @override_settings(
     SECRET_KEY="real-gw-test-secret-key",
     INTEGRATION_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
@@ -934,13 +934,13 @@ providers:
             assert j_sync is not None
             assert j_sync.choices[0].message.content == "echo:judge-sync"
 
-            j_async = asyncio.run(
-                judge._try_gateway_completion_async(
-                    {
-                        "model": "gpt-4o-mini",
-                        "messages": [{"role": "user", "content": "judge-async"}],
-                    }
-                )
+            from asgiref.sync import async_to_sync
+
+            j_async = async_to_sync(judge._try_gateway_completion_async)(
+                {
+                    "model": "gpt-4o-mini",
+                    "messages": [{"role": "user", "content": "judge-async"}],
+                }
             )
             assert j_async is not None
             assert j_async.choices[0].message.content == "echo:judge-async"

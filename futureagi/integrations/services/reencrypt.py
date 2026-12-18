@@ -9,6 +9,7 @@ Covers every store sharing this key set across installed apps:
   - ``model_hub.RemoteEvalConfig.encrypted_credentials``
   - ``model_hub.RemoteEvalJob.encrypted_credentials``
   - ``model_hub.VersionEvaluation.encrypted_credential``
+  - ``agentcc.AgentccAPIKey.encrypted_raw_key``
   - ``agentcc.AgentccProviderCredential.encrypted_credentials``
   - ``agentcc.AgentccGuardrailPolicy.encrypted_check_configs``
   - ``agentcc.AgentccEmailAlert.encrypted_config``
@@ -72,6 +73,7 @@ from agentcc.models.account_pool import (
     AgentccAccountPoolOAuthConfig,
     AgentccAccountPoolRecord,
 )
+from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.mcp_credential import AgentccMCPCredential
@@ -115,6 +117,7 @@ ENC_V1_PREFIX = "enc:v1:"
 
 COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (IntegrationConnection, ("encrypted_credentials",)),
+    (AgentccAPIKey, ("encrypted_raw_key",)),
     (AgentccProviderCredential, ("encrypted_credentials",)),
     (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
     (AgentccEmailAlert, ("encrypted_config",)),

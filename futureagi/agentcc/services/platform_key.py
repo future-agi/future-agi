@@ -18,6 +18,7 @@ Fernet-encrypted raw key and an HMAC-bound ``auth_platform_byok`` marker so:
 
 from __future__ import annotations
 
+import os
 import uuid
 from typing import Any
 from urllib.parse import urlsplit
@@ -170,7 +171,34 @@ def get_or_provision_org_platform_key(
     return api_key, raw_key
 
 
+def _is_gateway_configured() -> bool:
+    """Return True when the AI Gateway is configured in this environment.
+
+    ``resolve_gateway_internal_url()`` falls back to the Docker Compose
+    hostname ``http://agentcc-gateway:8080`` even in unit-test or standalone
+    environments where no gateway is deployed. Guarding on explicit gateway
+    configuration avoids unreachable network calls and noisy provisioning
+    warnings when no gateway is present.
+    """
+    if any(
+        os.environ.get(var, "").strip()
+        for var in (
+            "AGENTCC_GATEWAY_INTERNAL_URL",
+            "AGENTCC_INTERNAL_URL",
+            "AGENTCC_GATEWAY_URL",
+            "AGENTCC_ADMIN_URL",
+            "AGENTCC_ADMIN_TOKEN",
+        )
+    ):
+        return True
+    from agentcc.services import gateway_client as gw_client_mod
+
+    return bool(str(getattr(gw_client_mod, "AGENTCC_ADMIN_TOKEN", "") or "").strip())
+
+
 def _gateway_v1_base_url() -> str:
+    if not _is_gateway_configured():
+        return ""
     url = str(resolve_gateway_internal_url() or "").strip().rstrip("/")
     if not url:
         return ""

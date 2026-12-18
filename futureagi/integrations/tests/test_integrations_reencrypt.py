@@ -439,6 +439,7 @@ class TestIntegrationsReencryptLifecycle:
             AgentccAccountPoolOAuthConfig,
             AgentccAccountPoolRecord,
         )
+        from agentcc.models.api_key import AgentccAPIKey
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
         from agentcc.models.mcp_credential import AgentccMCPCredential
@@ -469,6 +470,7 @@ class TestIntegrationsReencryptLifecycle:
 
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
+            (AgentccAPIKey, ("encrypted_raw_key",)),
             (AgentccProviderCredential, ("encrypted_credentials",)),
             (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
             (AgentccEmailAlert, ("encrypted_config",)),
