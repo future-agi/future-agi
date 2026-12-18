@@ -15,6 +15,47 @@ function normalizeId(val) {
   return trimmed || null;
 }
 
+function resolveColumnNameMapping(mapping, columns) {
+  if (!mapping || typeof mapping !== "object") return {};
+  const idToName = {};
+  if (Array.isArray(columns)) {
+    columns.forEach((col) => {
+      const id = normalizeId(col?.id);
+      const name = normalizeId(col?.name);
+      if (id && name) {
+        idToName[id] = name;
+      }
+    });
+  }
+  const resolved = {};
+  Object.entries(mapping).forEach(([rawKey, rawVal]) => {
+    const key = normalizeId(rawKey);
+    const val = normalizeId(rawVal);
+    if (!key || !val) return;
+    if (idToName[val]) {
+      resolved[key] = idToName[val];
+      return;
+    }
+    const dot = val.indexOf(".");
+    const bracket = val.indexOf("[");
+    const split =
+      dot > 0 && (bracket < 0 || dot < bracket)
+        ? dot
+        : bracket > 0
+          ? bracket
+          : -1;
+    if (split > 0) {
+      const base = val.substring(0, split);
+      if (idToName[base]) {
+        resolved[key] = `${idToName[base]}${val.substring(split)}`;
+        return;
+      }
+    }
+    resolved[key] = val;
+  });
+  return resolved;
+}
+
 function createSafePromotionError(message) {
   const err = new Error(message);
   err.isSafeUserMessage = true;
@@ -151,6 +192,7 @@ export default function DatasetPreviewRankNotice({
   projectId,
   result,
   mapping,
+  columns,
   onPromoteToRankedRun,
 }) {
   const [promoting, setPromoting] = useState(false);
@@ -178,13 +220,14 @@ export default function DatasetPreviewRankNotice({
     try {
       const normalizedConfigId = normalizeId(customEvalConfigId);
       const normalizedProjectId = normalizeId(projectId);
+      const columnNameMapping = resolveColumnNameMapping(mapping, columns);
 
       const resolved = await resolveWorkspaceCustomEvalConfig({
         customEvalConfigId: normalizedConfigId,
         templateId: normalizedTemplateId,
         projectId: normalizedProjectId,
         datasetName,
-        mapping,
+        mapping: columnNameMapping,
       });
 
       const resolvedEvalConfigId = normalizeId(resolved?.evalConfigId);
@@ -205,8 +248,8 @@ export default function DatasetPreviewRankNotice({
         ...(datasetName ? { dataset_name: datasetName } : {}),
         ...(resolvedProjectId ? { project: resolvedProjectId } : {}),
         evals,
-        ...(mapping && Object.keys(mapping).length > 0
-          ? { column_mapping: mapping }
+        ...(Object.keys(columnNameMapping).length > 0
+          ? { column_mapping: columnNameMapping }
           : {}),
         run_immediately: true,
       };
@@ -387,5 +430,6 @@ DatasetPreviewRankNotice.propTypes = {
   projectId: PropTypes.string,
   result: PropTypes.object,
   mapping: PropTypes.object,
+  columns: PropTypes.array,
   onPromoteToRankedRun: PropTypes.func,
 };

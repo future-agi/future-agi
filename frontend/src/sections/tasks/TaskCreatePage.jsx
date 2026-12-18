@@ -101,7 +101,7 @@ const TaskCreatePage = () => {
     datasetVersionId: datasetSourceParams.datasetVersionId,
     rowIds: datasetSourceParams.rowIds,
     columnMapping: {},
-    project: preselectedProject,
+    project: isDatasetPrefill ? "" : preselectedProject,
     rowType: "spans",
     filters: Array.isArray(preselectedFilters) ? preselectedFilters : [],
     spansLimit: 100000,
@@ -135,6 +135,7 @@ const TaskCreatePage = () => {
   const urlDatasetOverrides = isDatasetPrefill
     ? {
         sourceType: "dataset",
+        project: "",
         ...(datasetSourceParams.datasetId
           ? { datasetId: datasetSourceParams.datasetId }
           : {}),
@@ -150,11 +151,20 @@ const TaskCreatePage = () => {
       }
     : {};
 
+  const initialFormValues = {
+    ...baseDefaults,
+    ...draft,
+    ...urlDatasetOverrides,
+  };
+  if (initialFormValues.sourceType === "dataset") {
+    initialFormValues.project = "";
+  }
+
   const { control, handleSubmit, getValues, setValue, watch } = useForm({
     // Spread saved draft values OVER the defaults so any new fields
     // we add later still get their defaults when an old draft loads, while
     // explicit dataset prefill params take precedence on entry.
-    defaultValues: { ...baseDefaults, ...draft, ...urlDatasetOverrides },
+    defaultValues: initialFormValues,
     resolver: buildTaskCreateResolver(),
   });
 
@@ -167,8 +177,17 @@ const TaskCreatePage = () => {
     return () => subscription.unsubscribe();
   }, [watch, saveDraft]);
 
+  const sourceType = useWatch({ control, name: "sourceType" }) || "trace";
   const project = useWatch({ control, name: "project" });
   const name = useWatch({ control, name: "name" });
+
+  // Dataset mode hides the project control; clear any stale trace-mode project
+  // whenever entering dataset mode so it is neither persisted nor submitted.
+  useEffect(() => {
+    if (sourceType === "dataset" && getValues("project")) {
+      setValue("project", "", { shouldDirty: false });
+    }
+  }, [sourceType, getValues, setValue]);
 
   const creationUnconfirmed =
     "Creation unconfirmed. Check Tasks before creating another.";
@@ -220,7 +239,6 @@ const TaskCreatePage = () => {
         ...(data.columnMapping && Object.keys(data.columnMapping).length > 0
           ? { column_mapping: data.columnMapping }
           : {}),
-        ...(data.project ? { project: data.project } : {}),
         ...(evalIds.length > 0 ? { evals: evalIds } : {}),
         run_immediately: true,
       };
@@ -303,7 +321,7 @@ const TaskCreatePage = () => {
               <TaskLivePreview
                 ref={previewRef}
                 control={control}
-                projectId={project}
+                projectId={sourceType === "dataset" ? "" : project}
                 onTestStateChange={handleTestStateChange}
                 waitForProjectKind
               />

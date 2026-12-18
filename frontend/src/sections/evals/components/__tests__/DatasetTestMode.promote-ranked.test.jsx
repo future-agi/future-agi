@@ -117,7 +117,7 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
                 source_type: "dataset",
                 dataset_id: DATASET_ID,
                 dataset_name: "Support QA",
-                column_mapping: { input: "col-input" },
+                column_mapping: { input: "input" },
               },
               progress: {
                 source_type: "dataset",
@@ -182,7 +182,7 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
           dataset_id: DATASET_ID,
           project: PROJECT_ID,
           evals: [CUSTOM_EVAL_CONFIG_ID],
-          column_mapping: { input: "col-input" },
+          column_mapping: { input: "input" },
           run_immediately: true,
         }),
       ),
@@ -282,7 +282,7 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
         expect.objectContaining({
           project: PROJECT_ID,
           eval_template: TEMPLATE_ID,
-          mapping: { input: "col-input" },
+          mapping: { input: "input" },
         }),
       ),
     );
@@ -621,5 +621,186 @@ describe("DatasetTestMode preview clarity and promote-to-ranked-run flow", () =>
     );
     expect(confirmation).toHaveTextContent(CUSTOM_EVAL_CONFIG_ID);
     expect(confirmation).toHaveTextContent(/status running \(1\/5 rows scored\)/i);
+  });
+
+  it("sends dataset column display names (never backend column UUIDs) in column_mapping when promoting a run", async () => {
+    const COL_UUID = "col-uuid-123";
+    const COL_NAME = "prompt_text";
+
+    axios.get.mockImplementation(async (url, config) => {
+      if (url === endpoints.develop.getDatasetDetail(DATASET_ID)) {
+        return {
+          data: {
+            result: {
+              column_config: [
+                { id: COL_UUID, name: COL_NAME, data_type: "text" },
+              ],
+              table: [
+                {
+                  [COL_UUID]: {
+                    cell_id: "cell-1",
+                    cell_value: "How do I reset my password?",
+                  },
+                },
+              ],
+              metadata: { total_rows: 1 },
+            },
+          },
+        };
+      }
+      if (url === endpoints.project.createEvalTaskConfig()) {
+        expect(config?.params).toEqual({ eval_template_id: TEMPLATE_ID });
+        return {
+          data: {
+            results: [
+              {
+                id: CUSTOM_EVAL_CONFIG_ID,
+                eval_template: TEMPLATE_ID,
+                project: PROJECT_ID,
+                name: "Support QA Eval",
+              },
+            ],
+          },
+        };
+      }
+      return {
+        data: {
+          status: true,
+          result: { datasets: [{ id: DATASET_ID, name: "Support QA" }] },
+        },
+      };
+    });
+
+    axios.post.mockImplementation(async (url) => {
+      if (url === endpoints.develop.eval.evalPlayground) {
+        return {
+          data: { status: true, result: { output: 0.95, reason: "Accurate" } },
+        };
+      }
+      if (url === EVAL_TASK_DATASET_SOURCE_URL) {
+        return {
+          data: {
+            status: true,
+            result: {
+              id: RUN_ID,
+              name: "Support QA ranked run",
+              source_type: "dataset",
+              dataset_source: {
+                source_type: "dataset",
+                dataset_id: DATASET_ID,
+                dataset_name: "Support QA",
+                column_mapping: { input: COL_NAME },
+              },
+              progress: {
+                status: "completed",
+                total_rows: 1,
+                scored_rows: 1,
+                failed_rows: 0,
+                pending_rows: 0,
+                percent_complete: 100,
+              },
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    const ref = React.createRef();
+    render(
+      <DatasetTestMode
+        ref={ref}
+        templateId={TEMPLATE_ID}
+        initialDatasetId={DATASET_ID}
+        variables={["input"]}
+        initialMapping={{ input: COL_NAME }}
+      />,
+    );
+
+    await screen.findByTitle("How do I reset my password?");
+    await waitFor(() => expect(ref.current.isReady).toBe(true));
+    await act(async () => {
+      ref.current.runTest();
+    });
+    await screen.findByTestId("eval-result-display");
+
+    fireEvent.click(screen.getByTestId("promote-preview-to-ranked-run"));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        EVAL_TASK_DATASET_SOURCE_URL,
+        expect.objectContaining({
+          dataset_id: DATASET_ID,
+          evals: [CUSTOM_EVAL_CONFIG_ID],
+          column_mapping: { input: COL_NAME },
+          run_immediately: true,
+        }),
+      ),
+    );
+
+    const datasetSourceCall = axios.post.mock.calls.find(
+      ([u]) => u === EVAL_TASK_DATASET_SOURCE_URL,
+    );
+    expect(datasetSourceCall[1].column_mapping).toEqual({ input: COL_NAME });
+    expect(datasetSourceCall[1].column_mapping.input).not.toBe(COL_UUID);
+  });
+
+  it("resolves ID-keyed column_mapping values to column names inside DatasetPreviewRankNotice when columns are provided", async () => {
+    const COL_UUID = "col-uuid-123";
+    const COL_NAME = "prompt_text";
+
+    axios.post.mockImplementation(async (url) => {
+      if (url === EVAL_TASK_DATASET_SOURCE_URL) {
+        return {
+          data: {
+            status: true,
+            result: {
+              id: RUN_ID,
+              progress: {
+                status: "completed",
+                total_rows: 1,
+                scored_rows: 1,
+                failed_rows: 0,
+                pending_rows: 0,
+                percent_complete: 100,
+              },
+            },
+          },
+        };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    });
+
+    render(
+      <DatasetPreviewRankNotice
+        datasetId={DATASET_ID}
+        datasetName="Support QA"
+        templateId={TEMPLATE_ID}
+        customEvalConfigId={CUSTOM_EVAL_CONFIG_ID}
+        projectId={PROJECT_ID}
+        result={{ output: 0.91 }}
+        mapping={{ input: COL_UUID }}
+        columns={[{ id: COL_UUID, name: COL_NAME, data_type: "text" }]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId("promote-preview-to-ranked-run"));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        EVAL_TASK_DATASET_SOURCE_URL,
+        expect.objectContaining({
+          dataset_id: DATASET_ID,
+          column_mapping: { input: COL_NAME },
+          run_immediately: true,
+        }),
+      ),
+    );
+
+    const datasetSourceCall = axios.post.mock.calls.find(
+      ([u]) => u === EVAL_TASK_DATASET_SOURCE_URL,
+    );
+    expect(datasetSourceCall[1].column_mapping).toEqual({ input: COL_NAME });
+    expect(datasetSourceCall[1].column_mapping.input).not.toBe(COL_UUID);
   });
 });

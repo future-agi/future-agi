@@ -1419,6 +1419,49 @@ const DatasetTestMode = React.forwardRef(
       sourceNameToField,
       extraNameToField,
     ]);
+    // Mapping with dataset column display names (never backend column UUIDs)
+    // for dataset-source task promotion (`/tracer/eval-task/dataset-source/`),
+    // where the backend scorer looks up row values by column name.
+    const columnNameMapping = useMemo(() => {
+      const idToName = {};
+      (columns || []).forEach((c) => {
+        if (!c?.id || !c?.name) return;
+        idToName[c.id] = c.name;
+        const paths = jsonSchemas?.[c.id]?.keys || [];
+        paths.forEach((p) => {
+          const sep = p.startsWith("[") ? "" : ".";
+          idToName[`${c.id}${sep}${p}`] = `${c.name}${sep}${p}`;
+        });
+      });
+      const m = {};
+      Object.entries(mapping || {}).forEach(([variable, rawCol]) => {
+        if (!variable || typeof rawCol !== "string") return;
+        const trimmed = rawCol.trim();
+        if (!trimmed) return;
+        if (idToName[trimmed]) {
+          m[variable] = idToName[trimmed];
+          return;
+        }
+        const dot = trimmed.indexOf(".");
+        const bracket = trimmed.indexOf("[");
+        const split =
+          dot > 0 && (bracket < 0 || dot < bracket)
+            ? dot
+            : bracket > 0
+              ? bracket
+              : -1;
+        if (split > 0) {
+          const base = trimmed.substring(0, split);
+          if (idToName[base]) {
+            m[variable] = `${idToName[base]}${trimmed.substring(split)}`;
+            return;
+          }
+        }
+        m[variable] = trimmed;
+      });
+      return m;
+    }, [mapping, columns, jsonSchemas]);
+
     const isReady = (!!selectedDatasetId || isWorkbenchMode) && allMapped;
 
     useEffect(() => {
@@ -1951,7 +1994,8 @@ const DatasetTestMode = React.forwardRef(
             customEvalConfigId={customEvalConfigId}
             projectId={projectId}
             result={!isRunning ? result : null}
-            mapping={idMapping}
+            mapping={columnNameMapping}
+            columns={columns}
             onPromoteToRankedRun={onPromoteToRankedRun}
           />
         )}
