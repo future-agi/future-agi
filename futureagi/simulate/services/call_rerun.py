@@ -738,7 +738,7 @@ def clear_calls_for_rerun(
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
 
-    call_ids = [call.id for call in calls]
+    call_ids = sorted(dict.fromkeys(call.id for call in calls))
     from tracer.services.simulation_investigation import retire_call_investigations
 
     with transaction.atomic():

@@ -239,12 +239,25 @@ def test_clear_calls_for_rerun_batches_operations_independent_of_call_count():
 
 
 def test_clear_calls_for_rerun_chunks_large_batches_by_batch_size():
-    calls = [_FakeCall(metadata={"execution_key": f"k-{i}"}) for i in range(5)]
+    ordered_ids = sorted(uuid.uuid4() for _ in range(5))
+    unsorted_ids = [
+        ordered_ids[4],
+        ordered_ids[1],
+        ordered_ids[3],
+        ordered_ids[0],
+        ordered_ids[2],
+    ]
+    calls = [
+        _FakeCall(call_id=cid, metadata={"execution_key": f"k-{i}"})
+        for i, cid in enumerate(unsorted_ids)
+    ]
 
     snapshots, counts, recorded = _run_batched_clear(calls, batch_size=2)
 
     assert len(snapshots) == 5
     assert [len(chunk) for chunk in recorded["lock_chunks"]] == [2, 2, 1]
+    flattened_locks = [cid for chunk in recorded["lock_chunks"] for cid in chunk]
+    assert flattened_locks == ordered_ids
     assert recorded["delete_chunks"] == [2, 2, 1]
     assert counts["select_for_update"] == 3
     assert counts["transcript_delete"] == 3
