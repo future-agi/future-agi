@@ -1812,6 +1812,81 @@ class TestLostProviderRecords:
         assert assembly.latest_seal(env_version) == seal_before
         assert rules._picked_agent_frameworks(pairing) == frameworks_before
 
+    def test_heal_succeeding_on_last_attempt_marks_whole_and_never_shows_false_notice(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-heal-last-ok", self.RECORDS, {}
+        )
+
+        # Attempt 1 fails to restore the records (older harness).
+        first = self._provider_run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        attempt1 = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        HostedHarnessGateway._sync_authoring_progress(attempt1, _fill_sandbox())
+        assert "provider_heal_tried" in _row(environment).certificate
+        assert "provider_checked" not in _row(environment).certificate
+
+        # Attempt 2 (last attempt) restores the records in the newly sealed manifest.
+        self._tried_long_ago(environment, hours=8)
+        second = self._provider_run(environment, key="r2")
+        assert assembly.prepare_launch(second).outcome == "miss"
+        attempt2 = register_attempt(
+            second.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        second.refresh_from_db()
+        restored_manifest = json.dumps(
+            {**MANIFEST, "digest": BUNDLE_DIGEST, "metadata": self.RECORDS}
+        ).encode()
+        HostedHarnessGateway._sync_authoring_progress(
+            attempt2, _fill_sandbox(extra={"bundle/manifest.json": restored_manifest})
+        )
+
+        cert = _row(environment).certificate
+        assert cert.get("provider_checked") is True
+        assert "provider_heal_tried" not in cert
+
+        # Later hits replay the healed bundle with no false notice.
+        third_plan, third_run = self._provider_launch(environment, "r3")
+        assert third_plan.hit
+        assert third_run.payload["metadata"]["assembly"].get("notice") is None
+
+    def test_partial_heal_restore_keeps_attempts_and_does_not_mark_checked(
+        self, user, workspace, storage, settings
+    ):
+        kept = {
+            "provider_import": {"type": "vapi", "assistant_id": "asst_1"},
+            **self.RECORDS,
+        }
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-heal-partial", kept, {}
+        )
+
+        first = self._provider_run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        attempt1 = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        # Only one of the two kept target records is restored in the new seal.
+        partial_manifest = json.dumps(
+            {
+                **MANIFEST,
+                "digest": BUNDLE_DIGEST,
+                "metadata": {"provider_import": kept["provider_import"]},
+            }
+        ).encode()
+        HostedHarnessGateway._sync_authoring_progress(
+            attempt1, _fill_sandbox(extra={"bundle/manifest.json": partial_manifest})
+        )
+
+        cert = _row(environment).certificate
+        assert "provider_checked" not in cert
+        assert cert["provider_heal_tried"]["attempts"] == 1
+
 
 class TestTodaysPath:
     def _unassembled(self, setup, user, workspace, storage, settings):

@@ -1070,6 +1070,32 @@ def _next_heal_tried(
     }
 
 
+def _provider_records_missing(
+    kept: Mapping[str, Any], files: Mapping[str, bytes] | None
+) -> bool:
+    sealed = (_json_object((files or {}).get(SEALED_MANIFEST)) or {}).get("metadata")
+    return files is not None and any(
+        isinstance(kept.get(name), dict)
+        and not isinstance((sealed or {}).get(name), dict)
+        for name in _PROVIDER_TARGET_KEYS
+    )
+
+
+def _provider_seal_restored(job: HostedHarnessJob, sealed: Mapping[str, bytes]) -> bool:
+    if not _provider_agent_run(job):
+        return False
+    try:
+        kept = (_json_object(_provider_manifest(job)) or {}).get("metadata") or {}
+    except Exception:  # noqa: BLE001 - transient storage error leaves heal stamp for next hit
+        logger.warning(
+            "harness_provider_seal_unchecked",
+            job_id=str(job.id),
+            exc_info=True,
+        )
+        return False
+    return bool(kept) and not _provider_records_missing(kept, sealed)
+
+
 def _check_provider_records(
     bundle: HarnessAssembledBundle, job: HostedHarnessJob
 ) -> tuple[bool, dict[str, bytes] | None, bool]:
@@ -1097,12 +1123,7 @@ def _check_provider_records(
         return False, None, False
     kept = (_json_object(_provider_manifest(job)) or {}).get("metadata") or {}
     files = _cached_files(bundle) if kept else None
-    sealed = (_json_object((files or {}).get(SEALED_MANIFEST)) or {}).get("metadata")
-    lost = files is not None and any(
-        isinstance(kept.get(name), dict)
-        and not isinstance((sealed or {}).get(name), dict)
-        for name in _PROVIDER_TARGET_KEYS
-    )
+    lost = _provider_records_missing(kept, files)
     if not lost:
         # A provider agent's row with no record kept anywhere is not called whole: it is looked at again later,
         # without counting toward the recertify attempt cap.
@@ -2593,17 +2614,25 @@ def fill_bundle(
         )
         archives.put_archive(object_key, body)
         # What a row was certified again for stays on it, stamped with the harness that built it.
+        # If this heal restored all kept provider target records, mark the row whole and settle the stamp.
         again: dict[str, Any] = {
             name: value
             for name in ("recast", _PROVIDER_HEAL_TRIED)
             if (value := (bundle.certificate or {}).get(name))
         }
-        produced_harness = (certificate.get("runtime") or {}).get("harness_version")
-        if produced_harness and isinstance(again.get(_PROVIDER_HEAL_TRIED), Mapping):
-            again[_PROVIDER_HEAL_TRIED] = {
-                **again[_PROVIDER_HEAL_TRIED],
-                "harness": str(produced_harness),
-            }
+        if again.get(_PROVIDER_HEAL_TRIED):
+            if _provider_seal_restored(job, sealed):
+                again.pop(_PROVIDER_HEAL_TRIED, None)
+                again[_PROVIDER_CHECKED] = True
+            elif (
+                produced_harness := (certificate.get("runtime") or {}).get(
+                    "harness_version"
+                )
+            ) and isinstance(heal_tried := again.get(_PROVIDER_HEAL_TRIED), Mapping):
+                again[_PROVIDER_HEAL_TRIED] = {
+                    **heal_tried,
+                    "harness": str(produced_harness),
+                }
         filled = (
             HarnessAssembledBundle._base_manager.filter(id=bundle.id)
             .exclude(state=HarnessAssembledBundle.State.READY)
