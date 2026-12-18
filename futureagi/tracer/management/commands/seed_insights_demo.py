@@ -1116,7 +1116,7 @@ CODING = ProjectSpec(
             # Enough runs on each release, every day, for the explainer to
             # tell Agent 1.9 from 1.8 at the QA org's scale, and to read the
             # runs left on 1.8 falling by more than their own range.
-            room=600,
+            room=800,
         ),
         _t(
             "unit-tests",
@@ -1206,8 +1206,8 @@ CODING = ProjectSpec(
         short_boost=3.0,
         broke="Upgraded. I also switched to client.Pipeline().ExecAll(), the new API.",
         failure="Called an API the library does not have",
-        # Of the 26-point drop, 8 is on 1.8 too: 1.9 holds about two thirds.
-        drift=0.08,
+        # Of the 26-point drop, 10 is on 1.8 too: 1.9 holds about 60%.
+        drift=0.10,
         tools_added="code_search",
         tools_removed="docs_lookup",
     ),
