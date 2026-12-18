@@ -143,6 +143,10 @@ import {
   getSystemMetricFilterDefinition,
 } from "src/utils/prototypeObserveUtils";
 import { useObserveHeader } from "src/sections/project/context/ObserveHeaderContext";
+import {
+  displayTemplatesEqual,
+  normalizeDisplayTemplate,
+} from "./traceDisplayTemplate";
 import { useParams, useNavigate } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
 
@@ -1289,6 +1293,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     setActiveViewConfig,
     registerGetViewConfig,
   } = useObserveHeader();
+  const [displayTemplate, setDisplayTemplate] = useState(null);
 
   // keepPrevious: hold `source` across refetch so projectSource doesn't flicker
   // undefined mid-switch (would drop the voice saved-view custom columns).
@@ -2341,6 +2346,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       // reset explicitly; AG Grid columnState also needs an imperative reset.
       setExtraFilters((prev) => (prev.length === 0 ? prev : []));
       setViewMode(DEFAULT_DISPLAY_CONFIG.viewMode);
+      setDisplayTemplate(null);
       pendingColumnStateRef.current = null;
       pendingSavedColsRef.current = null;
       appliedIdSetKeyRef.current = null;
@@ -2483,6 +2489,9 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     queryClient.invalidateQueries({ queryKey: ["primary-graph"] });
 
     // Apply display settings
+    setDisplayTemplate(
+      normalizeDisplayTemplate(activeViewConfig.display_template),
+    );
     const display = activeViewConfig.display || {};
     if (display.viewMode) setViewMode(display.viewMode);
     if (display.cellHeight) setCellHeight(display.cellHeight);
@@ -3100,6 +3109,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         selectedTab === "trace" ? primaryTraceFilters : primarySpanFilters,
       ),
       extra_filters: serializeTraceFiltersForPersistence(extraFilters),
+      ...(displayTemplate ? { display_template: displayTemplate } : {}),
     };
     if (showCompare) {
       config.compare_filters = serializeTraceFiltersForPersistence(
@@ -3136,6 +3146,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     isPhone,
     columns,
     columnKey,
+    displayTemplate,
   ]);
 
   useEffect(() => {
@@ -3580,9 +3591,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
         if (!baselineIds.has(col?.id)) return true;
       }
     }
+    if (
+      !displayTemplatesEqual(displayTemplate, activeViewConfig.display_template)
+    ) {
+      return true;
+    }
     return false;
   }, [
     activeViewConfig,
+    displayTemplate,
     hydrateProjectFilterList,
     extraFilters,
     selectedTab,
@@ -5688,6 +5705,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     }
                     sourceConfirmed={traceListProjectReady}
                     onSkillLinksExist={handleSkillLinksExist}
+                    displayTemplate={displayTemplate}
                   />
                 </Suspense>
               </Box>

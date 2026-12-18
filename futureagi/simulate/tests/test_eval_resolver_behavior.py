@@ -1311,13 +1311,14 @@ def test_xl_mismatch_error_write_stamps_failed_status(
     ec = _make_eval({"x": str(uuid.uuid4())}, run_test, eval_template)
 
     saved_snapshots = []
-    real_save = call_execution.save
+    real_save = CallExecution.save
 
-    def _spy_save(*args, **kwargs):
-        saved_snapshots.append(copy.deepcopy(call_execution.eval_outputs))
-        return real_save(*args, **kwargs)
+    def _spy_save(self, *args, **kwargs):
+        if self.pk == call_execution.pk:
+            saved_snapshots.append(copy.deepcopy(self.eval_outputs))
+        return real_save(self, *args, **kwargs)
 
-    with patch.object(call_execution, "save", side_effect=_spy_save):
+    with patch.object(CallExecution, "save", autospec=True, side_effect=_spy_save):
         with pytest.raises(ValueError):
             _run_xl(ec, call_execution, transcript_data)
 

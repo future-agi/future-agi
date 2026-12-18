@@ -58,6 +58,7 @@ def _model_spec(model_id: str) -> dict:
     import litellm
 
     from agentic_eval.core_evals.run_prompt.available_models import OSS_AVAILABLE_MODELS
+    from agentic_eval.core_evals.run_prompt.model_pricing import scheduled_rates
 
     if model_id not in getattr(settings, "SKILLS_VERIFIED_MODELS", ()):
         raise SkillsHubError(
@@ -97,6 +98,10 @@ def _model_spec(model_id: str) -> dict:
             "Verified context and token pricing are required.",
             status=422,
         )
+    # A dated schedule row in force now replaces the package's token rates.
+    rates = scheduled_rates(model_id)
+    if rates is not None:
+        prices = [rates["input_cost_per_token"], rates["output_cost_per_token"]]
     return {
         "provider": catalog["providers"],
         "context_limit": int(info["max_input_tokens"]),
