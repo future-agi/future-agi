@@ -1526,24 +1526,63 @@ _SAFE_RECEIPT_TOKEN_RE = re.compile(r"^[a-zA-Z0-9_.-]{1,64}$")
 def _sanitize_customer_receipt(body: Any) -> Any:
     from simulate.services.harness_failure_attribution import (
         public_sentence_for_receipt_failure,
+        sanitize_payload_strings,
+        sanitize_public_text,
     )
 
     if not isinstance(body, dict):
         return body
-    failure = body.get("failure")
-    if not isinstance(failure, dict):
-        return body
-    # Strict allowlist on both keys and value shapes so neither newly added internal
-    # keys nor guest-authored prose/secrets in code/stage/domain can leak to customers.
-    clean_failure: dict[str, Any] = {}
-    for k in ("domain", "stage", "code"):
-        v = failure.get(k)
-        if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
-            clean_failure[k] = v
-    if isinstance(failure.get("retryable"), bool):
-        clean_failure["retryable"] = failure["retryable"]
-    clean_failure["message"] = public_sentence_for_receipt_failure(failure)
-    return {**body, "failure": clean_failure}
+    sanitized = dict(body)
+
+    if "failure" in sanitized and sanitized["failure"] is not None:
+        failure = sanitized["failure"]
+        if isinstance(failure, dict):
+            # Strict allowlist on both keys and value shapes so neither newly added internal
+            # keys nor guest-authored prose/secrets in code/stage/domain can leak to customers.
+            clean_failure: dict[str, Any] = {}
+            for k in ("domain", "stage", "code"):
+                v = failure.get(k)
+                if isinstance(v, str) and _SAFE_RECEIPT_TOKEN_RE.match(v):
+                    clean_failure[k] = v
+            if isinstance(failure.get("retryable"), bool):
+                clean_failure["retryable"] = failure["retryable"]
+            clean_failure["message"] = public_sentence_for_receipt_failure(failure)
+            sanitized["failure"] = clean_failure
+        else:
+            sanitized["failure"] = {
+                "message": public_sentence_for_receipt_failure(
+                    {"message": str(failure)}
+                )
+            }
+
+    call = sanitized.get("call")
+    if isinstance(call, dict) and isinstance(call.get("stop_reason"), str):
+        sanitized["call"] = {
+            **call,
+            "stop_reason": sanitize_public_text(call["stop_reason"]),
+        }
+
+    sub_goals = sanitized.get("sub_goals")
+    if isinstance(sub_goals, list):
+        sanitized["sub_goals"] = [
+            {
+                **one,
+                **(
+                    {"reason": sanitize_public_text(one["reason"])}
+                    if isinstance(one.get("reason"), str)
+                    else {}
+                ),
+            }
+            if isinstance(one, dict)
+            else one
+            for one in sub_goals
+        ]
+
+    evaluations = sanitized.get("evaluations")
+    if evaluations is not None:
+        sanitized["evaluations"] = sanitize_payload_strings(evaluations)
+
+    return sanitized
 
 
 def _scenario_doc_is_registered(
@@ -1745,7 +1784,7 @@ def serialize_job(
     receipt_rows = list(receipt_qs)
     receipts = (
         [_sanitize_customer_receipt(r.body) for r in receipt_rows]
-        if customer_view
+        if audience != "staff"
         else [r.body for r in receipt_rows]
     )
     # A receipt and a started event name a trial by its execution key where the job runs executions.
