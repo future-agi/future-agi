@@ -45,6 +45,7 @@ import {
   VOICE_ONLY_METRICS,
   isHiddenPickerPath,
   isTextCallDetail,
+  transcriptTurns,
   translateDeepScenarioColumn,
 } from "../utils/simulationTestModeUtils";
 import {
@@ -75,6 +76,62 @@ function formatTooltipValue(val) {
     ? `${text.slice(0, TOOLTIP_MAX)}… (${text.length - TOOLTIP_MAX} more chars)`
     : text;
 }
+
+const TRANSCRIPT_KEY = "call.transcript";
+
+function TooltipValue({ name, value }) {
+  const text = formatTooltipValue(value);
+  const turns = name === TRANSCRIPT_KEY ? transcriptTurns(text) : null;
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "block",
+        maxWidth: 520,
+        maxHeight: "40vh",
+        overflowY: "auto",
+        fontSize: 12,
+        whiteSpace: "pre-wrap",
+      }}
+    >
+      {turns ? (
+        turns.map((turn, index) => (
+          <Box
+            key={index}
+            component="span"
+            sx={{ display: "block", "& + &": { mt: 1 } }}
+          >
+            <Box
+              component="span"
+              sx={{
+                display: "block",
+                fontWeight: "fontWeightSemiBold",
+                textTransform: "capitalize",
+              }}
+            >
+              {turn.speaker}
+            </Box>
+            <Box component="span" sx={{ wordBreak: "break-word" }}>
+              {turn.text}
+            </Box>
+          </Box>
+        ))
+      ) : (
+        <Box
+          component="span"
+          sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+        >
+          {text}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+TooltipValue.propTypes = {
+  name: PropTypes.string.isRequired,
+  value: PropTypes.any,
+};
 
 // Priority for the Columns/Value display table. Dot-hierarchy keys
 // (call.transcript, agent.name, etc.) are matched by prefix so the
@@ -1462,7 +1519,7 @@ const SimulationTestMode = React.forwardRef(
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
+          minHeight: "100%",
         }}
       >
         {/* Simulation (Run Test) selector */}
@@ -2128,21 +2185,7 @@ const SimulationTestMode = React.forwardRef(
                               />
                             ) : (
                               <Tooltip
-                                title={
-                                  <Box
-                                    component="span"
-                                    sx={{
-                                      display: "block",
-                                      whiteSpace: "pre-wrap",
-                                      wordBreak: "break-all",
-                                      fontFamily: "monospace",
-                                      fontSize: 12,
-                                      maxWidth: 520,
-                                    }}
-                                  >
-                                    {formatTooltipValue(val)}
-                                  </Box>
-                                }
+                                title={<TooltipValue name={key} value={val} />}
                                 placement="top-start"
                                 enterDelay={300}
                                 arrow
