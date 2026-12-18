@@ -1462,13 +1462,15 @@ describe("live topic chart", () => {
     mount();
     const { series: drawn, marker } = h.chart.mock.calls.at(-1)[0];
     expect(drawn).toHaveLength(14);
-    // With explanations on, the release's label opens its explanation.
+    // With explanations on, the release's label opens its explanation; a
+    // recorded release names its day, not when a sample first saw it.
     expect(marker).toEqual({
       cohorts: [
         { date: "2026-11-18", label: "Before" },
         {
           date: "2026-11-24",
           label: "Prompt v2.4",
+          release: true,
           onOpen: expect.any(Function),
         },
       ],

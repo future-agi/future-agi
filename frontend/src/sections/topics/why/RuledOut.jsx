@@ -2,12 +2,19 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { ReleaseNotes } from "./CauseRows";
+import { ReleaseNotes, ReleaseTools } from "./ReleaseDetail";
 import { BalanceNote, PairedBars } from "./ChipPopover";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
 import { flashSx, useLeadFocus } from "./leadFocus";
-import { LANE_ICON, STATE, STATE_WORD, sourceTip, toolProofOf } from "./whyApi";
+import {
+  LANE_ICON,
+  STATE,
+  STATE_WORD,
+  gridIsWhole,
+  sourceTip,
+  toolProofOf,
+} from "./whyApi";
 
 // The changes that were checked and are not the cause, one quiet line per
 // lane as the strip shows them: the change's icon, its name and "Not it",
@@ -29,12 +36,22 @@ const focusRing = {
   },
 };
 
-function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
+function RuledOutRow({
+  row,
+  unit,
+  lowerWorse,
+  result,
+  focus = null,
+  measure = "",
+  noun = "traces",
+}) {
   const [open, setOpen] = useState(false);
   const proofId = useId();
   const proof = Boolean(row.comparison);
   const grid = row.grid ?? null;
   const notes = row.notes ?? [];
+  const tools = row.tools ?? null;
+  const toolCount = (tools?.added?.length ?? 0) + (tools?.removed?.length ?? 0);
   // One that came after keeps to when it landed, as its chip does.
   const toolProof =
     row.lane === "tool" && row.state !== STATE.AFTER
@@ -45,6 +62,7 @@ function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
     Boolean(grid) ||
     Boolean(row.reason) ||
     notes.length > 0 ||
+    toolCount > 0 ||
     Boolean(toolProof);
   const { ref, flash } = useLeadFocus(
     focus,
@@ -77,6 +95,7 @@ function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
     <Box
       ref={ref}
       data-testid="why-ruled-out-row"
+      data-event={row.eventId ?? undefined}
       data-lane={row.lane}
       data-state={row.state ?? STATE.NOT_IT}
       data-flash={flash ? "true" : undefined}
@@ -160,20 +179,29 @@ function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
             </Typography>
           )}
           {notes.length > 0 && (
-            <Box sx={{ mb: proof || toolProof ? 0.5 : 0 }}>
+            <Box sx={{ mb: proof || toolProof || toolCount ? 0.5 : 0 }}>
               <ReleaseNotes notes={notes} />
+            </Box>
+          )}
+          {toolCount > 0 && (
+            <Box sx={{ mb: proof || toolProof ? 0.5 : 0 }}>
+              <ReleaseTools tools={tools} />
             </Box>
           )}
           {proof && (
             <Stack gap={1}>
-              <PairedBars
-                lane={row.lane}
-                label={row.label}
-                comparison={row.comparison}
-                unit={unit}
-                muted
-                compact
-              />
+              {/* One proof: a whole grid already holds both groups. */}
+              {!gridIsWhole(grid) && (
+                <PairedBars
+                  lane={row.lane}
+                  label={row.label}
+                  comparison={row.comparison}
+                  unit={unit}
+                  muted
+                  compact
+                  noun={noun}
+                />
+              )}
               <BalanceNote comparison={row.comparison} unit={unit} />
             </Stack>
           )}
@@ -183,6 +211,8 @@ function RuledOutRow({ row, unit, lowerWorse, result, focus = null }) {
                 grid={grid}
                 unit={unit}
                 lowerWorse={lowerWorse}
+                measure={measure}
+                noun={noun}
               />
             </Box>
           )}
@@ -203,6 +233,8 @@ RuledOutRow.propTypes = {
   lowerWorse: PropTypes.bool,
   result: PropTypes.object,
   focus: PropTypes.object,
+  measure: PropTypes.string,
+  noun: PropTypes.string,
 };
 
 export default function RuledOut({
@@ -211,6 +243,8 @@ export default function RuledOut({
   lowerWorse = null,
   result = null,
   focus = null,
+  measure = "",
+  noun = "traces",
 }) {
   if (!rows.length) return null;
   return (
@@ -230,6 +264,8 @@ export default function RuledOut({
           lowerWorse={lowerWorse}
           result={result}
           focus={focus}
+          measure={measure}
+          noun={noun}
         />
       ))}
     </Box>
@@ -248,6 +284,7 @@ RuledOut.propTypes = {
       grid: PropTypes.object,
       reason: PropTypes.string,
       notes: PropTypes.array,
+      tools: PropTypes.object,
     }),
   ).isRequired,
   unit: PropTypes.string,
@@ -260,4 +297,8 @@ RuledOut.propTypes = {
    * row opens, scrolls into view and is highlighted.
    */
   focus: PropTypes.shape({ eventId: PropTypes.string, n: PropTypes.number }),
+  /** gridMeasure(explanation): the measure a proof grid's title names. */
+  measure: PropTypes.string,
+  /** What the groups' counts count: "traces", or a topic's "sessions". */
+  noun: PropTypes.string,
 };

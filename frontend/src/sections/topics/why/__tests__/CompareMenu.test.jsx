@@ -44,6 +44,7 @@ import ScopeMenus from "../ScopeMenus";
 import { compareTip, compareValue } from "../CompareMenu";
 import {
   baselineWord,
+  changeDayWindows,
   comparedMarkerId,
   explanationRequest,
   filterText,
@@ -575,7 +576,12 @@ describe("Compare, for a topic", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.mouseOver(compareButton().parentElement);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
-    expect(axios.get).not.toHaveBeenCalled();
+    // No release is read for it (the Scope's topics are read as the page
+    // opens, for its own list).
+    const reads = vi.mocked(axios.get).mock.calls.map(([path]) => path);
+    expect(reads.filter((path) => String(path).includes("markers"))).toEqual(
+      [],
+    );
   });
 });
 
@@ -681,6 +687,23 @@ describe("What Compare names", () => {
     );
   });
 
+  it("names the onset's own day for an hourly change early in a day", () => {
+    // The tooltip says Changed Nov 24, 04:00 UTC: the chip says Nov 24,
+    // not the first whole day after it.
+    const early = explanation();
+    early.result.change.onset = {
+      ...early.result.change.onset,
+      t: "2026-11-24T04:00:00+00:00",
+    };
+    expect(compareValue(early)).toBe("When it started: Nov 24");
+    expect(compareTip(early)).toMatch(/^Changed Nov 24, 04:00 UTC · /);
+    // A daily chart steps on the first after day, and names it.
+    early.request.window = { ...early.request.window, bucket: "day" };
+    expect(compareValue(early)).toBe(
+      `When it started: ${changeDayWindows(early).after.split("–")[0]}`,
+    );
+  });
+
   it("names the release a saved comparison was read around", () => {
     expect(compareValue(comparedExplanation())).toBe("Before v1.4.2");
     const unnamed = comparedExplanation();
@@ -688,11 +711,57 @@ describe("What Compare names", () => {
     expect(compareValue(unnamed)).toBe("Before a release");
   });
 
-  it("names the whole window, to its last day, when nothing moved", () => {
-    expect(compareValue(noiseExplanation())).toBe("Nov 18–Dec 1");
+  it("says Normal range when nothing moved and a range was read", () => {
+    expect(compareValue(noiseExplanation())).toBe("Normal range");
     expect(compareTip(noiseExplanation())).toBe(
-      "The whole window, Nov 18–Dec 1",
+      "The last point against its normal range, Nov 18–Dec 1",
     );
+  });
+
+  it("names the whole window, to its last day, when nothing moved and no range was read", () => {
+    const bandless = noiseExplanation();
+    bandless.result.change.normal_band = { lo: null, hi: null };
+    expect(compareValue(bandless)).toBe("Nov 18–Dec 1");
+    expect(compareTip(bandless)).toBe("The whole window, Nov 18–Dec 1");
+  });
+});
+
+describe("Custom", () => {
+  it("compares the days before a picked day with the days from it", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { result: { markers: [] } },
+    });
+    vi.mocked(axios.post).mockResolvedValue({
+      data: { result: { id: "e4", status: "pending" } },
+    });
+    renderMenu();
+    fireEvent.click(compareButton());
+    fireEvent.click(await screen.findByTestId("why-compare-custom"));
+    const field = await screen.findByTestId("why-compare-custom-day");
+    // Each side keeps three whole days, as the server needs to compare
+    // them: the window holds Nov 18 to Dec 1.
+    expect(field).toHaveAttribute("min", "2026-11-21");
+    expect(field).toHaveAttribute("max", "2026-11-29");
+    fireEvent.change(field, { target: { value: "2026-11-25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(axios.post).mock.calls[0][1]).toMatchObject({
+      start: "2026-11-18T00:00:00+00:00",
+      end: "2026-12-02T00:00:00+00:00",
+      split_at: "2026-11-25T00:00:00.000Z",
+    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Comparing the days before Nov 25 with the days from it.",
+      { variant: "info" },
+    );
+  });
+
+  it("names a custom comparison by its day", () => {
+    const base = explanation();
+    const custom = explanation({
+      request: { ...base.request, split_at: "2026-11-22T00:00:00.000Z" },
+    });
+    expect(compareValue(custom)).toBe("Custom: Nov 22");
   });
 });
 

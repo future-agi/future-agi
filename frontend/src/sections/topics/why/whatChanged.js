@@ -38,6 +38,9 @@ import {
 
 export const ALL_CHANGES_DAYS = 14;
 export const NOT_EXPLAINED = "Not explained";
+// A change the explanations checked and ruled out, as What changed this
+// week groups and names it.
+export const NO_EFFECT_FOUND = "No effect found";
 
 const HOUR_MS = 3600 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -522,7 +525,16 @@ export function changeRow(event, roles, settled) {
     day: dayOf(event?.at),
     when: formatWhen(event?.at),
     origin: isText(event?.origin) ? event.origin : "",
-    role: role !== null ? role.word : settled ? NOT_EXPLAINED : "",
+    // A change the explanations ruled out reads as its group on this page
+    // does ("No effect found"); any other keeps its explanation's word.
+    role:
+      role !== null
+        ? role.state === STATE.NOT_IT
+          ? NO_EFFECT_FOUND
+          : role.word
+        : settled
+          ? NOT_EXPLAINED
+          : "",
     lead: role ? [STATE.CAUSE, STATE.PARTLY].includes(role.state) : false,
     explanationId: role ? role.explanationId : null,
   };
@@ -566,6 +578,16 @@ export function cardDelta(explanation) {
 
 // A day bucket starts at UTC midnight.
 const startsDay = (t) => t % DAY_MS === 0;
+
+// The closest two points' distance: the series' own step (an hour, a day).
+function stepOf(points) {
+  let step = Infinity;
+  for (let i = 1; i < points.length; i += 1) {
+    const gap = points[i].t - points[i - 1].t;
+    if (gap > 0 && gap < step) step = gap;
+  }
+  return step;
+}
 
 /**
  * The card's sparkline from the snapshot's series: `{ points, from,
@@ -641,12 +663,18 @@ export function sparkModel(result) {
   // gap comes between them.
   const next = onset === null ? -1 : points.findIndex((p) => p.t >= onset);
   const before = next > 0 ? scaled[starts[next] - 1] : null;
+  // Points that are not days: when the last one before the onset is more
+  // than two of the series' own steps before it, data is missing between,
+  // and the stretch starts at the first point after the onset, not back
+  // across the gap.
+  const gapBefore =
+    !daily && next > 0 && onset - points[next - 1].t > 2 * stepOf(points);
   const from =
     next === -1
       ? null
       : next === 0
         ? 0
-        : before.y === null
+        : before.y === null || gapBefore
           ? starts[next]
           : starts[next] - 1;
   // A bucket at or after the onset keeps it inside the box's end.

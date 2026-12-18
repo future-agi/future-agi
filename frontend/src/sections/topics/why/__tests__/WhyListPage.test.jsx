@@ -849,6 +849,18 @@ describe("What changed this week", () => {
     server.events = EVENTS;
   });
 
+  it("says what each card is in its title's tooltip", async () => {
+    renderPage();
+    const title = await screen.findByRole("heading", {
+      level: 2,
+      name: "What changed this week",
+    });
+    fireEvent.mouseOver(title);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Each card explains one number that moved and what led to it.",
+    );
+  });
+
   it("is the page's title, with the two weeks' changes, their days and how many moved", async () => {
     renderPage();
     expect(
@@ -1431,12 +1443,13 @@ describe("All changes", () => {
     // A refused read is not tried again; a failed one is, twice.
     await waitFor(() => expect(detailReads("c")).toBe(reads));
     await flush();
-    // The model is named by the snapshot that was read; the knowledge base
-    // change has its lane and no role.
+    // The model is named by the snapshot that was read, ruled out, which
+    // this page's group calls "No effect found"; the knowledge base change
+    // has its lane and no role.
     expect(roles()).toEqual([
       "Prompts",
       "Knowledge base",
-      "Model & provider · Not it",
+      "Model & provider · No effect found",
       "Prompts · Cause",
     ]);
   });

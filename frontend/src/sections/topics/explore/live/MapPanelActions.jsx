@@ -283,14 +283,18 @@ export function PanelFooter({
   return (
     <Stack direction="row" alignItems="center" gap={0.5} sx={{ width: "100%" }}>
       {why && (
-        <Button
-          size="small"
-          color="inherit"
-          startIcon={<Iconify icon="solar:question-circle-linear" width={14} />}
-          onClick={() => onWhy(topic)}
-        >
-          Why different?
-        </Button>
+        <Tooltip title="Why is it different?" describeChild arrow>
+          <Button
+            size="small"
+            color="inherit"
+            startIcon={
+              <Iconify icon="solar:question-circle-linear" width={14} />
+            }
+            onClick={() => onWhy(topic)}
+          >
+            Why different?
+          </Button>
+        </Tooltip>
       )}
       {lobe && canSplit && (
         <Button

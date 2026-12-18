@@ -19,7 +19,9 @@ import {
   formatAmount,
   formatValue,
   formatWhen,
+  heldRange,
   leadEventId,
+  rangeText,
   rolloutFor,
   rolloutText,
   timeOf,
@@ -498,7 +500,8 @@ export function forkChartModel(
         to: drawn.last.x,
         at: drawn.last.y,
       });
-      return { role: line.role, name: word, byDay: drawn.byDay };
+      // The readout names each group as its end label does ("Prompt v2.4").
+      return { role: line.role, name: line.name, byDay: drawn.byDay };
     });
   } else if (onset !== null && cmp && end > onset) {
     const span = (value) => [
@@ -580,8 +583,13 @@ export function forkChartModel(
   let band = null;
   let bandLabel = "";
   let lastPoint = null;
-  const normal = result?.change?.normal_band;
-  if (!change && isNumber(normal?.lo) && isNumber(normal?.hi)) {
+  const saved = result?.change?.normal_band;
+  if (!change && isNumber(saved?.lo) && isNumber(saved?.hi)) {
+    // Held to what the unit can read: a count never below zero.
+    const normal = {
+      ...saved,
+      ...heldRange(saved.lo, saved.hi, unitOf(result)),
+    };
     // The same-weekday range is read for the last point's weekday and hour.
     const weekly = normal.method === "same_weekday_4w";
     band = { lo: normal.lo, hi: normal.hi, at: weekly ? last : null };
@@ -741,9 +749,8 @@ export function readoutAt(model, t, unit) {
   const held =
     !isNumber(at) || (point.x <= at && (at - point.x) % WEEK_MS === 0);
   if (model.band && held) {
-    const lo = formatValue(model.band.lo, unit);
-    const hi = formatValue(model.band.hi, unit);
-    rows.push({ key: "normal", label: "Normal range", text: `${lo}–${hi}` });
+    const text = rangeText(model.band.lo, model.band.hi, unit);
+    rows.push({ key: "normal", label: "Normal range", text });
   }
   // An hourly chart reads the ramp's hour; a daily one the day's traces.
   let share = shareAt(model.ramp ?? [], point.x);
@@ -763,7 +770,10 @@ export function readoutAt(model, t, unit) {
       : point.x < model.onset
         ? "Before"
         : "After";
-  const when = tooltipWhen(point.x - offset);
+  // A daily point is a whole day: its day alone, with no time of day.
+  const when = offset
+    ? tooltipWhen(point.x - offset).split(",")[0]
+    : tooltipWhen(point.x);
   return { t: point.x, when, side, rows };
 }
 
@@ -1099,11 +1109,14 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
     color: "text.tertiary",
     pointerEvents: "none",
   };
+  // A release labelled beside the onset takes the space right of it, so
+  // "After" moves to the after side's far end instead of going.
+  const crowded = releases.some((release) =>
+    nearOnset(model, release.t, plot.width),
+  );
   const fits = {
     before: x - plot.left >= SIDE_ROOM.before,
-    after:
-      plot.left + plot.width - x >= SIDE_ROOM.after &&
-      !releases.some((release) => nearOnset(model, release.t, plot.width)),
+    after: plot.left + plot.width - x >= SIDE_ROOM.after * (crowded ? 3 : 1),
   };
   return (
     <>
@@ -1120,7 +1133,16 @@ function SideLabels({ model, plot, scale, releases = NO_RELEASES }) {
         <Typography
           variant="s3"
           data-testid="why-fork-after"
-          sx={{ ...sx, left: x + 6 }}
+          data-place={crowded ? "end" : "onset"}
+          sx={
+            crowded
+              ? {
+                  ...sx,
+                  left: plot.left + plot.width - 4,
+                  transform: "translateX(-100%)",
+                }
+              : { ...sx, left: x + 6 }
+          }
         >
           After
         </Typography>
@@ -1138,7 +1160,7 @@ SideLabels.propTypes = {
 };
 
 // The readout card's width and its gap from the line, in px.
-const READOUT_WIDTH = 184;
+const READOUT_WIDTH = 232;
 const READOUT_GAP = 12;
 
 /**
@@ -1298,10 +1320,15 @@ function DayReadout({ model, plot, scale, unit, onInspect }) {
                 data-testid="why-fork-readout-row"
                 data-row={row.key}
               >
+                {/* A long label ("Share on the new setting") wraps rather
+                    than being cut off. */}
                 <Typography
                   variant="s3"
-                  noWrap
-                  sx={{ color: "text.secondary", minWidth: 0 }}
+                  sx={{
+                    color: "text.secondary",
+                    minWidth: 0,
+                    overflowWrap: "anywhere",
+                  }}
                 >
                   {row.label}
                 </Typography>
@@ -1357,6 +1384,8 @@ export default function ForkChart({
   transition = 0,
   onTransition,
   releases = NO_RELEASES,
+  recent = null,
+  onOpenRow,
 }) {
   const theme = useTheme();
   // The marker row lines up with the plot once the chart has drawn.
@@ -1671,6 +1700,9 @@ export default function ForkChart({
               label: {
                 text: formatValue(model.lastPoint.y, unit),
                 borderWidth: 0,
+                // The dot is at the plot's right edge: the label ends at it,
+                // so it is never cut off.
+                textAnchor: "end",
                 offsetY: -4,
                 style: {
                   color: theme.palette.text.primary,
@@ -1742,6 +1774,8 @@ export default function ForkChart({
           from={model.from}
           to={model.to}
           plot={plot}
+          recent={recent}
+          onOpenRow={onOpenRow}
         />
       </Box>
       {/* The legend names the lines with no end label. */}
@@ -1832,4 +1866,8 @@ ForkChart.propTypes = {
   releases: PropTypes.arrayOf(
     PropTypes.shape({ name: PropTypes.string, t: PropTypes.number }),
   ),
+  /** The project's changes of the last two weeks, for "All changes (N)". */
+  recent: PropTypes.object,
+  /** (eventId) opens a change's row on the page. */
+  onOpenRow: PropTypes.func,
 };

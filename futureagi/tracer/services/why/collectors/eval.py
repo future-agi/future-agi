@@ -191,22 +191,27 @@ def _version_events(project, configs, start, end) -> list[dict]:
             version_number__lt=row["version_number"],
         )
     earlier = versions.filter(below)
-    counts = (
+    counts = dict(
         earlier.order_by()
         .values("eval_template_id")
         .annotate(n=Count("id"))
         .values_list("eval_template_id", "n")
     )
-    single = [template_id for template_id, n in counts if n == 1]
+    single = [template_id for template_id, n in counts.items() if n == 1]
     alone = earlier.filter(eval_template_id__in=single)
     previous = {
-        row["eval_template_id"]: str(row["id"])
-        for row in alone.values("id", "eval_template_id")
+        row["eval_template_id"]: (str(row["id"]), row["version_number"])
+        for row in alone.values("id", "eval_template_id", "version_number")
     }
     found: list[dict] = []
     for version in made:
         template_id, new = version["eval_template_id"], str(version["id"])
         number = version["version_number"]
+        if not counts.get(template_id) and (number or 0) <= 1:
+            # A template's very first version: a new eval, not a change to
+            # how anything was scored.
+            continue
+        before = previous.get(template_id)
         for config in by_template[template_id]:
             found.append(
                 _event(
@@ -215,9 +220,11 @@ def _version_events(project, configs, start, end) -> list[dict]:
                     version["created_at"],
                     f"{config['name']} v{number}",
                     f"{config['id']}:{new}",
-                    old_version_id=previous.get(template_id),
+                    old_version_id=before[0] if before else None,
                     new_version_id=new,
                     version=number,
+                    # The version a revert goes back to, as its menu names it.
+                    old_version=before[1] if before else None,
                 )
             )
     return found

@@ -10,7 +10,9 @@ import {
   Typography,
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { paths } from "src/routes/paths";
 import Iconify from "src/components/iconify";
 import SideDrawer from "src/components/side-drawer";
 import { enqueueSnackbar } from "src/components/snackbar";
@@ -80,6 +82,7 @@ export default function RestorePromptDrawer({
 }) {
   const titleId = useId();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const version = plan?.restore?.version ?? "";
@@ -110,7 +113,24 @@ export default function RestorePromptDrawer({
         queryClient.invalidateQueries({ queryKey: whyKeys.promptVersion(id) });
       });
       onRestored?.();
-      enqueueSnackbar(`Restored ${version} in Prompts`, { variant: "success" });
+      // Where it changed, one click away.
+      const prompt = isText(plan.template_id)
+        ? `${paths.dashboard.workbench}/create/${encodeURIComponent(plan.template_id)}`
+        : null;
+      enqueueSnackbar(`Restored ${version} in Prompts`, {
+        variant: "success",
+        ...(prompt && {
+          action: () => (
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => navigate(prompt)}
+            >
+              Open in Prompts
+            </Button>
+          ),
+        }),
+      });
       setBusy(false);
       onClose();
     } catch (err) {

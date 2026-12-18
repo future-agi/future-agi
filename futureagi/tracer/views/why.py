@@ -1949,11 +1949,21 @@ def _available_marker_name(project_id, change):
     return name
 
 
+def _sent_marker_name(value) -> None:
+    """``validate_marker_name`` for a name sent to the API, whose field says
+    its own length limit: a name too long is refused once, not twice."""
+    if isinstance(value, str) and len(value) > MARKER_NAME_MAX:
+        return
+    validate_marker_name(value)
+
+
 class WhyMarkerRequestSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     # The label shown on the timeline; spaces around it are trimmed.
     name = serializers.CharField(
-        max_length=MARKER_NAME_MAX, validators=[validate_marker_name]
+        max_length=MARKER_NAME_MAX,
+        validators=[_sent_marker_name],
+        error_messages={"max_length": f"Must be at most {MARKER_NAME_MAX} characters."},
     )
     # When the release went out, in ISO-8601: at most 5 minutes ahead and 30
     # days back. A retry sends the same time and gets the same marker back.

@@ -86,7 +86,7 @@ from typing import Protocol
 
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.db import connection, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -355,7 +355,9 @@ CHAT_AFTER: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, str]]] 
     ),
 }
 PROMPT_NAME = "support-agent system prompt"
-PROMPT_ORIGIN = "Saved prompt version"
+# Where the explainer's prompt lane reads a saved version from, in its own
+# words (collectors.prompt.FROM_PROMPTS), so the seeded change says it too.
+PROMPT_ORIGIN = "from Prompts"
 PROMPT_TEXT = {
     "v2.3": (
         "You are the support assistant for an online store. Look up the refund "
@@ -3155,6 +3157,30 @@ def align_cause(project: Project, prompt: dict) -> str:
     return f"Why: the explanation's cause now names the live change {live['id']}."
 
 
+# The lanes the explainer reads from the project's own rows rather than from
+# its spans: what users ask for (Topics) and its evals (Evals).
+HELD_LANES = frozenset({"traffic", "eval"})
+
+
+def postgres_lanes(project: Project, start: datetime, end: datetime) -> dict:
+    """``{claimed, events}``: the held lanes as the explainer's own events
+    read finds them over ``[start, end)``: each lane it found connected, by
+    its origin, and every change it found there (a kind of request first
+    seen in the window, an eval's new version). Nothing from the spans."""
+    from tracer.services.why import events as why_events
+
+    read = why_events.collect(project, start, end, kinds=HELD_LANES)
+    claimed = {
+        row["source"]: row["origin"]
+        for row in read.get("sources") or []
+        if row.get("state") == "connected" and row.get("origin")
+    }
+    events = [
+        event for event in read.get("events") or [] if event.get("kind") in claimed
+    ]
+    return {"claimed": claimed, "events": events}
+
+
 def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     """A saved explanation of the release topic's drop in resolution rate,
     scoped to that topic, built with the explainer's own analysis on the
@@ -3245,10 +3271,14 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
             "share": sides["with"]["items"] / items if items else None,
         }
     release_origin, releases = agent.collect(project, start, end, None)
+    # The lanes the project's own rows hold (kinds of requests, from Topics;
+    # evals, from Evals), read as a live run reads them, so the snapshot
+    # names them connected, with every change they found.
+    held = postgres_lanes(project, start, end)
     # The release names the prompt version: one change, as the explainer's
     # own events read folds them. The agent lane stays connected.
-    events = why_events.fold_releases([event, *releases])
-    claimed = {"prompt": PROMPT_ORIGIN}
+    events = why_events.fold_releases([event, *releases, *held["events"]])
+    claimed = {"prompt": PROMPT_ORIGIN, **held["claimed"]}
     if release_origin:
         claimed["agent"] = release_origin
     sources = lanes.source_states(claimed)
@@ -3313,6 +3343,76 @@ def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
         truth_status="still_true",
         truth_checked_at=timeline.end,
     )
+
+
+def read_explanation_live(
+    project: Project, explanation: WhyExplanation
+) -> WhyExplanation:
+    """The seeded explanation's comparison and split, read again from the
+    seeded sessions the way a live run reads them (``topic_compare``), so
+    the demo's snapshot shows what a fresh run of the same drop shows: the
+    same-days comparison with its balance check, the grid by model and the
+    other numbers the release moved, and the change split by the attribute
+    it moved most unevenly across, with the other scored splits kept. The
+    verdict is decided again over them. Rows the reads cannot give keep the
+    seeded values."""
+    from tracer.services.why import explain, explanations, topic_compare
+
+    result = dict(explanation.result or {})
+    request = explanation.request or {}
+    metric = request.get("metric") or {}
+    if metric.get("type") != "topic_measure" or not metric.get("lens"):
+        return explanation
+    window = request.get("window") or {}
+    start, end = (parse_datetime(str(window.get(k) or "")) for k in ("start", "end"))
+    # The rows were written in this transaction, which no autovacuum has
+    # seen: without fresh statistics the planner joins a topic's sessions
+    # to its assignments row by row, for minutes. ANALYZE counts this
+    # transaction's own rows.
+    with connection.cursor() as cursor:
+        for model in (TopicSessionFact, TopicAssignment):
+            table = connection.ops.quote_name(model._meta.db_table)
+            cursor.execute(f"ANALYZE {table}")
+    change = explanations._change_back(result.get("change") or {})
+    onset = explanations._onset(change)
+    cause_id = result.get("cause_event_id")
+    events = explanations._events_back(result.get("events") or [])
+    cause = next((event for event in events if event["id"] == cause_id), None)
+    if start is None or end is None or onset is None or cause is None:
+        return explanation
+    at = onset["t"]
+    since, until = explanations._compare_window(cause, at, start, end)
+    from tracer.services.why import compare
+
+    peers = compare.prompt_peers(project, str(cause["ref"]))
+    read = None
+    if peers is not None:
+        read = topic_compare.compare_change(project, metric, since, until, cause, peers)
+    comparisons = dict(result.get("comparisons") or {})
+    if read is not None and read["days"]:
+        comparisons[cause_id] = read
+    before, after = explanations.split_windows(change, onset, start, end, "day")
+    split = topic_compare.auto_split(
+        project, metric, before, after, topic_compare.OWN_KEYS["prompt"]
+    )
+    if split["split"] is not None:
+        result["decompose"] = split
+    name = f"{metric.get('name', '')} · {metric.get('measure_label', '')}"
+    answer = explain.explain(
+        change,
+        result.get("lanes") or [],
+        events,
+        comparisons,
+        bucket="day",
+        metric=explanations.metric_phrase(metric, name),
+        unit="%",
+    )
+    result.update(comparisons=comparisons, compare_reason=None, **answer)
+    explanation.result = explanations.plain(result)
+    WhyExplanation._base_manager.filter(pk=explanation.pk).update(
+        result=explanation.result
+    )
+    return explanation
 
 
 def topic_points(seed: ProjectSeed, key: str) -> list[dict]:
@@ -4178,7 +4278,11 @@ class Command(BaseCommand):
                 seeds.append(seed)
             support = seeds[0]
             prompt = seed_prompt(support)
-            explained = [seed_explanation(support, prompt)]
+            explained = [
+                read_explanation_live(
+                    support.project, seed_explanation(support, prompt)
+                )
+            ]
             steady = seed_steady_explanation(support, explained[0])
             if steady is not None:
                 explained.append(steady)

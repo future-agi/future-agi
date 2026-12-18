@@ -14,11 +14,14 @@ import {
   formatPartSize,
   formatSpan,
   httpLink,
+  keptWhereModel,
   largestRemainder,
+  notItReason,
   partDigits,
   promptDiffLines,
   promptDiffTitle,
   releaseNotes,
+  releasedAs,
   releaseTools,
   reportQuestion,
   reportSeed,
@@ -26,6 +29,7 @@ import {
   roundLikeHeadline,
   ruledOutRows,
   scopeText,
+  segmentPlural,
   segmentWord,
   sourceTip,
   versionSplit,
@@ -741,6 +745,21 @@ describe("promptDiffTitle", () => {
   ])("writes nothing for %s", (_label, event) => {
     expect(promptDiffTitle(event)).toBe("");
   });
+
+  it("names the template and the version before from Restore's live plan", () => {
+    const restore = {
+      template_name: "support-agent system prompt",
+      cause: { id: "v24", version: "v2.4", is_default: true },
+      restore: { id: "v23", version: "v2.3", is_default: false },
+    };
+    const event = { ...prompt("Prompt v2.4", { lines }), ref: "v24" };
+    expect(promptDiffTitle(event, restore)).toBe(
+      "support-agent system prompt (v2.3 → v2.4)",
+    );
+    // A plan for another version names nothing here.
+    const other = { ...event, ref: "v99" };
+    expect(promptDiffTitle(other, restore)).toBe("Prompt (v2.4)");
+  });
 });
 
 describe("alsoMovedOf", () => {
@@ -1002,10 +1021,49 @@ describe("ruledOutRows", () => {
           withoutN: 980,
         }),
         grid: null,
-        reason: null,
+        // Why it is not it, from its same-days comparison.
+        reason:
+          "On the same days: 60% with it, 61% for other models. It does not show the drop.",
         notes: [],
+        tools: { added: [], removed: [] },
       },
     ]);
+  });
+
+  it("names the release a prompt version shipped in, at the release's own time", () => {
+    const event = {
+      kind: "prompt",
+      label: "support-agent system prompt v2.4",
+      at: "2026-12-10T21:59:00+00:00",
+      release: {
+        kind: "agent",
+        label: "Prompt v2.4",
+        at: "2026-12-10T23:59:00+00:00",
+      },
+    };
+    expect(releasedAs(event)).toBe(
+      "Released as Prompt v2.4 · Dec 10, 23:59 UTC",
+    );
+    expect(releasedAs({ ...event, release: null })).toBe("");
+    // The same name at the same time says nothing new.
+    expect(
+      releasedAs({
+        ...event,
+        label: "Prompt v2.4",
+        at: "2026-12-10T23:59:00+00:00",
+      }),
+    ).toBe("");
+  });
+
+  it("says why a compared change is not it, and only the sides when nothing moved", () => {
+    const base = explanation().result;
+    expect(notItReason(base, MODEL_EVENT, "model")).toBe(
+      "On the same days: 60% with it, 61% for other models. It does not show the drop.",
+    );
+    expect(notItReason({ ...base, change: null }, MODEL_EVENT, "model")).toBe(
+      "On the same days: 60% with it, 61% for other models.",
+    );
+    expect(notItReason(base, "no-such-change", "model")).toBeNull();
   });
 
   it("lists the changes that came after below those ruled out, with their reason", () => {
@@ -1059,6 +1117,29 @@ describe("ruledOutRows", () => {
       grid: null,
       reason: "Tone v4, Nov 27, after it started",
       notes: [],
+      tools: { added: [], removed: [] },
+    });
+  });
+
+  it("keeps the tools a release added and removed on its row", () => {
+    const base = explanation().result;
+    const [row] = ruledOutRows({
+      ...base,
+      events: [
+        ...base.events,
+        {
+          ...AGENT_AFTER_EVENT,
+          metadata: {
+            tools_added: "code_search",
+            tools_removed: "docs_lookup",
+          },
+        },
+      ],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(row.tools).toEqual({
+      added: ["code_search"],
+      removed: ["docs_lookup"],
     });
   });
 
@@ -1308,6 +1389,55 @@ describe("whereModel", () => {
     expect(segmentWord("attr:plan")).toBe("plan");
     expect(segmentWord(null)).toBe("");
   });
+
+  it("names an attribute's values when the split is even", () => {
+    const where = whereModel(
+      resultWith({
+        decompose: serviceSplit(
+          { even: true, worst: null },
+          { segment_key: "attr:channel" },
+        ),
+      }),
+    );
+    expect(where.answer).toBe("Even across channels · −31 overall");
+    expect(segmentPlural("service_name")).toBe("services");
+    expect(segmentPlural("attr:plans")).toBe("plans");
+    expect(segmentPlural("attr: odd ")).toBe("values");
+  });
+
+  it("leaves out a split with one value, and says when there were none", () => {
+    const one = serviceSplit({
+      segments: [
+        { key: "coding-agent", kind: "value", r0: 1, r1: 3, change: 2 },
+      ],
+    });
+    expect(whereModel(resultWith({ decompose: one }))).toBeNull();
+    const none = whereModel(resultWith({ decompose: unsplit("no_segments") }));
+    expect(none.answer).toBe("No values to split by in these windows");
+    expect(none.rows).toEqual([]);
+  });
+
+  it("offers the splits the run kept, and counts those that were even", () => {
+    const base = serviceSplit({}, { segment_key: "attr:channel" });
+    const plan = serviceSplit({ even: true, worst: null });
+    const decompose = {
+      ...base,
+      scored: [
+        { key: "attr:channel", score: 40, even: false },
+        { key: "attr:plan", score: 2, even: true },
+        { key: "attr:language", score: 1, even: true },
+      ],
+      splits: { "attr:channel": base.split, "attr:plan": plan.split },
+    };
+    const result = resultWith({ decompose });
+    const where = whereModel(result);
+    expect(where.options).toEqual(["attr:channel", "attr:plan"]);
+    expect(where.moreEven).toBe(2);
+    const picked = keptWhereModel(result, "attr:plan");
+    expect(picked).toMatchObject({ key: "attr:plan", by: "plan" });
+    expect(picked.answer).toBe("Even across plans · −31 overall");
+    expect(keptWhereModel(result, "attr:language")).toBeNull();
+  });
 });
 
 describe("the hand-off seeds", () => {
@@ -1327,6 +1457,33 @@ describe("the hand-off seeds", () => {
       after: AFTER,
     });
     expect(windowLabel(explanation().request)).toBe("Nov 18 – Dec 1");
+  });
+
+  it("reads the same days as the headline's levels, not a window of equal length", () => {
+    const base = explanation();
+    const later = explanation({
+      result: {
+        change: {
+          ...base.result.change,
+          segments: [
+            {
+              start: "2026-11-21T00:00:00+00:00",
+              end: "2026-11-24T21:00:00+00:00",
+              mean: 92,
+            },
+            {
+              start: "2026-11-24T22:00:00+00:00",
+              end: "2026-11-30T23:00:00+00:00",
+              mean: 61,
+            },
+          ],
+        },
+      },
+    });
+    expect(changeWindows(later)).toMatchObject({
+      before: ["2026-11-21T00:00:00.000Z", "2026-11-24T22:00:00.000Z"],
+      after: ["2026-11-24T22:00:00.000Z", "2026-12-01T00:00:00.000Z"],
+    });
   });
 
   it("has the window alone when nothing moved, and nothing without one", () => {
@@ -1353,11 +1510,12 @@ describe("the hand-off seeds", () => {
       explanationId: "e1",
       windows: { before: BEFORE, after: AFTER },
       split: SPLIT,
-      // Ask's banner names the explanation and leads back to it.
+      // Ask's banner names the explanation and what the answers are split
+      // by, and leads back to it.
       back: {
         label: "Back",
         href: "/dashboard/insights/p1/reports/why/e1",
-        from: "From the explanation: Why did Task completion drop?",
+        from: "From the explanation: Why did Task completion drop? · split by prompt version",
       },
       questions: [{ question: "Which replies escalated?" }],
     });
@@ -1451,14 +1609,54 @@ describe("the hand-off seeds", () => {
     expect(reportSeed(noLead).filters).toEqual([]);
   });
 
-  it("suggests the cause and the day for an agent change, and nothing made up", () => {
+  it("asks a report in the units it reads", () => {
+    expect(reportQuestion(explanation(), "sessions")).toBe(
+      "What do sessions with Prompt v2.4 do differently from other versions?",
+    );
+    // A topic's report reads the topic's sessions.
+    const topic = explanation({
+      request: {
+        ...explanation().request,
+        metric: {
+          type: "topic_measure",
+          id: "resolution_rate",
+          topic_id: "t1",
+          lens: "want",
+          name: "Refund status",
+          higher_is_better: true,
+        },
+      },
+    });
+    expect(reportSeed(topic, { unit: "sessions" }).question).toMatch(
+      /^What do sessions with /,
+    );
+    expect(askQuestions(topic).map((item) => item.question)).toContain(
+      "Which Prompt v2.4 sessions went wrong?",
+    );
+  });
+
+  it("suggests the cause, its failures and the day for an agent change, and nothing made up", () => {
     expect(askQuestions(explanation())).toEqual([
       {
         key: "cause",
         question: "Did replies change after Prompt v2.4?",
         bad: "Yes",
       },
+      { key: "failures", question: "Which Prompt v2.4 traces went wrong?" },
       { key: "day", question: "What changed around Nov 24?" },
+    ]);
+    // A change for the better has no failures to ask about.
+    const rose = explanation({
+      result: {
+        change: {
+          ...explanation().result.change,
+          onset: { ...explanation().result.change.onset, delta: 31 },
+        },
+      },
+    });
+    expect(askQuestions(rose).map((item) => item.key)).toEqual([
+      "cause",
+      "day",
     ]);
     const nothing = explanation({
       result: { change: null, cause_event_id: null },
@@ -1473,8 +1671,8 @@ describe("the hand-off seeds", () => {
         question: "Did replies change after Prompt v2.4?",
         bad: "Yes",
       },
+      { key: "failures", question: "Which Prompt v2.4 traces went wrong?" },
       { key: "where", question: "What went wrong in checkout?" },
-      { key: "day", question: "What changed around Nov 24?" },
     ]);
   });
 

@@ -19,6 +19,7 @@ export const METHOD_STEPS = [
   "What changed: every change from 3 days before it started.",
   "Timing fits: the change landed before it started.",
   "Same days: sessions with the change against those without.",
+  "Where: the group of sessions it moved most unevenly in.",
 ];
 
 export const CONFIDENCE_MEANING = [

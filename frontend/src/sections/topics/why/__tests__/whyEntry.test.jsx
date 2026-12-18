@@ -69,6 +69,17 @@ describe("the cause an entry point names", () => {
     expect(causeTip(timing)).toBe("2 changes fit by timing");
   });
 
+  it("says Not sure yet for a saved explanation that named no cause", () => {
+    const unsure = {
+      explanation_id: "e9",
+      cause: null,
+      confidence: "timing_only",
+      clickable: true,
+    };
+    expect(causeTip(unsure)).toBe("Not sure yet");
+    expect(seeWhyTip(unsure)).toBe("See why this changed: Not sure yet");
+  });
+
   it("keeps family words as they are, and says nothing without a ref", () => {
     const overlap = {
       ...SAVED,
@@ -261,6 +272,23 @@ describe("a release line on the topic chart", () => {
     expect(screen.getByTestId("detail-chart-tip")).not.toHaveTextContent(
       "Prompt v2.4",
     );
+  });
+
+  it("names a recorded release by its day, as the design labels it", () => {
+    render(
+      <ThemeProvider theme={theme}>
+        <DetailChart
+          series={series}
+          marker={{
+            cohorts: [
+              { date: "2026-11-23", label: "Before" },
+              { date: "2026-11-25", label: "Prompt v2.4", release: true },
+            ],
+          }}
+        />
+      </ThemeProvider>,
+    );
+    expect(screen.getByText(/^Prompt v2.4 · Nov 25$/)).toBeInTheDocument();
   });
 
   it("stays a label without one", () => {

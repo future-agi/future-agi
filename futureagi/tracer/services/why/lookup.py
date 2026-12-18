@@ -71,6 +71,9 @@ MIN_RATE_EFFECT = 0.02
 # A saved change may sit this far outside the window and still be its move.
 ONSET_SLACK = timedelta(days=1)
 MAX_EVENTS_LISTED = 50
+# What changed this week lists, under "Moved your numbers", the numbers that
+# moved in the last week; "M moved your numbers" counts those cards.
+MOVED_SINCE = timedelta(days=7)
 CAUSE_WORDS = 6
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
@@ -302,10 +305,31 @@ def _saved_ref(explanation, cause: str | None = None) -> dict:
     )
 
 
+# How sure, strongest first: a named cause, then changes that landed
+# together, then a change that fits only by timing.
+STRENGTH = (
+    explain.VERY_LIKELY,
+    explain.LIKELY,
+    explain.CANT_SEPARATE,
+    explain.TIMING_ONLY,
+)
+
+
+def _strength(explanation) -> int:
+    """A saved explanation's place in STRENGTH; one that found nothing to be
+    sure of comes last."""
+    confidence = shown_confidence(explanation.result or {})
+    if confidence not in STRENGTH:
+        return len(STRENGTH)
+    return STRENGTH.index(confidence)
+
+
 def _from_saved(query: dict, saved: list, topic_ids: set[str]) -> dict | None:
-    for explanation in saved:
-        if _matches(explanation, query, topic_ids):
-            return _saved_ref(explanation)
+    # The strongest answer to the query, the newest of those: a run started
+    # later that found only timing does not hide a saved cause.
+    found = [one for one in saved if _matches(one, query, topic_ids)]
+    if found:
+        return _saved_ref(min(found, key=_strength))
     if query["new_topic"]:
         # A new topic with no explanation of its own: the overall one of new
         # kinds of requests coming in names it.
@@ -842,6 +866,75 @@ def _moved(
     return moved
 
 
+def _number(value) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    return math.isfinite(value)
+
+
+def _reads_move(change) -> bool:
+    """Whether a snapshot's change read a number moving: a size and the level
+    before it, not normal ups and downs."""
+    if not isinstance(change, dict) or change.get("is_noise"):
+        return False
+    onset = change.get("onset")
+    segments = change.get("segments")
+    if not isinstance(onset, dict) or not isinstance(segments, list) or not segments:
+        return False
+    first = segments[0] if isinstance(segments[0], dict) else {}
+    return _number(onset.get("delta")) and _number(first.get("mean"))
+
+
+def _names_cause(row: dict) -> bool:
+    """Whether a snapshot named a change as the cause, or a part of one: it
+    found a number that moved."""
+    if row.get("result__cause_event_id"):
+        return True
+    sources = row.get("result__sources")
+    rows = sources if isinstance(sources, list) else []
+    return any(
+        isinstance(source, dict) and source.get("state") in NAMING_STATES
+        for source in rows
+    )
+
+
+def moved_numbers(project, now: datetime) -> int:
+    """How many numbers moved this week, as What changed this week's
+    "Moved your numbers" counts its cards: the project's completed
+    explanations of a change that started in the last MOVED_SINCE (the
+    onset the snapshot found, else the end of the days it read), that is
+    not normal ups and downs and that read a number moving (a change with
+    a size and a level before it). One read of those few fields."""
+    since = now - MOVED_SINCE
+    fields = (
+        "result__family",
+        "result__change",
+        "result__cause_event_id",
+        "result__sources",
+        "request__window__end",
+    )
+    rows = (
+        WhyExplanation.no_workspace_objects.filter(
+            project=project, status=COMPLETED, created_at__gte=since
+        )
+        .order_by("-created_at")
+        .values(*fields)[:SAVED_LIMIT]
+    )
+    count = 0
+    for row in rows:
+        change = row.get("result__change")
+        if row.get("result__family") == explain.NOISE:
+            continue
+        moved = _reads_move(change)
+        if not moved and not _names_cause(row):
+            continue
+        onset = change.get("onset") if moved else None
+        at = _utc((onset or {}).get("t")) or _utc(row.get("request__window__end"))
+        if at is not None and at >= since:
+            count += 1
+    return count
+
+
 def changes_summary(
     project,
     start,
@@ -855,6 +948,12 @@ def changes_summary(
     change events in ``[start, end)``, plus ``events`` (newest first, at most
     MAX_EVENTS_LISTED, each with ``moved`` and ``explanation_id``) with
     ``include_events``. Without ``seen_at`` every change is new.
+
+    ``moved`` is the count What changed this week shows beside the changes:
+    the numbers that moved this week (``moved_numbers``), the cards its
+    "Moved your numbers" group holds, so the pill, the list's line and that
+    group say one number. Each listed event's ``moved`` says whether an
+    explanation named it, or it fits the overall move by timing.
 
     The events read is cached for SUMMARY_CACHE_S by the window's hours;
     ``seen_at`` and ``include_events`` apply after. A read out of budget, or
@@ -878,7 +977,8 @@ def changes_summary(
     listed = kept.get("events") or []
     moved = kept.get("moved") or {}
     changes = len(listed)
-    moved_count = sum(1 for event in listed if event["id"] in moved)
+    # Read apart from the cached events, so a run that just finished counts.
+    moved_count = moved_numbers(project, now)
     seen = _utc(seen_at)
     fresh = changes
     if seen is not None:

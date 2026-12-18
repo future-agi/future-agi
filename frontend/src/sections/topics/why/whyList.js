@@ -241,6 +241,36 @@ function movedAt(row, snapshot) {
   return timeOf(snapshot?.request?.window?.end ?? row?.window?.end);
 }
 
+const isFiniteNumber = (value) =>
+  typeof value === "number" && Number.isFinite(value);
+
+// The strip's states that name a change as what moved the number.
+const NAMING_STATES = new Set(["cause", "partly"]);
+
+/**
+ * Whether a snapshot read a number moving: a change with a size and the
+ * level before it, not normal ups and downs, or a change it named as the
+ * cause or a part of one. A run that found no readings, too few to
+ * compare, or no span inside its filters read none.
+ */
+export function readMove(snapshot) {
+  const result = snapshot?.result;
+  const change = result?.change;
+  if (change && !change.is_noise) {
+    if (
+      isFiniteNumber(change.onset?.delta) &&
+      isFiniteNumber(change.segments?.[0]?.mean)
+    ) {
+      return true;
+    }
+  }
+  // A run that named a cause, or a part of one, found a number that moved.
+  if (isText(result?.cause_event_id)) return true;
+  return (Array.isArray(result?.sources) ? result.sources : []).some((row) =>
+    NAMING_STATES.has(row?.state),
+  );
+}
+
 /**
  * The list's rows by group, each in the list's order (newest first):
  * - "Saved history": completed, with its number moving before `since` (the
@@ -248,12 +278,17 @@ function movedAt(row, snapshot) {
  *   when read, else the end of its window;
  * - "Not a real change": completed this week, with no real change;
  * - "Moved your numbers": every other completed one, also one whose cause
- *   was not found (the number still moved);
- * - "In progress or failed": still working, or failed;
+ *   was not found (the number still moved), once its snapshot is read only
+ *   when it read a number moving (readMove);
+ * - "In progress or failed": still working, failed, or completed with no
+ *   number read to explain ("No topic readings"), which has no number to
+ *   show among the moves;
  * - "Not explained" holds the week's changes no explanation names. The
  *   list holds explanations, not changes, so nothing is put there: the
  *   page fills it from the change events.
- * Rows without an id are left out.
+ * Rows without an id are left out. The line's "M moved your numbers" is
+ * the size of "Moved your numbers", as the server's changes summary counts
+ * it for the pill.
  */
 export function groupExplanations(rows, since = null, snapshots = null) {
   const from = timeOf(since);
@@ -263,11 +298,14 @@ export function groupExplanations(rows, since = null, snapshots = null) {
       groups[GROUP.UNFINISHED].push(row);
       return;
     }
-    const at = movedAt(row, snapshots?.get?.(String(row.id)));
+    const snapshot = snapshots?.get?.(String(row.id));
+    const at = movedAt(row, snapshot);
     if (from !== null && at !== null && at < from) {
       groups[GROUP.HISTORY].push(row);
     } else if (row.family === "noise") {
       groups[GROUP.NOISE].push(row);
+    } else if (snapshot && !readMove(snapshot)) {
+      groups[GROUP.UNFINISHED].push(row);
     } else {
       groups[GROUP.MOVED].push(row);
     }
@@ -287,8 +325,22 @@ export const FAMILY_WORD = {
   noise: "Normal ups and downs",
 };
 
-/** A row's eyebrow: what kind of change it found, or "". */
-export const familyWord = (row) => FAMILY_WORD[row?.family] ?? "";
+// A run that named no cause and found no family: what it found is only
+// timing, or nothing yet.
+const UNSURE_KINDS = new Set(["unknown", "timing"]);
+export const UNSURE_WORD = "Not sure yet";
+
+/**
+ * A row's eyebrow: what kind of change it found, or "". With no family,
+ * a snapshot whose verdict found no cause ("unknown" or only "timing")
+ * reads "Not sure yet", as the design's card does.
+ */
+export const familyWord = (row, snapshot = null) =>
+  FAMILY_WORD[row?.family] ??
+  (UNSURE_KINDS.has(snapshot?.result?.verdict?.kind) ? UNSURE_WORD : "");
+
+// A noise card's footer: the move stayed inside its normal range.
+export const NOISE_LINE = "Inside the normal range";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const oneLine = (value) => value.replace(/\s+/g, " ").trim();
@@ -319,15 +371,16 @@ function firstWords(line, most) {
 
 /**
  * A row's answer line: the server's headline, at most ten words, e.g.
- * "Prompt v2.4 · 30 of 31 points". A noise row's "Not a real change"
- * repeats its group's title, so it is left out there. "" with none.
+ * "Prompt v2.4 · 30 of 31 points". A noise card's "Not a real change"
+ * repeats its group's title, so there its line says what the card found,
+ * "Inside the normal range", as the design's grey card does. "" with none.
  */
 export function rowLine(row, group = null) {
-  if (!isText(row?.headline)) return "";
+  if (!isText(row?.headline)) return group === GROUP.NOISE ? NOISE_LINE : "";
   const headline = oneLine(row.headline);
-  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) {
-    return "";
-  }
+  // Only a card whose number stayed inside its range says so; "Not a
+  // lasting change" (its last point outside) keeps its own words.
+  if (group === GROUP.NOISE && headline === NOISE_HEADLINE) return NOISE_LINE;
   return firstWords(headline, LINE_WORDS);
 }
 

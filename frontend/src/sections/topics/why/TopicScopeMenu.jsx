@@ -28,11 +28,14 @@ import {
 } from "./whyTopics";
 
 // A topic's Scope: explain the same number for another topic of the same
-// lens, over the same days. The lens's topics are read from Topics only
-// while the menu is open. A topic measure exists only per topic, so there
-// is no "All topics".
+// lens, over the same days. The lens's topics are read from Topics as the
+// page opens, for someone who can start one, so the menu lists them at
+// once. A topic measure exists only per topic, so there is no "All topics":
+// the menu says so.
 
 export const SCOPE_MENU_TITLE = "Explain another topic";
+// A topic's number is read over its own sessions only.
+const PER_TOPIC = "This number is read per topic, so pick one.";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 
@@ -87,6 +90,14 @@ function TopicList({ anchorEl, projectId, explanation, onClose, onPick }) {
           />
         </MenuItem>
       ))}
+      {/* Why there is no choice across every topic: a note, not an item. */}
+      <ListSubheader
+        disableSticky
+        data-testid="why-scope-per-topic"
+        sx={{ typography: "s3", lineHeight: 1.5, py: 0.75 }}
+      >
+        {PER_TOPIC}
+      </ListSubheader>
     </Menu>
   );
 }
@@ -108,6 +119,10 @@ export default function TopicScopeMenu({
   const canRun = useCanStartRuns();
   const [anchorEl, setAnchorEl] = useState(null);
   const { start, refusal } = useStartAndOpen({ projectId, busy, setBusy });
+  // The lens's topics are read as the page opens, for someone who can pick
+  // one, so the menu lists them at once: a cold read of them can take
+  // seconds. The open menu reads the same query from the cache.
+  useLensTopics(projectId, explanation, { enabled: canRun });
   const close = () => setAnchorEl(null);
   const metric = explanation.request?.metric ?? {};
   const name = topicScopeValue(explanation);

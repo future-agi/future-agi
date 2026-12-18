@@ -9,7 +9,9 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { paths } from "src/routes/paths";
 import { palette } from "src/theme/palette";
 
 // Only the transport is mocked: the path goes through the real apiPath.
@@ -44,20 +46,28 @@ const PLAN = {
   restore: { id: EARLIER, version: "v2.3", is_default: false },
 };
 
+// Where the page is, so a link the toast follows can be read.
+function Where() {
+  return <span data-testid="where">{useLocation().pathname}</span>;
+}
+
 function renderDrawer({ onClose = vi.fn(), onRestored = vi.fn() } = {}) {
   const client = new QueryClient();
   const invalidate = vi.spyOn(client, "invalidateQueries");
   render(
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
-        <RestorePromptDrawer
-          open
-          onClose={onClose}
-          plan={PLAN}
-          explanation={explanation()}
-          projectId="p1"
-          onRestored={onRestored}
-        />
+        <MemoryRouter initialEntries={["/why"]}>
+          <Where />
+          <RestorePromptDrawer
+            open
+            onClose={onClose}
+            plan={PLAN}
+            explanation={explanation()}
+            projectId="p1"
+            onRestored={onRestored}
+          />
+        </MemoryRouter>
       </QueryClientProvider>
     </ThemeProvider>,
   );
@@ -121,9 +131,17 @@ describe("Restore's confirmation", () => {
       `/model-hub/prompt-templates/${TEMPLATE}/set_default/`,
       { version_id: EARLIER },
     );
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Restored v2.3 in Prompts", {
-      variant: "success",
-    });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Restored v2.3 in Prompts",
+      expect.objectContaining({ variant: "success" }),
+    );
+    // The toast opens the prompt it changed.
+    const [, options] = vi.mocked(enqueueSnackbar).mock.calls.at(-1);
+    render(options.action());
+    fireEvent.click(screen.getByRole("button", { name: "Open in Prompts" }));
+    expect(screen.getByTestId("where")).toHaveTextContent(
+      `${paths.dashboard.workbench}/create/${TEMPLATE}`,
+    );
     expect(onRestored).toHaveBeenCalledTimes(1);
     expect(invalidate).toHaveBeenCalledWith({
       queryKey: whyKeys.promptVersion(EARLIER),

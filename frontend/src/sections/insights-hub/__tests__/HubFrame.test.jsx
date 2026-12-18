@@ -29,9 +29,15 @@ vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
     kind === "pricing" ? state.pricing : { data: undefined },
 }));
 
-vi.mock("src/sections/topics/why/useChangeCount", async (importOriginal) => ({
+// The badge reads the changes summary the Topics pill and the list read.
+vi.mock("src/sections/topics/why/whyEntry", async (importOriginal) => ({
   ...(await importOriginal()),
-  useChangeCount: () => ({ count: state.count, isLoading: false }),
+  useChangesSummary: () => ({
+    summary:
+      state.count === null
+        ? null
+        : { changes: state.count, moved: 0, tooltip: "" },
+  }),
 }));
 vi.mock(
   "src/sections/topics/explore/api/configApi",

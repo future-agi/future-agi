@@ -247,7 +247,9 @@ def services(monkeypatch):
 
     def split(project, metric, before, after, segment_key, top=4, run=None):
         calls["decompose"].append((before, after, segment_key))
-        return {"unit": "%", "delta": 20.0, "even": True, "segments": []}
+        # Two services, so the split has values to compare across.
+        rows = [{"kind": "value", "key": name} for name in ("checkout", "search")]
+        return {"unit": "%", "delta": 20.0, "even": True, "segments": rows}
 
     def summarise(project, start, end, candidate, run=None):
         calls["behaviour"].append((start, end, candidate))
@@ -1696,8 +1698,11 @@ FLAT_ROWS = [
         ("error_rate", (SPANISH,), FLAT_ROWS, NOT_REAL),
         # A count is zero when no span arrives: zero is a value.
         ("span_count", (SPANISH,), (), NOT_REAL),
-        # The whole project reads as before.
-        ("error_rate", (), (), NOT_REAL),
+        ("span_count", (), (), NOT_REAL),
+        # The whole project with nothing measured has no number either: it
+        # is not normal ups and downs.
+        ("error_rate", (), (), explanations.NO_DATA_HEADLINE),
+        ("error_rate", (), FLAT_ROWS, NOT_REAL),
     ],
 )
 def test_a_scoped_rate_with_no_matching_spans_says_so(
@@ -1712,9 +1717,12 @@ def test_a_scoped_rate_with_no_matching_spans_says_so(
     result = explanation.result
     assert explanation.status == COMPLETED
     assert result["verdict"]["headline"] == headline
-    if headline == NO_MATCH:
+    if headline in (NO_MATCH, explanations.NO_DATA_HEADLINE):
         assert result["family"] is None and result["confidence"] is None
         assert result["checks"][0]["state"] == explain.NOT_APPLICABLE
+    if headline == explanations.NO_DATA_HEADLINE:
+        assert "Nothing was measured" in result["verdict"]["sentence"]
+        assert result["odds"] is None
 
 
 @pytest.mark.django_db

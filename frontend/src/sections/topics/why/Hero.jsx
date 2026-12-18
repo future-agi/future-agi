@@ -9,11 +9,11 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { ChangeSignals, observedHeadline } from "./ChangeJourney";
 import CheckedStrip from "./CheckedStrip";
 import FactorBars from "./FactorBars";
 import ForkChart from "./ForkChart";
 import NumberTiles from "./NumberTiles";
+import { useRecentChanges } from "./whatChanged";
 import {
   causeHeadline,
   checkedFooter,
@@ -134,42 +134,32 @@ export default function Hero({
   transition,
   onTransition,
   releases,
+  changesOf = null,
   actions = null,
 }) {
   const wide = useMediaQuery("(min-width: 1800px)");
+  // The project's changes of the last two weeks, read once an answer shows.
+  const recent = useRecentChanges(changesOf, { enabled: Boolean(changesOf) });
   const saved = explanation?.result;
   const result = saved ?? {};
-  const verdict = result.verdict ?? null;
   const sure = confidenceLine(result, sources);
   const checks = howChecks(result);
   const factors = costFactorsModel(explanation);
   // The same model the waterfall draws, so the cause's points match it.
   const model = useMemo(() => waterfallModel(saved), [saved]);
+  // The verdict's own headline for every kind: a run that found no cause
+  // says so ("Not sure yet · 2 changes fit by timing"), and never leads with
+  // one change's rollout share, which the change history below shows.
   const headline = headlineOf(
     result,
     explanation?.request?.window?.bucket ?? null,
   );
-  const journey = result?.change_journey?.transitions ?? [];
-  const annotated =
-    journey.length > 0 && journey.some((s) => s.changes?.length > 0);
-  const noAttribution =
-    annotated &&
-    (!verdict?.kind || ["unknown", "timing"].includes(verdict.kind));
   // The cause's points as the bar and the row write them: in the ⓘ, or in
   // the headline itself when it is not split into a share and points.
   const points = causeHeadline(headline.points, model);
   const title = headline.points
     ? headline.text
     : causeHeadline(headline.text, model);
-  const checksRow = (
-    <CheckedStrip
-      sources={sources}
-      worse={worse}
-      openLane={openLane}
-      onOpen={onOpenChip}
-      onFocusLead={onFocusLead}
-    />
-  );
   return (
     <Box
       component="section"
@@ -197,7 +187,7 @@ export default function Hero({
               component="h3"
               sx={{ fontWeight: 600, overflowWrap: "anywhere" }}
             >
-              {noAttribution ? observedHeadline(journey) : title}
+              {title}
             </Typography>
             <Tooltip
               title={
@@ -221,12 +211,15 @@ export default function Hero({
               </IconButton>
             </Tooltip>
           </Stack>
+          {/* The strip is always at rest under the headline. */}
           <Box sx={{ mt: 1 }} data-testid="why-strip">
-            {noAttribution ? (
-              <ChangeSignals step={journey[0]}>{checksRow}</ChangeSignals>
-            ) : (
-              checksRow
-            )}
+            <CheckedStrip
+              sources={sources}
+              worse={worse}
+              openLane={openLane}
+              onOpen={onOpenChip}
+              onFocusLead={onFocusLead}
+            />
           </Box>
         </Box>
         {actions && (
@@ -249,6 +242,10 @@ export default function Hero({
           metric={explanation?.request?.metric ?? null}
           marked={marked}
           releases={releases}
+          recent={recent}
+          onOpenRow={
+            onFocusLead ? (eventId) => onFocusLead({ eventId }) : undefined
+          }
         />
       </Box>
       {factors ? (
@@ -293,6 +290,11 @@ Hero.propTypes = {
   onFocusLead: PropTypes.func,
   /** The project's releases in the window, drawn on the chart. */
   releases: PropTypes.array,
+  /**
+   * The project whose changes of the last two weeks "All changes (N)"
+   * lists, or null to list only the run's own.
+   */
+  changesOf: PropTypes.string,
   /**
    * The answer's actions (its one primary button, Mark as expected and the
    * ⋯ menu), on the right of the headline's row.

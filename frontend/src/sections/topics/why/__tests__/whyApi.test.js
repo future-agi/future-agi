@@ -25,6 +25,7 @@ import {
   confidenceLine,
   countWords,
   dayRange,
+  deltaChip,
   deltaTip,
   evalMeasures,
   familyWord,
@@ -33,16 +34,20 @@ import {
   groupSources,
   checkedFooter,
   headlineOf,
+  heldRange,
   howChecks,
   isCurrentMeasure,
   isFinalError,
   isScopedRequest,
+  laneLabelFor,
   leadEventId,
   markExpected,
   measureRequest,
   metricLabel,
   oddsTiles,
   pollInterval,
+  previousDaysRequest,
+  previousDaysWindows,
   primaryAction,
   revertEvalOffer,
   questionOf,
@@ -1107,7 +1112,12 @@ describe("revertEvalOffer", () => {
     expect(revertEvalOffer(evalCause(DIFF))).toEqual({
       name: "Tone",
       label: "Tone v4",
+      action: "Revert eval",
     });
+    // The change names the version it goes back to: the menu says it.
+    expect(revertEvalOffer(evalCause({ ...DIFF, old_version: 3 })).action).toBe(
+      "Revert to v3",
+    );
   });
 
   it("offers nothing without the version before, or for another change", () => {
@@ -1177,9 +1187,17 @@ describe("howChecks", () => {
 
 describe("checkedFooter", () => {
   it("counts the lanes read, the changes in the window and those near the start", () => {
+    // The window starts Nov 18, but the chart draws from its first point,
+    // Nov 23, to Dec 2: the days the chart shows.
     expect(checkedFooter(explanation())).toMatch(
-      /^\d+ sources? checked · 2 changes in 14 days · 1 near when it started\.$/,
+      /^\d+ sources? checked · 2 changes in 9 days · 1 near when it started\.$/,
     );
+    const whole = explanation({
+      result: {
+        series: { unit: "%", points: [{ t: "2026-11-18T00:00:00+00:00" }] },
+      },
+    });
+    expect(checkedFooter(whole)).toMatch(/· 2 changes in 14 days · /);
   });
 
   it("leaves out the start for normal ups and downs, and says nothing without lanes", () => {
@@ -1192,7 +1210,7 @@ describe("checkedFooter", () => {
         change: { ...base.result.change, is_noise: true },
       },
     };
-    expect(checkedFooter(noise)).toMatch(/· 2 changes in 14 days\.$/);
+    expect(checkedFooter(noise)).toMatch(/· 2 changes in 9 days\.$/);
     expect(checkedFooter({ result: {} })).toBe("");
   });
 });
@@ -2026,6 +2044,76 @@ describe("oddsTiles", () => {
   it.each([null, undefined, "1 in 20", {}])("shows nothing for %j", (odds) => {
     expect(oddsTiles({ odds })).toEqual([]);
   });
+
+  it("never reads a normal range below zero, or a rate above 100", () => {
+    const tile = (unit, lo, hi) =>
+      oddsTiles({
+        series: { unit },
+        odds: { p: 0.44, bucket: "1 in 2", lo, hi, inside: true },
+      })[1].value;
+    // Saved before the server held the range to the unit.
+    expect(tile("USD", -20.34, 22.69)).toBe("$0–$22.69");
+    expect(tile("spans", -4667.8, 5207)).toBe("0–5,207");
+    expect(tile("%", -3, 104)).toBe("0%–100%");
+    // A unit that can go below zero keeps its range, written with "to" so
+    // the minus never reads as part of a dash.
+    expect(tile("", -3, 4)).toBe("−3 to 4");
+    expect(tile("", 1, 4)).toBe("1–4");
+  });
+});
+
+describe("Previous 7 days on a window that ends mid-day", () => {
+  // Topics' windows end at the hour they were read, 11:00 here.
+  const body = {
+    project_id: "p1",
+    metric: { type: "system_metric", id: "error_rate" },
+    start: "2026-12-03T11:00:00.000Z",
+    end: "2026-12-17T11:00:00.000Z",
+    bucket: "day",
+  };
+
+  it("asks seven whole days against the seven before, no day on both", () => {
+    expect(previousDaysRequest(body)).toEqual({
+      ...body,
+      start: "2026-12-03T00:00:00.000Z",
+      end: "2026-12-17T00:00:00.000Z",
+      split_at: "2026-12-10T00:00:00.000Z",
+    });
+    const asked = { request: { metric: body.metric, window: body } };
+    expect(previousDaysWindows(asked)).toEqual({
+      before: "Dec 3–9",
+      after: "Dec 10–16",
+    });
+  });
+
+  it("keeps the window's end as sent when it is already whole", () => {
+    const whole = { ...body, end: "2026-12-17T00:00:00+00:00" };
+    expect(previousDaysRequest(whole).end).toBe("2026-12-17T00:00:00+00:00");
+  });
+
+  it("names the title's change chip in points for a rate", () => {
+    expect(deltaChip(-31, "%")).toBe("↓31");
+    expect(deltaChip(1.2, "%")).toBe("↑1.2");
+    expect(deltaChip(880, "ms")).toBe("↑880 ms");
+  });
+});
+
+describe("heldRange", () => {
+  it("holds a range to what its unit can read", () => {
+    expect(heldRange(-2, 5, "ms")).toEqual({ lo: 0, hi: 5 });
+    expect(heldRange(90, 101, "%")).toEqual({ lo: 90, hi: 100 });
+    expect(heldRange(-2, 5, "")).toEqual({ lo: -2, hi: 5 });
+    expect(heldRange(null, 5, "%")).toEqual({ lo: null, hi: 5 });
+  });
+
+  it("writes a negative value with a true minus sign in every unit", () => {
+    expect(formatValue(-4667.8, "spans")).toBe("−4,668");
+    expect(formatValue(-20.34, "USD")).toBe("−$20.34");
+    expect(formatValue(-5, "%")).toBe("−5%");
+    expect(formatValue(-120, "ms")).toBe("−120 ms");
+    // A value that rounds to zero takes no sign.
+    expect(formatValue(-0.01, "%")).toBe("0%");
+  });
 });
 
 describe("forkChartModel", () => {
@@ -2262,5 +2350,14 @@ describe("forkChartModel", () => {
       waterfall: [{ kind: "step", event_id: PROMPT_EVENT, d: -20 }],
     });
     expect(model.forkLines.map((l) => l.value)).toEqual([55, 91]);
+  });
+});
+
+describe("laneLabelFor", () => {
+  it("names a voice project's model lane for its speech models too", () => {
+    expect(laneLabelFor("model", true)).toBe("Models & speech");
+    expect(laneLabelFor("model")).toBe("Model & provider");
+    expect(laneLabelFor("prompt", true)).toBe("Prompts");
+    expect(laneLabelFor("nope")).toBe("");
   });
 });

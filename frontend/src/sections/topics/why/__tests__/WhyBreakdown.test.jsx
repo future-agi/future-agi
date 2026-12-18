@@ -222,12 +222,18 @@ describe("What caused how much", () => {
     );
   });
 
-  it("goes to the cause's row from its bar", () => {
+  it("goes to the cause's row from its bar, and opens it", () => {
     renderPage();
     const row = within(caused()).getByTestId("why-cause-row");
     row.scrollIntoView = vi.fn();
+    expect(row).not.toHaveAttribute("data-open");
     fireEvent.click(waterfall().querySelector("[data-head='true']"));
     expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(row).toHaveAttribute("data-open", "true");
+    expect(within(row).getByTestId("why-cause-name")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
     // An end column goes nowhere.
     fireEvent.click(waterfall().querySelector("[data-kind='anchor']"));
     expect(row.scrollIntoView).toHaveBeenCalledTimes(1);
@@ -468,12 +474,26 @@ describe("What caused how much", () => {
     renderPage();
     const rollout = within(waterfall()).getByTestId("why-waterfall-rollout");
     expect(rollout).toHaveTextContent(/^84% rolled out$/);
+    // Focusable, and its tooltip says what the share is, and what it is not.
+    expect(rollout).toHaveAttribute("tabindex", "0");
     expect(
       within(waterfall()).getAllByTestId("why-waterfall-rollout"),
     ).toHaveLength(1);
     // Under the cause's own label.
     expect(rollout.parentElement).toHaveTextContent(/^Prompt v2\.4/);
     expect(barValues()).toEqual(["92%", "−30.2", "−0.8", "61%"]);
+  });
+
+  it("says in the rolled-out note's tooltip that reach is not cause", async () => {
+    renderPage();
+    fireEvent.mouseOver(
+      within(waterfall()).getByTestId("why-waterfall-rollout"),
+    );
+    expect(
+      await screen.findByRole("tooltip", {}, { timeout: 5000 }),
+    ).toHaveTextContent(
+      "84% this week. How far the change reached, not how much it explains.",
+    );
   });
 
   it("labels only the cause's bar when another measured change has its own ramp", () => {
@@ -563,9 +583,10 @@ describe("The cause rows", () => {
     expect(within(row).getByTestId("why-cause-points")).toHaveTextContent(
       /^−30\.2$/,
     );
-    // One-word bar labels: the row already names the change.
-    expect(within(row).getByText("With")).toBeInTheDocument();
-    expect(within(row).getByText("Without")).toBeInTheDocument();
+    // One-word bar labels, the version's own and the other versions': the
+    // row already names the change.
+    expect(within(row).getByText("v2.4")).toBeInTheDocument();
+    expect(within(row).getByText("Earlier")).toBeInTheDocument();
     expect(within(row).queryByText("Other versions")).toBeNull();
     expect(within(row).getByText("55%")).toBeInTheDocument();
     expect(within(row).getByText("91%")).toBeInTheDocument();
@@ -587,6 +608,16 @@ describe("The cause rows", () => {
       "Other versions: 91% · ±1.4 points · 310 traces",
     );
     expect(tip).toHaveTextContent("Both on the same days");
+  });
+
+  it("colours the bar with the change as the change, the other grey", () => {
+    renderPage();
+    const fills = within(caused()).getAllByTestId("why-bar-fill");
+    // The drop is for the worse, and the cause pulls the same way.
+    expect(fills.map((fill) => fill.dataset.tone)).toEqual([
+      "status.danger.solid",
+      undefined,
+    ]);
   });
 
   it("keeps the points and the bars outside the control that opens the diff", () => {
@@ -1356,8 +1387,8 @@ describe("Ask about this change", () => {
     const chips = within(suggestions).getAllByRole("button");
     expect(chips.map((chip) => chip.textContent)).toEqual([
       "Did replies change after Prompt v2.4?",
+      "Which Prompt v2.4 traces went wrong?",
       "What went wrong in checkout?",
-      "What changed around Nov 24?",
     ]);
     // A chip cut short by its width still names its whole question.
     expect(chips[0]).toHaveAttribute(
@@ -1366,7 +1397,7 @@ describe("Ask about this change", () => {
     );
     fireEvent.click(chips[2]);
     expect(landing().seed.questions).toEqual([
-      { question: "What changed around Nov 24?" },
+      { question: "What went wrong in checkout?" },
     ]);
   });
 
@@ -1390,14 +1421,14 @@ describe("Ask about this change", () => {
     fireEvent.focus(input());
     const suggestions = screen.getByTestId("why-ask-suggestions");
     const chip = within(suggestions).getByRole("button", {
-      name: "What changed around Nov 24?",
+      name: "What went wrong in checkout?",
     });
     fireEvent.blur(input(), { relatedTarget: chip });
     fireEvent.focus(chip);
     expect(screen.getByTestId("why-ask-suggestions")).toContainElement(chip);
     fireEvent.keyDown(chip, { key: "Enter" });
     expect(landing().seed.questions[0].question).toBe(
-      "What changed around Nov 24?",
+      "What went wrong in checkout?",
     );
   });
 
@@ -1491,7 +1522,7 @@ describe("Ask about this change", () => {
       back: {
         label: "Back",
         href: "/dashboard/insights/p1/reports/why/e1",
-        from: "From the explanation: Why did Refund status drop?",
+        from: "From the explanation: Why did Refund status drop? · split by prompt version",
       },
     });
   });

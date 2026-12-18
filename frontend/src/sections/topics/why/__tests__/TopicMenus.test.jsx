@@ -224,8 +224,11 @@ describe("A topic's toolbar", () => {
       expect(control).toHaveAttribute("aria-haspopup", "menu");
       expect(control.querySelector("svg")).not.toBeNull();
     }
-    // Nothing is read until a menu opens.
-    expect(state.reads).toEqual([]);
+    // Only the Scope's topics are read before a menu opens, so its list is
+    // there at once; the measures wait for Measure.
+    expect(new Set(state.reads.map((read) => read.kind))).toEqual(
+      new Set(["overview"]),
+    );
   });
 
   it("offers the lens's measures a topic can explain, grouped as Topics groups them", async () => {
@@ -254,6 +257,23 @@ describe("A topic's toolbar", () => {
     expect(
       within(menu).getByRole("menuitem", { name: "Task completed" }),
     ).toHaveClass("Mui-selected");
+  });
+
+  it("says why there is no eval to pick when the lens has none", async () => {
+    state.answers = {
+      ...state.answers,
+      measures: loaded({
+        ...CATALOG,
+        groups: CATALOG.groups.filter((group) => group.id !== "evals"),
+      }),
+    };
+    renderMenus();
+    fireEvent.click(measureButton());
+    const menu = await screen.findByRole("menu", { name: MEASURE_MENU_TITLE });
+    expect(within(menu).getByText("Evals")).toBeInTheDocument();
+    expect(within(menu).getByTestId("why-measure-no-evals")).toHaveTextContent(
+      "No evals score this topic yet",
+    );
   });
 
   it("offers a report sample only the readings its report keeps", async () => {
@@ -348,6 +368,25 @@ describe("A topic's toolbar", () => {
     expect(rows[0]).toHaveClass("Mui-selected");
     // A topic measure exists only per topic.
     expect(within(menu).queryByText(/All topics/)).toBeNull();
+  });
+
+  it("reads the lens's topics as the page opens, so the menu lists them at once", async () => {
+    renderMenus();
+    // Before the menu is opened, the read has already started.
+    expect(state.reads).toContainEqual(
+      expect.objectContaining({
+        kind: "overview",
+        params: expect.objectContaining({ lens: "want" }),
+        enabled: true,
+      }),
+    );
+    fireEvent.click(scopeButton());
+    const menu = await screen.findByRole("menu", { name: SCOPE_MENU_TITLE });
+    expect(within(menu).queryByText("Loading topics")).toBeNull();
+    // Why there is no choice across every topic.
+    expect(within(menu).getByTestId("why-scope-per-topic")).toHaveTextContent(
+      "This number is read per topic, so pick one.",
+    );
   });
 
   it("filters the lens's topics by what is typed in its search box", async () => {

@@ -39,6 +39,7 @@ import Section from "src/components/section";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { paths } from "src/routes/paths";
+import { SIMULATOR_SOURCE } from "src/sections/insights-hub/insightsHubLinks";
 import { copyToClipboard } from "src/utils/copyToClipboard";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import {
@@ -89,12 +90,13 @@ import {
   causeRows,
   changeIsWorse,
   changeOf,
+  deltaChip,
   deltaTip,
   eventById,
   explainedTopic,
   filterText,
-  formatAmount,
   formatPair,
+  gridMeasure,
   guardNextVersion,
   guardOffer,
   guardSaved,
@@ -549,6 +551,7 @@ function PageMenu({
   alertOffer = null,
   promptLink = null,
   onRevert = null,
+  revertLabel = "Revert eval",
   guard = null,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
@@ -595,7 +598,7 @@ function PageMenu({
             <ListItemIcon>
               <Iconify icon="solar:restart-linear" width={16} />
             </ListItemIcon>
-            Revert eval
+            {revertLabel}
           </MenuItem>
         )}
         {guard && (
@@ -674,6 +677,8 @@ PageMenu.propTypes = {
   }),
   promptLink: PropTypes.string,
   onRevert: PropTypes.func,
+  /** The revert's words: "Revert to v3", or "Revert eval". */
+  revertLabel: PropTypes.string,
   guard: PropTypes.shape({
     label: PropTypes.string.isRequired,
     tip: PropTypes.string,
@@ -726,6 +731,10 @@ function NothingToExplain() {
   );
 }
 
+// The not-found panel's second line, as the design words it.
+const NOT_IN_PROJECT_LINE =
+  "It may belong to another project, or the sample data no longer has it.";
+
 // An explanation the read could not find here, with the way to the
 // project's Reports.
 function NotInProject({ observeId, projectName }) {
@@ -743,6 +752,7 @@ function NotInProject({ observeId, projectName }) {
         variant="no-results"
         icon="solar:document-text-linear"
         title={`This explanation is not in ${projectName || "this project"}`}
+        description={NOT_IN_PROJECT_LINE}
         action={
           <Button
             component={RouterLink}
@@ -751,7 +761,7 @@ function NotInProject({ observeId, projectName }) {
             color="inherit"
             size="small"
           >
-            Open changes
+            See what changed this week
           </Button>
         }
       />
@@ -785,12 +795,53 @@ const FILTER_ICON = "solar:filter-linear";
 // The same words as the Why link's tooltip on a filtered view.
 const UNFILTERED_TIP = "Uses all sessions. Your filter is not applied.";
 
+// What a comparison's groups count: a topic's own unit ("sessions",
+// "traces"), else the traces the whole project's comparison reads.
+function countedNoun(explanation) {
+  if (!isTopic(explanation)) return "traces";
+  const unit = explanation?.request?.metric?.unit;
+  return typeof unit === "string" && unit.trim() ? unit.trim() : "sessions";
+}
+
+// A topic's explanation keeps only how many Topics filters it was asked
+// inside, never their values. The Topics page that started it hands their
+// words over (location.state.filterWords), so the person who set them sees
+// each named; anyone else sees how many there were.
+function topicFilterItems(explanation, filterWords) {
+  const count = Number(explanation?.request?.scope?.filter_count) || 0;
+  if (count <= 0) return [];
+  const words = Array.isArray(filterWords)
+    ? filterWords.filter((word) => typeof word === "string" && word.trim())
+    : [];
+  if (words.length === count) {
+    return words.map((word, index) => ({
+      key: `filter-${index}`,
+      tip: `${word.trim()} · only these sessions are counted`,
+      text: word.trim(),
+      icon: FILTER_ICON,
+      projectText: true,
+      focusable: true,
+    }));
+  }
+  return [
+    {
+      key: "filter-0",
+      tip: "Only the sessions inside the Topics filters it was asked with are counted.",
+      text: `${count} Topics filter${count === 1 ? "" : "s"}`,
+      icon: FILTER_ICON,
+      focusable: true,
+    },
+  ];
+}
+
 // The scope's chips: one per filter the explanation was asked inside, or
 // what the measure counts (scopeText); with filters on where the page was
 // opened from but none on the explanation, an "Unfiltered" chip says so.
 // Filter keys and values are the project's own text; a long one is cut
 // short, and its tooltip shows it whole.
-function scopeItems(explanation, filtered) {
+function scopeItems(explanation, filtered, filterWords = null) {
+  const topicFilters = topicFilterItems(explanation, filterWords);
+  if (topicFilters.length > 0) return topicFilters;
   const filters = scopeFilters(explanation);
   if (filters.length > 0) {
     return filters.map((filter, index) => ({
@@ -839,11 +890,12 @@ function ScopeRow({
   projectId,
   onAddMarker,
   filtered = false,
+  filterWords = null,
   link,
   onSaved,
 }) {
   const topic = isTopic(explanation);
-  const items = scopeItems(explanation, filtered).filter(
+  const items = scopeItems(explanation, filtered, filterWords).filter(
     // A topic's Scope is its own control.
     (item) => !(topic && item.key === "scope"),
   );
@@ -950,6 +1002,8 @@ ScopeRow.propTypes = {
   onAddMarker: PropTypes.func,
   /** The page was opened from a view with filters on. */
   filtered: PropTypes.bool,
+  /** The Topics filters this explanation was started with, in words. */
+  filterWords: PropTypes.arrayOf(PropTypes.string),
   /** The page's own link, which Share copies. */
   link: PropTypes.string.isRequired,
   /** Called once Save keeps it in the project's changes, or stops. */
@@ -980,10 +1034,7 @@ function DeltaBadge({ explanation, worse }) {
           {/* The after level as the title and the hover write it. */}
           {formatPair(change.before, change.after, unit)[1]}
         </Typography>
-        <WhyDelta
-          worse={worse}
-          change={`${change.delta < 0 ? "↓" : "↑"}${formatAmount(change.delta, unit)}`}
-        />
+        <WhyDelta worse={worse} change={deltaChip(change.delta, unit)} />
       </Stack>
     </Tooltip>
   );
@@ -1008,10 +1059,17 @@ function CausedSection({
   label = "",
   lowerWorse = null,
   onOpenLead,
+  onOpenRow,
   focus = null,
 }) {
   const model = useMemo(() => waterfallModel(result), [result]);
-  const rows = causeRows(result, model, explanation?.request, label);
+  const rows = causeRows(
+    result,
+    model,
+    explanation?.request,
+    label,
+    explanation?.prompt_restore,
+  );
   const ruled = ruledOutRows(result, sources);
   if (!model && !ruled.length) return null;
   const caption = waterfallCaption(model);
@@ -1037,6 +1095,7 @@ function CausedSection({
           model={model}
           worse={worse}
           onOpenLead={onOpenLead}
+          onOpenRow={onOpenRow}
           explanation={explanation}
         />
       )}
@@ -1047,6 +1106,7 @@ function CausedSection({
         delta={model?.delta}
         worse={worse}
         focus={focus}
+        noun={countedNoun(explanation)}
       />
       <RuledOut
         rows={ruled}
@@ -1054,6 +1114,8 @@ function CausedSection({
         lowerWorse={lowerWorse}
         result={result}
         focus={focus}
+        measure={gridMeasure(explanation)}
+        noun={countedNoun(explanation)}
       />
     </Section>
   );
@@ -1073,6 +1135,8 @@ CausedSection.propTypes = {
   /** Which side of the measure is worse, for the grid's tint. */
   lowerWorse: PropTypes.bool,
   onOpenLead: PropTypes.func,
+  /** (eventId) when a waterfall bar is clicked: open that change's row. */
+  onOpenRow: PropTypes.func,
   /** `{ eventId, n }`: the change a strip chip jumped to. */
   focus: PropTypes.object,
 };
@@ -1516,6 +1580,7 @@ export default function WhyPage() {
               }
             : null
         }
+        revertLabel={revertOffer?.action}
         guard={guardMenu}
       />
     </Stack>
@@ -1528,6 +1593,11 @@ export default function WhyPage() {
       <ScopeRow
         explanation={explanation}
         filtered={openedFiltered(location.state)}
+        filterWords={
+          location.state?.scopeId === explanation.id
+            ? location.state?.filterWords
+            : null
+        }
         projectId={projectId ?? undefined}
         onAddMarker={addMarker}
         link={link}
@@ -1569,13 +1639,18 @@ export default function WhyPage() {
           explanation={explanation}
           sources={sources}
           worse={worse}
-          marked={markable && marked}
+          // A change marked as expected says so on the chart, whatever the
+          // page offers now.
+          marked={marked}
           openLane={
             selectedSource?.lane ?? (markerFrom === "chip" ? "agent" : null)
           }
           onOpenChip={openChip}
           onFocusLead={focusLead}
           releases={releases}
+          // The project's changes of the last two weeks: "All changes (N)"
+          // lists the same changes What changed this week counts.
+          changesOf={elsewhere ? null : projectId}
           actions={heroActions}
         />
         <Box className="transition-details">
@@ -1591,6 +1666,7 @@ export default function WhyPage() {
         anchorEl={selectedSource ? chip.anchorEl : null}
         source={selectedSource}
         explanation={explanation}
+        voice={workspace?.project?.source === SIMULATOR_SOURCE}
         onClose={(event, reason) => {
           // A double click on the chip: the popover its first click opened
           // takes the second, on its backdrop over the chip.
@@ -1615,6 +1691,7 @@ export default function WhyPage() {
         label={metricLabel(explanation)}
         lowerWorse={lowerIsWorse(explanation.request)}
         onOpenLead={openLead}
+        onOpenRow={(eventId) => focusLead({ eventId })}
         focus={leadFocus?.shown === shown ? leadFocus : null}
       />
       <WhereItDropped

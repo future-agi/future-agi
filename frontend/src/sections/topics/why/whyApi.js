@@ -96,6 +96,9 @@ export function useWhyExplanation(explanationId, { enabled = true } = {}) {
     refetchInterval: pollInterval,
     refetchOnWindowFocus: false,
     retry: shouldRetry,
+    // The page says what went wrong itself ("This explanation is not in
+    // …", or an error with a retry): no toast on top of it.
+    meta: { errorHandled: true },
   });
 }
 
@@ -137,6 +140,16 @@ export const LANE_LABEL = {
   eval: "Evals",
   traffic: "Kinds of requests",
 };
+
+// A voice project's model lane holds its speech models too, and is named
+// for both, as the design names it there.
+export const VOICE_MODEL_LABEL = "Models & speech";
+
+/** A lane's name, for a voice project when `voice`. */
+export function laneLabelFor(lane, voice = false) {
+  if (voice && lane === "model") return VOICE_MODEL_LABEL;
+  return LANE_LABEL[lane] ?? "";
+}
 
 export const LANE_ICON = {
   prompt: "solar:notes-linear",
@@ -404,7 +417,15 @@ export function checkedFooter(explanation) {
   const read = stripSources(result).filter(isRead).length;
   const events = Array.isArray(result?.events) ? result.events.length : 0;
   const range = explanation?.request?.window ?? {};
-  const start = timeOf(range.start);
+  // The days the chart draws: from its first point (a window can start
+  // before the number has any) to the window's end.
+  const first = listOf(result?.series?.points)
+    .map((point) => timeOf(point?.t))
+    .filter((t) => t !== null)
+    .sort((a, b) => a - b)[0];
+  const asked = timeOf(range.start);
+  const start =
+    first !== undefined && asked !== null ? Math.max(first, asked) : asked;
   const end = timeOf(range.end);
   const days =
     start !== null && end !== null && end > start
@@ -531,14 +552,49 @@ function unitDigits(value, unit) {
   return Math.abs(value) < 10 ? 1 : 0;
 }
 
-// `value` in its unit, its size written by `write`.
+// `value` in its unit, its size written by `write`. A negative value takes
+// a true minus sign ("−4,668", "−$20.34"), never a hyphen, in every unit.
 function inUnit(value, unit, write) {
-  if (unit === "%") return `${write(value)}%`;
-  if (unit === "ms") return `${write(value)} ms`;
-  if (unit === "USD") {
-    return `${value < 0 ? "−" : ""}$${write(Math.abs(value))}`;
-  }
-  return write(value);
+  const size = write(Math.abs(value));
+  // A value that rounds to zero is written without a sign.
+  const sign = value < 0 && /[1-9]/.test(size) ? "−" : "";
+  if (unit === "%") return `${sign}${size}%`;
+  if (unit === "ms") return `${sign}${size} ms`;
+  if (unit === "USD") return `${sign}$${size}`;
+  return `${sign}${size}`;
+}
+
+// Units whose values are never below zero; a rate is never above 100.
+const NON_NEGATIVE_UNITS = new Set([
+  "%",
+  "ms",
+  "USD",
+  "spans",
+  "count",
+  "score",
+]);
+
+/**
+ * A normal range `{ lo, hi }` held to what the unit can read: never below
+ * zero, and a rate never above 100. The range is the mean ± 2 sd of the
+ * days before, so a small, noisy number reaches past them; explanations
+ * saved before the server held it still carry such a range.
+ */
+export function heldRange(lo, hi, unit) {
+  if (!NON_NEGATIVE_UNITS.has(unit)) return { lo, hi };
+  return {
+    lo: isNumber(lo) ? Math.max(0, lo) : lo,
+    hi: isNumber(hi) && unit === "%" ? Math.min(100, hi) : hi,
+  };
+}
+
+/**
+ * A range in the unit: "85%–87%", or "−4 to 5" when it starts below zero,
+ * so a minus sign beside a dash never reads as one range.
+ */
+export function rangeText(lo, hi, unit) {
+  const joint = isNumber(lo) && lo < 0 ? " to " : "–";
+  return `${formatValue(lo, unit)}${joint}${formatValue(hi, unit)}`;
 }
 
 /**
@@ -592,6 +648,21 @@ export function formatPair(before, after, unit) {
     digits += 1;
   }
   return [formatValue(before, unit, digits), formatValue(after, unit, digits)];
+}
+
+/**
+ * The title's change chip: an arrow and the size, "↓31" for a rate (its
+ * points are what the chip beside "61%" means), "↑880 ms" or "↑$0.015"
+ * in any other unit.
+ */
+export function deltaChip(delta, unit) {
+  if (!isNumber(delta)) return "–";
+  const arrow = delta < 0 ? "↓" : "↑";
+  if (unit === "%") {
+    const size = Math.abs(delta);
+    return `${arrow}${trim(size, size < 10 ? 1 : 0)}`;
+  }
+  return `${arrow}${formatAmount(delta, unit)}`;
 }
 
 /** A change without its sign: "31 points", "120 ms", "$0.015". */
@@ -1418,9 +1489,10 @@ export function oddsTiles(result) {
     });
   } else if (band) {
     const method = result?.change?.normal_band?.method;
+    const { lo, hi } = heldRange(odds.lo, odds.hi, unit);
     tiles.push({
       key: "range",
-      value: `${formatValue(odds.lo, unit)}–${formatValue(odds.hi, unit)}`,
+      value: rangeText(lo, hi, unit),
       label: "Normal range",
       tooltip: BAND_TIP[method] ?? BAND_TIP_ANY,
     });
@@ -1842,19 +1914,31 @@ function diffNames(diff) {
  * The header over a prompt change's diff, "support-main · refund flow
  * (v2.3 → v2.4)", from the names the change and its saved diff carry. Only
  * the parts known are written, and the old version only beside the new one;
- * "" when the change names none.
+ * "" when the change names none. `restore` (the explanation's live
+ * prompt_restore, for this same version) fills in the template's name in
+ * Prompts and the version before it, "support-agent system prompt (v2.3 →
+ * v2.4)", where the change and its diff do not name them.
  */
-export function promptDiffTitle(event) {
+export function promptDiffTitle(event, restore = null) {
   if (event?.kind !== "prompt") return "";
   const named = labelParts(event.label);
   const saved = diffNames(event.diff);
-  const to = saved.to || named.version || "";
-  const names = [saved.template || named.template, saved.label || named.label]
+  const live =
+    isRow(restore) &&
+    isText(restore.template_name) &&
+    String(restore.cause?.id ?? "") === String(event.ref ?? "")
+      ? restore
+      : null;
+  const to = saved.to || named.version || textOf(live?.cause?.version) || "";
+  const from = saved.from || textOf(live?.restore?.version);
+  const template =
+    saved.template || textOf(live?.template_name) || named.template;
+  const names = [template, saved.label || named.label]
     .filter(Boolean)
     .join(" · ");
   let versions = to ? versionText(to) : "";
-  if (to && saved.from) {
-    versions = `${versionText(saved.from)} → ${versionText(to)}`;
+  if (to && from) {
+    versions = `${versionText(from)} → ${versionText(to)}`;
   }
   if (!names) return versions;
   return versions ? `${names} (${versions})` : names;
@@ -2022,6 +2106,110 @@ export function gridTones(rows, unit, lowerWorse) {
       return marks && worse(cell.value) ? "worse" : "plain";
     }),
   );
+}
+
+// A grid's two axes in words: the lane a change is on.
+const AXIS_WORD = { prompt: "prompt version", model: "model" };
+
+const cellValue = (cell) =>
+  isRow(cell) && isNumber(cell.value) ? cell.value : null;
+
+// The mean size of the gaps between the pairs that both have a value; null
+// with none.
+function meanGap(pairs) {
+  const gaps = pairs
+    .filter(([a, b]) => a !== null && b !== null)
+    .map(([a, b]) => Math.abs(a - b));
+  return gaps.length
+    ? gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length
+    : null;
+}
+
+/**
+ * One line under a proof grid saying which axis moves the number: "Moves
+ * with the prompt version, not the model" when the change's own groups
+ * differ inside each row and the rows read alike, the other way round when
+ * the rows differ and the groups do not, "Neither moves it" when nothing
+ * differs by more than a small step (as gridTones reads it); "" when both
+ * move, or with fewer than two rows to compare.
+ */
+export function gridNote(grid, unit) {
+  const rows = listOf(grid?.rows);
+  if (rows.length < 2 || !Object.hasOwn(GRID_OTHER_LANE, grid?.by ?? "")) {
+    return "";
+  }
+  const own = meanGap(
+    rows.map((row) => [cellValue(row.cells?.[0]), cellValue(row.cells?.[1])]),
+  );
+  const across = meanGap(
+    [0, 1].map((c) => [
+      cellValue(rows[0].cells?.[c]),
+      cellValue(rows[1].cells?.[c]),
+    ]),
+  );
+  if (own === null || across === null) return "";
+  const values = rows
+    .flatMap((row) => listOf(row.cells).map(cellValue))
+    .filter((value) => value !== null);
+  const step =
+    unit === "%"
+      ? GRID_STEP_POINTS
+      : GRID_STEP_SHARE * Math.max(...values.map(Math.abs));
+  const change = AXIS_WORD[GRID_OTHER_LANE[grid.by]];
+  const other = AXIS_WORD[grid.by];
+  if (own >= step && own >= 2 * across) {
+    return `Moves with the ${change}, not the ${other}`;
+  }
+  if (across >= step && across >= 2 * own) {
+    return `Moves with the ${other}, not the ${change}`;
+  }
+  if (own < step && across < step) return "Neither moves it";
+  return "";
+}
+
+/**
+ * Whether a proof grid is a whole proof by itself, so the bars beside it
+ * would only repeat it: two rows or more, each with both groups' value.
+ */
+export function gridIsWhole(grid) {
+  const rows = listOf(grid?.rows);
+  return rows.length >= 2 && rows.every(bothSides);
+}
+
+const bothSides = (row) =>
+  listOf(row?.cells).filter((cell) => cellValue(cell) !== null).length === 2;
+
+/**
+ * The decimals every cell of a grid is written with, so "1.0%" sits beside
+ * "1.3%" and never "1%": the most any of its values takes in the unit.
+ */
+export function gridDigits(rows, unit) {
+  const values = listOf(rows)
+    .flatMap((row) => listOf(row?.cells).map(cellValue))
+    .filter((value) => value !== null);
+  return values.length
+    ? Math.max(...values.map((value) => unitDigits(value, unit)))
+    : 0;
+}
+
+/** A value in its unit at exactly `digits` decimals, zeros kept: "1.0%". */
+export function formatFixed(value, unit, digits) {
+  if (!isNumber(value)) return "–";
+  return inUnit(value, unit, (n) => trim(n, digits, true));
+}
+
+/**
+ * The measure a proof grid's title names: a topic's measure ("Resolution
+ * rate"), a system metric's or an eval's name; "" when it has none.
+ */
+export function gridMeasure(explanation) {
+  const request = explanation?.request;
+  const metric = request?.metric;
+  if (metric?.type === "topic_measure") return topicMeasureName(request);
+  if (metric?.type === "system_metric" && METRIC_LABEL[metric.id]) {
+    return METRIC_LABEL[metric.id];
+  }
+  return isText(request?.label) ? request.label.trim() : "";
 }
 
 /**
@@ -2224,6 +2412,7 @@ export function causeRows(
   model = waterfallModel(result),
   request,
   label = "",
+  restore = null,
 ) {
   if (!model) return [];
   const explained = topicMeasureName(request) || label;
@@ -2251,7 +2440,7 @@ export function causeRows(
         comparison: comparisonFor(result, eventId),
         diff:
           single && event?.kind === "prompt" ? promptDiffLines(event.diff) : [],
-        diffTitle: single ? promptDiffTitle(event) : "",
+        diffTitle: single ? promptDiffTitle(event, restore) : "",
         alsoMoved: alsoMovedOf(result, eventId),
         modelTable: single ? modelTableOf(result, eventId, explained) : null,
         notes: single ? releaseNotes(event) : [],
@@ -2327,6 +2516,65 @@ const RULED_OUT = [STATE.NOT_IT, STATE.AFTER];
  * The snapshot keeps one row per lane, not a role per change, so a second
  * change in the same lane is not listed.
  */
+/**
+ * The release a change was folded with, as one line under its name:
+ * "Released as Prompt v2.4 · Dec 10, 23:59 UTC". The version is saved in
+ * Prompts at one time and shipped by a release at another, so the chart
+ * and Compare, which name the release, read the same change. "" when no
+ * release named it.
+ */
+export function releasedAs(event) {
+  const release = event?.release;
+  if (!isRow(release) || !isText(release.label)) return "";
+  const when = formatWhen(release.at);
+  const name = release.label.trim();
+  if (when === formatWhen(event.at) && name === textOf(event.label)) return "";
+  return when ? `Released as ${name} · ${when}` : `Released as ${name}`;
+}
+
+// A version's own name at the end of a prompt change's label: "v2.4" from
+// "Prompt v2.4" or "support-agent system prompt v2.4".
+const VERSION_TAIL = /(?:^|\s)(v?\d+(?:\.\d+)*[a-z]?)$/i;
+
+/**
+ * The paired bars' one-word names in a row that already names the change:
+ * a prompt version's own version ("v2.4") beside "Earlier" (the template's
+ * other versions), else "With" and "Without".
+ */
+export function compactNames(lane, label) {
+  const version =
+    lane === "prompt" ? VERSION_TAIL.exec(String(label ?? "").trim()) : null;
+  return version
+    ? { with: version[1], without: "Earlier" }
+    : { with: "With", without: "Without" };
+}
+
+/**
+ * Why a compared change is not it, from its same-days comparison: "On the
+ * same days: 0.8% with it, 1.2% for other versions. It does not show the
+ * rise." null without a comparison that has both groups.
+ */
+export function notItReason(result, eventId, lane) {
+  const cmp = comparisonFor(result, eventId);
+  if (!cmp || !isNumber(cmp.withValue) || !isNumber(cmp.withoutValue)) {
+    return null;
+  }
+  const unit = unitOf(result);
+  const [withoutText, withText] = formatPair(
+    cmp.withoutValue,
+    cmp.withValue,
+    unit,
+  );
+  const others = (OTHER_GROUP[lane] ?? "The rest").toLowerCase();
+  const sides = [
+    `On the same days: ${withText} with it,`,
+    `${withoutText} for ${others}.`,
+  ].join(" ");
+  const delta = changeOf(result)?.delta;
+  if (!isNumber(delta) || delta === 0) return sides;
+  return `${sides} It does not show the ${delta < 0 ? "drop" : "rise"}.`;
+}
+
 export function ruledOutRows(result, sources = stripSources(result)) {
   return RULED_OUT.flatMap((state) =>
     sources
@@ -2349,6 +2597,8 @@ export function ruledOutRows(result, sources = stripSources(result)) {
         } else if (source.lane === "tool") {
           // A tool change ruled out says why: the sessions that held.
           reason = source.reason ?? null;
+        } else {
+          reason = notItReason(result, source.eventId, source.lane);
         }
         return {
           lane: source.lane,
@@ -2361,7 +2611,10 @@ export function ruledOutRows(result, sources = stripSources(result)) {
           comparison: comparisonFor(result, source.eventId),
           grid: after ? null : interactionGridOf(result, source.eventId),
           reason,
-          notes: after ? releaseNotes(event) : [],
+          // A release's notes and the tools it added or removed, as its
+          // own row would show them.
+          notes: after || source.lane === "agent" ? releaseNotes(event) : [],
+          tools: releaseTools(event),
         };
       }),
   );
@@ -2538,7 +2791,20 @@ const WHERE_ROWS = 4;
 const SPLIT_REASONS = {
   unavailable: "Could not be read for this window",
   too_many_segments: "Too many values to split by",
+  no_segments: "No values to split by in these windows",
 };
+
+/**
+ * The segment key's values in words, for "Even across …": "services", an
+ * attribute's own name made plural ("channels"), or "values" for a name
+ * that cannot be written plainly.
+ */
+export function segmentPlural(key) {
+  if (key === SERVICE_NAME) return "services";
+  const word = segmentWord(key);
+  if (!word || word.startsWith("Attribute ")) return "values";
+  return /s$/i.test(word) ? word : `${word}s`;
+}
 
 /** The segment key in words: "service", or the attribute's own name. */
 export function segmentWord(key) {
@@ -2595,8 +2861,12 @@ export function whereModel(result, saved = result?.decompose) {
   const segments = listOf(split?.segments).filter(
     (row) => isRow(row) && row.kind !== "other",
   );
-  if (!segments.length) {
-    const reason = SPLIT_REASONS[saved.reason];
+  // A split needs two rows to compare across (a value beside "Not set"
+  // counts): with one, "Even across services" over a single row would say
+  // nothing, so the section goes.
+  const values = segments.filter((row) => row.kind !== "not_set").length;
+  if (!values || segments.length < 2) {
+    const reason = values === 0 ? SPLIT_REASONS[saved.reason] : null;
     return reason
       ? { title, key, by, answer: reason, rows: [], even: null, unit }
       : null;
@@ -2635,14 +2905,48 @@ export function whereModel(result, saved = result?.decompose) {
     digits,
   );
   const worst = rows.find((row) => row.worst);
-  const across = key === SERVICE_NAME ? "services" : "values";
   let answer = `${overall} overall`;
   if (worst) {
     answer = `${worst.label} ${worst.changeText} · overall ${overall}`;
   } else if (even === true) {
-    answer = `Even across ${across} · ${overall} overall`;
+    answer = `Even across ${segmentPlural(key)} · ${overall} overall`;
   }
-  return { title, key, by, answer, rows, even, unit };
+  // The other attributes the run scored, which the page can show without a
+  // read, and how many of them split evenly.
+  const scored = listOf(saved.scored).filter(
+    (item) => isRow(item) && isText(item.key) && item.key !== key,
+  );
+  const splits = isRow(saved.splits) ? saved.splits : {};
+  return {
+    title,
+    key,
+    by,
+    answer,
+    rows,
+    even,
+    unit,
+    moreEven: scored.filter((item) => item.even === true).length,
+    options: [key, ...scored.map((item) => item.key)].filter(
+      (option) => option === key || isRow(splits[option]),
+    ),
+  };
+}
+
+/**
+ * Another split the run kept for the explanation (`decompose.splits`),
+ * picked on the page, as whereModel draws it; null when it kept none for
+ * that key.
+ */
+export function keptWhereModel(result, segmentKey) {
+  const saved = result?.decompose;
+  const split = isRow(saved?.splits) ? saved.splits[segmentKey] : null;
+  if (!isRow(split)) return null;
+  return whereModel(result, {
+    ...saved,
+    segment_key: segmentKey,
+    split,
+    reason: null,
+  });
 }
 
 // ---------------------------------------------------------------- cost split
@@ -2771,10 +3075,30 @@ export function changeWindows(explanation) {
   if (onset === null || onset <= start || onset >= end) {
     return { window, before: null, after: null };
   }
+  // The same days the headline reads its two levels from: the change
+  // point's segment before the onset and the one after it (as the server's
+  // split reads them), else a before window as long as the after one.
+  const segments = listOf(result?.change?.segments);
+  const first = segments.find(
+    (s) => timeOf(s?.end) !== null && timeOf(s.end) < onset,
+  );
+  const later = segments.find(
+    (s) => timeOf(s?.start) !== null && timeOf(s.start) >= onset,
+  );
+  const step =
+    explanation?.request?.window?.bucket === "day" ? 24 * HOUR_MS : HOUR_MS;
+  const from =
+    first && timeOf(first.start) !== null
+      ? Math.max(start, timeOf(first.start))
+      : Math.max(start, onset - (end - onset));
+  const to =
+    later && timeOf(later.end) !== null
+      ? Math.min(end, timeOf(later.end) + step)
+      : end;
   return {
     window,
-    before: [toIso(Math.max(start, onset - (end - onset))), toIso(onset)],
-    after: [toIso(onset), toIso(end)],
+    before: [toIso(from), toIso(onset)],
+    after: [toIso(onset), toIso(Math.max(onset, to))],
   };
 }
 
@@ -2829,18 +3153,24 @@ export function scopeText(explanation) {
     .join(" · ");
 }
 
+// What a hand-over's answers are split by, as Ask's banner says it.
+const SPLIT_WORD = { prompt: "prompt version", model: "model" };
+
 // The banner Ask shows over a question handed over from an explanation:
-// where it came from, and the way back to it. Null without the ids that
-// make the link.
+// where it came from, what the answers are split by ("· split by prompt
+// version"), and the way back to it. Null without the ids that make the
+// link.
 function explanationBack(explanation) {
   const id = explanation?.id;
   const key = id === undefined || id === null ? "" : String(id);
   const projectId = explanation?.project_id;
   if (!isText(key) || !isText(projectId)) return null;
+  const by = SPLIT_WORD[versionSplit(explanation?.result)?.lane];
+  const split = by ? ` · split by ${by}` : "";
   return {
     label: "Back",
     href: paths.dashboard.insightsHub.why(projectId, key),
-    from: `From the explanation: ${shortQuestionOf(explanation)}`,
+    from: `From the explanation: ${shortQuestionOf(explanation)}${split}`,
   };
 }
 
@@ -2943,16 +3273,34 @@ function whereQuestion(explanation) {
   };
 }
 
+// The units with the change that leads that went wrong, as the design's
+// second chip asks ("Which v2.4 replies escalated?"): only for a change to
+// the agent that made the number worse.
+function failuresQuestion(explanation) {
+  const result = explanation?.result;
+  const family = result?.family ?? explanation?.family;
+  if (family && family !== "agent") return null;
+  const event = eventById(result, leadEventId(result));
+  const name = isText(event?.label) ? event.label.trim() : "";
+  const worse =
+    changeIsWorse(explanation?.request, changeOf(result)?.delta) === true;
+  if (!name || !worse) return null;
+  const unit = explainedTopic(explanation) ? "sessions" : "traces";
+  return { key: "failures", question: `Which ${name} ${unit} went wrong?` };
+}
+
 /**
  * Suggested questions, `{ key, question }`, up to three, written only from
  * what the snapshot saved: the family's question (or the change that
- * leads), the value where it moved most, and what changed around the day
- * the number started to move.
+ * leads), the units with that change that went wrong, the value where it
+ * moved most, and what changed around the day the number started to move,
+ * the first three that apply.
  */
 export function askQuestions(explanation) {
   const day = onsetDay(explanation?.result);
   return [
     familyQuestion(explanation),
+    failuresQuestion(explanation),
     whereQuestion(explanation),
     day ? { key: "day", question: `What changed around ${day}?` } : null,
   ]
@@ -2960,13 +3308,16 @@ export function askQuestions(explanation) {
     .slice(0, ASK_CHIPS);
 }
 
-/** The question a report from this change starts with. */
-export function reportQuestion(explanation) {
+/**
+ * The question a report from this change starts with, in the units the
+ * report reads (`unit`: "sessions" for a topic's sessions, else "traces").
+ */
+export function reportQuestion(explanation, unit = "traces") {
   const result = explanation?.result;
   const split = versionSplit(result);
   if (split) {
     const other = OTHER_SIDE[split.lane];
-    return `What do traces with ${split.label} do differently from ${other}?`;
+    return `What do ${unit} with ${split.label} do differently from ${other}?`;
   }
   const day = onsetDay(result);
   if (day) return `What changed around ${day}?`;
@@ -3015,7 +3366,7 @@ export function reportSeed(explanation, options = {}) {
       : seed.filters,
     ...(after ? { dateOption: "Custom", window: after } : {}),
     label: [scope, days].filter(Boolean).join(" · "),
-    question: reportQuestion(explanation),
+    question: reportQuestion(explanation, seed.unit),
   };
 }
 
@@ -3277,13 +3628,77 @@ const PREVIOUS_MS = PREVIOUS_DAYS * 24 * HOUR_MS;
  * window has no end.
  */
 export function previousDaysRequest(body) {
-  const end = timeOf(body?.end);
-  if (end === null) return null;
+  const raw = timeOf(body?.end);
+  if (raw === null) return null;
+  // The last whole bucket's end: a day's own midnight, so each side is
+  // seven whole days and no day sits on both.
+  const end = wholeBucketEnd(raw, body?.bucket);
   return {
     ...body,
+    ...(end === raw ? {} : { end: new Date(end).toISOString() }),
     start: new Date(end - 2 * PREVIOUS_MS).toISOString(),
     split_at: new Date(end - PREVIOUS_MS).toISOString(),
   };
+}
+
+const DAY_SPAN_MS = 24 * HOUR_MS;
+
+// A side of a split needs this many points to be compared, as the server's
+// change test reads it.
+const MIN_SIDE_DAYS = 3;
+
+/**
+ * The days a custom split can fall on, as a date field takes them
+ * ("2026-12-04"): `{ min, max }`, so each side keeps MIN_SIDE_DAYS whole
+ * days, as the server needs to compare them; null for an Ask answer or a
+ * window too short for that.
+ */
+export function customDayRange(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
+    return null;
+  }
+  const start = timeOf(request.window?.start);
+  const end = timeOf(request.window?.end);
+  if (start === null || end === null) return null;
+  const firstDay = Math.ceil(start / DAY_SPAN_MS) * DAY_SPAN_MS;
+  const lastDay = Math.floor(end / DAY_SPAN_MS) * DAY_SPAN_MS - DAY_SPAN_MS;
+  const first = firstDay + MIN_SIDE_DAYS * DAY_SPAN_MS;
+  const last = lastDay - (MIN_SIDE_DAYS - 1) * DAY_SPAN_MS;
+  if (last < first) return null;
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  return { min: day(first), max: day(last) };
+}
+
+/**
+ * The question asked again across a day the user picked ("2026-12-10"):
+ * the days before its UTC midnight against the days from it, over the
+ * same window. null for a day that does not parse.
+ */
+export function customDayRequest(body, day) {
+  const at = Date.parse(`${day}T00:00:00Z`);
+  if (!body || !Number.isFinite(at)) return null;
+  return { ...body, split_at: new Date(at).toISOString() };
+}
+
+/**
+ * The day a custom comparison splits at ("Dec 10"), or "" for any other:
+ * a number other than an Ask answer, read across a UTC midnight that is
+ * not "Previous 7 days".
+ */
+export function customSplitDay(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) return "";
+  if (comparesPreviousDays(explanation)) return "";
+  const split = timeOf(request.split_at);
+  if (split === null || split % DAY_SPAN_MS !== 0) return "";
+  return dayOfTime(split);
+}
+
+// The end of the last whole UTC day (or hour) at or before `t`.
+function wholeBucketEnd(t, bucket) {
+  const step = bucket === "day" ? 24 * HOUR_MS : HOUR_MS;
+  return Math.floor(t / step) * step;
 }
 
 /**
@@ -3312,8 +3727,10 @@ export function previousDaysWindows(explanation) {
   if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
     return null;
   }
-  const end = timeOf(request.window?.end);
-  if (end === null) return null;
+  const raw = timeOf(request.window?.end);
+  if (raw === null) return null;
+  // As previousDaysRequest asks them: whole days either side, none in both.
+  const end = wholeBucketEnd(raw, request.window?.bucket);
   const split = end - PREVIOUS_MS;
   return {
     before: dayRange(split - PREVIOUS_MS, split - 1),
@@ -3760,7 +4177,12 @@ export function revertEvalOffer(result) {
   }
   const label = isText(event.label) ? event.label.trim() : "";
   const name = label.replace(EVAL_VERSION_TAIL, "");
-  return { name: name || "the eval", label };
+  // The menu names the version it goes back to ("Revert to v3") when the
+  // change says which; an older snapshot does not.
+  const back = Number(diff.old_version);
+  const action =
+    Number.isInteger(back) && back > 0 ? `Revert to v${back}` : "Revert eval";
+  return { name: name || "the eval", label, action };
 }
 
 /**
@@ -4312,8 +4734,9 @@ export function markerShellSnippet({ baseUrl, projectId, workspaceId }) {
     : `"\${FI_BASE_URL}${MARKERS_PATH}"`;
   return [
     "# Set VERSION to the release's name and AT to when it went out.",
-    `BODY=$(jq -nc --arg project_id ${shellQuote(projectId)} --arg name "$VERSION" --arg at "$AT" \\`,
-    "  '{project_id: $project_id, name: $name, at: $at}')",
+    "# For a rollback, also set KIND_NOTE=rollback.",
+    `BODY=$(jq -nc --arg project_id ${shellQuote(projectId)} --arg name "$VERSION" --arg at "$AT" --arg kind_note "\${KIND_NOTE:-}" \\`,
+    `  '{project_id: $project_id, name: $name, at: $at} + (if $kind_note == "" then {} else {metadata: {kind_note: $kind_note}} end)')`,
     'printf \'X-Api-Key: %s\\nX-Secret-Key: %s\\n\' "$FI_API_KEY" "$FI_SECRET_KEY" |',
     `  curl -fsS -X POST ${url} \\`,
     "    -H @- \\",
@@ -4335,6 +4758,7 @@ export function markerPowerShellSnippet({ baseUrl, projectId, workspaceId }) {
     : `"$env:FI_BASE_URL${MARKERS_PATH}"`;
   return [
     "# Set $VERSION to the release's name and $AT to when it went out.",
+    '# For a rollback, also set $KIND_NOTE = "rollback".',
     "$headers = @{",
     '  "X-Api-Key" = $env:FI_API_KEY',
     '  "X-Secret-Key" = $env:FI_SECRET_KEY',
@@ -4342,7 +4766,7 @@ export function markerPowerShellSnippet({ baseUrl, projectId, workspaceId }) {
       ? [`  "X-Workspace-Id" = ${powerShellQuote(workspaceId)}`]
       : []),
     "}",
-    `$body = @{ project_id = ${powerShellQuote(projectId)}; name = $VERSION; at = $AT } | ConvertTo-Json`,
+    `$body = @{ project_id = ${powerShellQuote(projectId)}; name = $VERSION; at = $AT } + $(if ($KIND_NOTE) { @{ metadata = @{ kind_note = $KIND_NOTE } } } else { @{} }) | ConvertTo-Json`,
     `Invoke-RestMethod -Method Post -Uri ${url} -Headers $headers -ContentType "application/json" -Body $body -MaximumRedirection 0 -ErrorAction Stop`,
   ].join("\n");
 }

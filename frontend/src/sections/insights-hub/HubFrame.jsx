@@ -23,7 +23,7 @@ import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import PageHeader from "src/components/page-header";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { paths } from "src/routes/paths";
-import { useChangeCount } from "src/sections/topics/why/useChangeCount";
+import { useChangesSummary } from "src/sections/topics/why/whyEntry";
 import { useWhyExplainerFlag } from "src/sections/topics/why/whyExplainerFlag";
 import Iconify from "src/components/iconify";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
@@ -723,10 +723,12 @@ InactiveScope.propTypes = {
 };
 
 // Keep the change link separate from Reports so each is independently
-// focusable. It shows only with at least one change this week: nothing while
-// the count loads, cannot be read, or is zero.
+// focusable. It shows only with at least one change: nothing while the
+// count loads, cannot be read, or is zero. Its count is the changes summary
+// the Topics pill and What changed this week read, so all three agree.
 function ChangeBadge({ projectId }) {
-  const { count } = useChangeCount(projectId);
+  const { summary } = useChangesSummary(projectId);
+  const count = summary?.changes;
   if (!(count > 0)) return null;
   const tip = `${count} ${count === 1 ? "change" : "changes"} this week`;
   return (

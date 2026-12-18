@@ -24,6 +24,8 @@ import {
 // drawn for normal ups and downs, for a verdict with no kind of change, or
 // when the snapshot holds none of these parts.
 
+const ACROSS_EVERY_TOPIC = "Across every topic's runs, with and without it";
+
 export default function BehaviourSection({
   result,
   explanation = null,
@@ -74,6 +76,11 @@ export default function BehaviourSection({
         <Box component="span" id={titleId} role="heading" aria-level={3}>
           {section.title}
         </Box>
+      }
+      // A topic's change is read over every topic's runs, which keep the
+      // version they ran but not their topic: the section says so.
+      description={
+        result?.behaviour?.across === "project" ? ACROSS_EVERY_TOPIC : null
       }
       actions={toggle}
       sx={{ mt: 3 }}

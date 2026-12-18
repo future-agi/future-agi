@@ -25,6 +25,10 @@ vi.mock("notistack", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: vi.fn(),
 }));
+// The clipboard takes every copy.
+vi.mock("src/utils/copyToClipboard", () => ({
+  copyToClipboard: () => Promise.resolve(true),
+}));
 
 import axios from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
@@ -55,8 +59,9 @@ const POWERSHELL_COMMIT_TIME = `$AT = ([datetimeoffset](git show -s --format=%cI
 // The two CI calls for project p1 in workspace w1, typed out in full.
 const SHELL_CALL = [
   "# Set VERSION to the release's name and AT to when it went out.",
-  `BODY=$(jq -nc --arg project_id 'p1' --arg name "$VERSION" --arg at "$AT" \\`,
-  "  '{project_id: $project_id, name: $name, at: $at}')",
+  "# For a rollback, also set KIND_NOTE=rollback.",
+  `BODY=$(jq -nc --arg project_id 'p1' --arg name "$VERSION" --arg at "$AT" --arg kind_note "\${KIND_NOTE:-}" \\`,
+  `  '{project_id: $project_id, name: $name, at: $at} + (if $kind_note == "" then {} else {metadata: {kind_note: $kind_note}} end)')`,
   `printf 'X-Api-Key: %s\\nX-Secret-Key: %s\\n' "$FI_API_KEY" "$FI_SECRET_KEY" |`,
   "  curl -fsS -X POST 'https://api.example.com/tracer/why/markers/' \\",
   "    -H @- \\",
@@ -64,14 +69,17 @@ const SHELL_CALL = [
   "    -H 'Content-Type: application/json' \\",
   '    --data-binary "$BODY"',
 ].join("\n");
+const POWERSHELL_BODY =
+  "$body = @{ project_id = 'p1'; name = $VERSION; at = $AT } + $(if ($KIND_NOTE) { @{ metadata = @{ kind_note = $KIND_NOTE } } } else { @{} }) | ConvertTo-Json";
 const POWERSHELL_CALL = [
   "# Set $VERSION to the release's name and $AT to when it went out.",
+  '# For a rollback, also set $KIND_NOTE = "rollback".',
   "$headers = @{",
   '  "X-Api-Key" = $env:FI_API_KEY',
   '  "X-Secret-Key" = $env:FI_SECRET_KEY',
   `  "X-Workspace-Id" = 'w1'`,
   "}",
-  "$body = @{ project_id = 'p1'; name = $VERSION; at = $AT } | ConvertTo-Json",
+  POWERSHELL_BODY,
   `Invoke-RestMethod -Method Post -Uri 'https://api.example.com/tracer/why/markers/' -Headers $headers -ContentType "application/json" -Body $body -MaximumRedirection 0 -ErrorAction Stop`,
 ].join("\n");
 
@@ -229,6 +237,32 @@ describe("The release marker drawer", () => {
     );
     // The lane's names, as the Checked strip writes them.
     expect(text).toContain("Agent lane (Agent versions)");
+  });
+
+  it("says a command was copied", async () => {
+    renderDrawer("Member");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Copy the shell example" }),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Command copied", {
+        variant: "success",
+      }),
+    );
+  });
+
+  it("takes an http or https link, as the API does", () => {
+    renderDrawer("Member");
+    fireEvent.change(screen.getByLabelText("Release name"), {
+      target: { value: "v1.4.2" },
+    });
+    const link = screen.getByLabelText("Change link (optional)");
+    const add = screen.getByRole("button", { name: "Add release" });
+    fireEvent.change(link, { target: { value: "http://example.com/notes" } });
+    expect(add).toBeEnabled();
+    fireEvent.change(link, { target: { value: "ftp://example.com/notes" } });
+    expect(add).toBeDisabled();
+    expect(screen.getByText(/^Use a web link \(http or https\)/)).toBeVisible();
   });
 
   it("lets an editor add a release by hand", async () => {
@@ -551,14 +585,41 @@ describe("The CI calls", () => {
     // jq takes VERSION and AT as string arguments and writes the body.
     expect(shell).toContain('--arg name "$VERSION" --arg at "$AT"');
     expect(shell).toContain(
-      "'{project_id: $project_id, name: $name, at: $at}'",
+      "'{project_id: $project_id, name: $name, at: $at} + (",
     );
     expect(shell.match(/\$VERSION/g)).toHaveLength(1);
     expect(shell).toContain('--data-binary "$BODY"');
 
-    expect(markerPowerShellSnippet(bare)).toContain(
-      "$body = @{ project_id = 'p1'; name = $VERSION; at = $AT } | ConvertTo-Json",
+    expect(markerPowerShellSnippet(bare)).toContain(POWERSHELL_BODY);
+  });
+
+  it("sends a rollback's kind_note when KIND_NOTE is set, and none without", () => {
+    // Only the lines that build the body run. They need sh and jq.
+    const lines = markerShellSnippet(bare).split("\n");
+    const start = lines.findIndex((line) => line.startsWith("BODY="));
+    const script = [...lines.slice(start, start + 2), 'printf %s "$BODY"'].join(
+      "\n",
     );
+    const at = "2026-12-05T10:30:00Z";
+    const body = (extra) =>
+      spawnSync("sh", ["-c", script], {
+        env: { PATH: process.env.PATH, VERSION: "v2.3", AT: at, ...extra },
+        encoding: "utf8",
+      });
+    const rollback = body({ KIND_NOTE: "rollback" });
+    expect(rollback.status).toBe(0);
+    expect(JSON.parse(rollback.stdout)).toEqual({
+      project_id: "p1",
+      name: "v2.3",
+      at,
+      metadata: { kind_note: "rollback" },
+    });
+    const plain = body({});
+    expect(JSON.parse(plain.stdout)).toEqual({
+      project_id: "p1",
+      name: "v2.3",
+      at,
+    });
   });
 
   it("sends a release name with quotes and backslashes intact", () => {

@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Chip,
   Collapse,
   IconButton,
   Link,
@@ -102,108 +101,6 @@ function safeURL(raw) {
     return null;
   }
 }
-// A deployment recorded in the report can differ even when the project has
-// no event integration for its lane. Keep the two kinds of evidence separate.
-export function observedHeadline(steps) {
-  const changes = steps[0]?.changes || [];
-  const row =
-    ["tool_name", "prompt_version", "model", "code_sha"]
-      .map((key) => changes.find((r) => r.key === key))
-      .find(Boolean) || changes[0];
-  if (!row) return "Version changes observed";
-  const name = dimensions[row.key] || row.key;
-  const next = label(row.after.label, row.key);
-  if (row.before.n !== row.before.total || row.after.n !== row.after.total) {
-    return (
-      name +
-      " · " +
-      next +
-      " rose from " +
-      pct(100 * row.from_share) +
-      " to " +
-      pct(100 * row.to_share) +
-      " of known values"
-    );
-  }
-  const returning = steps[1]?.changes?.find(
-    (r) =>
-      r.key === row.key &&
-      r.before.label === row.after.label &&
-      r.before.n === r.before.total &&
-      r.after.n === r.after.total,
-  );
-  const sequence =
-    name + " · " + label(row.before.label, row.key) + " → " + next;
-  if (!returning) return sequence;
-  return (
-    sequence +
-    " → " +
-    label(returning.after.label, row.key) +
-    (steps[1].kind === "recovery" ? " at recovery" : " on return")
-  );
-}
-
-export function ChangeSignals({ step, children }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <Stack gap={1}>
-      <Stack {...inline}>
-        {[
-          ["Changed", step.changes || []],
-          ["Unchanged", step.stable || []],
-        ].map(
-          ([group, fields]) =>
-            fields.length > 0 && (
-              <Stack {...inline} key={group} sx={{ gap: 0.5 }}>
-                <Box sx={{ ...small, mr: 0.25 }}>{group}</Box>
-                {fields.map((r) => (
-                  <Tooltip
-                    key={r.key}
-                    title={r.label || r.before.label + " → " + r.after.label}
-                    describeChild
-                  >
-                    <Chip
-                      size="medium"
-                      tabIndex={0}
-                      label={dimensions[r.key] || r.key}
-                      sx={{
-                        bgcolor: "background.muted",
-                        color: r.label ? "text.secondary" : "text.primary",
-                      }}
-                    />
-                  </Tooltip>
-                ))}
-              </Stack>
-            ),
-        )}
-        <Button
-          size="small"
-          color="inherit"
-          aria-expanded={open}
-          endIcon={
-            <Iconify
-              icon={
-                open
-                  ? "solar:alt-arrow-up-linear"
-                  : "solar:alt-arrow-down-linear"
-              }
-              width={14}
-            />
-          }
-          onClick={() => setOpen(!open)}
-        >
-          Attribution checks
-        </Button>
-      </Stack>
-      {open && children}
-    </Stack>
-  );
-}
-ChangeSignals.propTypes = {
-  step: PropTypes.object.isRequired,
-  children: PropTypes.node,
-};
-
 function Phase({ name, period, unit, tone, hour }) {
   const last = Date.parse(period.end) - (hour ? 3600000 : 86400000);
   const showRange = Number.isFinite(last) && last > Date.parse(period.start);

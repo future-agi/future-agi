@@ -14,6 +14,7 @@ import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { SelectText } from "./CompareMenu";
 import MenuSearch from "./MenuSearch";
+import { askMeasureRequest, useAskMeasures } from "./askMeasures";
 import { paths } from "src/routes/paths";
 import {
   actionErrorMessage,
@@ -24,6 +25,7 @@ import {
   useCanStartRuns,
 } from "src/sections/projects/runPermission";
 import {
+  ASK_ANSWER,
   SYSTEM_MEASURES,
   forwardedState,
   isCurrentMeasure,
@@ -57,6 +59,10 @@ export const MEASURE_REFUSALS = {
 function MeasureList({ anchorEl, projectId, explanation, onClose, onPick }) {
   const [query, setQuery] = useState("");
   const evals = useEvalMeasures(projectId);
+  const ask = useAskMeasures(projectId);
+  const questions = ask.measures.filter((measure) =>
+    menuMatch(measure.label, query),
+  );
   const refused = evals.isError && isFinalError(errorStatus(evals.error));
   const kept = evals.isSuccess || (evals.isFetchNextPageError && !refused);
   const pages = kept ? evals.data?.pages ?? [] : [];
@@ -127,6 +133,19 @@ function MeasureList({ anchorEl, projectId, explanation, onClose, onPick }) {
           <Typography variant="s1">{moreText}</Typography>
         </MenuItem>
       )}
+      {/* The project's recent Ask questions, explained over these days. */}
+      {questions.length > 0 && <ListSubheader>Ask questions</ListSubheader>}
+      {questions.map((measure) => (
+        <MenuItem
+          key={measure.id}
+          data-testid="why-measure-ask"
+          onClick={() => onPick(measure)}
+        >
+          <Typography variant="s1" noWrap>
+            {measure.label}
+          </Typography>
+        </MenuItem>
+      ))}
     </Menu>
   );
 }
@@ -164,7 +183,9 @@ export default function MeasureMenu({ explanation, projectId, busy, setBusy }) {
     const stillHere = () => mountedRef.current;
     try {
       const started = await startExplanation(
-        measureRequest(explanation, measure),
+        measure.type === ASK_ANSWER
+          ? askMeasureRequest(explanation, measure)
+          : measureRequest(explanation, measure),
         // A licence refusal is said here, so the app adds no toast for it.
         { upgradeRefusalHandled: true },
       );

@@ -62,6 +62,7 @@ import {
   GROUP_TITLE,
   LIST_CAP,
   NO_CHANGES,
+  UNSURE_WORD,
   familyWord,
   groupExplanations,
   noChangesTitle,
@@ -73,13 +74,13 @@ import {
   useWhyExplanations,
 } from "./whyList";
 import {
+  allChangesWindow,
   cardDelta,
   cardTitle,
   changeRow,
   changesLine,
   countLine,
   eventRoles,
-  movedCount,
   noEffectChanges,
   sparkModel,
   unnamedChanges,
@@ -120,6 +121,7 @@ const FAMILY_ICON = {
 };
 const WEEKLY_ORIGIN = { from: "weekly-changes" };
 const FALLBACK_ICON = "solar:notes-linear";
+const UNSURE_ICON = "solar:question-circle-linear";
 
 // The state a link to an explanation passes on: opened from this list, and
 // what it is about, which the page names while it loads.
@@ -202,7 +204,7 @@ SaveButton.propTypes = {
   label: PropTypes.string,
 };
 
-function Frame({ observeId, line, action, children }) {
+function Frame({ observeId, line, action, titleTip = "", children }) {
   const { state } = useLocation();
   const navigate = useNavigate();
   const { inHub, hasReports } = useInsightsHub();
@@ -259,9 +261,19 @@ function Frame({ observeId, line, action, children }) {
         sx={{ mt: 0.5, mb: 2.5, minWidth: 0 }}
       >
         <Stack gap={0.5} sx={{ minWidth: 0, flex: "1 1 240px" }}>
-          <Typography variant="m1" component="h2" sx={{ fontWeight: 600 }}>
-            {PAGE_TITLE}
-          </Typography>
+          {/* What the page holds, on hover, as the design's title says. */}
+          <Tooltip
+            title={titleTip ? <span>{titleTip}</span> : ""}
+            placement="bottom-start"
+          >
+            <Typography
+              variant="m1"
+              component="h2"
+              sx={{ fontWeight: 600, alignSelf: "flex-start" }}
+            >
+              {PAGE_TITLE}
+            </Typography>
+          </Tooltip>
           {line && (
             <Typography
               variant="s1"
@@ -287,6 +299,8 @@ Frame.propTypes = {
   /** The count line: text, or the count as a button and its days. */
   line: PropTypes.node,
   action: PropTypes.node,
+  /** The title's tooltip: what each card is, the project and its week. */
+  titleTip: PropTypes.string,
   children: PropTypes.node,
 };
 
@@ -595,13 +609,17 @@ const ExplanationCard = React.memo(function ExplanationCard({
   group,
 }) {
   const grey = row.family === "noise";
-  const eyebrow = familyWord(row);
+  const eyebrow = familyWord(row, snapshot);
+  const icon =
+    FAMILY_ICON[row.family] ??
+    (eyebrow === UNSURE_WORD ? UNSURE_ICON : FALLBACK_ICON);
   const line = rowLine(row, group);
   const span = windowText(row.window);
   const delta = snapshot ? cardDelta(snapshot) : null;
   // The number by the name its page asks about; the change itself is the
-  // delta beside it. The card is a link, so the title has no tooltip.
+  // delta beside it. The full question is the title's tooltip.
   const title = cardTitle(snapshot ?? row);
+  const question = questionOf(snapshot ?? row);
   // Once the snapshot is read, a cause in the strip's words.
   const cause = snapshot ? verdictCause(snapshot.result) : null;
   return (
@@ -639,7 +657,7 @@ const ExplanationCard = React.memo(function ExplanationCard({
             {eyebrow && (
               <>
                 <Iconify
-                  icon={FAMILY_ICON[row.family] ?? FALLBACK_ICON}
+                  icon={icon}
                   width={14}
                   sx={{ flexShrink: 0, color: "text.tertiary" }}
                 />
@@ -677,24 +695,34 @@ const ExplanationCard = React.memo(function ExplanationCard({
           gap={1}
           sx={{ minWidth: 0 }}
         >
-          <Typography
-            variant="s1"
-            component="div"
-            data-testid="why-card-title"
-            sx={{
-              flex: "0 1 auto",
-              minWidth: 0,
-              fontWeight: 600,
-              overflowWrap: "anywhere",
-              display: "-webkit-box",
-              WebkitBoxOrient: "vertical",
-              WebkitLineClamp: 2,
-              overflow: "hidden",
-              color: grey ? "text.secondary" : "text.primary",
-            }}
+          {/* The full question on hover, as the design's card has it. A
+              node, so the link's text gets no native title of its own. */}
+          <Tooltip
+            title={
+              question && question !== title ? <span>{question}</span> : ""
+            }
+            describeChild
+            arrow
           >
-            {title}
-          </Typography>
+            <Typography
+              variant="s1"
+              component="div"
+              data-testid="why-card-title"
+              sx={{
+                flex: "0 1 auto",
+                minWidth: 0,
+                fontWeight: 600,
+                overflowWrap: "anywhere",
+                display: "-webkit-box",
+                WebkitBoxOrient: "vertical",
+                WebkitLineClamp: 2,
+                overflow: "hidden",
+                color: grey ? "text.secondary" : "text.primary",
+              }}
+            >
+              {title}
+            </Typography>
+          </Tooltip>
           {row.saved_at && <SavedMark />}
           {delta && <CardDelta delta={delta} grey={grey} />}
         </Stack>
@@ -1101,8 +1129,20 @@ export default function WhyListPage() {
         workspaceId={currentWorkspaceId ?? undefined}
       />
     );
+  // The same days the count line names.
+  const titleTip = [
+    "Each card explains one number that moved and what led to it.",
+    [projectName, windowText(allChangesWindow())].filter(Boolean).join(" · "),
+  ]
+    .filter(Boolean)
+    .join(" ");
   const frame = (content, { action = null, withLine = true } = {}) => (
-    <Frame observeId={observeId} line={withLine ? line : ""} action={action}>
+    <Frame
+      observeId={observeId}
+      line={withLine ? line : ""}
+      action={action}
+      titleTip={titleTip}
+    >
       {content}
       {dialog}
       {drawer}
@@ -1128,7 +1168,12 @@ export default function WhyListPage() {
       withLine: false,
     });
   }
-  if (preview === "empty") return frame(emptyState(NO_CHANGES));
+  if (preview === "empty") {
+    // The line a project with no changes reads: the same fourteen days.
+    const none = changesLine([], allChangesWindow(), 0);
+    line = `${none.count}${none.tail}`;
+    return frame(emptyState(NO_CHANGES));
+  }
 
   // A failed later read keeps the rows already shown, unless it says the
   // project or its plan is gone.
@@ -1184,11 +1229,15 @@ export default function WhyListPage() {
     const saved = snapshots.byId.get(id) ?? row;
     return saved ? weeklyState(saved) : WEEKLY_ORIGIN;
   };
+  const groups = groupExplanations(query.data, week.start, snapshots.byId);
   if (changes) {
+    // How many numbers moved: the cards under "Moved your numbers", once
+    // every snapshot is read (one not read may have read no number), as
+    // the server's changes summary counts them for the pill.
     const parts = changesLine(
       recent.events,
       recent.range,
-      movedCount(recent.events, roles, complete),
+      complete ? groups[GROUP.MOVED].length : null,
     );
     line = (
       <>
@@ -1236,7 +1285,6 @@ export default function WhyListPage() {
   );
 
   const stale = query.isError ? <StaleNote onRetry={retry} /> : null;
-  const groups = groupExplanations(query.data, week.start, snapshots.byId);
   const sizeOf = (group) => {
     if (group === GROUP.UNEXPLAINED) return unnamed.length;
     if (group === GROUP.NO_EFFECT) return noEffect.length;

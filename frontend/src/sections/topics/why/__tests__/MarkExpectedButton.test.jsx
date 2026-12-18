@@ -70,9 +70,11 @@ describe("Mark as expected", () => {
 
     finish({ id: "m1", kind: "expected" });
     await waitFor(() => expect(onMarked).toHaveBeenCalledTimes(1));
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Marked as expected", {
-      variant: "success",
-    });
+    // It says what follows from it.
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Marked as expected. The chart now notes this change as expected.",
+      { variant: "success" },
+    );
   });
 
   it("is a disabled Marked once marked", () => {

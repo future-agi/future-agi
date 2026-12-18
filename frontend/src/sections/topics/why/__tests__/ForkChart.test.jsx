@@ -938,12 +938,13 @@ describe("ForkChart", () => {
       [at(25), at(26) + DAY],
       [at(25), at(26) + DAY],
     ]);
-    // Any time in a day reads that day, named by its start.
+    // Any time in a day reads that day, named by the day alone: a daily
+    // point holds no time of day.
     const early = readoutAt(model, at(25) + 2 * HOUR, "%");
-    expect(early.when).toBe("Nov 25, 00:00 UTC");
+    expect(early.when).toBe("Nov 25");
     expect(early.side).toBe("After");
     const late = readoutAt(model, at(24) + 20 * HOUR, "%");
-    expect(late.when).toBe("Nov 24, 00:00 UTC");
+    expect(late.when).toBe("Nov 24");
     expect(late.side).toBe("Before");
     // Hourly points stay where they are, and so does the onset.
     const hourly = forkChartModel(explanation().result);
@@ -1192,6 +1193,30 @@ describe("ForkChart", () => {
     ]);
   });
 
+  it("holds a quiet chart's range at zero and ends the last day's label at its dot", () => {
+    const base = noise();
+    const result = {
+      ...base,
+      series: { ...base.series, unit: "USD" },
+      change: {
+        ...base.change,
+        normal_band: { lo: -20.34, hi: 22.69, method: "before_change" },
+      },
+    };
+    const model = forkChartModel(result, { bucket: "day" });
+    expect(model.band).toMatchObject({ lo: 0, hi: 22.69 });
+    const normal = model.series.find((line) => line.role === "normal");
+    expect(normal.data[0].y).toEqual([0, 22.69]);
+    render(
+      <ThemeProvider theme={themeFor("light")}>
+        <ForkChart result={result} bucket="day" />
+      </ThemeProvider>,
+    );
+    // The dot is at the plot's right edge, so its label ends there.
+    const [dot] = state.apex.at(-1).options.annotations.points;
+    expect(dot.label.textAnchor).toBe("end");
+  });
+
   it("puts a quiet daily chart's last-day dot where the line ends", () => {
     const DAY = 24 * 3600 * 1000;
     const model = forkChartModel(noise(), { bucket: "day" });
@@ -1221,7 +1246,7 @@ describe("ForkChart", () => {
     });
   });
 
-  it("puts a release beside the onset right of its line, and drops After for it", () => {
+  it("puts a release beside the onset right of its line, and moves After to the far end for it", () => {
     const near = { id: "r1", name: "v1.4.2", t: ONSET - 60 * 1000 };
     const far = { id: "r2", name: "v1.4.1", t: at(23) + 6 * 3600 * 1000 };
     const draw = (releases) =>
@@ -1242,13 +1267,19 @@ describe("ForkChart", () => {
     measure();
     expect(label("v1.4.2")).toMatchObject({ textAnchor: "start", offsetX: 6 });
     expect(label("v1.4.1").textAnchor).toBeUndefined();
-    expect(screen.queryByTestId("why-fork-after")).toBeNull();
+    // "After" stays, at the after side's far end, clear of the release.
+    const moved = screen.getByTestId("why-fork-after");
+    expect(moved).toHaveAttribute("data-place", "end");
+    expect(px(moved, "left")).toBeCloseTo(40 + 360 - 4);
     expect(screen.getByTestId("why-fork-before")).toBeInTheDocument();
     unmount();
-    // A release away from the onset leaves After in place.
+    // A release away from the onset leaves After beside the onset.
     draw([far]);
     measure();
-    expect(screen.getByTestId("why-fork-after")).toBeInTheDocument();
+    expect(screen.getByTestId("why-fork-after")).toHaveAttribute(
+      "data-place",
+      "onset",
+    );
     // The rollout's label starts right of the band's edge, off the axis.
     const rollout = annotations().find((a) => a.x2);
     expect(rollout.label).toMatchObject({
@@ -1382,8 +1413,9 @@ describe("Each version's days", () => {
       ]),
     ).toEqual([
       [
+        // Named as its end label names it, not "This change".
         "with",
-        "This change",
+        "Prompt v2.4",
         [
           [at(25), 60],
           [at(26), 56],
@@ -1406,7 +1438,7 @@ describe("Each version's days", () => {
       readoutAt(model, t, "%").rows.map((row) => [row.label, row.text]);
     expect(labels(at(25) + 2 * HOUR)).toEqual([
       ["Overall", "64%"],
-      ["This change", "60%"],
+      ["Prompt v2.4", "60%"],
       ["Other versions", "92%"],
       // The day's traces with the change: 100 of 120.
       ["Share on the new setting", "83%"],
@@ -1449,7 +1481,7 @@ describe("Each version's days", () => {
     const rows = readoutAt(model, at(26), "%").rows;
     expect(rows.map((row) => [row.label, row.text])).toEqual([
       ["Overall", "61%"],
-      ["This change (day)", "56%"],
+      ["Prompt v2.4 (day)", "56%"],
       ["Other versions (day)", "90%"],
     ]);
     expect(readoutAt(model, at(24), "%").rows.map((row) => row.key)).toEqual([
@@ -1616,8 +1648,9 @@ describe("Each version's days", () => {
     fireEvent.mouseMove(screen.getByTestId("why-fork-hover"), {
       clientX: 360,
     });
+    // A daily point reads as its day, and each line by its own name.
     const readout = screen.getByTestId("why-fork-readout");
-    expect(readout).toHaveTextContent("Nov 26, 00:00 UTC · After");
+    expect(readout).toHaveTextContent("Nov 26 · After");
     const rows = within(readout).getAllByTestId("why-fork-readout-row");
     // With the day's share on the new setting, from both groups' traces.
     expect(rows.map((row) => row.dataset.row)).toEqual([
@@ -1629,10 +1662,10 @@ describe("Each version's days", () => {
     for (const row of rows) {
       expect(wordsIn(row)).toBeLessThanOrEqual(6);
     }
-    expect(rows[1]).toHaveTextContent("This change56%");
+    expect(rows[1]).toHaveTextContent("Prompt v2.456%");
     expect(screen.getByRole("slider")).toHaveAttribute(
       "aria-valuetext",
-      "Nov 26, 00:00 UTC, After, Overall 61%, This change 56%, Other versions 90%, Share on the new setting 83%",
+      "Nov 26, After, Overall 61%, Prompt v2.4 56%, Other versions 90%, Share on the new setting 83%",
     );
   });
 
@@ -1657,12 +1690,13 @@ describe("Each version's days", () => {
     expect(within(legend).queryByText("Prompt v2.4")).toBeNull();
   });
 
-  it("keeps the change's own label out of the series and the readout", () => {
+  it("keeps the change's own label out of the series, and writes it as text in the readout", () => {
     const hostile = "<img src=x onerror=alert(1)>";
     const result = withDays(DAYS, hostile);
     const model = forkChartModel(result, { bucket: "day" });
+    // The readout names each group as its end label does.
     expect(model.cohorts.map((cohort) => cohort.name)).toEqual([
-      "This change",
+      hostile,
       "Other versions",
     ]);
     const { container } = renderDaily(result);
@@ -1678,9 +1712,9 @@ describe("Each version's days", () => {
     fireEvent.mouseMove(screen.getByTestId("why-fork-hover"), {
       clientX: 360,
     });
+    // As text, never as markup.
     const readout = screen.getByTestId("why-fork-readout");
-    expect(within(readout).queryByText(hostile)).toBeNull();
-    expect(readout).not.toHaveTextContent("onerror");
+    expect(within(readout).getByText(hostile)).toBeInTheDocument();
     expect(container.querySelector("img")).toBeNull();
   });
 });

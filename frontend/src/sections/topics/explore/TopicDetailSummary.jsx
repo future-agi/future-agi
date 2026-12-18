@@ -546,7 +546,11 @@ export function DetailChart({
                 }),
               }}
             >
-              {label} · first seen {dayLabel(date)}
+              {/* A recorded release names its day; a version a sample
+                  showed, the day the sample first saw it. */}
+              {markers[i].release
+                ? `${label} · ${dayLabel(date)}`
+                : `${label} · first seen ${dayLabel(date)}`}
             </Typography>
           </Box>
         ))}

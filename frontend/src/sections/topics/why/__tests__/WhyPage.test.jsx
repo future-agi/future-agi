@@ -93,6 +93,14 @@ vi.mock("../releaseMarkers", async (importOriginal) => ({
     return state.releases;
   },
 }));
+// The project's two weeks of changes for "All changes (N)", which the
+// chart reads once an answer shows: none here, so no request leaves the
+// test and the chart lists the run's own changes (ChangeMarkers' tests
+// cover the two weeks).
+vi.mock("../whatChanged", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useRecentChanges: () => ({ events: null, range: null }),
+}));
 vi.mock(
   "src/sections/topics/explore/api/configApi",
   async (importOriginal) => ({
@@ -140,6 +148,7 @@ import {
   explanation,
   rampDay,
   scopedExplanation,
+  serviceSplit,
 } from "./whyFixtures";
 import { behaviour } from "./whyBehaviourFixtures";
 
@@ -470,6 +479,49 @@ describe("The Checked strip", () => {
 });
 
 describe("The verdict", () => {
+  it("leads a run that found no cause with its verdict, not a rollout share", () => {
+    const base = explanation().result;
+    state.query = loaded(
+      explanation({
+        result: {
+          verdict: { kind: "timing", headline: "Not sure yet" },
+          cause_event_id: null,
+          comparisons: {},
+          waterfall: [],
+          // The change history saw the prompt version take most sessions.
+          change_journey: {
+            transitions: [
+              {
+                at: "2026-11-24T22:00:00+00:00",
+                kind: "regression",
+                changes: [
+                  {
+                    key: "prompt_version",
+                    before: { label: "v2.3", n: 9, total: 10 },
+                    after: { label: "v2.4", n: 8, total: 10 },
+                    from_share: 0,
+                    to_share: 0.848,
+                  },
+                ],
+                stable: [],
+              },
+            ],
+          },
+          events: base.events,
+        },
+      }),
+    );
+    renderPage();
+    const headline = screen.getByTestId("why-headline");
+    expect(headline).toHaveTextContent(/^Not sure yet · \d changes? fits? by/);
+    expect(headline).not.toHaveTextContent("of known values");
+    // The strip is at rest under the headline, not behind a toggle.
+    expect(strip()).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Attribution checks" }),
+    ).toBeNull();
+  });
+
   it("puts how sure only in the headline's ⓘ, not next to the headline", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
@@ -506,10 +558,11 @@ describe("The verdict", () => {
     }
     // Replay is not available, so it is not listed.
     expect(tip).not.toHaveTextContent("Replay");
-    // How much the run read: the changes in the window, and those near
-    // when it started.
+    // How much the run read: the changes over the days the chart draws
+    // (its first point, Nov 23, to the window's end), and those near when
+    // it started.
     expect(within(tip).getByTestId("why-checked-footer")).toHaveTextContent(
-      /sources? checked · 2 changes in 14 days · 1 near when it started\.$/,
+      /sources? checked · 2 changes in 9 days · 1 near when it started\.$/,
     );
   });
 
@@ -651,7 +704,8 @@ describe("The verdict", () => {
         name: "Why did Task completion drop from 92% to 61%?",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("why-delta")).toHaveTextContent("61%↓31 points");
+    // The chip is the points alone, as the design writes it: "61% ↓31".
+    expect(screen.getByTestId("why-delta")).toHaveTextContent(/^61%↓31$/);
     expect(
       screen.getByRole("link", { name: "What changed this week" }),
     ).toHaveAttribute("href", paths.dashboard.insightsHub.whyList("p1"));
@@ -720,6 +774,19 @@ describe("The verdict", () => {
     renderPage();
     expect(screen.getByTestId("why-scope-compare")).toHaveTextContent(
       /^Compare Nov 18–Dec 1$/,
+    );
+  });
+
+  it("says Normal range when nothing moved and the last point was read against one", () => {
+    const quiet = noiseExplanation();
+    quiet.result.change = {
+      ...quiet.result.change,
+      normal_band: { lo: 85, hi: 87, method: "before_change" },
+    };
+    state.query = loaded(quiet);
+    renderPage();
+    expect(screen.getByTestId("why-scope-compare")).toHaveTextContent(
+      /^Compare Normal range$/,
     );
   });
 
@@ -958,11 +1025,16 @@ describe("The fork chart", () => {
   });
 
   it.each([
-    ["hour", ["Overall64%", "Share on the new setting10%"]],
-    ["day", ["Overall64%"]],
+    [
+      "hour",
+      ["Overall64%", "Share on the new setting10%"],
+      "Nov 25, 00:00 UTC",
+    ],
+    // A daily point is its day, with no time of day.
+    ["day", ["Overall64%"], "Nov 25 ·"],
   ])(
     "reads the share measured at midnight for a %s point only when the points are hours",
-    (bucket, rows) => {
+    (bucket, rows, when) => {
       // The ramp measured midnight at 10%; a daily point holds that whole
       // day, so it is not paired with one hour's share.
       const base = explanation();
@@ -1004,7 +1076,7 @@ describe("The fork chart", () => {
         clientX: (48 / 72) * 360,
       });
       const readout = screen.getByTestId("why-fork-readout");
-      expect(readout).toHaveTextContent("Nov 25, 00:00 UTC");
+      expect(readout).toHaveTextContent(when);
       expect(
         within(readout)
           .getAllByTestId("why-fork-readout-row")
@@ -1137,6 +1209,24 @@ describe("A chip's popover", () => {
     expect(
       screen.getByText("No data source is connected for this yet."),
     ).toBeInTheDocument();
+  });
+
+  it("offers a way to connect a lane with no data source", () => {
+    renderPage();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Gateway, Not connected" }),
+    );
+    const connect = screen.getByTestId("why-chip-connect");
+    expect(connect).toHaveTextContent(/^Connect in Gateway$/);
+    expect(connect).toHaveAttribute("href", "/dashboard/gateway");
+  });
+
+  it("wraps a long change name so its time stays in view", () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Prompts, Cause" }));
+    const title = screen.getByTestId("why-chip-title");
+    expect(title).toHaveTextContent("Nov 24, 22:10 UTC");
+    expect(title).not.toHaveStyle({ whiteSpace: "nowrap" });
   });
 });
 
@@ -1544,6 +1634,114 @@ const topicExplanation = (metric = {}) => {
   });
 };
 
+describe("A topic's filters and groups", () => {
+  // Asked inside one Topics filter: the server keeps only how many.
+  const filteredTopic = () => {
+    const base = topicExplanation();
+    return {
+      ...base,
+      request: {
+        ...base.request,
+        scope: { topic_id: "refund-status", filter_count: 1 },
+      },
+    };
+  };
+
+  it("names each filter for the person who started it from Topics", async () => {
+    state.query = loaded(filteredTopic());
+    renderPage({
+      pathname: URL,
+      state: {
+        from: "topics",
+        scopeId: "e1",
+        filterWords: ["Status is ERROR"],
+      },
+    });
+    const chip = screen.getByTestId("why-scope-filter-0");
+    expect(chip).toHaveTextContent(/^Status is ERROR$/);
+    fireEvent.mouseOver(chip);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Status is ERROR · only these sessions are counted",
+    );
+    expect(screen.queryByTestId("why-scope-unfiltered")).toBeNull();
+  });
+
+  it.each([
+    ["no words", URL],
+    [
+      "words for another explanation",
+      {
+        pathname: URL,
+        state: { scopeId: "e2", filterWords: ["Status is ERROR"] },
+      },
+    ],
+  ])("says how many filters it was asked inside with %s", (_label, entry) => {
+    state.query = loaded(filteredTopic());
+    renderPage(entry);
+    expect(screen.getByTestId("why-scope-filter-0")).toHaveTextContent(
+      /^1 Topics filter$/,
+    );
+    expect(screen.queryByText("Status is ERROR")).toBeNull();
+  });
+
+  it("splits a topic's change by another attribute the run kept, with no read", () => {
+    const base = topicExplanation();
+    const channel = serviceSplit({}, { segment_key: "attr:channel" });
+    const plan = serviceSplit({ even: true, worst: null });
+    state.query = loaded({
+      ...base,
+      result: {
+        ...base.result,
+        decompose: {
+          ...channel,
+          scored: [
+            { key: "attr:channel", score: 40, even: false },
+            { key: "attr:plan", score: 2, even: true },
+          ],
+          splits: { "attr:channel": channel.split, "attr:plan": plan.split },
+        },
+      },
+    });
+    renderPage();
+    expect(screen.getByTestId("why-where-more-even")).toHaveTextContent(
+      /^1 more split: even$/,
+    );
+    fireEvent.click(screen.getByTestId("why-where-kept-picker"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "plan" }));
+    expect(screen.getByTestId("why-where-answer")).toHaveTextContent(
+      "Even across plans · −31 overall",
+    );
+    expect(screen.getByTestId("why-where-kept-picker")).toHaveTextContent(
+      "Split by: plan",
+    );
+  });
+
+  it("counts a topic's groups in its own unit in the bars' tooltip", async () => {
+    // The prompt change measured as the cause, on a topic.
+    const base = breakdownExplanation();
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      topic_id: "refund-status",
+      lens: "want",
+      name: "Refund status",
+      unit: "sessions",
+    };
+    state.query = loaded({
+      ...base,
+      metric: topic,
+      request: { ...base.request, metric: topic },
+    });
+    renderPage();
+    fireEvent.mouseOver(screen.getByTestId("why-paired-bars"));
+    const tip = await screen.findByRole("tooltip", {}, { timeout: 3000 });
+    expect(tip).toHaveTextContent(
+      "Prompt v2.4: 55% · ±1.9 points · 1,200 sessions",
+    );
+    expect(tip).not.toHaveTextContent("traces");
+  });
+});
+
 const crumbs = () => {
   const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
   return within(nav)
@@ -1847,8 +2045,9 @@ describe("A topic's toolbar", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Before Nov 18–24 · After Nov 25–Dec 1",
     );
-    // A topic's own menus read Topics only once opened.
-    expect(state.liveReads).toEqual([]);
+    // Only the Scope's topics are read before a menu opens, so its list is
+    // there at once; the measures wait for Measure.
+    expect(state.liveReads.map((read) => read.kind)).not.toContain("measures");
   });
 
   it("names a topic's other measure by itself, and keeps the topic in the question", () => {
@@ -1908,8 +2107,15 @@ describe("A topic's toolbar", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Resolution rate", "Escalation rate"]);
-    expect(state.liveReads[0]).toMatchObject({
+    ).toEqual([
+      "Resolution rate",
+      "Escalation rate",
+      // The lens has no eval measure: the Evals group says why.
+      "No evals score this topic yet",
+    ]);
+    expect(
+      state.liveReads.find((read) => read.kind === "measures"),
+    ).toMatchObject({
       kind: "measures",
       params: { project_id: "p1", lens: "want" },
     });
@@ -2371,6 +2577,8 @@ describe("How we work this out", () => {
       "What changed: every change from 3 days before it started.",
       "Timing fits: the change landed before it started.",
       "Same days: sessions with the change against those without.",
+      // The split by the attribute the change sits most unevenly across.
+      "Where: the group of sessions it moved most unevenly in.",
     ]);
     // Each "how sure" word with what it means.
     expect(
@@ -2420,10 +2628,16 @@ describe("Mark as expected", () => {
     });
   };
 
-  it("is not offered for a change for the worse in the agent, and a saved mark draws no note", () => {
+  it("is not offered for a change for the worse in the agent, yet a saved mark still shows on the chart", () => {
+    // Marked while the page offered it: the chart keeps saying so.
     state.query = loaded(explanation({ marked_expected: true }));
     renderPage();
     expect(markButton()).toBeNull();
+    expect(noteOnChart()).toHaveLength(1);
+    // Not marked: no note.
+    state.query = loaded(explanation());
+    cleanup();
+    renderPage();
     expect(noteOnChart()).toEqual([]);
   });
 
@@ -2459,9 +2673,10 @@ describe("Mark as expected", () => {
     const marked = await screen.findByRole("button", { name: "Marked" });
     expect(marked).toBeDisabled();
     expect(markButton()).toBeNull();
-    expect(enqueueAppSnackbar).toHaveBeenCalledWith("Marked as expected", {
-      variant: "success",
-    });
+    expect(enqueueAppSnackbar).toHaveBeenCalledWith(
+      "Marked as expected. The chart now notes this change as expected.",
+      { variant: "success" },
+    );
     const [note] = noteOnChart();
     expect(note.x).toBe(Date.parse("2026-11-24T22:00:00+00:00"));
     // The saved read is refreshed, so coming back shows it marked.
@@ -2783,11 +2998,16 @@ describe("States", () => {
         within(panel).getByText("This explanation is not in Acme support"),
       ).toBeInTheDocument();
       expect(
-        within(panel).getByRole("link", { name: "Open changes" }),
+        within(panel).getByRole("link", { name: "See what changed this week" }),
       ).toHaveAttribute("href", "/dashboard/insights/p1/reports/why");
       expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-      // A title and a button, no caption.
-      expect(wordsIn(panel)).toBeLessThanOrEqual(10);
+      // The design's title, its one line, and its button (whypage.js
+      // 2309-2318).
+      expect(
+        within(panel).getByText(
+          "It may belong to another project, or the sample data no longer has it.",
+        ),
+      ).toBeInTheDocument();
       // Not one of the generic error states.
       expect(
         screen.queryByText(/doesn't exist or you don't have access/),
@@ -3079,11 +3299,47 @@ describe("A strip chip's way to its change", () => {
     expect(notes).toHaveAttribute("rel", "noopener noreferrer");
   });
 
-  it("offers no link for a lane with no change", () => {
+  it("shows what a release shipped in its chip's popover: its notes and tools", () => {
+    const base = explanation().result;
+    const release = {
+      ...AGENT_AFTER_EVENT,
+      metadata: {
+        summary: "New dependency resolver.",
+        tools_added: "code_search",
+        tools_removed: "docs_lookup",
+      },
+    };
+    state.query = loaded(
+      explanation({
+        result: {
+          events: [...base.events, release],
+          sources: base.sources.map((row) =>
+            row.source === "agent" ? AGENT_AFTER_SOURCE : row,
+          ),
+        },
+      }),
+    );
+    renderPage();
+    fireEvent.click(chipOf("agent"));
+    const popover = screen.getByTestId("why-chip-popover");
+    expect(within(popover).getByTestId("why-release-notes")).toHaveTextContent(
+      "summaryNew dependency resolver.",
+    );
+    const tools = within(popover).getByRole("list", { name: "Tools changed" });
+    expect(
+      within(tools)
+        .getAllByRole("listitem")
+        .map((chip) => chip.textContent),
+    ).toEqual(["− docs_lookup", "+ code_search"]);
+  });
+
+  it("offers no link to a change for a lane with none, only where to connect it", () => {
     renderPage();
     fireEvent.click(chipOf("kb"));
     const popover = screen.getByTestId("why-chip-popover");
-    expect(within(popover).queryByRole("link")).toBeNull();
+    expect(within(popover).getAllByRole("link")).toEqual([
+      within(popover).getByRole("link", { name: "Connect in Knowledge base" }),
+    ]);
   });
 });
 
@@ -3156,6 +3412,19 @@ describe("Revert eval", () => {
     } finally {
       post.mockRestore();
     }
+  });
+
+  it("names the version it goes back to when the change says which", () => {
+    const named = evalChanged();
+    const tone = named.result.events.find((event) => event.id === EVAL_EVENT);
+    tone.diff = { ...tone.diff, old_version: 3 };
+    state.query = loaded(named);
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Revert to v3" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Revert eval" })).toBeNull();
   });
 
   it("is not offered for a change the eval did not make, or to a Viewer", async () => {

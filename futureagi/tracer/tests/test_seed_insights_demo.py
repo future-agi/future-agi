@@ -415,6 +415,10 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     labels = [event["label"] for event in result["events"]]
     assert labels.count("Prompt v2.4") == 1
     assert all(event["kind"] != "agent" for event in result["events"])
+    # The lanes the project's own rows hold read as a live run reads them:
+    # Topics' kinds of requests is connected, never offered as Connect.
+    states = {row["source"]: row["state"] for row in result["lanes"]}
+    assert states["traffic"] == "connected"
     assert cause[explain.FOLDED]["kind"] == "agent"
     assert cause[explain.FOLDED]["label"] == "Prompt v2.4"
     # The same-days check writes the groups' levels as percentages.
@@ -758,6 +762,33 @@ def test_scope_and_scale_are_checked(organization, workspace):
     assert not Project._base_manager.filter(
         pk=seed.project_id(organization.id, workspace.id, "support")
     ).exists()
+
+
+def test_the_held_lanes_are_read_as_a_live_run_reads_them(monkeypatch):
+    from tracer.services.why import events as why_events
+
+    asked = []
+
+    def collect(project_, start, end, kinds=None, **_):
+        asked.append(kinds)
+        return {
+            "sources": [
+                {"source": "traffic", "state": "connected", "origin": "from Topics"},
+                {"source": "eval", "state": "not_connected", "origin": ""},
+            ],
+            "events": [
+                {"id": "traffic:t1:20261212T0000", "kind": "traffic"},
+                {"id": "eval:c1:20261212T0000", "kind": "eval"},
+            ],
+        }
+
+    monkeypatch.setattr(why_events, "collect", collect)
+    start = datetime(2026, 12, 4, tzinfo=UTC)
+    held = seed.postgres_lanes(Project(), start, start + timedelta(days=14))
+    assert asked == [seed.HELD_LANES]
+    # Only a lane the read found connected is claimed, with its changes.
+    assert held["claimed"] == {"traffic": "from Topics"}
+    assert [event["id"] for event in held["events"]] == ["traffic:t1:20261212T0000"]
 
 
 def test_the_explanation_takes_the_id_the_live_read_gives_its_cause(

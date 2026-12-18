@@ -1,0 +1,459 @@
+"""Compare a topic's measure for its sessions that ran a change with its
+sessions on the same days that ran another value of the same lane.
+
+A topic measure is read over the topic's sessions (``TopicSessionFact``) in
+PostgreSQL, never over the whole project's traces, so its same-days check is
+read there too. Each session keeps what it ran in ``attrs``: the prompt
+version (``prompt_version``, the version's name as the spans carry it, such
+as "v2.4") and the model (``model``). A prompt change's with group is the
+topic's sessions on that version, its without group those on another version
+of the same template; a model change's with group is the sessions on that
+model, its without group those on any other model. A session that recorded
+neither is in neither group, but it is in the whole the with group's share is
+taken of, as an untagged trace is in ``compare``.
+
+One grouped read returns a cell per UTC day, value of the change's lane and
+value of the other lane, holding the sessions and their measure's sum and
+sum of squares. Every session is one item, so the cells have the shape
+``compare`` reads traces into, and the gap, its range, the p-value, the
+balance check and reweighting on the other lane, the interaction grid and
+each group's days are ``compare.summarise``'s own. A second grouped read
+gives the other numbers the same two groups moved on the same days.
+
+Rates (a share of the sessions), pass/fail evals and means are compared;
+a percentile is not a mean of its sessions, so it is not.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC
+from uuid import UUID
+
+from django.db.models import (
+    Case,
+    Count,
+    F,
+    FloatField,
+    IntegerField,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Cast, TruncDay
+
+from model_hub.models.run_prompt import PromptVersion
+from tracer.services.clickhouse.query_builders.eval_metrics import PASS_FAIL
+from tracer.services.clickhouse.v2.query_builders import why_compare
+from tracer.services.topics import measures
+from tracer.services.why import compare, topic_series
+from tracer.services.why.lanes import utc
+
+PROMPT = "prompt"
+MODEL = "model"
+# The fact attribute each lane's value is kept under.
+KEYS = {PROMPT: "prompt_version", MODEL: "model"}
+# Other numbers of the same two groups, all rates: (measure id, label).
+OTHER_RATES = (
+    ("escalation_rate", "Escalation rate"),
+    ("ended_badly", "Ended badly"),
+    ("error_share", "Hit an error"),
+)
+COST = "cost_per_session"
+COST_LABEL = "Cost per session"
+NOT_SET = compare.NOT_SET
+
+
+def other_lane(kind: str) -> str:
+    return MODEL if kind == PROMPT else PROMPT
+
+
+def supported(metric: dict) -> bool:
+    """Whether the topic's measure is a mean of its sessions: a rate, a mean,
+    or an eval read as its pass rate. A percentile is not."""
+    try:
+        kind = measures.kind_of(metric["id"])
+    except (KeyError, ValueError):
+        return False
+    if kind == measures.EVAL:
+        return metric.get("output") == PASS_FAIL
+    if metric["id"] == "thumbs_down_rate":
+        return False
+    return kind in (measures.RATE, measures.MEAN)
+
+
+def _reading(metric: dict):
+    """One session's value of the measure as an SQL expression: 1 or 0 for a
+    rate or a pass/fail eval (NULL when the session is not in what it counts
+    out of), the number for a mean."""
+    code = metric["id"]
+    kind = measures.kind_of(code)
+    if kind == measures.EVAL:
+        return measures._eval_passed(code.removeprefix(measures.EVAL_PREFIX), "")
+    if kind == measures.RATE:
+        counted, out_of = measures._rate_parts(code, "")
+        if out_of is None:
+            return Case(
+                When(counted, then=Value(1.0)),
+                default=Value(0.0),
+                output_field=FloatField(),
+            )
+        return Case(
+            When(out_of & counted, then=Value(1.0)),
+            When(out_of, then=Value(0.0)),
+            default=Value(None),
+            output_field=FloatField(),
+        )
+    if code == COST:
+        return measures._json_number("cost_usd", "metrics")
+    if code == "sentiment_avg":
+        return Cast(F("sentiment"), FloatField())
+    if code.startswith(measures.ATTR_PREFIX):
+        return measures._attr_value(code.removeprefix(measures.ATTR_PREFIX), "")
+    raise ValueError("This measure is not a mean of its sessions.")
+
+
+def prompt_values(project, ref: str, peers: list[str]) -> tuple[set, set] | None:
+    """The values a session's ``prompt_version`` holds when it ran the
+    version ``ref`` and when it ran one of its ``peers`` (the other versions
+    of its template): each version's name and its id. None when ``ref`` is
+    not a version id."""
+    try:
+        ids = [UUID(str(ref)), *(UUID(str(peer)) for peer in peers)]
+    except ValueError:
+        return None
+    versions = PromptVersion.no_workspace_objects.filter(id__in=ids)
+    names = dict(versions.values_list("id", "template_version"))
+    if ids[0] not in names:
+        return None
+    got = {str(ids[0]), str(names[ids[0]])}
+    other = {str(peer) for peer in ids[1:]}
+    other |= {str(names[peer]) for peer in ids[1:] if names.get(peer)}
+    return got, other - got
+
+
+def model_values(ref: str) -> set[str]:
+    """The values a session's ``model`` holds when it ran the model ``ref``:
+    the lane names a model ``provider/model``, a session keeps the model."""
+    text = str(ref)
+    return {text, text.split("/", 1)[1]} if "/" in text else {text}
+
+
+def side_of(level, got: set, other: set | None) -> bool | None:
+    """True for the with group, False for the without group, None for
+    neither: no value recorded, or (for a prompt) a version of another
+    template. With ``other`` None every other value is the without group."""
+    if level is None or str(level) == "":
+        return None
+    if str(level) in got:
+        return True
+    if other is None or str(level) in other:
+        return False
+    return None
+
+
+def _cells(project, metric, start, end, kind, got, other) -> list[dict]:
+    """The topic's sessions with a reading, by UTC day, value of the change's
+    lane and value of the other lane, as ``compare.summarise`` reads cells."""
+    peer_column = why_compare.dimension_column(other_lane(kind))
+    rows = (
+        topic_series._facts(project, metric, start, end)
+        .annotate(
+            day=TruncDay("started_at", tzinfo=UTC),
+            level=KeyTextTransform(KEYS[kind], "attrs"),
+            peer=KeyTextTransform(KEYS[other_lane(kind)], "attrs"),
+            reading=_reading(metric),
+        )
+        .values("day", "level", "peer")
+        .annotate(
+            sessions=Count("reading"),
+            total=Sum("reading"),
+            squares=Sum(F("reading") * F("reading")),
+        )
+        .order_by()
+    )
+    # Rates read in points, as the topic's series does.
+    scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
+    cells = []
+    for row in rows:
+        n = int(row["sessions"] or 0)
+        if not n:
+            continue
+        had = side_of(row["level"], got, other)
+        total = float(row["total"] or 0.0) * scale
+        cells.append(
+            {
+                **dict.fromkeys(compare.SUMS, 0.0),
+                "day": utc(row["day"]),
+                "had": bool(had),
+                "member": had is not None,
+                peer_column: row["peer"] or NOT_SET,
+                "traces": n,
+                "m_sum": n,
+                "m_sq": n,
+                "y_sum": total,
+                "ym_sum": total,
+                "y_sq": float(row["squares"] or 0.0) * scale * scale,
+            }
+        )
+    return cells
+
+
+def also_moved(project, metric, start, end, kind, got, other, days) -> list[dict]:
+    """The other numbers of the same two groups on the UTC ``days`` (their
+    midnights), each side's value: three rates in points and the cost per
+    session. The measure compared is left out."""
+    rates = [(code, label) for code, label in OTHER_RATES if code != metric["id"]]
+    aggregates: dict = {}
+    for code, _ in rates:
+        parts = measures.aggregates(code)
+        aggregates[f"{code}_k"], aggregates[f"{code}_n"] = parts["m_k"], parts["m_n"]
+    rows = (
+        topic_series._facts(project, metric, start, end)
+        .annotate(
+            day=TruncDay("started_at", tzinfo=UTC),
+            level=KeyTextTransform(KEYS[kind], "attrs"),
+            cost=measures._json_number("cost_usd", "metrics"),
+        )
+        .filter(day__in=sorted(days))
+        .values("level")
+        .annotate(cost_n=Count("cost"), cost_sum=Sum("cost"), **aggregates)
+        .order_by()
+    )
+    sums: dict[bool, dict[str, float]] = {True: {}, False: {}}
+    for row in rows:
+        had = side_of(row["level"], got, other)
+        if had is None:
+            continue
+        for name, value in row.items():
+            if name != "level":
+                sums[had][name] = sums[had].get(name, 0.0) + float(value or 0.0)
+
+    def rate(side, code):
+        n = side.get(f"{code}_n", 0.0)
+        return 100.0 * side.get(f"{code}_k", 0.0) / n if n else None
+
+    def cost(side):
+        n = side.get("cost_n", 0.0)
+        return side.get("cost_sum", 0.0) / n if n else None
+
+    found = [
+        {
+            "metric": code,
+            "label": label,
+            "with": rate(sums[True], code),
+            "without": rate(sums[False], code),
+            "unit": "%",
+        }
+        for code, label in rates
+    ]
+    if metric["id"] != COST:
+        found.append(
+            {
+                "metric": COST,
+                "label": COST_LABEL,
+                "with": cost(sums[True]),
+                "without": cost(sums[False]),
+                "unit": "USD",
+            }
+        )
+    return found
+
+
+# ─── Where it moved: the topic's change split by one attribute ──────────────
+# A split shows at most this many values; the rest are one Other row.
+MAX_VALUES = 12
+# An attribute with more values than this in the windows is free text or an
+# id, not a group of sessions: it is not split by.
+MAX_LEVELS = 40
+# At most this many attributes are read for the auto-pick, and kept to pick
+# from on the page.
+MAX_KEYS = 8
+KEPT_SPLITS = 6
+# The attribute names are read from this many of the newest sessions.
+KEY_SAMPLE = 2000
+# Attributes that are never a group of sessions: ids and the user.
+NOT_SPLIT = frozenset(
+    {"user_id", "session_id", "trace_id", "span_id", "conversation_id", "status"}
+)
+# The attributes a change on each lane is itself a value of: a split by one
+# would only draw the change again.
+OWN_KEYS = {
+    PROMPT: frozenset({"prompt_version", "llm.prompt_template.version"}),
+    MODEL: frozenset({"model", "provider", "gen_ai.request.model"}),
+}
+ATTRIBUTE_PREFIX = "attr:"
+NO_SEGMENTS = "no_segments"
+ONE_SEGMENT = "one_segment"
+
+
+def split_keys(project, metric, start, end, skip=frozenset()) -> list[str]:
+    """The attributes the topic's sessions in ``[start, end)`` carry that can
+    group them, at most MAX_KEYS, in name order: not ids, not the user, and
+    not those in ``skip``."""
+    from tracer.services.topics import split as topic_split
+
+    # The names are read from the newest sessions only, a bounded sample, as
+    # the measures catalog reads its attributes.
+    sample = (
+        topic_series._facts(project, metric, start, end)
+        .order_by("-started_at")
+        .values_list("attrs", flat=True)[:KEY_SAMPLE]
+    )
+    found: set[str] = set()
+    for attrs in sample:
+        if isinstance(attrs, dict):
+            found.update(str(key) for key in attrs)
+    kept = []
+    for key in sorted(found):
+        if key in NOT_SPLIT or key in skip or key in topic_split.ID_KEYS:
+            continue
+        if topic_split.ID_RE.search(key):
+            continue
+        kept.append(key)
+    return kept[:MAX_KEYS]
+
+
+def split_by(project, metric, before, after, key) -> dict | None:
+    """``decompose.split`` of the topic's change between the ``before`` and
+    ``after`` windows by the attribute ``key``: each session one unit. None
+    when the attribute has more than MAX_LEVELS values in the windows."""
+    from tracer.services.why import decompose
+
+    at = before[1]
+    rows = (
+        topic_series._facts(project, metric, before[0], after[1])
+        .annotate(
+            level=KeyTextTransform(key, "attrs"),
+            side=Case(
+                When(started_at__lt=at, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+            reading=_reading(metric),
+        )
+        .values("level", "side")
+        .annotate(
+            n=Count("reading"),
+            total=Sum("reading"),
+            squares=Sum(F("reading") * F("reading")),
+        )
+        .order_by()
+    )
+    # A value holds at most two rows (one per side), and a missing value one
+    # more pair: past that many rows the key has too many values, so the
+    # read stops there rather than return one row per session.
+    cap = 2 * (MAX_LEVELS + 1)
+    rows = list(rows[: cap + 1])
+    if len(rows) > cap:
+        return None
+    scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
+    sums: dict[str | None, list[float]] = {}
+    for row in rows:
+        level = row["level"] if row["level"] not in (None, "") else None
+        cell = sums.setdefault(level, [0, 0.0, 0.0, 0, 0.0, 0.0])
+        at_side = 3 * int(row["side"])
+        cell[at_side] += int(row["n"] or 0)
+        cell[at_side + 1] += float(row["total"] or 0.0) * scale
+        cell[at_side + 2] += float(row["squares"] or 0.0) * scale * scale
+    if len(sums) > MAX_LEVELS:
+        return None
+    named = sorted(
+        (level for level in sums if level is not None),
+        key=lambda level: (-(sums[level][0] + sums[level][3]), level),
+    )
+    segments = [
+        decompose.Segment(level, decompose.VALUE, *sums[level])
+        for level in named[: MAX_VALUES - 1]
+    ]
+    rest = named[MAX_VALUES - 1 :]
+    if rest:
+        pooled = [sum(sums[level][i] for level in rest) for i in range(6)]
+        segments.append(decompose.Segment(None, decompose.OTHER, *pooled))
+    if None in sums:
+        segments.append(decompose.Segment(None, decompose.NOT_SET, *sums[None]))
+    found = decompose.split(segments, rate=scale == 100.0)
+    return {**found, "unit": topic_series.unit_of(metric)}
+
+
+def _values(split: dict) -> int:
+    return sum(1 for row in split.get("segments") or [] if row["kind"] == "value")
+
+
+def auto_split(project, metric, before, after, skip=frozenset()) -> dict:
+    """The topic's change split by the attribute it moved most unevenly
+    across: ``{segment_key, split, reason, scored, splits}``. Each attribute
+    the sessions carry (``split_keys``, but those in ``skip``) is split and
+    scored by how far its values' changes sit from the typical change
+    (``decompose.split``'s ``score``); the highest is the split shown. A
+    split needs two values at least. ``scored`` lists every attribute read,
+    highest first, with whether it was even, and ``splits`` keeps the
+    KEPT_SPLITS highest so the page can show another without a read.
+    ``reason`` says why there is none: no attribute to split by, or only
+    one value of each."""
+    scored = []
+    for key in split_keys(project, metric, before[0], after[1], skip):
+        found = split_by(project, metric, before, after, key)
+        if found is None or found["delta"] is None or _values(found) < 2:
+            continue
+        scored.append((float(found["score"] or 0.0), key, found))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    if not scored:
+        return {
+            "segment_key": None,
+            "split": None,
+            "reason": NO_SEGMENTS,
+            "scored": [],
+            "splits": {},
+        }
+    _, key, best = scored[0]
+    return {
+        "segment_key": ATTRIBUTE_PREFIX + key,
+        "split": best,
+        "reason": None,
+        "scored": [
+            {"key": ATTRIBUTE_PREFIX + name, "score": score, "even": split["even"]}
+            for score, name, split in scored
+        ],
+        "splits": {
+            ATTRIBUTE_PREFIX + name: split for _, name, split in scored[:KEPT_SPLITS]
+        },
+    }
+
+
+def compare_change(project, metric, start, end, event, peers=None) -> dict | None:
+    """``compare.compare``'s result for one change inside the topic over
+    ``[start, end)``: ``{with, without, effect, p, share, balance,
+    reweighted_effect, also_moved, interaction_grid, sides, days, unit}``,
+    each session one item. The without side also carries ``series``, its
+    value on each of the same days, which is what a tool change is read
+    against. ``peers`` are the other versions of a prompt version's
+    template. None when the change is neither a prompt version (by id) nor a
+    model."""
+    kind = event["kind"]
+    if kind == PROMPT:
+        values = prompt_values(project, str(event["ref"]), peers or [])
+        if values is None:
+            return None
+        got, other = values
+    elif kind == MODEL:
+        got, other = model_values(str(event["ref"])), None
+    else:
+        return None
+    cells = _cells(project, metric, start, end, kind, got, other)
+    found = compare.summarise(metric, cells, kind, [compare.DAY, other_lane(kind)])
+    found["unit"] = topic_series.unit_of(metric)
+    without = found["without"]
+    if without["daily"] and "series" not in without:
+        without["series"] = [
+            {"t": point["t"], "value": point["value"], "n": point["n"]}
+            for point in without["daily"]
+        ]
+    found["also_moved"] = []
+    if found["days"]:
+        same = compare._same_days([cell for cell in cells if cell["member"]])
+        days = {cell["day"] for cell in cells if compare._day(cell) in same}
+        found["also_moved"] = also_moved(
+            project, metric, start, end, kind, got, other, days
+        )
+    return found
