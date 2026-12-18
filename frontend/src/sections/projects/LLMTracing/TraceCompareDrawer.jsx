@@ -6,7 +6,6 @@ import {
   Button,
   Chip,
   Divider,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
@@ -14,22 +13,129 @@ import {
 } from "@mui/material";
 import { useQueries } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import axios, { endpoints } from "src/utils/axios";
 
-export function parseCompareTraceIds(raw) {
-  if (!raw) return [];
-  const list = Array.isArray(raw) ? raw : String(raw).split(",");
-  const seen = new Set();
-  const ids = [];
-  for (const item of list) {
-    const trimmed = String(item || "").trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    ids.push(trimmed);
-    if (ids.length === 2) break;
+const safeDecode = (value) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
   }
-  return ids;
+};
+
+const parseCompareEntry = (item, fallbackProjectId = null) => {
+  const fallback =
+    typeof fallbackProjectId === "string" && fallbackProjectId.trim()
+      ? fallbackProjectId.trim()
+      : null;
+
+  if (item && typeof item === "object") {
+    const traceId = String(item.traceId ?? item.trace_id ?? "").trim();
+    if (!traceId) return null;
+    const rawProject = String(item.projectId ?? item.project_id ?? "").trim();
+    return {
+      traceId,
+      projectId: rawProject || fallback,
+    };
+  }
+
+  const trimmed = String(item || "").trim();
+  if (!trimmed) return null;
+
+  // Support AG Grid composite row IDs: JSON.stringify([projectId, traceId])
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 2 &&
+        typeof parsed[0] === "string" &&
+        typeof parsed[1] === "string" &&
+        parsed[0].trim() &&
+        parsed[1].trim()
+      ) {
+        return {
+          projectId: parsed[0].trim(),
+          traceId: parsed[1].trim(),
+        };
+      }
+    } catch {
+      // Fall through to string parsing.
+    }
+  }
+
+  // Support project-scoped URL encoding: encodeURIComponent(projectId):encodeURIComponent(traceId)
+  const sepIndex = trimmed.indexOf(":");
+  if (sepIndex > 0 && sepIndex < trimmed.length - 1) {
+    const projectId = safeDecode(trimmed.slice(0, sepIndex)).trim();
+    const traceId = safeDecode(trimmed.slice(sepIndex + 1)).trim();
+    if (projectId && traceId) {
+      return { traceId, projectId };
+    }
+  }
+
+  return {
+    traceId: safeDecode(trimmed).trim(),
+    projectId: fallback,
+  };
+};
+
+export function parseCompareTraces(raw, fallbackProjectId = null) {
+  if (!raw) return [];
+  let list;
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        list = Array.isArray(parsed) ? parsed : trimmed.split(",");
+      } catch {
+        list = trimmed.split(",");
+      }
+    } else {
+      list = trimmed.split(",");
+    }
+  } else {
+    list = [raw];
+  }
+
+  const seen = new Set();
+  const entries = [];
+  for (const item of list) {
+    const entry = parseCompareEntry(item, fallbackProjectId);
+    if (!entry || !entry.traceId) continue;
+    const dedupeKey = JSON.stringify([entry.projectId || "", entry.traceId]);
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    entries.push(entry);
+    if (entries.length === 2) break;
+  }
+  return entries;
 }
+
+export function serializeCompareTraces(entries = []) {
+  return parseCompareTraces(entries)
+    .map(({ traceId, projectId }) =>
+      projectId
+        ? `${encodeURIComponent(projectId)}:${encodeURIComponent(traceId)}`
+        : encodeURIComponent(traceId),
+    )
+    .join(",");
+}
+
+export function parseCompareTraceIds(raw) {
+  return parseCompareTraces(raw).map((entry) => entry.traceId);
+}
+
+const toFiniteNumber = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+};
 
 const formatValue = (value) => {
   if (value === null || value === undefined || value === "") return "—";
@@ -42,60 +148,221 @@ const formatValue = (value) => {
 };
 
 const formatLatency = (ms) => {
-  const num = Number(ms);
-  if (!Number.isFinite(num)) return "—";
+  const num = toFiniteNumber(ms);
+  if (num === null) return "—";
   if (num >= 1000) return `${(num / 1000).toFixed(2)}s`;
   return `${Math.round(num)}ms`;
 };
 
 const formatCost = (cost) => {
-  const num = Number(cost);
-  if (!Number.isFinite(num)) return "—";
+  const num = toFiniteNumber(cost);
+  if (num === null) return "—";
   return `$${num.toFixed(6)}`;
 };
 
-const formatTokens = (trace) => {
-  const total =
-    trace?.total_tokens ??
-    trace?.totalTokens ??
-    trace?.tokens?.total ??
-    (Number.isFinite(Number(trace?.prompt_tokens)) &&
-    Number.isFinite(Number(trace?.completion_tokens))
-      ? Number(trace.prompt_tokens) + Number(trace.completion_tokens)
-      : null);
-  if (total === null || total === undefined || !Number.isFinite(Number(total))) {
-    return "—";
-  }
-  return Number(total).toLocaleString();
-};
+const extractLatencyMs = (trace) =>
+  toFiniteNumber(trace?.latency ?? trace?.latency_ms ?? trace?.duration_ms);
 
-const extractLatencyMs = (trace) => {
-  const raw = trace?.latency ?? trace?.latency_ms ?? trace?.duration_ms;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : null;
-};
-
-const extractCost = (trace) => {
-  const raw = trace?.cost ?? trace?.total_cost;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : null;
-};
+const extractCost = (trace) =>
+  toFiniteNumber(trace?.cost ?? trace?.total_cost);
 
 const extractTotalTokens = (trace) => {
-  const raw =
-    trace?.total_tokens ??
-    trace?.totalTokens ??
-    trace?.tokens?.total ??
-    (Number.isFinite(Number(trace?.prompt_tokens)) &&
-    Number.isFinite(Number(trace?.completion_tokens))
-      ? Number(trace.prompt_tokens) + Number(trace.completion_tokens)
-      : null);
-  const num = Number(raw);
-  return raw !== null && raw !== undefined && Number.isFinite(num) ? num : null;
+  const direct = toFiniteNumber(
+    trace?.total_tokens ?? trace?.totalTokens ?? trace?.tokens?.total,
+  );
+  if (direct !== null) return direct;
+  const prompt = toFiniteNumber(trace?.prompt_tokens);
+  const completion = toFiniteNumber(trace?.completion_tokens);
+  if (prompt !== null && completion !== null) {
+    return prompt + completion;
+  }
+  return null;
 };
 
-const normalizeTracePayload = (response) =>
-  response?.data?.result ?? response?.data ?? null;
+const formatTokens = (trace) => {
+  const total = extractTotalTokens(trace);
+  if (total === null) return "—";
+  return total.toLocaleString();
+};
+
+const flattenObservationSpans = (nodes) => {
+  if (!Array.isArray(nodes) || nodes.length === 0) return [];
+  const spans = [];
+  const stack = [...nodes].reverse();
+  while (stack.length > 0) {
+    const entry = stack.pop();
+    if (!entry || typeof entry !== "object") continue;
+    const span =
+      entry.observation_span ||
+      entry.observationSpan ||
+      (entry.id ? entry : null);
+    if (span && typeof span === "object") {
+      spans.push(span);
+    }
+    if (Array.isArray(entry.children) && entry.children.length > 0) {
+      for (let i = entry.children.length - 1; i >= 0; i -= 1) {
+        stack.push(entry.children[i]);
+      }
+    }
+  }
+  return spans;
+};
+
+export const normalizeTracePayload = (response) => {
+  const payload = response?.data?.result ?? response?.data ?? response ?? null;
+  if (!payload || typeof payload !== "object") return null;
+
+  const isEnvelope =
+    (payload.trace && typeof payload.trace === "object") ||
+    Array.isArray(payload.observation_spans) ||
+    (payload.summary && typeof payload.summary === "object");
+
+  if (!isEnvelope) {
+    return payload;
+  }
+
+  const trace =
+    payload.trace && typeof payload.trace === "object" ? payload.trace : {};
+  const summary =
+    payload.summary && typeof payload.summary === "object"
+      ? payload.summary
+      : null;
+  const spans = flattenObservationSpans(payload.observation_spans);
+  const rootSpan = spans.find((span) => !span.parent_span_id) || spans[0] || null;
+  const firstModelSpan =
+    spans.find((span) => Boolean(span?.model || span?.llm_model_name)) || null;
+  const firstErrorSpan =
+    spans.find(
+      (span) =>
+        String(span?.status || "").toUpperCase() === "ERROR" &&
+        Boolean(span?.status_message || span?.error),
+    ) ||
+    spans.find((span) => String(span?.status || "").toUpperCase() === "ERROR") ||
+    null;
+
+  const errorCount = Number(summary?.error_count) || 0;
+  const hasError =
+    errorCount > 0 ||
+    Boolean(firstErrorSpan) ||
+    trace.error === true ||
+    (typeof trace.error === "string" && trace.error.trim().length > 0) ||
+    (trace.error !== null &&
+      typeof trace.error === "object" &&
+      Object.keys(trace.error).length > 0);
+
+  const resolvedStatus =
+    trace.status ||
+    (hasError ? "ERROR" : rootSpan?.status || (summary ? "OK" : null));
+
+  let resolvedError = null;
+  if (typeof trace.error === "string" && trace.error.trim()) {
+    resolvedError = trace.error;
+  } else if (trace.error && typeof trace.error === "object") {
+    resolvedError = trace.error;
+  } else if (firstErrorSpan?.status_message) {
+    resolvedError = firstErrorSpan.status_message;
+  } else if (
+    firstErrorSpan?.error &&
+    typeof firstErrorSpan.error !== "boolean"
+  ) {
+    resolvedError = firstErrorSpan.error;
+  } else if (hasError) {
+    resolvedError =
+      errorCount > 0
+        ? `${errorCount} span ${errorCount === 1 ? "error" : "errors"}`
+        : "Trace failed";
+  }
+
+  const resolvedLatency =
+    summary &&
+    summary.total_duration_ms !== undefined &&
+    summary.total_duration_ms !== null
+      ? summary.total_duration_ms
+      : (trace.latency ??
+        trace.latency_ms ??
+        trace.duration_ms ??
+        rootSpan?.latency_ms ??
+        rootSpan?.latency ??
+        rootSpan?.duration_ms ??
+        null);
+
+  const resolvedTotalTokens =
+    summary && summary.total_tokens !== undefined && summary.total_tokens !== null
+      ? summary.total_tokens
+      : (trace.total_tokens ??
+        trace.totalTokens ??
+        trace.tokens?.total ??
+        rootSpan?.total_tokens ??
+        null);
+
+  const resolvedPromptTokens =
+    summary?.total_prompt_tokens ??
+    trace.prompt_tokens ??
+    rootSpan?.prompt_tokens ??
+    null;
+
+  const resolvedCompletionTokens =
+    summary?.total_completion_tokens ??
+    trace.completion_tokens ??
+    rootSpan?.completion_tokens ??
+    null;
+
+  const resolvedCost =
+    summary && "total_cost" in summary
+      ? summary.total_cost
+      : (trace.cost ?? trace.total_cost ?? rootSpan?.cost ?? null);
+
+  const resolvedTags = Array.isArray(trace.tags)
+    ? trace.tags
+    : Array.isArray(rootSpan?.tags)
+      ? rootSpan.tags
+      : [];
+
+  return {
+    ...trace,
+    id: trace.id ?? rootSpan?.trace ?? null,
+    project: trace.project ?? rootSpan?.project ?? null,
+    name: trace.name || rootSpan?.name || null,
+    input:
+      trace.input ??
+      trace.input_value ??
+      rootSpan?.input ??
+      rootSpan?.input_value ??
+      null,
+    output:
+      trace.output ??
+      trace.output_value ??
+      rootSpan?.output ??
+      rootSpan?.output_value ??
+      null,
+    status: resolvedStatus,
+    error: resolvedError,
+    latency_ms: resolvedLatency,
+    total_tokens: resolvedTotalTokens,
+    prompt_tokens: resolvedPromptTokens,
+    completion_tokens: resolvedCompletionTokens,
+    total_cost: resolvedCost,
+    model:
+      trace.model ||
+      trace.llm_model_name ||
+      rootSpan?.model ||
+      rootSpan?.llm_model_name ||
+      firstModelSpan?.model ||
+      firstModelSpan?.llm_model_name ||
+      null,
+    timestamp:
+      trace.timestamp ||
+      trace.created_at ||
+      trace.start_time ||
+      rootSpan?.start_time ||
+      spans[0]?.start_time ||
+      null,
+    tags: resolvedTags,
+    summary,
+    observation_spans: payload.observation_spans,
+    graph: payload.graph,
+  };
+};
 
 function MetricDeltaChip({ left, right, formatter }) {
   if (left === null || right === null) return null;
@@ -120,8 +387,15 @@ MetricDeltaChip.propTypes = {
   formatter: PropTypes.func.isRequired,
 };
 
-function TraceColumn({ sideLabel, traceId, query }) {
+function TraceColumn({
+  sideLabel,
+  traceId,
+  projectId,
+  showProjectScope,
+  query,
+}) {
   const trace = query?.data || null;
+  const resolvedProjectId = projectId || trace?.project || null;
 
   return (
     <Box
@@ -139,9 +413,18 @@ function TraceColumn({ sideLabel, traceId, query }) {
         gap: 1.5,
       }}
     >
-      <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        gap={1}
+      >
         <Box sx={{ minWidth: 0 }}>
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+          <Typography
+            variant="caption"
+            color="text.secondary"
+            sx={{ display: "block" }}
+          >
             {sideLabel}
           </Typography>
           <Typography
@@ -155,10 +438,19 @@ function TraceColumn({ sideLabel, traceId, query }) {
           <Typography
             variant="caption"
             color="text.secondary"
-            sx={{ fontFamily: "monospace", wordBreak: "break-all" }}
+            sx={{ fontFamily: "monospace", wordBreak: "break-all", display: "block" }}
           >
             {traceId}
           </Typography>
+          {showProjectScope && resolvedProjectId && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ fontFamily: "monospace", wordBreak: "break-all", display: "block" }}
+            >
+              Project: {resolvedProjectId}
+            </Typography>
+          )}
         </Box>
         {trace?.status && (
           <Chip
@@ -257,7 +549,11 @@ function TraceColumn({ sideLabel, traceId, query }) {
           <Divider />
 
           <Box>
-            <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ mb: 0.5, display: "block" }}
+            >
               Input
             </Typography>
             <Box
@@ -280,7 +576,11 @@ function TraceColumn({ sideLabel, traceId, query }) {
           </Box>
 
           <Box>
-            <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ mb: 0.5, display: "block" }}
+            >
               Output
             </Typography>
             <Box
@@ -309,17 +609,27 @@ function TraceColumn({ sideLabel, traceId, query }) {
           )}
 
           <Box>
-            <Typography variant="caption" color="text.secondary" sx={{ mb: 0.5, display: "block" }}>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ mb: 0.5, display: "block" }}
+            >
               Tags
             </Typography>
             <Stack direction="row" flexWrap="wrap" gap={0.5}>
               {Array.isArray(trace?.tags) && trace.tags.length > 0 ? (
                 trace.tags.map((tag) => (
                   <Chip
-                    key={typeof tag === "string" ? tag : tag?.name || JSON.stringify(tag)}
+                    key={
+                      typeof tag === "string"
+                        ? tag
+                        : tag?.name || JSON.stringify(tag)
+                    }
                     size="small"
                     variant="outlined"
-                    label={typeof tag === "string" ? tag : tag?.name || String(tag)}
+                    label={
+                      typeof tag === "string" ? tag : tag?.name || String(tag)
+                    }
                   />
                 ))
               ) : (
@@ -338,33 +648,46 @@ function TraceColumn({ sideLabel, traceId, query }) {
 TraceColumn.propTypes = {
   sideLabel: PropTypes.string.isRequired,
   traceId: PropTypes.string.isRequired,
+  projectId: PropTypes.string,
+  showProjectScope: PropTypes.bool,
   query: PropTypes.object,
 };
 
 export default function TraceCompareDrawer({
   open,
+  traces,
   traceIds,
   projectId,
   onClose,
   onSwap,
 }) {
-  const normalizedIds = useMemo(
-    () => parseCompareTraceIds(traceIds),
-    [traceIds],
+  const entries = useMemo(
+    () => parseCompareTraces(traces ?? traceIds, projectId),
+    [traces, traceIds, projectId],
   );
-  const hasTwoTraces = normalizedIds.length === 2;
+  const hasTwoTraces = entries.length === 2;
+  const showProjectScope = Boolean(
+    hasTwoTraces &&
+      (entries[0].projectId !== entries[1].projectId ||
+        (!projectId && (entries[0].projectId || entries[1].projectId))),
+  );
 
   const queries = useQueries({
-    queries: (open && hasTwoTraces ? normalizedIds : []).map((traceId) => ({
-      queryKey: ["trace-compare-detail", projectId || "", traceId],
+    queries: (open && hasTwoTraces ? entries : []).map((entry) => ({
+      queryKey: ["trace-compare-detail", entry.projectId || "", entry.traceId],
       queryFn: async ({ signal }) => {
-        const response = await axios.get(endpoints.project.getTrace(traceId), {
-          params: projectId ? { project_id: projectId } : undefined,
-          signal,
-        });
+        const response = await axios.get(
+          endpoints.project.getTrace(entry.traceId),
+          {
+            params: entry.projectId
+              ? { project_id: entry.projectId }
+              : undefined,
+            signal,
+          },
+        );
         return normalizeTracePayload(response);
       },
-      enabled: Boolean(open && hasTwoTraces && traceId),
+      enabled: Boolean(open && hasTwoTraces && entry.traceId),
       retry: false,
     })),
   });
@@ -373,13 +696,12 @@ export default function TraceCompareDrawer({
   const rightTrace = queries[1]?.data || null;
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={Boolean(open)}
       onClose={onClose}
+      size="lg"
       PaperProps={{
         sx: {
-          width: { xs: "100vw", md: "min(1160px, 92vw)" },
           display: "flex",
           flexDirection: "column",
         },
@@ -404,10 +726,11 @@ export default function TraceCompareDrawer({
         >
           <Box>
             <Typography variant="h6" fontWeight={600}>
-              Compare traces
+              Compare Traces
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Side-by-side comparison of two selected LLM traces.
+              Side-by-side latency, tokens, cost, input/output, and tags for two
+              selected LLM traces.
             </Typography>
           </Box>
           <Stack direction="row" alignItems="center" gap={1}>
@@ -417,7 +740,9 @@ export default function TraceCompareDrawer({
                 variant="outlined"
                 onClick={onSwap}
                 data-testid="trace-compare-swap"
-                startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
+                startIcon={
+                  <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+                }
               >
                 Swap sides
               </Button>
@@ -513,26 +838,43 @@ export default function TraceCompareDrawer({
             >
               <TraceColumn
                 sideLabel="Trace A"
-                traceId={normalizedIds[0]}
+                traceId={entries[0].traceId}
+                projectId={entries[0].projectId}
+                showProjectScope={showProjectScope}
                 query={queries[0]}
               />
               <TraceColumn
                 sideLabel="Trace B"
-                traceId={normalizedIds[1]}
+                traceId={entries[1].traceId}
+                projectId={entries[1].projectId}
+                showProjectScope={showProjectScope}
                 query={queries[1]}
               />
             </Stack>
           </>
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 }
 
+const traceEntryShape = PropTypes.shape({
+  traceId: PropTypes.string.isRequired,
+  projectId: PropTypes.string,
+});
+
 TraceCompareDrawer.propTypes = {
   open: PropTypes.bool.isRequired,
+  traces: PropTypes.oneOfType([
+    PropTypes.arrayOf(
+      PropTypes.oneOfType([PropTypes.string, traceEntryShape]),
+    ),
+    PropTypes.string,
+  ]),
   traceIds: PropTypes.oneOfType([
-    PropTypes.arrayOf(PropTypes.string),
+    PropTypes.arrayOf(
+      PropTypes.oneOfType([PropTypes.string, traceEntryShape]),
+    ),
     PropTypes.string,
   ]),
   projectId: PropTypes.string,

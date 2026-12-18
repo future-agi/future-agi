@@ -1,13 +1,9 @@
 import PropTypes from "prop-types";
 import { Alert, Box, Typography, useTheme } from "@mui/material";
 import Section from "src/components/section";
-import { endpoints } from "src/utils/axios";
 import PlatformLogo from "../PlatformLogo";
-import {
-  INSTALL_FLOWS,
-  isLangfuseImportSupported,
-  LANGFUSE_UNSUPPORTED_NOTICE,
-} from "../constants";
+import { INSTALL_FLOWS, LANGFUSE_UNSUPPORTED_NOTICE } from "../constants";
+import useLangfuseImportCapability from "../useLangfuseImportCapability";
 import useOfferedPlatforms from "../useOfferedPlatforms";
 
 export default function StepPlatformSelect({
@@ -16,15 +12,23 @@ export default function StepPlatformSelect({
   onNext,
   onSelectInstall,
   langfuseImportSupported,
+  langfuseImportLoading,
 }) {
   const theme = useTheme();
   const offeredPlatforms = useOfferedPlatforms();
-  const canImportLangfuse =
-    langfuseImportSupported ??
-    isLangfuseImportSupported(endpoints?.integrations);
+  const hasExplicitCapability = typeof langfuseImportSupported === "boolean";
+  const probedLangfuse = useLangfuseImportCapability({
+    enabled: !hasExplicitCapability,
+  });
+  const isCheckingLangfuse = hasExplicitCapability
+    ? Boolean(langfuseImportLoading)
+    : probedLangfuse.isLoading;
+  const canImportLangfuse = hasExplicitCapability
+    ? langfuseImportSupported
+    : probedLangfuse.supported;
 
   const handleSelect = (platformId) => {
-    if (platformId === "langfuse" && !canImportLangfuse) {
+    if (platformId === "langfuse" && (isCheckingLangfuse || !canImportLangfuse)) {
       return;
     }
     if (INSTALL_FLOWS[platformId]) {
@@ -49,16 +53,19 @@ export default function StepPlatformSelect({
 
       {offeredPlatforms.map((platform) => {
         const isUnsupportedLangfuse =
-          platform.id === "langfuse" && !canImportLangfuse;
+          platform.id === "langfuse" &&
+          !isCheckingLangfuse &&
+          !canImportLangfuse;
+        const isLangfuseDisabled =
+          platform.id === "langfuse" &&
+          (isCheckingLangfuse || !canImportLangfuse);
         return (
           <Section
             key={platform.id}
             variant="panel"
-            disabled={isUnsupportedLangfuse}
+            disabled={isLangfuseDisabled}
             onClick={
-              isUnsupportedLangfuse
-                ? undefined
-                : () => handleSelect(platform.id)
+              isLangfuseDisabled ? undefined : () => handleSelect(platform.id)
             }
             sx={{
               borderColor:
@@ -109,4 +116,5 @@ StepPlatformSelect.propTypes = {
   onNext: PropTypes.func.isRequired,
   onSelectInstall: PropTypes.func.isRequired,
   langfuseImportSupported: PropTypes.bool,
+  langfuseImportLoading: PropTypes.bool,
 };

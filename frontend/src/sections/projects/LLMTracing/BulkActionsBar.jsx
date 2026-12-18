@@ -187,7 +187,6 @@ const BulkActionsBar = ({
           sx={{
             color: "text.primary",
             borderColor: "divider",
-            textTransform: "none",
             whiteSpace: "nowrap",
           }}
         >

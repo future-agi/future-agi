@@ -148,7 +148,10 @@ import axios, { endpoints } from "src/utils/axios";
 
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { OBSERVE_LIST_REFRESH_EVENT } from "../observeEvents";
-import TraceCompareDrawer, { parseCompareTraceIds } from "./TraceCompareDrawer";
+import TraceCompareDrawer, {
+  parseCompareTraces,
+  serializeCompareTraces,
+} from "./TraceCompareDrawer";
 import { askLink, insightsReportLink } from "../observeHandoff";
 import { viewSeed } from "../observeScope";
 import { useLLMTracingFilters } from "./useLLMTracingFilters";
@@ -209,7 +212,10 @@ import { getObservePaneTabLabel } from "./observePaneTabLabels";
 import SelectAllBanner from "./SelectAllBanner";
 import { getSelectionCountState } from "./listTotalMetadata";
 import { spanSourceIdsFromPhysicalRowIds } from "./spanPhysicalIdentity";
-import { traceIdsFromGridRowIds } from "./traceGridRowId";
+import {
+  traceIdsFromGridRowIds,
+  traceRefsFromGridRowIds,
+} from "./traceGridRowId";
 import { normalizeVoiceCallSavedFilters } from "./voiceCallFilterFields";
 import { serializeTraceFiltersForPersistence } from "./filter_persistence";
 import useProjectFilterField from "../UsersView/useProjectFilterField";
@@ -803,10 +809,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const [showCompare, setShowCompare] = useUrlState("showCompare", false);
   const [compareTracesParam, setCompareTracesParam, removeCompareTracesParam] =
     useUrlState("compareTraces", "");
-  const compareTraceIds = useMemo(
-    () => parseCompareTraceIds(compareTracesParam),
-    [compareTracesParam],
-  );
   const isTraceCompareOpen = Boolean(compareTracesParam);
   const [excludeSimulationCalls, setExcludeSimulationCalls] = useUrlState(
     "remove_simulation_calls",
@@ -1157,6 +1159,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const selectedTraceIds = useMemo(
     () => traceIdsFromGridRowIds(selectedTraces),
     [selectedTraces],
+  );
+  const selectedTraceRefs = useMemo(
+    () => traceRefsFromGridRowIds(selectedTraces, observeId),
+    [selectedTraces, observeId],
+  );
+  const compareTraces = useMemo(
+    () => parseCompareTraces(compareTracesParam, observeId),
+    [compareTracesParam, observeId],
   );
 
   const {
@@ -4974,9 +4984,11 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   if (
                     selectedTab === "trace" &&
                     !filterSelectionMode &&
-                    selectedTraceIds.length === 2
+                    selectedTraceRefs.length === 2
                   ) {
-                    setCompareTracesParam(selectedTraceIds.join(","));
+                    setCompareTracesParam(
+                      serializeCompareTraces(selectedTraceRefs),
+                    );
                   }
                   return;
                 }
@@ -5960,12 +5972,14 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
       </Box>
       <TraceCompareDrawer
         open={isTraceCompareOpen}
-        traceIds={compareTraceIds}
+        traces={compareTraces}
         projectId={observeId}
         onClose={() => removeCompareTracesParam()}
         onSwap={() => {
-          if (compareTraceIds.length === 2) {
-            setCompareTracesParam(`${compareTraceIds[1]},${compareTraceIds[0]}`);
+          if (compareTraces.length === 2) {
+            setCompareTracesParam(
+              serializeCompareTraces([compareTraces[1], compareTraces[0]]),
+            );
           }
         }}
       />
