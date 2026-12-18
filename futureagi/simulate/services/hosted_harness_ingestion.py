@@ -2922,10 +2922,11 @@ def live_web_run_metrics(
     not_withheld_q = Q(call_metadata__isnull=True) | ~Q(
         call_metadata__contains={HARNESS_VERDICT_WITHHELD_KEY: True}
     )
-    excluded_withheld_q = (
-        Q(call_metadata__contains={HARNESS_VERDICT_WITHHELD_KEY: True})
-        & ~Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
-        & Q(
+    not_excluded_withheld_q = (
+        not_withheld_q
+        | Q(surface_measurement_status=status_enum.AGENT_INDUCED_BLOCK)
+        | Q(call_metadata__harness_outcome_status__isnull=True)
+        | ~Q(
             call_metadata__harness_outcome_status__in=list(
                 WITHHELD_UNMEASURED_HARNESS_STATUSES
             )
@@ -2942,7 +2943,7 @@ def live_web_run_metrics(
             )
             | Q(surface_measurement_status__isnull=True)
         )
-        & ~excluded_withheld_q
+        & not_excluded_withheld_q
     )
     passed_q = (
         measured_q

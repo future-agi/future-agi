@@ -3344,6 +3344,7 @@ def _should_skip_silent_withhold_for_alk_call(
         if (
             isinstance(receipt_call, dict)
             and not segments
+            and not call_execution.transcript_available
             and not metadata.get("alk_visual_artifacts")
             and isinstance(receipt_call.get("turns"), int)
             and not isinstance(receipt_call.get("turns"), bool)

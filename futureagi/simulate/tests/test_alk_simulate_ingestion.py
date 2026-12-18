@@ -13263,3 +13263,57 @@ class TestSilentTextRerunAndErroredAlkIngestion:
         assert (
             call.call_metadata.get("processing_skip_reason") != SILENT_AGENT_SKIP_REASON
         )
+
+    def test_alk_followup_patch_keeps_silent_withhold_with_transcript(
+        self, auth_client, text_run_test
+    ):
+        from simulate.utils.processing_outcomes import (
+            HARNESS_VERDICT_WITHHELD_KEY,
+            SILENT_AGENT_SKIP_REASON,
+        )
+
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        call.call_metadata = {
+            **(call.call_metadata or {}),
+            "harness_outcome_status": "passed",
+            "hosted_harness_receipt": {
+                "status": "passed",
+                "call": {"turns": 1},
+            },
+        }
+        call.save(update_fields=["call_metadata"])
+
+        first_resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "transcript": _customer_only_transcript(),
+                "call_metadata": {
+                    "harness_evaluations": [{"name": "ride_booked", "passed": True}],
+                },
+            },
+            format="json",
+        )
+        assert first_resp.status_code == 200, first_resp.content
+        call.refresh_from_db()
+        assert call.transcript_available is True
+        assert call.call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY) is True
+        assert (
+            call.call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
+        )
+
+        followup_resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "transcript": [],
+            },
+            format="json",
+        )
+        assert followup_resp.status_code == 200, followup_resp.content
+        call.refresh_from_db()
+        assert call.call_metadata.get(HARNESS_VERDICT_WITHHELD_KEY) is True
+        assert (
+            call.call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
+        )

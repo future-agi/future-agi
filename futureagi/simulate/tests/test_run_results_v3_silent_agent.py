@@ -1227,7 +1227,8 @@ class TestRerunAndDownstreamReaders:
                 },
                 surface_measurement_status=status_enum.MEASURED,
             )
-        # Silent errored stall -> stays in measured_calls (denominator) so pass rate is 50%.
+        # Silent errored stall and withheld failed calls lacking an unmeasured
+        # harness_outcome_status stay in measured_calls (denominator).
         err_call = _call(
             execution,
             scenario,
@@ -1235,27 +1236,53 @@ class TestRerunAndDownstreamReaders:
             status=CallExecution.CallStatus.FAILED,
             surface_measurement_status=status_enum.MEASURED,
         )
+        missing_outcome_call = _call(
+            execution,
+            scenario,
+            {HARNESS_VERDICT_WITHHELD_KEY: True},
+            status=CallExecution.CallStatus.FAILED,
+            surface_measurement_status=status_enum.MEASURED,
+        )
+        null_outcome_call = _call(
+            execution,
+            scenario,
+            {
+                "harness_outcome_status": None,
+                HARNESS_VERDICT_WITHHELD_KEY: True,
+            },
+            status=CallExecution.CallStatus.FAILED,
+            surface_measurement_status=status_enum.MEASURED,
+        )
 
         sql_metrics = live_web_run_metrics(execution)
         assert sql_metrics is not None
-        assert sql_metrics["total_calls"] == 5
-        assert sql_metrics["measured_calls"] == 2
-        assert sql_metrics["measured_pass_rate"] == pytest.approx(0.5)
+        assert sql_metrics["total_calls"] == 7
+        assert sql_metrics["measured_calls"] == 4
+        assert sql_metrics["measured_pass_rate"] == pytest.approx(0.25)
+
+        measured_withheld_ids = [
+            str(err_call.id),
+            str(missing_outcome_call.id),
+            str(null_outcome_call.id),
+        ]
 
         scanned_rows = scan_call_values(execution, [], "-started_at")
         assert live_web_run_metrics_from_rows(scanned_rows) == sql_metrics
         scan_by_id = {row["id"]: row for row in scanned_rows}
-        assert scan_by_id[str(err_call.id)]["result_withheld_unmeasured"] is False
+        for cid in measured_withheld_ids:
+            assert scan_by_id[cid]["result_withheld_unmeasured"] is False
 
         page_rows = _call_values(run_calls_queryset(execution), [], {})
         assert live_web_run_metrics_from_rows(page_rows) == sql_metrics
         page_by_id = {row["id"]: row for row in page_rows}
-        assert page_by_id[str(err_call.id)]["result_withheld_unmeasured"] is False
+        for cid in measured_withheld_ids:
+            assert page_by_id[cid]["result_withheld_unmeasured"] is False
 
         dash_rows = dashboard_call_rows(queryset=run_calls_queryset(execution))
         assert live_web_run_metrics_from_rows(dash_rows) == sql_metrics
         dash_by_id = {str(row["id"]): row for row in dash_rows}
-        assert dash_by_id[str(err_call.id)]["result_withheld_unmeasured"] is False
+        for cid in measured_withheld_ids:
+            assert dash_by_id[cid]["result_withheld_unmeasured"] is False
 
     @pytest.mark.parametrize(
         ("receipt_status", "call_payload"),
