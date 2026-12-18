@@ -36,6 +36,7 @@ const NavItem = forwardRef(
       disabled,
       disabledTooltip,
       caption,
+      tooltip,
       roles,
       //
       open,
@@ -61,6 +62,24 @@ const NavItem = forwardRef(
     // A row is 24 px in the desktop sidebar; the phone drawer asks for a
     // taller row (rowHeight) so each one is a full tap target.
     const linkHeight = rowHeight ? `${rowHeight}px` : "24px";
+
+    // `tooltip`: what the item opens, on hover only (no caption line). It
+    // describes the link, which keeps its title as its name. A title the row
+    // cuts off leads it, whole.
+    const withTooltip = (link) =>
+      tooltip ? (
+        <CustomTooltip
+          show
+          describeChild
+          title={titleTooltip ? `${titleTooltip} · ${tooltip}` : tooltip}
+          placement="right"
+          arrow
+        >
+          {link}
+        </CustomTooltip>
+      ) : (
+        link
+      );
 
     const renderContent = (
       <StyledNavItem
@@ -239,7 +258,9 @@ const NavItem = forwardRef(
         </Link>,
       );
 
-    return withTitleTooltip(
+    // The link takes one tooltip, never two nested: what it opens when the
+    // item has a `tooltip`, else its whole title while the row cuts it off.
+    return (tooltip ? withTooltip : withTitleTooltip)(
       <Link
         component={RouterLink}
         href={path}
@@ -276,6 +297,7 @@ NavItem.propTypes = {
   disabledTooltip: PropTypes.string,
   hasChild: PropTypes.bool,
   caption: PropTypes.string,
+  tooltip: PropTypes.string,
   externalLink: PropTypes.bool,
   currentRole: PropTypes.string,
   roles: PropTypes.arrayOf(PropTypes.string),

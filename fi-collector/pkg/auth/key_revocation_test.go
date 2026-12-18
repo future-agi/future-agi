@@ -3,11 +3,14 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 type revocationTestResolver struct {
@@ -183,5 +186,87 @@ func TestAuthenticate_FreshHitsThrottleRevocationChecks(t *testing.T) {
 	}
 	if checks != 1 {
 		t.Fatalf("expected 1 revocation check after interval elapsed, got %d", checks)
+	}
+}
+
+// Verifies that revoking by “apikey:<sha256(api_key)>“ evicts a previously
+// cached key both via Redis Pub/Sub (WatchRevocations) and via the durable
+// Redis marker (MGet), even when the revoker had no plaintext secret.
+func TestAuthenticate_APIKeyRevocationTokenEvictsWithoutSecret(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+
+	ckPubSub := CacheKey("ak-pubsub", "sk-pubsub")
+	ckDurable := CacheKey("ak-durable", "sk-durable")
+	ckControl := CacheKey("ak-control", "sk-control")
+	resolver := &revocationTestResolver{
+		enabled: map[string]bool{
+			ckPubSub:  true,
+			ckDurable: true,
+			ckControl: true,
+		},
+	}
+	a, err := NewWithResolver(Config{
+		CacheTTL: 5 * time.Minute,
+		WarmTTL:  time.Hour,
+	}, resolver, rdb, nil)
+	if err != nil {
+		t.Fatalf("NewWithResolver: %v", err)
+	}
+	a.revokeCheckInterval = 0
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go a.WatchRevocations(ctx)
+	subDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(subDeadline) {
+		if counts, err := rdb.PubSubNumSub(ctx, revocationChannel).Result(); err == nil && counts[revocationChannel] >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	for _, pair := range [][2]string{
+		{"ak-pubsub", "sk-pubsub"},
+		{"ak-durable", "sk-durable"},
+		{"ak-control", "sk-control"},
+	} {
+		if _, err := a.Authenticate(ctx, pair[0], pair[1]); err != nil {
+			t.Fatalf("initial auth %s failed: %v", pair[0], err)
+		}
+	}
+
+	// 1. Pub/Sub eviction using only apikey:<sha256(api_key)> (no secret).
+	resolver.setEnabled("ak-pubsub", "sk-pubsub", false)
+	if err := rdb.Publish(ctx, revocationChannel, APIKeyRevocationID("ak-pubsub")).Err(); err != nil {
+		t.Fatalf("publish revocation: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if entry, _ := a.cache.peek(ckPubSub); entry == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if res, err := a.Authenticate(ctx, "ak-pubsub", "sk-pubsub"); !errors.Is(err, ErrUnauthenticated) || res != nil {
+		t.Fatalf("expected ErrUnauthenticated after apikey: pub/sub revocation, got (%v, %v)", res, err)
+	}
+
+	// 2. Missed Pub/Sub + durable Redis marker keyed by apikey:<sha256(api_key)>.
+	resolver.setEnabled("ak-durable", "sk-durable", false)
+	if err := mr.Set(revokedKeyPrefix+APIKeyRevocationID("ak-durable"), fmt.Sprintf("%d", time.Now().UnixMilli()+1)); err != nil {
+		t.Fatalf("set durable apikey revocation marker: %v", err)
+	}
+	if res, err := a.Authenticate(ctx, "ak-durable", "sk-durable"); !errors.Is(err, ErrUnauthenticated) || res != nil {
+		t.Fatalf("expected ErrUnauthenticated after durable apikey: marker, got (%v, %v)", res, err)
+	}
+	if entry, _ := a.cache.peek(ckDurable); entry != nil {
+		t.Fatalf("durable revoked entry stayed in cache")
+	}
+
+	// 3. Unrelated key continues authenticating from cache/DB.
+	if res, err := a.Authenticate(ctx, "ak-control", "sk-control"); err != nil || res == nil {
+		t.Fatalf("expected control key to stay valid, got (%v, %v)", res, err)
 	}
 }

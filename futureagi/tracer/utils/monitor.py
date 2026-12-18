@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional
 
@@ -32,6 +33,9 @@ from tracer.models.monitor import (
     UserAlertMonitorLog,
 )
 from tracer.services.clickhouse.query_service import AnalyticsQueryService
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryHydrationUnavailable,
+)
 from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
@@ -48,6 +52,20 @@ _EVAL_OUTPUT_TYPE_MAP = {
     EvalOutputType.PASS_FAIL.value: "PASS_FAIL",
     EvalOutputType.CHOICES.value: "CHOICES",
 }
+
+# The refusal raised while the read kill switch pauses reads of stored span
+# content. It is temporary and says nothing about the monitor's own filters.
+_CONTENT_READS_PAUSED_CODE = "kill_switch"
+
+# Start of the alert-log message that records a check skipped because a
+# filter could not be evaluated exactly.
+_SKIPPED_CHECK_MESSAGE_PREFIX = "Monitor check skipped"
+
+
+def monitor_eval_output(eval_template) -> str | None:
+    config = getattr(eval_template, "config", None)
+    output = config.get("output") if isinstance(config, dict) else None
+    return _EVAL_OUTPUT_TYPE_MAP.get(output) if isinstance(output, str) else None
 
 
 def uses_choice_threshold(eval_template) -> bool:
@@ -69,6 +87,11 @@ class MonitorConfigError(Exception):
     """Monitor misconfiguration (e.g. deleted eval config); not retryable."""
 
 
+# Topic alerts (Insights › Topics) are evaluated by
+# tracer.services.topics.alerts.process_topic_monitor from the Topics store.
+TOPIC_METRIC_TYPES = ("topic_measure", "topic_volume", "topic_new")
+
+
 def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryBuilder":
     """Construct the routed MONITOR_METRICS builder from a monitor instance."""
     # Monitors are project-scoped (the REST serializer and UI require one); a
@@ -77,6 +100,8 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
     # monitor reports this cause, not a missing eval config.
     if monitor.project_id is None:
         raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
+    if monitor.metric_type in TOPIC_METRIC_TYPES:
+        raise MonitorConfigError("Topic alerts are drawn on their topic page.")
 
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import (
@@ -99,9 +124,7 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
             # ValidationError = non-UUID junk in the free CharField ``metric``
             # — a permanent misconfig, not a transient failure to retry.
             raise MonitorConfigError(f"Eval config {monitor.metric} not found") from e
-        raw_output = custom_eval_config.eval_template.config.get("output")
-        # Normalize the stored EvalOutputType value to the builder's key.
-        eval_output_type = _EVAL_OUTPUT_TYPE_MAP.get(raw_output)
+        eval_output_type = monitor_eval_output(custom_eval_config.eval_template)
         if eval_output_type is None:
             raise MonitorConfigError(f"Eval config {monitor.metric} has no output type")
         eval_config_id = str(monitor.metric)
@@ -127,7 +150,10 @@ def get_interval_kind(monitor: UserAlertMonitor) -> str:
     """Calendar bucket kind for the monitor's frequency (Trunc parity)."""
     interval = timedelta(minutes=monitor.alert_frequency)
 
-    if monitor.metric_type == MonitorMetricTypeChoices.DAILY_TOKENS_SPENT:
+    if monitor.metric_type in (
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+        MonitorMetricTypeChoices.DAILY_COST,
+    ):
         interval = timedelta(days=1)
     elif monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
         interval = timedelta(days=30)
@@ -179,6 +205,40 @@ def _send_alert_email(monitor: UserAlertMonitor, message: str, alert_type: str) 
         )
 
 
+def _extract_delivery_status_code(exc: Exception) -> int | None:
+    """Return an integer HTTP status code from a delivery exception, if any."""
+    direct = getattr(exc, "status_code", None)
+    if isinstance(direct, int) and not isinstance(direct, bool):
+        return direct
+    response = getattr(exc, "response", None)
+    nested = getattr(response, "status_code", None)
+    if isinstance(nested, int) and not isinstance(nested, bool):
+        return nested
+    return None
+
+
+def _classify_delivery_failure(exc: Exception, status_code: int | None) -> str:
+    """Return a fixed, secret-free failure reason for webhook delivery logs."""
+    exc_name = type(exc).__name__
+    if isinstance(exc, TimeoutError) or "Timeout" in exc_name:
+        return "timeout"
+    if isinstance(exc, ValueError) and exc.args == (
+        "Webhook destination did not accept the notification.",
+    ):
+        return "unexpected_status"
+    if status_code is not None:
+        if 400 <= status_code < 500:
+            return "client_error"
+        if 500 <= status_code < 600:
+            return "server_error"
+        return "unexpected_status"
+    if isinstance(exc, OSError) or any(
+        token in exc_name for token in ("SSL", "Connection", "MaxRetry", "HTTPError")
+    ):
+        return "transport_error"
+    return "delivery_error"
+
+
 def _send_slack_notification(
     monitor: UserAlertMonitor, message: str, alert_type: str
 ) -> None:
@@ -228,9 +288,17 @@ def _send_slack_notification(
                 expected_status=200,
             )
         logger.info("monitor_slack_sent", monitor_id=str(monitor.id))
-    except Exception:  # noqa: BLE001 - best-effort; error text can carry the URL
+    except Exception as exc:  # noqa: BLE001 - best-effort; error text can carry the URL
         # Best effort: a delivery failure must not retry the whole alert.
-        logger.error("monitor_slack_failed", monitor_id=str(monitor.id))
+        # Log only fixed classification metadata — never exception text, URL, or body.
+        status_code = _extract_delivery_status_code(exc)
+        logger.error(
+            "monitor_slack_failed",
+            monitor_id=str(monitor.id),
+            error_type=type(exc).__name__,
+            status_code=status_code,
+            reason=_classify_delivery_failure(exc, status_code),
+        )
 
 
 def _send_webhook_notification(
@@ -310,6 +378,43 @@ def _handle_alert_trigger(
     )
 
 
+def _skipped_check_message(code: str) -> str:
+    """The alert-log message for a check skipped by an unanswerable filter."""
+    return (
+        f"{_SKIPPED_CHECK_MESSAGE_PREFIX}: a filter on span input, output, "
+        "their lengths or raw attributes could not be evaluated exactly "
+        f"(reason: {code}), so the metric was not computed. The next scheduled "
+        "check tries again; if this repeats, change or remove that filter."
+    )
+
+
+def _record_skipped_check(monitor: UserAlertMonitor, code: str) -> None:
+    """Record on the monitor that a check was skipped by its filters.
+
+    The record is a warning entry in the monitor's alert log, the list the
+    user reads the monitor's alerts from; no notification is sent and no time
+    window is set. While an unresolved entry with the same message exists no
+    new one is added, so a filter that keeps failing leaves one entry until
+    the user resolves it.
+    """
+    message = _skipped_check_message(code)
+    with force_primary():
+        if UserAlertMonitorLog.objects.filter(
+            alert=monitor, resolved=False, message=message
+        ).exists():
+            return
+        UserAlertMonitorLog.objects.create(
+            alert=monitor,
+            type=AlertTypeChoices.WARNING,
+            message=message,
+        )
+    logger.info(
+        "monitor_check_skip_recorded",
+        monitor_id=str(monitor.id),
+        error_code=code,
+    )
+
+
 @temporal_activity(
     max_retries=0,
     time_limit=3600,
@@ -374,6 +479,31 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
             "monitor_misconfigured", monitor_id=str(monitor.id), error=str(e)
         )
         return
+    except TrajectoryHydrationUnavailable as e:
+        if e.code == _CONTENT_READS_PAUSED_CODE:
+            # Reads of stored span content are paused. Retrying within this
+            # task cannot outlast the pause, and the monitor itself is not at
+            # fault: this check is skipped without failing the task and
+            # without a record on the monitor, and the next scheduled check
+            # runs it again.
+            logger.warning(
+                "monitor_content_reads_paused",
+                monitor_id=str(monitor.id),
+                metric_type=monitor.metric_type,
+            )
+            return
+        if e.retryable:
+            raise
+        # A filter on content that cannot be evaluated exactly: retrying
+        # cannot help, so the skipped check is recorded on the monitor.
+        logger.warning(
+            "monitor_content_filter_unavailable",
+            monitor_id=str(monitor.id),
+            metric_type=monitor.metric_type,
+            error_code=e.code,
+        )
+        _record_skipped_check(monitor, e.code)
+        return
     except Exception as e:
         logger.error(
             "monitor_check_failed",
@@ -386,6 +516,17 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
 
 def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
     """Processes a single monitor."""
+    if monitor.metric_type in TOPIC_METRIC_TYPES:
+        # Topic alerts read the Topics store, never a ClickHouse builder.
+        process_topic_monitor: Callable[[UserAlertMonitor, datetime], None] | None
+        try:
+            from tracer.services.topics.alerts import process_topic_monitor
+        except ImportError:
+            process_topic_monitor = None
+        if process_topic_monitor is None:
+            raise MonitorConfigError("Topic alerts are not available in this build.")
+        return process_topic_monitor(monitor, now)
+
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import process_derived_monitor
 
@@ -422,7 +563,10 @@ def _get_metric_value(
 
     # DAILY/MONTHLY are trailing windows regardless of alert_frequency.
     ch_start = start_time
-    if metric_type == MonitorMetricTypeChoices.DAILY_TOKENS_SPENT:
+    if metric_type in (
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+        MonitorMetricTypeChoices.DAILY_COST,
+    ):
         ch_start = end_time - timedelta(days=1)
     elif metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
         ch_start = end_time - timedelta(days=30)

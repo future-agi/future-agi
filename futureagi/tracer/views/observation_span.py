@@ -188,6 +188,7 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_read_budget_error,
 )
+from tracer.services.clickhouse.v2 import trajectory_hydration as _trajectory_hydration
 from tracer.services.clickhouse.v2.physical_span_detail_reads import (
     PhysicalSpanDetailError,
     read_physical_span_detail,
@@ -196,6 +197,15 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.clickhouse.v2.saved_tags_writer import (
+    ENTITY_SPAN,
+    InvalidTagsError,
+    SavedTagsError,
+    normalize_tag_items,
+    span_project_in_scope,
+    write_saved_tags,
+)
 from tracer.services.clickhouse.v2.span_selectors import (
     bound_observe_list_value,
     flatten_span_attributes_into_entry,
@@ -280,6 +290,14 @@ logger = structlog.get_logger(__name__)
 # The answer to a span payload conversion refuses. Fixed: the error's own text
 # can quote a value from the request.
 OTEL_SPAN_PAYLOAD_UNREADABLE = "The span payload could not be read."
+
+# Trajectory-store read errors the span list, span export and span graph leave
+# to the global handler (accounts.authentication.custom_exception_handler): a
+# 503, with Retry-After only when retrying can help, never a 500.
+_TRAJECTORY_READ_ERRORS = (
+    _trajectory_hydration.TrajectoryHydrationUnavailable,
+    _trajectory_hydration.TrajectoryContentUnavailable,
+)
 
 SPAN_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
@@ -932,6 +950,16 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
     return scope & Q(**{workspace_field: workspace})
 
 
+def _collector_span_project(request, span_id: str) -> Project | None:
+    """The caller's project that holds ``span_id`` in ClickHouse, for a span with
+    no Postgres row; ``None`` when no project the caller can write holds it."""
+    projects = getattr(Project, "no_workspace_objects", Project.objects).filter(
+        _project_workspace_scope_q(request, project_prefix=""), deleted=False
+    )
+    project_id = span_project_in_scope(span_id, projects.values_list("id", flat=True))
+    return projects.filter(id=project_id).first() if project_id else None
+
+
 def _span_relation_scopes(request: Any, project: Project) -> dict[str, QuerySet[Any]]:
     """Querysets a bulk span row may name through a ``<relation>_id`` key.
 
@@ -1405,6 +1433,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             TraceDetailNotFound,
             TraceDetailReadUnavailable,
         )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
 
         query = getattr(request, "validated_query_data", {}) or {}
         # The run parameters are not part of the selector: they only replace the
@@ -1512,7 +1543,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.custom_error_response(error_status, message, code=exc.code)
         except TraceDetailNotFound:
             return self._gm.not_found(get_error_message("OBSERVATION_SPAN_NOT_FOUND"))
-        except TraceDetailReadUnavailable as exc:
+        except (TraceDetailReadUnavailable, TrajectoryHydrationUnavailable) as exc:
             logger.warning(
                 "span_detail_bounded_read_incomplete",
                 span_id=str(kwargs.get("pk") or ""),
@@ -1716,6 +1747,15 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "eval_status": None,
             "prompt_version": None,
         }
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            CONTENT_UNAVAILABLE_KEY,
+            content_unavailable_sides,
+        )
+
+        unavailable = content_unavailable_sides(row)
+        if unavailable:
+            # The stored preview is shown and marked as not the full content.
+            observation_span[CONTENT_UNAVAILABLE_KEY] = unavailable
 
         if physical_reference is not None:
             from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
@@ -2467,12 +2507,43 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            from collections.abc import Mapping
             from typing import Any
 
             from tracer.ee_boundary import NOT_BILLED, check_usage
+            from tracer.utils.gateway_zdr import (
+                filter_gateway_otel_spans,
+                is_gateway_log_storage_off,
+                is_gateway_otel_span,
+            )
             from tracer.utils.usage_emit import emit_span_ingestion_usage
 
             raw_spans: Any = data_arr
+            if isinstance(raw_spans, list):
+                raw_spans, dropped_zdr = filter_gateway_otel_spans(
+                    raw_spans, organization_id
+                )
+                data_arr = raw_spans
+                if dropped_zdr:
+                    logger.info(
+                        "gateway_otel_spans_dropped_zdr",
+                        org_id=str(organization_id),
+                        dropped_count=dropped_zdr,
+                    )
+                    if not raw_spans:
+                        return self._gm.success_response({"ids": []}, status=201)
+            elif (
+                isinstance(raw_spans, Mapping)
+                and is_gateway_otel_span(raw_spans)
+                and is_gateway_log_storage_off(organization_id)
+            ):
+                logger.info(
+                    "gateway_otel_spans_dropped_zdr",
+                    org_id=str(organization_id),
+                    dropped_count=1,
+                )
+                return self._gm.success_response({"ids": []}, status=201)
+
             span_count = len(raw_spans) if isinstance(raw_spans, list) else 1
             usage_check = check_usage(
                 str(organization_id),
@@ -2701,6 +2772,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Span filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
             logger.warning(
                 "span_list_trace_evidence_unavailable",
@@ -2821,6 +2894,73 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     @action(detail=False, methods=["post"], url_path="update-tags")
     def update_tags(self, request, *args, **kwargs):
         """Update tags for an observation span."""
+        # The docstring above is the published API description; keep it as is.
+        # With FI_SAVED_TAGS_ENABLED off (the default) this is the Postgres-only
+        # edit: ``tags`` must be a list and the span must have a Postgres row.
+        # With it on, ``tags`` is a list of strings or {name, color} objects,
+        # checked by normalize_tag_items (the trace tags endpoint applies the
+        # same rule), and a span that exists only in ClickHouse can be tagged
+        # too. The PII-scrubbed tags are saved to the Postgres row first, when
+        # there is one, and then to the saved-tags table. A failed saved-tags
+        # write answers 500 and leaves the Postgres edit in place.
+        if not saved_tags_enabled():
+            return self._update_tags_postgres_only(request)
+        try:
+            span_id = request.data.get("span_id")
+            if not span_id:
+                return self._gm.bad_request("span_id is required")
+            raw_tags = request.data.get("tags")
+            if raw_tags is None:
+                return self._gm.bad_request("tags field is required")
+            try:
+                tags = normalize_tag_items(raw_tags)
+            except InvalidTagsError as exc:
+                return self._gm.bad_request(str(exc))
+            span = (
+                ObservationSpan.objects.using("default")
+                .select_related("project")
+                .filter(
+                    _project_workspace_scope_q(request),
+                    id=span_id,
+                    project__organization=_get_request_organization(request),
+                )
+                .first()
+            )
+            project = (
+                span.project
+                if span is not None
+                else _collector_span_project(request, str(span_id))
+            )
+            if project is None:
+                return self._gm.bad_request("Observation span not found")
+            row: dict[str, Any] = {"project": project, "tags": tags}
+            scrub_pii_in_span_rows([row])
+            tags = row["tags"]
+            if span is not None:
+                span.tags = tags
+                span.save(update_fields=["tags"])
+            write_saved_tags(
+                project_id=project.id,
+                entity_type=ENTITY_SPAN,
+                entity_id=span_id,
+                tags=tags,
+                organization_id=project.organization_id,
+                workspace_id=project.workspace_id,
+                updated_by=getattr(request.user, "id", None),
+            )
+            return self._gm.success_response({"id": str(span_id), "tags": tags})
+        except SavedTagsError:
+            logger.exception("Error saving span tags")
+            return self._gm.internal_server_error_response("Error updating tags")
+        except (OperationalError, InterfaceError):
+            raise
+        except Exception as e:  # noqa: BLE001 - request boundary, logs the class only
+            logger.error("span_tags_update_failed", error_type=type(e).__name__)
+            return self._gm.bad_request("Error updating tags")
+
+    def _update_tags_postgres_only(self, request):
+        """The span tags edit while ``FI_SAVED_TAGS_ENABLED`` is off: the
+        Postgres row only, with no saved-tags read or write."""
         try:
             span_id = request.data.get("span_id")
             if not span_id:
@@ -3152,6 +3292,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Span filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:  # noqa: BLE001 - request boundary, class-only log
             # A recording verdict not reached makes the page unavailable, as a
             # read that did not finish does; it is not a ClickHouse outcome.
@@ -3341,7 +3483,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # No `end_user_id=` arg: the user filter is now a synthetic `user_id`
         # filter in `filters` (resolved via the remap-aware `end_users` path
         # above), so the builder's bespoke single-id end_user path is unused here.
-        cursor_supported = snapshot_cursor_supported(filters, resource="observe_spans")
+        cursor_supported = snapshot_cursor_supported(
+            filters,
+            resource="observe_spans",
+            project_ids=org_project_ids if org_scope else project_id,
+        )
         if cursor_state is not None and not cursor_supported:
             raise ListCursorError(
                 "cursor_unsupported",
@@ -3623,50 +3769,57 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # Programming defects still propagate; only typed CH/read-budget
         # failures become a sanitized unavailable response below.
         def _fetch_content():
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                hydrate_span_dicts,
+                mark_csv_unavailable_previews,
+                read_state_snapshot,
+            )
+            from tracer.services.clickhouse.v2.trajectory_refs import (
+                analytics_items_query,
+            )
+
             if not span_identities:
                 return _stats([], [], False)
             is_bounded_export = bool(bounded_export)
-            if is_bounded_export:
+            # One read-state snapshot: the content SQL and its hydration agree.
+            # The page and the CSV both read the pointers (only while the
+            # store is readable; otherwise this is the dev statement) and
+            # hydrate in this stage, so the hydrated bytes are what the
+            # payload counter below measures.
+            with read_state_snapshot() as read_state:
                 content_query, content_params = builder.build_content_query(
                     span_ids,
                     span_identities=span_identities,
                     include_trajectory=True,
                 )
-            else:
-                content_query, content_params = builder.build_content_query(
-                    span_ids, span_identities=span_identities
+                if not content_query:
+                    return _stats([], [], False)
+                content_result = analytics.execute_ch_query(
+                    content_query,
+                    content_params,
+                    timeout_ms=read_deadline.remaining_ms(
+                        SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                    ),
+                    settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
                 )
-            if not content_query:
-                return _stats([], [], False)
-            content_result = analytics.execute_ch_query(
-                content_query,
-                content_params,
-                timeout_ms=read_deadline.remaining_ms(SPAN_LIST_ENRICHMENT_TIMEOUT_MS),
-                settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
-            )
-            if is_bounded_export and content_result.data:
-                from tracer.services.clickhouse.v2.trajectory_hydration import (
-                    hydrate_span_dicts,
-                    is_trajectory_store_read_enabled,
-                )
-
-                if is_trajectory_store_read_enabled():
+                if content_result.data and read_state.projects_pointers:
                     hydrate_span_dicts(
                         content_result.data,
-                        lambda traj_sql, traj_params: list(
-                            analytics.execute_ch_query(
-                                traj_sql,
-                                traj_params,
-                                timeout_ms=read_deadline.remaining_ms(
-                                    SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-                                ),
-                                settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
-                            ).data
-                            or []
+                        analytics_items_query(
+                            analytics,
+                            timeout_ms=lambda: read_deadline.remaining_ms(
+                                SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                            ),
+                            base_settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
                         ),
                         project_id_fallback=None if org_scope else str(project_id),
                         attr_key="attributes_extra",
+                        state=read_state,
+                        surface="span_csv" if is_bounded_export else "span_list",
                     )
+                    if is_bounded_export:
+                        # The CSV keeps a missing side's preview, marked as such.
+                        mark_csv_unavailable_previews(content_result.data)
             return _stats(content_result.data, content_result.data, True)
 
         def _fetch_count():
@@ -3908,6 +4061,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._span_list_503(
                 _SpanListFailure.from_read_error(exc, "enrichment")
             )
+        except _TRAJECTORY_READ_ERRORS:
+            # Trajectory content that cannot be read exactly is answered by the
+            # global handler: Retry-After only when retrying can help, and a
+            # refusal that will not change is never told to retry.
+            raise
         except TraceEvidenceUnavailable as exc:
             # No recording verdict was reached for the page's traces: the page
             # is unavailable, never served without one.
@@ -3985,6 +4143,20 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 _SpanListFailure("content_replay_incomplete"),
                 "Span data changed during hydration. Please retry.",
             )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            CONTENT_STATE_KEY,
+            CONTENT_UNAVAILABLE_KEY,
+            content_unavailable_sides,
+        )
+
+        if any(CONTENT_STATE_KEY in content_row for content_row in content_rows):
+            # Only hydrated rows carry a content state; dev rows never do.
+            _merge_span_page_content(
+                result.data,
+                content_rows,
+                builder=builder,
+                keys=(CONTENT_STATE_KEY,),
+            )
 
         self._span_list_phase = "response"
         # Build column config (from PG config tables)
@@ -4020,7 +4192,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # serves it; asked once for the page, on the request thread. A
         # withheld trace's rows are served in strict mode, no URL at all.
         # Their attributes are withheld before the custom columns cut them to
-        # a preview.
+        # a preview. No row carries an attachment reference, on any trace.
+        from simulate.utils.recording_visibility import (
+            without_attachment_attributes,
+            without_attachment_references,
+        )
         from tracer.services.simulation_recordings import TracePageRecordingGate
 
         # Each row's link is read by the resolver every surface shares, its
@@ -4060,8 +4236,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "project_id": str(row.get("project_id", "")),
                 "span_id": span_id,
                 **_span_identity_payload(row),
-                "input": bound_observe_list_value(row.get("input", "")),
-                "output": bound_observe_list_value(row.get("output", "")),
+                "input": bound_observe_list_value(
+                    without_attachment_references(row.get("input", ""))
+                ),
+                "output": bound_observe_list_value(
+                    without_attachment_references(row.get("output", ""))
+                ),
                 "trace_id": str(row.get("trace_id", "")),
                 "created_at": row.get("created_at"),
                 "node_type": row.get("observation_type", ""),
@@ -4102,13 +4282,19 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 if label_id in span_annotations:
                     entry[label_id] = span_annotations[label_id]
 
+            unavailable = content_unavailable_sides(row)
+            if unavailable:
+                # The stored preview is shown and marked as not the full content.
+                entry[CONTENT_UNAVAILABLE_KEY] = unavailable
+
             # Include span attributes (typed maps + attributes_extra) for custom columns
             flatten_span_attributes_into_entry(
                 entry, row, recording_gate.attributes(span_attributes, page_trace)
             )
             recording_gate.payload(entry, span_attributes, page_trace)
 
-            table_data.append(entry)
+            # A list row serves no attachment reference, in any column.
+            table_data.append(without_attachment_attributes(entry))
 
         try:
             read_deadline.remaining_ms()
@@ -4420,31 +4606,63 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         )
         content_rows: list[dict[str, Any]] = []
         if span_identities:
-            content_query, content_params = builder.build_content_query(
-                span_ids, span_identities=span_identities
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                CONTENT_STATE_KEY,
+                hydrate_span_dicts,
+                read_state_snapshot,
             )
-            if content_query:
-                content_result = analytics.execute_ch_query(
-                    content_query,
-                    content_params,
-                    timeout_ms=read_deadline.remaining_ms(
-                        SPAN_LIST_ENRICHMENT_TIMEOUT_MS
-                    ),
+            from tracer.services.clickhouse.v2.trajectory_refs import (
+                analytics_items_query,
+            )
+
+            # One read-state snapshot: the content SQL and its hydration agree
+            # (the dev statement while the store is not readable).
+            with read_state_snapshot() as read_state:
+                content_query, content_params = builder.build_content_query(
+                    span_ids, span_identities=span_identities, include_trajectory=True
+                )
+                content_result = None
+                if content_query:
+                    content_result = analytics.execute_ch_query(
+                        content_query,
+                        content_params,
+                        timeout_ms=read_deadline.remaining_ms(
+                            SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                        ),
+                    )
+                    if content_result.data and read_state.projects_pointers:
+                        hydrate_span_dicts(
+                            content_result.data,
+                            analytics_items_query(
+                                analytics,
+                                timeout_ms=lambda: read_deadline.remaining_ms(
+                                    SPAN_LIST_ENRICHMENT_TIMEOUT_MS
+                                ),
+                            ),
+                            project_id_fallback=str(project_id),
+                            attr_key="attributes_extra",
+                            state=read_state,
+                            surface="span_list",
+                        )
+            if content_result is not None:
+                merge_keys: tuple[str, ...] = (
+                    "input",
+                    "output",
+                    "metadata",
+                    "attributes_extra",
+                    "attrs_string",
+                    "attrs_number",
+                    "attrs_bool",
                 )
                 content_rows = list(content_result.data or ())
+                if any(CONTENT_STATE_KEY in r for r in content_rows):
+                    # Only hydrated rows carry a content state.
+                    merge_keys += (CONTENT_STATE_KEY,)
                 if not _merge_span_page_content(
                     result.data,
                     content_rows,
                     builder=builder,
-                    keys=(
-                        "input",
-                        "output",
-                        "metadata",
-                        "attributes_extra",
-                        "attrs_string",
-                        "attrs_number",
-                        "attrs_bool",
-                    ),
+                    keys=merge_keys,
                 ):
                     return self._span_list_503(
                         _SpanListFailure("content_replay_incomplete"),
@@ -4522,7 +4740,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # Recording gate matching list_spans_observe: decide each span by every
         # stored physical row of its trace, reading has_resource_mark from the
         # unmerged content rows before payload assembly.
-        from simulate.utils.recording_visibility import organization_has_calls
+        # No list row serves an attachment reference in its content.
+        from simulate.utils.recording_visibility import (
+            organization_has_calls,
+            without_attachment_references,
+        )
         from tracer.services import simulation_recordings
         from tracer.services.simulation_recordings import (
             TracePageRecordingGate,
@@ -4593,13 +4815,22 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "node_type": row.get("observation_type", ""),
                 "span_id": span_id,
                 **_span_identity_payload(row),
-                "input": row.get("input", ""),
-                "output": row.get("output", ""),
+                "input": without_attachment_references(row.get("input", "")),
+                "output": without_attachment_references(row.get("output", "")),
                 "trace_id": str(row.get("trace_id", "")),
                 "span_name": row.get("name", ""),
                 "start_time": row.get("start_time"),
                 "status": row.get("status"),
             }
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                CONTENT_UNAVAILABLE_KEY,
+                content_unavailable_sides,
+            )
+
+            unavailable = content_unavailable_sides(row)
+            if unavailable:
+                # The stored preview is shown and marked as not the full content.
+                entry[CONTENT_UNAVAILABLE_KEY] = unavailable
 
             # Add eval metrics
             span_evals = eval_map.get(span_entity, {})
@@ -4878,6 +5109,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.bad_request("Graph filter configuration is invalid")
         except FilterPrincipalContextError as exc:
             return self._gm.bad_request(str(exc))
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             logger.exception(
                 "span_graph_request_failed",
@@ -5326,8 +5559,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
                 fields.append({"name": field.name, "type": field_type})
 
-            # Add virtual field for child spans (not a model field)
+            # Add virtual fields exposed via ClickHouse export (not model fields)
             fields.append({"name": "child_spans", "type": DataTypeChoices.JSON.value})
+            fields.append({"name": "session_id", "type": DataTypeChoices.TEXT.value})
 
             return self._gm.success_response(fields)
 
@@ -5674,7 +5908,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         truncation row.
 
         Returns ``(failure, rows, metadata)``; ``failure`` is the first page's
-        own error response when that page failed, and ``None`` otherwise.
+        own error response when that page failed, and ``None`` otherwise. A
+        trajectory read error on the first page is raised for the global
+        handler, as the list itself raises it.
         """
 
         max_rows = settings.TRACER_SPAN_EXPORT_MAX_ROWS
@@ -5695,12 +5931,26 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 if remaining_ms < SPAN_EXPORT_MIN_PAGE_MS:
                     stopped_early = True
                     break
-            page_response = self.list_spans_observe(
-                request,
-                bounded_export=True,
-                read_deadline=export_deadline,
-                export_cursor=cursor,
-            )
+            try:
+                page_response = self.list_spans_observe(
+                    request,
+                    bounded_export=True,
+                    read_deadline=export_deadline,
+                    export_cursor=cursor,
+                )
+            except _TRAJECTORY_READ_ERRORS as exc:
+                # The list leaves trajectory refusals to the global handler.
+                # On the first page that is the export's answer too; a later
+                # page keeps the rows already read, like any later failure.
+                if cursor is None:
+                    raise
+                logger.warning(
+                    "observation_span_export_page_failed",
+                    error_type=type(exc).__name__,
+                    exported_rows=len(rows),
+                )
+                stopped_early = True
+                break
             if page_response.status_code != status.HTTP_200_OK:
                 # The first page's failure, or a later page losing project or
                 # workspace scope, fails the export closed: no rows are
@@ -5799,6 +6049,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 filename=f"{project.name or 'project'}_spans.csv",
             )
 
+        except _TRAJECTORY_READ_ERRORS:
+            raise  # 503 (Retry-After when retryable) from the global handler
         except Exception as exc:
             logger.exception(
                 "observation_span_export_failed", error_type=type(exc).__name__
@@ -6013,8 +6265,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Auto-create queue items for default queues and auto-complete (bidirectional sync)
             if success_labels:
                 try:
+                    # Attach only this copy's scores: the span id can also have
+                    # a collector copy in another project.
                     _auto_create_queue_items_for_default_queues(
-                        "observation_span", observation_span, success_labels
+                        "observation_span",
+                        observation_span,
+                        success_labels,
+                        score_project_id=observation_span.project_id,
                     )
                 except Exception:
                     logger.exception(

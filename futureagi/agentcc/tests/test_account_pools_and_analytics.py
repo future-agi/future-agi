@@ -626,6 +626,7 @@ def test_list_hides_api_key_accounts_and_shows_owner_names():
         ),
         patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
         patch(f"{_VIEWS}.list_persisted_accounts", return_value=[]),
+        patch(f"{_VIEWS}.list_persisted_oauth_client_configs", return_value=[]),
         patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway"),
         patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway"),
         patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway"),
@@ -656,6 +657,7 @@ def test_list_rehydrates_only_accounts_missing_from_gateway():
         ),
         patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
         patch(f"{_VIEWS}.list_persisted_accounts", return_value=persisted),
+        patch(f"{_VIEWS}.list_persisted_oauth_client_configs", return_value=[]),
         patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway") as rehydrate,
         patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway") as rehydrate_cfg,
         patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway") as rehydrate_pol,
@@ -1255,6 +1257,123 @@ def test_migrate_legacy_account_pool_api_keys_command_dry_run_and_apply():
     assert gw_client.account_pools_request.call_count == 2
 
 
+def test_migrate_legacy_account_pool_api_keys_cli_defaults_dry_run_and_keeps_failed_rows():
+    import json
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    def _make_legacy_row(gw_id: str = "acc_legacy_key"):
+        return SimpleNamespace(
+            gateway_account_id=gw_id,
+            organization_id="org-1",
+            owner_user_id="user-1",
+            provider="openai",
+            label="Legacy Key",
+            auth_type="api_key",
+            encrypted_credentials=_encrypt_payload({"api_key": "sk-old"}),
+            deleted=False,
+            save=MagicMock(),
+        )
+
+    # 1. Default CLI (no --apply) must be report-only dry-run.
+    row_default = _make_legacy_row()
+    buf_default = StringIO()
+    with patch(
+        "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+        return_value=[row_default],
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", stdout=buf_default)
+    summary_default = json.loads(buf_default.getvalue())
+    assert summary_default["dry_run"] is True
+    assert summary_default["flagged_count"] == 1
+    assert summary_default["removed_from_mirror"] == 0
+    assert row_default.deleted is False
+    row_default.save.assert_not_called()
+
+    # 2. --dry-run overrides --apply.
+    row_override = _make_legacy_row()
+    buf_override = StringIO()
+    with patch(
+        "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+        return_value=[row_override],
+    ):
+        call_command(
+            "migrate_legacy_account_pool_api_keys",
+            "--apply",
+            "--dry-run",
+            stdout=buf_override,
+        )
+    assert json.loads(buf_override.getvalue())["dry_run"] is True
+    assert row_override.deleted is False
+
+    # 3. Gateway failure (500) must leave mirror row active and raise CommandError.
+    row_fail = _make_legacy_row("acc_fail")
+    failing_client = MagicMock()
+    failing_client.account_pools_request.return_value = (500, {"error": "boom"})
+    buf_fail = StringIO()
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_fail],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=failing_client,
+        ),
+        pytest.raises(CommandError, match="mirror rows were left active"),
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", "--apply", stdout=buf_fail)
+    fail_summary = json.loads(buf_fail.getvalue())
+    assert fail_summary["removed_from_gateway"] == 0
+    assert fail_summary["removed_from_mirror"] == 0
+    assert len(fail_summary["gateway_errors"]) == 1
+    assert row_fail.deleted is False
+    row_fail.save.assert_not_called()
+
+    # 4. Missing gateway client must leave mirror row active and raise CommandError.
+    row_missing_client = _make_legacy_row("acc_no_client")
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_missing_client],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=None,
+        ),
+        pytest.raises(CommandError, match="gateway account pool"),
+    ):
+        call_command(
+            "migrate_legacy_account_pool_api_keys", "--apply", stdout=StringIO()
+        )
+    assert row_missing_client.deleted is False
+
+    # 5. --apply with gateway 200 soft-deletes mirror row cleanly.
+    row_ok = _make_legacy_row("acc_ok")
+    ok_client = MagicMock()
+    ok_client.account_pools_request.return_value = (200, {"status": "deleted"})
+    buf_ok = StringIO()
+    with (
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.AgentccAccountPoolRecord.objects.filter",
+            return_value=[row_ok],
+        ),
+        patch(
+            "agentcc.management.commands.migrate_legacy_account_pool_api_keys.gateway_client.get_gateway_client",
+            return_value=ok_client,
+        ),
+    ):
+        call_command("migrate_legacy_account_pool_api_keys", "--apply", stdout=buf_ok)
+    ok_summary = json.loads(buf_ok.getvalue())
+    assert ok_summary["dry_run"] is False
+    assert ok_summary["removed_from_gateway"] == 1
+    assert ok_summary["removed_from_mirror"] == 1
+    assert row_ok.deleted is True
+
+
 @pytest.mark.parametrize(
     "role, level, pool_role",
     [
@@ -1393,3 +1512,116 @@ def test_patch_with_a_blank_scope_keeps_the_stored_scope():
     sent = gw.account_pools_request.call_args.kwargs["json_body"]
     assert sent["scope"] == ""
     update_record.assert_called_once_with("org-1", "acc_1", {"scope": ""})
+
+
+def test_list_merges_persisted_and_gateway_oauth_client_configs_without_secrets():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "accounts": [],
+            "oauth_client_configs": [
+                {
+                    "provider": "github-models",
+                    "client_id": "gh-cid-1",
+                    "has_secret": True,
+                }
+            ],
+        },
+    )
+    req = factory.get("/agentcc/account-pools")
+    force_authenticate(req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.list_persisted_accounts", return_value=[]),
+        patch(
+            f"{_VIEWS}.list_persisted_oauth_client_configs",
+            return_value=[
+                {
+                    "provider": "google-oauth",
+                    "client_id": "g-cid-1",
+                    "redirect_uri": "",
+                    "configured": True,
+                    "has_secret": True,
+                }
+            ],
+        ),
+        patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway"),
+        patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway"),
+        patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway"),
+    ):
+        resp = AccountPoolsCollectionView.as_view()(req)
+    assert resp.status_code == 200
+    configs = {c["provider"]: c for c in resp.data["oauth_client_configs"]}
+    assert configs["google-oauth"]["client_id"] == "g-cid-1"
+    assert configs["github-models"]["client_id"] == "gh-cid-1"
+    assert "client_secret" not in configs["google-oauth"]
+
+
+def test_oauth_start_strips_raw_invalid_input_prefix():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        400,
+        {"error": {"message": "invalid input: unsupported scope requested"}},
+    )
+    req = factory.post("/s", {"provider": "google-oauth"}, format="json")
+    resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
+    assert resp.status_code == 400
+    assert "invalid input:" not in resp.data["error"]["message"].lower()
+    assert resp.data["error"]["message"] == "Unsupported scope requested"
+
+
+def test_oauth_exchange_maps_expired_state_and_strips_raw_invalid_input():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        400,
+        {
+            "error": {
+                "code": "invalid_oauth_state",
+                "message": "invalid input: state expired",
+            }
+        },
+    )
+    req = factory.post(
+        "/e",
+        {"provider": "google-oauth", "code": "c1", "state": "s1"},
+        format="json",
+    )
+    resp, _, _ = _call(AccountPoolOAuthExchangeView, req, gw)
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "invalid_oauth_state"
+    assert "invalid input:" not in resp.data["error"]["message"].lower()
+    assert "Connect OAuth Account" in resp.data["error"]["message"]
+
+
+@pytest.mark.django_db
+def test_list_persisted_oauth_client_configs_reads_db_secret_free(organization):
+    persistence.AgentccAccountPoolOAuthConfig.objects.create(
+        organization=organization,
+        provider="GitHub",
+        client_id=" gh-client ",
+        encrypted_client_secret=b"ciphertext",
+        redirect_uri="http://localhost:3031/dashboard/gateway/accounts",
+    )
+    persistence.AgentccAccountPoolOAuthConfig.objects.create(
+        organization=organization,
+        provider="xai",
+        client_id="xai-client",
+        deleted=True,
+    )
+
+    configs = persistence.list_persisted_oauth_client_configs(organization.id)
+
+    assert configs == [
+        {
+            "provider": "github",
+            "client_id": "gh-client",
+            "redirect_uri": "http://localhost:3031/dashboard/gateway/accounts",
+            "configured": True,
+            "has_secret": True,
+        }
+    ]

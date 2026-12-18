@@ -127,8 +127,8 @@ class TestCICDEvaluationsPostAPI:
         )
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         payload = response.json()
-        assert payload["result"] == "Validation failed"
-        assert payload["message"] == "Validation failed"
+        assert payload["result"] == "project_name: This field is required."
+        assert payload["message"] == "project_name: This field is required."
         assert "project_name" in payload["errors"]
 
     def test_create_evaluation_run_missing_version(self, auth_client, observe_project):
@@ -368,12 +368,78 @@ class TestCICDEvaluationsStartAfterCommit:
             patch(
                 "tfc.temporal.evaluations.start_evaluation_batch_workflow",
                 side_effect=RuntimeError("temporal down"),
-            ),
+            ) as mock_start,
+            patch(
+                "sdk.utils.async_evaluations.workflow_id_state",
+                return_value="absent",
+            ) as mock_state,
             django_capture_on_commit_callbacks(execute=True),
         ):
             response = self._post(auth_client, observe_project, eval_template)
 
         assert response.status_code == status.HTTP_200_OK, response.content
+        mock_state.assert_called_once_with(mock_start.call_args.kwargs["workflow_id"])
+        rows = list(Evaluation.objects.filter(eval_template=eval_template))
+        assert len(rows) == 2
+        assert all(r.status == StatusChoices.FAILED for r in rows)
+        assert all(r.error_message == START_FAILURE_MESSAGE for r in rows)
+
+    @pytest.mark.parametrize("state", ["running", "unknown"])
+    def test_start_failure_keeps_rows_pending_when_workflow_not_confirmed_absent(
+        self,
+        state,
+        auth_client,
+        observe_project,
+        eval_template,
+        django_capture_on_commit_callbacks,
+    ):
+        from unittest.mock import patch
+
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+
+        with (
+            patch(
+                "tfc.temporal.evaluations.start_evaluation_batch_workflow",
+                side_effect=TimeoutError("temporal client timed out after accept"),
+            ) as mock_start,
+            patch(
+                "sdk.utils.async_evaluations.workflow_id_state",
+                return_value=state,
+            ) as mock_state,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = self._post(auth_client, observe_project, eval_template)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        mock_state.assert_called_once_with(mock_start.call_args.kwargs["workflow_id"])
+        rows = list(Evaluation.objects.filter(eval_template=eval_template))
+        assert len(rows) == 2
+        assert all(r.status == StatusChoices.PENDING for r in rows)
+
+    def test_on_commit_callback_never_raises_if_workflow_id_helper_fails(
+        self,
+        auth_client,
+        observe_project,
+        eval_template,
+        django_capture_on_commit_callbacks,
+    ):
+        from unittest.mock import patch
+
+        from model_hub.models.evaluation import Evaluation, StatusChoices
+        from sdk.utils.async_evaluations import START_FAILURE_MESSAGE
+
+        with (
+            patch(
+                "tfc.temporal.evaluations.client._get_batch_evaluation_workflow_id",
+                side_effect=RuntimeError("id helper unavailable"),
+            ),
+            patch("sdk.utils.async_evaluations.workflow_id_state") as mock_state,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = self._post(auth_client, observe_project, eval_template)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        mock_state.assert_not_called()
         rows = list(Evaluation.objects.filter(eval_template=eval_template))
         assert len(rows) == 2
         assert all(r.status == StatusChoices.FAILED for r in rows)

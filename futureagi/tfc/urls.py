@@ -27,6 +27,7 @@ from django.views.static import serve
 from drf_yasg import openapi
 from drf_yasg.views import get_schema_view
 
+from accounts.views.audit_logs import AuditLogListView
 from tfc.admin_site import install_default_site
 from tfc.capabilities.views import CapabilitiesView
 from tfc.ee_loader import has_ee
@@ -113,10 +114,12 @@ urlpatterns = [
         else []
     ),
     path("accounts/", include("accounts.urls")),
+    path("api/audit-logs/", AuditLogListView.as_view(), name="audit-log-list"),
     path("model-hub/", include("model_hub.urls")),
     path("simulate/", include("simulate.urls")),
     path("agent-playground/", include("agent_playground.urls")),
     path("omega-hub/", include("omega_hub.urls")),
+    path("omega-rollout/", include("omega_rollout.urls")),
     path("workspace-config/", include("workspace_config.urls")),
     re_path(
         r"^swagger(?P<format>\.json|\.yaml)$",
@@ -150,6 +153,7 @@ urlpatterns = [
     path("integrations/", include("integrations.urls")),
     path("webhooks/", include("webhooks.urls")),
     path("agentcc/", include("agentcc.urls")),
+    path("", include("agentcc.urls_mcp_wellknown")),
     path("ai-tools/", include("ai_tools.urls")),
     path("mcp/", include("mcp_server.urls")),
     path("webhooks/ops/", include("webhooks.ops_urls")),
@@ -214,7 +218,6 @@ urlpatterns = [
 ]
 
 if has_ee("ee.usage"):
-    urlpatterns += [path("usage/", include("ee.usage.urls"))]
     from tfc.deployment_telemetry.config import is_cloud_deployment
 
     if is_cloud_deployment():
@@ -248,6 +251,12 @@ if has_ee("ee.usage"):
             structlog.get_logger(__name__).warning(
                 "cloud_url_mount_skipped", exc_info=True
             )
+
+    # After ee.cloud.urls: Django takes the first match, so on Cloud the cloud
+    # views of custom-billing/, v2/sandbox-entitlement/ and ledger/v1/events/
+    # win, and these open-app views still answer every route ee.cloud does not
+    # serve (for example on an ee.cloud that predates those routes).
+    urlpatterns += [path("usage/", include("ee.usage.urls"))]
 
 urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
 

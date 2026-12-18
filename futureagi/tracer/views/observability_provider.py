@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.utils import get_request_organization
+from common.utils.page_limits import clamp_page_size
 from simulate.models import AgentDefinition
 from simulate.services.agent_definition import (
     is_masked,
@@ -91,8 +92,10 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             queryset = self.get_queryset()
             total_count = queryset.count()
 
-            page_number = int(request.query_params.get("page_number", 0))
-            page_size = int(request.query_params.get("page_size", 20))
+            page_number = max(0, int(request.query_params.get("page_number", 0)))
+            page_size = clamp_page_size(
+                int(request.query_params.get("page_size", 20)), default=20
+            )
 
             start = page_number * page_size
             end = start + page_size

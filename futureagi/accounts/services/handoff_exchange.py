@@ -41,6 +41,7 @@ import secrets
 import time
 from collections.abc import Mapping
 from typing import Any, TypedDict
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import structlog
@@ -62,7 +63,7 @@ KIND_AWS_ONBOARDING = "aws_marketplace_onboarding"
 KIND_WS = "ws"
 LOGIN_HANDOFF_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_SOS, KIND_AWS_MARKETPLACE})
 # Login kinds whose code is redeemed only by the browser it was issued to.
-BROWSER_BOUND_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_AWS_MARKETPLACE})
+BROWSER_BOUND_KINDS = frozenset({KIND_SSO, KIND_SAML, KIND_SOS, KIND_AWS_MARKETPLACE})
 HANDOFF_KINDS = LOGIN_HANDOFF_KINDS | {KIND_WS, KIND_AWS_ONBOARDING}
 # An onboarding code mints no session: its consumer still has to finish
 # sign-up, so a refusal the buyer can correct may hand it back (``restore``).
@@ -111,8 +112,13 @@ def _digest(code: str) -> str:
 
 
 def binder_cookie_secure() -> bool:
-    """Whether the binder cookie is sent Secure (everywhere but local http)."""
-    return getattr(settings, "ENV_TYPE", "") not in _INSECURE_COOKIE_ENVS
+    """Whether the binder cookie is sent Secure (HTTPS outside local/test/dev)."""
+    if getattr(settings, "ENV_TYPE", "") in _INSECURE_COOKIE_ENVS:
+        return False
+    base_url = getattr(settings, "BASE_URL", "") or ""
+    if base_url:
+        return urlsplit(base_url).scheme.lower() == "https"
+    return True
 
 
 def binder_cookie_name(code: str) -> str:

@@ -40,11 +40,16 @@ export default function DatasetLoader({
   gridApiRef,
   isSyntheticDataset,
   updateProcessingSyntheticData,
+  failureReason,
 }) {
   const theme = useTheme();
   const [progress, setProgress] = useState(0);
-  const { title, description, buttonTitle } =
-    textStatusMapper[status] || textStatusMapper["default-synthetic"];
+  const {
+    title,
+    description: fallbackDescription,
+    buttonTitle,
+  } = textStatusMapper[status] || textStatusMapper["default-synthetic"];
+  const description = failureReason || fallbackDescription;
   const hideProgress = status === "failed-to-generate-synthetic";
   const shownDescription =
     hideProgress && typeof errorMessage === "string" && errorMessage.trim()
@@ -129,6 +134,7 @@ export default function DatasetLoader({
             sx={{
               maxWidth: "432px",
               textAlign: "center",
+              overflowWrap: "anywhere",
             }}
           >
             {shownDescription}
@@ -138,6 +144,8 @@ export default function DatasetLoader({
           <LinearProgress
             variant="determinate"
             value={progress}
+            aria-label="Dataset progress"
+            aria-valuetext={`${progress}% completed`}
             sx={{
               height: theme.spacing(0.5),
               borderRadius: theme.spacing(2),
@@ -191,4 +199,5 @@ DatasetLoader.propTypes = {
   gridApiRef: PropTypes.any,
   isSyntheticDataset: PropTypes.bool,
   updateProcessingSyntheticData: PropTypes.func,
+  failureReason: PropTypes.string,
 };

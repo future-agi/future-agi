@@ -319,8 +319,32 @@ def _url_hostname(raw_url: Any) -> str:
     text = str(raw_url or "").strip()
     if not text:
         return ""
-    parsed = urlparse(text if "://" in text else f"https://{text}")
-    return str(parsed.hostname or "").strip()
+    try:
+        parsed = urlparse(text if "://" in text else f"https://{text}")
+        return str(parsed.hostname or "").strip()
+    except ValueError:
+        return ""
+
+
+def _url_origin(raw_url: Any) -> str:
+    """Return only the URL origin (scheme://host[:port]) with no userinfo,
+    path, query, or fragment; return an empty string when no valid host exists."""
+    text = str(raw_url or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urlparse(text if "://" in text else f"https://{text}")
+        hostname = str(parsed.hostname or "").strip()
+        port = parsed.port
+    except ValueError:
+        return ""
+    if not hostname:
+        return ""
+    scheme = (parsed.scheme or "https").lower()
+    host_part = f"[{hostname}]" if ":" in hostname else hostname
+    if port is not None:
+        return f"{scheme}://{host_part}:{port}"
+    return f"{scheme}://{host_part}"
 
 
 def _resolve_host_from_parts(
@@ -361,11 +385,11 @@ def _resolve_host_from_parts(
             }
         label = _PLATFORM_LABELS[conn]
         if conn in {"livekit", "livekit_bridge"}:
-            where = str(
-                cfg.get("livekit_url")
-                or cfg.get("agent_name")
-                or src.get("livekit_url")
-                or ""
+            raw_lk_url = cfg.get("livekit_url") or src.get("livekit_url")
+            where = (
+                _url_origin(raw_lk_url)
+                if raw_lk_url
+                else str(cfg.get("agent_name") or "")
             )
         else:
             where = str(
@@ -393,11 +417,9 @@ def _resolve_host_from_parts(
             return {"kind": "platform", "label": label, "where": where}
 
     if src_kind == "livekit":
-        where = str(
-            cfg.get("livekit_url")
-            or src.get("livekit_url")
-            or cfg.get("agent_name")
-            or ""
+        raw_lk_url = cfg.get("livekit_url") or src.get("livekit_url")
+        where = (
+            _url_origin(raw_lk_url) if raw_lk_url else str(cfg.get("agent_name") or "")
         )
         return {"kind": "platform", "label": "LiveKit", "where": where}
 
@@ -432,7 +454,7 @@ def _resolve_host_from_parts(
         return {
             "kind": "endpoint",
             "label": hostname or fallback,
-            "where": url,
+            "where": _url_origin(url),
         }
 
     if src_kind in {"github", "archive"} or conn in {
@@ -2216,7 +2238,7 @@ def _agent_turn_windows(
         ChatMessageModel.no_workspace_objects.filter(
             call_execution=call,
             role=ChatMessageModel.RoleChoices.ASSISTANT,
-        ).order_by("created_at")
+        ).order_by(*ChatMessageModel.TRANSCRIPT_ORDER)
     )
     windows = []
     for idx, msg in enumerate(chat_messages):

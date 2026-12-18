@@ -237,6 +237,71 @@ describe("useAskRun", () => {
     expect(calls("/summary")).toHaveLength(reads);
   });
 
+  it.each([404, 403])(
+    "shows nothing read of a run once the server answers %i, cached or not",
+    async (code) => {
+      let refused = false;
+      http.get.mockImplementation((url) => {
+        if (refused)
+          return Promise.reject(
+            Object.assign(new Error("refused"), { statusCode: code }),
+          );
+        if (url === "/summary")
+          return Promise.resolve(
+            ok(summary({ status: "completed", answered: 3 })),
+          );
+        return Promise.resolve(
+          ok({
+            rows: ["s1", "s2", "s3"].map((id) => row(id, "Yes")),
+            next_cursor: null,
+            total: 3,
+          }),
+        );
+      });
+      // One cache, as the app keeps across the runs it opens.
+      const shared = wrapper();
+      const open = () =>
+        renderHook(
+          () =>
+            useAskRun({
+              projectId: "p1",
+              taskId: "task-1",
+              unit: "sessions",
+              tz: "UTC",
+            }),
+          { wrapper: shared },
+        );
+      const first = open();
+      await tick(0);
+      await tick(0);
+      expect(first.result.current.status).toBe("done");
+      expect(first.result.current.records).toHaveLength(3);
+
+      // Deleted, or no longer this person's, while the page is open.
+      refused = true;
+      await act(async () => {
+        first.result.current.refetch();
+      });
+      await tick(0);
+      expect(first.result.current).toMatchObject({
+        status: "error",
+        summary: null,
+        records: null,
+        questions: [],
+        total: 0,
+      });
+      expect(first.result.current.error.statusCode).toBe(code);
+
+      // Opened again on the same cache: what it held isn't shown either.
+      first.unmount();
+      const again = open();
+      expect(again.result.current.summary).toBeNull();
+      expect(again.result.current.records).toBeNull();
+      expect(again.result.current.answered).toBe(0);
+      again.unmount();
+    },
+  );
+
   it("doesn't retry a summary the server refused", async () => {
     http.get.mockImplementation(() =>
       Promise.reject(Object.assign(new Error("gone"), { statusCode: 404 })),

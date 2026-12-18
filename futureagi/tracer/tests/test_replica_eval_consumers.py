@@ -154,6 +154,9 @@ def test_c36_monitor_accepts_just_created_config_and_keeps_project_check(
     project,
     eval_template,
 ):
+    # Alerts refuse an eval whose template has no supported output.
+    eval_template.config = {**eval_template.config, "output": "score"}
+    eval_template.save(update_fields=["config"])
     lagging_replica.freeze()
     config_id = _create_config(auth_client, observe_project, eval_template)
     assert not CustomEvalConfig.objects.filter(pk=config_id).exists()
@@ -634,6 +637,11 @@ class _Spans:
     def list_by_project(self, project_id, **filters):
         self.asked.append((project_id, filters))
         return self.spans
+
+    def ids_by_project(self, project_id, **filters):
+        # The id-only read run_evaluation makes: same filters, ids only.
+        self.asked.append((project_id, filters))
+        return [str(span.id) for span in self.spans]
 
 
 def test_r4_1_rerun_right_after_create_saves_the_result(

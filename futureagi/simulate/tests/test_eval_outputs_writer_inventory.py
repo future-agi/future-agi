@@ -116,6 +116,11 @@ WRITERS = {
         "a failed harness dispatch: puts back what its own placeholder replaced; "
         "the request's rows stay, as the job may still run",
     ),
+    "simulate/services/run_calibration.py::_put_back": Filed(
+        PUTS_BACK,
+        "a calibration re-grade that raised: puts back the verdict pend_evals "
+        "replaced for that call; the kept copy stays",
+    ),
     # --- graders ----------------------------------------------------------------
     "simulate/services/scoring_status.py::locked_store_eval_row": Filed(
         GRADES,
@@ -126,7 +131,10 @@ WRITERS = {
         GRADES, "the Temporal grader; dispatched as the one above"
     ),
     f"{_XL}::_run_evaluations_standalone": Filed(
-        GRADES, "marks evals skipped when the call has no transcript, as above"
+        GRADES,
+        "marks evals skipped when the call has no transcript, or failed when "
+        "grading raises without a stored row, leaving existing dict rows and "
+        "cancelled, in-call-phase, or restaged rows untouched",
     ),
     f"{_EXECUTOR}::TestExecutor._mark_processing_skipped_for_eval_rerun": Filed(
         GRADES, "the grader's skip outcome; skip_existing keeps a stored verdict"
@@ -517,6 +525,23 @@ def test_every_writer_of_eval_outputs_is_filed():
     assert all(filed.reason for filed in WRITERS.values())
 
 
+def test_standalone_grader_guards_its_failure_row_fallback():
+    standalone_names = _names_used(_function(_XL, "_run_evaluations_standalone"))
+    assert {
+        "_can_write_standalone_failure_rows",
+        "_has_existing_eval_row",
+        "REASON_EVAL_GRADING_FAILED",
+        "REASON_EVAL_RESULT_NOT_SAVED",
+    } <= standalone_names
+    gate_names = _names_used(_function(_XL, "_can_write_standalone_failure_rows"))
+    assert {
+        "CANCELLING",
+        "CANCELLED",
+        "_CALL_PHASE_STATUSES",
+        "_staged_at_token",
+    } <= gate_names
+
+
 def test_every_path_that_replaces_a_verdict_keeps_it_through_the_one_function():
     missing = []
     for key, filed in WRITERS.items():
@@ -532,6 +557,7 @@ def test_both_routes_that_grade_again_go_through_the_one_pending_step():
     assert _callers_of("pend_evals") == {
         "simulate/services/run_regrade.py::regrade_run_evals",
         f"{_VIEWS}::UpdateEvalConfigView.post",
+        "simulate/services/run_calibration.py::regrade_labelled_calls",
     }
 
 
@@ -806,6 +832,12 @@ DISPATCHERS = {
     f"{_VIEWS}::UpdateEvalConfigView.post": Filed(
         "grades again",
         "editing an eval with run set: after pend_evals kept each verdict",
+    ),
+    "simulate/services/run_calibration.py::_grade_call": Filed(
+        "skip_existing=False",
+        "grader calibration: grades only the labelled calls' slots that "
+        "regrade_labelled_calls set pending through pend_evals, which kept "
+        "each verdict first",
     ),
     f"{_EXECUTOR}::run_new_evals_on_call_executions_task": Filed(
         "skip_existing=False",

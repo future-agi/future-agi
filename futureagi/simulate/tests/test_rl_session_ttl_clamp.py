@@ -112,9 +112,10 @@ def test_boot_uses_clamped_ttl_for_sandbox_spec_slot_and_preview(settings):
         public_name="env",
     )
 
-    def _capture_key(_env, *, run_id, ttl_seconds):
+    # The session's gateway key is minted per session, with its own metadata.
+    def _capture_key(*, run_id, models, ttl_seconds, extra_metadata=None):
         captured["key_ttl"] = ttl_seconds
-        return {}
+        return None
 
     def _capture_slot(_slot_id, *, ttl_seconds, **_kwargs):
         captured["slot_ttl"] = ttl_seconds
@@ -130,12 +131,15 @@ def test_boot_uses_clamped_ttl_for_sandbox_spec_slot_and_preview(settings):
         patch.object(rl_sessions, "RlSession") as mock_session_cls,
         patch("simulate.models.SandboxSlot") as mock_slot_cls,
         patch(
-            "simulate.services.hosted_harness_gateway._with_ephemeral_sandbox_key",
+            "simulate.services.sandbox_ephemeral_key.issue_ephemeral_sandbox_key",
             side_effect=_capture_key,
+        ),
+        patch.object(
+            rl_sessions, "_rl_ephemeral_allowed_models", return_value=["model-a"]
         ),
         patch(
             "simulate.services.hosted_harness_gateway._platform_simulator_material",
-            return_value={},
+            return_value={"AGENTCC_BASE_URL": "https://gateway.example.test"},
         ),
         patch(
             "simulate.services.hosted_harness_gateway._resolved_egress_domains",

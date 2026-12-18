@@ -1379,7 +1379,7 @@ const RunResultsView = ({
         id: "results.regressed",
         label: "Show rows worse than the baseline",
         keywords: ["regressed", "worse", "filter"],
-        icon: "mdi:trending-down",
+        icon: "solar:graph-down-linear",
         run: () => patch({ show: "regressed" }),
       },
       {
@@ -1391,7 +1391,7 @@ const RunResultsView = ({
               : "Show diff vs expected"
             : `Switch diff vs ${nextDiff === "expected" ? "expected" : "baseline"}`,
         keywords: ["diff", "expected", "reference", "compare"],
-        icon: "mdi:vector-difference",
+        icon: "solar:transfer-horizontal-linear",
         run: () =>
           patch({
             diff:
@@ -1409,14 +1409,14 @@ const RunResultsView = ({
           id: `results.baseline.${r.run_id}`,
           label: `Make ${r.label} baseline`,
           keywords: ["baseline", r.label],
-          icon: "mdi:flag-outline",
+          icon: "solar:flag-linear",
           run: () => onBaselineChange(r.run_id),
         },
         {
           id: `results.pair.${r.run_id}`,
           label: `Compare ${r.label} vs ${baseLabel}`,
           keywords: ["side by side", r.label],
-          icon: "mdi:compare-horizontal",
+          icon: "solar:transfer-horizontal-linear",
           run: () =>
             navigate(
               taskCompareHref({
@@ -1449,7 +1449,7 @@ const RunResultsView = ({
         id: `results.agg.${agg}`,
         label: `Header numbers: ${label}`,
         keywords: ["aggregate", "average", "median", "pass rate", "header"],
-        icon: "mdi:sigma",
+        icon: "solar:chart-square-linear",
         // One this build's results read does not answer stays listed with
         // the shared line, and running it changes nothing.
         ...(resultsAggOffered(agg) ? {} : { hint: NOT_IN_RELEASE }),
@@ -1462,7 +1462,7 @@ const RunResultsView = ({
         id: "results.clearFilters",
         label: "Clear filters and search",
         keywords: ["reset", "all rows"],
-        icon: "mdi:filter-remove-outline",
+        icon: "solar:filter-linear",
         when: () =>
           url.pills.length > 0 || !!url.filter || show !== "all" || !!search,
         run: () => {
@@ -1474,7 +1474,7 @@ const RunResultsView = ({
         id: "results.sideBySideRow",
         label: "Open side by side for this row",
         shortcut: "openSideBySide",
-        icon: "mdi:compare-horizontal",
+        icon: "solar:transfer-horizontal-linear",
         run: () => openSideBySide(url.row, url.run, url.trial),
       },
     ].filter(Boolean),

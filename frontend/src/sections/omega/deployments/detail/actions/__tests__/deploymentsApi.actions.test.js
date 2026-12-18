@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { deploymentRequest } from "../../../../code/deploymentRequests";
+import { toCurl } from "../../../../code/curl";
 import {
   createDeploymentsApi,
   deploymentRoutes,
@@ -170,5 +172,146 @@ describe("action calls", () => {
       api.redeploy(ID, { revisionId: 2, expectedRevision: 2 }, {}),
     ).toThrow(TypeError);
     expect(omegaJson).not.toHaveBeenCalled();
+  });
+});
+
+describe("keyed rollback and scaling API contracts", () => {
+  it("removes dead unkeyed redeployLive and rollbackLive methods and route", () => {
+    const { api } = make();
+    expect(api.redeployLive).toBeUndefined();
+    expect(api.rollbackLive).toBeUndefined();
+    expect(deploymentRoutes.rollbackLive).toBeUndefined();
+  });
+
+  it("rollback posts expectedRevision and trimmed optional reason to revisions/{n}/rollback with Idempotency-Key", async () => {
+    const { api, omegaJson } = make();
+    await api.rollback(
+      ID,
+      1,
+      { expectedRevision: 2, reason: "  Revert bad rollout  " },
+      { idempotencyKey: "k-rb-1" },
+    );
+    const [route, init] = lastCall(omegaJson);
+    expect(route).toBe(`/workspace/deployments/${ID}/revisions/1/rollback`);
+    expect(init.method).toBe("POST");
+    expect(init.json).toEqual({
+      expectedRevision: 2,
+      reason: "Revert bad rollout",
+    });
+    expect(headerOf(init, "Idempotency-Key")).toBe("k-rb-1");
+
+    await api.rollback(
+      ID,
+      1,
+      { expectedRevision: 2, reason: "   " },
+      { idempotencyKey: "k-rb-2" },
+    );
+    expect(lastCall(omegaJson)[1].json).toEqual({ expectedRevision: 2 });
+  });
+
+  it("rollback throws without an Idempotency-Key or positive integer revision", () => {
+    const { api, omegaJson } = make();
+    expect(() =>
+      api.rollback(ID, 1, { expectedRevision: 2 }, {}),
+    ).toThrow(TypeError);
+    expect(() =>
+      api.rollback(ID, "rev_1", { expectedRevision: 2 }, { idempotencyKey: "k" }),
+    ).toThrow(TypeError);
+    expect(omegaJson).not.toHaveBeenCalled();
+  });
+
+  it("updateScaling sends strictly {min, max, expectedGeneration} with PUT and Idempotency-Key", async () => {
+    const { api, omegaJson } = make();
+    await api.updateScaling(
+      ID,
+      {
+        min: 1,
+        max: 8,
+        expectedGeneration: 3,
+        concurrencyPerReplica: 10,
+        idleScaleToZeroSeconds: 300,
+        minReplicas: 99,
+        by: "spoof",
+      },
+      { idempotencyKey: "k-scale-1" },
+    );
+    const [route, init] = lastCall(omegaJson);
+    expect(route).toBe(`/workspace/deployments/${ID}/scaling`);
+    expect(init.method).toBe("PUT");
+    expect(init.json).toEqual({ min: 1, max: 8, expectedGeneration: 3 });
+    expect(Object.keys(init.json).sort()).toEqual([
+      "expectedGeneration",
+      "max",
+      "min",
+    ]);
+    expect(headerOf(init, "Idempotency-Key")).toBe("k-scale-1");
+  });
+
+  it("updateScaling refuses missing Idempotency-Key, invalid bounds, or missing expectedGeneration", () => {
+    const { api, omegaJson } = make();
+    expect(() =>
+      api.updateScaling(ID, { min: 1, max: 4, expectedGeneration: 0 }, {}),
+    ).toThrow(TypeError);
+    expect(() =>
+      api.updateScaling(ID, { min: 1, max: 4, expectedGeneration: 0 }),
+    ).toThrow(TypeError);
+    expect(() =>
+      api.updateScaling(
+        ID,
+        { min: 5, max: 2, expectedGeneration: 1 },
+        { idempotencyKey: "k" },
+      ),
+    ).toThrow(TypeError);
+    expect(() =>
+      api.updateScaling(ID, { min: 0, max: 5 }, { idempotencyKey: "k" }),
+    ).toThrow(TypeError);
+    expect(() =>
+      api.updateScaling(
+        ID,
+        { min: 0, max: 5, expectedGeneration: -1 },
+        { idempotencyKey: "k" },
+      ),
+    ).toThrow(TypeError);
+    expect(omegaJson).not.toHaveBeenCalled();
+  });
+
+  it("code/deploymentRequests updateScaling emits PUT /scaling with strict {min, max, expectedGeneration} and idempotent flag", () => {
+    const req = deploymentRequest.updateScaling(ID, {
+      min: 1,
+      max: 6,
+      expectedGeneration: 2,
+      concurrencyPerReplica: 10,
+    });
+    expect(req.method).toBe("PUT");
+    expect(req.path).toBe(`/workspace/deployments/${ID}/scaling`);
+    expect(req.json).toEqual({ min: 1, max: 6, expectedGeneration: 2 });
+    expect(req.idempotent).toBe("scaling");
+    const cmd = toCurl(req, {
+      baseUrl: "https://api.example.com/omega",
+      idempotencyKey: "fa-dep-scaling-test",
+    });
+    expect(cmd).toContain("-X PUT");
+    expect(cmd).toContain("Idempotency-Key: fa-dep-scaling-test");
+  });
+
+  it("updateTracing sends PUT /observe with Idempotency-Key and accepts an explicit key", async () => {
+    expect(deploymentRoutes.observe(ID)).toBe(
+      `/workspace/deployments/${ID}/observe`,
+    );
+    expect(() => deploymentRoutes.observe("../x")).toThrow(TypeError);
+
+    const { api, omegaJson } = make();
+    const payload = { enabled: true, projectId: "proj-1", sampleRate: 0.1 };
+    await api.updateTracing(ID, payload);
+    const [route, init] = lastCall(omegaJson);
+    expect(route).toBe(`/workspace/deployments/${ID}/observe`);
+    expect(init.method).toBe("PUT");
+    expect(init.json).toEqual(payload);
+    expect(headerOf(init, "Idempotency-Key")).toMatch(/^fa-dep-observe-/);
+
+    await api.updateTracing(ID, payload, { idempotencyKey: "k-observe-1" });
+    expect(headerOf(lastCall(omegaJson)[1], "Idempotency-Key")).toBe(
+      "k-observe-1",
+    );
   });
 });

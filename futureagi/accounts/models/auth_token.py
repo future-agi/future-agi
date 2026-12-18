@@ -43,6 +43,12 @@ class AuthToken(BaseModel):
     )
     origin_idp_generation = models.IntegerField(null=True, blank=True)
     refresh_family = models.UUIDField(null=True, blank=True)
+    # When FutureAGI itself last checked this person's credential interactively
+    # (password, passkey, second factor, or step-up re-auth) for this ACCESS
+    # row, set from the server clock (or a verified IdP auth_time on SSO step-up).
+    # A refresh, an SSO/invite sign-in, a support session, and a reset link leave
+    # it null. The Omega session exchange enforces recency against this timestamp.
+    interactive_auth_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"Auth Token {self.id}"
@@ -67,12 +73,18 @@ PASSWORD_RESET_PURPOSE: str = "password_reset"
 # field's choices, and with them the migration state, stay as they are.
 PASSWORD_RESET_ORIGIN: str = "password_reset"
 
-# The ``auth_origin`` of both rows of a session a support operator starts for a
-# user (SOS). Such a session signs in as the user, but it is not the user's own
-# sign-in: it never adds a sign-in factor, mints a key or approves a connected
-# app. An access row a refresh exchange issues keeps its refresh row's origin.
-# Kept outside ``AuthTokenOrigin`` for the same reason as the reset origin.
+# The ``auth_origin`` of a session a support operator starts for a user (SOS).
+# Such a session signs in as the user, but it is not the user's own sign-in: it
+# never adds a sign-in factor, mints a key or approves a connected app. A new
+# support session is one access row with no refresh row. Older sessions also
+# had a refresh row with this origin; an access row a refresh exchange issues
+# keeps its refresh row's origin. Kept outside ``AuthTokenOrigin`` for the same
+# reason as the reset origin.
 SOS_ORIGIN: str = "sos"
+
+# A support session's access row authenticates for at most this long after it
+# was created, however recently it was used, and it cannot be renewed.
+SOS_SESSION_LIFETIME_MINUTES = 60
 
 # The ``auth_origin`` values for OAuth sign-in access rows, which are minted
 # without a refresh sibling. Kept outside ``AuthTokenOrigin`` so the field's

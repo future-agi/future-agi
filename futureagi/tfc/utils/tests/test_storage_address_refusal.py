@@ -14,6 +14,7 @@ addresses and bytes are synthetic; nothing leaves the process.
 import base64
 import ipaddress
 import socket
+import threading
 from collections.abc import Iterator
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, call, patch
@@ -182,6 +183,24 @@ def test_a_redirect_into_our_bucket_is_not_followed(network, location):
         with pytest.raises(OwnStorageAudioRefused):
             _read(START)
     assert [c.args[0] for c in safe_get.call_args_list] == [START]
+    network.client.get_object.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "bad_location",
+    [
+        "http://elsewhere.example.test:0/next.wav",
+        "http://elsewhere.example.test:99999/next.wav",
+        "http://elsewhere.example.test:notaport/next.wav",
+    ],
+)
+def test_redirect_second_hop_invalid_port_is_refused(network, bad_location):
+    network.open_pool.return_value.request.side_effect = [
+        _upstream(302, b"", {"Location": bad_location}),
+    ]
+    with pytest.raises(ValueError):
+        _read(START)
+    assert network.open_pool.call_count == 1
     network.client.get_object.assert_not_called()
 
 
@@ -521,3 +540,43 @@ def test_the_upload_helper_still_fetches_an_external_url(network):
     network.open_pool.assert_called_once()
     network.client.get_object.assert_not_called()
     network.client.put_object.assert_not_called()
+
+
+def test_restricted_read_refuses_public_address_when_endpoint_lookup_times_out(
+    network,
+):
+    gate = threading.Event()
+
+    def slow_storage_lookup(host: str, *args, **kwargs) -> list[tuple]:
+        if host == "files.example.test":
+            gate.wait(timeout=5.0)
+            return []
+        return _answer(host, *args, **kwargs)
+
+    try:
+        with (
+            patch.object(storage_client, "_ENDPOINT_LOOKUP_TIMEOUT_SECONDS", 0.05),
+            patch.object(storage_client.socket, "getaddrinfo", slow_storage_lookup),
+        ):
+            with pytest.raises(ValueError, match="refused address") as exc:
+                _read(f"https://{STORAGE_ADDRESS}/{BUCKET}/{OTHER_KEY}")
+            assert isinstance(exc.value.__cause__, SsrfBlocked)
+            network.open_pool.assert_not_called()
+            network.client.get_object.assert_not_called()
+
+            # A different port than the timed-out storage listener is still allowed.
+            assert (
+                _read(f"https://cdn.example.test:8443/recordings/{UPLOAD}.wav") == AUDIO
+            )
+            network.open_pool.assert_called_once()
+    finally:
+        gate.set()
+
+
+def test_unresolvable_storage_endpoint_still_allows_external_read(network, monkeypatch):
+    monkeypatch.setenv("MINIO_URL", "https://missing.example.test")
+    monkeypatch.setattr(
+        "tfc.settings.settings.MINIO_URL", "https://missing.example.test"
+    )
+    assert _read(f"https://elsewhere.example.test/recordings/{UPLOAD}.wav") == AUDIO
+    network.open_pool.assert_called_once()

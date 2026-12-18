@@ -14,6 +14,7 @@ Covers:
 
 import json
 import re
+import socket
 import sys
 import types
 from types import SimpleNamespace
@@ -39,6 +40,24 @@ from model_hub.utils.custom_model_credentials import (
 )
 
 EDIT_URL = "/model-hub/custom_models/edit/"
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host in {
+            "org-endpoint.example.test",
+            "synthetic.openai.azure.com",
+            "custom-endpoint.example.test",
+        }:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
+
+
 USER_KEY = "synthetic-user-key"
 API_BASE = "https://org-endpoint.example.test/v1"
 CUSTOM_ENDPOINT = "https://custom-endpoint.example.test/v1/chat/completions"
