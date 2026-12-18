@@ -3991,9 +3991,7 @@ export function PropertyPicker({
                         <Chip
                           size="small"
                           variant="outlined"
-                          // "System", "Eval", "Annotation", as the Query
-                          // tab and the rail name them.
-                          label={`${prop.category[0].toUpperCase()}${prop.category.slice(1)}`}
+                          label={prop.category}
                           sx={{
                             flexShrink: 0,
                           }}
