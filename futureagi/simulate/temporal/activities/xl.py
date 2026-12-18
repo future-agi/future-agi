@@ -2062,34 +2062,37 @@ def _run_evaluations_standalone(
             try:
                 close_old_connections()
                 with transaction.atomic():
-                    locked = (
+                    locked_row = (
                         CallExecution.objects.select_for_update()
                         .filter(id=call_execution.id)
                         .first()
                     )
                     if cancel_event is not None and cancel_event.is_set():
                         return
-                    if locked is not None and not _is_eval_only_owner_for_locked_call(
-                        locked, child_rerun_id
+                    if (
+                        locked_row is not None
+                        and not _is_eval_only_owner_for_locked_call(
+                            locked_row, child_rerun_id
+                        )
                     ):
                         if owner_lost is not None:
                             owner_lost.set()
                         return
                     te_row = (
-                        TestExecution.objects.filter(id=locked.test_execution_id)
+                        TestExecution.objects.filter(id=locked_row.test_execution_id)
                         .values("status")
                         .first()
-                        if locked is not None
+                        if locked_row is not None
                         else None
                     )
-                    if locked is not None and _can_write_standalone_failure_rows(
-                        locked,
+                    if locked_row is not None and _can_write_standalone_failure_rows(
+                        locked_row,
                         te_row,
                         initial_staged_at=initial_staged_at,
                     ):
                         outputs = (
-                            dict(locked.eval_outputs)
-                            if isinstance(locked.eval_outputs, dict)
+                            dict(locked_row.eval_outputs)
+                            if isinstance(locked_row.eval_outputs, dict)
                             else {}
                         )
                         now_iso = timezone.now().isoformat()
@@ -2109,8 +2112,10 @@ def _run_evaluations_standalone(
                             ):
                                 changed = True
                         if changed:
-                            locked.eval_outputs = outputs
-                            locked.save(update_fields=["eval_outputs", "updated_at"])
+                            locked_row.eval_outputs = outputs
+                            locked_row.save(
+                                update_fields=["eval_outputs", "updated_at"]
+                            )
                             call_execution.eval_outputs = outputs
             except Exception as recovery_err:  # noqa: BLE001 - best-effort recovery
                 logger.warning(
@@ -2168,28 +2173,31 @@ def _run_evaluations_standalone(
 
             if target_configs is not None:
                 with transaction.atomic():
-                    locked = (
+                    locked_row = (
                         CallExecution.objects.select_for_update()
                         .filter(id=call_execution.id)
                         .first()
                     )
                     if cancel_event is not None and cancel_event.is_set():
                         return
-                    if locked is not None and not _is_eval_only_owner_for_locked_call(
-                        locked, child_rerun_id
+                    if (
+                        locked_row is not None
+                        and not _is_eval_only_owner_for_locked_call(
+                            locked_row, child_rerun_id
+                        )
                     ):
                         if owner_lost is not None:
                             owner_lost.set()
                         return
                     te_row = (
-                        TestExecution.objects.filter(id=locked.test_execution_id)
+                        TestExecution.objects.filter(id=locked_row.test_execution_id)
                         .values("status")
                         .first()
-                        if locked is not None
+                        if locked_row is not None
                         else None
                     )
-                    if locked is None or not _can_write_standalone_failure_rows(
-                        locked,
+                    if locked_row is None or not _can_write_standalone_failure_rows(
+                        locked_row,
                         te_row,
                         initial_staged_at=initial_staged_at,
                     ):
@@ -2200,13 +2208,13 @@ def _run_evaluations_standalone(
                         return
 
                     outputs = (
-                        dict(locked.eval_outputs)
-                        if isinstance(locked.eval_outputs, dict)
+                        dict(locked_row.eval_outputs)
+                        if isinstance(locked_row.eval_outputs, dict)
                         else {}
                     )
                     metadata = (
-                        dict(locked.call_metadata)
-                        if isinstance(locked.call_metadata, dict)
+                        dict(locked_row.call_metadata)
+                        if isinstance(locked_row.call_metadata, dict)
                         else {}
                     )
                     now_iso = timezone.now().isoformat()
@@ -2233,15 +2241,15 @@ def _run_evaluations_standalone(
                     )
                     update_fields: list[str] = []
                     if outputs_changed:
-                        locked.eval_outputs = outputs
+                        locked_row.eval_outputs = outputs
                         update_fields.append("eval_outputs")
                     if all_done and not metadata.get("eval_completed", False):
                         metadata["eval_completed"] = True
-                        locked.call_metadata = metadata
+                        locked_row.call_metadata = metadata
                         update_fields.append("call_metadata")
                     if update_fields:
                         update_fields.append("updated_at")
-                        locked.save(update_fields=update_fields)
+                        locked_row.save(update_fields=update_fields)
                         if outputs_changed:
                             call_execution.eval_outputs = outputs
                         if "call_metadata" in update_fields:
