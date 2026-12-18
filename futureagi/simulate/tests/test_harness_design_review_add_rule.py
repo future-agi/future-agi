@@ -8,10 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from simulate.services.hosted_harness import HostedHarnessError
 
 from simulate.services import harness_design_contract as contract_svc
 from simulate.services import harness_design_review as review_svc
+from simulate.services.hosted_harness import HostedHarnessError
 
 
 def _sample_proposal() -> dict:

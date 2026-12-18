@@ -13,9 +13,8 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
-from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
+from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.harness_design_contract import (
     apply_edits_to_contract,
     build_proposal,
@@ -23,6 +22,7 @@ from simulate.services.harness_design_contract import (
     merge_untestable_rules,
     normalize_untestable_rule,
 )
+from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
 if TYPE_CHECKING:
     from accounts.models.user import User
