@@ -35,7 +35,11 @@ def test_numeric_similarity_runs_in_local_executor(monkeypatch, settings):
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
     # Dev keeps the in-worker fallback off; open it for this test only.
-    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     definition = next(
         d for d in seeder.load_yaml_evals() if d["name"] == "numeric_similarity"

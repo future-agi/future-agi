@@ -20,6 +20,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CODE_EVAL_USER_SCRIPT_RETURN_PUBLIC_MESSAGE,
     CODE_EVAL_USER_SCRIPT_SKIP_PUBLIC_MESSAGE,
     CodeEvalResultError,
+    CodeEvalSandboxPolicyError,
     CodeEvalSetupError,
     CodeEvalUserScriptError,
     NoOpenAiApiKeyException,
@@ -34,6 +35,8 @@ from agentic_eval.core_evals.fi_utils.sandbox import (
     FAULT_CATEGORY_SCRIPT,
     SETUP_ERROR_MESSAGES,
     SandboxResponse,
+    sandbox_network_failure,
+    sandbox_policy_refusal,
 )
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
@@ -2122,6 +2125,13 @@ def custom_code_eval(
             raise ValueError(
                 "Code eval timed out: the code executor did not answer in "
                 "time. This can be retried."
+            )
+        refused = sandbox_policy_refusal(result)
+        if refused is not None:
+            logger.warning("code_eval_sandbox_policy_blocked kind=%s", refused)
+            raise CodeEvalSandboxPolicyError(
+                refused,
+                sandbox_network_failure(result) if refused == "network" else None,
             )
         message = f"Code eval input validation failed: {error_msg}"
         if is_confirmed_user_code and fault_category == FAULT_CATEGORY_SCRIPT:

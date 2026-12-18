@@ -177,6 +177,7 @@ def test_heartbeat_post_is_hmac_signed():
 
 @pytest.mark.django_db
 def test_enabled_registration_sends_users_and_persists_full_state(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
     monkeypatch.setenv("FUTURE_AGI_VERSION", "1.2.3")
     User.objects.create_user(
@@ -264,6 +265,7 @@ def test_registration_transitions_from_disabled_to_full(monkeypatch, telemetry_p
     assert not DeploymentTelemetryState.objects.exists()
 
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     assert ensure_registration()[0] is True
 
     state = DeploymentTelemetryState.objects.get(singleton_key=1)
@@ -605,7 +607,8 @@ def test_disabled_cycle_preserves_buffers_without_state(monkeypatch, telemetry_p
 
 
 @pytest.mark.django_db
-def test_registration_caps_users_at_500():
+def test_registration_caps_users_at_500(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     state = get_or_create_telemetry_state()
     org = Organization.objects.create(name="Example Org")
     users = [
@@ -639,7 +642,8 @@ def test_registration_caps_users_at_500():
 
 
 @pytest.mark.django_db
-def test_user_selection_prefers_recent_login():
+def test_user_selection_prefers_recent_login(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     state = get_or_create_telemetry_state()
     org = Organization.objects.create(name="Example Org")
     older = User.objects.create_user(
@@ -689,7 +693,8 @@ def test_user_selection_prefers_recent_login():
 
 
 @pytest.mark.django_db
-def test_registration_excludes_active_non_admin_users():
+def test_registration_excludes_active_non_admin_users(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     state = get_or_create_telemetry_state()
     org = Organization.objects.create(name="Example Org")
     admin = User.objects.create_user(
